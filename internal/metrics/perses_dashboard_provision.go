@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -99,17 +100,16 @@ func persesDashboardProvisionForLifecycle(m application.Manifest, runtimeDir, na
 	if status == nil || *status != capability.PersesStatusVerified {
 		return removePersesDashboardProjection(root)
 	}
-	// The surface is verified: the prometheus backend the probe answers is a
-	// real, live signal, so prometheus-targets is eligible on its own backend
-	// signal. The loki/tempo/identity backends are not probed by the
-	// prometheus-backed infrastructure probe, so they carry no backend signal
-	// here and stay ineligible on the per-backend gate — only keycloak-identity
-	// can still export, and only when the identity witness is non-forgeably
-	// available.
+	// The surface is verified: Prometheus dashboards use the probe result. The
+	// identity dashboard uses the manifest-scoped Keycloak source and its
+	// non-forgeable witness as its backend signal; it cannot inherit another
+	// target's metrics. Loki and Tempo remain ineligible because this probe does
+	// not establish signals for them.
+	witness := identitySelectionWitness(m)
 	backendSignals := map[capability.DashboardBackend]bool{
 		capability.DashboardBackendPrometheus: true,
+		capability.DashboardBackendIdentity:   witness.NonForgeableAvailable(),
 	}
-	witness := identitySelectionWitness(m)
 	eligible, err := capability.FilterEligibleDashboards(capability.DefaultDashboardCatalog(), witness, backendSignals)
 	if err != nil {
 		// A gate error means the selection catalog itself is inconsistent;
@@ -163,7 +163,7 @@ func keycloakMetricsSignalPresent(m application.Manifest) (present, current bool
 	// deployment application, this manifest's environment and the Keycloak
 	// metrics source name. The witness never invents a registration — an
 	// unregistered source fails closed.
-	id := observability.ApplicationMetricsSourceID(m.Name, m.Environment, "keycloak-metrics")
+	id := keycloakMetricsSourceID(m)
 	has, err := observability.RegistryHasSignal(id, capability.ProviderKeycloak, observability.SignalMetrics)
 	if err != nil {
 		return false, false
@@ -177,6 +177,10 @@ func keycloakMetricsSignalPresent(m application.Manifest) (present, current bool
 	// untouched). The pinned release is the manifest's single release, so
 	// manifest truth == pinned-release validity here.
 	return true, capability.ValidatePersesRelease(capability.PersesDefaultRelease) == nil
+}
+
+func keycloakMetricsSourceID(m application.Manifest) string {
+	return observability.ApplicationMetricsSourceID(m.Name, m.Environment, "keycloak-metrics")
 }
 
 // keycloakTargetAuthorized reports whether a real Keycloak provider placement
@@ -322,11 +326,9 @@ func realPersesBackendProbe() persesInfraProbe {
 // provisioned resource matches the selection-catalog key exactly, never a
 // fabricated key.
 //
-// The dashboard binds the Keycloak identity provider with one stat panel over
-// the identity signal, the same $application/$env dashboard-level variables the
-// data dashboards carry, and a Prometheus datasource as the shared observability
-// backend (the identity surface is only observable through the pinned Perses
-// + Prometheus backend). It writes no secret, credential or token.
+// The dashboard uses Keycloak's native HTTP request counter and filters it by
+// the manifest's registered Keycloak source ID. The per-target witness controls
+// whether the dashboard is exported. It writes no secret, credential or token.
 func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 	return PersesDashboard{
 		Kind:     PersesDashboardKind,
@@ -334,7 +336,7 @@ func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 		Spec: PersesDashboardSpec{
 			Display: PersesDisplay{
 				Name:        "BaseHarbor Keycloak identity",
-				Description: "Identity provider selection and signal for the resolved BaseHarbor deployment.",
+				Description: "Request rate for the Keycloak provider resolved for this deployment.",
 			},
 			Datasources: map[string]PersesDatasource{
 				// The observability backend the identity surface is observable
@@ -342,15 +344,15 @@ func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 				"prometheus": {Default: true, Plugin: PersesDatasourcePlugin{Kind: PersesDatasourcePrometheus, Spec: mustJSON(map[string]any{})}},
 			},
 			Panels: map[string]PersesPanel{
-				"identity-signal": {
+				"keycloak-request-rate": {
 					Kind: PersesPanelKind,
 					Spec: PersesPanelSpec{
-						Display: PersesDisplay{Name: "Keycloak identity signal"},
+						Display: PersesDisplay{Name: "Keycloak request rate"},
 						Plugin:  PersesPanelPlugin{Kind: PersesPanelPluginStatChart, Spec: mustJSON(map[string]any{})},
 						Queries: []PersesQueryWrapper{{
 							Kind: PersesQueryWrapperTimeSeries,
 							Spec: PersesQuerySpec{
-								Plugin:     PersesQueryPlugin{Kind: PersesQueryPrometheus, Spec: mustJSON(map[string]any{"query": `identity_selection_confirmed`})},
+								Plugin:     PersesQueryPlugin{Kind: PersesQueryPrometheus, Spec: mustJSON(map[string]any{"query": keycloakIdentityRequestRateQuery(m)})},
 								Datasource: &PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "prometheus"},
 							},
 						}},
@@ -363,13 +365,18 @@ func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 					Spec: PersesLayoutSpec{
 						Items: []PersesGridItem{{
 							X: 0, Y: 0, Width: 12, Height: 6,
-							Content: PersesGridContent{Ref: "#/spec/panels/identity-signal"},
+							Content: PersesGridContent{Ref: "#/spec/panels/keycloak-request-rate"},
 						}},
 					},
 				},
 			},
-			Variables: persesDashboardVariables(m),
-			Duration:  "5m",
+			Duration: "5m",
 		},
 	}
+}
+
+func keycloakIdentityRequestRateQuery(m application.Manifest) string {
+	// Prometheus file_sd publishes this exact source ID as baseharbor_source,
+	// making the dashboard query specific to this app and environment.
+	return "sum(rate(http_server_requests_seconds_count{job=\"baseharbor-providers\",baseharbor_provider=\"keycloak\",baseharbor_source=" + strconv.Quote(keycloakMetricsSourceID(m)) + "}[5m]))"
 }

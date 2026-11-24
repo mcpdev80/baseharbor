@@ -49,9 +49,8 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	}
 
 	root := datasourceProjectionRoot(runtimeDir)
-	eligible := []string{"keycloak-identity"}
-	if err := writePersesDashboardProjection(m, eligible, root); err != nil {
-		t.Fatalf("writePersesDashboardProjection: %v", err)
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, ""); err != nil {
+		t.Fatalf("persesDashboardProvisionForLifecycle: %v", err)
 	}
 
 	// The dashboard JSON must sit at the derivation the seam owns, and the
@@ -68,12 +67,7 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var resource struct {
-		Kind     string `json:"kind"`
-		Metadata struct {
-			Name string `json:"name"`
-		} `json:"metadata"`
-	}
+	var resource PersesDashboard
 	if err := json.Unmarshal(raw, &resource); err != nil {
 		t.Fatalf("exported dashboard is not valid Perses JSON: %v", err)
 	}
@@ -82,6 +76,55 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	}
 	if resource.Metadata.Name != "keycloak-identity" {
 		t.Fatalf("exported dashboard name = %q, want %q", resource.Metadata.Name, "keycloak-identity")
+	}
+	panel, ok := resource.Spec.Panels["keycloak-request-rate"]
+	if !ok {
+		t.Fatal("exported dashboard lacks the Keycloak request-rate panel")
+	}
+	if len(panel.Spec.Queries) != 1 {
+		t.Fatalf("Keycloak request-rate query count = %d, want 1", len(panel.Spec.Queries))
+	}
+	querySpec := panel.Spec.Queries[0].Spec.Plugin.Spec
+	var query struct {
+		Query string `json:"query"`
+	}
+	if err := json.Unmarshal(querySpec, &query); err != nil {
+		t.Fatalf("decode identity query: %v", err)
+	}
+	wantQuery := `sum(rate(http_server_requests_seconds_count{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="application:metrics:perses-identity:dev:keycloak-metrics"}[5m]))`
+	if query.Query != wantQuery {
+		t.Fatalf("identity query = %q, want target-bound query %q", query.Query, wantQuery)
+	}
+}
+
+func TestPersesDashboardProvisionWithoutIdentityWitnessWritesNothing(t *testing.T) {
+	state := t.TempDir()
+	m := application.New("perses-no-identity-witness", "dev", true, false, false)
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = true
+	m.Services.Identity = true
+	runtimeDir := filepath.Join(state, m.Name, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	originalProbe := persesBackendProbe
+	originalWitness := identitySelectionWitness
+	t.Cleanup(func() {
+		persesBackendProbe = originalProbe
+		identitySelectionWitness = originalWitness
+	})
+	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
+	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
+		return capability.NewIdentitySelectionWitness(true, true, true, false)
+	}
+
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, ""); err != nil {
+		t.Fatalf("persesDashboardProvisionForLifecycle: %v", err)
+	}
+	path := filepath.Join(datasourceProjectionRoot(runtimeDir), persesDatasourceProvisioningDir, persesDashboardProvisioningFolder, "keycloak-identity.json")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("identity dashboard without target authorization must not be exported, stat err = %v", err)
 	}
 }
 
