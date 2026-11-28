@@ -46,13 +46,13 @@ func PersesBackendAnswersStatusNow(ctx context.Context, m application.Manifest) 
 	if capability.ValidatePersesRelease(capability.PersesDefaultRelease) != nil {
 		return persesStatusNotConfigured()
 	}
-	// The one verifier for this surface: BuildPersesInfraDashboardWithProbe
-	// answers every panel's own series query over the materialized Prometheus
-	// endpoint and fails closed on any missing datasource, endpoint or
-	// authorization — the same VerifyPersesInfraDashboard contract that
-	// app_status_result.go names (cmd/baha/app_status_result.go:307). There is
-	// no separate "real probe" definition for the three-state status: this is
-	// the one.
+	// The one verifier for this surface is VerifyPersesInfraDashboard
+	// (internal/metrics/perses_infra_dashboards.go): it drives the per-panel
+	// live build BuildPersesInfraDashboardWithProbe over the materialized
+	// Prometheus endpoint and fails closed on any missing datasource, endpoint
+	// or authorization — the same contract app_status_result.go names
+	// (cmd/baha/app_status_result.go:307). There is no separate "real probe"
+	// definition for the three-state status: this is the one.
 	files, _, err := persesPrometheusDatasourceEndpoint(m)
 	if err != nil {
 		return persesStatusConfiguredUnverified()
@@ -76,12 +76,13 @@ func persesBackendAnswersStatusWithProbe(ctx context.Context, m application.Mani
 	if capability.ValidatePersesRelease(capability.PersesDefaultRelease) != nil {
 		return persesStatusNotConfigured()
 	}
-	// The one verifier for this surface: BuildPersesInfraDashboardWithProbe
+	// The one verifier for this surface is VerifyPersesInfraDashboard: it
 	// answers every panel's own series query over the materialized Prometheus
 	// endpoint and fails closed on any missing datasource, endpoint or
-	// authorization — the same VerifyPersesInfraDashboard contract named in
-	// cmd/baha/app_status_result.go. No third "real probe" definition stays in
-	// the codebase for this surface.
+	// authorization — the same contract named in
+	// cmd/baha/app_status_result.go. This drives the per-panel live build
+	// BuildPersesInfraDashboardWithProbe; no third "real probe" definition
+	// stays in the codebase for this surface.
 	result, err := BuildPersesInfraDashboardWithProbe(m, probe)
 	if err != nil {
 		return persesStatusConfiguredUnverified()
