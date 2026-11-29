@@ -117,19 +117,21 @@ def run_event_eligible(run, tag, *, qualification_branch=None):
 
 
 def same_release_pr(run, current):
-    """Compare GitHub's immutable event identities, including the promotion base."""
-    number, base = current["qualification_pr"]
+    """Match the PR and target lineage. Individual gates verify input equality."""
+    number, _ = current["qualification_pr"]
+    target = current.get("qualification_target", "main")
     return any(isinstance(pr, dict) and pr.get("number") == number
-               and (pr.get("base") or {}).get("ref") == "main"
-               and (pr.get("base") or {}).get("sha") == base
+               and (pr.get("base") or {}).get("ref") == target
                for pr in run.get("pull_requests", []))
 
 
 def qualification_context():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    pr = event["pull_request"]
     return {
-        "qualification_branch": event["pull_request"]["head"]["ref"],
-        "qualification_pr": (event["number"], event["pull_request"]["base"]["sha"]),
+        "qualification_branch": pr["head"]["ref"],
+        "qualification_target": pr["base"]["ref"],
+        "qualification_pr": (event["number"], pr["base"]["sha"]),
     }
 
 
@@ -223,20 +225,24 @@ def gate_demo_paths(gate, demo_sha, impact, *, demo_cwd=None):
 
 
 def gate_fingerprint(tag, gate, core_sha, demo_sha, workflow_version,
-                     catalog_version, impact, *, core_cwd=None, demo_cwd=None):
+                     catalog_version, impact, *, core_cwd=None, demo_cwd=None,
+                     qualification_base=""):
     core_inputs = sorted(
         execution_tree_fingerprint(core_sha, impact["execution_inputs"], cwd=core_cwd) +
         tree_fingerprint(core_sha, gate_core_paths(gate, impact), cwd=core_cwd))
     demo_inputs = tree_fingerprint(
         demo_sha, gate_demo_paths(gate, demo_sha, impact, demo_cwd=demo_cwd), cwd=demo_cwd)
-    return canonical_hash({
+    inputs = {
         "tag": tag,
         "gate": gate,
         "workflow_version": workflow_version,
         "catalog_version": catalog_version,
         "core_inputs": core_inputs,
         "demo_inputs": demo_inputs,
-    })
+    }
+    if qualification_base and gate.rsplit("/", 1)[-1] in {"backup-restore", "lifecycle", "observability"}:
+        inputs["qualification_base"] = qualification_base
+    return canonical_hash(inputs)
 
 
 def legacy_evidence_identity(manifest, tag, gate, impact, *, current_core, current_demo,
@@ -502,7 +508,8 @@ def build_outputs(gates, tag, candidate_sha, demo_sha, current_run, token,
         gate_id, runtime, gate = row["id"], row["runtime"], row["gate"]
         fingerprint = gate_fingerprint(tag, gate_id, candidate_sha, demo_sha,
                                         workflow_version, catalog_version, impact,
-                                        core_cwd=core_cwd, demo_cwd=Path(temp_dir) / "demo-current")
+                                        core_cwd=core_cwd, demo_cwd=Path(temp_dir) / "demo-current",
+                                        qualification_base=current_run.get("qualification_base", ""))
         reusable = ""
         for previous in previous_runs:
             try:
@@ -564,7 +571,7 @@ def build_outputs(gates, tag, candidate_sha, demo_sha, current_run, token,
                     now=actual_now, run_created_at=previous.get("created_at"),
                     current_run_created_at=current_time,
                     evidence_created_at=artifact.get("created_at"))
-                if not reusable_evidence:
+                if not reusable_evidence and not current_run.get("qualification_base"):
                     legacy = legacy_evidence_identity(
                         manifest, tag, gate_id, impact, current_core=candidate_sha,
                         current_demo=demo_sha, core_cwd=core_cwd,
@@ -600,13 +607,15 @@ def build_outputs(gates, tag, candidate_sha, demo_sha, current_run, token,
 
 
 def no_reuse_outputs(gates, tag, candidate_sha, demo_sha, workflow_version,
-                     catalog_version, impact, *, core_cwd=None, demo_cwd=None):
+                     catalog_version, impact, *, core_cwd=None, demo_cwd=None,
+                     qualification_base=""):
     rows = []
     for row in gates:
         try:
             fingerprint = gate_fingerprint(tag, row["id"], candidate_sha, demo_sha,
                                            workflow_version, catalog_version, impact,
-                                           core_cwd=core_cwd, demo_cwd=demo_cwd)
+                                           core_cwd=core_cwd, demo_cwd=demo_cwd,
+                                           qualification_base=qualification_base)
         except (OSError, ValueError, subprocess.SubprocessError):
             fingerprint = ""
         rows.append({**row, "reuse_from": "", "input_fingerprint": fingerprint,
@@ -661,6 +670,14 @@ SOURCE_JOBS = {
     "tests": "Source · Affected Go packages",
     "docs": "Source · Affected documentation",
     "workflow": "Source · Affected CI",
+    "reporting": "Source · Demo acceptance reporting",
+    "perses": "Source · Perses runtime smoke",
+}
+
+SCOPED_INTEGRATION = {
+    f"integration/{runtime}/{gate}"
+    for runtime in ("docker", "podman")
+    for gate in ("core-bootstrap", "coreless-lifecycle")
 }
 
 
@@ -668,9 +685,18 @@ def source_inputs_changed(check, paths):
     def matches(path):
         if path.startswith(".github/workflows/"):
             return True
+        if path == ".github/actionlint.yaml":
+            return check == "workflow"
         if check in {"format", "tests"}:
             return (path.endswith(".go") or path in {"go.mod", "go.sum", "go.work", "go.work.sum"}
                     or path.startswith(("cmd/", "internal/", "spec/", "contracts/", "scripts/")))
+        if check == "reporting":
+            return (path == "scripts/pre-release-demo-reporting.sh"
+                    or path in {"go.mod", "go.sum"} or path.startswith("internal/application/"))
+        if check == "perses":
+            return (path in {"go.mod", "go.sum"} or "perses" in path.lower()
+                    or path.startswith(("deploy/", "internal/application/", "internal/serviceaccess/",
+                                        "internal/runtime/", "internal/providers/runtime/", "scripts/ci-")))
         if check == "docs":
             return path.startswith(("docs/", "mkdocs", "requirements-docs", "scripts/")) or path in {
                 "README.md", "CHANGELOG.md"}
@@ -684,9 +710,15 @@ def reuse_other(groups, source_checks, planner, current, args, requirements, imp
     previous = sorted(list_runs(args.repo, current["workflow_id"], args.token, current["qualification_branch"]),
                       key=lambda r: (r.get("created_at", ""), r.get("id", 0)), reverse=True)
     destinations = {other_identity(group, value): (group, value)
-                    for group, values in groups.items() for value in values}
-    destinations.update({("source/" + key, SOURCE_JOBS[key]): ("source", key)
-                         for key, needed in source_checks.items() if needed})
+                    for group, values in groups.items() for value in values
+                    if value not in SCOPED_INTEGRATION}
+    for key, needed in source_checks.items():
+        if not needed:
+            continue
+        name = SOURCE_JOBS[key]
+        if key in {"tests", "workflow"}:
+            name += " · " + args.qualification_base
+        destinations[("source/" + key, name)] = ("source", key)
     evidence = {}
     for run in previous:
         if len(evidence) == len(destinations):
@@ -701,10 +733,12 @@ def reuse_other(groups, source_checks, planner, current, args, requirements, imp
         paths = paths_between(old_core, args.candidate_sha, cwd=root, require_ancestry=False)
         affected = set()
         pins_unchanged = False
-        if paths is not None and any(groups.values()):
+        demo_unchanged = False
+        if paths is not None:
             try:
                 old_demo = git("show", old_core + ":docs/releases/" + args.tag + ".demo-ref", cwd=root)
-                pins_unchanged = (old_demo == args.demo_ref
+                demo_unchanged = old_demo == args.demo_ref
+                pins_unchanged = (demo_unchanged
                                   and not any(p.startswith((".github/", "scripts/", "deploy/"))
                                               or p in ("go.mod", "go.sum") for p in paths))
                 if pins_unchanged:
@@ -723,6 +757,8 @@ def reuse_other(groups, source_checks, planner, current, args, requirements, imp
             # changed dependency or an ambiguous result require execution.
             unchanged = (paths is not None and not source_inputs_changed(value, paths)
                          if group == "source" else pins_unchanged and gate not in affected)
+            if group == "source" and value == "reporting":
+                unchanged = unchanged and demo_unchanged
             evidence[(gate, name)] = unchanged and results == ["success"]
     for key, (group, value) in destinations.items():
         if evidence.get(key):
@@ -743,6 +779,7 @@ def main():
     parser.add_argument("--only-gates", required=True)
     parser.add_argument("--qualification", choices=("true", "false", ""), default="false")
     parser.add_argument("--source-checks", default="{}")
+    parser.add_argument("--qualification-base", default="")
     parser.add_argument("--token", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--temp-dir", required=True)
@@ -752,6 +789,8 @@ def main():
     requirements = json.loads((base / "scripts/release-requirements.json").read_text())
     if not SHA.fullmatch(args.candidate_sha) or not SHA.fullmatch(args.demo_ref):
         raise SystemExit("candidate and Demo refs must be exact commit SHAs")
+    if args.qualification == "true" and not SHA.fullmatch(args.qualification_base):
+        raise SystemExit("Pre-Release qualification requires the exact prior published commit")
     Path(args.temp_dir).mkdir(parents=True, exist_ok=True)
     # Develop mode uses the existing v0.4.26 inventory baseline while keeping
     # the release identity itself as "develop" in evidence/fingerprints.
@@ -771,6 +810,10 @@ def main():
             # An unprovable result remains in the selected execution set.
             _, other = other_groups(plan_tag, args.only_gates, requirements)
             source = {key: raw_source.get(key) == "true" for key in SOURCE_JOBS}
+    if args.qualification == "true":
+        # The scoped provider matrix is authoritative for observability HA.
+        for key in ("ha_docker", "ha_podman"):
+            other[key] = [group for group in other[key] if group != "observability"]
     with open(args.output, "a", encoding="utf-8") as stream:
         for key, value in source.items():
             stream.write(f"{key}_required={str(value).lower()}\n")
@@ -798,6 +841,7 @@ def main():
         if not run_event_eligible(current, args.tag, qualification_branch=current.get("qualification_branch")):
             raise ValueError("current run is not a pre-release run")
         current["repository"] = args.repo
+        current["qualification_base"] = args.qualification_base
         if not isinstance(current.get("workflow_id"), int):
             raise ValueError("current run has no workflow identity")
     except (KeyError, OSError, TypeError, ValueError, urllib.error.URLError,
@@ -811,7 +855,8 @@ def main():
             subprocess.SubprocessError, zipfile.BadZipFile, json.JSONDecodeError):
         rows = no_reuse_outputs(gates, args.tag, args.candidate_sha, args.demo_ref,
                                 workflow_version, catalog_version, impact,
-                                core_cwd=base, demo_cwd=demo_cwd)
+                                core_cwd=base, demo_cwd=demo_cwd,
+                                qualification_base=args.qualification_base)
     output = {
         "static": [r for r in rows if r["runtime"] == "static"],
         "light_docker": [r for r in rows if r["runtime"] == "docker" and r["gate"] in

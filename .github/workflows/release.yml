@@ -2,9 +2,6 @@ name: Release · Publish
 run-name: Release · ${{ inputs.tag || github.ref_name }}
 permissions:
   contents: read
-concurrency:
-  group: baseharbor-release-publication
-  cancel-in-progress: false
 jobs:
   tag:
     name: Resolve release tag
@@ -20,6 +17,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
+        persist-credentials: false
     - name: Validate exact release tag
       id: tag
       env:
@@ -34,10 +32,8 @@ jobs:
         else
           echo 'Invalid release tag.' >&2; exit 1
         fi
-        git fetch --no-tags origin main
         git fetch origin "refs/tags/$tag:refs/tags/$tag"
         sha="$(git rev-parse "$tag^{commit}")"
-        git merge-base --is-ancestor "$sha" origin/main
         # A squash promotion changes the commit SHA. Its source tree and the
         # exact merged PR identity are verified against qualification below.
         git show "$sha:CHANGELOG.md" | grep -Fq "## [${tag#v}]"
@@ -80,13 +76,30 @@ jobs:
       run: |
         set -euo pipefail
         tree="$(git rev-parse "$SHA^{tree}")"
-        pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" | jq -ce --arg sha "$SHA" \
-          --arg repo "$GITHUB_REPOSITORY" \
-          '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha and .head.repo.full_name == $repo)] | if length == 1 then .[0] else error("expected one merged release PR") end')"
+        maintenance_target=''
+        if [[ "$TAG" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)\.[1-9][0-9]*$ ]]; then
+          maintenance_target="maintenance/${BASH_REMATCH[1]}"
+        fi
+        pr="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls?per_page=100" |
+          jq -ces --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" --arg head "release/$TAG" \
+            --arg maintenance "$maintenance_target" '
+            add | [.[] | select(.merged_at != null and .merge_commit_sha == $sha
+              and .base.repo.full_name == $repo and .head.repo.full_name == $repo
+              and .head.ref == $head and
+              (.base.ref == "main" or ($maintenance != "" and .base.ref == $maintenance)))]
+            | if length == 1 then .[0] else error("expected one merged release promotion PR") end')"
         head="$(jq -er .head.sha <<< "$pr")"
         branch="$(jq -er .head.ref <<< "$pr")"
+        target="$(jq -er .base.ref <<< "$pr")"
         number="$(jq -er .number <<< "$pr")"
-        [[ "$head" =~ ^[0-9a-f]{40}$ && "$number" =~ ^[0-9]+$ && "$branch" == "release/$TAG" ]]
+        [[ "$head" =~ ^[0-9a-f]{40}$ && "$number" =~ ^[0-9]+$ ]]
+        git fetch --no-tags origin "refs/heads/$target"
+        git merge-base --is-ancestor "$SHA" FETCH_HEAD
+        if [[ "$target" == main ]]; then
+          required_job='PR · Main release checks'
+        else
+          required_job='PR · Maintenance release checks'
+        fi
         runs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
           -f head_sha="$head" -f event=pull_request -f status=success -F per_page=100)"
         ids="$(jq -r --arg sha "$head" --arg branch "$branch" --arg repo "$GITHUB_REPOSITORY" '
@@ -95,14 +108,14 @@ jobs:
         for id in $ids; do
           [[ "$id" =~ ^[0-9]+$ ]]
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" |
-            jq -es 'map(.jobs[]) | any(.name == "PR · Main release checks" and .conclusion == "success")' >/dev/null || continue
+            jq -es --arg name "$required_job" 'map(.jobs[]) | any(.name == $name and .conclusion == "success")' >/dev/null || continue
           if ! gh run download "$id" --repo "$GITHUB_REPOSITORY" --name "qualified-release-$TAG" \
             --dir "$RUNNER_TEMP/qualification-$id"; then
             continue
           fi
           manifest="$RUNNER_TEMP/qualification-$id/qualified-release.json"
-          if jq -e --arg tag "$TAG" --arg head "$head" --arg tree "$tree" --arg demo "$DEMO" --arg pr "$number" \
-            '.tag == $tag and .candidate == $head and .tree == $tree and .demo == $demo and .pr == $pr
+          if jq -e --arg tag "$TAG" --arg head "$head" --arg tree "$tree" --arg demo "$DEMO" --arg pr "$number" --arg target "$target" \
+            '.tag == $tag and .candidate == $head and .tree == $tree and .demo == $demo and .pr == $pr and .target == $target
               and (.archives | test("^[0-9a-f]{64}$")) and (.runtime | test("^[0-9a-f]{64}$"))' \
             "$manifest" >/dev/null; then
             printf 'run_id=%s\narchives=%s\nruntime=%s\ncandidate=%s\n' "$id" \
@@ -115,6 +128,9 @@ jobs:
 
   release:
     name: Publish the qualified artifacts
+    concurrency:
+      group: baseharbor-release-publication
+      queue: max
     needs: [tag, checks]
     runs-on: ubuntu-latest
     permissions:
@@ -227,8 +243,8 @@ jobs:
         image="ghcr.io/$GITHUB_REPOSITORY-runtime"
         IFS=. read -r major minor _ <<< "$version"
         stable="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-          jq -r '.[] | select(.draft == false and .prerelease == false) | .tag_name' |
-          grep -E '^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$' | sort -Vr)"
+          jq -r '.[] | select(.draft == false and .prerelease == false) | .tag_name |
+            select(test("^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$"))' | sort -Vr)"
         if [[ "$TAG" == "$(awk -v prefix="v$major.$minor." 'index($0,prefix)==1 {print; exit}' <<< "$stable")" ]]; then
           skopeo copy --all --preserve-digests "docker://$image@$DIGEST" "docker://$image:$major.$minor"
         fi

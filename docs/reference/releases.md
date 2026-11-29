@@ -32,27 +32,27 @@ Observability backends (Prometheus, Loki, Tempo) are optional, opt-in data owner
 
 ## Development versus releases
 
-BaseHarbor uses two long-lived branches and cuts release branches when independent qualification starts:
+BaseHarbor separates development, stabilization and publication.
 
 - `main` is the released source line. It should represent the currently published release and should only advance through a promotion PR from its versioned release branch.
 - `develop` is the feature integration branch. Once the current version enters stabilization, new development for the following version continues here.
 - `release/vX.Y.Z` stabilizes the version cut from the integration branch. Its correction PRs target that release branch, and its promotion PR targets `main`. Its qualification uses the version's immutable inputs and its own concurrency scope.
-- An older line gets a dedicated maintenance branch when there is active support work. A fix affecting several lines is ported through explicit PRs to the affected targets, with each PR checked against its own base.
+- `maintenance/vX.Y.Z` is the promotion target for hotfixes to an older published version. Port shared fixes through separate PRs against each affected target.
 
-Each task declares its target version and branch. Qualification of one release does not block independent work on another. Publication through the shared `main` and `latest` channels advances in release order.
+Each task declares its target branch and version. Qualification runs independently. Shared aliases advance in version order.
 
 Published channels:
 
-- GitHub tag/release `vX.Y.Z` or v0.4 hotfix `vX.Y.Z.H`: immutable supported release created from `main`;
+- GitHub tag/release `vX.Y.Z` or v0.4 hotfix `vX.Y.Z.H`: immutable tag for a qualified promotion;
 - `ghcr.io/mcpdev80/baseharbor-runtime:X.Y.Z` or `X.Y.Z.H`: matching runtime image;
 - `ghcr.io/mcpdev80/baseharbor-runtime:latest`: latest stable release;
 - `ghcr.io/mcpdev80/baseharbor-runtime:edge`: moving development build from `develop`.
 
-Normal development branches must not target `main` directly. Hotfix branches start from `main`, are released through `main`, and must then be merged/backported into `develop` so the next release retains the fix.
+Feature PRs target `develop`. Forward-port hotfixes into affected release branches and `develop`.
 
 ## Explicit PR checks
 
-Go tests are selected by their affected packages. CI discovers changed Python CI tests in `scripts/test_*.py`. For an explicit PR gate, declare the affected paths and an exact Go test, Python unittest or workflow job in `scripts/pr-candidate-gate-checks.json`. Use a concrete `candidate_<id>` workflow job ID and the display name `Candidate gate · candidate_<id>`. The integrated PR must pass the new check and the applicable target-branch checks.
+Go tests are selected by their affected packages. CI discovers changed Python CI tests in `scripts/test_*.py`. For an explicit PR gate, declare the affected paths and an exact Go test, Python unittest or workflow job in `scripts/pr-candidate-gate-checks.json`. The workflow job uses ID `candidate_<id>`, display name `Candidate gate · candidate_<id>` and an executed step named `Run candidate gate`. The PR must pass every applicable check.
 
 ## Hotfix releases
 
@@ -68,18 +68,9 @@ Example:
 v0.4.15 -> v0.4.15.1
 ```
 
-Hotfix workflow:
-
-1. Start the hotfix release branch from the exact released `main` line, never from in-progress `develop`.
-2. Link every correction to the hotfix release parent issue.
-3. Keep the branch defect-only: no unrelated features, refactors or dependency updates.
-4. Use focused validation while implementing individual fixes.
-5. Update changelog, release notes and any affected operator/reference documentation.
-6. Qualify the hotfix release PR with the checks affected since the last published release.
-7. Require the affected Pre-Release checks to pass before merging the hotfix PR to `main`.
-8. Publish the immutable four-part tag and matching runtime image from the merged `main` commit.
-9. Verify release artifacts/provenance, then forward-port the same fixes to `develop`.
-10. Remove temporary hotfix/validation branches only after publication and forward-port are complete.
+1. Cut `release/vX.Y.Z.H` from the supported line. If `main` has advanced, create `maintenance/vX.Y.Z` from its published tag or continue that branch.
+2. Link corrections, record active consumer pins, and register the four-part version in the release requirements.
+3. Promote against the appropriate target and tag the qualified merge. Verify its artifacts and forward-port the fix.
 
 If a proposed change alters runtime identity, persisted-state migration, public contracts or architecture beyond what is required to correct the released defect, move it back to the normal roadmap instead of expanding the hotfix.
 
@@ -91,13 +82,13 @@ Source rule: the release issue and release notes must identify the exact BaseHar
 
 1. At feature freeze, cut `release/vX.Y.Z` and continue next-version work on `develop`. Start maintenance and hotfix releases from their supported release line.
 2. Commit the release notes, changelog and exact active-consumer pins on the release branch. Correction PRs run the checks affected against that branch. Carry fixes to other affected lines through separate linked PRs.
-3. Open the release branch's promotion PR to `main`. A ready promotion PR runs Pre-Release against the last published stable tag in its target history. Its candidate tree and resulting merge tree must match. Any changes from `main` needed for that tree go into the release branch before qualification.
+3. Open the release branch's PR to `main` or `maintenance/vX.Y.Z`. A ready promotion PR runs Pre-Release against the last published stable tag in its target history. Its candidate tree and resulting merge tree must match. Integrate target changes before qualification.
 4. Pre-Release selects checks from changed source, dependencies, documentation, workflow inputs and consumer pins. An affected group can inherit eligible gate definitions through the release requirements catalog. A failed, cancelled, missing or newly affected check blocks promotion. Use GitHub's failed-job rerun on the same candidate. A new candidate reruns applicable checks whose inputs changed or whose latest successful result cannot be verified. Tests and fixture definitions can change in the same correction PR.
-5. After successful `PR · Main release checks` and approval, promote the candidate and tag the resulting `main` commit. Squash merging may change the commit ID while preserving the qualified tree.
+5. After qualification and approval, merge and tag the resulting target commit. Squash merging may change the commit ID while preserving the qualified tree.
 6. Release matches the tag to that exact merged PR and qualified tree. It verifies and publishes the existing Pre-Release archives and multi-architecture OCI image with checksums and provenance. Build metadata identifies the candidate commit that produced the artifacts. Versioned releases can be published without moving the stable aliases backward.
 7. Verify the release assets and their provenance. Publish within the Pre-Release artifact retention period. Release publication failure can be retried for the same tag while the qualified artifacts remain available.
 
-Protect each active release branch with `PR Selected Checks` and require `PR · Main release checks` for promotion to `main`. The normal develop receipt contains the merge SHA and PR number. See [minimal CI receipts](../development/minimal-ci-receipts.md).
+Require `PR Selected Checks` on correction branches, `PR · Main release checks` on `main`, and `PR · Maintenance release checks` on maintenance targets. The normal develop receipt contains the merge SHA and PR number. See [minimal CI receipts](../development/minimal-ci-receipts.md).
 
 ### Historical ecosystem inputs
 

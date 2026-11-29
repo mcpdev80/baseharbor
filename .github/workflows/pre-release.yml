@@ -48,6 +48,8 @@ jobs:
       tests_required: ${{ steps.runtime_reuse.outputs.tests_required }}
       docs_execute: ${{ steps.runtime_reuse.outputs.docs_required }}
       workflow_execute: ${{ steps.runtime_reuse.outputs.workflow_required }}
+      demo_reporting_required: ${{ steps.runtime_reuse.outputs.reporting_required }}
+      perses_required: ${{ steps.runtime_reuse.outputs.perses_required }}
       candidate_tree: ${{ steps.release.outputs.candidate_tree }}
     steps:
     - name: Checkout candidate source
@@ -103,7 +105,8 @@ jobs:
           exit 0
         fi
         if [[ "$QUALIFY" == true ]]; then
-          [[ "$EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == main &&
+          [[ "$EVENT_NAME" == pull_request &&
+             ( "$GITHUB_BASE_REF" == main || "$GITHUB_BASE_REF" == maintenance/v* ) &&
              "$PROMOTION_REPO" == "$GITHUB_REPOSITORY" && "$GITHUB_HEAD_REF" == release/v* ]]
           tag="${GITHUB_HEAD_REF#release/}"
         elif [ -n "$INPUT_TAG" ]; then
@@ -117,6 +120,12 @@ jobs:
         if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] && [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
           echo "Release tag must use vMAJOR.MINOR.PATCH[-PRERELEASE] or stable vMAJOR.MINOR.PATCH.HOTFIX." >&2
           exit 1
+        fi
+
+        if [[ "$QUALIFY" == true && "$GITHUB_BASE_REF" != main ]]; then
+          line="${GITHUB_BASE_REF#maintenance/}"
+          [[ "$line" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          [[ "$tag" == "$line".* && "${tag#"$line".}" =~ ^[1-9][0-9]*$ ]]
         fi
 
         git fetch origin main develop
@@ -199,7 +208,8 @@ jobs:
         set -euo pipefail
         selection="$RUNNER_TEMP/pre-release-selection"
         if [[ "$QUALIFY" == true ]]; then
-          [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == main ]]
+          [[ "$GITHUB_EVENT_NAME" == pull_request &&
+             ( "$GITHUB_BASE_REF" == main || "$GITHUB_BASE_REF" == maintenance/v* ) ]]
           git fetch --tags origin
           base_tag="$(
             gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
@@ -211,6 +221,17 @@ jobs:
               done | sort -Vr | sed -n '1p'
           )"
           test -n "$base_tag"
+          if [[ "$TAG" =~ ^(v[0-9]+[.][0-9]+[.][0-9]+)[.][1-9][0-9]*$ ]]; then
+            line="${BASH_REMATCH[1]}"
+            if [[ "$base_tag" != "$line" && "$base_tag" != "$line".* ]]; then
+              echo "Promote a maintenance hotfix against its own published version line." >&2
+              exit 1
+            fi
+          fi
+          if [[ "$TAG" != *-* ]]; then
+            newest="$(printf '%s\n' "$base_tag" "$TAG" | sort -Vr | sed -n '1p')"
+            test "$newest" = "$TAG"
+          fi
           echo "Prior published tag: $base_tag" >> "$GITHUB_STEP_SUMMARY"
           echo "base_sha=$(git rev-parse "$base_tag^{commit}")" >> "$GITHUB_OUTPUT"
           python3 scripts/pre-release-check-plan.py --tag "$TAG" --base-tag "$base_tag" \
@@ -239,9 +260,10 @@ jobs:
         CANDIDATE_SHA: ${{ steps.release.outputs.candidate_sha }}
         DEMO_REF: ${{ steps.release.outputs.demo_ref }}
         ONLY_GATES: ${{ steps.selection.outputs.only_gates }}
+        QUALIFICATION_BASE: ${{ steps.selection.outputs.base_sha }}
         QUALIFY: ${{ inputs.qualify }}
         SOURCE_CHECKS: >
-          {"format":"${{ steps.selection.outputs.go_required }}","tests":"${{ steps.selection.outputs.go_required }}","docs":"${{ steps.selection.outputs.docs_required }}","workflow":"${{ steps.selection.outputs.workflow_required }}"}
+          {"format":"${{ steps.selection.outputs.go_required }}","tests":"${{ steps.selection.outputs.go_required }}","docs":"${{ steps.selection.outputs.docs_required }}","workflow":"${{ steps.selection.outputs.workflow_required }}","reporting":"${{ steps.selection.outputs.demo_reporting_required }}","perses":"${{ steps.selection.outputs.perses_required }}"}
       shell: bash
       run: |
         set -euo pipefail
@@ -249,7 +271,8 @@ jobs:
           --repo "$REPO" --run-id "$RUN_ID" --tag "$TAG" \
           --candidate-sha "$CANDIDATE_SHA" --demo-ref "$DEMO_REF" \
           --only-gates "$ONLY_GATES" --token "$GH_TOKEN" \
-          --qualification "$QUALIFY" --source-checks "$SOURCE_CHECKS" --temp-dir "$RUNNER_TEMP/pre-release-runtime-reuse" \
+          --qualification "$QUALIFY" --qualification-base "$QUALIFICATION_BASE" \
+          --source-checks "$SOURCE_CHECKS" --temp-dir "$RUNNER_TEMP/pre-release-runtime-reuse" \
           --output "$GITHUB_OUTPUT"
     - name: Record qualification source binding
       id: qualification_binding
@@ -308,7 +331,7 @@ jobs:
       run: bash scripts/source-readability-audit.sh
 
   source_tests:
-    name: Source · Affected Go packages
+    name: Source · Affected Go packages · ${{ needs.source_prepare.outputs.base_sha }}
     needs: source_prepare
     if: needs.source_prepare.outputs.tests_required == 'true'
     runs-on: ubuntu-latest
@@ -346,7 +369,7 @@ jobs:
         mkdocs build --strict --config-file mkdocs.de.yml
         bash scripts/documentation-audit.sh
   source_workflows:
-    name: Source · Affected CI
+    name: Source · Affected CI · ${{ needs.source_prepare.outputs.base_sha }}
     needs: source_prepare
     if: needs.source_prepare.outputs.workflow_execute == 'true'
     runs-on: ubuntu-latest
@@ -488,7 +511,7 @@ jobs:
 
   source:
     name: Source · Qualified
-    needs: [source_prepare, source_format, source_tests, source_docs, source_workflows, release_snapshot, release_candidate]
+    needs: [source_prepare, release_snapshot, release_candidate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -523,14 +546,17 @@ jobs:
       integration_count: ${{ needs.source_prepare.outputs.integration_count }}
       console_ref: ${{ needs.source_prepare.outputs.console_ref }}
       develop_sha: ${{ needs.source_prepare.outputs.develop_sha }}
+      qualification_base_sha: ${{ needs.source_prepare.outputs.base_sha }}
+      format_required: ${{ needs.source_prepare.outputs.format_required }}
+      tests_required: ${{ needs.source_prepare.outputs.tests_required }}
+      docs_execute: ${{ needs.source_prepare.outputs.docs_execute }}
+      workflow_execute: ${{ needs.source_prepare.outputs.workflow_execute }}
+      demo_reporting_required: ${{ needs.source_prepare.outputs.demo_reporting_required }}
+      perses_required: ${{ needs.source_prepare.outputs.perses_required }}
     steps:
     - name: Require every source qualification job to pass
       env:
         PREPARE_RESULT: ${{ needs.source_prepare.result }}
-        FORMAT_RESULT: ${{ needs.source_format.result }}
-        TEST_RESULT: ${{ needs.source_tests.result }}
-        DOCS_RESULT: ${{ needs.source_docs.result }}
-        WORKFLOW_RESULT: ${{ needs.source_workflows.result }}
         SNAPSHOT_RESULT: ${{ needs.release_snapshot.result }}
         CANDIDATE_RESULT: ${{ needs.release_candidate.result }}
       shell: bash
@@ -541,10 +567,6 @@ jobs:
         check_result() {
           if [[ "$1" == true ]]; then test "$2" = success; else test "$2" = skipped; fi
         }
-        check_result "${{ needs.source_prepare.outputs.format_required }}" "$FORMAT_RESULT"
-        check_result "${{ needs.source_prepare.outputs.tests_required }}" "$TEST_RESULT"
-        check_result "${{ needs.source_prepare.outputs.docs_execute }}" "$DOCS_RESULT"
-        check_result "${{ needs.source_prepare.outputs.workflow_execute }}" "$WORKFLOW_RESULT"
         check_result "${{ inputs.qualify == true }}" "$SNAPSHOT_RESULT"
 
 
@@ -754,6 +776,7 @@ jobs:
       demo_ref: ${{ needs.source.outputs.demo_ref }}
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
+      qualification_base_sha: ${{ needs.source.outputs.qualification_base_sha }}
       candidate_artifact: pre-release-runtime-candidate
       tag: ${{ needs.source.outputs.tag }}
       input_fingerprint: ${{ matrix.input_fingerprint }}
@@ -783,6 +806,7 @@ jobs:
       demo_ref: ${{ needs.source.outputs.demo_ref }}
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
+      qualification_base_sha: ${{ needs.source.outputs.qualification_base_sha }}
       candidate_artifact: pre-release-runtime-candidate
       tag: ${{ needs.source.outputs.tag }}
       input_fingerprint: ${{ matrix.input_fingerprint }}
@@ -832,6 +856,7 @@ jobs:
       demo_ref: ${{ needs.source.outputs.demo_ref }}
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
+      qualification_base_sha: ${{ needs.source.outputs.qualification_base_sha }}
       candidate_artifact: pre-release-runtime-candidate
       tag: ${{ needs.source.outputs.tag }}
       input_fingerprint: ${{ matrix.input_fingerprint }}
@@ -861,6 +886,7 @@ jobs:
       demo_ref: ${{ needs.source.outputs.demo_ref }}
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
+      qualification_base_sha: ${{ needs.source.outputs.qualification_base_sha }}
       candidate_artifact: pre-release-runtime-candidate
       tag: ${{ needs.source.outputs.tag }}
       input_fingerprint: ${{ matrix.input_fingerprint }}
@@ -2096,10 +2122,61 @@ jobs:
       if: always()
       run: bash scripts/browser/stop-fixture.sh
 
+  demo_reporting:
+    name: Source · Demo acceptance reporting
+    needs: source_prepare
+    if: needs.source_prepare.outputs.demo_reporting_required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
+        persist-credentials: false
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Verify the pinned Demo failure reporting and exact negative regressions
+      env:
+        DEMO_SHA: ${{ needs.source_prepare.outputs.demo_ref }}
+      run: bash scripts/pre-release-demo-reporting.sh "$DEMO_SHA"
+
+  perses_runtime:
+    name: Source · Perses runtime smoke
+    needs: source_prepare
+    if: needs.source_prepare.outputs.perses_required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASEHARBOR_TEST_RUNTIME: docker
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
+        persist-credentials: false
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Prepare verified rootless runtime
+      run: bash scripts/ci-core-rootless-runtime.sh
+    - name: Run isolated Perses runtime smoke
+      run: bash scripts/ci-native-pr-gate.sh native/docker/perses-runtime-smoke
+    - name: Reset runtime
+      if: always()
+      run: bash scripts/ci-runtime-reset.sh docker
+
   checks:
     name: Pre-Release Checks
     needs:
     - source
+    - source_format
+    - source_tests
+    - source_docs
+    - source_workflows
+    - demo_reporting
+    - perses_runtime
     - runtime_candidate
     - adoption
     - static_gates
@@ -2137,6 +2214,12 @@ jobs:
         assert source['result'] == 'success', 'source checks failed'
         out = source['outputs']
         required = {'source', 'runtime_light_gates', 'runtime_heavy_gates', 'ha_groups'}
+        for job, output in [('source_format', 'format_required'), ('source_tests', 'tests_required'),
+                            ('source_docs', 'docs_execute'), ('source_workflows', 'workflow_execute'),
+                            ('demo_reporting', 'demo_reporting_required'), ('perses_runtime', 'perses_required')]:
+            assert out[output] in ('true', 'false'), 'unknown source selection: ' + output
+            if out[output] == 'true':
+                required.add(job)
         for key, count in [('adoption','adoption_count'), ('static_gates','static_count'),
                            ('runtime_light_gates_docker','light_docker_count'), ('runtime_light_gates_podman','light_podman_count'),
                            ('runtime_heavy_gates_docker','heavy_docker_count'), ('runtime_heavy_gates_podman','heavy_podman_count'),
@@ -2170,14 +2253,15 @@ jobs:
         TREE: ${{ needs.source_prepare.outputs.candidate_tree }}
         DEMO: ${{ needs.source_prepare.outputs.demo_ref }}
         PR: ${{ github.event.pull_request.number }}
+        TARGET_BRANCH: ${{ github.base_ref }}
         ARCHIVES: ${{ needs.release_snapshot.outputs.checksum_sha256 }}
         RUNTIME: ${{ needs.runtime_candidate.outputs.archive_sha256 }}
       run: |
         set -euo pipefail
         [[ "$ARCHIVES" =~ ^[0-9a-f]{64}$ && "$RUNTIME" =~ ^[0-9a-f]{64}$ ]]
         jq -n --arg tag "$TAG" --arg candidate "$CANDIDATE" --arg tree "$TREE" --arg demo "$DEMO" --arg pr "$PR" \
-          --arg archives "$ARCHIVES" --arg runtime "$RUNTIME" \
-          '{tag:$tag,candidate:$candidate,tree:$tree,demo:$demo,pr:$pr,archives:$archives,runtime:$runtime}' > qualified-release.json
+          --arg target "$TARGET_BRANCH" --arg archives "$ARCHIVES" --arg runtime "$RUNTIME" \
+          '{tag:$tag,candidate:$candidate,tree:$tree,demo:$demo,pr:$pr,target:$target,archives:$archives,runtime:$runtime}' > qualified-release.json
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       with:
         name: qualified-release-${{ needs.source_prepare.outputs.tag }}

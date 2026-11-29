@@ -199,11 +199,11 @@ After the exact candidate pre-release gate is green:
 
 ## 11. Promote the versioned release branch
 
-- [ ] Open one promotion PR from the versioned release branch to `main`.
+- [ ] Open one promotion PR from the versioned release branch to `main` or the matching `maintenance/vX.Y.Z`.
 - [ ] Verify the release delta, exact pins and resulting source tree.
 - [ ] Check the affected Pre-Release results. For a fix, preserve unchanged green jobs on the same release PR and repeat the open or newly affected jobs.
-- [ ] Merge only after `PR · Main release checks` succeeds and promotion is authorized.
-- [ ] Verify the resulting `main` commit has the qualified source tree.
+- [ ] Merge only after `PR · Main release checks` or `PR · Maintenance release checks` succeeds and promotion is authorized.
+- [ ] Verify the resulting target commit has the qualified source tree.
 
 ## 12. Tag and publish
 

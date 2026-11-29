@@ -79,11 +79,21 @@ class CheckRoutingTests(unittest.TestCase):
     def test_release_corrections_and_promotion_have_separate_routes(self):
         on = self.ci.get('on') or self.ci[True]
         self.assertIn('release/v*', on['pull_request']['branches'])
+        self.assertIn('maintenance/v*', on['pull_request']['branches'])
+        self.assertIn("startsWith(github.base_ref, 'maintenance/v')",
+                      self.ci['jobs']['main_release_prerelease']['if'])
         self.assertEqual(".github/workflows/pre-release.yml",
                          self.ci['jobs']['main_release_prerelease']['uses'].removeprefix('./'))
         self.assertIn("github.base_ref == 'main'", self.ci['jobs']['main_release_prerelease']['if'])
         self.assertFalse(any(fnmatch.fnmatchcase('release/v0.4.28', p)
                              for p in on['push']['branches']))
+
+    def test_publication_queues_only_the_shared_write_job(self):
+        release = yaml.safe_load((ROOT / '.github/workflows/release.yml').read_text())
+        self.assertNotIn('concurrency', release)
+        self.assertEqual({'group': 'baseharbor-release-publication', 'queue': 'max'},
+                         release['jobs']['release']['concurrency'])
+        self.assertNotIn('uses', release['jobs']['release'])
 
     def test_verified_oras_precedes_runtime_bootstrap_tests(self):
         docker_runtime = yaml.safe_load(

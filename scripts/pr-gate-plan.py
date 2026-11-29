@@ -1702,7 +1702,7 @@ def targeted_plan(diff, requirements, mapping, repository='.',
         elif path in PLANNING_SCRIPTS:
             area = 'ci-planner'
             require(CI_CHECKS)
-        elif path.startswith('.github/workflows/'):
+        elif path.startswith('.github/workflows/') or path == '.github/actionlint.yaml':
             area = 'ci-workflow'
             require(CI_CHECKS)
             require(WORKFLOW_SYNTAX_CHECKS)
