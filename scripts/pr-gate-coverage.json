@@ -983,6 +983,14 @@
       ]
     },
     {
+      "id": "source.internal.deployment.deployment.list.collectable.orphans.test.go",
+      "path": "internal/deployment/collectable_orphans_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle"
+      ]
+    },
+    {
       "id": "source.internal.deployment.deployment.list.owner.batch.go",
       "path": "internal/deployment/deployment_list_owner_batch.go",
       "surfaces": [
