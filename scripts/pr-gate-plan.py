@@ -1894,8 +1894,33 @@ def _base_catalog_document(target_base, repository):
         return {}
 
 
+def candidate_source_additions(coverage, candidate, unowned, requirements):
+    """Add exact new source rows without replacing trusted policy."""
+    if not isinstance(candidate, dict) or candidate.get('schema') != coverage.get('schema'):
+        raise ValueError('invalid candidate coverage schema')
+    if candidate.get('release') != coverage.get('release'):
+        raise ValueError('candidate coverage release differs from trusted coverage')
+    components = candidate.get('components')
+    if not isinstance(components, list):
+        raise ValueError('invalid candidate coverage components')
+    wanted = set(unowned)
+    added = [row for row in components if isinstance(row, dict) and row.get('path') in wanted]
+    if len(added) != len({row.get('path') for row in added}):
+        raise ValueError('candidate coverage must not duplicate new source paths')
+    merged = dict(coverage)
+    merged['components'] = list(coverage['components']) + added
+    errors = _coverage_module().validate(merged, requirements)
+    if errors:
+        raise ValueError('invalid additive candidate coverage: ' + '; '.join(errors))
+    for row in added:
+        selected, missing = _coverage_module().resolve_covered_gates([row['path']], merged)
+        if missing or not selected:
+            raise ValueError('candidate source has no trusted focused gate: ' + row['path'])
+    return merged
+
+
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
-         context_target_branch=None, *, conservative_fallback=False):
+         context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None):
     """Try targeted selection; production CI tests valid unknown impact broadly."""
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
@@ -1948,6 +1973,22 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # legacy-handled paths stay out of this guard.
             source_unowned = [p for p in unowned
                               if (p.startswith('cmd/') or p.startswith('internal/'))]
+            candidate_added = False
+            trusted_floor = []
+            if source_unowned and candidate_coverage is not None:
+                trusted_floor, trusted_native_floor = _coverage_module().trusted_new_source_floor(
+                    source_unowned, coverage)
+                coverage = candidate_source_additions(
+                    coverage, candidate_coverage, source_unowned, requirements)
+                covered, unowned = _coverage_module().resolve_covered_gates(
+                    paths, coverage, statuses)
+                covered = sorted(set(covered) | set(trusted_floor))
+                candidate_added = True
+                # Unmapped new source is covered by the trusted broad floor;
+                # an exact candidate row improves future selection but is not
+                # required to execute the conservative fallback now.
+                unowned = [p for p in unowned if p not in source_unowned]
+                source_unowned = []
             if source_unowned:
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '
@@ -1983,6 +2024,13 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         result['unresolved_coverage'] = list(result['unresolved_coverage']) + [
                             'legacy runtime impact has no declared gate coverage: ' +
                             ', '.join(unowned)]
+    if locals().get('candidate_added', False):
+        checks = {row['id']: row for row in result['required_validation_checks']}
+        checks.update({row['id']: row for row in CONSERVATIVE_CHECKS})
+        result = dict(result)
+        result['trusted_native_floor'] = trusted_native_floor
+        result['required_validation_checks'] = [checks[key] for key in sorted(checks)]
+        result['reasons'] = list(result['reasons']) + ['New candidate source: trusted broad Go checks and declared trusted gates.']
     result = narrow_reviewed_sudo_tty_plan(diff, result, repository)
     if not conservative_fallback or result['coverage_status'] == 'resolved':
         return deduplicate_cli_package_validations(result)
@@ -2036,10 +2084,12 @@ def main():
     parser.add_argument('--diff', type=Path, required=True, help='JSON output from scripts/pr-diff-base.py')
     parser.add_argument('--requirements', type=Path, default=ROOT / 'release-requirements.json')
     parser.add_argument('--mapping', type=Path, default=ROOT / 'pr-gate-map-v1.json')
+    parser.add_argument('--candidate-coverage', type=Path, help='Verified integration candidate catalog additions')
     args = parser.parse_args()
     diff = json.loads(args.diff.read_text())
     requirements = json.loads(args.requirements.read_text())
     mapping = json.loads(args.mapping.read_text())
+    candidate = json.loads(args.candidate_coverage.read_text()) if args.candidate_coverage else None
     # Authenticated evaluation context comes from the runner, never from the
     # candidate PR. On GitHub Actions the runner sets GITHUB_REPOSITORY
     # (owner/name) and GITHUB_BASE_REF (target branch) in the pull_request
@@ -2055,7 +2105,8 @@ def main():
             % (context_repository, context_target_branch))
     result = plan(diff, requirements, mapping,
                   context_repository=context_repository,
-                  context_target_branch=context_target_branch, conservative_fallback=True)
+                  context_target_branch=context_target_branch, conservative_fallback=True,
+                  candidate_coverage=candidate)
     print(json.dumps(result, indent=2, sort_keys=True))
 
 

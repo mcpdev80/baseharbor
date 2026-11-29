@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run candidate-added validation checks without making them merge-required."""
+"""Run candidate-added validation checks alongside the trusted plan."""
 import argparse
 import json
 import os
@@ -80,10 +80,15 @@ def main(argv=None):
                         '--diff', str(args.diff.resolve()),
                         '--requirements', str(root / 'scripts/release-requirements.json'),
                         '--mapping', str(root / 'scripts/pr-gate-map-v1.json')]
+        help_result = run([sys.executable, str(root / 'scripts/pr-gate-plan.py'), '--help'],
+                          root, environment)
+        if help_result.returncode == 0 and '--candidate-coverage' in help_result.stdout:
+            plan_command.extend(['--candidate-coverage',
+                                 str(root / 'scripts/pr-gate-coverage.json')])
         planned = run(plan_command, root, environment)
         if planned.returncode:
             report(args.summary, [
-                'Candidate planner: FAIL (the required base plan is unaffected).',
+                'Candidate planner: FAIL.',
                 'Candidate plan reproduction: `python3 scripts/pr-gate-plan.py --diff pr-diff.json`.',
                 '```text', planned.stdout.rstrip(), '```',
             ])
@@ -106,16 +111,15 @@ def main(argv=None):
                 not all(isinstance(gate, str) for gate in base_gates)):
             raise ValueError('plan selected gates must be string lists')
         gates = sorted(set(candidate_gates) - set(base_gates))
+        if gates:
+            raise ValueError('candidate-only gates lack a trusted executable route: ' +
+                             ', '.join(gates))
         if not checks:
-            lines = ['No candidate-added validation checks. The trusted base plan remains the only merge requirement.']
-            if gates:
-                lines.extend(['', 'Candidate-added native gates are advisory: ' + ', '.join(gates),
-                              'Exercise them in candidate workflow jobs; do not add them to PR Selected Checks.'])
-            report(args.summary, lines)
+            report(args.summary, ['No candidate-added validation checks. The trusted base plan remains mandatory.'])
             return 0
 
-        lines = ['The trusted base plan remains the only merge requirement.',
-                 'Candidate-added validation checks run here as advisory checks.']
+        lines = ['The trusted base plan remains mandatory.',
+                 'Candidate-added validation checks are required.']
         results = execute_checks(checks, root, environment)
         for result in results:
             status = 'PASS' if result['returncode'] == 0 else 'FAIL'
@@ -124,14 +128,11 @@ def main(argv=None):
             if result['output'].strip():
                 lines.extend(['', '```text', result['output'].rstrip(), '```'])
         failed = any(result['returncode'] != 0 for result in results)
-        if gates:
-            lines.extend(['', 'Candidate-added native gates are advisory: ' + ', '.join(gates),
-                          'Exercise them in candidate workflow jobs; do not add them to PR Selected Checks.'])
         report(args.summary, lines)
         return 1 if failed else 0
     except (OSError, ValueError, json.JSONDecodeError) as error:
         report(args.summary, [
-            'Candidate advisory setup/planning: FAIL (the required base plan is unaffected).',
+            'Candidate validation setup/planning: FAIL.',
             'Inspect the candidate plan input and reproduce with `scripts/ci-fast-check.sh`.',
             '```text', str(error), '```',
         ])

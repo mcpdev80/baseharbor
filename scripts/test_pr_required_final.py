@@ -126,9 +126,104 @@ class FinalChecks(unittest.TestCase):
         self.assertEqual([], final.verify(self.plan, self.needs))
         self.assertNotEqual([], final.verify(candidate_plan, self.needs))
 
-    def test_candidate_added_job_failure_is_not_part_of_base_workflow_requirements(self):
-        self.needs['pr_candidate_advisory'] = {'result': 'failure'}
+    def test_trusted_native_floor_rejects_missing_matrix_members(self):
+        self.plan['trusted_native_floor'] = ['native/docker/a', 'native/podman/a']
+        self.needs['pr_native_impact'] = {
+            'result': 'success', 'outputs': {'matrix':
+                '{"include":[{"id":"native/docker/a","runtime":"docker"}]}'}
+        }
+        self.needs['pr_native_selected'] = {'result': 'success'}
+        self.assertIn('native matrix omits trusted minimum',
+                      final.verify(self.plan, self.needs))
+        self.needs['pr_native_impact']['outputs']['matrix'] = (
+            '{"include":[{"id":"native/docker/a","runtime":"docker"},{"id":"native/podman/a","runtime":"podman"}]}')
         self.assertEqual([], final.verify(self.plan, self.needs))
+        self.needs['pr_native_selected']['result'] = 'skipped'
+        self.assertIn('trusted minimum native checks did not succeed',
+                      final.verify(self.plan, self.needs))
+
+    def test_trusted_floor_rejects_missing_runtime_matrix_member(self):
+        self.plan['trusted_native_floor'] = ['native/docker/a']
+        self.plan['selected_gates'] = ['atomic/docker/data-capabilities']
+        self.needs['pr_native_impact'] = {
+            'result': 'success', 'outputs': {'matrix':
+                '{"include":[{"id":"native/docker/a","runtime":"docker"}]}'}}
+        self.needs['pr_native_selected'] = {'result': 'success'}
+        self.needs['pr_plan']['outputs'] = {'runtime_matrix': '{"include":[]}'}
+        self.needs['pr_candidate'] = {'result': 'success'}
+        self.needs['pr_runner_interface'] = {'result': 'success'}
+        self.needs['pr_runtime_selected'] = {'result': 'success'}
+        self.needs['pr_demo_pin'] = {'result': 'success'}
+        self.plan['required_consumer_dependencies'] = ['core']
+        self.assertIn('runtime_matrix does not match trusted selected gates',
+                      final.verify(self.plan, self.needs))
+        self.needs['pr_plan']['outputs']['runtime_matrix'] = (
+            '{"include":[{"id":"atomic/docker/data-capabilities","runtime":"docker","gate":"data-capabilities"}]}')
+        self.assertEqual([], final.verify(self.plan, self.needs))
+
+    def test_trusted_native_floor_rejects_wrong_runtime(self):
+        self.plan['trusted_native_floor'] = ['native/docker/a']
+        self.needs['pr_native_impact'] = {
+            'result': 'success', 'outputs': {'matrix':
+                '{"include":[{"id":"native/docker/a","runtime":"podman"}]}'}}
+        self.needs['pr_native_selected'] = {'result': 'success'}
+        self.assertIn('native matrix runtime does not match check ID',
+                      final.verify(self.plan, self.needs))
+
+    def test_trusted_floor_rejects_skipped_public_contracts(self):
+        self.plan['trusted_native_floor'] = ['native/docker/a']
+        self.plan['deferred_integration_gates'] = ['integration/static/public-contracts']
+        self.needs['pr_native_impact'] = {
+            'result': 'success', 'outputs': {'matrix':
+                '{"include":[{"id":"native/docker/a","runtime":"docker"}]}'}}
+        self.needs['pr_native_selected'] = {'result': 'success'}
+        self.needs['pr_public_contracts'] = {'result': 'skipped'}
+        self.assertIn('trusted public contracts check did not succeed',
+                      final.verify(self.plan, self.needs))
+        self.needs['pr_public_contracts']['result'] = 'success'
+        self.assertEqual([], final.verify(self.plan, self.needs))
+
+    def test_expected_executor_matrix_rejects_missing_skipped_and_wrong_inputs(self):
+        gate = 'adoption/conformance'
+        descriptor = {'gate_id': gate, 'executor': 'pr_focused_union_gate',
+                      'runtime': 'static', 'kind': 'adoption', 'gate': 'conformance'}
+        self.plan['selected_gates'] = [gate]
+        self.plan['expected_executors'] = {gate: descriptor}
+        # The executor-aware plan is checked independently of legacy gate kinds.
+        self.needs['pr_focused_union_gate'] = {'result': 'success'}
+        row = {'id': gate, 'executor': 'pr_focused_union_gate',
+               'runtime': 'static', 'kind': 'adoption', 'gate': 'conformance'}
+        import json
+        self.needs['pr_plan']['outputs'] = {
+            'focused_union_matrix': json.dumps({'include': [row]})}
+        errors = final.verify(self.plan, self.needs)
+        self.assertEqual([], errors)
+        self.needs['pr_focused_union_gate']['result'] = 'skipped'
+        self.assertIn('selected gate executor did not succeed: ' + gate,
+                      final.verify(self.plan, self.needs))
+        row['runtime'] = 'podman'
+        self.needs['pr_plan']['outputs']['focused_union_matrix'] = json.dumps({'include': [row]})
+        self.assertIn('focused union matrix differs from trusted executor: ' + gate,
+                      final.verify(self.plan, self.needs))
+        self.needs['pr_plan']['outputs']['focused_union_matrix'] = json.dumps({'include': []})
+        self.assertIn('focused union matrix omits or duplicates selected gates',
+                      final.verify(self.plan, self.needs))
+
+    def test_selected_public_contracts_executor_is_required_even_if_staged_separately(self):
+        gate = 'integration/static/public-contracts'
+        self.plan['deferred_integration_gates'] = [gate]
+        self.plan['expected_gate_ids'] = [gate]
+        self.plan['expected_executors'] = {
+            gate: {'gate_id': gate, 'executor': 'pr_public_contracts'}}
+        self.needs['pr_public_contracts'] = {'result': 'skipped'}
+        self.assertIn('selected gate executor did not succeed: ' + gate,
+                      final.verify(self.plan, self.needs))
+        self.needs['pr_public_contracts']['result'] = 'success'
+        self.assertEqual([], final.verify(self.plan, self.needs))
+
+    def test_candidate_added_job_failure_blocks_final_result(self):
+        self.needs['pr_candidate_advisory'] = {'result': 'failure'}
+        self.assertTrue(final.verify(self.plan, self.needs))
 
     def test_optional_failure_in_the_final_dependency_graph_is_not_ignored(self):
         self.needs['pr_demo_pin'] = {'result': 'failure'}

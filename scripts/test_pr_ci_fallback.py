@@ -34,6 +34,142 @@ def changes(path):
 
 
 class ConservativeFallbackTests(unittest.TestCase):
+    def test_same_pr_source_uses_additive_candidate_coverage_with_broad_floor(self):
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        candidate = copy.deepcopy(trusted)
+        candidate['components'].append({
+            'id': 'source.internal_coreupdate_ha_spilo_compose_go',
+            'path': 'internal/coreupdate/ha_spilo_compose.go',
+            'surfaces': ['source.gate.atomic.docker.data.capabilities',
+                         'source.gate.atomic.podman.data.capabilities'],
+        })
+        result = planner.plan(
+            changes('internal/coreupdate/ha_spilo_compose.go'),
+            CATALOG, GATE_MAPPING, conservative_fallback=True,
+            candidate_coverage=candidate)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertIn('atomic/docker/data-capabilities', result['selected_gates'])
+        self.assertTrue({'go-unit-tests', 'go-vet', 'go-build'} <=
+                        {row['id'] for row in result['required_validation_checks']})
+
+    def test_candidate_cannot_replace_trusted_gates_or_existing_source_ownership(self):
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        candidate = copy.deepcopy(trusted)
+        candidate['gates'] = []
+        candidate['packages'] = []
+        candidate['components'] = [{
+            'id': 'source.internal_coreupdate_ha_spilo_compose_go',
+            'path': 'internal/coreupdate/ha_spilo_compose.go',
+            'surfaces': ['source.gate.atomic.docker.data.capabilities'],
+        }]
+        merged = planner.candidate_source_additions(
+            trusted, candidate, ['internal/coreupdate/ha_spilo_compose.go'], CATALOG)
+        self.assertEqual(trusted['gates'], merged['gates'])
+        self.assertEqual(trusted['packages'], merged['packages'])
+        self.assertEqual(trusted['components'], merged['components'][:-1])
+
+    def test_mixed_pr_keeps_trusted_existing_gate_when_candidate_removes_it(self):
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        candidate = copy.deepcopy(trusted)
+        candidate['components'] = [{
+            'id': 'source.internal_coreupdate_ha_spilo_compose_go',
+            'path': 'internal/coreupdate/ha_spilo_compose.go',
+            'surfaces': ['source.gate.atomic.docker.observability'],
+        }]
+        candidate['gates'] = []
+        diff = changes('cmd/baha/app_broker.go')
+        diff['changes'].append({'status': 'added',
+                                'path': 'internal/coreupdate/ha_spilo_compose.go'})
+        result = planner.plan(diff, CATALOG, GATE_MAPPING,
+                              conservative_fallback=True, candidate_coverage=candidate)
+        self.assertIn('atomic/docker/data-capabilities', result['selected_gates'])
+        self.assertIn('atomic/docker/observability', result['selected_gates'])
+
+    def test_candidate_workflow_is_backward_compatible_and_uses_verified_candidate(self):
+        ci = yaml.safe_load((ROOT.parent / '.github/workflows/ci.yml').read_text())
+        step = next(step for step in ci['jobs']['pr_plan']['steps']
+                    if step.get('id') == 'plan')
+        script = step['run']
+        self.assertIn('pr-gate-plan.py" --help', script)
+        self.assertIn('$INTEGRATION_SHA:scripts/pr-gate-coverage.json', script)
+        self.assertIn('--candidate-coverage', script)
+        self.assertIn('candidate_args[@]', script)
+
+    def test_focused_static_gates_have_artifact_directory(self):
+        ci = yaml.safe_load((ROOT.parent / '.github/workflows/ci.yml').read_text())
+        steps = ci['jobs']['pr_focused_union_gate']['steps']
+        static = next(step for step in steps
+                      if step.get('name') == 'Prepare exact Demo checkout for static gates')
+        self.assertIn('mkdir -p "$RUNNER_TEMP/pr-union-artifacts"', static['run'])
+        self.assertIn('ARTIFACT_DIR=$RUNNER_TEMP/pr-union-artifacts', static['run'])
+
+    def test_candidate_cannot_remove_trusted_area_floor(self):
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        candidate = copy.deepcopy(trusted)
+        path = 'internal/coreupdate/ha_spilo_compose.go'
+        candidate['components'].append({
+            'id': 'source.internal_coreupdate_ha_spilo_compose_go',
+            'path': path, 'surfaces': ['source.gate.atomic.docker.observability'],
+        })
+        area_gates, native = planner._coverage_module().trusted_new_source_floor(
+            [path], trusted)
+        release_only = {'atomic/static/shell-ux', 'atomic/static/ci-fast-check',
+                        'atomic/static/mcp'}
+        expected = {row['id'] for row in trusted['gates']
+                    if row.get('selection_scope', 'focused') == 'focused'
+                    and row['id'] not in release_only
+                    and not row['id'].startswith('journey/')}
+        self.assertEqual(expected, set(area_gates))
+        self.assertTrue(native)
+        result = planner.plan(changes(path), CATALOG, GATE_MAPPING,
+                              conservative_fallback=True, candidate_coverage=candidate)
+        self.assertTrue(set(area_gates) <= set(result['selected_gates']))
+
+    def test_unknown_source_floor_has_an_executable_pr_stage(self):
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        candidate = copy.deepcopy(trusted)
+        path = 'internal/coreupdate/ha_spilo_compose.go'
+        candidate['components'].append({
+            'id': 'source.internal_coreupdate_ha_spilo_compose_go',
+            'path': path,
+            'surfaces': ['source.gate.atomic.docker.data.capabilities',
+                         'source.gate.atomic.podman.data.capabilities'],
+        })
+        plan = planner.plan(changes(path), CATALOG, GATE_MAPPING,
+                            conservative_fallback=True, candidate_coverage=candidate)
+        plan['required_consumer_dependencies'] = []
+        stage_spec = importlib.util.spec_from_file_location(
+            'stage_boundary', ROOT / 'pr-stage-boundary.py')
+        stage = importlib.util.module_from_spec(stage_spec)
+        stage_spec.loader.exec_module(stage)
+        staged = stage.stage(plan)
+        self.assertEqual('resolved', staged['coverage_status'])
+        self.assertTrue(staged['selected_gates'])
+
+    def test_candidate_source_rejects_unknown_or_missing_trusted_gate(self):
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        candidate = copy.deepcopy(trusted)
+        path = 'internal/coreupdate/ha_spilo_compose.go'
+        candidate['components'].append({
+            'id': 'source.internal_coreupdate_ha_spilo_compose_go',
+            'path': path, 'surfaces': ['candidate.untrusted.surface'],
+        })
+        with self.assertRaises(ValueError):
+            planner.candidate_source_additions(trusted, candidate, [path], CATALOG)
+        unchanged = planner.candidate_source_additions(
+            trusted, candidate, ['internal/new/missing.go'], CATALOG)
+        self.assertEqual(trusted['components'], unchanged['components'])
+
+    def test_missing_candidate_source_row_uses_trusted_floor(self):
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        path = 'internal/new/missing.go'
+        result = planner.plan(changes(path), CATALOG, GATE_MAPPING,
+                              conservative_fallback=True, candidate_coverage=trusted)
+        area, native = planner._coverage_module().trusted_new_source_floor([path], trusted)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertTrue(set(area) <= set(result['selected_gates']))
+        self.assertEqual(set(native), set(result['trusted_native_floor']))
+
     def test_advisory_delta_runs_new_or_changed_commands_not_owner_text(self):
         base = {'schema': 'baseharbor.pr-gate-plan/v1',
                 'required_validation_checks': [
@@ -59,6 +195,50 @@ class ConservativeFallbackTests(unittest.TestCase):
         self.assertIn('candidate-pass', results[0]['output'])
         self.assertIn('candidate-fail', results[1]['output'])
         self.assertIn('no executable command', results[2]['output'])
+
+    def test_candidate_only_gate_without_executable_route_fails(self):
+        diff = changes('scripts/new_ci_check.py')
+        base = {'schema': 'baseharbor.pr-gate-plan/v1',
+                'target_base_sha': diff['target_base_sha'],
+                'head_sha': diff['head_sha'], 'integration_sha': diff['integration_sha'],
+                'coverage_status': 'resolved', 'required_validation_checks': [],
+                'selected_gates': []}
+        candidate = {**base, 'selected_gates': ['atomic/docker/data-capabilities']}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base_path, diff_path, summary = root/'base.json', root/'diff.json', root/'summary.md'
+            base_path.write_text(json.dumps(base))
+            diff_path.write_text(json.dumps(diff))
+            output = subprocess.CompletedProcess([], 0, json.dumps(candidate))
+            with patch.object(candidate_advisory, 'run', return_value=output):
+                rc = candidate_advisory.main([
+                    '--base-plan', str(base_path), '--diff', str(diff_path),
+                    '--repository', str(ROOT.parent), '--summary', str(summary)])
+            self.assertEqual(1, rc)
+            self.assertIn('candidate-only gates lack a trusted executable route', summary.read_text())
+
+    def test_failed_candidate_added_validation_blocks(self):
+        diff = changes('scripts/new_ci_check.py')
+        base = {'schema': 'baseharbor.pr-gate-plan/v1',
+                'target_base_sha': diff['target_base_sha'],
+                'head_sha': diff['head_sha'], 'integration_sha': diff['integration_sha'],
+                'coverage_status': 'resolved', 'required_validation_checks': [],
+                'selected_gates': []}
+        candidate = {**base, 'required_validation_checks': [
+            {'id': 'new-check', 'command': 'exit 17'}]}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base_path, diff_path, summary = root/'base.json', root/'diff.json', root/'summary.md'
+            base_path.write_text(json.dumps(base))
+            diff_path.write_text(json.dumps(diff))
+            outputs = [subprocess.CompletedProcess([], 0, json.dumps(candidate)),
+                       subprocess.CompletedProcess([], 17, 'failed candidate check')]
+            with patch.object(candidate_advisory, 'run', side_effect=outputs):
+                rc = candidate_advisory.main([
+                    '--base-plan', str(base_path), '--diff', str(diff_path),
+                    '--repository', str(ROOT.parent), '--summary', str(summary)])
+            self.assertEqual(1, rc)
+            self.assertIn('FAIL', summary.read_text())
 
     def test_candidate_advisory_main_replans_exact_diff_and_reports_empty_delta(self):
         source_diff = changes('docs/guide.md')

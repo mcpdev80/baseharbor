@@ -24,6 +24,12 @@ def load_validator():
 def resolve_matrix(changed_paths: list[str], coverage: dict) -> dict:
     validator = load_validator()
     ids = validator.resolve_native_checks(changed_paths, coverage)
+    _, unowned = validator.resolve_covered_gates(changed_paths, coverage)
+    new_sources = [path for path in unowned
+                   if path.startswith('cmd/') or path.startswith('internal/')]
+    if new_sources:
+        _, native_floor = validator.trusted_new_source_floor(new_sources, coverage)
+        ids = sorted(set(ids) | set(native_floor))
     definitions = {row['id']: row for row in coverage.get('native_checks', [])}
     include = []
     for gate_id in ids:
