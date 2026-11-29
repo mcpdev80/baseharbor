@@ -11,7 +11,7 @@ BASE_WORKFLOW_JOBS = (
     'pr_candidate', 'pr_consumer_pins', 'pr_demo_pin', 'pr_runner_interface',
     'pr_runtime_selected', 'pr_selected_integration', 'pr_public_contracts',
     'pr_owner_node_native', 'pr_native_impact', 'pr_native_selected', 'pr_unit_shards',
-    'pr_candidate_advisory',
+    'pr_candidate_advisory', 'pr_focused_union_gate',
 )
 CORELESS_LIFECYCLE_GATES = {
     'integration/docker/coreless-lifecycle',
@@ -100,12 +100,47 @@ def verify(base_plan, needs, *, head=None, integration=None):
                         break
             except (KeyError, TypeError, ValueError, json.JSONDecodeError):
                 errors.append(output + ' unavailable')
-    if native_floor is not None:
-        deferred_public = base_plan.get('deferred_integration_gates', [])
-        if (isinstance(deferred_public, list) and
-                'integration/static/public-contracts' in set(gates) | set(deferred_public)):
-            if needs.get('pr_public_contracts', {}).get('result') != 'success':
-                errors.append('trusted public contracts check did not succeed')
+    deferred_public = base_plan.get('deferred_integration_gates', [])
+    if (isinstance(deferred_public, list) and
+            'integration/static/public-contracts' in set(gates) | set(deferred_public)):
+        if needs.get('pr_public_contracts', {}).get('result') != 'success':
+            errors.append('trusted public contracts check did not succeed')
+    executors = base_plan.get('expected_executors')
+    if executors is not None:
+        allowed = {'pr_runtime_selected', 'pr_selected_integration',
+                   'pr_public_contracts', 'pr_focused_union_gate'}
+        if not isinstance(executors, dict) or set(executors) != set(gates):
+            errors.append('trusted executor set does not match selected gates')
+        else:
+            extra = {}
+            for gate, descriptor in executors.items():
+                if (not isinstance(descriptor, dict) or descriptor.get('gate_id') != gate
+                        or descriptor.get('executor') not in allowed):
+                    errors.append('invalid trusted executor for: ' + gate)
+                    continue
+                job = descriptor['executor']
+                if needs.get(job, {}).get('result') != 'success':
+                    errors.append('selected gate executor did not succeed: ' + gate)
+                if job == 'pr_focused_union_gate':
+                    extra[gate] = descriptor
+            if extra:
+                try:
+                    matrix = json.loads(needs['pr_plan']['outputs']['focused_union_matrix'])
+                    rows = matrix['include']
+                    if not isinstance(rows, list) or any(
+                            not isinstance(row, dict) or not isinstance(row.get('id'), str)
+                            for row in rows):
+                        raise ValueError('invalid focused union matrix')
+                    actual = {row['id']: row for row in rows}
+                    if len(actual) != len(rows) or set(actual) != set(extra):
+                        errors.append('focused union matrix omits or duplicates selected gates')
+                    else:
+                        for gate, descriptor in extra.items():
+                            if any(actual[gate].get(key) != descriptor.get(key)
+                                   for key in ('runtime', 'kind', 'gate', 'executor')):
+                                errors.append('focused union matrix differs from trusted executor: ' + gate)
+                except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                    errors.append('focused union matrix unavailable')
     required = set(BASE_JOBS)
     if set(gates) & CORELESS_LIFECYCLE_GATES:
         required.update(('pr_selected_integration', 'pr_demo_pin'))
@@ -139,6 +174,9 @@ def verify(base_plan, needs, *, head=None, integration=None):
             required.add('pr_public_contracts')
         elif gate in CORELESS_LIFECYCLE_GATES:
             pass
+        elif (isinstance(executors, dict) and isinstance(executors.get(gate), dict)
+              and executors[gate].get('executor') == 'pr_focused_union_gate'):
+            required.add('pr_focused_union_gate')
         else:
             errors.append('selected gate has no workflow executor: ' + gate)
     if 'pr_runtime_selected' in required or 'pr_public_contracts' in required:

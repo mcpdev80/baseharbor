@@ -145,6 +145,23 @@ class CheckRoutingTests(unittest.TestCase):
         self.assertIn('git cat-file -e "$controller:scripts/pr-union-executors.py"', workflow)
         self.assertIn('git cat-file -e "$stage_controller:scripts/pr-union-executors.py"', workflow)
 
+    def test_focused_union_job_uses_trusted_registry_and_blocking_matrix(self):
+        job = self.ci['jobs']['pr_focused_union_gate']
+        final = self.ci['jobs']['pr_selected_final']
+        self.assertIn('pr_focused_union_gate', final['needs'])
+        self.assertFalse(job.get('continue-on-error', False))
+        self.assertEqual('read', job['permissions']['contents'])
+        steps = job['steps']
+        load = next(step['run'] for step in steps
+                    if step.get('name') == 'Load trusted runner and registry')
+        self.assertIn('git show "$CONTROLLER_SHA:scripts/pr-focused-union-gate.sh"', load)
+        self.assertIn('git show "$CONTROLLER_SHA:scripts/pr-union-executors.py"', load)
+        self.assertIn('BASEHARBOR_TRUSTED_REGISTRY=', load)
+        run = next(step['run'] for step in steps
+                   if step.get('name') == 'Execute trusted focused gate')
+        self.assertIn('"$GATE_ID"', run)
+        self.assertNotIn('matrix.command', run)
+
     def test_final_check_uses_exact_stacked_pr_base_not_develop(self):
         final = self.ci['jobs']['pr_selected_final']
         step = next(step for step in final['steps']

@@ -780,6 +780,8 @@ jobs:
       trusted_base_sha: ${{ steps.plan.outputs.trusted_base_sha }}
       controller_sha: ${{ steps.plan.outputs.controller_sha }}
       candidate_advisory_required: ${{ steps.plan.outputs.candidate_advisory_required }}
+      focused_union_matrix: ${{ steps.plan.outputs.focused_union_matrix }}
+      focused_union_required: ${{ steps.plan.outputs.focused_union_required }}
       source_pin_validation: ${{ steps.source_pin.outputs.source_pin_validation }}
       source_pin_release: ${{ steps.source_pin.outputs.source_pin_release }}
     steps:
@@ -896,6 +898,10 @@ jobs:
           git show "$controller:scripts/pr-selected-runtime-matrix.py" > "$RUNNER_TEMP/pr-selected-runtime-matrix.py"
           python3 "$RUNNER_TEMP/pr-selected-runtime-matrix.py" --plan pr-plan.json --requirements scripts/release-requirements.json > "$RUNNER_TEMP/pr-runtime-matrix.json"
           echo "runtime_matrix=$(python3 -c 'import json,sys; print(json.dumps({"include":json.load(open(sys.argv[1]))["include"]},separators=(",",":")))' "$RUNNER_TEMP/pr-runtime-matrix.json")" >> "$GITHUB_OUTPUT"
+          focused_union_matrix="$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); rows=[r for r in p.get("executor_include",[]) if r.get("executor")=="pr_focused_union_gate"]; print(json.dumps({"include":rows},separators=(",",":")))' "$RUNNER_TEMP/pr-runtime-matrix.json")"
+          focused_union_required="$(python3 -c 'import json,sys; print("true" if json.loads(sys.argv[1])["include"] else "false")' "$focused_union_matrix")"
+          echo "focused_union_matrix=$focused_union_matrix" >> "$GITHUB_OUTPUT"
+          echo "focused_union_required=$focused_union_required" >> "$GITHUB_OUTPUT"
           echo "integration_matrix=$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(json.dumps({"include":p.get("integration_include",[{"id":"not-required","runtime":"static","gate":"not-required"}])},separators=(",",":")))' "$RUNNER_TEMP/pr-runtime-matrix.json")" >> "$GITHUB_OUTPUT"
           integration_required="$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1])).get("integration_required",False) else "false")' "$RUNNER_TEMP/pr-runtime-matrix.json")"
           echo "integration_required=$integration_required" >> "$GITHUB_OUTPUT"
@@ -915,7 +921,7 @@ jobs:
           # trusted planner. Unsupported integration gates remain deferred.
           runtime_required="$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1]))["required"] else "false")' "$RUNNER_TEMP/pr-runtime-matrix.json")"
           echo "runtime_required=$runtime_required" >> "$GITHUB_OUTPUT"
-          public_contracts_required="$(python3 -c 'import json; p=json.load(open("pr-plan.json")); gates=p.get("selected_gates",[])+p.get("deferred_integration_gates",[]); print("true" if p.get("trusted_native_floor") and "integration/static/public-contracts" in gates else "false")')"
+          public_contracts_required="$(python3 -c 'import json; p=json.load(open("pr-plan.json")); gates=p.get("selected_gates",[])+p.get("deferred_integration_gates",[]); print("true" if "integration/static/public-contracts" in gates else "false")')"
           echo "public_contracts_required=$public_contracts_required" >> "$GITHUB_OUTPUT"
       - name: Preserve exact verified diff for advisory candidate checks
         run: cp "$RUNNER_TEMP/pr-diff.json" pr-diff.json
@@ -965,7 +971,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${{ steps.plan.outputs.runtime_required }}" != true ] && [ "${{ steps.plan.outputs.integration_required }}" != true ] && [ "${{ steps.plan.outputs.public_contracts_required }}" != true ]; then
+          if [ "${{ steps.plan.outputs.runtime_required }}" != true ] && [ "${{ steps.plan.outputs.integration_required }}" != true ] && [ "${{ steps.plan.outputs.public_contracts_required }}" != true ] && [ "${{ steps.plan.outputs.focused_union_required }}" != true ]; then
             echo "sha=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -1139,7 +1145,7 @@ jobs:
     needs: pr_plan
     outputs:
       demo_ref: ${{ steps.verify.outputs.demo_ref }}
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && (needs.pr_plan.outputs.runtime_required == 'true' || needs.pr_plan.outputs.integration_required == 'true' || needs.pr_plan.outputs.public_contracts_required == 'true' || needs.pr_plan.outputs.source_pin_validation == 'true')
+    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && (needs.pr_plan.outputs.runtime_required == 'true' || needs.pr_plan.outputs.integration_required == 'true' || needs.pr_plan.outputs.public_contracts_required == 'true' || needs.pr_plan.outputs.focused_union_required == 'true' || needs.pr_plan.outputs.source_pin_validation == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -1488,6 +1494,73 @@ jobs:
             --gate integration/static/public-contracts \
             --candidate "$CORE_SHA" --demo "$DEMO_SHA" --tag v0.4.26 \
             --output "$RUNNER_TEMP/integration-public-contracts"
+  pr_focused_union_gate:
+    name: PR · Focused gate · ${{ matrix.id }}
+    needs: [pr_plan, pr_demo_pin]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.outputs.focused_union_required == 'true' && needs.pr_demo_pin.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.pr_plan.outputs.focused_union_matrix) }}
+    runs-on: ${{ matrix.runtime == 'podman' && 'ubuntu-26.04' || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      GATE_ID: ${{ matrix.id }}
+      GATE_KIND: ${{ matrix.kind }}
+      GATE_NAME: ${{ matrix.gate }}
+      GATE_RUNTIME: ${{ matrix.runtime }}
+      CONTROLLER_SHA: ${{ needs.pr_plan.outputs.controller_sha }}
+      BASEHARBOR_UNION_CANDIDATE_SHA: ${{ github.sha }}
+      BASEHARBOR_UNION_DEMO_SHA: ${{ needs.pr_demo_pin.outputs.demo_ref }}
+      BASEHARBOR_TEST_RUNTIME: ${{ matrix.runtime }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Load trusted runner and registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASEHARBOR_UNION_CANDIDATE_SHA"
+          [[ "$CONTROLLER_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git fetch --no-tags origin "$CONTROLLER_SHA"
+          git show "$CONTROLLER_SHA:scripts/pr-focused-union-gate.sh" > "$RUNNER_TEMP/pr-focused-union-gate.sh"
+          git show "$CONTROLLER_SHA:scripts/pr-union-executors.py" > "$RUNNER_TEMP/pr-union-executors.py"
+          echo "BASEHARBOR_TRUSTED_REGISTRY=$RUNNER_TEMP/pr-union-executors.py" >> "$GITHUB_ENV"
+      - name: Prepare runtime
+        if: matrix.runtime != 'static'
+        run: |
+          bash scripts/ci-core-rootless-runtime.sh
+          bash scripts/ci-install-oras.sh
+      - name: Prepare exact Demo checkout for static gates
+        if: matrix.kind == 'static'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASEHARBOR_UNION_DEMO_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git init "$RUNNER_TEMP/pr-union-demo"
+          git -C "$RUNNER_TEMP/pr-union-demo" fetch --no-tags https://github.com/mcpdev80/baseharbor-demo.git "$BASEHARBOR_UNION_DEMO_SHA"
+          git -C "$RUNNER_TEMP/pr-union-demo" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/pr-union-demo" rev-parse HEAD)" = "$BASEHARBOR_UNION_DEMO_SHA"
+          go build -o "$RUNNER_TEMP/baha-union" ./cmd/baha
+          echo "DEMO_ROOT=$RUNNER_TEMP/pr-union-demo" >> "$GITHUB_ENV"
+          echo "BAHA=$RUNNER_TEMP/baha-union" >> "$GITHUB_ENV"
+      - name: Execute trusted focused gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/pr-focused-union-gate.sh" --kind "$GATE_KIND"             --gate "$GATE_NAME" --runtime "$GATE_RUNTIME" --gate-id "$GATE_ID"
+      - name: Clean runtime
+        if: always() && matrix.runtime != 'static'
+        run: bash scripts/ci-runtime-reset.sh "$GATE_RUNTIME"
+
   pr_runtime_selected:
     name: PR · Selected Runtime
     needs: [pr_plan, pr_candidate, pr_demo_pin, pr_consumer_pins, pr_runner_interface]
@@ -1564,7 +1637,7 @@ jobs:
   # Candidate-added checks augment, and never replace, the trusted base plan.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, pr_focused_union_gate]
     if: always() && github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
