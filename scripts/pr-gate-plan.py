@@ -1457,6 +1457,19 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
             selected.add('integration/static/public-contracts')
+        elif path in ('internal/capability/registry.go',):
+            # 0428-351: provider registry loader raises shared.VersionMismatch
+            # (direction + next-action) on an older/newer registry. Registry version
+            # is a provider/capability data capability; regression runs in the
+            # package's own unit tests and is asserted by
+            # internal/application/provider_registry_test.go (TestCheckReferenceProviderRegistryRejectsCorruptStateBeforeReconcile).
+            # Bind exactly this file to CODE_CHECKS plus the existing atomic
+            # docker/podman data-capabilities release gates. No
+            # internal/capability/* directory fallback.
+            area = 'capability-version-gate'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
         elif path.startswith('internal/capability/'):
             area = 'capability-implementation-unresolved'
             require(CODE_CHECKS)
@@ -1566,6 +1579,29 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.add('atomic/docker/lifecycle')
             selected.add('atomic/podman/lifecycle')
+        elif path in ('internal/application/backup_metadata.go',
+                      'internal/application/recovery_metadata.go',
+                      'internal/application/update_metadata.go'):
+            # 0428-351: backup/recovery/update metadata loaders raise
+            # shared.VersionMismatch with direction + next-action. Metadata loadability
+            # is a data capability. Bind the exact three files to the package's own Go
+            # unit tests (CODE_CHECKS) plus the existing atomic docker/podman
+            # data-capabilities release gates. Path specific only.
+            area = 'application-state-version-gate'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
+        elif path in ('internal/application/provider_registry.go',
+                      'internal/application/provider_registry_test.go'):
+            # 0428-351 (lane w417-0428-351-vgateerr sole owner; PR #1903/w420 sets no
+            # rows for these). provider_registry.go's Preview loads the registry via
+            # store.Load() raising shared.VersionMismatch; provider_registry_test.go
+            # asserts that rejection. Bind exactly these two files to CODE_CHECKS plus
+            # the existing atomic docker/podman data-capabilities release gates.
+            area = 'application-provider-registry-version-gate'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
