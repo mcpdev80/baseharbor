@@ -266,9 +266,13 @@ func parseWorkloadExecArgs(args []string, commandName string) (selectorArgs []st
 // preserveWorkloadExitStatus keeps the executed command's exit status: a
 // non-zero child exit fails the invocation without losing the code, and the
 // command tree reports the failure as already presented so main does not
-// append a second generic error block. The presented failure is a runtime
-// error, never a usage error, so a rejected child command never maps to the
-// usage exit code.
+// append a second generic error block. The child exit status passes through
+// unchanged, including the reserved usage codes 1 and 2 (card 0428-322): a
+// child may legitimately exit 1 (runtime failure) or 2 (usage error), so the
+// process status alone is no longer proof of a BaseHarbor failure class. The
+// failure is wrapped in cli.Presented, never a cli.UsageError, which keeps a
+// BaseHarbor invocation failure identifiable by its own command context and
+// diagnostics rather than by colliding exit codes.
 func preserveWorkloadExitStatus(runErr error) error {
 	if runErr == nil {
 		return nil

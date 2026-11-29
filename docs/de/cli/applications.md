@@ -94,6 +94,17 @@ eine fehlende Wahl aus demselben geheimnissicheren Read-View, den
   `--cmd` bleibt die separate Form für einen Command-String über die POSIX-Shell
   im Workload. Positionsargumente bleiben direktes argv und ihr Exit-Status wird
   weitergegeben.
+
+  Der Exit-Status des Ausführten wird unverändert übergeben,
+  einschließlich der reservierten Usage-Codes `1` und `2` (Karte 0428-322).
+  Weil ein Child-Prozess beide Werte legal zurückgeben kann, reicht der
+  Prozess-Status allein nicht mehr aus, um eine BaseHarbor-Fehlerklasse zu
+  beweisen: Exit-Code `1` kann ein Runtime-Fehler oder ein
+  Child-Runtime-Fehler sein, Exit-Code `2` kann ein BaseHarbor-Usage-Fehler
+  oder ein Child-Usage-Fehler sein. BaseHarbor-Auslösungsfehler bleiben an
+  ihrem eigenen Command-Kontext und ihrer eigenen Diagnose unterscheidbar,
+  nicht an einem eigenen Exit-Code, damit der Child-Status nicht mit ihnen
+  kollidiert.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` listet nur die URLs
   der Anwendung selbst und die GUI-URLs ihrer gebundenen App-/Shared-Dienste,
   jeweils mit verifiziertem oder ungeprüftem Zugriffsstatus. Nichts wird

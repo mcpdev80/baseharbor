@@ -358,6 +358,31 @@ func TestGuidedExecExitStatusIsPreserved(t *testing.T) {
 	}
 }
 
+// TestGuidedExecExit2Passthrough is the 0428-322 regression for the exit-status
+// collision: a child that exits with the reserved usage code 2 must still be
+// passed through unchanged, and must stay a presented runtime failure rather
+// than mapping to a BaseHarbor usage failure.
+func TestGuidedExecExit2Passthrough(t *testing.T) {
+	failure := preserveWorkloadExitStatus(&exec.ExitError{ProcessState: exitedProcessStateForTest(t, 2)})
+	if failure == nil {
+		t.Fatal("a command exiting 2 must fail the invocation")
+	}
+	var marker *cli.PresentedError
+	if !errors.As(failure, &marker) {
+		t.Fatalf("the child exit 2 must stay a presented failure, got %T", failure)
+	}
+	var usage *cli.UsageError
+	if errors.As(failure, &usage) {
+		t.Fatalf("the child exit 2 must not map to a BaseHarbor usage failure, got %T", usage)
+	}
+	if got := cli.ExitCode(failure); got != 2 {
+		t.Fatalf("the baha process exit status must preserve the child exit code 2: got %d want 2", got)
+	}
+	if !strings.Contains(marker.Err.Error(), "2") {
+		t.Fatalf("the child status must survive in the message: %s", marker.Err.Error())
+	}
+}
+
 func TestGuidedExecNonInteractiveAmbiguityFailsClosed(t *testing.T) {
 	target := configureTestTarget(t)
 	guidedURLFixture(t, target, "api", "worker")

@@ -109,6 +109,15 @@ renders; they never consult a second parallel source of truth.
   `--cmd` remains the separate form for one string run through the workload's
   POSIX shell. Positional commands remain direct argv and preserve their exit
   status.
+
+  The executed command's exit status is passed through unchanged, including the
+  reserved usage codes `1` and `2` (card 0428-322). Because a child may
+  legitimately return either value, the process status alone can no longer
+  prove a BaseHarbor failure class: exit code `1` may be a runtime failure or a
+  child runtime failure, and exit code `2` may be a BaseHarbor usage error or a
+  child usage error. BaseHarbor invocation failures stay distinguishable by
+  their own command context and diagnostics, not by a unique exit code, so the
+  child status never collides with them.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` lists only the
   application's own URLs and the GUI URLs of its bound app/shared services,
   each with its verified/unverified accessibility. Nothing is guessed, invented
