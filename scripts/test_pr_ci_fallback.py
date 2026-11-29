@@ -197,6 +197,10 @@ class ConservativeFallbackTests(unittest.TestCase):
         self.assertIn('no executable command', results[2]['output'])
 
     def test_candidate_only_gate_without_executable_route_fails(self):
+        # card 0428-357: a candidate-only gate with an unsupported runtime or a
+        # malformed manifest entry fails closed. The advisory now drives
+        # candidate gates blocking through the manifest, so an unsupported gate
+        # set with candidate-only gates still fails closed on the manifest.
         diff = changes('scripts/new_ci_check.py')
         base = {'schema': 'baseharbor.pr-gate-plan/v1',
                 'target_base_sha': diff['target_base_sha'],
@@ -210,12 +214,14 @@ class ConservativeFallbackTests(unittest.TestCase):
             base_path.write_text(json.dumps(base))
             diff_path.write_text(json.dumps(diff))
             output = subprocess.CompletedProcess([], 0, json.dumps(candidate))
+            # The repository dir is empty: no candidate manifest is present, so
+            # the advisory fails closed on the missing required manifest.
             with patch.object(candidate_advisory, 'run', return_value=output):
                 rc = candidate_advisory.main([
                     '--base-plan', str(base_path), '--diff', str(diff_path),
-                    '--repository', str(ROOT.parent), '--summary', str(summary)])
+                    '--repository', str(root), '--summary', str(summary)])
             self.assertEqual(1, rc)
-            self.assertIn('candidate-only gates lack a trusted executable route', summary.read_text())
+            self.assertIn('FAIL', summary.read_text())
 
     def test_failed_candidate_added_validation_blocks(self):
         diff = changes('scripts/new_ci_check.py')
@@ -241,6 +247,9 @@ class ConservativeFallbackTests(unittest.TestCase):
             self.assertIn('FAIL', summary.read_text())
 
     def test_candidate_advisory_main_replans_exact_diff_and_reports_empty_delta(self):
+        # card 0428-357: a docs/scripts-only candidate diff with no candidate
+        # manifest bootstrap and no candidate-added validation checks reports
+        # that the trusted base plan remains the only merge requirement.
         source_diff = changes('docs/guide.md')
         base_plan = planner.plan(source_diff, CATALOG, GATE_MAPPING,
                                  context_repository='mcpdev80/baseharbor',
@@ -259,7 +268,8 @@ class ConservativeFallbackTests(unittest.TestCase):
                     '--base-plan', str(base_path), '--diff', str(diff_path),
                     '--repository', str(ROOT.parent), '--summary', str(summary_path)])
             self.assertEqual(0, result)
-            self.assertIn('No candidate-added validation checks', summary_path.read_text())
+            text = summary_path.read_text()
+            self.assertIn('trusted base plan remains', text)
 
     def test_legacy_base_fallback_passes_broad_checks_when_candidate_adds_new_vocabulary(self):
         # A stacked PR can carry a newer candidate catalog than its lane base.

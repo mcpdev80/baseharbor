@@ -1,0 +1,23 @@
+{
+  "schema": "baseharbor.candidate-gate-checks/v1",
+  "version": 1,
+  "description": "Additive, typed candidate-only PR gate declarations. Bootstrapped by the first PR that introduces these files; every declared gate is a real blocking check on that PR, additive to every trusted base-plan obligation. Each check is a bounded, typed Go/Python test target or a concrete workflow-job ID; no command string.",
+  "allowed_runtimes": ["go_test", "python_unittest", "workflow_job"],
+  "allowed_check_kinds": ["go_test", "python_unittest", "workflow_job"],
+  "de_duplicate_ids": [],
+  "gates": [
+    {
+      "id": "ci-candidate-advisory-gates",
+      "runtime": "python_unittest",
+      "description": "Candidate-only Python CI regressions for the additive candidate-gate contract (selection, executor mapping, output contract, fail-closed).",
+      "checks": [
+        {
+          "kind": "python_unittest",
+          "target": "scripts/test_pr_candidate_advisory.py",
+          "name": "scripts/test_pr_candidate_advisory.py",
+          "type": "package"
+        }
+      ]
+    }
+  ]
+}

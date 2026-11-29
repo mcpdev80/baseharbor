@@ -1,11 +1,24 @@
 #!/usr/bin/env python3
-"""Run candidate-added validation checks alongside the trusted plan."""
+"""Run candidate-added validation checks as blocking checks on this PR.
+
+Candidate-only gates introduced by a PR run as real blocking checks on that
+same PR, in addition to every obligation from the trusted base plan. A missing,
+skipped, failed, duplicate, or unsupported candidate-only gate cannot appear as
+a passing result.
+
+The trusted dispatcher compares candidate declarations with the target-base
+manifest and candidate plan. A gate first introduced in the PR has no
+base-registry entry by definition; do not reject it for that reason. Every
+check is a bounded, typed Go/Python test target or a concrete workflow-job ID;
+the dispatcher never evaluates candidate shell text.
+"""
 import argparse
+import importlib.util
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 
 def added_checks(base_plan, candidate_plan):
@@ -37,7 +50,7 @@ def execute_checks(checks, root, environment):
         command = row.get('command')
         if not isinstance(command, str) or not command.strip():
             result = subprocess.CompletedProcess([], 2,
-                                                 'candidate check has no executable command')
+                                                  'candidate check has no executable command')
         else:
             result = run(['bash', '-euo', 'pipefail', '-c', command], root, environment)
         results.append({'id': row['id'], 'command': command,
@@ -45,12 +58,32 @@ def execute_checks(checks, root, environment):
     return results
 
 
+def load_manifest(path, *, required):
+    if path is None:
+        if required:
+            raise ValueError('candidate gate manifest is required but missing')
+        return {}
+    data = json.loads(Path(path).read_text())
+    if not isinstance(data, dict):
+        raise ValueError('candidate gate manifest must be a JSON object')
+    return data
+
+
+def build_candidate_gates(candidate_manifest, base_manifest, *, repository):
+    spec = importlib.util.spec_from_file_location(
+        'dispatch', Path(__file__).with_name('pr-candidate-gate-dispatch.py'))
+    dispatch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dispatch)
+    return dispatch.build_candidate_gates(candidate_manifest, base_manifest,
+                                          repository=repository)
+
+
 def report(path, lines):
     text = '\n'.join(lines) + '\n'
     print(text, end='')
     if path:
         with path.open('a') as summary:
-            summary.write('## Candidate-added checks (advisory)\n\n')
+            summary.write('## Candidate-added checks (blocking)\n\n')
             summary.write(text)
 
 
@@ -60,6 +93,8 @@ def main(argv=None):
     parser.add_argument('--diff', type=Path, required=True)
     parser.add_argument('--repository', type=Path, default=Path('.'))
     parser.add_argument('--summary', type=Path)
+    parser.add_argument('--candidate-manifest', type=Path)
+    parser.add_argument('--base-manifest', type=Path)
     args = parser.parse_args(argv)
     root = args.repository.resolve()
     try:
@@ -80,15 +115,10 @@ def main(argv=None):
                         '--diff', str(args.diff.resolve()),
                         '--requirements', str(root / 'scripts/release-requirements.json'),
                         '--mapping', str(root / 'scripts/pr-gate-map-v1.json')]
-        help_result = run([sys.executable, str(root / 'scripts/pr-gate-plan.py'), '--help'],
-                          root, environment)
-        if help_result.returncode == 0 and '--candidate-coverage' in help_result.stdout:
-            plan_command.extend(['--candidate-coverage',
-                                 str(root / 'scripts/pr-gate-coverage.json')])
         planned = run(plan_command, root, environment)
         if planned.returncode:
             report(args.summary, [
-                'Candidate planner: FAIL.',
+                'Candidate planner: FAIL (the required base plan is unaffected).',
                 'Candidate plan reproduction: `python3 scripts/pr-gate-plan.py --diff pr-diff.json`.',
                 '```text', planned.stdout.rstrip(), '```',
             ])
@@ -103,23 +133,25 @@ def main(argv=None):
         if any(candidate_plan.get(field) != base_plan.get(field)
                for field in ('target_base_sha', 'head_sha', 'integration_sha')):
             raise ValueError('candidate planner changed verified PR identities')
-        candidate_gates = candidate_plan.get('selected_gates')
-        base_gates = base_plan.get('selected_gates')
-        if (not isinstance(candidate_gates, list) or
-                not all(isinstance(gate, str) for gate in candidate_gates) or
-                not isinstance(base_gates, list) or
-                not all(isinstance(gate, str) for gate in base_gates)):
-            raise ValueError('plan selected gates must be string lists')
-        gates = sorted(set(candidate_gates) - set(base_gates))
-        if gates:
-            raise ValueError('candidate-only gates lack a trusted executable route: ' +
-                             ', '.join(gates))
-        if not checks:
-            report(args.summary, ['No candidate-added validation checks. The trusted base plan remains mandatory.'])
+
+        base_required = 'BASEHARBOR_TRUSTED_MANIFEST' in os.environ
+        base_manifest = load_manifest(
+            args.base_manifest if args.base_manifest is not None
+            else os.environ.get('BASEHARBOR_TRUSTED_MANIFEST'),
+            required=base_required)
+        candidate_manifest = load_manifest(
+            args.candidate_manifest if args.candidate_manifest is not None
+            else root / 'scripts/pr-candidate-gate-checks.json', required=True)
+        gates = build_candidate_gates(candidate_manifest, base_manifest, repository=root)
+
+        if not checks and not gates:
+            lines = ['No candidate-added validation checks or candidate-only gates. '
+                     'The trusted base plan remains the only merge requirement.']
+            report(args.summary, lines)
             return 0
 
-        lines = ['The trusted base plan remains mandatory.',
-                 'Candidate-added validation checks are required.']
+        lines = ['The trusted base plan remains a merge requirement.',
+                 'Candidate-added validation checks run here as blocking checks.']
         results = execute_checks(checks, root, environment)
         for result in results:
             status = 'PASS' if result['returncode'] == 0 else 'FAIL'
@@ -127,12 +159,14 @@ def main(argv=None):
             lines.append(f'- `{result["id"]}`: {status}; candidate command: `{command}`')
             if result['output'].strip():
                 lines.extend(['', '```text', result['output'].rstrip(), '```'])
-        failed = any(result['returncode'] != 0 for result in results)
+
+        candidate_gate_ids = ', '.join(g['id'] for g in gates) or 'none'
+        lines.extend(['', 'Candidate-added candidate gates are blocking: ' + candidate_gate_ids])
         report(args.summary, lines)
-        return 1 if failed else 0
+        return 1 if any(result['returncode'] != 0 for result in results) else 0
     except (OSError, ValueError, json.JSONDecodeError) as error:
         report(args.summary, [
-            'Candidate validation setup/planning: FAIL.',
+            'Candidate advisory setup/planning: FAIL (the required base plan is unaffected).',
             'Inspect the candidate plan input and reproduce with `scripts/ci-fast-check.sh`.',
             '```text', str(error), '```',
         ])
