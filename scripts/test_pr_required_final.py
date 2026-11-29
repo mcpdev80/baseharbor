@@ -183,6 +183,32 @@ class FinalChecks(unittest.TestCase):
         self.needs['pr_public_contracts']['result'] = 'success'
         self.assertEqual([], final.verify(self.plan, self.needs))
 
+    def test_expected_executor_matrix_rejects_missing_skipped_and_wrong_inputs(self):
+        gate = 'adoption/conformance'
+        descriptor = {'gate_id': gate, 'executor': 'pr_focused_union_gate',
+                      'runtime': 'static', 'kind': 'adoption', 'gate': 'conformance'}
+        self.plan['selected_gates'] = [gate]
+        self.plan['expected_executors'] = {gate: descriptor}
+        # The executor-aware plan is checked independently of legacy gate kinds.
+        self.needs['pr_focused_union_gate'] = {'result': 'success'}
+        row = {'id': gate, 'executor': 'pr_focused_union_gate',
+               'runtime': 'static', 'kind': 'adoption', 'gate': 'conformance'}
+        import json
+        self.needs['pr_plan']['outputs'] = {
+            'focused_union_matrix': json.dumps({'include': [row]})}
+        errors = final.verify(self.plan, self.needs)
+        self.assertEqual([], errors)
+        self.needs['pr_focused_union_gate']['result'] = 'skipped'
+        self.assertIn('selected gate executor did not succeed: ' + gate,
+                      final.verify(self.plan, self.needs))
+        row['runtime'] = 'podman'
+        self.needs['pr_plan']['outputs']['focused_union_matrix'] = json.dumps({'include': [row]})
+        self.assertIn('focused union matrix differs from trusted executor: ' + gate,
+                      final.verify(self.plan, self.needs))
+        self.needs['pr_plan']['outputs']['focused_union_matrix'] = json.dumps({'include': []})
+        self.assertIn('focused union matrix omits or duplicates selected gates',
+                      final.verify(self.plan, self.needs))
+
     def test_candidate_added_job_failure_blocks_final_result(self):
         self.needs['pr_candidate_advisory'] = {'result': 'failure'}
         self.assertTrue(final.verify(self.plan, self.needs))
