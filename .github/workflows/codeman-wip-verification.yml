@@ -1,0 +1,29 @@
+name: "CI WIP · Focused verification"
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [lane-ci-wip-validation-20261129]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install Python dependencies
+        run: python3 -m pip install PyYAML
+      - name: Check CI planner, native floor and required results
+        run: >-
+          python3 -m unittest
+          scripts.test_pr_ci_fallback
+          scripts.test_pr_native_gate_plan
+          scripts.test_pr_required_final
+          scripts.test_ci_check_routes
