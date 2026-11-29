@@ -231,3 +231,33 @@ func TestRuntimeIdentityWorkloadOverrideUsesServiceScopedTokenForExplicitPermiss
 		t.Fatalf("service-scoped token secret definition missing:\n%s", text)
 	}
 }
+
+// runtimeManifestForCrossPermissionRegression builds a manifest with one
+// runtime permission per capability that both grant the same workload service,
+// which the acceptance rule rejects as an ambiguous cross-permission grant.
+func runtimeManifestForCrossPermissionRegression(t *testing.T) Manifest {
+	t.Helper()
+	m := New("demo", "dev", false, false, true)
+	m = WithRuntimePermission(m, "object-storage.s3/v1", []string{"api"}, "runtime.create")
+	m = WithRuntimePermission(m, "database.sql/v1", []string{"api"}, "runtime.get")
+	return m
+}
+
+func TestRuntimeIdentityWorkloadOverrideRejectsCrossPermissionDuplicateService(t *testing.T) {
+	m := runtimeManifestForCrossPermissionRegression(t)
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected validateRuntimePermissions to reject a service granted under two runtime permissions")
+	}
+}
+
+// TestRuntimeIdentityWorkloadOverrideDistinctServicesRemainsValid confirms the
+// cross-permission guard only rejects the ambiguous duplicate: distinct services
+// in distinct permissions stay valid.
+func TestRuntimeIdentityWorkloadOverrideDistinctServicesRemainsValid(t *testing.T) {
+	m := New("demo", "dev", false, false, true)
+	m = WithRuntimePermission(m, "object-storage.s3/v1", []string{"api"}, "runtime.create")
+	m = WithRuntimePermission(m, "database.sql/v1", []string{"db"}, "runtime.get")
+	if err := m.Validate(); err != nil {
+		t.Fatalf("distinct services in distinct permissions must remain valid, got: %v", err)
+	}
+}
