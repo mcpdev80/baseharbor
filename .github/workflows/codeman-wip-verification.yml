@@ -27,3 +27,6 @@ jobs:
           scripts.test_pr_native_gate_plan
           scripts.test_pr_required_final
           scripts.test_ci_check_routes
+          scripts.test_pr_focused_union_gate
+          scripts.test_pr_stage_boundary
+          scripts.test_pr_selected_runtime_matrix
