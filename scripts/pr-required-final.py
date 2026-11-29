@@ -109,7 +109,16 @@ def verify(base_plan, needs, *, head=None, integration=None):
     if executors is not None:
         allowed = {'pr_runtime_selected', 'pr_selected_integration',
                    'pr_public_contracts', 'pr_focused_union_gate'}
-        if not isinstance(executors, dict) or set(executors) != set(gates):
+        expected_gates = set(gates)
+        deferred = base_plan.get('deferred_integration_gates', [])
+        if isinstance(deferred, list) and 'integration/static/public-contracts' in deferred:
+            expected_gates.add('integration/static/public-contracts')
+        declared = base_plan.get('expected_gate_ids')
+        if declared is not None and (not isinstance(declared, list)
+                                     or len(declared) != len(set(declared))
+                                     or set(declared) != expected_gates):
+            errors.append('trusted expected gate IDs do not match selected gates')
+        if not isinstance(executors, dict) or set(executors) != expected_gates:
             errors.append('trusted executor set does not match selected gates')
         else:
             extra = {}

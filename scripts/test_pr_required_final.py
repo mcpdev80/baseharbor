@@ -209,6 +209,18 @@ class FinalChecks(unittest.TestCase):
         self.assertIn('focused union matrix omits or duplicates selected gates',
                       final.verify(self.plan, self.needs))
 
+    def test_selected_public_contracts_executor_is_required_even_if_staged_separately(self):
+        gate = 'integration/static/public-contracts'
+        self.plan['deferred_integration_gates'] = [gate]
+        self.plan['expected_gate_ids'] = [gate]
+        self.plan['expected_executors'] = {
+            gate: {'gate_id': gate, 'executor': 'pr_public_contracts'}}
+        self.needs['pr_public_contracts'] = {'result': 'skipped'}
+        self.assertIn('selected gate executor did not succeed: ' + gate,
+                      final.verify(self.plan, self.needs))
+        self.needs['pr_public_contracts']['result'] = 'success'
+        self.assertEqual([], final.verify(self.plan, self.needs))
+
     def test_candidate_added_job_failure_blocks_final_result(self):
         self.needs['pr_candidate_advisory'] = {'result': 'failure'}
         self.assertTrue(final.verify(self.plan, self.needs))
