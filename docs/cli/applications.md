@@ -108,11 +108,12 @@ renders; they never consult a second parallel source of truth.
   arguments, including flags such as Python's `-c`, pass through unchanged.
   `--cmd` remains the separate form for one string run through the workload's
   POSIX shell. Positional commands remain direct argv and preserve their exit
-  status. The child's exit code passes through unchanged, including 1 and 2:
-  those codes may therefore also originate from the command itself and are not
-  by themselves a BaseHarbor runtime or usage failure. A BaseHarbor invocation
-  failure (for example an ambiguous or unknown component) is reported through
-  its own command context and diagnostics instead of a different exit code.
+  status. The child's exit code passes through unchanged, including 1 and 2.
+  Exit 2 therefore means either a `baha` usage error or a child exit 2; the
+  two are identified by their diagnostics, not by the exit code. A `baha`
+  usage error (for example an ambiguous or unknown component) is a usage
+  failure; a child status is reported as a presented runtime failure naming
+  the workload exit code.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` lists only the
   application's own URLs and the GUI URLs of its bound app/shared services,
   each with its verified/unverified accessibility. Nothing is guessed, invented
