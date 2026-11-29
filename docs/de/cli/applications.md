@@ -89,7 +89,8 @@ eine fehlende Wahl aus demselben geheimnissicheren Read-View, den
   ausdrücklich statt stillschweigend umgeleitet gemeldet.
 - `baha app exec [--app NAME] [-e ENV|--environment ENV] [COMPONENT | -c NAME] [COMMAND [ARG...]]`
   und `baha app shell [COMPONENT]` teilen sich einen Guided-Exec-Pfad
-  (`runGuidedWorkloadExec`); jede Exit-Status-Aussage unten gilt für beide
+  (`runGuidedWorkloadExec`) — ein Guided-Exec-Pfad, keine zweite
+  Shell-only-Implementierung —; jede Exit-Status-Aussage unten gilt für beide
   Befehle. `exec` öffnet ohne Command
   die Standard-Shell (wie `baha app shell`). Auswahloptionen
   stehen vor dem Command; sobald `COMMAND` beginnt, werden alle folgenden

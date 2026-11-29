@@ -104,8 +104,9 @@ renders; they never consult a second parallel source of truth.
   is reported explicitly with its machine result instead of a silent reroute.
 - `baha app exec [--app NAME] [-e ENV|--environment ENV] [COMPONENT | -c NAME] [COMMAND [ARG...]]`
   and `baha app shell [COMPONENT]` share one guided exec path
-  (`runGuidedWorkloadExec`), so every exit-status statement below applies to
-  both commands. With no command, `exec` opens the default shell (same as
+  (`runGuidedWorkloadExec`) — one guided exec path, not a second shell-only
+  implementation — so every exit-status statement below applies to both
+  commands. With no command, `exec` opens the default shell (same as
   `baha app shell`).
   Put selector options before the command; once `COMMAND` starts, its remaining
   arguments, including flags such as Python's `-c`, pass through unchanged.
