@@ -36,7 +36,28 @@ func LoadConfigForMutation() (Config, []byte, error) {
 		return Config{Version: ConfigVersion, Access: map[string]AccessDefinition{}, Targets: map[string]TargetDefinition{}}, nil, nil
 	}
 	cfg, err := decodeConfig(raw)
-	return cfg, raw, err
+	if err != nil {
+		return Config{}, nil, err
+	}
+	// The read path migrates a legacy config before it is consumed: the pure,
+	// idempotent MigrateLegacyTargetUIDs fills every empty TargetUID exactly once
+	// and runs the post-migration uniqueness check. Resolve the same migration in
+	// memory here so the mutation path observes the identical post-migration
+	// config, and fail closed on a legacy UID collision with the SAME error the
+	// read path reports — otherwise two legacy names for one Core installation
+	// would collide only on the write side's generated UIDs and slip past
+	// ResolveTargetUIDs.
+	//
+	// The migration is resolved in memory only, never persisted on the mutation
+	// read: the mutation seam must not write on a read, and the raw owner bytes
+	// returned as expected must stay byte-identical across repeated reads so a
+	// content-derived scope revision stays stable. The read path persists because
+	// it owns the idempotent fill-once contract; the mutation read only resolves.
+	migrated, _, mErr := MigrateLegacyTargetUIDs(cfg)
+	if mErr != nil {
+		return Config{}, nil, mErr
+	}
+	return migrated, raw, nil
 }
 
 // SaveExpected replaces the existing owner only if the exact acknowledged

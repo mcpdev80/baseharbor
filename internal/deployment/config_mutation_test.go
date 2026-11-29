@@ -14,7 +14,7 @@ import (
 func configMutationFixture(t *testing.T) (Config, string, []byte) {
 	t.Helper()
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
-	cfg := Config{Version: ConfigVersion, Access: map[string]AccessDefinition{"local": {Provider: "local", Reference: "local"}}, Targets: map[string]TargetDefinition{"first": {Runtime: RuntimeDefinition{Provider: "docker"}, Access: TargetAccess{Reference: "local"}}}}
+	cfg := Config{Version: ConfigVersion, Access: map[string]AccessDefinition{"local": {Provider: "local", Reference: "local"}}, Targets: map[string]TargetDefinition{"first": {TargetUID: "11111111-1111-4111-8111-111111111111", Runtime: RuntimeDefinition{Provider: "docker"}, Access: TargetAccess{Reference: "local"}}}}
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}

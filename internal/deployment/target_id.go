@@ -17,6 +17,23 @@ const TargetIdentityKind = "target"
 // addressable, so a collision fails closed rather than silently re-binding.
 var ErrTargetUIDCollision = fmt.Errorf("target uid collision")
 
+// ErrTargetUIDCollisionError is the sentinel error type for a UID collision. It
+// carries the bare sentinel so errors.Is matches ErrTargetUIDCollision through
+// any wrapping, and formats the conflicting UIDs so callers (and the read path
+// at the CLI) report exactly which two names collide.
+type ErrTargetUIDCollisionError struct {
+	A, B, UID string
+}
+
+func (e ErrTargetUIDCollisionError) Error() string {
+	if e.A != "" && e.B != "" {
+		return fmt.Sprintf("target uid collision: %q and %q resolve to the same stable target uid %q", e.A, e.B, e.UID)
+	}
+	return "target uid collision"
+}
+
+func (ErrTargetUIDCollisionError) Unwrap() error { return ErrTargetUIDCollision }
+
 // ValidateTargetUID enforces that a Target UID is a lowercase UUIDv4 and never
 // conflates the three distinct identity roles: the stable Target UID is a
 // Core-side identity that is separate from the TenantID (Core installation
@@ -168,7 +185,7 @@ func validateTargetUIDUniqueness(cfg Config) error {
 		}
 		uid = strings.ToLower(uid)
 		if existing, ok := seen[uid]; ok {
-			return fmt.Errorf("target uid collision: %q and %q resolve to the same stable target uid %q", existing, name, uid)
+			return ErrTargetUIDCollisionError{A: existing, B: name, UID: uid}
 		}
 		seen[uid] = name
 	}
