@@ -93,6 +93,13 @@ def select(plan, requirements, *, union=False, coverage_path=None):
         and executors.executor_for(gate) is not None]
     if union:
         area_ids = executors.focused_area_gate_ids(coverage_path)
+        # Registry completeness before any matrix output (Owner rule
+        # 2026-11-29): exact-ID registration in both set directions, never
+        # name patterns.
+        unregistered = sorted(set(area_ids) - executors.union_executor_ids())
+        if unregistered:
+            raise ValueError("trusted focused catalog IDs without registry entry: "
+                             + ", ".join(unregistered))
         matrix = []
         for gate in area_ids:
             executor = executors.executor_for(gate)
