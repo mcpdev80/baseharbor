@@ -66,8 +66,8 @@ type workloadInvocation struct {
 
 // runGuidedWorkloadExec is the shared guided exec path (card 0428-063):
 // app shell and app exec both route through this function, so they keep one
-// identical exit-status contract (card 0428-322) — one shared guided exec
-// path, not a second shell-only status implementation. Authorization for the
+// identical exit-status contract: one shared guided exec path with no second
+// shell-only status implementation (card 0428-322). Authorization for the
 // app.exec operation category runs fail-closed BEFORE any workload
 // materialization or execution, the component choice comes from the same read
 // view status renders, and the executed command's exit status is preserved to
@@ -274,10 +274,10 @@ func parseWorkloadExecArgs(args []string, commandName string) (selectorArgs []st
 // therefore also originate from the child, so the code alone is not proof of a
 // BaseHarbor failure class. A non-zero child status is a presented runtime
 // error, never a usage error, which keeps a BaseHarbor usage failure
-// identifiable by their own command context and diagnostics — the plain
-// UsageError shape versus the cli.Presented child runtime shape. The
-// runGuidedWorkloadExec comment records that app shell and app exec run the
-// same guided exec path, so both commands keep the same distinction.
+// identifiable by their own command context and diagnostics. The asymmetry
+// is one-sided: a baha usage failure stays a plain error, while a preserved
+// child status is wrapped in cli.Presented. app shell runs the same guided
+// exec path, so the shell status follows this contract too.
 func preserveWorkloadExitStatus(runErr error) error {
 	if runErr == nil {
 		return nil

@@ -382,25 +382,56 @@ func TestGuidedExecExitStatusIsPreserved(t *testing.T) {
 	// error. Exit code 2 is only acceptable as a shared code because of this
 	// asymmetry, so pin the real constructors on both sides.
 	usage := usageError("unknown option", "Run 'baha app exec --help' for usage.")
-	usageExit, usagePresented, usageExitWrapped := probeUsageErrorShapes(usage)
+	usageExit := cli.ExitCode(usage)
 	if usageExit != 2 {
 		t.Fatalf("a BaseHarbor usage failure keeps the reserved code 2: got %d", usageExit)
 	}
-	if usagePresented || usageExitWrapped {
-		t.Fatalf("a usage failure must stay a plain usage error without a child status marker: %#v", usage)
-	}
-	if usageExit != cli.ExitCode(childTwo) {
+	childExit := cli.ExitCode(childTwo)
+	if usageExit != childExit {
 		t.Fatal("the classes must genuinely share exit code 2 for the shape difference to be the discriminator")
 	}
-	if !errors.As(childTwo, new(*cli.PresentedError)) {
-		t.Fatal("the child passthrough failure must be wrapped in cli.Presented")
+	childPresented, usagePresented := cli.IsPresented(childTwo), cli.IsPresented(usage)
+	if childPresented == usagePresented {
+		t.Fatalf("shared exit code %d requires an asymmetric presented shape: child=%v usage=%v", childExit, childPresented, usagePresented)
+	}
+	if !childPresented || usagePresented {
+		t.Fatalf("the child status must be the cli.Presented runtime shape and the usage failure must stay plain: child=%v usage=%v", childPresented, usagePresented)
+	}
+	var usageExitMarker *cli.ExitCodeError
+	if errors.As(usage, &usageExitMarker) {
+		t.Fatal("a usage failure must not carry a child status marker")
 	}
 }
 
-// probeUsageErrorShapes reports the process exit code of a real usage error
-// plus whether it carries a cli.Presented or cli.ExitCodeError wrapper.
-func probeUsageErrorShapes(err error) (int, bool, bool) {
-	return cli.ExitCode(err), errors.As(err, new(*cli.PresentedError)), errors.As(err, new(*cli.ExitCodeError))
+// TestGuidedShellCommandKeepsPreservedChildExitStatusContract pins the shell
+// command itself (card 0428-322): its help text states the same exit-status
+// contract as app exec, and the guided shell path ends at exactly the same
+// preserveWorkloadExitStatus seam — one implementation, no shell-only copy.
+func TestGuidedShellCommandKeepsPreservedChildExitStatusContract(t *testing.T) {
+	shell := appShellCommand(application.Store{})
+	if shell.Long == "" || !strings.Contains(shell.Long, "same exit-status contract") {
+		t.Fatalf("app shell help must state the shared exit-status contract: %q", shell.Long)
+	}
+	src, err := os.ReadFile("app_exec.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(src)
+	if strings.Count(source, "preserveWorkloadExitStatus(runErr)") != 1 {
+		t.Fatal("the guided path must preserve child statuses in exactly one place for both commands")
+	}
+	if !strings.Contains(source, "runGuidedWorkloadExec(ctx, store, args, out, errOut, \"shell\", workloadInvocation{shell: true})") {
+		t.Fatal("app shell must route through the shared guided exec path")
+	}
+	for _, code := range []int{1, 2} {
+		shellChild := preserveWorkloadExitStatus(&exec.ExitError{ProcessState: exitedProcessStateForTest(t, code)})
+		if got := cli.ExitCode(shellChild); got != code {
+			t.Fatalf("the shell child exit %d must pass through unchanged: got %d", code, got)
+		}
+		if !cli.IsPresented(shellChild) {
+			t.Fatalf("the shell child status must be the cli.Presented runtime shape: %T", shellChild)
+		}
+	}
 }
 
 // TestGuidedExecShellExitStatusContractStandsWithExec pins card 0428-322:
@@ -460,8 +491,8 @@ func TestGuidedExecShellExitStatusContractStandsWithExec(t *testing.T) {
 	for _, phrase := range []string{
 		"both route through this function",
 		"identical exit-status contract",
-		"same guided exec path",
-		"runGuidedWorkloadExec",
+		"one shared guided exec path with no second",
+		"shell-only status implementation",
 	} {
 		if !strings.Contains(source, phrase) {
 			t.Fatalf("app_exec.go must state the shared-path contract %q", phrase)
