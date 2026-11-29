@@ -103,7 +103,9 @@ renders; they never consult a second parallel source of truth.
   `--tail` with `--json` is the bounded machine form. Managed (Loki) collection
   is reported explicitly with its machine result instead of a silent reroute.
 - `baha app exec [--app NAME] [-e ENV|--environment ENV] [COMPONENT | -c NAME] [COMMAND [ARG...]]`
-  opens the default shell when no command is given (same as `baha app shell`).
+  and `baha app shell [COMPONENT]` share one guided exec path, so every
+  exit-status statement below applies to both commands. With no command,
+  `exec` opens the default shell (same as `baha app shell`).
   Put selector options before the command; once `COMMAND` starts, its remaining
   arguments, including flags such as Python's `-c`, pass through unchanged.
   `--cmd` remains the separate form for one string run through the workload's
@@ -111,10 +113,9 @@ renders; they never consult a second parallel source of truth.
   status. The child's exit code passes through unchanged, including 1 and 2.
   Exit 2 therefore means either a `baha` usage error or a child exit 2; the
   two are identified by their diagnostics, not by the exit code: a `baha`
-  usage error (for example an ambiguous or unknown component) is a usage
-  failure rendered from the command context, while a child exit 2 is a
-  presented runtime error naming the workload exit code. The shell form keeps
-  the same contract.
+  usage error (for example an ambiguous or unknown component) is a plain
+  `UsageError` rendered from the command context, while a child exit 2 is a
+  runtime error wrapped in `cli.Presented` naming the workload exit code.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` lists only the
   application's own URLs and the GUI URLs of its bound app/shared services,
   each with its verified/unverified accessibility. Nothing is guessed, invented
