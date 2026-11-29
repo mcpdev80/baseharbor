@@ -1,4 +1,5 @@
 """Normal release selection preserves every required check and rejects unknown ones."""
+import fnmatch
 import importlib.util
 import json
 import shutil
@@ -65,7 +66,8 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         }
         for provider, path in provider_paths.items():
             with self.subTest(provider=provider):
-                self.assertIn(path, self.impact['ha_observability_inputs'][provider])
+                patterns = self.impact['ha_observability_inputs'][provider]
+                self.assertTrue(any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns))
                 self.assertEqual(ha, set(self.affected([path])) & ha)
         self.assertEqual(set(), set(self.affected(
             ['internal/telemetry/otlp_interaction_trace.go'])) & ha)
