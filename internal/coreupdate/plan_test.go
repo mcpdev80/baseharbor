@@ -131,6 +131,38 @@ func TestProviderVersionComparisonFailsClosed(t *testing.T) {
 	}
 }
 
+// TestProviderVersionComparisonDirectionNames the three directions distinctly:
+// verified downgrade, prerelease-that-fails-closed and unverifiable version. The
+// parser (internal/coreupdate/plan.go:compareProviderVersions) mirrors the contract
+// in internal/providerupgrade/version.go:15-35: it strips a "-" or "+" suffix,
+// compares the 2-3 numeric segments, and keeps prerelease ordering (26.8.0-rc1 <
+// 26.8.0) while anything that parser rejects is still unverifiable. Each fail-closed
+// path names exactly which direction it hit so the downgrade word is never applied
+// to an upgrade, and the unverifiable word is never applied to a verified downgrade.
+func TestProviderVersionComparisonDirectionNames(t *testing.T) {
+	downgrade := "Core provider \"18.1\" is a verified downgrade to \"17.9\"; requires explicit supported recovery/migration"
+	unverifiable := "Core provider \"abc\" version is unverifiable; requires explicit supported recovery/migration"
+	prerelease := "Core provider \"26.8.0-rc1\" resolved to a prerelease older than \"26.8.0\"; requires explicit supported recovery/migration"
+	cases := []struct {
+		name                  string
+		current, target, want string
+		isDowngrade           bool
+	}{
+		{"verified_downgrade", "18.1", "17.9", downgrade, true},
+		{"unverifiable_version", "abc", "18.1", unverifiable, true},
+		{"prerelease_is_downgrade", "26.8.0-rc1", "26.8.0", prerelease, true},
+	}
+	for _, tc := range cases {
+		got := coreProviderDowngradeReason(tc.current, tc.target)
+		if got != tc.want {
+			t.Errorf("%s: coreProviderDowngradeReason(%q,%q)=%q, want %q", tc.name, tc.current, tc.target, got, tc.want)
+		}
+		if gotDowngrade := providerDowngrade(tc.current, tc.target); gotDowngrade != tc.isDowngrade {
+			t.Errorf("%s: providerDowngrade(%q,%q)=%v, want %v", tc.name, tc.current, tc.target, gotDowngrade, tc.isDowngrade)
+		}
+	}
+}
+
 func TestExecuteRejectsForgedPlanBeforeHooks(t *testing.T) {
 	base := Delta{
 		Installed:      Realization{Kind: SQL, Installation: "a", Scope: "shared", Instance: "sql", Owner: "baseharbor", Image: "postgres", Digest: digestA, Version: "18.1"},

@@ -27,7 +27,7 @@ func (c HAPostgresComposeCheckpoint) checkpointPath() (string, error) {
 		return "", errors.New("incomplete HA Spilo checkpoint identity")
 	}
 	if !safeSpiloTransition(c.Previous, c.Desired) {
-		return "", errors.New("UNSUPPORTED: unknown, major-changing or downgraded Spilo transition")
+		return "", errors.New("UNSUPPORTED: " + spiloTransitionFailure(c.Previous, c.Desired) + " Spilo transition")
 	}
 	h := sha256.Sum256([]byte(c.Previous.Image + "@" + c.Previous.Digest + "\x00" + c.Desired.Image + "@" + c.Desired.Digest))
 	return filepath.Join(c.Directory, hex.EncodeToString(h[:])+".spilo-compose"), nil
@@ -59,12 +59,37 @@ func safeSpiloTransition(a, b BackingPin) bool {
 	return true
 }
 
+// spiloTransitionFailure names which fail-closed reason a rejected Spilo
+// transition hits, mirroring coreupdate coreProviderDowngradeReason: an
+// unparseable image is "unknown", a different major/minor is "major-changing"
+// (nothing was downgraded there), and a strictly-later patch that is older is
+// the only real downgrade.
+func spiloTransitionFailure(a, b BackingPin) string {
+	parse := func(v string) ([4]int, bool) {
+		var parsed [4]int
+		n, err := fmt.Sscanf(v, "%d-spilo-%d.%d-p%d", &parsed[0], &parsed[1], &parsed[2], &parsed[3])
+		if err != nil || n != 4 || fmt.Sprintf("%d-spilo-%d.%d-p%d", parsed[0], parsed[1], parsed[2], parsed[3]) != v {
+			return [4]int{}, false
+		}
+		return parsed, true
+	}
+	old, okA := parse(a.Version)
+	next, okB := parse(b.Version)
+	if !okA || !okB {
+		return "unknown"
+	}
+	if old[0] != next[0] || old[1] != next[1] {
+		return "major-changing"
+	}
+	return "downgraded"
+}
+
 // RewriteOwnedSpiloImages applies the same immutable image to exactly three
 // known managed PostgreSQL members. Unknown current images fail closed.
 func RewriteOwnedSpiloImages(input []byte, previous, desired BackingPin) ([]byte, error) {
 	if previous.Role != "core-ha-postgresql" || desired.Role != "core-ha-postgresql" ||
 		!validDigest(previous.Digest) || !validDigest(desired.Digest) || !safeSpiloTransition(previous, desired) {
-		return nil, errors.New("UNSUPPORTED: invalid Spilo image transition")
+		return nil, fmt.Errorf("UNSUPPORTED: %s Spilo image transition", spiloTransitionFailure(previous, desired))
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(input, &doc); err != nil {

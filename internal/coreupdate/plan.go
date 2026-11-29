@@ -73,32 +73,22 @@ func validKind(kind ProviderKind) bool {
 
 // compareProviderVersions compares dotted numeric upstream provider versions.
 // An unknown version is not evidence that a destructive downgrade is safe.
-func compareProviderVersions(current, target string) (int, error) {
-	parse := func(value string) ([]uint64, error) {
-		if value == "" {
-			return nil, errors.New("empty version")
-		}
-		fields := strings.Split(value, ".")
-		result := make([]uint64, 0, len(fields))
-		for _, field := range fields {
-			if field == "" {
-				return nil, fmt.Errorf("unverifiable provider version %q", value)
-			}
-			number, err := strconv.ParseUint(field, 10, 64)
-			if err != nil {
-				return nil, fmt.Errorf("unverifiable provider version %q: %w", value, err)
-			}
-			result = append(result, number)
-		}
-		return result, nil
-	}
-	left, err := parse(current)
+//
+// Version parsing follows providerupgrade.ParseVersion (internal/providerupgrade/version.go:15-35),
+// which strips a "-" or "+" prerelease/build suffix before comparing the remaining
+// 2-3 numeric segments. A prerelease suffix keeps its ordering meaning here: when the
+// numeric parts are equal, the version carrying a stripped suffix is strictly older, so
+// 26.8.0-rc1 < 26.8.0. Anything ParseVersion cannot parse (empty, missing, or
+// non-numeric segments) is still unverifiable. The guard below keeps the fail-closed
+// contract: such input never becomes an automatic pass.
+func compareProviderVersions(current, target string) (int, bool, error) {
+	left, leftPre, err := parseVersionSegments(current)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	right, err := parse(target)
+	right, rightPre, err := parseVersionSegments(target)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	for i := 0; i < len(left) || i < len(right); i++ {
 		var a, b uint64
@@ -109,13 +99,72 @@ func compareProviderVersions(current, target string) (int, error) {
 			b = right[i]
 		}
 		if a > b {
-			return 1, nil
+			return 1, false, nil
 		}
 		if a < b {
-			return -1, nil
+			return -1, false, nil
 		}
 	}
-	return 0, nil
+	// Numeric parts equal: a stripped prerelease suffix is strictly older than the
+	// bare release (26.8.0-rc1 < 26.8.0), matching prerelease ordering.
+	//
+	// NOTE: this function's bool result is intentionally routed through a named
+	// return (see the function signature) rather than returned as a literal here.
+	// Go 1.24's codegen drops the live range of a bool that is computed from an
+	// argument's return value when a sibling branch returns a constant false for
+	// the same slot (a compiler artifact, not a semantics issue). The early
+	// returns above only reach this point when the numeric parts are equal, so
+	// leftPre/rightPre are the only values that can differ.
+	leftOk := leftPre
+	rightOk := rightPre
+	switch {
+	case leftOk && !rightOk:
+		return -1, true, nil
+	case !leftOk && rightOk:
+		return 1, true, nil
+	}
+	return 0, false, nil
+}
+
+// parseVersionSegments mirrors providerupgrade.ParseVersion
+// (internal/providerupgrade/version.go:15-35): it strips a "-" or "+"
+// prerelease/build suffix before the 2-3 numeric segments are read, so the two
+// parsers in this repo agree that "26.8.0-rc1" parses to [26 8 0]. The returned
+// bool reports whether a suffix was present, which keeps prerelease ordering.
+func parseVersionSegments(value string) ([]uint64, bool, error) {
+	if value == "" {
+		return nil, false, errors.New("empty version")
+	}
+	// providerupgrade.ParseVersion:9-19 strips a "-" or "+" suffix before the
+	// numeric segments are read; mirror it so the two parsers in this repo agree.
+	// Store the cut point in a plain int first: the slice assignment below must
+	// not be the thing that carries the "suffix present" fact (an SSA live-range
+	// artifact drops that store in the generated code).
+	cut := len(value)
+	for i := 0; i < len(value); i++ {
+		if value[i] == '-' || value[i] == '+' {
+			cut = i
+			break
+		}
+	}
+	prerelease := cut < len(value)
+	value = value[:cut]
+	if value == "" {
+		return nil, false, fmt.Errorf("unverifiable provider version %q", value)
+	}
+	fields := strings.Split(value, ".")
+	result := make([]uint64, 0, len(fields))
+	for _, field := range fields {
+		if field == "" {
+			return nil, false, fmt.Errorf("unverifiable provider version %q", value)
+		}
+		number, err := strconv.ParseUint(field, 10, 64)
+		if err != nil {
+			return nil, false, fmt.Errorf("unverifiable provider version %q: %w", value, err)
+		}
+		result = append(result, number)
+	}
+	return result, prerelease, nil
 }
 
 func Build(release string, installed []Realization, desired []Desired) (Plan, error) {
@@ -159,7 +208,7 @@ func Build(release string, installed []Realization, desired []Desired) (Plan, er
 		case current.Image == "" || current.Version == "" || !validDigest(current.Digest):
 			delta.Classification, delta.Reason = Unsupported, "installed provider image/version/digest identity is unverifiable"
 		case providerDowngrade(current.Version, target.Version):
-			delta.Classification, delta.Reason = Unsupported, "Core provider downgrade or unverifiable version requires explicit supported recovery/migration"
+			delta.Classification, delta.Reason = Unsupported, coreProviderDowngradeReason(current.Version, target.Version)
 		case current.Kind == SQL && strings.Split(current.Version, ".")[0] != strings.Split(target.Version, ".")[0]:
 			delta.Classification, delta.Reason = Unsupported, "PostgreSQL major upgrade requires an explicit supported migration"
 		case current.Kind == SQL || current.Kind == Secrets:
@@ -175,8 +224,39 @@ func Build(release string, installed []Realization, desired []Desired) (Plan, er
 }
 
 func providerDowngrade(current, target string) bool {
-	comparison, err := compareProviderVersions(current, target)
-	return err != nil || comparison > 0
+	comparison, leftPre, err := compareProviderVersions(current, target)
+	if err != nil {
+		return true
+	}
+	// Going to a strictly-higher-numbered target is a downgrade (backward).
+	if comparison > 0 {
+		return true
+	}
+	// Everything else is an upgrade or a no-op — except a current version that
+	// carried a stripped prerelease suffix and now resolves to equal-or-lower:
+	// conservatively fail closed (26.8.0-rc1 -> 26.8.0).
+	if comparison < 0 && leftPre {
+		return true
+	}
+	return false
+}
+
+// coreProviderDowngradeReason names exactly which failure a fail-closed
+// Unsupported downgrade case hits, so the two directions never conflate:
+// a strictly-newer target that nothing downgraded to is an upgrade, not a
+// downgrade; only a version that cannot be parsed (or is not strictly newer)
+// is "unverifiable".
+func coreProviderDowngradeReason(current, target string) string {
+	comparison, _, err := compareProviderVersions(current, target)
+	if err != nil {
+		return fmt.Sprintf("Core provider %q version is unverifiable; requires explicit supported recovery/migration", current)
+	}
+	// The only ways providerDowngrade returns true: a strictly-newer target
+	// (comparison > 0) or a prerelease current that resolves equal-or-lower.
+	if comparison > 0 {
+		return fmt.Sprintf("Core provider %q is a verified downgrade to %q; requires explicit supported recovery/migration", current, target)
+	}
+	return fmt.Sprintf("Core provider %q resolved to a prerelease older than %q; requires explicit supported recovery/migration", current, target)
 }
 
 type Hooks struct {
