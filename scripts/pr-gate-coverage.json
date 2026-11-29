@@ -2867,6 +2867,22 @@
     "source.gate.atomic.docker.lifecycle",
     "source.gate.atomic.podman.lifecycle"
    ]
+  },
+  {
+   "id": "source.internal_deployment_config_mutation_test_go",
+   "path": "internal/deployment/config_mutation_test.go",
+   "surfaces": [
+    "source.gate.atomic.docker.lifecycle",
+    "source.gate.atomic.podman.lifecycle"
+   ]
+  },
+  {
+   "id": "source.internal_deployment_config_mutation_readpath_parity_test_go",
+   "path": "internal/deployment/config_mutation_readpath_parity_test.go",
+   "surfaces": [
+    "source.gate.atomic.docker.lifecycle",
+    "source.gate.atomic.podman.lifecycle"
+   ]
   }
  ],
  "gates": [
