@@ -17,6 +17,7 @@ import (
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	runtimeresolver "github.com/mcpdev80/baseharbor/internal/runtime/resolver"
 	"github.com/mcpdev80/baseharbor/internal/targetaccess"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 type targetListItem struct {
@@ -88,6 +89,16 @@ func targetOverrideFromContext(ctx context.Context) string {
 func effectiveTarget(ctx context.Context) (deployment.ResolvedTarget, error) {
 	cfg, err := deployment.LoadConfig()
 	if err != nil {
+		// A state version mismatch is the owner's fail-closed verdict on a
+		// config written by an older or newer BaseHarbor. Surface it through the
+		// typed machine-error owner with its direction-aware next-action so it
+		// reaches the CLI as the version error itself — never masked by a
+		// downstream repository-inspection budget error (0428-351 hard case:
+		// `version: 2` config.yaml must print the version problem on
+		// `baha status`, not "size limit exceeded").
+		if shared.IsVersionMismatch(err) {
+			return deployment.ResolvedTarget{}, machine.Classify(err)
+		}
 		return deployment.ResolvedTarget{}, err
 	}
 	explicit := targetOverrideFromContext(ctx)

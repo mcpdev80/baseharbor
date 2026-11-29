@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mcpdev80/baseharbor/internal/shared"
 	"github.com/mcpdev80/baseharbor/internal/stableid"
 )
 
@@ -46,7 +47,7 @@ type BackupMetadata struct {
 
 func (m BackupMetadata) Validate() error {
 	if m.Version != LastBackupMetadataVersion {
-		return fmt.Errorf("unsupported backup metadata version %d", m.Version)
+		return shared.NewVersionMismatch("backup metadata", m.Version, LastBackupMetadataVersion)
 	}
 	if err := stableid.ValidateUUIDv4("application", m.ApplicationID); err != nil {
 		return err
