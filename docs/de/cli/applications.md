@@ -88,8 +88,9 @@ eine fehlende Wahl aus demselben geheimnissicheren Read-View, den
   mit `--json` ist die begrenzte Maschinenform. Managed-Sammlung (Loki) wird
   ausdrücklich statt stillschweigend umgeleitet gemeldet.
 - `baha app exec [--app NAME] [-e ENV|--environment ENV] [COMPONENT | -c NAME] [COMMAND [ARG...]]`
-  und `baha app shell [COMPONENT]` teilen sich einen Guided-Exec-Pfad; jede
-  Exit-Status-Aussage unten gilt für beide Befehle. `exec` öffnet ohne Command
+  und `baha app shell [COMPONENT]` teilen sich einen Guided-Exec-Pfad
+  (`runGuidedWorkloadExec`); jede Exit-Status-Aussage unten gilt für beide
+  Befehle. `exec` öffnet ohne Command
   die Standard-Shell (wie `baha app shell`). Auswahloptionen
   stehen vor dem Command; sobald `COMMAND` beginnt, werden alle folgenden
   Argumente einschließlich Flags wie Pythons `-c` unverändert weitergegeben.

@@ -460,6 +460,8 @@ func TestGuidedExecShellExitStatusContractStandsWithExec(t *testing.T) {
 	for _, phrase := range []string{
 		"both route through this function",
 		"identical exit-status contract",
+		"same guided exec path",
+		"runGuidedWorkloadExec",
 	} {
 		if !strings.Contains(source, phrase) {
 			t.Fatalf("app_exec.go must state the shared-path contract %q", phrase)
