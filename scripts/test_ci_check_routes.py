@@ -138,15 +138,25 @@ class CheckRoutingTests(unittest.TestCase):
         self.assertNotIn('default:', podman_dispatch)
         self.assertIn('ref: ${{ inputs.ref || github.sha }}', podman)
 
-    def test_candidate_checks_are_advisory_and_final_uses_only_trusted_base_plan(self):
+    def test_final_check_uses_exact_stacked_pr_base_not_develop(self):
+        final = self.ci['jobs']['pr_selected_final']
+        step = next(step for step in final['steps']
+                    if step.get('name') == 'Require normal selected job results')
+        self.assertEqual('${{ github.base_ref }}', step['env']['EVENT_BASE_REF'])
+        script = step['run']
+        self.assertIn('if [ "$EVENT_BASE_REF" = develop ]; then', script)
+        self.assertIn('target_tip="$EVENT_BASE"', script)
+        self.assertIn('git merge-base --is-ancestor "$EXPECTED_BASE" "$target_tip"', script)
+
+    def test_candidate_checks_are_required_without_replacing_trusted_plan(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
         advisory = self.ci['jobs']['pr_candidate_advisory']
         final = self.ci['jobs']['pr_selected_final']
         required_final = load('pr-required-final')
-        self.assertTrue(advisory['continue-on-error'])
+        self.assertFalse(advisory.get('continue-on-error', False))
         self.assertEqual({'contents': 'read'}, advisory['permissions'])
         self.assertEqual(list(required_final.BASE_WORKFLOW_JOBS), final['needs'])
-        self.assertNotIn('pr_candidate_advisory', final['needs'])
+        self.assertIn('pr_candidate_advisory', final['needs'])
         advisory_run = next(step['run'] for step in advisory['steps']
                             if 'pr-candidate-advisory.py' in step.get('run', ''))
         self.assertIn('--base-plan pr-plan.json', advisory_run)

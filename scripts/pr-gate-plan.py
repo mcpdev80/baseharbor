@@ -1974,11 +1974,15 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             source_unowned = [p for p in unowned
                               if (p.startswith('cmd/') or p.startswith('internal/'))]
             candidate_added = False
+            trusted_floor = []
             if source_unowned and candidate_coverage is not None:
+                trusted_floor, _ = _coverage_module().trusted_new_source_floor(
+                    source_unowned, coverage)
                 coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements)
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     paths, coverage, statuses)
+                covered = sorted(set(covered) | set(trusted_floor))
                 candidate_added = True
                 source_unowned = [p for p in unowned
                                   if p.startswith('cmd/') or p.startswith('internal/')]

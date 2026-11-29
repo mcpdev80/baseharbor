@@ -77,6 +77,27 @@ def resolve_covered_gates(changed_paths: list[str], coverage: dict,
     return selected_gates, unresolved
 
 
+def trusted_new_source_floor(paths: list[str], coverage: dict) -> tuple[list[str], list[str]]:
+    """For unowned code, retain every focused trusted gate and native check."""
+    for path in paths:
+        parts = path.split('/')
+        if (len(parts) < 2 or parts[0] not in {'cmd', 'internal'}
+                or '..' in parts or any(not part for part in parts)):
+            raise ValueError('invalid new source path: ' + str(path))
+    if not paths:
+        return [], []
+    gates = sorted(row['id'] for row in coverage.get('gates', [])
+                   if isinstance(row, dict) and isinstance(row.get('id'), str)
+                   and row.get('selection_scope', 'focused') == 'focused'
+                   and not row['id'].startswith('journey/'))
+    native = sorted(row['id'] for row in coverage.get('native_checks', [])
+                    if isinstance(row, dict) and isinstance(row.get('id'), str)
+                    and row.get('selection_scope', 'focused') == 'focused')
+    if not gates or not native:
+        raise ValueError('missing trusted focused gates for new source')
+    return gates, native
+
+
 def unresolved_source_error(unowned: list[str]) -> str:
     """Build the fail-loud message for a changed source with no catalog entry.
 

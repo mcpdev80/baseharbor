@@ -138,11 +138,10 @@ verifier from the verified target base (or the pinned compatibility controller
 for older bases). Unknown valid paths/check IDs select broad relevant checks;
 invalid diffs or unverifiable inputs fail.
 
-Workflow and `scripts/` changes run candidate-added validation commands on a
-read-only hosted runner. Failures are advisory and stay outside `PR Selected
-Checks`. Candidate native checks may run separately; add them to
-`pr_selected_final.needs` only after their policy merges into the base. With
-Rulesets off, the candidate workflow is not external merge protection.
+Workflow and `scripts/` changes run candidate-added validations on a
+read-only hosted runner. Failures block `PR Selected Checks`; the trusted
+base plan remains mandatory. Candidate-only native gates must have an
+executable checked route. Rulesets remain disabled during this CI repair.
 
 ## Development process
 

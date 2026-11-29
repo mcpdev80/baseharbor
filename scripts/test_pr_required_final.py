@@ -126,9 +126,9 @@ class FinalChecks(unittest.TestCase):
         self.assertEqual([], final.verify(self.plan, self.needs))
         self.assertNotEqual([], final.verify(candidate_plan, self.needs))
 
-    def test_candidate_added_job_failure_is_not_part_of_base_workflow_requirements(self):
+    def test_candidate_added_job_failure_blocks_final_result(self):
         self.needs['pr_candidate_advisory'] = {'result': 'failure'}
-        self.assertEqual([], final.verify(self.plan, self.needs))
+        self.assertTrue(final.verify(self.plan, self.needs))
 
     def test_optional_failure_in_the_final_dependency_graph_is_not_ignored(self):
         self.needs['pr_demo_pin'] = {'result': 'failure'}

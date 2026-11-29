@@ -129,12 +129,11 @@ festgelegten Kompatibilitäts-Controller). Unbekannte gültige Pfade/Check-IDs
 wählen die breiten relevanten Prüfungen; ungültige Diffs oder nicht verifizierbare
 Eingaben schlagen fehl.
 
-Änderungen an Workflows und `scripts/` führen zusätzliche Kandidaten-Validierungen
-auf einem schreibgeschützten Hosted Runner aus. Fehler bleiben Hinweise und
-gehören nicht zu `PR Selected Checks`. Native Kandidatenprüfungen dürfen separat
-laufen; erst nach Merge ihrer Policy in die Basis zu `pr_selected_final.needs`
-hinzufügen. Bei deaktivierten Rulesets ist der Kandidaten-Workflow kein externer
-Merge-Schutz.
+Änderungen an Workflows und `scripts/` führen Kandidaten-Validierungen
+auf einem schreibgeschützten Hosted Runner aus. Fehler blockieren `PR Selected
+Checks`; der vertrauenswürdige Basisplan bleibt verpflichtend. Zusätzliche
+native Gates brauchen einen ausführbaren Prüfpfad. Rulesets bleiben während
+der CI-Reparatur deaktiviert.
 
 ## Entwicklungsablauf
 

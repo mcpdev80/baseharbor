@@ -11,6 +11,7 @@ BASE_WORKFLOW_JOBS = (
     'pr_candidate', 'pr_consumer_pins', 'pr_demo_pin', 'pr_runner_interface',
     'pr_runtime_selected', 'pr_selected_integration', 'pr_public_contracts',
     'pr_owner_node_native', 'pr_native_impact', 'pr_native_selected', 'pr_unit_shards',
+    'pr_candidate_advisory',
 )
 CORELESS_LIFECYCLE_GATES = {
     'integration/docker/coreless-lifecycle',
@@ -21,8 +22,7 @@ CORELESS_LIFECYCLE_GATES = {
 def verify(base_plan, needs, *, head=None, integration=None):
     """Verify only the trusted base plan and its declared job results.
 
-    Candidate-added checks stay outside the required dependency set. Their
-    results can be shown as advisory workflow jobs without changing this plan.
+    Candidate-added checks augment the trusted plan; they cannot replace it.
     """
     if not isinstance(base_plan, dict) or base_plan.get('schema') != 'baseharbor.pr-gate-plan/v1':
         return ['missing or invalid selected-check plan']
@@ -91,7 +91,6 @@ def verify(base_plan, needs, *, head=None, integration=None):
         if not isinstance(job, dict) or job.get('result') != 'success':
             errors.append('required job did not succeed: ' + name)
     # Preserve the existing failure behavior for the base-defined job graph.
-    # New candidate-only jobs are reported separately until they merge.
     for name in BASE_WORKFLOW_JOBS:
         if name not in needs:
             continue

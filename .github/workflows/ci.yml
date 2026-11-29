@@ -1220,10 +1220,9 @@ jobs:
           retention-days: 7
 
   pr_candidate_advisory:
-    name: PR · Candidate-added checks (advisory)
+    name: PR · Candidate-added checks
     needs: pr_plan
     if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.candidate_advisory_required == 'true'
-    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -1559,7 +1558,7 @@ jobs:
   # plan alone defines the jobs that can block PR Selected Checks.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory]
     if: always() && github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1589,6 +1588,21 @@ jobs:
             false) test "$NATIVE_RESULT" = skipped ;;
             *) echo "REJECT: no authoritative native impact classification" >&2; exit 1 ;;
           esac
+      - name: Require candidate-added validation when applicable
+        shell: bash
+        env:
+          PLAN_RESULT: ${{ needs.pr_plan.result }}
+          CANDIDATE_REQUIRED: ${{ needs.pr_plan.outputs.candidate_advisory_required }}
+          CANDIDATE_RESULT: ${{ needs.pr_candidate_advisory.result }}
+        run: |
+          set -euo pipefail
+          if [ "$PLAN_RESULT" = success ]; then
+            case "$CANDIDATE_REQUIRED" in
+              true) test "$CANDIDATE_RESULT" = success ;;
+              false) test "$CANDIDATE_RESULT" = skipped ;;
+              *) echo "REJECT: missing candidate-check classification" >&2; exit 1 ;;
+            esac
+          fi
       - name: Require complete selected Go shard coverage
         shell: bash
         env:
@@ -1605,6 +1619,7 @@ jobs:
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
           EVENT_BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT_BASE_REF: ${{ github.base_ref }}
           PLAN_BASE: ${{ needs.pr_plan.outputs.trusted_base_sha }}
           CONTROLLER_SHA: ${{ needs.pr_plan.outputs.controller_sha }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -1612,8 +1627,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "$EVENT_BASE" "$EXPECTED_HEAD" "$EXPECTED_INTEGRATION" refs/heads/develop:refs/remotes/origin/final-target-tip
-          target_tip="$(git rev-parse refs/remotes/origin/final-target-tip)"
+          git fetch --no-tags origin "$EVENT_BASE" "$EXPECTED_HEAD" "$EXPECTED_INTEGRATION"
+          if [ "$EVENT_BASE_REF" = develop ]; then
+            git fetch --no-tags origin refs/heads/develop:refs/remotes/origin/final-target-tip
+            target_tip="$(git rev-parse refs/remotes/origin/final-target-tip)"
+          else
+            target_tip="$EVENT_BASE"
+          fi
           read -r -a parents <<< "$(git rev-list --parents -n 1 "$EXPECTED_INTEGRATION")"
           if [ "${#parents[@]}" -eq 3 ] && [ "${parents[2]}" = "$EXPECTED_HEAD" ]; then
             EXPECTED_BASE="${parents[1]}"
