@@ -72,6 +72,24 @@ var (
 // path: the durable marker file is the claim that survives process death, and
 // the next run of the same package invocation adopts and destroys whatever
 // the dead process left behind, fail-closed and before any new provisioning.
+// processEnvironmentSnapshot captures the ambient environment at process
+// start. captureProcessEnvironment restores it exactly, so a raw os.Setenv in
+// the package TestMain bootstrap can never leak a BASEHARBOR_*/XDG/PATH value
+// beyond the process boundary.
+var processEnvironmentSnapshot = environmentSnapshot()
+
+func captureProcessEnvironment() {
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if _, ok := processEnvironmentSnapshot[key]; !ok {
+			_ = os.Unsetenv(key)
+		}
+	}
+	for key, value := range processEnvironmentSnapshot {
+		_ = os.Setenv(key, value)
+	}
+}
+
 func TestMain(m *testing.M) {
 	// A test panic aborts the process inside tRunner (runtime.Goexit
 	// escalates to os.Exit of the binary), so no Go-level defer in the
@@ -108,22 +126,11 @@ func runRuntimeIntegrationTestMain(m *testing.M) (code int) {
 	// Establish the package-owned data root before claiming its cleanup marker;
 	// the shared bootstrap helper must not move that root after TestMain starts.
 	if os.Getenv("BASEHARBOR_SINGLE_DEFAULT_NATIVE_ACCEPTANCE") == "1" {
-		previousIntegration, hadIntegration := os.LookupEnv("BASEHARBOR_CI_RUNTIME_INTEGRATION")
+		defer captureProcessEnvironment()
 		if err := os.Setenv("BASEHARBOR_CI_RUNTIME_INTEGRATION", "1"); err != nil {
 			fmt.Fprintf(os.Stderr, "native integration environment: %v\n", err)
 			return 1
 		}
-		defer func() {
-			var err error
-			if hadIntegration {
-				err = os.Setenv("BASEHARBOR_CI_RUNTIME_INTEGRATION", previousIntegration)
-			} else {
-				err = os.Unsetenv("BASEHARBOR_CI_RUNTIME_INTEGRATION")
-			}
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "native integration environment teardown: %v\n", err)
-			}
-		}()
 	}
 	// The cmd/baha package runs one process for every package invocation, and
 	// the deployment/org selection path (active-target + org active.json under
@@ -136,16 +143,7 @@ func runRuntimeIntegrationTestMain(m *testing.M) (code int) {
 	// run behind one private data/config root so no test observes state written
 	// by another test in this package. The marker/teardown below then owns
 	// exactly that root.
-	hadPackageIsolation := os.Getenv("HOME") != "" || os.Getenv("XDG_CONFIG_HOME") != "" || os.Getenv("XDG_DATA_HOME") != ""
-	defer func() {
-		if !hadPackageIsolation {
-			for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
-				if err := os.Unsetenv(key); err != nil {
-					fmt.Fprintf(os.Stderr, "cmd/baha package config isolation teardown %s: %v\n", key, err)
-				}
-			}
-		}
-	}()
+	defer captureProcessEnvironment()
 	if err := ensurePackageConfigIsolation(); err != nil {
 		fmt.Fprintf(os.Stderr, "cmd/baha package config isolation: %v\n", err)
 		return 1
@@ -158,18 +156,6 @@ func runRuntimeIntegrationTestMain(m *testing.M) (code int) {
 			fmt.Fprintf(os.Stderr, "native integration data root: %v\n", err)
 			return 1
 		}
-		previousDataHome, hadDataHome := os.LookupEnv("XDG_DATA_HOME")
-		defer func() {
-			var err error
-			if hadDataHome {
-				err = os.Setenv("XDG_DATA_HOME", previousDataHome)
-			} else {
-				err = os.Unsetenv("XDG_DATA_HOME")
-			}
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "native integration data root teardown: %v\n", err)
-			}
-		}()
 		if err := os.Setenv("XDG_DATA_HOME", root); err != nil {
 			fmt.Fprintf(os.Stderr, "native integration data root: %v\n", err)
 			return 1
