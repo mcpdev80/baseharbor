@@ -21,12 +21,16 @@ Branch `lane-0428-350-danglinggc` (aus `origin/develop`), isolierter Worktree.
    abwarten.
 
 ## Current state (Stand)
-- Remote HEAD: `8d7fbaf4a` (revert of the earlier catalog commit → null Katalog-Delta von mir).
-- Disjunkt geaendert vom develop-Head: `internal/application/provider_registry.go`.
+- Remote HEAD: `5cf0e3315`.
+- Disjunkt geaendert vom develop-Head (commitiert): `internal/application/provider_registry.go`.
 - Additiv im Test: `TestReconcileGarbageCollectsDanglingBindings`
   (package `internal/application`) — rein additiv am Dateiende, keine Shared-Hunks.
+- Katalog/Planner/Classifier: 0 change gegen develop (gesperrt bis #1901).
 - Lokal: `go build ./internal/application/` OK, `go vet` OK,
   `TestReconcileGarbageCollectsDanglingBindings` PASS.
+- Regression-Check: `internal/application` Paket hat 13 bekannte pre-existing
+  failures — identisch auf develop und meinem Branch, MEINE Aenderung fuehrt
+  KEINE neuen Fehlschlaege ein.
 
 ## Offene Gate-Abhaenglichkeit
 - **`PR · Candidate-added checks` bleibt ROT** bis #1901 die Pfad-/Routing-Regel
