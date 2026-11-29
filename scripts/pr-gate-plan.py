@@ -1905,8 +1905,8 @@ def candidate_source_additions(coverage, candidate, unowned, requirements):
         raise ValueError('invalid candidate coverage components')
     wanted = set(unowned)
     added = [row for row in components if isinstance(row, dict) and row.get('path') in wanted]
-    if {row.get('path') for row in added} != wanted or len(added) != len(wanted):
-        raise ValueError('candidate coverage must declare each new changed source exactly once')
+    if len(added) != len({row.get('path') for row in added}):
+        raise ValueError('candidate coverage must not duplicate new source paths')
     merged = dict(coverage)
     merged['components'] = list(coverage['components']) + added
     errors = _coverage_module().validate(merged, requirements)
@@ -1984,8 +1984,11 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     paths, coverage, statuses)
                 covered = sorted(set(covered) | set(trusted_floor))
                 candidate_added = True
-                source_unowned = [p for p in unowned
-                                  if p.startswith('cmd/') or p.startswith('internal/')]
+                # Unmapped new source is covered by the trusted broad floor;
+                # an exact candidate row improves future selection but is not
+                # required to execute the conservative fallback now.
+                unowned = [p for p in unowned if p not in source_unowned]
+                source_unowned = []
             if source_unowned:
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '
