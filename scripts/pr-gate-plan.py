@@ -1976,7 +1976,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             candidate_added = False
             trusted_floor = []
             if source_unowned and candidate_coverage is not None:
-                trusted_floor, _ = _coverage_module().trusted_new_source_floor(
+                trusted_floor, trusted_native_floor = _coverage_module().trusted_new_source_floor(
                     source_unowned, coverage)
                 coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements)
@@ -2025,6 +2025,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
         checks = {row['id']: row for row in result['required_validation_checks']}
         checks.update({row['id']: row for row in CONSERVATIVE_CHECKS})
         result = dict(result)
+        result['trusted_native_floor'] = trusted_native_floor
         result['required_validation_checks'] = [checks[key] for key in sorted(checks)]
         result['reasons'] = list(result['reasons']) + ['New candidate source: trusted broad Go checks and declared trusted gates.']
     result = narrow_reviewed_sudo_tty_plan(diff, result, repository)

@@ -1554,8 +1554,7 @@ jobs:
         if: always()
         run: bash scripts/ci-runtime-reset.sh ${{ matrix.runtime }}
 
-  # Keep candidate-added/advisory jobs out of this dependency list. The base
-  # plan alone defines the jobs that can block PR Selected Checks.
+  # Candidate-added checks augment, and never replace, the trusted base plan.
   pr_selected_final:
     name: PR Selected Checks
     needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory]

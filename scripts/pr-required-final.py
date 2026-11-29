@@ -43,6 +43,50 @@ def verify(base_plan, needs, *, head=None, integration=None):
         return errors + ['invalid validation checks']
     if not gates and not checks:
         errors.append('no selected checks')
+    native_floor = base_plan.get('trusted_native_floor')
+    if native_floor is not None:
+        if (not isinstance(native_floor, list) or not native_floor or
+                any(not isinstance(item, str) or not item for item in native_floor) or
+                len(native_floor) != len(set(native_floor))):
+            errors.append('invalid trusted native minimum')
+        else:
+            try:
+                impact = needs['pr_native_impact']
+                matrix = json.loads(impact['outputs']['matrix'])
+                items = matrix['include']
+                if not isinstance(items, list) or any(
+                        not isinstance(row, dict) or not isinstance(row.get('id'), str)
+                        for row in items):
+                    raise ValueError('invalid native matrix')
+                actual = [row['id'] for row in items]
+                if len(actual) != len(set(actual)) or not set(native_floor) <= set(actual):
+                    errors.append('native matrix omits trusted minimum')
+                if (impact.get('result') != 'success' or
+                        needs.get('pr_native_selected', {}).get('result') != 'success'):
+                    errors.append('trusted minimum native checks did not succeed')
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                errors.append('trusted minimum native matrix unavailable')
+    if native_floor is not None:
+        runtime_floor = {gate for gate in gates
+                         if gate.startswith(('atomic/docker/', 'atomic/podman/'))}
+        integration_floor = set(gates) & CORELESS_LIFECYCLE_GATES
+        for output, expected in (('runtime_matrix', runtime_floor),
+                                 ('integration_matrix', integration_floor)):
+            if not expected:
+                continue
+            try:
+                raw = needs['pr_plan']['outputs'][output]
+                matrix = json.loads(raw)
+                rows = matrix['include']
+                if not isinstance(rows, list) or any(
+                        not isinstance(row, dict) or not isinstance(row.get('id'), str)
+                        for row in rows):
+                    raise ValueError('invalid selected matrix')
+                actual = [row['id'] for row in rows if row['id'] != 'not-required']
+                if len(actual) != len(set(actual)) or set(actual) != expected:
+                    errors.append(output + ' does not match trusted selected gates')
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                errors.append(output + ' unavailable')
     required = set(BASE_JOBS)
     if set(gates) & CORELESS_LIFECYCLE_GATES:
         required.update(('pr_selected_integration', 'pr_demo_pin'))
