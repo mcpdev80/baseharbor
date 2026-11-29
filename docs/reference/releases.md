@@ -50,6 +50,10 @@ Published channels:
 
 Normal development branches must not target `main` directly. Hotfix branches start from `main`, are released through `main`, and must then be merged/backported into `develop` so the next release retains the fix.
 
+## Explicit PR checks
+
+Go tests are selected by their affected packages. CI discovers changed Python CI tests in `scripts/test_*.py`. For an explicit PR gate, declare the affected paths and an exact Go test, Python unittest or workflow job in `scripts/pr-candidate-gate-checks.json`. Use a concrete `candidate_<id>` workflow job ID and the display name `Candidate gate · candidate_<id>`. The integrated PR must pass the new check and the applicable target-branch checks.
+
 ## Hotfix releases
 
 During the current v0.4 line, an emergency correction to an already published patch uses a four-part BaseHarbor hotfix version:
