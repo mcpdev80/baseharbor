@@ -364,7 +364,25 @@ func restoreKeysInFunction(decl *ast.FuncDecl) map[string]bool {
 	inspect = func(node ast.Node) bool {
 		switch value := node.(type) {
 		case *ast.DeferStmt:
-			markRestoreClosure(restores, value.Call)
+			if isSetenvNamedCall(value.Call, "os", "Setenv") || isSetenvNamedCall(value.Call, "os", "Unsetenv") {
+				markKey(restores, value.Call)
+				return false
+			}
+			if lit, ok := value.Call.Fun.(*ast.FuncLit); ok && restoreClosureShape(lit) {
+				markRestoreClosureKeys(restores, lit)
+				return false
+			}
+			// A deferred closure that runs arbitrary logic (helper calls,
+			// unsets, exits): every raw os.Setenv inside it is still a restore
+			// of a value the closure captured or resolved at defer time.
+			ast.Inspect(value.Call, func(inner ast.Node) bool {
+				if innerCall, ok := inner.(*ast.CallExpr); ok {
+					if isSetenvNamedCall(innerCall, "os", "Setenv") || isSetenvNamedCall(innerCall, "os", "Unsetenv") {
+						markKey(restores, innerCall)
+					}
+				}
+				return true
+			})
 			return false
 		case *ast.IfStmt:
 			inspect(value.Init)
@@ -443,16 +461,101 @@ func restoreKeysInFunction(decl *ast.FuncDecl) map[string]bool {
 }
 
 // markRestoreClosure records every environment key restored inside a deferred
-// or cleanup closure. The restore call itself is never treated as a mutation.
+// or cleanup closure. Only the explicit restore-closure shape counts; a
+// general t.Cleanup(func(){...}) that runs arbitrary teardown logic is not a
+// paired os.Setenv restore.
 func markRestoreClosure(restores map[string]bool, call *ast.CallExpr) {
-	ast.Inspect(call, func(node ast.Node) bool {
-		if innerCall, ok := node.(*ast.CallExpr); ok {
-			if isSetenvNamedCall(innerCall, "os", "Setenv") || isSetenvNamedCall(innerCall, "os", "Unsetenv") {
-				markKey(restores, innerCall)
+	if isSetenvNamedCall(call, "os", "Setenv") || isSetenvNamedCall(call, "os", "Unsetenv") {
+		markKey(restores, call)
+		return
+	}
+	for _, arg := range call.Args {
+		if lit, ok := arg.(*ast.FuncLit); ok && restoreClosureShape(lit) {
+			markRestoreClosureKeys(restores, lit)
+		}
+	}
+}
+
+// restoreClosureShape reports whether a deferred closure only performs
+// paired-restore statements (os.Setenv / os.Unsetenv with guarded or direct
+// assignment), i.e. the explicit restore idiom. A closure that runs arbitrary
+// logic is never a paired os.Setenv restore.
+func restoreClosureShape(lit *ast.FuncLit) bool {
+	if lit.Body == nil || len(lit.Body.List) == 0 {
+		return false
+	}
+	for _, statement := range lit.Body.List {
+		if !isRestoreStatement(statement) {
+			return false
+		}
+	}
+	return true
+}
+
+func isRestoreStatement(statement ast.Stmt) bool {
+	switch value := statement.(type) {
+	case *ast.ExprStmt:
+		if call, ok := value.X.(*ast.CallExpr); ok {
+			return isSetenvNamedCall(call, "os", "Setenv") || isSetenvNamedCall(call, "os", "Unsetenv")
+		}
+	case *ast.AssignStmt:
+		for _, expr := range value.Rhs {
+			if call, ok := expr.(*ast.CallExpr); ok {
+				if isSetenvNamedCall(call, "os", "Setenv") || isSetenvNamedCall(call, "os", "Unsetenv") {
+					continue
+				}
 			}
+			return false
 		}
 		return true
-	})
+	case *ast.IfStmt:
+		if value.Init == nil || value.Else != nil || value.Body == nil || len(value.Body.List) != 1 {
+			return false
+		}
+		assign, ok := value.Init.(*ast.AssignStmt)
+		if !ok || len(assign.Rhs) != 1 {
+			return false
+		}
+		call, ok := assign.Rhs[0].(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		if !isSetenvNamedCall(call, "os", "Setenv") && !isSetenvNamedCall(call, "os", "Unsetenv") {
+			return false
+		}
+		body, ok := value.Body.List[0].(*ast.AssignStmt)
+		if !ok || len(body.Rhs) != 1 {
+			return false
+		}
+		inner, ok := body.Rhs[0].(*ast.Ident)
+		return ok && inner.Name == "err"
+	}
+	return false
+}
+
+func markRestoreClosureKeys(restores map[string]bool, lit *ast.FuncLit) {
+	for _, statement := range lit.Body.List {
+		switch value := statement.(type) {
+		case *ast.ExprStmt:
+			if call, ok := value.X.(*ast.CallExpr); ok {
+				markKey(restores, call)
+			}
+		case *ast.AssignStmt:
+			for _, expr := range value.Rhs {
+				if call, ok := expr.(*ast.CallExpr); ok {
+					markKey(restores, call)
+				}
+			}
+		case *ast.IfStmt:
+			if assign, ok := value.Init.(*ast.AssignStmt); ok {
+				for _, expr := range assign.Rhs {
+					if call, ok := expr.(*ast.CallExpr); ok {
+						markKey(restores, call)
+					}
+				}
+			}
+		}
+	}
 }
 
 func isCleanupCall(call *ast.CallExpr) bool {
