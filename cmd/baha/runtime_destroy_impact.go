@@ -157,7 +157,7 @@ func buildRuntimeDestroyImpact(ctx context.Context, plans []targetDestroyInvento
 			return p, runtimeMutationOwnerError()
 		}
 	}
-	p.Effects = []application.OperationalConsequence{{Aspect: "permanent-destruction", Before: "Existing owned resources, registered consumers and retained protected state.", After: "Permanently delete the displayed owned resources and selected local runtime state; --all also selects application deployments and installation configuration. Displayed OpenBao recovery files, source repositories and external application-owned data are preserved. No working secret delivery, login, leases, certificates, renewal or consumer reconfiguration is guaranteed.", Evidence: "existing native ownership inventory; complete consumer transitions remain unverified"}}
+	p.Effects = []application.OperationalConsequence{{Aspect: "permanent-destruction", Before: "Existing owned resources, registered consumers and retained protected state.", After: application.DestructiveDataLossTag + "Permanently delete the displayed owned resources and selected local runtime state; --all also selects application deployments and installation configuration. Displayed OpenBao recovery files, source repositories and external application-owned data are preserved. No working secret delivery, login, leases, certificates, renewal or consumer reconfiguration is guaranteed.", Evidence: "existing native ownership inventory; complete consumer transitions remain unverified"}}
 	p.Scope, err = application.ComposeProviderImpactScope(application.ProviderScopeOwner{Owner: operation, Reference: config, Subject: operation, Destructive: true, Revision: runtimeDestroyImpactRevision(p, owners, destroyImpactTargets(plans))}, nil, false)
 	return p, err
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -182,5 +183,55 @@ func TestInstallationDestroyCLIJSONMCPShareScopeAndRejectAmbientConsent(t *testi
 	var plan runtimeDestroyImpact
 	if json.Unmarshal(planData, &plan) != nil || plan.Scope.PlanID != report.Impact.Scope.PlanID {
 		t.Fatalf("CLI/JSON/MCP scope drift: %s", planData)
+	}
+}
+
+// The full-destroy JSON contract carries the shared data-loss tag on every
+// scope's "after" consequence, so the machine surface cannot omit or alter the
+// "owned volumes permanently lost" warning introduced by the wording unification.
+// The CLI is driven on the documented --json consent-denial path (an ambient
+// consent that does not match the current plan) so the impact preview is written
+// instead of performing a real destruction.
+func TestFullDestroyJSONContractCarriesSharedDataLossTag(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("BASEHARBOR_STATE_DIR", filepath.Join(t.TempDir(), "state"))
+	t.Setenv(providerChangeConsentEnv, `{"plan_id":"ambient","first":true,"second":true,"delete_data":true}`)
+	var out bytes.Buffer
+	err := runtimeDestroyCommand(withProviderChangeConsent(testOperatorContext(t.Context()), nil), []string{"--all", "--yes", "--json"}, &out, &out)
+	var cliFailure *machine.Error
+	if !errors.As(err, &cliFailure) || cliFailure.Code != machine.ErrorApprovalRequired {
+		t.Fatalf("expected consent denial, got: %v", err)
+	}
+	var report destroyReport
+	if json.Unmarshal(out.Bytes(), &report) != nil || report.Impact == nil || !report.Preview || report.Destroyed {
+		t.Fatalf("missing JSON consent-denial preview: %s", out.String())
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "provider_change_plan") || !strings.Contains(string(raw), application.DestructiveDataLossTag) {
+		t.Fatalf("provider_change_plan contract missing shared data-loss tag: %s", raw)
+	}
+	var decoded struct {
+		Impact struct {
+			Effects []struct {
+				After string `json:"After"`
+			} `json:"effects"`
+		} `json:"provider_change_plan"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	suffix := "DESTRUCTIVE DATA LOSS: this scope deletes owned volumes and their contents are permanently lost. "
+	var found bool
+	for _, e := range decoded.Impact.Effects {
+		if strings.HasPrefix(e.After, suffix) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("provider_change_plan effect does not begin with the shared data-loss tag")
 	}
 }

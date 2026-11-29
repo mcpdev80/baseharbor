@@ -23,6 +23,15 @@ type ProviderImpactConsentLabels struct {
 	ExternalProviderRemovalImpact        string
 }
 
+// DestructiveDataLossTag prefixes the "after" consequence of every destructive
+// destroy scope (full-installation destroy and selected Core --delete-data) so
+// operators and the MCP/JSON surfaces see one shared "deletes owned volumes"
+// marker before each scope's accurate specifics. Shared by wording, not by
+// what each scope deletes: full destroy removes all owned volumes while the
+// selected Core scope removes only canonical Core volumes. This is the single
+// place that prevents the two scopes from silently diverging on data loss.
+const DestructiveDataLossTag = "DESTRUCTIVE DATA LOSS: this scope deletes owned volumes and their contents are permanently lost. "
+
 // ProviderImpactConsentCatalog returns the shipped English consent labels.
 func ProviderImpactConsentCatalog() ProviderImpactConsentLabels {
 	return ProviderImpactConsentLabels{

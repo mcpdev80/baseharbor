@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -187,5 +188,56 @@ func TestActiveCoreConsumerIsConsequenceInsteadOfPermanentDestroyVeto(t *testing
 	ack := &application.ProviderChangeConsent{PlanID: p.Impact.Scope.PlanID, First: true, Second: true}
 	if proceed, err := authorizeRuntimeDestroyImpact(withProviderChangeConsent(t.Context(), ack), p.Impact, true, io.Discard); err != nil || !proceed {
 		t.Fatal("fully acknowledged active consumer remains vetoed", err)
+	}
+}
+
+// both destructive scopes prepend the single shared data-loss tag to their
+// "after" consequence, and the suffix is byte-identical, so operators and the
+// MCP/JSON surfaces cannot conflate full-destroy with selected Core --delete-data
+// yet still see one consistent "deletes owned volumes" marker.
+func TestDestructiveDataLossTagSharedAcrossBothScopes(t *testing.T) {
+	coreStopFixture(t)
+	target, err := effectiveTarget(testOperatorContext(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	selected, err := buildSelectedCoreDestroyPlan(withSelectedCoreDataDeletion(testOperatorContext(t.Context()), true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selectedAfter string
+	for _, e := range selected.Impact.Effects {
+		if e.Aspect == "selected-core-destroy" {
+			selectedAfter = e.After
+		}
+	}
+	if !strings.HasPrefix(selectedAfter, application.DestructiveDataLossTag) {
+		t.Fatalf("selected-core --delete-data missing shared data-loss tag: %q", selectedAfter)
+	}
+
+	plan, err := buildRuntimeDestroyImpact(testOperatorContext(t.Context()), []targetDestroyInventory{{Target: target}}, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fullAfter string
+	for _, e := range plan.Effects {
+		if e.Aspect == "permanent-destruction" {
+			fullAfter = e.After
+		}
+	}
+	if !strings.HasPrefix(fullAfter, application.DestructiveDataLossTag) {
+		t.Fatalf("full destroy missing shared data-loss tag: %q", fullAfter)
+	}
+
+	const suffix = "DESTRUCTIVE DATA LOSS: this scope deletes owned volumes and their contents are permanently lost. "
+	if selectedAfter != suffix+strings.TrimPrefix(selectedAfter, suffix) {
+		t.Fatalf("selected-core wording is not exactly tag + specifics: %q", selectedAfter)
+	}
+	if fullAfter != suffix+strings.TrimPrefix(fullAfter, suffix) {
+		t.Fatalf("full destroy wording is not exactly tag + specifics: %q", fullAfter)
+	}
+	if strings.HasPrefix(selectedAfter, suffix) != strings.HasPrefix(fullAfter, suffix) {
+		t.Fatal("shared tag applied inconsistently across scopes")
 	}
 }
