@@ -3,11 +3,16 @@
 import argparse
 import fnmatch
 import importlib.util
+import json
 import os
 import re
 import subprocess
-import json
+import tempfile
 from pathlib import Path
+
+DEMO_REPORT_PATH = 'scripts/report.sh'
+PERSES_RUNTIME = 'native/docker/perses-runtime-smoke'
+HA_OBSERVABILITY = {'ha/docker/observability', 'ha/podman/observability'}
 
 STATIC = ['config-matrix', 'init', 'mcp', 'agent', 'shell-ux', 'ci-fast-check']
 LIGHT = ['guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation', 'failure', 'full-destroy']
@@ -78,47 +83,63 @@ def changed_paths(base, head, cwd=None):
 
 
 def release_core_routes(path, impact):
-    return [row['gates'] for row in impact.get('release_core_routes', [])
-            if any(fnmatch.fnmatchcase(path, pattern) for pattern in row['paths'])]
+    routes = [row['gates'] for row in impact.get('release_core_routes', [])
+              if any(fnmatch.fnmatchcase(path, pattern) for pattern in row['paths'])]
+    if any(fnmatch.fnmatchcase(path, pattern)
+           for patterns in impact.get('ha_observability_inputs', {}).values()
+           for pattern in patterns):
+        routes.append(HA_OBSERVABILITY)
+    return routes
 
 
-def affected_gates(paths, demo_paths, inventory, tag, coverage, impact, demo_overrides=None):
+def load_coverage_resolver():
     resolver = Path(__file__).with_name('validate-pr-gate-coverage.py')
     spec = importlib.util.spec_from_file_location('coverage', resolver)
     validator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(validator)
+    return validator
+
+
+def affected_gates(paths, demo_paths, inventory, tag, coverage, impact, demo_overrides=None,
+                   core_exclusions=None):
+    validator = load_coverage_resolver()
     allowed = available_gates(inventory, tag)
-    gate_ids, unresolved = validator.resolve_covered_gates(paths, coverage)
+    demo_overrides = demo_overrides or {}
+    core_exclusions = core_exclusions or {}
+    gate_ids, unresolved = validator.resolve_covered_gates(
+        [path for path in paths if path not in core_exclusions], coverage)
     selected = set(gate_ids)
     unresolved = set(validator.runtime_unowned(unresolved))
     unmapped = set()
     for path in paths:
         routes = release_core_routes(path, impact)
-        for gates in routes:
-            selected.update(gates)
+        targets = {gate for route in routes for gate in route}
         if path in impact['core']:
-            targets = impact['core'][path]
-            selected.update(allowed if '*' in targets else targets)
+            targets.update(impact['core'][path])
         elif not routes and path in unresolved and not any(fnmatch.fnmatchcase(path, pattern)
-                                           for pattern in impact['safe_core_paths']):
+                                                           for pattern in impact['safe_core_paths']):
             unmapped.add(path)
-        elif path.startswith(('deploy/', 'spec/', 'contracts/')) and not (
-                path in impact['core'] or path not in unresolved and
-                validator.resolve_covered_gates([path], coverage)[0]):
-            # These surfaces can affect the built image or public contracts.
+        elif not routes and path.startswith(('deploy/', 'spec/', 'contracts/')) and not (
+                path not in unresolved and validator.resolve_covered_gates([path], coverage)[0]):
             if path.startswith(('spec/', 'contracts/')):
-                selected.add('integration/static/public-contracts')
-            elif path.startswith('deploy/control-plane/'):
-                selected.update(g for g in allowed if g.startswith(('atomic/docker/', 'atomic/podman/')))
+                targets.add('integration/static/public-contracts')
             else:
                 unmapped.add(path)
+        if path in core_exclusions:
+            covered, _ = validator.resolve_covered_gates([path], coverage)
+            targets.update(covered)
+            targets.difference_update(core_exclusions[path])
+        if '*' in targets:
+            unmapped.add(path)
+        else:
+            selected.update(targets)
     for path in demo_paths:
-        if path in (demo_overrides or {}):
-            selected.update(demo_overrides[path])
-        elif path in impact['demo']:
-            targets = impact['demo'][path]
-            selected.update((g for g in allowed if g.startswith(('atomic/', 'journey/')))
-                            if '*' in targets else targets)
+        if path in demo_overrides or path in impact['demo']:
+            targets = demo_overrides.get(path, impact['demo'].get(path))
+            if '*' in targets:
+                unmapped.add('Demo:' + path)
+            else:
+                selected.update(targets)
         elif any(fnmatch.fnmatchcase(path, pattern) for pattern in impact['safe_demo_paths']):
             continue
         elif path.startswith('tests/') and '/' in path.removeprefix('tests/'):
@@ -133,6 +154,24 @@ def affected_gates(paths, demo_paths, inventory, tag, coverage, impact, demo_ove
     if unmapped:
         raise ValueError('release impact needs precise routing: ' + ', '.join(sorted(unmapped)))
     return sorted(allowed & selected)
+
+
+def reviewed_transitions(paths, from_ref, to_ref, routes, cwd=None):
+    """Use reviewed routes only when both Git blob identities match."""
+    matches = {}
+    for path in paths:
+        route = routes.get(path)
+        if not route:
+            continue
+        try:
+            old = git('rev-parse', '--verify', '--quiet', f'{from_ref}:{path}', cwd=cwd).decode().strip()
+            new = git('rev-parse', '--verify', '--quiet', f'{to_ref}:{path}', cwd=cwd).decode().strip()
+        except subprocess.CalledProcessError:
+            continue
+        candidates = route.get('to_blobs', [route.get('to_blob')])
+        if old == route['from_blob'] and new in candidates:
+            matches[path] = route['gates']
+    return matches
 
 
 def plan_release(inventory, tag, base_tag, demo_ref):
@@ -150,21 +189,17 @@ def plan_release(inventory, tag, base_tag, demo_ref):
     impact = json.loads((root / 'pre-release-runtime-impact.json').read_text())
     demo_paths, demo_overrides = [], {}
     if demo_ref != old_demo:
-        import tempfile
         with tempfile.TemporaryDirectory(prefix='baseharbor-demo-diff-') as folder:
             git('init', '--quiet', cwd=folder)
             git('fetch', '--quiet', '--no-tags',
                 'https://github.com/mcpdev80/baseharbor-demo.git', old_demo, demo_ref, cwd=folder)
             demo_paths = changed_paths(old_demo, demo_ref, cwd=folder)
-            for path in demo_paths:
-                route = impact.get('reviewed_demo_changes', {}).get(path)
-                if not route:
-                    continue
-                old = git('rev-parse', old_demo + ':' + path, cwd=folder).decode().strip()
-                new = git('rev-parse', demo_ref + ':' + path, cwd=folder).decode().strip()
-                if (old, new) == (route['from_blob'], route['to_blob']):
-                    demo_overrides[path] = route['gates']
-    gates = affected_gates(paths, demo_paths, inventory, tag, coverage, impact, demo_overrides)
+            demo_overrides = reviewed_transitions(
+                demo_paths, old_demo, demo_ref, impact.get('reviewed_demo_changes', {}), cwd=folder)
+    core_exclusions = reviewed_transitions(
+        paths, base, 'HEAD', impact.get('reviewed_core_gate_exclusions', {}))
+    gates = affected_gates(paths, demo_paths, inventory, tag, coverage, impact,
+                           demo_overrides, core_exclusions)
     if any(p.endswith('.consumer-pins.json') for p in paths):
         applicable = {r['id'] for r in inventory['gates'] if tag in r['required_for']}
         mapped = {g for g in applicable if g.startswith('integration/') and
@@ -172,7 +207,13 @@ def plan_release(inventory, tag, base_tag, demo_ref):
         if not mapped:
             raise ValueError('consumer pin changed without a release integration route')
         gates = sorted(set(gates) | mapped)
-    return paths, gates
+    return {
+        'paths': paths,
+        'demo_paths': demo_paths,
+        'gates': gates,
+        'demo_reporting_required': DEMO_REPORT_PATH in demo_paths or bool(demo_overrides),
+        'perses_required': PERSES_RUNTIME in load_coverage_resolver().resolve_native_checks(paths, coverage),
+    }
 
 
 def main():
@@ -184,17 +225,21 @@ def main():
     args = parser.parse_args()
     inventory = json.loads(Path(__file__).with_name('release-requirements.json').read_text())
     try:
-        paths = []
+        plan = {}
         selection_arg = args.only_gates
         if args.base_tag:
             if args.only_gates is not None:
                 raise ValueError('release qualification cannot override the required selection')
-            paths, gates = plan_release(inventory, args.tag, args.base_tag, args.demo_ref or '')
-            selection_arg = ','.join(gates) or 'none'
+            plan = plan_release(inventory, args.tag, args.base_tag, args.demo_ref or '')
+            selection_arg = ','.join(plan['gates']) or 'none'
         selection = select(inventory, args.tag, selection_arg)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(2, f'Pre-Release gate selection failed: {exc}\n')
+    paths = plan.get('paths', [])
     print('selected_gates=' + selection_arg)
+    print('demo_changed_paths=' + json.dumps(plan.get('demo_paths', []), separators=(',', ':')))
+    print('demo_reporting_required=' + str(plan.get('demo_reporting_required', False)).lower())
+    print('perses_required=' + str(plan.get('perses_required', False)).lower())
     print('go_required=' + str(any(p.endswith('.go') or p in ('go.mod', 'go.sum') for p in paths)).lower())
     print('docs_required=' + str(any(p.startswith('docs/') or p.startswith('requirements-docs')
                                      or p.startswith('mkdocs') or p in ('README.md', 'CHANGELOG.md')

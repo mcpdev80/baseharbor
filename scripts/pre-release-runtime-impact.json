@@ -21,6 +21,7 @@
     "scripts/test_targeted_gate_ref.py",
     ".github/workflows/*",
     "scripts/test_*",
+    "scripts/ci-fast-check.sh",
     "scripts/pr-*",
     "scripts/ci-workflow-policy.sh",
     "AGENTS.md",
@@ -32,7 +33,8 @@
     "README.md",
     "CONTRIBUTING.md",
     "docs/**",
-    ".github/workflows/pr-config-matrix.yml"
+    ".github/workflows/pr-config-matrix.yml",
+    "tests/**/README.md"
   ],
   "core": {
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
@@ -81,7 +83,9 @@
     "cmd/baha/application_otlp_handoff_runtime_test.go": [
       "integration/docker/coreless-lifecycle", "integration/podman/coreless-lifecycle"
     ],
-    "cmd/baha/core_installation_runtime_test.go": [],
+    "cmd/baha/core_installation_runtime_test.go": [
+      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap"
+    ],
     "cmd/baha/target_test_helpers_test.go": [],
     "cmd/baha/guided_application_read_context.go": [
       "atomic/docker/guided", "atomic/podman/guided",
@@ -91,15 +95,12 @@
     "internal/openbao/bootstrap_auth.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],
     "internal/openbao/bootstrap_auth_test.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],
     "internal/openbao/service_issuer.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],
-    "internal/openbao/service_pki_test.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],
-    "scripts/ci-fast-check.sh": ["atomic/static/ci-fast-check"],
-    "scripts/test_pre_release_check_plan.py": ["atomic/static/ci-fast-check"],
-    "scripts/test_ci_v0427_gate_catalog.py": ["atomic/static/ci-fast-check"]
+    "internal/openbao/service_pki_test.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"]
   },
   "demo": {
     "tests/test_fixture_consent.py": ["atomic/docker/policy", "atomic/podman/policy"],
     "tests/fixture-consent.py": ["atomic/docker/guided", "atomic/podman/guided", "atomic/docker/policy", "atomic/podman/policy", "atomic/docker/reconciliation", "atomic/podman/reconciliation"],
-    "scripts/report.sh": ["atomic/docker/guided"],
+    "scripts/report.sh": [],
     "tests/data-capabilities/new_edit_helpers_test.py": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "tests/guided/drive.py": [
       "atomic/docker/guided", "atomic/podman/guided",
@@ -249,26 +250,17 @@
       ],
       "gates": [
         "atomic/docker/observability",
-        "atomic/podman/observability",
-        "ha/docker/observability",
-        "ha/podman/observability"
+        "atomic/podman/observability"
       ]
     },
     {
       "paths": [
         "cmd/baha/application_native_backend_observation.go",
-        "internal/application/native_backend_inventory.go",
-        "internal/application/mongodb_management_ui_integration_test.go",
-        "internal/application/rabbitmq_management_ui_integration_test.go",
-        "internal/application/valkey_management_ui_integration_test.go"
+        "internal/application/native_backend_inventory.go"
       ],
       "gates": [
-        "atomic/docker/mongodb-runtime",
-        "atomic/podman/mongodb-runtime",
-        "atomic/docker/rabbitmq-runtime",
-        "atomic/podman/rabbitmq-runtime",
-        "atomic/docker/durable-key-value",
-        "atomic/podman/durable-key-value"
+        "integration/docker/coreless-lifecycle",
+        "integration/podman/coreless-lifecycle"
       ]
     },
     {
@@ -355,8 +347,7 @@
       ],
       "gates": [
         "atomic/docker/observability",
-        "atomic/podman/observability",
-        "integration/static/browser-terminal"
+        "atomic/podman/observability"
       ]
     },
     {
@@ -400,29 +391,139 @@
         "internal/testsupport/envpin/pin.go"
       ],
       "gates": []
+    },
+    {
+      "paths": [
+        "internal/machinehttp/browser_security_test.go",
+        "internal/machinehttp/store_terminal.go",
+        "internal/machinehttp/terminal*.go",
+        "internal/machine/terminal.go",
+        "internal/devgateway/browser_client*.go",
+        "internal/serviceaccess/browser*.go",
+        "contracts/machine/v1/terminal-*.schema.json",
+        "contracts/targetaccess_wire*.go",
+        "cmd/baha/machine_http_terminal_audit.go"
+      ],
+      "gates": [
+        "integration/static/browser-terminal"
+      ]
+    },
+    {
+      "paths": [
+        "internal/application/mongodb_management_ui_integration_test.go"
+      ],
+      "gates": [
+        "atomic/docker/mongodb-runtime",
+        "atomic/podman/mongodb-runtime"
+      ]
+    },
+    {
+      "paths": [
+        "internal/application/rabbitmq_management_ui_integration_test.go"
+      ],
+      "gates": [
+        "atomic/docker/rabbitmq-runtime",
+        "atomic/podman/rabbitmq-runtime"
+      ]
+    },
+    {
+      "paths": [
+        "internal/application/valkey_management_ui_integration_test.go"
+      ],
+      "gates": [
+        "atomic/docker/durable-key-value",
+        "atomic/podman/durable-key-value"
+      ]
+    },
+    {
+      "paths": [
+        "deploy/control-plane/Dockerfile"
+      ],
+      "gates": [
+        "integration/docker/core-bootstrap",
+        "integration/podman/core-bootstrap"
+      ]
+    },
+    {
+      "paths": [
+        "deploy/control-plane/Dockerfile.binary",
+        "deploy/control-plane/assets.go"
+      ],
+      "gates": [
+        "integration/docker/coreless-lifecycle",
+        "integration/podman/coreless-lifecycle"
+      ]
     }
   ],
   "reviewed_demo_changes": {
     "scripts/acceptance.sh": {
       "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",
       "to_blob": "d94881533bd2b358ceaf6c8d0d0e0c12a309c383",
-      "gates": [
-        "atomic/docker/guided",
-        "atomic/podman/guided",
-        "atomic/docker/failure",
-        "atomic/podman/failure",
-        "atomic/static/config-matrix"
-      ]
+      "gates": []
     },
     "tests/lib.sh": {
       "from_blob": "3baefc0cd1e61401cf20fc909acf53811f3f847a",
       "to_blob": "a8037bcb5e37a6dcfeff98e39eabd431d8098cbd",
+      "gates": []
+    }
+  },
+  "ha_observability_inputs": {
+    "prometheus": [
+      "internal/metrics/prometheus_ha_runtime_integration_test.go",
+      "internal/metrics/prometheus.go",
+      "internal/metrics/prometheus_alert_rules.go",
+      "internal/metrics/prometheus_files.go",
+      "internal/metrics/prometheus_render.go",
+      "internal/metrics/prometheus_shared.go",
+      "internal/metrics/prometheus_verify.go",
+      "internal/metrics/realization.go",
+      "internal/testsupport/runtimeprovider/runtimeprovider.go"
+    ],
+    "loki": [
+      "internal/logs/loki_ha_runtime_integration_test.go",
+      "internal/logs/driver.go",
+      "internal/logs/credential_rotation.go",
+      "internal/logs/lifecycle.go",
+      "internal/logs/realization.go",
+      "internal/logs/registration.go",
+      "internal/logs/render.go",
+      "internal/logs/rolling_rotation.go",
+      "internal/testsupport/runtimeprovider/runtimeprovider.go"
+    ],
+    "tempo": [
+      "internal/traces/tempo.go",
+      "internal/traces/tempo_ha*.go",
+      "internal/traces/realization.go",
+      "internal/traces/credential_rotation.go",
+      "internal/testsupport/runtimeprovider/runtimeprovider.go"
+    ],
+    "otel": [
+      "internal/telemetry/otlp.go",
+      "internal/telemetry/otlp_ha_runtime_integration_test.go",
+      "internal/telemetry/realization.go",
+      "internal/testsupport/runtimeprovider/runtimeprovider.go"
+    ]
+  },
+  "reviewed_core_gate_exclusions": {
+    "cmd/baha/operator_auth_status.go": {
+      "from_blob": "2e3395f91aede6277d72dc56501abec50ea8ed61",
+      "to_blobs": [
+        "e92fb9de2224d9f6f495c427a88226f149f14614"
+      ],
       "gates": [
-        "atomic/docker/guided",
-        "atomic/podman/guided",
+        "atomic/docker/identity",
+        "atomic/podman/identity"
+      ]
+    },
+    ".github/workflows/pre-release-runtime-suite.yml": {
+      "from_blob": "fe72c7fd763d154079c873fae588a5726fe98e61",
+      "to_blobs": [
+        "bf9e16a0f2da0f45be978d387e18bed18007c11a",
+        "e95dc43534af51ca5664ef85748f2bb39319e166"
+      ],
+      "gates": [
         "atomic/docker/failure",
-        "atomic/podman/failure",
-        "atomic/static/config-matrix"
+        "atomic/podman/failure"
       ]
     }
   }
