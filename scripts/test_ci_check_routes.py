@@ -138,6 +138,13 @@ class CheckRoutingTests(unittest.TestCase):
         self.assertNotIn('default:', podman_dispatch)
         self.assertIn('ref: ${{ inputs.ref || github.sha }}', podman)
 
+    def test_union_registry_comes_from_same_trusted_controller(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        self.assertIn('git show "$controller:scripts/pr-union-executors.py"', workflow)
+        self.assertIn('git show "$stage_controller:scripts/pr-union-executors.py"', workflow)
+        self.assertIn('git cat-file -e "$controller:scripts/pr-union-executors.py"', workflow)
+        self.assertIn('git cat-file -e "$stage_controller:scripts/pr-union-executors.py"', workflow)
+
     def test_final_check_uses_exact_stacked_pr_base_not_develop(self):
         final = self.ci['jobs']['pr_selected_final']
         step = next(step for step in final['steps']
