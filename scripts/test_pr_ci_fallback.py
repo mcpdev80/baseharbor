@@ -105,8 +105,11 @@ class ConservativeFallbackTests(unittest.TestCase):
         })
         area_gates, native = planner._coverage_module().trusted_new_source_floor(
             [path], trusted)
+        release_only = {'atomic/static/shell-ux', 'atomic/static/ci-fast-check',
+                        'atomic/static/mcp'}
         expected = {row['id'] for row in trusted['gates']
                     if row.get('selection_scope', 'focused') == 'focused'
+                    and row['id'] not in release_only
                     and not row['id'].startswith('journey/')}
         self.assertEqual(expected, set(area_gates))
         self.assertTrue(native)

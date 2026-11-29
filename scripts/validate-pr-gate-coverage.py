@@ -86,9 +86,14 @@ def trusted_new_source_floor(paths: list[str], coverage: dict) -> tuple[list[str
             raise ValueError('invalid new source path: ' + str(path))
     if not paths:
         return [], []
+    # These static checks have no PR executor and are explicitly release-only
+    # even where historical coverage rows still say "focused".
+    release_only = {'atomic/static/shell-ux', 'atomic/static/ci-fast-check',
+                    'atomic/static/mcp'}
     gates = sorted(row['id'] for row in coverage.get('gates', [])
                    if isinstance(row, dict) and isinstance(row.get('id'), str)
                    and row.get('selection_scope', 'focused') == 'focused'
+                   and row['id'] not in release_only
                    and not row['id'].startswith('journey/'))
     native = sorted(row['id'] for row in coverage.get('native_checks', [])
                     if isinstance(row, dict) and isinstance(row.get('id'), str)
