@@ -95,6 +95,14 @@ class ConservativeFallbackTests(unittest.TestCase):
         self.assertIn('--candidate-coverage', script)
         self.assertIn('candidate_args[@]', script)
 
+    def test_focused_static_gates_have_artifact_directory(self):
+        ci = yaml.safe_load((ROOT.parent / '.github/workflows/ci.yml').read_text())
+        steps = ci['jobs']['pr_focused_union_gate']['steps']
+        static = next(step for step in steps
+                      if step.get('name') == 'Prepare exact Demo checkout for static gates')
+        self.assertIn('mkdir -p "$RUNNER_TEMP/pr-union-artifacts"', static['run'])
+        self.assertIn('ARTIFACT_DIR=$RUNNER_TEMP/pr-union-artifacts', static['run'])
+
     def test_candidate_cannot_remove_trusted_area_floor(self):
         trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
         candidate = copy.deepcopy(trusted)

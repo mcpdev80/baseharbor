@@ -1558,8 +1558,10 @@ jobs:
           git -C "$RUNNER_TEMP/pr-union-demo" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/pr-union-demo" rev-parse HEAD)" = "$BASEHARBOR_UNION_DEMO_SHA"
           go build -o "$RUNNER_TEMP/baha-union" ./cmd/baha
+          mkdir -p "$RUNNER_TEMP/pr-union-artifacts"
           echo "DEMO_ROOT=$RUNNER_TEMP/pr-union-demo" >> "$GITHUB_ENV"
           echo "BAHA=$RUNNER_TEMP/baha-union" >> "$GITHUB_ENV"
+          echo "ARTIFACT_DIR=$RUNNER_TEMP/pr-union-artifacts" >> "$GITHUB_ENV"
       - name: Execute trusted focused gate
         shell: bash
         run: |
