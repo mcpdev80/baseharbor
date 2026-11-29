@@ -16,8 +16,8 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/orgconfig"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	runtimeresolver "github.com/mcpdev80/baseharbor/internal/runtime/resolver"
-	"github.com/mcpdev80/baseharbor/internal/targetaccess"
 	"github.com/mcpdev80/baseharbor/internal/shared"
+	"github.com/mcpdev80/baseharbor/internal/targetaccess"
 )
 
 type targetListItem struct {
