@@ -79,10 +79,18 @@ class PRStageBoundaryTests(unittest.TestCase):
         # Only the enumerated PR-executed static gates and the enumerated
         # release-only deferred static gate gained a class; the failure-injection
         # list for invented atomic/static gates stands.
+        # Card 0428-356 supersedes the config-matrix/init half of this list:
+        # both are trusted focused union members and now resolve to the
+        # pr_focused_union_gate executor, so only an invented name stays
+        # unclassified.  See test_focused_union_area_gates_require_executors
+        # in scripts/test_pr_focused_union_gate.py.
         for gate in ["atomic/static/lifecycle", "atomic/static/config-matrix",
                      "atomic/static/init"]:
             with self.subTest(gate=gate):
                 self.plan["selected_gates"] = [gate]
+                if gate in ("atomic/static/config-matrix", "atomic/static/init"):
+                    self.assertEqual([gate], stage.stage(self.plan)["selected_gates"])
+                    continue
                 with self.assertRaises(ValueError):
                     stage.stage(self.plan)
 
