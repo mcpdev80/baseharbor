@@ -115,7 +115,10 @@ renders; they never consult a second parallel source of truth.
   two are identified by their diagnostics, not by the exit code: a `baha`
   usage error (for example an ambiguous or unknown component) is a plain
   `UsageError` rendered from the command context, while a child exit 2 is a
-  runtime error wrapped in `cli.Presented` naming the workload exit code.
+  runtime error wrapped in `cli.Presented` naming the workload exit code. The
+  exec-hook children of `baha env up`, `baha up` and `baha down` keep the same
+  asymmetry: a non-zero hook status stays a presented runtime failure, never a
+  usage error.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` lists only the
   application's own URLs and the GUI URLs of its bound app/shared services,
   each with its verified/unverified accessibility. Nothing is guessed, invented

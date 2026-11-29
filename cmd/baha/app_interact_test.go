@@ -382,11 +382,24 @@ func TestGuidedExecExitStatusIsPreserved(t *testing.T) {
 		t.Fatalf("the child passthrough failure must carry its own diagnostic: %v", childTwo)
 	}
 	usage := &cli.UsageError{Message: "unknown option"}
-	if cli.ExitCode(usage) != 2 {
+	usageExit := cli.ExitCode(usage)
+	// The two failure classes can share an exit code (here 2). A shared code
+	// is only acceptable because the shapes and diagnostics differ:
+	// cli.Presented marks the child runtime failure, the usage error stays
+	// plain.
+	if usageExit == cli.ExitCode(childTwo) {
+		childPresented := errors.As(childTwo, new(*cli.PresentedError))
+		usagePresented := errors.As(usage, new(*cli.PresentedError))
+		if childPresented == usagePresented {
+			t.Fatalf("classes sharing exit code %d must differ by their presented shape", usageExit)
+		}
+		if !childPresented {
+			t.Fatal("the child passthrough failure must be the presented runtime error")
+		}
+	}
+	if usageExit != 2 {
 		t.Fatal("a BaseHarbor usage failure keeps the reserved code 2")
 	}
-	// The classes share exit code 2 and differ only by shape: the usage error
-	// is a plain error, the child status is wrapped in cli.Presented.
 	if errors.As(usage, new(*cli.PresentedError)) || errors.As(usage, new(*cli.ExitCodeError)) {
 		t.Fatal("a usage failure must stay a plain usage error without a child status marker")
 	}

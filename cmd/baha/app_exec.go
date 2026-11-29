@@ -50,7 +50,7 @@ func appExecCommand(store application.Store) *cli.Command {
 		Name:    "exec",
 		Summary: "Execute a command in an application workload service",
 		Usage:   "baha app exec [--app NAME] [-e ENV|--environment ENV] [COMPONENT|-c NAME] [--cmd CMD|COMMAND [ARG...]]",
-		Long:    "Runs COMMAND in the guided workload component; with no COMMAND the default interactive shell opens, same as 'baha app shell'. Choose a component with COMPONENT or -c NAME. Put selector options before COMMAND; once COMMAND starts, its remaining arguments, including flags such as Python's -c, are passed through unchanged. A missing COMPONENT follows the same guidance and never blocks scripts. --cmd takes exactly one command string and runs it through the workload's POSIX shell; it cannot be combined with positional command arguments. The command's exit status is preserved: baha exits with the same code the command returned, including 1 and 2; exit code 2 may therefore be a baha usage error or the command's own exit 2, identified by their diagnostics: a usage error is a plain error, a child status is wrapped in cli.Presented. The shell's exit status follows the same contract.",
+		Long:    "Runs COMMAND in the guided workload component; with no COMMAND the default interactive shell opens, same as 'baha app shell'. Choose a component with COMPONENT or -c NAME. Put selector options before COMMAND; once COMMAND starts, its remaining arguments, including flags such as Python's -c, are passed through unchanged. A missing COMPONENT follows the same guidance and never blocks scripts. --cmd takes exactly one command string and runs it through the workload's POSIX shell; it cannot be combined with positional command arguments. The command's exit status is preserved: baha exits with the same code the command returned, including 1 and 2; exit code 2 may therefore be a baha usage error or the command's own exit 2, identified by their diagnostics: a usage error is a plain error, a child status is wrapped in cli.Presented. app shell uses the same guided exec path and keeps the same exit-status contract.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return runGuidedWorkloadExec(ctx, store, args, out, errOut, "exec", workloadInvocation{})
 		},
@@ -271,7 +271,8 @@ func parseWorkloadExecArgs(args []string, commandName string) (selectorArgs []st
 // therefore also originate from the child, so the code alone is not proof of a
 // BaseHarbor failure class. A non-zero child status is a presented runtime
 // error, never a usage error, which keeps a BaseHarbor usage failure
-// identifiable by its own command context and diagnostics.
+// identifiable by its own command context and diagnostics. app shell runs the
+// same guided exec path, so the shell status follows this contract too.
 func preserveWorkloadExitStatus(runErr error) error {
 	if runErr == nil {
 		return nil

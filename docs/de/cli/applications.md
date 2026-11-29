@@ -100,7 +100,10 @@ eine fehlende Wahl aus demselben geheimnissicheren Read-View, den
   Exit-Code 2 des Kinds; die Diagnose unterscheidet, nicht der Exit-Code. Ein
   Nutzungsfehler (zum Beispiel eine mehrdeutige oder unbekannte Komponente) ist
   eine einfache `UsageError` aus dem Command-Kontext, ein Kind-Exit 2 ist ein
-  in `cli.Presented` verpackter Runtime-Fehler mit dem Workload-Exit-Code.
+  in `cli.Presented` verpackter Runtime-Fehler mit dem Workload-Exit-Code. Die
+  Exec-Hook-Kinder von `baha env up`, `baha up` und `baha down` behalten dieselbe
+  Asymmetrie bei: ein nicht Null-Hook-Status bleibt ein präsentierter
+  Runtime-Fehler, nie ein Nutzungsfehler.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` listet nur die URLs
   der Anwendung selbst und die GUI-URLs ihrer gebundenen App-/Shared-Dienste,
   jeweils mit verifiziertem oder ungeprüftem Zugriffsstatus. Nichts wird
