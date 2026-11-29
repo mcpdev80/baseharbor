@@ -74,8 +74,7 @@ def _union_needs(native, union_ids, *, area_rows=None):
         for gate in sorted(union_ids):
             descriptor = executors.executor_for(gate)
             if descriptor['executor'] == 'pr_focused_union_gate':
-                rows.append({key: descriptor[key] for key in
-                             ('id', 'runtime', 'gate', 'kind', 'executor')})
+                rows.append(executors.matrix_item(descriptor))
         area_rows = rows
     return {
         'workflow_policy': {'result': 'success'},
@@ -142,8 +141,11 @@ def _full_needs(**overrides):
             needs.pop(name, None)
         elif isinstance(job, dict) and 'outputs' in job:
             current = needs.get(name, {})
-            needs[name] = dict(current, **job, outputs={
-                **current.get('outputs', {}), **job['outputs']})
+            merged = dict(current)
+            merged.update({key: value for key, value in job.items()
+                           if key != 'outputs'})
+            merged['outputs'] = {**current.get('outputs', {}), **job['outputs']}
+            needs[name] = merged
         else:
             needs[name] = dict(needs.get(name, {}), **job)
     return needs
@@ -376,6 +378,7 @@ class PRFocusedUnionGateTests(unittest.TestCase):
         # before any matrix or green plan — name patterns never rescue it; and
         # after registering it in the trusted registry, it becomes a required
         # blocking union member.
+        import copy as _copy
         import tempfile as _tempfile
         catalog = _coverage()
         catalog['gates'].append({
@@ -385,17 +388,31 @@ class PRFocusedUnionGateTests(unittest.TestCase):
             'selection_scope': 'focused',
         })
         catalog['surfaces'].append('adoption.future-scenario')
+        # Requirements mirror the catalog mutation: the gate exists in the
+        # trusted release catalog (validate + matrix require both sides).
+        requirements = _copy.deepcopy(_requirements())
+        requirements['gates'].append({
+            'id': 'adoption/future-scenario',
+            'schema': 'baseharbor.pre-release.adoption-evidence/v1',
+            'jobs': ['adoption'],
+            'required_for': ['v0.4.26', 'v0.4.27'],
+            'dependencies': ['core'],
+        })
         with _tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'pr-gate-coverage.json'
             path.write_text(json.dumps(catalog))
             area = executors.focused_area_gate_ids(path)
             self.assertIn('adoption/future-scenario', area)
+            # The registry itself declares the catalog gap (used fail-closed
+            # by the union mapper before any matrix output).
+            self.assertEqual(['adoption/future-scenario'],
+                             executors.catalog_registry_gap(path))
             # Unregistered: stage and union matrix both fail closed.
             with self.assertRaises(ValueError):
                 stage.stage(_plan(['adoption/future-scenario']))
             with self.assertRaises(ValueError):
                 matrix.select(stage.stage(_plan(['adoption/conformance'])),
-                              _requirements(), union=True, coverage_path=path)
+                              requirements, union=True, coverage_path=path)
             # A same-prefix pattern cannot resolve it either:
             self.assertIsNone(executors.executor_for('adoption/future-scenario'))
             self.assertIsNone(executors.executor_for('ha/docker/invented-group'))
@@ -436,7 +453,7 @@ class PRFocusedUnionGateTests(unittest.TestCase):
                 'required_validation_checks': [{'id': 'go-unit-tests'}],
                 'required_consumer_dependencies': ['core'],
             })
-            rows = rm_mut.select(out, _requirements(), union=True,
+            rows = rm_mut.select(out, requirements, union=True,
                                  coverage_path=path)['union_include']
             self.assertIn('adoption/future-scenario', [row['id'] for row in rows])
             row = next(row for row in rows if row['id'] == 'adoption/future-scenario')
@@ -484,7 +501,7 @@ class PRFocusedUnionGateTests(unittest.TestCase):
     def test_runner_dispatch_rejects_unmapped_unsafe_and_release_only_inputs(self):
         cases = (
             (['--kind', 'adoption', '--gate', 'invented', '--gate-id',
-              'adoption/invented'], 'no trusted PR executor'),  # unmapped ID
+              'adoption/invented'], 'executor descriptor'),  # unmapped ID
             (['--kind', 'static', '--gate', 'mcp', '--gate-id',
               'atomic/static/mcp'], 'release-only'),        # release-only
             (['--kind', 'ha; id', '--gate', 'data', '--runtime', 'docker',
@@ -593,29 +610,10 @@ class PRFocusedUnionGateTests(unittest.TestCase):
                          ordinary['expected_gate_ids'])
         self.assertNotIn('integration/static/public-contracts',
                          ordinary['deferred_integration_gates'])
-        needs = {
-            'workflow_policy': {'result': 'success'},
-            'source_format': {'result': 'success'},
-            'pr_plan': {'result': 'success', 'outputs': {
-                'focused_union_matrix': json.dumps({'include': [dict(
-                    executors.matrix_item(
-                        executors.executor_for('ha/docker/data')),
-                    executor='pr_focused_union_gate')]})}},
-            'pr_focused': {'result': 'success'},
-            'pr_validations': {'result': 'success'},
-            'pr_runtime_selected': {'result': 'skipped'},
-            'pr_selected_integration': {'result': 'skipped'},
-            'pr_candidate': {'result': 'skipped'},
-            'pr_demo_pin': {'result': 'skipped'},
-            'pr_consumer_pins': {'result': 'skipped'},
-            'pr_runner_interface': {'result': 'skipped'},
-            'pr_owner_node_native': {'result': 'skipped'},
-            'pr_native_impact': {'result': 'success', 'outputs': {}},
-            'pr_native_selected': {'result': 'skipped'},
-            'pr_unit_shards': {'result': 'skipped'},
-            'pr_candidate_advisory': {'result': 'skipped'},
-            'pr_focused_union_gate': {'result': 'success'},
-        }
+        needs = _full_needs(
+            pr_plan={'outputs': {'focused_union_matrix': json.dumps({'include': [
+                executors.matrix_item(executors.executor_for('ha/docker/data'))]})}},
+            pr_focused_union_gate={'result': 'success'})
         self.assertEqual([], final.verify(ordinary, needs))
         # Unknown-source union selection adds the gate and requires it as a
         # non-skipped successful job: the union matrix and stage expectation

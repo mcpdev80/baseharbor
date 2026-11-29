@@ -96,7 +96,7 @@ def select(plan, requirements, *, union=False, coverage_path=None):
         # Registry completeness before any matrix output (Owner rule
         # 2026-11-29): exact-ID registration in both set directions, never
         # name patterns.
-        unregistered = sorted(set(area_ids) - executors.union_executor_ids())
+        unregistered = executors.catalog_registry_gap(coverage_path)
         if unregistered:
             raise ValueError("trusted focused catalog IDs without registry entry: "
                              + ", ".join(unregistered))

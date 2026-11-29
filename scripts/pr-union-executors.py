@@ -191,11 +191,12 @@ def registry_errors():
             errors.append("release-only gate registered as PR executor: " + gate)
         if gate.split("/")[0] not in ("adoption", "atomic", "ha", "integration"):
             errors.append("registry gate outside Area tiers: " + gate)
-    missing = sorted(set(focused_area_gate_ids()) - set(GATE_KIND_BY_ID))
-    if missing:
-        errors.append("trusted focused catalog IDs without registry entry: "
-                      + ", ".join(missing))
     return errors
+
+
+def catalog_registry_gap(coverage_path=None):
+    """Exact IDs in the trusted focused catalog without a registry entry."""
+    return sorted(set(focused_area_gate_ids(coverage_path)) - set(GATE_KIND_BY_ID))
 
 
 def focused_area_gate_ids(coverage_path=None):
