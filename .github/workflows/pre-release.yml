@@ -282,8 +282,6 @@ jobs:
           --qualification "$QUALIFY" --qualification-base "$QUALIFICATION_BASE" \
           --source-checks "$SOURCE_CHECKS" --temp-dir "$RUNNER_TEMP/pre-release-runtime-reuse" \
           --output "$GITHUB_OUTPUT"
-    - name: Verify affected native profile routing
-      run: python3 scripts/test_pre_release_test_scope.py
     - name: Select affected native test profiles and preserve unchanged passes
       id: profile_plan
       env:
@@ -422,8 +420,14 @@ jobs:
         python3 - <<'PYTHON'
         import json, os, subprocess, sys
         from pathlib import Path
-        for path in json.loads(os.environ['CHANGED_PATHS']):
-            if path.startswith('scripts/test_') and path.endswith('.py') and Path(path).is_file():
+        changed = set(json.loads(os.environ['CHANGED_PATHS']))
+        tests = {path for path in changed if path.startswith('scripts/test_') and path.endswith('.py')}
+        profile_inputs = {'scripts/pre-release-test-scope.py', 'scripts/pre-release-integration.py',
+                          'scripts/pre-release-runtime-impact.json', 'scripts/v0.4.21-ha-acceptance.sh'}
+        if changed.intersection(profile_inputs) or '.github/workflows/pre-release.yml' in changed:
+            tests.add('scripts/test_pre_release_test_scope.py')
+        for path in sorted(tests):
+            if Path(path).is_file():
                 subprocess.run([sys.executable, path], check=True)
         PYTHON
   release_snapshot:
