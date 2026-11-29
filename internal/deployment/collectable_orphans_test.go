@@ -412,3 +412,64 @@ func TestCollectableOrphansAcceptsCanonicalValues(t *testing.T) {
 		t.Fatalf("unexpected orphan target: %#v", orphans[0].Identity)
 	}
 }
+
+// seedCraftedReservedDirOrphan writes a deployment.json under the reserved
+// never-delivered subdirectory of deployments/ with an embedded identity that
+// exactly matches its folder name (DeploymentID == "never-delivered") and the
+// detached target. This reproduces the H-V46 defect: before the explicit
+// reservation skip, CollectableOrphans enumerated "never-delivered" and, finding
+// a well-formed record, advertised the reserved namespace as a collectable
+// orphan UUID. The reader must skip the reserved directory outright regardless of
+// its contents.
+func seedCraftedReservedDirOrphan(t *testing.T, name string) {
+	t.Helper()
+	root, err := TargetStateRoot(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	depDir := filepath.Join(root, "deployments", neverDeliveredReservedDir)
+	if err := os.MkdirAll(depDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	record := DeploymentRecord{
+		Version: DeploymentRecordVersion,
+		Identity: DeploymentIdentity{
+			DeploymentID:  neverDeliveredReservedDir,
+			ApplicationID: "orphan-app-id-0000-0000-0000-000000000001",
+			Target:        name,
+			Application:   "orphanapp",
+			Environment:   "default",
+		},
+		Source: DeploymentSource{Kind: "repository", Repository: "/nonexistent/repo", Manifest: "/nonexistent/baseharbor.yaml"},
+	}
+	if err := os.WriteFile(filepath.Join(depDir, "deployment.json"), func() []byte {
+		b, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}(), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCollectableOrphansSkipsReservedNeverDeliveredDir proves the reservation
+// skip: a crafted never-delivered/deployment.json whose embedded DeploymentID and
+// Target exactly match the reserved folder and detached target is NOT returned as
+// a collectable orphan. CollectableOrphans skips the reserved namespace outright,
+// so the reader never attributes it as a collectable orphan UUID even when its
+// record is well-formed.
+func TestCollectableOrphansSkipsReservedNeverDeliveredDir(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	name := "reserved-target"
+	seedCraftedReservedDirOrphan(t, name)
+
+	orphans, err := CollectableOrphans(name)
+	if err != nil {
+		t.Fatalf("CollectableOrphones errored on the reserved-dir fixture: %v", err)
+	}
+	if len(orphans) != 0 {
+		t.Fatalf("reserved never-delivered dir must NOT be collectable, got %#v", orphans)
+	}
+}

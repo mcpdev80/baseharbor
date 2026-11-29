@@ -9,6 +9,14 @@ import (
 	"strings"
 )
 
+// neverDeliveredReservedDir is the reserved direct child of a target's
+// deployments/ namespace that the adoption writer creates at
+// never-delivered/<applicationID>/<environment>.json. It is a reservation, not a
+// deployment UUID, so enumerations over deployments/ (CollectableOrphans, the
+// damage scan) must skip it explicitly instead of treating the folder name as a
+// deployment identity.
+const neverDeliveredReservedDir = "never-delivered"
+
 // listAllDeployments walks every target under the data root and returns the
 // deployment records for each. bestEffort turns a per-target listing error
 // into a warning instead of aborting the whole walk (used by the display paths
@@ -187,6 +195,16 @@ func CollectableOrphans(target string) ([]DeploymentRecord, error) {
 			continue
 		}
 		deploymentID := entry.Name()
+		// The reserved never-delivered namespace is a direct child of
+		// deployments/ (created by the adoption writer at
+		// never-delivered/<applicationID>/<environment>.json). It is not a
+		// deployment UUID: skip it explicitly rather than relying on a missing
+		// never-delivered/deployment.json read to bail. A crafted
+		// never-delivered/deployment.json must never surface as a collectable
+		// orphan.
+		if deploymentID == neverDeliveredReservedDir {
+			continue
+		}
 		missing, ownerErr := deploymentOwnerMissingForDetach(target, filepath.Join(root, "runtime"), deploymentID)
 		if ownerErr != nil {
 			return nil, ownerErr
