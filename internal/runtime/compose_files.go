@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mcpdev80/baseharbor/internal/apierror"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -337,7 +338,7 @@ func (c Compose) outputProjectFilesEnvProgress(ctx context.Context, project, wor
 	err = cmd.Run()
 	progress.Flush()
 	if err != nil {
-		message := strings.TrimSpace(progress.String())
+		message := strings.TrimSpace(apierror.ScrubSecret(progress.String()))
 		if message == "" {
 			message = err.Error()
 		}
@@ -382,7 +383,7 @@ func (c Compose) outputProjectFilesInputEnv(ctx context.Context, project, workdi
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		message := strings.TrimSpace(stderr.String())
+		message := strings.TrimSpace(apierror.ScrubSecret(stderr.String()))
 		if message == "" {
 			message = err.Error()
 		}

@@ -110,18 +110,46 @@ func devCredentialsCommand(ctx context.Context, args []string, out, errOut io.Wr
 		if err != nil {
 			return err
 		}
-		return writeJSON(out, map[string]any{"target": targetName, "environment": "dev", "username": credentials.Username, "protected_file": path})
+		result := map[string]any{"target": targetName, "environment": "dev", "username": credentials.Username, "protected_file": path}
+		if err := writeJSON(out, result); err != nil {
+			return err
+		}
+		// Zero the plaintext secret once it has been rendered, including the
+		// JSON branch: the value must not outlive this command.
+		zeroDevCredentialsAfterRender(&credentials)
+		return nil
 	}
+	return renderDevCredentials(out, targetName, credentials.Username, credentials.Password, reset, passwordFile != "", username != "")
+}
+
+// renderDevCredentials writes the dev credentials reveal block and then zeroes
+// the plaintext password after rendering, on every path. The value must not
+// outlive this command, so the helper destroys the password once it has been
+// rendered. The boolean arguments select the optional reconcile follow-up line.
+func renderDevCredentials(out io.Writer, targetName, username, password string, reset, hasPasswordFile, hasUsername bool) error {
 	fmt.Fprintf(out, "Developer management access\n")
 	fmt.Fprintf(out, "  Target    %s\n", targetName)
 	fmt.Fprintf(out, "  Scope     dev\n")
-	fmt.Fprintf(out, "  Username  %s\n", credentials.Username)
-	fmt.Fprintf(out, "  Password  %s\n", credentials.Password)
+	fmt.Fprintf(out, "  Username  %s\n", username)
+	fmt.Fprintf(out, "  Password  %s\n", password)
 	fmt.Fprintln(out, "\nThis explicit command reveals the secret. Normal BaseHarbor status, plans and evidence never do.")
-	if reset || passwordFile != "" || username != "" {
+	// The plaintext password has been rendered; it must not outlive the command.
+	zeroBytes([]byte(password))
+	if reset || hasPasswordFile || hasUsername {
 		fmt.Fprintln(out, "Run 'baha up' to reconcile the updated login into selected development management UIs.")
 	}
 	return nil
+}
+
+// zeroDevCredentialsAfterRender destroys the plaintext password once it has been
+// rendered, on every code path (plain-text reveal and --json alike), so the
+// value cannot outlive the command.
+func zeroDevCredentialsAfterRender(credentials *devaccess.Credentials) {
+	if credentials == nil {
+		return
+	}
+	zeroBytes([]byte(credentials.Password))
+	credentials.Password = ""
 }
 
 func readDevAccessPasswordFile(path string) (string, error) {
