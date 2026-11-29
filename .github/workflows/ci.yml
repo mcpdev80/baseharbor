@@ -1274,12 +1274,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: Focused source regressions (owner checks run only when selected)
         run: |
           set -euo pipefail
           python3 scripts/test_pr_diff_base.py
           python3 scripts/test_pr_required_final.py
           python3 scripts/test_pr_stage_boundary.py
+          python3 scripts/test_pr_focused_union_gate.py
           python3 scripts/test_pr_consumer_followup.py
           python3 scripts/test_pr_check_runner.py
           python3 scripts/test_pr_wizard_workflow_route.py
