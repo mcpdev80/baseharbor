@@ -100,6 +100,12 @@ def verify(base_plan, needs, *, head=None, integration=None):
                         break
             except (KeyError, TypeError, ValueError, json.JSONDecodeError):
                 errors.append(output + ' unavailable')
+    if native_floor is not None:
+        deferred_public = base_plan.get('deferred_integration_gates', [])
+        if (isinstance(deferred_public, list) and
+                'integration/static/public-contracts' in set(gates) | set(deferred_public)):
+            if needs.get('pr_public_contracts', {}).get('result') != 'success':
+                errors.append('trusted public contracts check did not succeed')
     required = set(BASE_JOBS)
     if set(gates) & CORELESS_LIFECYCLE_GATES:
         required.update(('pr_selected_integration', 'pr_demo_pin'))
