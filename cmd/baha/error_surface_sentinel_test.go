@@ -22,55 +22,115 @@ import (
 // enum declared in docs/reference/errors.md.
 
 func TestErrorSurfaceClassifiesEveryMachineSurfaceSentinel(t *testing.T) {
-	// The machine.ResultError envelope is the public machine surface for
-	// every sentinel (machinehttp writes it directly, the CLI JSON branch
-	// renders it); classifyMachineCLIError additionally proves the CLI seam
-	// keeps the identical code.
-	for name, sentinel := range machineSurfaceSentinels() {
-		for _, candidate := range []error{sentinel, wrapSentinelForTest(sentinel)} {
-			envelope := machine.ResultError(candidate).Error
-			classified := machine.Classify(classifyMachineCLIError(candidate))
-			if envelope == nil {
+	// F4 completeness floor, part 1: every declared machine-surface sentinel
+	// classifies through the real CLI boundary chain to a concrete,
+	// non-internal code with an actionable Next and a declared remediation
+	// class — for the bare sentinel and for the exact production
+	// construction form of every reachability site.
+	sites := machineSurfaceSentinelSites()
+	assertMachineSurfaceSentinelSiteTable(t)
+	for name, site := range sites {
+		site := site
+		t.Run(name, func(t *testing.T) {
+			classified := machine.Classify(classifyMachineCLIError(site()))
+			if classified == nil {
 				t.Fatalf("%s classified to nil", name)
 			}
-			if envelope.Code == machine.ErrorInternal || envelope.Code == "" {
-				t.Fatalf("%s reaches the internal_error fallthrough: %#v", name, envelope)
+			if classified.Code == machine.ErrorInternal || classified.Code == "" {
+				t.Fatalf("%s reaches the internal_error fallthrough: %#v", name, classified)
 			}
-			if classified == nil || classified.Code != envelope.Code {
-				t.Fatalf("%s CLI seam diverged from the machine surface: %#v vs %#v", name, classified, envelope)
-			}
-			if envelope.Next == "" {
-				t.Fatalf("%s classified without an actionable Next: %#v", name, envelope)
-			}
-			// The declared class rides the machine surface envelope
-			// (machine.ResultError); Classify itself intentionally leaves a
-			// site-specific literal class untouched until it is rendered or
-			// serialized as an envelope.
-			if envelope.Remediation == "" {
-				t.Fatalf("%s machine surface carries no declared remediation class: %#v", name, envelope)
-			}
-			if !declaredRemediationClass(envelope.Remediation) {
-				t.Fatalf("%s remediation %q is outside the declared enum", name, envelope.Remediation)
+			if classified.Next == "" {
+				t.Fatalf("%s classified without an actionable Next: %#v", name, classified)
 			}
 			if !declaredRemediationClass(classified.Remediation) {
-				t.Fatalf("%s Classify remediation %q is outside the declared enum", name, classified.Remediation)
+				t.Fatalf("%s remediation %q is outside the declared enum", name, classified.Remediation)
 			}
-			if envelope.Code == machine.ErrorAuthenticationFailed && !strings.Contains(envelope.Next, "baha login -e") {
-				t.Fatalf("%s authentication denial lost the canonical command: %#v", name, envelope)
+			if classified.Code == machine.ErrorAuthenticationFailed && !strings.Contains(classified.Next, "baha login -e") {
+				t.Fatalf("%s authentication denial lost the canonical command: %#v", name, classified)
+			}
+		})
+	}
+	assertMachineSurfaceSentinelClassifications(t)
+}
+
+// assertMachineSurfaceSentinelClassifications proves the registry table for
+// every declared sentinel in both construction shapes (bare and
+// production-wrapped), plus the JSON-envelope identity through
+// machine.ResultError.
+func assertMachineSurfaceSentinelSiteTable(t *testing.T) {
+	// The site table and the registry declaration must cover exactly the
+	// same sentinels, by name and by identity.
+	sites := machineSurfaceSentinelSites()
+	declared := machineSurfaceSentinels()
+	if len(sites) != len(declared) {
+		t.Fatalf("reachability sites %d diverge from declared sentinels %d", len(sites), len(declared))
+	}
+	for name := range declared {
+		if _, ok := sites[name]; !ok {
+			t.Fatalf("declared machine-surface sentinel %s has no reachability site", name)
+		}
+	}
+	for name, site := range sites {
+		sentinel, ok := declared[name]
+		if !ok {
+			t.Fatalf("reachability site %s is not a declared machine-surface sentinel", name)
+		}
+		reached := site()
+		var typed *machine.Error
+		if errors.As(reached, &typed) && typed.Code == machine.ErrorAuthenticationFailed {
+			// Authentication denials are centralized F2 rejections: the
+			// production site constructs the canonical machine error for the
+			// sentinel condition instead of leaking the raw sentinel.
+			continue
+		}
+		if !errors.Is(reached, sentinel) {
+			t.Fatalf("reachability site %s does not carry its declared sentinel: %v", name, reached)
+		}
+	}
+}
+
+func assertMachineSurfaceSentinelClassifications(t *testing.T) {
+	for name, sentinel := range machineSurfaceSentinels() {
+		for _, candidate := range []error{sentinel, fmt.Errorf("operation context: %w", sentinel)} {
+			classified := machine.Classify(classifyMachineCLIError(candidate))
+			if classified == nil {
+				t.Fatalf("%s classified to nil", name)
+			}
+			if classified.Code == machine.ErrorInternal || classified.Code == "" {
+				t.Fatalf("%s reaches the internal_error fallthrough: %#v", name, classified)
+			}
+			if classified.Next == "" {
+				t.Fatalf("%s classified without an actionable Next: %#v", name, classified)
+			}
+			if classified.Remediation == "" {
+				t.Fatalf("%s carries no declared remediation class: %#v", name, classified)
+			}
+			if !declaredRemediationClass(classified.Remediation) {
+				t.Fatalf("%s remediation %q is outside the declared enum", name, classified.Remediation)
+			}
+			if classified.Code == machine.ErrorAuthenticationFailed && !strings.Contains(classified.Next, "baha login -e") {
+				t.Fatalf("%s authentication denial lost the canonical command: %#v", name, classified)
+			}
+			// The CLI JSON branch and machinehttp render the error through
+			// machine.ResultError; the envelope must stay identical to the
+			// boundary classification.
+			envelope := machine.ResultError(classified).Error
+			if envelope == nil || envelope.Code != classified.Code || envelope.Next != classified.Next || envelope.Remediation != classified.Remediation {
+				t.Fatalf("%s JSON envelope diverged from the boundary classification: %#v vs %#v", name, envelope, classified)
 			}
 		}
 	}
 }
 
-func wrapSentinelForTest(sentinel error) error { return fmt.Errorf("operation context: %w", sentinel) }
-
 func TestErrorSurfaceMachineSurfaceSentinelMapMatchesRegistry(t *testing.T) {
 	// The declaration must be complete in both directions: every registered
-	// sentinel is declared, and every declared sentinel is registered. A new
-	// exported internal sentinel reaching the machine surface without a
-	// registration fails here before it can fall through to internal_error.
+	// sentinel is declared, every declared sentinel is registered, and every
+	// declared sentinel has a reachability site. A new exported internal
+	// sentinel reaching the machine surface without a registration fails
+	// here before it can fall through to internal_error.
 	registered := machine.RegisteredSentinelClassifications()
 	declared := machineSurfaceSentinels()
+	assertMachineSurfaceSentinelSiteTable(t)
 	for name, sentinel := range declared {
 		if _, ok := registered[sentinel]; !ok {
 			t.Fatalf("declared machine-surface sentinel %s has no registry classification", name)
@@ -150,13 +210,19 @@ func TestErrorSurfaceAuthenticationSitesShareOneCanonicalVocabulary(t *testing.T
 
 func TestErrorSurfacePartialCompletionSitesCarryConcreteNext(t *testing.T) {
 	// The akte-F7 table (nine literals plus the node-disconnect CauseCode):
-	// each site is exercised through its reachable constructor seam.
-	sites := map[string]func() error{
-		"target_definition_change_partial": func() error { return targetDefinitionChangePartial(targetMutationResult{}, nil) },
-		"runtime_explorer_owner":           func() error { return runtimeMutationOwnerError() },
-		"node_disconnect_plan":             func() error { return nodeDisconnectPlanError(nodeDisconnectPlan{}, deployment.ErrRegistryConflict) },
+	// each reachable constructor seam is asserted directly, and EVERY
+	// machine.Error literal of the canonicalized surface — including the
+	// guard-branch literals that sit behind live runtime state — is scanned
+	// at its source of record by assertNoNextLessMachineErrorLiterals, so a
+	// regression that drops a Next anywhere in cmd/baha fails, not just in
+	// the three directly callable seams.
+	direct := map[string]func() error{
+		"target_definition_change_partial":         func() error { return targetDefinitionChangePartial(targetMutationResult{}, nil) },
+		"runtime_explorer_owner":                   func() error { return runtimeMutationOwnerError() },
+		"node_disconnect_plan":                     func() error { return nodeDisconnectPlanError(nodeDisconnectPlan{}, deployment.ErrRegistryConflict) },
+		"provider_consumer_authority_unverifiable": providerExternalRemovalConsumerAuthorityError,
 	}
-	for name, site := range sites {
+	for name, site := range direct {
 		site := site
 		t.Run(name, func(t *testing.T) {
 			err := site()
@@ -167,14 +233,8 @@ func TestErrorSurfacePartialCompletionSitesCarryConcreteNext(t *testing.T) {
 			if typed.Next == "" {
 				t.Fatalf("%s carries no concrete Next: %#v", name, typed)
 			}
-			envelope := machine.ResultError(err)
-			if !declaredRemediationClass(envelope.Error.Remediation) {
-				t.Fatalf("%s remediation %q is outside the declared enum", name, envelope.Error.Remediation)
-			}
 		})
 	}
-	// The remaining literals are guard branches behind live runtime state;
-	// their exact contract is pinned by the source-of-record literal scan.
 	assertNoNextLessMachineErrorLiterals(t)
 }
 

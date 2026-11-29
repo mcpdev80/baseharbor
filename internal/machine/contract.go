@@ -136,14 +136,14 @@ func NewError(code ErrorCode, message, next string, retryable bool) *Error {
 	if message == "" {
 		message = string(code)
 	}
-	return &Error{Code: code, Message: message, Next: next, Retryable: retryable}
+	return &Error{Code: code, Message: message, Next: next, Retryable: retryable, Remediation: string(remediationClassForCode(code))}
 }
 
 func Wrap(code ErrorCode, err error, next string, retryable bool) *Error {
 	if err == nil {
 		return nil
 	}
-	return &Error{Code: code, Message: err.Error(), Next: next, Retryable: retryable, Cause: err}
+	return &Error{Code: code, Message: err.Error(), Next: next, Retryable: retryable, Remediation: string(remediationClassForCode(code)), Cause: err}
 }
 
 // NewAuthenticationDenied returns the typed operator authentication denial with
@@ -193,15 +193,25 @@ func classifyError(err error) *Error {
 	if errors.As(err, &apiErr) {
 		switch apiErr.Code {
 		case apierror.CodeBadRequest:
-			return Wrap(ErrorValidationFailed, err, "Correct the request and retry.", false)
+			classified := Wrap(ErrorValidationFailed, err, "Correct the request and retry.", false)
+			classified.Remediation = string(remediationClassForCode(ErrorValidationFailed))
+			return classified
 		case apierror.CodeNotFound:
-			return Wrap(ErrorNotFound, err, "Verify the referenced resource exists and retry.", false)
+			classified := Wrap(ErrorNotFound, err, "Verify the referenced resource exists and retry.", false)
+			classified.Remediation = string(remediationClassForCode(ErrorNotFound))
+			return classified
 		case apierror.CodeConflict:
-			return Wrap(ErrorConflict, err, "Resolve the conflicting state and retry.", false)
+			classified := Wrap(ErrorConflict, err, "Resolve the conflicting state and retry.", false)
+			classified.Remediation = string(remediationClassForCode(ErrorConflict))
+			return classified
 		case apierror.CodeUnauthorized:
-			return Wrap(ErrorAuthenticationFailed, err, canonicalAuthenticationNext, false)
+			classified := Wrap(ErrorAuthenticationFailed, err, canonicalAuthenticationNext, false)
+			classified.Remediation = string(remediationClassForCode(ErrorAuthenticationFailed))
+			return classified
 		case apierror.CodeForbidden:
-			return Wrap(ErrorPolicyDenied, err, "Review permissions or policy and retry.", false)
+			classified := Wrap(ErrorPolicyDenied, err, "Review permissions or policy and retry.", false)
+			classified.Remediation = string(remediationClassForCode(ErrorPolicyDenied))
+			return classified
 		}
 	}
 	// A configured BaseHarbor config root whose authoritative config.yaml is
