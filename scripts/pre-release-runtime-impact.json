@@ -526,5 +526,42 @@
         "atomic/podman/failure"
       ]
     }
+  },
+  "ha_observability_inputs": {
+    "prometheus": [
+      "internal/metrics/prometheus_ha_runtime_integration_test.go",
+      "internal/metrics/prometheus.go",
+      "internal/metrics/prometheus_alert_rules.go",
+      "internal/metrics/prometheus_files.go",
+      "internal/metrics/prometheus_render.go",
+      "internal/metrics/prometheus_shared.go",
+      "internal/metrics/prometheus_verify.go",
+      "internal/metrics/realization.go",
+      "internal/testsupport/runtimeprovider/runtimeprovider.go"
+    ],
+    "loki": [
+      "internal/logs/loki_ha_runtime_integration_test.go",
+      "internal/logs/driver.go",
+      "internal/logs/credential_rotation.go",
+      "internal/logs/lifecycle.go",
+      "internal/logs/realization.go",
+      "internal/logs/registration.go",
+      "internal/logs/render.go",
+      "internal/logs/rolling_rotation.go",
+      "internal/testsupport/runtimeprovider/runtimeprovider.go"
+    ],
+    "tempo": [
+      "internal/traces/tempo.go",
+      "internal/traces/tempo_ha*.go",
+      "internal/traces/realization.go",
+      "internal/traces/credential_rotation.go",
+      "internal/testsupport/runtimeprovider/runtimeprovider.go"
+    ],
+    "otel": [
+      "internal/telemetry/otlp.go",
+      "internal/telemetry/otlp_ha_runtime_integration_test.go",
+      "internal/telemetry/realization.go",
+      "internal/testsupport/runtimeprovider/runtimeprovider.go"
+    ]
   }
 }

@@ -282,6 +282,8 @@ jobs:
           --qualification "$QUALIFY" --qualification-base "$QUALIFICATION_BASE" \
           --source-checks "$SOURCE_CHECKS" --temp-dir "$RUNNER_TEMP/pre-release-runtime-reuse" \
           --output "$GITHUB_OUTPUT"
+    - name: Verify affected native profile routing
+      run: python3 scripts/test_pre_release_test_scope.py
     - name: Select affected native test profiles and preserve unchanged passes
       id: profile_plan
       env:

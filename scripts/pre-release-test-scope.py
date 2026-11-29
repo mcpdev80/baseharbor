@@ -75,7 +75,8 @@ TOOLCHAIN_INPUTS = ("go.mod", "go.sum", "go.work", "go.work.sum", "vendor/*")
 CORE_RUNTIME_INPUTS = ("deploy/control-plane/*", "internal/runtime/*.go", "internal/testsupport/runtimeprovider/*",
                        "internal/testsupport/containersecurity/*")
 SETUP_INPUTS = ("scripts/ci-core-rootless-runtime.sh", "scripts/ci-runtime-reset.sh", "scripts/ci-install-oras.sh",
-                "scripts/ci-local-oci-registry.sh", "scripts/pre-release-test-scope.py")
+                "scripts/ci-local-oci-registry.sh", "scripts/pre-release-runtime-impact.json",
+                "scripts/pre-release-test-scope.py")
 WORKFLOW = ".github/workflows/pre-release.yml"
 
 
@@ -127,9 +128,15 @@ def select_scopes(gates, paths, qualified, ha_inputs):
 
         ha = f"ha/{runtime}/observability"
         if qualified and ha in gates:
+            if not isinstance(ha_inputs, dict):
+                raise ValueError("observability provider inputs must be a mapping")
             rows = []
             for provider in ("otel", "prometheus", "loki", "tempo"):
-                inputs = tuple(ha_inputs[provider]) + shared
+                provider_inputs = ha_inputs.get(provider, ())
+                if (not isinstance(provider_inputs, (list, tuple))
+                        or any(not isinstance(path, str) for path in provider_inputs)):
+                    raise ValueError(f"invalid observability inputs for {provider}")
+                inputs = tuple(provider_inputs) + shared
                 if any(matches(path, inputs) for path in paths):
                     rows.append((f"ha_{runtime}", f"observability-{provider}", [], inputs))
             require_scopes(selected, rows, ha)
