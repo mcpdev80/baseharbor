@@ -170,6 +170,19 @@ class FinalChecks(unittest.TestCase):
         self.assertIn('native matrix runtime does not match check ID',
                       final.verify(self.plan, self.needs))
 
+    def test_trusted_floor_rejects_skipped_public_contracts(self):
+        self.plan['trusted_native_floor'] = ['native/docker/a']
+        self.plan['deferred_integration_gates'] = ['integration/static/public-contracts']
+        self.needs['pr_native_impact'] = {
+            'result': 'success', 'outputs': {'matrix':
+                '{"include":[{"id":"native/docker/a","runtime":"docker"}]}'}}
+        self.needs['pr_native_selected'] = {'result': 'success'}
+        self.needs['pr_public_contracts'] = {'result': 'skipped'}
+        self.assertIn('trusted public contracts check did not succeed',
+                      final.verify(self.plan, self.needs))
+        self.needs['pr_public_contracts']['result'] = 'success'
+        self.assertEqual([], final.verify(self.plan, self.needs))
+
     def test_candidate_added_job_failure_blocks_final_result(self):
         self.needs['pr_candidate_advisory'] = {'result': 'failure'}
         self.assertTrue(final.verify(self.plan, self.needs))

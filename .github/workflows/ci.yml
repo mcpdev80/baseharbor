@@ -909,7 +909,8 @@ jobs:
           # trusted planner. Unsupported integration gates remain deferred.
           runtime_required="$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1]))["required"] else "false")' "$RUNNER_TEMP/pr-runtime-matrix.json")"
           echo "runtime_required=$runtime_required" >> "$GITHUB_OUTPUT"
-          echo "public_contracts_required=false" >> "$GITHUB_OUTPUT"
+          public_contracts_required="$(python3 -c 'import json; p=json.load(open("pr-plan.json")); gates=p.get("selected_gates",[])+p.get("deferred_integration_gates",[]); print("true" if p.get("trusted_native_floor") and "integration/static/public-contracts" in gates else "false")')"
+          echo "public_contracts_required=$public_contracts_required" >> "$GITHUB_OUTPUT"
       - name: Preserve exact verified diff for advisory candidate checks
         run: cp "$RUNNER_TEMP/pr-diff.json" pr-diff.json
       - name: Detect a changed active-release Demo source pin (source route)
