@@ -156,6 +156,8 @@ class RuntimeMatrix(unittest.TestCase):
             registry = Path(__file__).with_name("pr-union-executors.py")
             if registry.exists():
                 (root / registry.name).write_text(registry.read_text())
+                coverage = Path(__file__).with_name("pr-gate-coverage.json")
+                (root / coverage.name).write_text(coverage.read_text())
             (root/"plan.json").write_text(json.dumps({"selected_gates":gates}))
             (root/"requirements.json").write_text(json.dumps(self.catalog))
             output=subprocess.check_output(["python3",str(root/"helper.py"),"--plan",str(root/"plan.json"),"--requirements",str(root/"requirements.json")],text=True)
