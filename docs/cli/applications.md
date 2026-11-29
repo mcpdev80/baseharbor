@@ -110,10 +110,11 @@ renders; they never consult a second parallel source of truth.
   POSIX shell. Positional commands remain direct argv and preserve their exit
   status. The child's exit code passes through unchanged, including 1 and 2.
   Exit 2 therefore means either a `baha` usage error or a child exit 2; the
-  two are identified by their diagnostics, not by the exit code. A `baha`
+  two are identified by their diagnostics, not by the exit code: a `baha`
   usage error (for example an ambiguous or unknown component) is a usage
-  failure; a child status is reported as a presented runtime failure naming
-  the workload exit code.
+  failure rendered from the command context, while a child exit 2 is a
+  presented runtime error naming the workload exit code. The shell form keeps
+  the same contract.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` lists only the
   application's own URLs and the GUI URLs of its bound app/shared services,
   each with its verified/unverified accessibility. Nothing is guessed, invented

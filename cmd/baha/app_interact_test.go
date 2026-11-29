@@ -385,8 +385,10 @@ func TestGuidedExecExitStatusIsPreserved(t *testing.T) {
 	if cli.ExitCode(usage) != 2 {
 		t.Fatal("a BaseHarbor usage failure keeps the reserved code 2")
 	}
-	if errors.As(usage, new(*cli.PresentedError)) {
-		t.Fatal("a usage failure must not carry the presented child marker")
+	// The classes share exit code 2 and differ only by shape: usage errors
+	// never carry the presented runtime marker.
+	if errors.As(usage, new(*cli.PresentedError)) || errors.As(usage, new(*cli.ExitCodeError)) {
+		t.Fatal("a usage failure must stay a plain usage error without a child status marker")
 	}
 }
 
