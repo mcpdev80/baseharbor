@@ -73,8 +73,10 @@ class CheckRoutingTests(unittest.TestCase):
             with self.subTest(base=base):
                 self.assertTrue(any(fnmatch.fnmatchcase(base, pattern) for pattern in patterns),
                                 f'pull_request.branches does not match {base}: {patterns}')
-        for job_id in ('pr_plan', 'pr_native_impact', 'pr_selected_final', 'pr_draft_focused'):
+        for job_id in ('pr_plan', 'pr_native_impact', 'pr_selected_final'):
             self.assertIn("github.base_ref != 'main'", self.ci['jobs'][job_id]['if'])
+        self.assertEqual("github.event_name == 'pull_request' && github.event.pull_request.draft == true",
+                         self.ci['jobs']['pr_draft_focused']['if'])
 
     def test_release_corrections_and_promotion_have_separate_routes(self):
         on = self.ci.get('on') or self.ci[True]

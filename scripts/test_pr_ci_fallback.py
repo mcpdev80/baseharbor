@@ -62,6 +62,8 @@ class ConservativeFallbackTests(unittest.TestCase):
 
     def test_candidate_advisory_main_replans_exact_diff_and_reports_empty_delta(self):
         source_diff = changes('docs/guide.md')
+        source_diff['target_base_sha'] = subprocess.check_output(
+            ['git', 'rev-parse', 'HEAD'], cwd=ROOT.parent, text=True).strip()
         base_plan = planner.plan(source_diff, CATALOG, GATE_MAPPING,
                                  context_repository='mcpdev80/baseharbor',
                                  context_target_branch='develop')
@@ -70,6 +72,7 @@ class ConservativeFallbackTests(unittest.TestCase):
             base_path = root / 'base-plan.json'
             diff_path = root / 'diff.json'
             summary_path = root / 'summary.md'
+            workflow_jobs = root / 'workflow-jobs.json'
             base_path.write_text(json.dumps(base_plan))
             diff_path.write_text(json.dumps(source_diff))
             with patch.dict(os.environ, {
@@ -77,9 +80,11 @@ class ConservativeFallbackTests(unittest.TestCase):
                     'GITHUB_BASE_REF': 'develop'}):
                 result = candidate_advisory.main([
                     '--base-plan', str(base_path), '--diff', str(diff_path),
-                    '--repository', str(ROOT.parent), '--summary', str(summary_path)])
-            self.assertEqual(0, result)
-            self.assertIn('No candidate-added validation checks', summary_path.read_text())
+                    '--repository', str(ROOT.parent), '--summary', str(summary_path),
+                    '--workflow-jobs', str(workflow_jobs)])
+            self.assertEqual(0, result, summary_path.read_text())
+            self.assertIn('Candidate checks selected: none', summary_path.read_text())
+            self.assertEqual([], json.loads(workflow_jobs.read_text()))
 
     def test_cataloged_go_change_uses_its_package_and_runtime_checks(self):
         result = planner.plan(changes('cmd/baha/app_broker.go'), CATALOG, GATE_MAPPING)
@@ -228,30 +233,23 @@ class ConservativeFallbackTests(unittest.TestCase):
         self.assertIn('uncataloged source change', str(ctx.exception))
 
     def test_lone_deleted_uncataloged_source_still_fails_loud(self):
-        # The deletion exemption is never a deletion blanket: a change set
-        # whose ONLY entry is a DELETED uncataloged source (here the dead
-        # #1789 file, but with nothing else that proves a deliberate source
-        # edit) is still an uncataloged source change. It must abort the
-        # planner - fail-closed behavior (card 0428-242) survives this
-        # card's fix.
-        candidate_diff = {'target_base_sha': 'a'*40, 'head_sha': 'b'*40,
-                          'merge_base_sha': 'c'*40, 'integration_sha': 'd'*40,
-                          'broad_required': False, 'reasons': [],
-                          'changes': [{'status': 'deleted',
-                                       'path': 'internal/metrics/perses_dashboards_promql_test.go'}]}
-        with self.assertRaises(ValueError) as ctx:
-            planner.plan(candidate_diff, CATALOG, GATE_MAPPING,
-                         conservative_fallback=True)
-        self.assertIn('internal/metrics/perses_dashboards_promql_test.go',
-                      str(ctx.exception))
-        self.assertIn('scripts/pr-gate-coverage.json', str(ctx.exception))
-        # Same for a source that never had a catalog row at all.
-        never_cataloged = {**candidate_diff, 'changes': [
-            {'status': 'deleted', 'path': 'internal/newarea/a.go'}]}
-        with self.assertRaises(ValueError) as ctx:
-            planner.plan(never_cataloged, CATALOG, GATE_MAPPING,
-                         conservative_fallback=True)
-        self.assertIn('internal/newarea/a.go', str(ctx.exception))
+        for path in ('internal/newarea/a.go', 'internal/newarea/a_native_test.go'):
+            with self.subTest(path=path):
+                candidate_diff = changes(path)
+                candidate_diff['changes'][0]['status'] = 'deleted'
+                with self.assertRaises(ValueError) as ctx:
+                    planner.plan(candidate_diff, CATALOG, GATE_MAPPING,
+                                 conservative_fallback=True)
+                self.assertIn(path, str(ctx.exception))
+                self.assertIn('scripts/pr-gate-coverage.json', str(ctx.exception))
+
+    def test_deleted_ordinary_go_test_keeps_package_validation(self):
+        candidate_diff = changes('internal/metrics/perses_dashboards_promql_test.go')
+        candidate_diff['changes'][0]['status'] = 'deleted'
+        result = planner.plan(candidate_diff, CATALOG, GATE_MAPPING)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertTrue(result['package_validation_required'])
+        self.assertEqual([], result['selected_gates'])
 
     def test_format_checks_changed_files_without_blocking_on_unchanged_debt(self):
         if shutil.which('gofmt') is None:

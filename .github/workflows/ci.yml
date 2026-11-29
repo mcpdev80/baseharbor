@@ -1263,14 +1263,17 @@ jobs:
         if: needs.pr_plan.outputs.ci_changed == 'true'
         env:
           BASE_SHA: ${{ needs.pr_plan.outputs.trusted_base_sha }}
+          CONTROLLER_SHA: ${{ needs.pr_plan.outputs.controller_sha }}
+          VALIDATIONS: ${{ needs.pr_plan.outputs.matrix }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "$BASE_SHA"
+          git fetch --no-tags origin "$BASE_SHA" "$CONTROLLER_SHA"
           git diff --name-only --no-renames -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/ci-changes"
+          git show "$CONTROLLER_SHA:scripts/pr-check-runner.py" > "$RUNNER_TEMP/pr-check-runner.py"
           # CI machinery changes exercise the existing routing contract.
           # Directly changed Python test files are discovered from the diff.
           python3 - "$RUNNER_TEMP/ci-changes" <<'PYTHON'
-          import os, subprocess, sys
+          import json, os, runpy, subprocess, sys
           from pathlib import Path
           paths = [os.fsdecode(p) for p in Path(sys.argv[1]).read_bytes().split(b'\0') if p]
           selected = {p for p in paths if p.startswith('scripts/test_') and
@@ -1280,8 +1283,20 @@ jobs:
                                'scripts/test_pr_required_final.py', 'scripts/test_pr_gate_coverage.py'})
           if any(p.startswith('scripts/pr-candidate-') for p in paths):
               selected.add('scripts/test_pr_candidate_advisory.py')
-          for path in sorted(selected):
-              subprocess.run([sys.executable, path], check=True)
+          validations = {row['check'] for row in json.loads(os.environ['VALIDATIONS'])['include']}
+          if 'ci-executor-tests' in validations:
+              runner = runpy.run_path(str(Path(os.environ['RUNNER_TEMP']) / 'pr-check-runner.py'))
+              selected.difference_update('scripts/' + suite + '.py'
+                                         for suite in runner.get('CI_EXECUTION_SUITES', ()))
+          if 'pr-planner-tests' in validations:
+              selected.difference_update({'scripts/test_pr_gate_plan.py',
+                                          'scripts/test_pr_gate_coverage.py',
+                                          'scripts/test_pr_ci_fallback.py',
+                                          'scripts/test_pre_release_runtime_reuse.py'})
+          failures = [path for path in sorted(selected)
+                      if subprocess.run([sys.executable, path]).returncode]
+          if failures:
+              raise SystemExit('Failed focused CI suites: ' + ', '.join(failures))
           PYTHON
 
   pr_affected_go:
@@ -1746,7 +1761,7 @@ jobs:
           for file in "${changed[@]}"; do
             case "$file" in
               go.mod|go.sum) module_changed=true ;;
-              .github/workflows/*|scripts/pr-*.py|scripts/test_pr_*.py|scripts/ci-*.sh|scripts/test_ci_*.py)
+              .github/workflows/*|.github/actions/*|.github/actionlint.yaml|scripts/pr-*|scripts/ci-*|scripts/pre-release-*|scripts/release-requirements.json)
                 ci_changed=true ;;
             esac
             case "$file" in
@@ -1761,5 +1776,6 @@ jobs:
             go mod edit -json >/dev/null
           fi
           if [ "$ci_changed" = true ]; then
+            bash scripts/ci-workflow-policy.sh
             go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck=
           fi

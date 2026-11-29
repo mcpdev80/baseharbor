@@ -84,8 +84,8 @@ Preserve live required-check protection and verify it before changing check cont
 
 ## CI execution discipline
 
-Ordinary branch pushes do not start CI. Draft PRs run workflow policy, source
-formatting and readability checks. Marking a PR ready and subsequent pushes run
+Ordinary branch pushes do not start CI. Draft PRs check formatting of changed
+Go files, module metadata and changed CI routing as applicable. Marking a PR ready and subsequent pushes run
 its selected checks. Bundle local commits into coherent pushes. Merging into
 `develop` writes the small receipt without a duplicate Source & Quality run.
 Explicit validation branches and manual validation remain available.

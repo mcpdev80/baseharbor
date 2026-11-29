@@ -1934,21 +1934,6 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                                     if _covered_by_catalog(p, base_roots))
             covered, unowned = _coverage_module().resolve_covered_gates(
                 paths, coverage, statuses)
-            # A source deletion resolved by deletion (rule (a): the catalog
-            # still owns the path but the PR removed its coverage) drops the
-            # now-stale 'unknown impact' marker from the legacy classification
-            # of the same path, so the exempted row cannot force the broad
-            # fallback. Paths no catalog view ever owned keep their markers.
-            if statuses:
-                kept = [reason for reason in result['unresolved_coverage']
-                        if not (reason.startswith('unknown impact for ') and
-                                reason[len('unknown impact for '):] in statuses)]
-                if len(kept) != len(result['unresolved_coverage']):
-                    result = dict(result)
-                    result['unresolved_coverage'] = kept
-                    if not kept:
-                        result['coverage_status'] = 'resolved'
-                        result['broad_required'] = False
             # Fail-loud: a changed SOURCE component (cmd/ or internal/) with no
             # declared catalog owner must never resolve to an empty/gray matrix
             # that passes the gate. Surface the precise next action and abort
@@ -1964,12 +1949,17 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             mapped = set(paths) - set(unowned)
             package_tests = {p for p in unowned if p.startswith(('cmd/', 'internal/'))
                              and p.endswith('_test.go') and p not in source_unowned}
-            # The verified path map covers runtime routing; Go package tests are
-            # selected independently by the workflow.
+            # The verified catalog owns runtime routing. The workflow discovers
+            # ordinary Go tests by package. Preserve unrelated diff/catalog errors.
             resolved_paths = mapped | package_tests
-            remaining = [r for r in result['unresolved_coverage']
-                         if not (r.startswith('unknown impact for ')
-                                 and r.removeprefix('unknown impact for ') in resolved_paths)]
+            legacy_path_reasons = {
+                prefix + path
+                for path in resolved_paths
+                for prefix in ('unknown impact for ',
+                               'CLI runtime impact needs qualified targeted native coverage: ')
+            }
+            remaining = [reason for reason in result['unresolved_coverage']
+                         if reason not in legacy_path_reasons]
             if remaining != result['unresolved_coverage']:
                 result.update(unresolved_coverage=remaining,
                               coverage_status='unresolved' if remaining else 'resolved',

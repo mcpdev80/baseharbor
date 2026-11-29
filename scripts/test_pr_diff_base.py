@@ -308,7 +308,7 @@ class GitFixture(unittest.TestCase):
         workflow = (Path(__file__).resolve().parent.parent /
                     '.github/workflows/ci.yml').read_text()
         begin = workflow.index('          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA" "$INTEGRATION_SHA"')
-        end = workflow.index('          # One immutable, locally checked controller', begin)
+        end = workflow.index('          # The immutable controller supports historical stacked targets.', begin)
         shell = '\n'.join(line.removeprefix('          ') for line in
                           workflow[begin:end].splitlines())
         with tempfile.TemporaryDirectory() as runner_temp:
