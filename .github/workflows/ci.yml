@@ -1533,7 +1533,9 @@ jobs:
           git fetch --no-tags origin "$CONTROLLER_SHA"
           git show "$CONTROLLER_SHA:scripts/pr-focused-union-gate.sh" > "$RUNNER_TEMP/pr-focused-union-gate.sh"
           git show "$CONTROLLER_SHA:scripts/pr-union-executors.py" > "$RUNNER_TEMP/pr-union-executors.py"
+          git show "$CONTROLLER_SHA:scripts/pr-union-adoption-legacy-guard.sh" > "$RUNNER_TEMP/pr-union-adoption-legacy-guard.sh"
           echo "BASEHARBOR_TRUSTED_REGISTRY=$RUNNER_TEMP/pr-union-executors.py" >> "$GITHUB_ENV"
+          echo "BASEHARBOR_TRUSTED_SCRIPT_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Prepare runtime
         if: matrix.runtime != 'static'
         run: |

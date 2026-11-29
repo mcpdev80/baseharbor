@@ -157,6 +157,8 @@ class CheckRoutingTests(unittest.TestCase):
         self.assertIn('git show "$CONTROLLER_SHA:scripts/pr-focused-union-gate.sh"', load)
         self.assertIn('git show "$CONTROLLER_SHA:scripts/pr-union-executors.py"', load)
         self.assertIn('BASEHARBOR_TRUSTED_REGISTRY=', load)
+        self.assertIn('git show "$CONTROLLER_SHA:scripts/pr-union-adoption-legacy-guard.sh"', load)
+        self.assertIn('BASEHARBOR_TRUSTED_SCRIPT_DIR=', load)
         run = next(step['run'] for step in steps
                    if step.get('name') == 'Execute trusted focused gate')
         self.assertIn('"$GATE_ID"', run)
