@@ -24,6 +24,7 @@ jobs:
         run: >-
           python3 -m unittest
           scripts.test_pr_ci_fallback
+          scripts.test_pr_diff_base
           scripts.test_pr_native_gate_plan
           scripts.test_pr_required_final
           scripts.test_ci_check_routes

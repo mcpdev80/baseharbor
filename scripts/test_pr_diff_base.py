@@ -345,7 +345,7 @@ class GitFixture(unittest.TestCase):
         end = workflow.index('          python3 -c \'import json,os;', begin)
         shell = '\n'.join(line.removeprefix('          ') for line in
                           workflow[begin:end].splitlines())
-        base_env = dict(os.environ, EVENT_BASE=self.initial, EXPECTED_HEAD=head,
+        base_env = dict(os.environ, EVENT_BASE=self.initial, EVENT_BASE_REF='develop', EXPECTED_HEAD=head,
                         EXPECTED_INTEGRATION=candidate, PLAN_BASE=target)
         result = subprocess.run(['bash', '-euo', 'pipefail', '-c', shell],
                                 cwd=self.root, env=base_env, text=True,
@@ -355,6 +355,32 @@ class GitFixture(unittest.TestCase):
                                 cwd=self.root, env=dict(base_env, PLAN_BASE=self.initial),
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertNotEqual(0, result.returncode, 'stale plan base must fail closed')
+
+    def test_final_check_uses_stacked_pr_target_not_develop(self):
+        self.branch('feature')
+        head = self.commit_with('feature.txt', 'feature\n', 'feature')
+        self.git('switch', '-q', 'main')
+        target = self.commit_with('target.txt', 'target\n', 'stacked target')
+        tree = self.git('merge-tree', '--write-tree', target, head).splitlines()[0]
+        candidate = self.git('commit-tree', tree, '-p', target, '-p', head,
+                             input_data='GitHub merge\n')
+        self.git('remote', 'add', 'origin', str(self.root))
+        workflow = (Path(__file__).resolve().parent.parent /
+                    '.github/workflows/ci.yml').read_text()
+        begin = workflow.index('          git fetch --no-tags origin "$EVENT_BASE"')
+        end = workflow.index('          python3 -c \'import json,os;', begin)
+        shell = '\n'.join(line.removeprefix('          ') for line in
+                          workflow[begin:end].splitlines())
+        env = dict(os.environ, EVENT_BASE=target, EVENT_BASE_REF='lane-test',
+                   EXPECTED_HEAD=head, EXPECTED_INTEGRATION=candidate, PLAN_BASE=target)
+        result = subprocess.run(['bash', '-euo', 'pipefail', '-c', shell],
+                                cwd=self.root, env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(0, result.returncode, result.stderr)
+        result = subprocess.run(['bash', '-euo', 'pipefail', '-c', shell],
+                                cwd=self.root, env=dict(env, PLAN_BASE=self.initial),
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(0, result.returncode, 'stale stacked base must fail closed')
 
     def test_final_linear_candidate_allows_verified_target_advance(self):
         planned_base = self.commit_with('one.txt', 'one\n', 'planned base')
@@ -368,8 +394,8 @@ class GitFixture(unittest.TestCase):
         end = workflow.index('          python3 -c \'import json,os;', begin)
         shell = '\n'.join(line.removeprefix('          ') for line in
                           workflow[begin:end].splitlines())
-        env = dict(os.environ, EVENT_BASE=self.initial, EXPECTED_HEAD=head,
-                   EXPECTED_INTEGRATION=head, PLAN_BASE=planned_base)
+        env = dict(os.environ, EVENT_BASE=self.initial, EVENT_BASE_REF='develop',
+                   EXPECTED_HEAD=head, EXPECTED_INTEGRATION=head, PLAN_BASE=planned_base)
         result = subprocess.run(['bash', '-euo', 'pipefail', '-c', shell],
                                 cwd=self.root, env=env, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
