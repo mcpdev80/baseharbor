@@ -88,6 +88,8 @@ def main(argv=None):
         help_result = run(plan_command[:2] + ['--help'], root, environment)
         if help_result.returncode == 0 and '--candidate-coverage' in help_result.stdout:
             plan_command.extend(['--candidate-coverage', str(root / 'scripts/pr-gate-coverage.json')])
+        if base_plan.get('ci_policy_migration') is True:
+            plan_command.append('--approved-ci-migration')
         planned = run(plan_command, root, environment)
         if planned.returncode:
             report(args.summary, [

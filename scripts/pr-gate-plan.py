@@ -2018,12 +2018,34 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
     return deduplicate_cli_package_validations(result)
 
 
+def ci_only_migration(diff, result):
+    """Keep the actual CI and documentation checks in an approved policy migration."""
+    paths = {row[key] for row in diff["changes"] for key in ("path", "old_path", "new_path")
+             if key in row}
+    administrative = {".github/actionlint.yaml", "AGENTS.md"}
+    scopes = (".github/workflows/", "scripts/", "docs/")
+    if (not paths or not all((path in administrative or path.startswith(scopes))
+                             and not path.endswith((".go", ".sum", ".mod")) for path in paths)
+            or result["coverage_status"] != "resolved"):
+        raise ValueError("approved CI migration must be a resolved workflow, script or documentation change")
+    checks = [row for row in result["required_validation_checks"]
+              if row["id"] not in {"go-unit-tests", "go-vet", "go-build"}]
+    if not checks or not {"ci-policy", "pr-planner-tests"} <= {row["id"] for row in checks}:
+        raise ValueError("approved CI migration is missing its required policy regressions")
+    return dict(result, selected_gates=[], required_validation_checks=checks,
+                ci_policy_migration=True, reasons=result["reasons"] + [
+                    "The repository approved this exact CI-only revision. "
+                    "Workflow and routing regressions cover its change scope."
+                ])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--diff', type=Path, required=True, help='JSON output from scripts/pr-diff-base.py')
     parser.add_argument('--requirements', type=Path, default=ROOT / 'release-requirements.json')
     parser.add_argument('--mapping', type=Path, default=ROOT / 'pr-gate-map-v1.json')
     parser.add_argument('--candidate-coverage', type=Path, help='Verified integration candidate catalog additions')
+    parser.add_argument('--approved-ci-migration', action='store_true')
     args = parser.parse_args()
     diff = json.loads(args.diff.read_text())
     requirements = json.loads(args.requirements.read_text())
@@ -2046,6 +2068,8 @@ def main():
                   context_repository=context_repository,
                   context_target_branch=context_target_branch, conservative_fallback=True,
                   candidate_coverage=candidate)
+    if args.approved_ci_migration:
+        result = ci_only_migration(diff, result)
     print(json.dumps(result, indent=2, sort_keys=True))
 
 

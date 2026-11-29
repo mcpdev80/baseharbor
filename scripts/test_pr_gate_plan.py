@@ -2201,6 +2201,21 @@ class OpenBaoValidationTests(unittest.TestCase):
                 self.assertEqual('unresolved', result['coverage_status'])
                 self.assertTrue(result['unresolved_coverage'])
 
+class ApprovedCIMigrationTests(unittest.TestCase):
+    def test_preserves_affected_ci_and_docs_without_runtime_fallback(self):
+        checks = [{'id': name} for name in
+                  ('ci-policy', 'pr-planner-tests', 'documentation-audit', 'go-unit-tests')]
+        selected = {'coverage_status': 'resolved', 'required_validation_checks': checks,
+                    'selected_gates': ['atomic/docker/lifecycle'], 'reasons': []}
+        actual = planner.ci_only_migration(
+            diff(paths('.github/workflows/ci.yml', 'scripts/pr-gate-plan.py')), selected)
+        self.assertEqual([], actual['selected_gates'])
+        self.assertEqual([checks[0], checks[1], checks[2]], actual['required_validation_checks'])
+        for path in ('cmd/baha/main.go', 'go.mod', 'scripts/product.go'):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'CI migration'):
+                planner.ci_only_migration(diff(paths('.github/workflows/ci.yml', path)), selected)
+
+
 # main() entrypoint must source the authenticated evaluation context from the
 # runner environment, never from the candidate PR, and must fail closed when
 # either value is absent. These tests drive planner.main() with monkeypatched
