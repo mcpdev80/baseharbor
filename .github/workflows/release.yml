@@ -1,20 +1,20 @@
 name: Release · Publish
 run-name: Release · ${{ inputs.tag || github.ref_name }}
 permissions:
-  contents: write
-  packages: write
-  id-token: write
-  attestations: write
+  contents: read
+concurrency:
+  group: baseharbor-release-publication
+  cancel-in-progress: false
 jobs:
   tag:
     name: Resolve release tag
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       tag_sha: ${{ steps.tag.outputs.tag_sha }}
-      develop_sha: ${{ steps.tag.outputs.develop_sha }}
       demo_ref: ${{ steps.tag.outputs.demo_ref }}
-      four_part_hotfix: ${{ steps.tag.outputs.four_part_hotfix }}
     steps:
     - name: Checkout repository metadata
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -28,27 +28,18 @@ jobs:
         set -euo pipefail
         tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
         if [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-          hotfix=true
+          :
         elif [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
-          hotfix=false
+          :
         else
           echo 'Invalid release tag.' >&2; exit 1
         fi
         git fetch --no-tags origin main
-        git fetch --no-tags origin develop
         git fetch origin "refs/tags/$tag:refs/tags/$tag"
         sha="$(git rev-parse "$tag^{commit}")"
-        develop_sha="$(git rev-parse origin/develop)"
         git merge-base --is-ancestor "$sha" origin/main
-        if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          # Hotfix flow via main; develop integration follows after publish. See docs/reference/releases.md#hotfix-releases.
-          echo "Four-part hotfix: main ancestry is the release-line check; forward-port to develop remains required by the hotfix process."
-        else
-          git merge-base --is-ancestor "$sha" "$develop_sha" || {
-            echo "REJECT: release tag is not integrated into develop; refusing publication." >&2
-            exit 1
-          }
-        fi
+        # A squash promotion changes the commit SHA. Its source tree and the
+        # exact merged PR identity are verified against qualification below.
         git show "$sha:CHANGELOG.md" | grep -Fq "## [${tag#v}]"
         git cat-file -e "$sha:docs/releases/$tag.md"
         demo=""
@@ -58,86 +49,193 @@ jobs:
         else
           case "$tag" in v0.4.24|v0.4.25|v0.4.26) ;; *) exit 1 ;; esac
         fi
-        printf 'tag=%s\ntag_sha=%s\ndevelop_sha=%s\ndemo_ref=%s\nfour_part_hotfix=%s\n' \
-          "$tag" "$sha" "$develop_sha" "$demo" "$hotfix" >> "$GITHUB_OUTPUT"
+        printf 'tag=%s\ntag_sha=%s\ndemo_ref=%s\n' "$tag" "$sha" "$demo" >> "$GITHUB_OUTPUT"
+
   checks:
-    name: Run release checks
+    name: Resolve the qualified Pre-Release
     needs: tag
-    uses: ./.github/workflows/pre-release.yml
-    with:
-      tag: ${{ needs.tag.outputs.tag }}
-      ref: ${{ needs.tag.outputs.tag_sha }}
-      develop_sha: ${{ needs.tag.outputs.develop_sha }}
-      demo_ref: ${{ needs.tag.outputs.demo_ref }}
-      release_mode: true
-  runtime-image:
-    name: publish-runtime-image
-    needs:
-    - tag
-    - checks
+    runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.qualified.outputs.run_id }}
+      archives: ${{ steps.qualified.outputs.archives }}
+      runtime: ${{ steps.qualified.outputs.runtime }}
+      candidate: ${{ steps.qualified.outputs.candidate }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.tag.outputs.tag_sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Match the tag to a successful release PR
+      id: qualified
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ needs.tag.outputs.tag }}
+        SHA: ${{ needs.tag.outputs.tag_sha }}
+        DEMO: ${{ needs.tag.outputs.demo_ref }}
+      run: |
+        set -euo pipefail
+        tree="$(git rev-parse "$SHA^{tree}")"
+        pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" | jq -ce --arg sha "$SHA" \
+          --arg repo "$GITHUB_REPOSITORY" \
+          '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha and .head.repo.full_name == $repo)] | if length == 1 then .[0] else error("expected one merged release PR") end')"
+        head="$(jq -er .head.sha <<< "$pr")"
+        branch="$(jq -er .head.ref <<< "$pr")"
+        number="$(jq -er .number <<< "$pr")"
+        [[ "$head" =~ ^[0-9a-f]{40}$ && "$number" =~ ^[0-9]+$ && "$branch" == "release/$TAG" ]]
+        runs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+          -f head_sha="$head" -f event=pull_request -f status=success -F per_page=100)"
+        ids="$(jq -r --arg sha "$head" --arg branch "$branch" --arg repo "$GITHUB_REPOSITORY" '
+          .workflow_runs[] | select(.head_sha == $sha and .head_branch == $branch and
+          .head_repository.full_name == $repo and .conclusion == "success") | .id' <<< "$runs")"
+        for id in $ids; do
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" |
+            jq -es 'map(.jobs[]) | any(.name == "PR · Main release checks" and .conclusion == "success")' >/dev/null || continue
+          if ! gh run download "$id" --repo "$GITHUB_REPOSITORY" --name "qualified-release-$TAG" \
+            --dir "$RUNNER_TEMP/qualification-$id"; then
+            continue
+          fi
+          manifest="$RUNNER_TEMP/qualification-$id/qualified-release.json"
+          if jq -e --arg tag "$TAG" --arg head "$head" --arg tree "$tree" --arg demo "$DEMO" --arg pr "$number" \
+            '.tag == $tag and .candidate == $head and .tree == $tree and .demo == $demo and .pr == $pr
+              and (.archives | test("^[0-9a-f]{64}$")) and (.runtime | test("^[0-9a-f]{64}$"))' \
+            "$manifest" >/dev/null; then
+            printf 'run_id=%s\narchives=%s\nruntime=%s\ncandidate=%s\n' "$id" \
+              "$(jq -er .archives "$manifest")" "$(jq -er .runtime "$manifest")" "$head" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+        done
+        echo "No successful Pre-Release qualification with the tagged tree and pinned Demo." >&2
+        exit 1
+
+  release:
+    name: Publish the qualified artifacts
+    needs: [tag, checks]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
       packages: write
       id-token: write
       attestations: write
-    uses: ./.github/workflows/runtime-image.yml
-    with:
-      ref: ${{ needs.tag.outputs.tag }}
-      version_tag: ${{ needs.tag.outputs.tag }}
-    secrets: inherit
-  release:
-    name: publish-release
-    needs:
-    - tag
-    - checks
-    - runtime-image
-    runs-on: ubuntu-latest
     steps:
-    - name: Checkout exact release source
-      id: checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: ${{ needs.tag.outputs.tag }}
-        fetch-depth: 0
-    - name: Verify tagged SHA
-      shell: bash
+        ref: ${{ needs.tag.outputs.tag_sha }}
+        persist-credentials: false
+    - name: Download the verified Pre-Release artifacts
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RUN_ID: ${{ needs.checks.outputs.run_id }}
+        ARCHIVES: ${{ needs.checks.outputs.archives }}
+        RUNTIME: ${{ needs.checks.outputs.runtime }}
+        TAG: ${{ needs.tag.outputs.tag }}
       run: |
         set -euo pipefail
-        test "$(git rev-parse HEAD)" = "${{ needs.tag.outputs.tag_sha }}"
-    - name: Run GoReleaser
-      id: goreleaser
-      if: needs.tag.outputs.four_part_hotfix != 'true'
-      uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94
-      with:
-        distribution: goreleaser
-        version: ~> v2
-        args: release --clean --release-notes docs/releases/${{ needs.tag.outputs.tag }}.md
+        [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+        gh run download "$RUN_ID" --name "release-archives-$TAG" --dir dist
+        gh run download "$RUN_ID" --name "release-runtime-$TAG" --dir "$RUNNER_TEMP/qualified-runtime"
+        printf '%s  %s\n' "$ARCHIVES" dist/checksums.txt \
+          "$RUNTIME" "$RUNNER_TEMP/qualified-runtime/release-runtime.oci.tar" | sha256sum --strict -c -
+        (cd dist && sha256sum --strict -c checksums.txt)
+    - name: Promote the qualified runtime image
+      id: runtime
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    - name: Set up Go for four-part hotfix
-      if: needs.tag.outputs.four_part_hotfix == 'true'
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ needs.tag.outputs.tag }}
+        CANDIDATE: ${{ needs.checks.outputs.candidate }}
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq skopeo
+        printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+        archive="oci-archive:$RUNNER_TEMP/qualified-runtime/release-runtime.oci.tar"
+        image="ghcr.io/$GITHUB_REPOSITORY-runtime"
+        version="${TAG#v}"
+        skopeo inspect --raw "$archive" > "$RUNNER_TEMP/qualified-image"
+        jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]' \
+          "$RUNNER_TEMP/qualified-image" >/dev/null
+        qualified="$(sha256sum "$RUNNER_TEMP/qualified-image" | cut -d' ' -f1)"
+        if skopeo inspect --raw "docker://$image:$version" \
+          > "$RUNNER_TEMP/versioned-image" 2>"$RUNNER_TEMP/versioned-image-error"; then
+          test "$(sha256sum "$RUNNER_TEMP/versioned-image" | cut -d' ' -f1)" = "$qualified"
+        elif grep -Eqi 'manifest unknown|name unknown' "$RUNNER_TEMP/versioned-image-error"; then
+          skopeo copy --all --preserve-digests "$archive" "docker://$image:$version"
+        else
+          cat "$RUNNER_TEMP/versioned-image-error" >&2
+          exit 1
+        fi
+        published="$(skopeo inspect --raw "docker://$image:$version" | sha256sum | cut -d' ' -f1)"
+        [[ "$qualified" =~ ^[0-9a-f]{64}$ && "$published" == "$qualified" ]]
+        published_digest="sha256:$qualified"
+        [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+        skopeo copy --all --preserve-digests "docker://$image@$published_digest" "docker://$image:sha-${CANDIDATE:0:7}"
+        echo "digest=$published_digest" >> "$GITHUB_OUTPUT"
+    - name: Attest the runtime digest
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
-        go-version-file: go.mod
-        cache: false
-    - name: Publish four-part hotfix
-      id: hotfix_release
-      if: needs.tag.outputs.four_part_hotfix == 'true'
-      shell: bash
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: bash scripts/publish-four-part-hotfix.sh "${{ needs.tag.outputs.tag }}" "docs/releases/${{ needs.tag.outputs.tag
-        }}.md"
-    - name: Attest release archives
-      id: attest_archives
+        subject-name: ghcr.io/mcpdev80/baseharbor-runtime
+        subject-digest: ${{ steps.runtime.outputs.digest }}
+        push-to-registry: true
+    - name: Attest the release archives
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
         subject-path: dist/baseharbor_linux_*.tar.gz
-    - name: Attest checksum manifest
-      id: attest_checksums
+    - name: Attest the checksum manifest
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
         subject-path: dist/checksums.txt
+    - name: Publish the qualified release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ needs.tag.outputs.tag }}
+      run: |
+        set -euo pipefail
+        flags=(--latest=false)
+        if [[ "$TAG" == *-* ]]; then
+          flags+=(--prerelease)
+        else
+          stable="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r '.[] | select(.draft == false and .prerelease == false) | .tag_name |
+              select(test("^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$"))')"
+          latest="$(printf '%s\n' "$stable" "$TAG" | sort -Vr | sed -n '1p')"
+          if [[ "$TAG" == "$latest" ]]; then flags=(--latest); fi
+        fi
+        if gh release view "$TAG" >/dev/null 2>&1; then
+          target="$RUNNER_TEMP/published-release"
+          gh release download "$TAG" --pattern 'baseharbor_linux_*.tar.gz' --pattern checksums.txt --dir "$target"
+          cmp dist/checksums.txt "$target/checksums.txt"
+          (cd "$target" && sha256sum --strict -c checksums.txt)
+        else
+          gh release create "$TAG" dist/baseharbor_linux_amd64.tar.gz dist/baseharbor_linux_arm64.tar.gz dist/checksums.txt \
+            --verify-tag --title "BaseHarbor $TAG" --notes-file "docs/releases/$TAG.md" "${flags[@]}"
+        fi
+    - name: Advance stable runtime image aliases
+      if: ${{ !contains(needs.tag.outputs.tag, '-') }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ needs.tag.outputs.tag }}
+        DIGEST: ${{ steps.runtime.outputs.digest }}
+      run: |
+        set -euo pipefail
+        version="${TAG#v}"
+        image="ghcr.io/$GITHUB_REPOSITORY-runtime"
+        IFS=. read -r major minor _ <<< "$version"
+        stable="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+          jq -r '.[] | select(.draft == false and .prerelease == false) | .tag_name' |
+          grep -E '^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$' | sort -Vr)"
+        if [[ "$TAG" == "$(awk -v prefix="v$major.$minor." 'index($0,prefix)==1 {print; exit}' <<< "$stable")" ]]; then
+          skopeo copy --all --preserve-digests "docker://$image@$DIGEST" "docker://$image:$major.$minor"
+        fi
+        if [[ "$TAG" == "$(sed -n '1p' <<< "$stable")" ]]; then
+          skopeo copy --all --preserve-digests "docker://$image@$DIGEST" "docker://$image:latest"
+        fi
+
 'on':
   push:
     tags:

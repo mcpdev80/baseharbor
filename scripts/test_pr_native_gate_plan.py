@@ -77,13 +77,10 @@ class NativeGatePlanTests(unittest.TestCase):
         self.assertIn('scripts/ci-native-pr-gate.sh "$NATIVE_GATE_ID"', job)
         self.assertIn('if: always()', job)
 
-    def test_unknown_source_selects_trusted_native_floor(self):
+    def test_unknown_path_does_not_select_every_native_runtime_gate(self):
         matrix = planner.resolve_matrix(
             ['cmd/baha/future_unclassified.go'], coverage)
-        expected = {row['id'] for row in coverage['native_checks']
-                    if row.get('selection_scope', 'focused') == 'focused'}
-        self.assertTrue(expected)
-        self.assertEqual(expected, {row['id'] for row in matrix['include']})
+        self.assertEqual(matrix, {'include': []})
 
     def test_ci_native_pr_gate_script_selects_both_data_capabilities_gates(self):
         # Card 0428-242 follow-up: scripts/ci-native-pr-gate.sh is the CI runner

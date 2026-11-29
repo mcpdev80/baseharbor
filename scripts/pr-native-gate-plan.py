@@ -24,12 +24,6 @@ def load_validator():
 def resolve_matrix(changed_paths: list[str], coverage: dict) -> dict:
     validator = load_validator()
     ids = validator.resolve_native_checks(changed_paths, coverage)
-    _, unowned = validator.resolve_covered_gates(changed_paths, coverage)
-    new_sources = [path for path in unowned
-                   if path.startswith('cmd/') or path.startswith('internal/')]
-    if new_sources:
-        _, native_floor = validator.trusted_new_source_floor(new_sources, coverage)
-        ids = sorted(set(ids) | set(native_floor))
     definitions = {row['id']: row for row in coverage.get('native_checks', [])}
     include = []
     for gate_id in ids:
@@ -45,11 +39,13 @@ def main() -> int:
     parser.add_argument('--changed-paths-file', type=Path, required=True)
     parser.add_argument('--coverage', type=Path, default=ROOT / 'pr-gate-coverage.json')
     parser.add_argument('--requirements', type=Path, default=ROOT / 'release-requirements.json')
+    parser.add_argument('--candidate-coverage', type=Path)
     args = parser.parse_args()
     try:
         coverage = json.loads(args.coverage.read_text())
         requirements = json.loads(args.requirements.read_text())
         changed_paths = args.changed_paths_file.read_text().splitlines()
+        candidate = json.loads(args.candidate_coverage.read_text()) if args.candidate_coverage else None
     except (OSError, json.JSONDecodeError) as exc:
         print(f'invalid native gate plan input: {exc}', file=sys.stderr)
         return 2
@@ -58,6 +54,14 @@ def main() -> int:
         print('\n'.join(errors), file=sys.stderr)
         return 1
     try:
+        validator = load_validator()
+        _, unowned = validator.resolve_covered_gates(changed_paths, coverage)
+        new_sources = validator.runtime_unowned(unowned)
+        if candidate is not None:
+            coverage = validator.additive_candidate_coverage(
+                coverage, candidate, new_sources, requirements, changed_paths)
+        elif new_sources:
+            raise ValueError(validator.unresolved_source_error(new_sources))
         print(json.dumps(resolve_matrix(changed_paths, coverage), separators=(',', ':')))
     except (KeyError, ValueError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)

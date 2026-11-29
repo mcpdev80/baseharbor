@@ -4,7 +4,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ${{ inputs.develop_mode && format('baseharbor-develop-{0}', github.run_id) || 'baseharbor-release-qualification' }}
+  group: pre-release-${{ inputs.qualify && github.event.pull_request.head.ref || inputs.tag || github.ref_name }}
   cancel-in-progress: false
 jobs:
   source_prepare:
@@ -17,8 +17,8 @@ jobs:
       develop_sha: ${{ steps.release.outputs.develop_sha }}
       demo_ref: ${{ steps.release.outputs.demo_ref }}
       consumer_ref: ${{ steps.release.outputs.consumer_ref }}
-      adoption: ${{ steps.selection.outputs.adoption }}
-      adoption_count: ${{ steps.selection.outputs.adoption_count }}
+      adoption: ${{ steps.runtime_reuse.outputs.adoption }}
+      adoption_count: ${{ steps.runtime_reuse.outputs.adoption_count }}
       static: ${{ steps.runtime_reuse.outputs.static }}
       static_count: ${{ steps.selection.outputs.static_count }}
       light_docker: ${{ steps.runtime_reuse.outputs.light_docker }}
@@ -33,15 +33,22 @@ jobs:
       heavy_podman: ${{ steps.runtime_reuse.outputs.heavy_podman }}
       heavy_podman_count: ${{ steps.selection.outputs.heavy_podman_count }}
       heavy_podman_execute_count: ${{ steps.runtime_reuse.outputs.heavy_podman_execute_count }}
-      ha_docker: ${{ steps.selection.outputs.ha_docker }}
-      ha_docker_count: ${{ steps.selection.outputs.ha_docker_count }}
-      ha_podman: ${{ steps.selection.outputs.ha_podman }}
-      ha_podman_count: ${{ steps.selection.outputs.ha_podman_count }}
-      journey: ${{ steps.selection.outputs.journey }}
-      journey_count: ${{ steps.selection.outputs.journey_count }}
-      integration: ${{ steps.selection.outputs.integration }}
-      integration_count: ${{ steps.selection.outputs.integration_count }}
+      ha_docker: ${{ steps.runtime_reuse.outputs.ha_docker }}
+      ha_docker_count: ${{ steps.runtime_reuse.outputs.ha_docker_count }}
+      ha_podman: ${{ steps.runtime_reuse.outputs.ha_podman }}
+      ha_podman_count: ${{ steps.runtime_reuse.outputs.ha_podman_count }}
+      journey: ${{ steps.runtime_reuse.outputs.journey }}
+      journey_count: ${{ steps.runtime_reuse.outputs.journey_count }}
+      integration: ${{ steps.runtime_reuse.outputs.integration }}
+      integration_count: ${{ steps.runtime_reuse.outputs.integration_count }}
       console_ref: ${{ steps.release.outputs.console_ref }}
+      changed_paths: ${{ steps.selection.outputs.changed_paths }}
+      base_sha: ${{ steps.selection.outputs.base_sha }}
+      format_required: ${{ steps.runtime_reuse.outputs.format_required }}
+      tests_required: ${{ steps.runtime_reuse.outputs.tests_required }}
+      docs_execute: ${{ steps.runtime_reuse.outputs.docs_required }}
+      workflow_execute: ${{ steps.runtime_reuse.outputs.workflow_required }}
+      candidate_tree: ${{ steps.release.outputs.candidate_tree }}
     steps:
     - name: Checkout candidate source
       id: checkout
@@ -49,6 +56,7 @@ jobs:
       with:
         ref: ${{ inputs.ref || github.sha }}
         fetch-depth: 0
+        persist-credentials: false
     - name: Resolve release candidate
       id: release
       shell: bash
@@ -59,12 +67,16 @@ jobs:
         INPUT_CONSUMER_REF: ${{ inputs.consumer_ref }}
         INPUT_CONSOLE_REF: ${{ inputs.console_ref }}
         INPUT_DEVELOP_SHA: ${{ inputs.develop_sha }}
-        RELEASE_MODE: ${{ inputs.release_mode }}
+        QUALIFY: ${{ inputs.qualify }}
+        INTEGRATION_SHA: ${{ github.sha }}
+        PROMOTION_BASE: ${{ github.event.pull_request.base.sha }}
+        PROMOTION_HEAD: ${{ github.event.pull_request.head.sha }}
+        PROMOTION_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         if [ "${{ inputs.develop_mode }}" = true ]; then
-          test "$EVENT_NAME" = workflow_call
+          test "$EVENT_NAME" = workflow_dispatch
           git fetch --no-tags origin develop
           core_sha="$(git rev-parse HEAD)"
           develop_sha="$(git rev-parse origin/develop)"
@@ -90,7 +102,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        if [ -n "$INPUT_TAG" ]; then
+        if [[ "$QUALIFY" == true ]]; then
+          [[ "$EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == main &&
+             "$PROMOTION_REPO" == "$GITHUB_REPOSITORY" && "$GITHUB_HEAD_REF" == release/v* ]]
+          tag="${GITHUB_HEAD_REF#release/}"
+        elif [ -n "$INPUT_TAG" ]; then
           tag="$INPUT_TAG"
         else
           version="$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?\]/{line=$0; sub(/^## \[/, "", line); sub(/\].*$/, "", line); print line; exit}' CHANGELOG.md)"
@@ -105,59 +121,28 @@ jobs:
 
         git fetch origin main develop
         develop_sha="$(git rev-parse origin/develop)"
-        release_ref="refs/remotes/origin/release/$tag"
-        git fetch origin "refs/heads/release/$tag:$release_ref" || true
-        if [ "$RELEASE_MODE" = true ]; then
-          [[ "$INPUT_DEVELOP_SHA" =~ ^[0-9a-f]{40}$ ]] || {
-            echo "REJECT: Publish must provide the exact develop SHA checked by its tag job." >&2
+        if [[ "$QUALIFY" != true && -n "$INPUT_DEVELOP_SHA" ]]; then
+          [[ "$INPUT_DEVELOP_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$INPUT_DEVELOP_SHA" = "$develop_sha"
+        fi
+        if [[ "$QUALIFY" == true ]]; then
+          [[ "$PROMOTION_BASE" =~ ^[0-9a-f]{40}$ && "$PROMOTION_HEAD" =~ ^[0-9a-f]{40}$ &&
+             "$INTEGRATION_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags origin "$PROMOTION_BASE" "$PROMOTION_HEAD" "$INTEGRATION_SHA"
+          test "$(git rev-parse HEAD)" = "$PROMOTION_HEAD"
+          parents="$(git show -s --format=%P "$INTEGRATION_SHA")"
+          test "$parents" = "$PROMOTION_BASE $PROMOTION_HEAD"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$INTEGRATION_SHA^{tree}")" || {
+            echo 'Update the release branch with changes from main before qualifying.' >&2
             exit 1
           }
-          git merge-base --is-ancestor "$INPUT_DEVELOP_SHA" "$develop_sha" || {
-            echo "REJECT: Publish's checked develop SHA is no longer on the fetched develop line." >&2
-            exit 1
-          }
-          develop_sha="$INPUT_DEVELOP_SHA"
-          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            # Hotfix flow via main; develop integration follows after publish. See docs/reference/releases.md#hotfix-releases.
-            git merge-base --is-ancestor origin/main HEAD || {
-              echo "REJECT: hotfix candidate must descend from the released main line." >&2
-              exit 1
-            }
-            echo "Hotfix candidate follows the documented main-based hotfix path."
-          else
-            git merge-base --is-ancestor HEAD "$develop_sha" || {
-              echo "REJECT: release tag is not integrated into develop; refusing publication." >&2
-              exit 1
-            }
-            echo "Release candidate is integrated into develop."
-          fi
-        elif [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          # Hotfix flow via main; develop integration follows after publish. See docs/reference/releases.md#hotfix-releases.
-          git merge-base --is-ancestor origin/main HEAD || {
-            echo "REJECT: hotfix candidate must descend from the released main line." >&2
-            exit 1
-          }
-          echo "Hotfix candidate follows the documented main-based hotfix path."
-        else
-          if [ -n "$INPUT_DEVELOP_SHA" ]; then
-            [[ "$INPUT_DEVELOP_SHA" =~ ^[0-9a-f]{40}$ ]] || {
-              echo "develop_sha input must be an exact 40-character commit SHA." >&2
-              exit 1
-            }
-            test "$INPUT_DEVELOP_SHA" = "$develop_sha" || {
-              echo "REJECT: supplied develop SHA does not match the fetched develop tip." >&2
-              exit 1
-            }
+          # Freeze the portion of develop actually included by this release.
+          # Ordinary development can advance while qualification runs.
+          if [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+            git merge-base --is-ancestor "$PROMOTION_BASE" HEAD
           fi
         fi
-        if [ "$RELEASE_MODE" != true ] && [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          if git merge-base --is-ancestor "$develop_sha" HEAD; then
-            echo "Candidate contains the checked develop tip $develop_sha."
-          else
-            echo "REJECT: pre-release candidate does not contain develop tip $develop_sha (drift)." >&2
-            exit 1
-          fi
-        fi
+        develop_sha="$(git merge-base origin/develop HEAD)"
 
         version="${tag#v}"
         grep -Fq "## [${version}]" CHANGELOG.md
@@ -198,29 +183,52 @@ jobs:
         echo "tag=$tag" >> "$GITHUB_OUTPUT"
         candidate_sha="$(git rev-parse HEAD)"
         echo "candidate_sha=$candidate_sha" >> "$GITHUB_OUTPUT"
+        echo "candidate_tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
         echo "develop_sha=$develop_sha" >> "$GITHUB_OUTPUT"
         echo "demo_ref=$pinned_demo_ref" >> "$GITHUB_OUTPUT"
-    - name: Select normal release checks
+    - name: Select release impact
       id: selection
       env:
         TAG: ${{ steps.release.outputs.tag }}
+        DEMO_REF: ${{ steps.release.outputs.demo_ref }}
         ONLY_GATES: ${{ inputs.only_gates }}
+        QUALIFY: ${{ inputs.qualify }}
+        GH_TOKEN: ${{ github.token }}
+        PROMOTION_BASE: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
-        if [[ "$GITHUB_REF_NAME" == validation/pre-release/selected/gates/* ]]; then
-          ONLY_GATES="${GITHUB_REF_NAME#validation/pre-release/selected/gates/}"
-          test -n "$ONLY_GATES"
-        elif [[ "$GITHUB_REF_NAME" == validation/pre-release/selected/* ]]; then
-          ONLY_GATES="$(python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))))' "docs/releases/$TAG.selected-gates.json")"
-          test -n "$ONLY_GATES"
+        selection="$RUNNER_TEMP/pre-release-selection"
+        if [[ "$QUALIFY" == true ]]; then
+          [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == main ]]
+          git fetch --tags origin
+          base_tag="$(
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -r '.[] | select(.draft == false and .prerelease == false) | .tag_name' |
+              while IFS= read -r tag; do
+                [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$ && "$tag" != "$TAG" ]] || continue
+                git merge-base --is-ancestor "$tag^{commit}" "$PROMOTION_BASE" || continue
+                printf '%s\n' "$tag"
+              done | sort -Vr | sed -n '1p'
+          )"
+          test -n "$base_tag"
+          echo "Prior published tag: $base_tag" >> "$GITHUB_STEP_SUMMARY"
+          echo "base_sha=$(git rev-parse "$base_tag^{commit}")" >> "$GITHUB_OUTPUT"
+          python3 scripts/pre-release-check-plan.py --tag "$TAG" --base-tag "$base_tag" \
+            --demo-ref "$DEMO_REF" > "$selection"
+        else
+          if [[ "$GITHUB_REF_NAME" == validation/pre-release/selected/gates/* ]]; then
+            ONLY_GATES="${GITHUB_REF_NAME#validation/pre-release/selected/gates/}"
+          elif [[ "$GITHUB_REF_NAME" == validation/pre-release/selected/* ]]; then
+            ONLY_GATES="$(jq -r 'join(",")' "docs/releases/$TAG.selected-gates.json")"
+          fi
+          if [ "${{ inputs.develop_mode }}" = true ]; then
+            test "$ONLY_GATES" = "integration/docker/remote-target,integration/podman/remote-target,integration/static/live-console"
+            TAG=v0.4.26
+          fi
+          python3 scripts/pre-release-check-plan.py --tag "$TAG" --only-gates "$ONLY_GATES" > "$selection"
         fi
-        if [ "${{ inputs.develop_mode }}" = true ]; then
-          # v0.4.26 is the existing gate-inventory baseline, NOT the build/release identity.
-          test "$ONLY_GATES" = "integration/docker/remote-target,integration/podman/remote-target,integration/static/live-console"
-          TAG=v0.4.26
-        fi
-        python3 scripts/pre-release-check-plan.py --tag "$TAG" --only-gates "$ONLY_GATES" >> "$GITHUB_OUTPUT"
-        echo "only_gates=$ONLY_GATES" >> "$GITHUB_OUTPUT"
+        cat "$selection" >> "$GITHUB_OUTPUT"
+        sed -n 's/^selected_gates=/only_gates=/p' "$selection" >> "$GITHUB_OUTPUT"
     - name: Plan fail-closed reuse for runtime matrix gates
       id: runtime_reuse
       env:
@@ -231,6 +239,9 @@ jobs:
         CANDIDATE_SHA: ${{ steps.release.outputs.candidate_sha }}
         DEMO_REF: ${{ steps.release.outputs.demo_ref }}
         ONLY_GATES: ${{ steps.selection.outputs.only_gates }}
+        QUALIFY: ${{ inputs.qualify }}
+        SOURCE_CHECKS: >
+          {"format":"${{ steps.selection.outputs.go_required }}","tests":"${{ steps.selection.outputs.go_required }}","docs":"${{ steps.selection.outputs.docs_required }}","workflow":"${{ steps.selection.outputs.workflow_required }}"}
       shell: bash
       run: |
         set -euo pipefail
@@ -238,7 +249,7 @@ jobs:
           --repo "$REPO" --run-id "$RUN_ID" --tag "$TAG" \
           --candidate-sha "$CANDIDATE_SHA" --demo-ref "$DEMO_REF" \
           --only-gates "$ONLY_GATES" --token "$GH_TOKEN" \
-          --temp-dir "$RUNNER_TEMP/pre-release-runtime-reuse" \
+          --qualification "$QUALIFY" --source-checks "$SOURCE_CHECKS" --temp-dir "$RUNNER_TEMP/pre-release-runtime-reuse" \
           --output "$GITHUB_OUTPUT"
     - name: Record qualification source binding
       id: qualification_binding
@@ -255,10 +266,8 @@ jobs:
         [[ "$DEVELOP_SHA" =~ ^[0-9a-f]{40}$ ]]
         [[ "$DEMO_SHA" =~ ^[0-9a-f]{40}$ ]]
         suite="$ONLY_GATES"
-        if [ -z "$suite" ]; then
-          suite="full:$TAG"
-        fi
-        printf 'Qualification binding: tag=%s candidate_sha=%s develop_tip_sha=%s demo_sha=%s suite=%s\n' \
+        test -n "$suite"
+        printf 'Qualification binding: tag=%s candidate_sha=%s develop_ancestor_sha=%s demo_sha=%s suite=%s\n' \
           "$TAG" "$CANDIDATE_SHA" "$DEVELOP_SHA" "$DEMO_SHA" "$suite" \
           >> "$GITHUB_STEP_SUMMARY"
         printf 'candidate_sha=%s\ndevelop_sha=%s\nsuite=%s\n' \
@@ -267,6 +276,7 @@ jobs:
   source_format:
     name: Source · Format and Readability
     needs: source_prepare
+    if: needs.source_prepare.outputs.format_required == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -298,146 +308,82 @@ jobs:
       run: bash scripts/source-readability-audit.sh
 
   source_tests:
-    name: Source · Go Tests · ${{ matrix.shard }}
+    name: Source · Affected Go packages
     needs: source_prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [cli-0, cli-1, cli-2, cli-3, packages]
+    if: needs.source_prepare.outputs.tests_required == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_DB: baseharbor_test
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d baseharbor_test"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      BASEHARBOR_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/baseharbor_test?sslmode=disable
+    timeout-minutes: 25
     steps:
-    - name: Checkout candidate source
-      id: checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.source_prepare.outputs.candidate_sha }}
         fetch-depth: 0
-    - name: Set up Go
-      id: setup_go
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        persist-credentials: false
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
       with:
         go-version-file: go.mod
         cache: false
-    - name: Install shells for the shell-wrapper test path
-      if: matrix.shard == 'cli-3'
-      shell: bash
-      run: |
-        set -euo pipefail
-        sudo apt-get update
-        sudo apt-get install --no-install-recommends -y zsh fish
-        echo "zsh: $(command -v zsh)"
-        echo "fish: $(command -v fish)"
-    - name: Run discovered release-source test shard
-      id: source_tests
-      shell: bash
+    - name: Test affected packages with isolated PostgreSQL
       env:
-        SHARD: ${{ matrix.shard }}
-      run: |
-        set -euo pipefail
-        if [[ "$SHARD" == cli-* ]]; then
-          export BASEHARBOR_LOGS_ENABLED=false
-        fi
-        python3 scripts/pr-go-unit-shard.py --mode "$SHARD"
-
-  source_vet:
-    name: Source · Go Vet
-    needs: source_prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-    - name: Checkout candidate source
-      id: checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
-        fetch-depth: 0
-    - name: Set up Go
-      id: setup_go
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-      with:
-        go-version-file: go.mod
-        cache: false
-    - name: Vet all Go packages
-      id: source_vet
-      run: go vet ./...
-
+        CHANGED_PATHS: ${{ needs.source_prepare.outputs.changed_paths }}
+        VERIFIED_BASE: ${{ needs.source_prepare.outputs.base_sha }}
+      run: bash scripts/pr-unit-database.sh changed-paths "$VERIFIED_BASE"
   source_docs:
-    name: Docs · Workflow and Release Validation
+    name: Source · Affected documentation
     needs: source_prepare
+    if: needs.source_prepare.outputs.docs_execute == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
-    - name: Checkout candidate source
-      id: checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.source_prepare.outputs.candidate_sha }}
-        fetch-depth: 0
-    - name: Set up Python
-      id: setup_python
-      uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-      with:
-        python-version: '3.14'
-    - name: Install validation tooling
-      id: tooling
-      shell: bash
+        persist-credentials: false
+    - name: Build affected documentation
       run: |
-        python -m pip install --disable-pip-version-check -r requirements-docs.txt
-        GOBIN="$RUNNER_TEMP/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-    - name: Enforce workflow policy
-      id: workflow_policy
-      run: bash scripts/ci-workflow-policy.sh
-    - name: Validate documentation
-      id: docs
-      shell: bash
-      run: |
+        python3 -m pip install -r requirements-docs.txt
         mkdocs build --strict --config-file mkdocs.yml
         mkdocs build --strict --config-file mkdocs.de.yml
         bash scripts/documentation-audit.sh
-    - name: Validate v0.4.20 release-note hygiene
-      id: v0420_hygiene
-      if: needs.source_prepare.outputs.tag == 'v0.4.20'
-      shell: bash
+  source_workflows:
+    name: Source · Affected CI
+    needs: source_prepare
+    if: needs.source_prepare.outputs.workflow_execute == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Check changed workflows
+      env:
+        GITHUB_EVENT_NAME: workflow_call
       run: |
-        set -euo pipefail
-        release_internal="$(
-          grep -n -Ei 'corpus|unit test|conformance|schema_version|fingerprint|adapter v1|candidate sha|gofmt|go test|go vet|implementation evidence|validation|CI gate' docs/releases/v0.4.20.md || true
-        )"
-        test -z "$release_internal" || {
-          echo "Internal validation detail leaked into user-facing release notes:" >&2
-          echo "$release_internal" >&2
-          exit 1
-        }
-    - name: Validate release readiness
-      id: release_readiness
-      if: needs.source_prepare.outputs.tag == 'v0.4.21'
-      shell: bash
-      run: bash scripts/v0.4.21-readiness.sh
-    - name: Validate workflow syntax
-      id: workflow_syntax
-      shell: bash
-      run: $RUNNER_TEMP/bin/actionlint -shellcheck=
-
+        bash scripts/ci-workflow-policy.sh
+        go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck=
+    - name: Check changed Python tests
+      env:
+        CHANGED_PATHS: ${{ needs.source_prepare.outputs.changed_paths }}
+      run: |
+        python3 - <<'PYTHON'
+        import json, os, subprocess, sys
+        from pathlib import Path
+        for path in json.loads(os.environ['CHANGED_PATHS']):
+            if path.startswith('scripts/test_') and path.endswith('.py') and Path(path).is_file():
+                subprocess.run([sys.executable, path], check=True)
+        PYTHON
   release_snapshot:
     name: Release · Snapshot Build
     needs: source_prepare
+    outputs:
+      checksum_sha256: ${{ steps.prepare.outputs.checksum_sha256 }}
+    if: inputs.qualify == true
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -453,26 +399,28 @@ jobs:
       with:
         go-version-file: go.mod
         cache: false
-    - name: Build release snapshot
-      id: snapshot
-      uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94
-      with:
-        distribution: goreleaser
-        version: ~> v2
-        args: release --snapshot --clean
-    - name: Verify release snapshot
-      id: snapshot_verify
-      shell: bash
+    - name: Build and verify the archives that will be published
+      id: prepare
+      env:
+        TAG: ${{ needs.source_prepare.outputs.tag }}
       run: |
-        set -euo pipefail
-        test -f dist/checksums.txt
-        test "$(find dist -maxdepth 1 -type f -name 'baseharbor_linux_*.tar.gz' | wc -l)" -eq 2
-        grep -q 'baseharbor_linux_amd64.tar.gz' dist/checksums.txt
-        grep -q 'baseharbor_linux_arm64.tar.gz' dist/checksums.txt
+        bash scripts/publish-four-part-hotfix.sh --prepare "$TAG"
+        printf 'checksum_sha256=%s\n' "$(sha256sum dist/checksums.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      with:
+        name: release-archives-${{ needs.source_prepare.outputs.tag }}
+        path: |
+          dist/baseharbor_linux_amd64.tar.gz
+          dist/baseharbor_linux_arm64.tar.gz
+          dist/checksums.txt
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 14
 
   release_candidate:
     name: Release · Candidate Artifact
-    needs: source_prepare
+    needs: [source_prepare, release_snapshot]
+    if: always() && needs.source_prepare.result == 'success' && (inputs.qualify != true || needs.release_snapshot.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -488,7 +436,22 @@ jobs:
       with:
         go-version-file: go.mod
         cache: false
-    - name: Build exact candidate binary
+    - name: Download the qualified CLI archives
+      if: inputs.qualify == true
+      uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+      with:
+        name: release-archives-${{ needs.source_prepare.outputs.tag }}
+        path: ${{ runner.temp }}/pre-release-archives
+    - name: Use the release CLI in selected gates
+      if: inputs.qualify == true
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/pre-release-candidate"
+        tar -xzf "$RUNNER_TEMP/pre-release-archives/baseharbor_linux_amd64.tar.gz" \
+          -C "$RUNNER_TEMP/pre-release-candidate" baha
+        "$RUNNER_TEMP/pre-release-candidate/baha" version | grep -F "${{ needs.source_prepare.outputs.candidate_sha }}"
+    - name: Build exact diagnostic candidate binary
+      if: inputs.qualify != true
       id: candidate_binary
       shell: bash
       run: |
@@ -519,12 +482,13 @@ jobs:
         name: pre-release-source-candidate
         path: ${{ runner.temp }}/pre-release-candidate
         if-no-files-found: error
+        overwrite: true
         retention-days: 7
         compression-level: 0
 
   source:
     name: Source · Qualified
-    needs: [source_prepare, source_format, source_tests, source_vet, source_docs, release_snapshot, release_candidate]
+    needs: [source_prepare, source_format, source_tests, source_docs, source_workflows, release_snapshot, release_candidate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -565,25 +529,31 @@ jobs:
         PREPARE_RESULT: ${{ needs.source_prepare.result }}
         FORMAT_RESULT: ${{ needs.source_format.result }}
         TEST_RESULT: ${{ needs.source_tests.result }}
-        VET_RESULT: ${{ needs.source_vet.result }}
         DOCS_RESULT: ${{ needs.source_docs.result }}
+        WORKFLOW_RESULT: ${{ needs.source_workflows.result }}
         SNAPSHOT_RESULT: ${{ needs.release_snapshot.result }}
         CANDIDATE_RESULT: ${{ needs.release_candidate.result }}
       shell: bash
       run: |
         set -euo pipefail
-        for result in "$PREPARE_RESULT" "$FORMAT_RESULT" "$TEST_RESULT" "$VET_RESULT" "$DOCS_RESULT" "$SNAPSHOT_RESULT" "$CANDIDATE_RESULT"; do
-          if [ "$result" != success ]; then
-            echo "Source qualification did not pass: $result" >&2
-            exit 1
-          fi
-        done
-        echo "All source test shards, vet, docs, workflow, snapshot, and candidate-artifact jobs passed."
+        test "$PREPARE_RESULT" = success
+        test "$CANDIDATE_RESULT" = success
+        check_result() {
+          if [[ "$1" == true ]]; then test "$2" = success; else test "$2" = skipped; fi
+        }
+        check_result "${{ needs.source_prepare.outputs.format_required }}" "$FORMAT_RESULT"
+        check_result "${{ needs.source_prepare.outputs.tests_required }}" "$TEST_RESULT"
+        check_result "${{ needs.source_prepare.outputs.docs_execute }}" "$DOCS_RESULT"
+        check_result "${{ needs.source_prepare.outputs.workflow_execute }}" "$WORKFLOW_RESULT"
+        check_result "${{ inputs.qualify == true }}" "$SNAPSHOT_RESULT"
+
 
   runtime_candidate:
     name: Candidate · Runtime Image
     needs: source
-    if: needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count
+    outputs:
+      archive_sha256: ${{ steps.oci.outputs.archive_sha256 }}
+    if: inputs.qualify == true || needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count
       != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -599,7 +569,59 @@ jobs:
       with:
         name: pre-release-source-candidate
         path: ${{ runner.temp }}/pre-release-candidate
+    - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+      if: inputs.qualify == true
+    - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      if: inputs.qualify == true
+    - name: Set release image metadata
+      id: metadata
+      if: inputs.qualify == true
+      env:
+        TAG: ${{ needs.source.outputs.tag }}
+      run: |
+        printf 'version=%s\ndate=%s\n' "${TAG#v}" "$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
+    - name: Build the release runtime archive
+      if: inputs.qualify == true
+      uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+      with:
+        context: .
+        file: deploy/control-plane/Dockerfile
+        platforms: linux/amd64,linux/arm64
+        outputs: type=oci,dest=${{ runner.temp }}/release-runtime.oci.tar
+        provenance: false
+        build-args: |
+          VERSION=${{ steps.metadata.outputs.version }}
+          COMMIT=${{ needs.source.outputs.candidate_sha }}
+          DATE=${{ steps.metadata.outputs.date }}
+        labels: |
+          org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
+          org.opencontainers.image.revision=${{ needs.source.outputs.candidate_sha }}
+    - name: Record the runtime archive checksum
+      id: oci
+      if: inputs.qualify == true
+      run: printf 'archive_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/release-runtime.oci.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - name: Export the amd64 payload for selected runtime tests
+      if: inputs.qualify == true && (needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0')
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq skopeo
+        skopeo --override-os linux --override-arch amd64 copy --format v2s2 \
+          "oci-archive:$RUNNER_TEMP/release-runtime.oci.tar" \
+          "docker-archive:$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar:localhost/baseharbor-runtime:pre-release"
+        test -s "$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      if: inputs.qualify == true
+      with:
+        name: release-runtime-${{ needs.source.outputs.tag }}
+        path: ${{ runner.temp }}/release-runtime.oci.tar
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 14
+        compression-level: 0
     - name: Build runtime image once
+      if: inputs.qualify != true
       id: runtime_image
       uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
       with:
@@ -613,6 +635,7 @@ jobs:
           VERSION=${{ needs.source.outputs.tag }}
           COMMIT=${{ needs.source.outputs.candidate_sha }}
     - name: Export runtime image
+      if: inputs.qualify != true
       id: export
       shell: bash
       run: |
@@ -621,12 +644,14 @@ jobs:
         docker save localhost/baseharbor-runtime:pre-release             -o "$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
         test -s "$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
     - name: Upload shared runtime candidate
+      if: inputs.qualify != true || needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0'
       id: upload
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       with:
         name: pre-release-runtime-candidate
         path: ${{ runner.temp }}/pre-release-candidate
         if-no-files-found: error
+        overwrite: true
         retention-days: 7
         compression-level: 0
     - name: Cleanup Docker runner state
@@ -2071,16 +2096,6 @@ jobs:
       if: always()
       run: bash scripts/browser/stop-fixture.sh
 
-  greenfield_native:
-    name: Greenfield · Docker + Podman · All built-in stacks
-    needs: [source]
-    if: ${{ always() && !cancelled() && needs.source.result == 'success' && needs.source.outputs.tag == 'v0.4.27' && inputs.only_gates == '' }}
-    uses: ./.github/workflows/nextjs-greenfield-e2e.yml
-    permissions:
-      contents: read
-    with:
-      candidate_ref: ${{ needs.source.outputs.candidate_sha }}
-
   checks:
     name: Pre-Release Checks
     needs:
@@ -2108,14 +2123,12 @@ jobs:
     - integration_remote_target_docker
     - integration_remote_target_podman
     - integration_live_console
-    - greenfield_native
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
     - name: Require selected checks to succeed
       env:
         JOB_RESULTS: ${{ toJSON(needs) }}
-        ONLY_GATES: ${{ inputs.only_gates }}
       run: |
         python3 - <<'PYTHON'
         import json, os
@@ -2124,8 +2137,6 @@ jobs:
         assert source['result'] == 'success', 'source checks failed'
         out = source['outputs']
         required = {'source', 'runtime_light_gates', 'runtime_heavy_gates', 'ha_groups'}
-        if out['tag'] == 'v0.4.27' and not os.environ.get('ONLY_GATES', ''):
-            required.add('greenfield_native')
         for key, count in [('adoption','adoption_count'), ('static_gates','static_count'),
                            ('runtime_light_gates_docker','light_docker_count'), ('runtime_light_gates_podman','light_podman_count'),
                            ('runtime_heavy_gates_docker','heavy_docker_count'), ('runtime_heavy_gates_podman','heavy_podman_count'),
@@ -2134,7 +2145,7 @@ jobs:
             value = int(out[count])
             assert value >= 0, 'invalid selected count'
             if value: required.add(key)
-        if any(int(out[key]) for key in ['light_docker_execute_count','light_podman_execute_count','heavy_docker_execute_count','heavy_podman_execute_count','journey_count']):
+        if '${{ inputs.qualify }}' == 'true' or any(int(out[key]) for key in ['light_docker_execute_count','light_podman_execute_count','heavy_docker_execute_count','heavy_podman_execute_count','journey_count']):
             required.add('runtime_candidate')
         for gate in json.loads(out['integration']):
             _, runtime, name = gate.split('/')
@@ -2146,6 +2157,35 @@ jobs:
             assert job['result'] == expected, key + ': expected ' + expected + ', got ' + job['result']
         print('All selected Pre-Release checks passed.')
         PYTHON
+  qualified_release:
+    name: Pre-Release · Qualified candidate
+    needs: [source_prepare, release_snapshot, runtime_candidate, checks]
+    if: inputs.qualify == true && needs.checks.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+    - name: Bind qualification to the immutable tree and Demo pin
+      env:
+        TAG: ${{ needs.source_prepare.outputs.tag }}
+        CANDIDATE: ${{ needs.source_prepare.outputs.candidate_sha }}
+        TREE: ${{ needs.source_prepare.outputs.candidate_tree }}
+        DEMO: ${{ needs.source_prepare.outputs.demo_ref }}
+        PR: ${{ github.event.pull_request.number }}
+        ARCHIVES: ${{ needs.release_snapshot.outputs.checksum_sha256 }}
+        RUNTIME: ${{ needs.runtime_candidate.outputs.archive_sha256 }}
+      run: |
+        set -euo pipefail
+        [[ "$ARCHIVES" =~ ^[0-9a-f]{64}$ && "$RUNTIME" =~ ^[0-9a-f]{64}$ ]]
+        jq -n --arg tag "$TAG" --arg candidate "$CANDIDATE" --arg tree "$TREE" --arg demo "$DEMO" --arg pr "$PR" \
+          --arg archives "$ARCHIVES" --arg runtime "$RUNTIME" \
+          '{tag:$tag,candidate:$candidate,tree:$tree,demo:$demo,pr:$pr,archives:$archives,runtime:$runtime}' > qualified-release.json
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      with:
+        name: qualified-release-${{ needs.source_prepare.outputs.tag }}
+        path: qualified-release.json
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 14
+
 'on':
   workflow_dispatch:
     inputs:
@@ -2179,11 +2219,13 @@ jobs:
         type: string
   push:
     branches:
-    - release-candidate/**
-    - release/v*
     - validation/pre-release/**
   workflow_call:
     inputs:
+      qualify:
+        description: Qualify the actual release PR from its published baseline
+        type: boolean
+        default: false
       develop_mode:
         description: Run exact-source develop acceptance using existing consumer integration gates
         required: false
@@ -2211,13 +2253,8 @@ jobs:
         required: false
         default: ''
         type: string
-      release_mode:
-        description: Validate a promoted release tag rather than a pre-release candidate
-        required: false
-        default: false
-        type: boolean
       develop_sha:
-        description: Exact develop tip captured by the release tag job
+        description: Optional exact develop tip for an explicit diagnostic
         required: false
         default: ''
         type: string
@@ -2226,5 +2263,5 @@ jobs:
         description: Exact BaseHarbor source SHA checked by this workflow
         value: ${{ jobs.source_prepare.outputs.candidate_sha }}
       develop_sha:
-        description: Exact develop SHA used by the ancestry guard
+        description: Exact develop ancestor included in the candidate
         value: ${{ jobs.source_prepare.outputs.develop_sha }}

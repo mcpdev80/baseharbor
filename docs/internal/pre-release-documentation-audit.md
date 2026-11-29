@@ -180,53 +180,13 @@ The external demo is part of release validation and must be reviewed before pinn
 - [ ] Review `develop` versus `main`, including any `main`-only hotfix/release commits.
 - [ ] Understand the actual tree diff that will be promoted; branch-history divergence alone is not treated as content equivalence.
 
-## 9. Mandatory pre-release gate
+## 9. Pre-Release qualification
 
-Do not start the final complete pre-release orchestrator until implementation, release-scoped issues, canonical docs, README, CHANGELOG, the human-readable release message, the external `baseharbor-demo` and its exact versioned pin or canonical immutable matrix are complete for the candidate.
+Open a release PR to `main` once the exact candidate, release notes and immutable consumer pins are ready. The diff from the previous published release selects the affected package, documentation, workflow, integration and runtime checks. An explicit empty runtime selection is valid. Unknown impact needs a precise route. Never use a full catalog as a fallback.
 
-BaseHarbor uses **atomic-first release validation**:
+Retry unsuccessful jobs for an unchanged candidate. After a correction, execute failed, missing or newly affected gates and retain prior success only when the release PR and relevant test inputs still match. The final result requires each selected gate to have run successfully for those inputs. Record the exact candidate, Demo pin and selected checks in the workflow summary.
 
-1. Select the exact candidate SHA and exact pinned demo SHA.
-2. Prove static and runtime gates individually or in small groups before the final release-boundary run.
-3. When a gate fails, fix and rerun only that gate (or the smallest directly affected gate set).
-4. Keep every gate result bound to the exact BaseHarbor candidate SHA, demo SHA, runtime, gate, resource profile and outcome.
-5. A code or demo change changes the test inputs. Re-run affected atomic gates against the new immutable pair.
-6. Do not repeatedly run the complete pre-release orchestrator while known atomic failures remain.
-7. Only after the atomic gate set is individually green on the final unchanged candidate, run `.github/workflows/pre-release.yml` once as the release-boundary validation.
-
-The final complete run is not a debugging loop. It is the proof that the exact candidate can reproduce the **entire required test set in one release run**.
-
-The final gate must prove:
-
-- [ ] Release tag format.
-- [ ] Changelog release section exists.
-- [ ] Release notes exist.
-- [ ] Exact BaseHarbor candidate SHA and exact external `baseharbor-demo` SHA are pinned.
-- [ ] Candidate and `develop` SHAs in the workflow summary match the ancestry guard's immutable inputs; for a four-part hotfix, record the main-based exception and required post-publication forward-port.
-- [ ] Go formatting.
-- [ ] Source/package tests.
-- [ ] `go vet`.
-- [ ] CLI build.
-- [ ] Control-plane restart and operator-held OpenBao recovery.
-- [ ] Real Loki/Alloy log ingestion.
-- [ ] Real OTLP -> Tempo trace ingestion, including a trace query from Tempo.
-- [ ] EN/DE strict documentation builds.
-- [ ] Documentation audit.
-- [ ] Workflow syntax/actionlint.
-- [ ] GoReleaser snapshot.
-- [ ] linux/amd64 and linux/arm64 release archives/checksums.
-- [ ] Runtime image builds without publishing.
-- [ ] Docker runtime acceptance through the complete required atomic gate set.
-- [ ] Podman/Quadlet runtime acceptance through the complete required atomic gate set.
-- [ ] Podman validation blocks fallback to `podman compose`.
-- [ ] Every required test job executes its actual assertions and returns a failing exit code on error.
-- [ ] The final workflow result checks that every required job succeeded for the selected immutable inputs.
-- [ ] No required test job is missing, cancelled or improperly skipped.
-- [ ] No gate manifest, approval artifact or separate evidence verifier is produced or consumed.
-
-Targeted runs diagnose and validate the selected scope. Complete pre-release validation uses normal job dependencies on the final unchanged candidate; it never assembles earlier run artifacts into a new result.
-
-Do not launch duplicate release validation while an equivalent run is queued or in progress.
+Pre-Release builds the versioned archives, checksums and runtime image archive. Promotion must preserve the qualified source tree. Work on unrelated development branches can continue. Publication matches the tag to its successful release PR, then promotes those checked artifacts and preserves provenance.
 
 ## 10. Issue and audit completion
 
@@ -237,26 +197,20 @@ After the exact candidate pre-release gate is green:
 - [ ] Close any remaining release-scoped issues whose final acceptance depended on those checks.
 - [ ] Reconfirm that all explicitly release-scoped issues are closed/completed before promotion.
 
-## 11. Promotion: `develop -> main`
+## 11. Promote the versioned release branch
 
-- [ ] Open exactly one release PR from `develop` to `main`.
-- [ ] Release PR contains only the understood release delta.
-- [ ] Reference the validated immutable candidate and the completed required checks.
-- [ ] Review mergeability and the resulting tree.
-- [ ] Merge only after the complete pre-release gate is green.
-- [ ] Verify the resulting `main` release commit contains the intended release tree.
+- [ ] Open one promotion PR from the versioned release branch to `main`.
+- [ ] Verify the release delta, exact pins and resulting source tree.
+- [ ] Check the affected Pre-Release results. For a fix, preserve unchanged green jobs on the same release PR and repeat the open or newly affected jobs.
+- [ ] Merge only after `PR · Main release checks` succeeds and promotion is authorized.
+- [ ] Verify the resulting `main` commit has the qualified source tree.
 
 ## 12. Tag and publish
 
-- [ ] Create the immutable release tag on the resulting `main` release commit.
-- [ ] Never move a published version tag.
-- [ ] Confirm the tag commit is contained in `main`.
-- [ ] Release workflow executes the reusable normal Pre-Release jobs on the exact tag before publication.
-- [ ] Release-only/supplemental validation succeeds when required.
-- [ ] Matching multi-arch runtime image is published.
-- [ ] GoReleaser publishes the expected archives and checksum file.
-- [ ] GitHub Release is created.
-- [ ] Build/runtime provenance attestations are created.
+- [ ] Tag the exact merged release commit. Keep published tags immutable.
+- [ ] Confirm the release workflow finds the successful Pre-Release run and verifies the archive and OCI image checksums.
+- [ ] Verify the matching archives, runtime image, checksum file and provenance are published.
+- [ ] Verify stable aliases advance only to the newest eligible release.
 
 ## 13. Post-release verification
 

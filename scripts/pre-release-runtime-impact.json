@@ -18,13 +18,21 @@
     "scripts/test_ci_docker_runtime_doctor.py",
     "scripts/test_ecosystem_release_pins.py",
     "scripts/test_pr_unit_database_route.py",
-    "scripts/test_targeted_gate_ref.py"
+    "scripts/test_targeted_gate_ref.py",
+    ".github/workflows/*",
+    "scripts/test_*",
+    "scripts/pr-*",
+    "scripts/ci-workflow-policy.sh",
+    "AGENTS.md",
+    "mkdocs*",
+    "requirements-docs*"
   ],
   "safe_demo_paths": [
     "CHANGELOG.md",
     "README.md",
     "CONTRIBUTING.md",
-    "docs/**"
+    "docs/**",
+    ".github/workflows/pr-config-matrix.yml"
   ],
   "core": {
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
@@ -89,6 +97,9 @@
     "scripts/test_ci_v0427_gate_catalog.py": ["atomic/static/ci-fast-check"]
   },
   "demo": {
+    "tests/test_fixture_consent.py": ["atomic/docker/policy", "atomic/podman/policy"],
+    "tests/fixture-consent.py": ["atomic/docker/guided", "atomic/podman/guided", "atomic/docker/policy", "atomic/podman/policy", "atomic/docker/reconciliation", "atomic/podman/reconciliation"],
+    "scripts/report.sh": ["atomic/docker/guided"],
     "tests/data-capabilities/new_edit_helpers_test.py": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "tests/guided/drive.py": [
       "atomic/docker/guided", "atomic/podman/guided",
@@ -121,5 +132,298 @@
     "tests/gate-resources.json",
     "tests/pre-release-suites.json",
     "scripts/acceptance.sh"
-  ]
+  ],
+  "release_core_routes": [
+    {
+      "paths": [
+        "cmd/baha/app_apply_lifecycle.go",
+        "cmd/baha/app_lifecycle.go",
+        "cmd/baha/app_up_noop.go",
+        "cmd/baha/app_update.go",
+        "cmd/baha/application_stop_impact.go",
+        "cmd/baha/runtime_destroy_impact.go",
+        "cmd/baha/control_plane_stop*",
+        "cmd/baha/application_full_reset*",
+        "internal/application/runtime_lifecycle.go",
+        "internal/deployment/deployment_version_mismatch.go"
+      ],
+      "gates": [
+        "atomic/docker/lifecycle",
+        "atomic/podman/lifecycle",
+        "atomic/docker/reconciliation",
+        "atomic/podman/reconciliation",
+        "atomic/docker/full-destroy",
+        "atomic/podman/full-destroy"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_context.go",
+        "cmd/baha/app_inspect_remote.go",
+        "cmd/baha/app_workspace*",
+        "cmd/baha/human_workspace.go",
+        "cmd/baha/context_terminal.go",
+        "cmd/baha/completion*",
+        "cmd/baha/workspace_mutation.go",
+        "internal/development/*"
+      ],
+      "gates": [
+        "atomic/docker/guided",
+        "atomic/podman/guided",
+        "atomic/static/shell-ux"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_commands.go",
+        "cmd/baha/app_registration_921.go",
+        "cmd/baha/client_commands_core_integration_test.go",
+        "cmd/baha/node_disconnect_client.go",
+        "internal/targetenrollment/authority.go",
+        "internal/testsupport/serviceissuer/issuer.go"
+      ],
+      "gates": [
+        "integration/docker/core-bootstrap",
+        "integration/podman/core-bootstrap",
+        "atomic/docker/guided",
+        "atomic/podman/guided"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_export.go",
+        "cmd/baha/application_restore_authorization.go",
+        "internal/corebackup/etcd/*"
+      ],
+      "gates": [
+        "atomic/docker/backup-restore",
+        "atomic/podman/backup-restore"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_mcp_provider_edit*",
+        "cmd/baha/mcp_tools.go",
+        "cmd/baha/mcp_workspace_mutation.go",
+        "cmd/baha/serve.go",
+        "internal/apierror/error.go"
+      ],
+      "gates": [
+        "atomic/static/mcp",
+        "integration/static/public-contracts"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_registry_poison*",
+        "cmd/baha/application_registry_source.go",
+        "internal/credential/native/*"
+      ],
+      "gates": [
+        "atomic/docker/security",
+        "atomic/podman/security"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_runtime_retirement*",
+        "cmd/baha/application_runtime_retirement*",
+        "internal/metrics/runtime_retirement.go"
+      ],
+      "gates": [
+        "atomic/docker/observability",
+        "atomic/podman/observability",
+        "atomic/docker/full-destroy",
+        "atomic/podman/full-destroy"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_metrics.go",
+        "cmd/baha/app_traces.go",
+        "internal/application/runtime_component_observability.go",
+        "internal/capability/perses*",
+        "internal/metrics/*",
+        "internal/observability/*",
+        "internal/telemetry/otlp_interaction_trace.go"
+      ],
+      "gates": [
+        "atomic/docker/observability",
+        "atomic/podman/observability",
+        "ha/docker/observability",
+        "ha/podman/observability"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/application_native_backend_observation.go",
+        "internal/application/native_backend_inventory.go",
+        "internal/application/mongodb_management_ui_integration_test.go",
+        "internal/application/rabbitmq_management_ui_integration_test.go",
+        "internal/application/valkey_management_ui_integration_test.go"
+      ],
+      "gates": [
+        "atomic/docker/mongodb-runtime",
+        "atomic/podman/mongodb-runtime",
+        "atomic/docker/rabbitmq-runtime",
+        "atomic/podman/rabbitmq-runtime",
+        "atomic/docker/durable-key-value",
+        "atomic/podman/durable-key-value"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/application_provider_authorization.go",
+        "cmd/baha/provider_change_confirmation.go",
+        "cmd/baha/provider_external_removal.go",
+        "internal/application/provider_change_*",
+        "internal/application/provider_consent_authority.go",
+        "internal/application/provider_preferences.go",
+        "internal/application/testdata/v0425-provider-impact-consent.json",
+        "internal/application/workload_security.go"
+      ],
+      "gates": [
+        "atomic/docker/data-capabilities",
+        "atomic/podman/data-capabilities",
+        "atomic/docker/policy",
+        "atomic/podman/policy",
+        "integration/static/public-contracts"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/connectivity_integration_test.go",
+        "cmd/baha/core_network_binding*",
+        "cmd/baha/operator_core_network_binding*",
+        "internal/application/remote_runtime_projection.go",
+        "internal/serviceaccess/pki.go"
+      ],
+      "gates": [
+        "atomic/docker/connectivity",
+        "atomic/podman/connectivity",
+        "integration/docker/core-bootstrap",
+        "integration/podman/core-bootstrap"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/operator_auth_status.go"
+      ],
+      "gates": [
+        "atomic/docker/identity",
+        "atomic/podman/identity"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/target_definition*",
+        "cmd/baha/target_mutation.go",
+        "cmd/baha/target_selection.go",
+        "cmd/baha/target_state_layout.go",
+        "internal/deployment/environment_*",
+        "internal/deployment/target_id.go",
+        "internal/environment/environment.go",
+        "internal/orgconfig/*"
+      ],
+      "gates": [
+        "atomic/docker/policy",
+        "atomic/podman/policy",
+        "integration/static/configuration-policy"
+      ]
+    },
+    {
+      "paths": [
+        "internal/application/manifest_parse_services.go",
+        "internal/application/manifest_render.go",
+        "internal/application/runtime_contract.go",
+        "internal/application/runtime_environment.go",
+        "internal/capability/integration_contract.go",
+        "internal/capability/reference.go"
+      ],
+      "gates": [
+        "atomic/docker/data-capabilities",
+        "atomic/podman/data-capabilities",
+        "integration/static/public-contracts"
+      ]
+    },
+    {
+      "paths": [
+        "internal/application/management_ui.go",
+        "internal/application/perses_management_ui.go",
+        "internal/application/perses_datasource_seam.go",
+        "internal/serviceaccess/*"
+      ],
+      "gates": [
+        "atomic/docker/observability",
+        "atomic/podman/observability",
+        "integration/static/browser-terminal"
+      ]
+    },
+    {
+      "paths": [
+        "internal/coreupdate/dcs_boot_probe.go"
+      ],
+      "gates": [
+        "atomic/docker/control-plane-recovery",
+        "atomic/podman/control-plane-recovery"
+      ]
+    },
+    {
+      "paths": [
+        "internal/logs/*"
+      ],
+      "gates": [
+        "atomic/docker/loki-runtime",
+        "atomic/podman/loki-runtime"
+      ]
+    },
+    {
+      "paths": [
+        "internal/traces/*"
+      ],
+      "gates": [
+        "atomic/docker/tempo-runtime",
+        "atomic/podman/tempo-runtime"
+      ]
+    },
+    {
+      "paths": [
+        "internal/stableid/lock_probe.go"
+      ],
+      "gates": [
+        "atomic/docker/reconciliation",
+        "atomic/podman/reconciliation"
+      ]
+    },
+    {
+      "paths": [
+        "internal/testsupport/envpin/pin.go"
+      ],
+      "gates": []
+    }
+  ],
+  "reviewed_demo_changes": {
+    "scripts/acceptance.sh": {
+      "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",
+      "to_blob": "d94881533bd2b358ceaf6c8d0d0e0c12a309c383",
+      "gates": [
+        "atomic/docker/guided",
+        "atomic/podman/guided",
+        "atomic/docker/failure",
+        "atomic/podman/failure",
+        "atomic/static/config-matrix"
+      ]
+    },
+    "tests/lib.sh": {
+      "from_blob": "3baefc0cd1e61401cf20fc909acf53811f3f847a",
+      "to_blob": "a8037bcb5e37a6dcfeff98e39eabd431d8098cbd",
+      "gates": [
+        "atomic/docker/guided",
+        "atomic/podman/guided",
+        "atomic/docker/failure",
+        "atomic/podman/failure",
+        "atomic/static/config-matrix"
+      ]
+    }
+  }
 }

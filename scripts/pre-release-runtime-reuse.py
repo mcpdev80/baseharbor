@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Fail-closed incremental reuse planner for Pre-Release runtime matrix gates.
 
-Only successful, manifest-backed gates from this workflow, created in the last
-7 days, can be reused. Core and Demo changes need proven ancestry and an
+Only successful gates on the same release PR and qualification base, created
+within the last seven days, can be reused during a release. Core and Demo changes need proven ancestry and an
 explicit impact-map classification. Unknown paths invalidate every matrix gate.
 """
 import argparse
+import importlib.util
 from datetime import datetime, timedelta, timezone
 import hashlib
 import http.client
 import io
 import json
+import os
 import fnmatch
 from pathlib import Path
 import re
@@ -101,13 +103,34 @@ def within_7_days(previous_created_at, current_created_at):
     return 0 <= elapsed <= TTL_SECONDS
 
 
-def run_event_eligible(run, tag):
+def run_event_eligible(run, tag, *, qualification_branch=None):
     """Allow release-branch push runs only for this exact candidate tag."""
     event = run.get("event")
+    if qualification_branch is not None:
+        return (event == "pull_request" and run.get("head_branch") == qualification_branch
+                and (run.get("head_repository") or {}).get("full_name") == "mcpdev80/baseharbor")
+
     if event in ("workflow_dispatch", "workflow_call"):
         return True
     return (event == "push" and tag != "develop" and
-            run.get("head_branch") == "release/" + tag + "-current")
+            run.get("head_branch") in {"release/" + tag, "release/" + tag + "-current"})
+
+
+def same_release_pr(run, current):
+    """Compare GitHub's immutable event identities, including the promotion base."""
+    number, base = current["qualification_pr"]
+    return any(isinstance(pr, dict) and pr.get("number") == number
+               and (pr.get("base") or {}).get("ref") == "main"
+               and (pr.get("base") or {}).get("sha") == base
+               for pr in run.get("pull_requests", []))
+
+
+def qualification_context():
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    return {
+        "qualification_branch": event["pull_request"]["head"]["ref"],
+        "qualification_pr": (event["number"], event["pull_request"]["base"]["sha"]),
+    }
 
 
 def canonical_hash(value):
@@ -273,11 +296,15 @@ def legacy_evidence_identity(manifest, tag, gate, impact, *, current_core, curre
         return None
 
 
-def classify_paths(paths, mapping, safe_patterns):
+def classify_paths(paths, mapping, safe_patterns, routes=()):
     affected = set()
     for path in paths:
-        if path in mapping:
-            targets = mapping[path]
+        matches = [row["gates"] for row in routes
+                   if any(fnmatch.fnmatchcase(path, pattern) for pattern in row["paths"])]
+        if path in mapping or matches:
+            targets = set(mapping.get(path, ()))
+            for gates in matches:
+                targets.update(gates)
             if "*" in targets:
                 return {"*"}
             affected.update(targets)
@@ -288,18 +315,18 @@ def classify_paths(paths, mapping, safe_patterns):
     return affected
 
 
-def paths_between(old_sha, new_sha, *, cwd=None):
+def paths_between(old_sha, new_sha, *, cwd=None, require_ancestry=True):
     if not SHA.fullmatch(old_sha or "") or not SHA.fullmatch(new_sha or ""):
         return None
     try:
         subprocess.run(("git", "fetch", "--no-tags", "origin", old_sha), cwd=cwd,
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=45)
-        if subprocess.run(("git", "merge-base", "--is-ancestor", old_sha, new_sha), cwd=cwd,
+        if require_ancestry and subprocess.run(("git", "merge-base", "--is-ancestor", old_sha, new_sha), cwd=cwd,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                           timeout=20).returncode:
             return None
-        raw = subprocess.check_output(("git", "diff", "--name-only", "-z", old_sha, new_sha),
+        raw = subprocess.check_output(("git", "diff", "--no-renames", "--name-only", "-z", old_sha, new_sha),
                                       cwd=cwd, timeout=30)
         return [item.decode("utf-8") for item in raw.split(b"\0") if item]
     except (OSError, subprocess.SubprocessError):
@@ -402,11 +429,12 @@ def artifact_matches_run(artifact, run_id, expected_name, now, current_run_creat
     return True
 
 
-def list_runs(repo, workflow_id, token):
+def list_runs(repo, workflow_id, token, branch=None):
     rows = []
+    branch_filter = "&" + urllib.parse.urlencode({"branch": branch}) if branch else ""
     for page in range(1, 6):
         data = request_json(repo, "actions/workflows/" + str(workflow_id) +
-                            "/runs?per_page=100&page=" + str(page), token)
+                            "/runs?per_page=100&page=" + str(page) + branch_filter, token)
         batch = data.get("workflow_runs", [])
         rows.extend(batch)
         if len(batch) < 100:
@@ -420,13 +448,18 @@ def list_jobs(repo, run_id, token):
     jobs = []
     for page in range(1, 6):
         batch = request_json(repo, "actions/runs/" + str(run_id) +
-                             "/jobs?per_page=100&page=" + str(page), token).get("jobs", [])
+                             "/jobs?filter=all&per_page=100&page=" + str(page), token).get("jobs", [])
         jobs.extend(batch)
         if len(batch) < 100:
             break
     else:
         raise ValueError("job inventory exceeded bounded limit")
-    return jobs
+    latest = {}
+    for job in jobs:
+        name = job.get("name")
+        attempt = job.get("run_attempt") or 1
+        latest[name] = max(latest.get(name, 0), attempt)
+    return [job for job in jobs if (job.get("run_attempt") or 1) == latest[job.get("name")]]
 
 
 def list_artifacts(repo, run_id, token):
@@ -443,22 +476,28 @@ def build_outputs(gates, tag, candidate_sha, demo_sha, current_run, token,
                   workflow_version, catalog_version, impact, demo_repo,
                   *, core_cwd=None, temp_dir=None):
     rows = []
-    all_gates = [row["id"] for row in gates]
     current_time = current_run.get("created_at")
     actual_now = datetime.now(timezone.utc).isoformat()
     previous_runs = []
     job_cache, artifact_cache, core_diff_cache, demo_diff_cache = {}, {}, {}, {}
     manifest_cache = {}
-    for run in list_runs(current_run["repository"], current_run["workflow_id"], token):
+    records = (list_runs(current_run["repository"], current_run["workflow_id"], token,
+                         current_run["qualification_branch"])
+               if current_run.get("qualification_branch") else
+               list_runs(current_run["repository"], current_run["workflow_id"], token))
+    for run in records:
         if run.get("id") == current_run.get("id") or run.get("status") != "completed":
             continue
-        if run.get("conclusion") not in ("success", "failure"):
+        if run.get("conclusion") not in ("success", "failure", "cancelled", "timed_out"):
             continue
-        if not run_event_eligible(run, tag):
+        if not run_event_eligible(run, tag, qualification_branch=current_run.get("qualification_branch")):
             continue
-        if within_7_days(run.get("created_at"), actual_now):
+        if current_run.get("qualification_pr") and not same_release_pr(run, current_run):
+            continue
+        if within_7_days(run.get("created_at"), current_time):
             previous_runs.append(run)
 
+    previous_runs.sort(key=lambda run: (run.get("created_at", ""), run.get("id", 0)), reverse=True)
     for row in gates:
         gate_id, runtime, gate = row["id"], row["runtime"], row["gate"]
         fingerprint = gate_fingerprint(tag, gate_id, candidate_sha, demo_sha,
@@ -472,6 +511,11 @@ def build_outputs(gates, tag, candidate_sha, demo_sha, current_run, token,
                     job_cache[run_id] = list_jobs(current_run["repository"], run_id, token)
                 jobs = job_cache[run_id]
                 if not job_succeeded(jobs, runtime, gate):
+                    names = ("/ Executed " + runtime + " · " + gate,
+                             "/ Reused " + runtime + " · " + gate)
+                    if any(job.get("name", "").endswith(names) and
+                           job.get("conclusion") not in ("success", "skipped") for job in jobs):
+                        break  # An older green must not conceal a newer red.
                     continue
                 expected_name = artifact_name(runtime, gate)
                 if run_id not in artifact_cache:
@@ -491,11 +535,14 @@ def build_outputs(gates, tag, candidate_sha, demo_sha, current_run, token,
                 old_demo = manifest.get("demo_ref", "")
                 core_key = (old_core, candidate_sha)
                 if core_key not in core_diff_cache:
-                    core_diff_cache[core_key] = paths_between(old_core, candidate_sha, cwd=core_cwd)
+                    core_diff_cache[core_key] = paths_between(
+                        old_core, candidate_sha, cwd=core_cwd,
+                        require_ancestry=not current_run.get("qualification_branch"))
                 core_diff = core_diff_cache[core_key]
                 if core_diff is None:
                     continue
-                core_affected = classify_paths(core_diff, impact["core"], impact["safe_core_paths"])
+                core_affected = classify_paths(core_diff, impact["core"], impact["safe_core_paths"],
+                                               impact.get("release_core_routes", []))
                 demo_key = (old_demo, demo_sha)
                 if demo_key not in demo_diff_cache:
                     demo_diff_cache[demo_key] = demo_paths_between(
@@ -589,6 +636,103 @@ def selected_runtime_gates(tag, only_gates, requirements):
     return rows
 
 
+def other_groups(tag, only_gates, requirements):
+    spec = importlib.util.spec_from_file_location(
+        "release_check_plan", Path(__file__).with_name("pre-release-check-plan.py"))
+    planner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(planner)
+    selected = planner.select(requirements, tag, only_gates)
+    return planner, {k: selected[k] for k in ("adoption", "ha_docker", "ha_podman", "journey", "integration")}
+
+
+def other_identity(group, value):
+    if group == "adoption":
+        return "adoption/" + value, "Adoption · " + value
+    if group.startswith("ha_"):
+        runtime = group.removeprefix("ha_")
+        return f"ha/{runtime}/{value}", f"HA · {value} · {runtime}"
+    if group == "journey":
+        return "journey/" + value, f"Reference Journey · {value} · Full E2E"
+    return value, "Integration · " + value
+
+
+SOURCE_JOBS = {
+    "format": "Source · Format and Readability",
+    "tests": "Source · Affected Go packages",
+    "docs": "Source · Affected documentation",
+    "workflow": "Source · Affected CI",
+}
+
+
+def source_inputs_changed(check, paths):
+    def matches(path):
+        if path.startswith(".github/workflows/"):
+            return True
+        if check in {"format", "tests"}:
+            return (path.endswith(".go") or path in {"go.mod", "go.sum", "go.work", "go.work.sum"}
+                    or path.startswith(("cmd/", "internal/", "spec/", "contracts/", "scripts/")))
+        if check == "docs":
+            return path.startswith(("docs/", "mkdocs", "requirements-docs", "scripts/")) or path in {
+                "README.md", "CHANGELOG.md"}
+        return path.startswith("scripts/") or path in {"go.mod", "go.sum"}
+    return any(map(matches, paths))
+
+
+def reuse_other(groups, source_checks, planner, current, args, requirements, impact, root):
+    """Keep prior real job results for unchanged inputs on this release PR."""
+    coverage = json.loads((root / "scripts/pr-gate-coverage.json").read_text())
+    previous = sorted(list_runs(args.repo, current["workflow_id"], args.token, current["qualification_branch"]),
+                      key=lambda r: (r.get("created_at", ""), r.get("id", 0)), reverse=True)
+    destinations = {other_identity(group, value): (group, value)
+                    for group, values in groups.items() for value in values}
+    destinations.update({("source/" + key, SOURCE_JOBS[key]): ("source", key)
+                         for key, needed in source_checks.items() if needed})
+    evidence = {}
+    for run in previous:
+        if len(evidence) == len(destinations):
+            break
+        if (run.get("id") == args.run_id or run.get("status") != "completed"
+                or not within_7_days(run.get("created_at"), current.get("created_at"))
+                or not run_event_eligible(run, args.tag, qualification_branch=current["qualification_branch"])
+                or not same_release_pr(run, current)):
+            continue
+        old_core = run["head_sha"]
+        jobs = list_jobs(args.repo, run["id"], args.token)
+        paths = paths_between(old_core, args.candidate_sha, cwd=root, require_ancestry=False)
+        affected = set()
+        pins_unchanged = False
+        if paths is not None and any(groups.values()):
+            try:
+                old_demo = git("show", old_core + ":docs/releases/" + args.tag + ".demo-ref", cwd=root)
+                pins_unchanged = (old_demo == args.demo_ref
+                                  and not any(p.startswith((".github/", "scripts/", "deploy/"))
+                                              or p in ("go.mod", "go.sum") for p in paths))
+                if pins_unchanged:
+                    affected = set(planner.affected_gates(paths, [], requirements, args.tag, coverage, impact))
+            except (ValueError, subprocess.CalledProcessError):
+                pins_unchanged = False
+        for (gate, name), (group, value) in destinations.items():
+            if (gate, name) in evidence:
+                continue
+            results = [j.get("conclusion") for j in jobs
+                       if (j.get("name") == name or j.get("name", "").endswith(" / " + name))
+                       and j.get("conclusion") not in (None, "skipped")]
+            if not results:
+                continue
+            # The most recent actual result is decisive. Unknown inputs, a
+            # changed dependency or an ambiguous result require execution.
+            unchanged = (paths is not None and not source_inputs_changed(value, paths)
+                         if group == "source" else pins_unchanged and gate not in affected)
+            evidence[(gate, name)] = unchanged and results == ["success"]
+    for key, (group, value) in destinations.items():
+        if evidence.get(key):
+            if group == "source":
+                source_checks[value] = False
+            else:
+                groups[group].remove(value)
+            print("Preserved unchanged release gate: " + key[0])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
@@ -596,7 +740,9 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--candidate-sha", required=True)
     parser.add_argument("--demo-ref", required=True)
-    parser.add_argument("--only-gates", default="")
+    parser.add_argument("--only-gates", required=True)
+    parser.add_argument("--qualification", choices=("true", "false", ""), default="false")
+    parser.add_argument("--source-checks", default="{}")
     parser.add_argument("--token", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--temp-dir", required=True)
@@ -611,6 +757,30 @@ def main():
     # the release identity itself as "develop" in evidence/fingerprints.
     plan_tag = "v0.4.26" if args.tag == "develop" else args.tag
     gates = selected_runtime_gates(plan_tag, args.only_gates, requirements)
+    planner, other = other_groups(plan_tag, args.only_gates, requirements)
+    raw_source = json.loads(args.source_checks)
+    source = {key: raw_source.get(key) == "true" for key in SOURCE_JOBS}
+    current = None
+    if args.qualification == "true":
+        try:
+            current = request_json(args.repo, "actions/runs/" + str(args.run_id), args.token)
+            current.update(qualification_context())
+            if run_event_eligible(current, args.tag, qualification_branch=current["qualification_branch"]):
+                reuse_other(other, source, planner, current, args, requirements, impact, base)
+        except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+            # An unprovable result remains in the selected execution set.
+            _, other = other_groups(plan_tag, args.only_gates, requirements)
+            source = {key: raw_source.get(key) == "true" for key in SOURCE_JOBS}
+    with open(args.output, "a", encoding="utf-8") as stream:
+        for key, value in source.items():
+            stream.write(f"{key}_required={str(value).lower()}\n")
+        for key, value in other.items():
+            stream.write(f"{key}={json.dumps(value, separators=(',', ':'))}\n{key}_count={len(value)}\n")
+    if not gates:
+        with open(args.output, "a", encoding="utf-8") as stream:
+            for key in ("static", "light_docker", "heavy_docker", "light_podman", "heavy_podman"):
+                stream.write(f"{key}=[]\n{key}_execute_count=0\n")
+        return
     demo_repo = "https://github.com/mcpdev80/baseharbor-demo.git"
     demo_cwd = Path(args.temp_dir) / "demo-current"
     try:
@@ -621,9 +791,12 @@ def main():
                         "origin", args.demo_ref), check=True, timeout=45)
         workflow_version, catalog_version = version_digests(
             args.candidate_sha, args.demo_ref, impact, core_cwd=base, demo_cwd=demo_cwd)
-        current = request_json(args.repo, "actions/runs/" + str(args.run_id), args.token)
-        if not run_event_eligible(current, args.tag):
-            raise ValueError("current run is not a pre-release dispatch/call")
+        if current is None:
+            current = request_json(args.repo, "actions/runs/" + str(args.run_id), args.token)
+        if args.qualification == "true":
+            current.update(qualification_context())
+        if not run_event_eligible(current, args.tag, qualification_branch=current.get("qualification_branch")):
+            raise ValueError("current run is not a pre-release run")
         current["repository"] = args.repo
         if not isinstance(current.get("workflow_id"), int):
             raise ValueError("current run has no workflow identity")

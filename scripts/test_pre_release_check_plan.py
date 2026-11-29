@@ -17,12 +17,17 @@ class ReleaseCheckPlanTests(unittest.TestCase):
     def setUp(self):
         self.inventory = json.loads((ROOT / 'release-requirements.json').read_text())
 
-    def test_every_required_check_is_scheduled_without_reuse(self):
-        for release in self.inventory['releases']:
-            with self.subTest(release=release):
-                matrices = plan.select(self.inventory, release)
-                expected = sum(release in g['required_for'] for g in self.inventory['gates'])
-                self.assertEqual(expected, sum(len(values) for values in matrices.values()))
+    def test_missing_selection_is_not_a_full_run(self):
+        with self.assertRaisesRegex(ValueError, 'explicit gate selection'):
+            plan.select(self.inventory, 'v0.4.28')
+        self.assertEqual(0, sum(map(len, plan.select(self.inventory, 'v0.4.28', 'none').values())))
+
+    def test_release_docs_change_does_not_select_runtime(self):
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        impact = json.loads((ROOT / 'pre-release-runtime-impact.json').read_text())
+        self.assertEqual([], plan.affected_gates(
+            ['CHANGELOG.md', 'docs/releases/v0.4.28.md'], [], self.inventory,
+            'v0.4.28', coverage, impact))
 
     def test_targeted_selection_runs_only_requested_checks(self):
         result = plan.select(self.inventory, 'v0.4.26', 'atomic/docker/lifecycle,integration/static/live-console')
@@ -64,7 +69,8 @@ class ReleaseCheckPlanTests(unittest.TestCase):
             })
             (temp / 'release-requirements.json').write_text(json.dumps(inventory))
             result = subprocess.run(
-                ['python3', str(temp / 'pre-release-check-plan.py'), '--tag', 'v0.4.28'],
+                ['python3', str(temp / 'pre-release-check-plan.py'), '--tag', 'v0.4.28',
+                 '--only-gates', 'atomic/static/test-uncatalogued'],
                 text=True, capture_output=True, check=False,
             )
         self.assertNotEqual(0, result.returncode)
@@ -77,7 +83,7 @@ class ReleaseCheckPlanTests(unittest.TestCase):
                 plan.select(self.inventory, 'v0.4.26', request)
         self.inventory['gates'].append({'id':'atomic/docker/new-unimplemented-check','required_for':['v0.4.26']})
         with self.assertRaisesRegex(ValueError, 'missing release-suite executor'):
-            plan.select(self.inventory, 'v0.4.26')
+            plan.select(self.inventory, 'v0.4.26', 'atomic/docker/new-unimplemented-check')
 
 
 if __name__ == '__main__':

@@ -32,10 +32,14 @@ Observability backends (Prometheus, Loki, Tempo) are optional, opt-in data owner
 
 ## Development versus releases
 
-BaseHarbor uses two long-lived branches with distinct responsibilities:
+BaseHarbor uses two long-lived branches and cuts release branches when independent qualification starts:
 
-- `main` is the released source line. It should represent the currently published release and should only advance through a release PR from `develop` or an explicitly documented hotfix.
-- `develop` is the integration branch for the next release. Normal feature, fix, chore and dependency branches target `develop`.
+- `main` is the released source line. It should represent the currently published release and should only advance through a promotion PR from its versioned release branch.
+- `develop` is the feature integration branch. Once the current version enters stabilization, new development for the following version continues here.
+- `release/vX.Y.Z` stabilizes the version cut from the integration branch. Its correction PRs target that release branch, and its promotion PR targets `main`. Its qualification uses the version's immutable inputs and its own concurrency scope.
+- An older line gets a dedicated maintenance branch when there is active support work. A fix affecting several lines is ported through explicit PRs to the affected targets, with each PR checked against its own base.
+
+Each task declares its target version and branch. Qualification of one release does not block independent work on another. Publication through the shared `main` and `latest` channels advances in release order.
 
 Published channels:
 
@@ -67,8 +71,8 @@ Hotfix workflow:
 3. Keep the branch defect-only: no unrelated features, refactors or dependency updates.
 4. Use focused validation while implementing individual fixes.
 5. Update changelog, release notes and any affected operator/reference documentation.
-6. Run the complete pre-release gate exactly once at the release boundary against the final hotfix candidate.
-7. Open the hotfix release PR to `main` only after the candidate checks are green.
+6. Qualify the hotfix release PR with the checks affected since the last published release.
+7. Require the affected Pre-Release checks to pass before merging the hotfix PR to `main`.
 8. Publish the immutable four-part tag and matching runtime image from the merged `main` commit.
 9. Verify release artifacts/provenance, then forward-port the same fixes to `develop`.
 10. Remove temporary hotfix/validation branches only after publication and forward-port are complete.
@@ -81,27 +85,15 @@ Source rule: the release issue and release notes must identify the exact BaseHar
 
 ## Release preparation
 
-Normal releases are prepared on `develop` and promoted to `main` after validating the immutable candidate. Hotfixes start from `main`. The [complete release audit](https://github.com/mcpdev80/baseharbor/blob/develop/docs/internal/pre-release-documentation-audit.md) covers implementation, ecosystem consumers, EN/DE docs, the Pages candidate build, changelog and human-readable release notes.
+1. At feature freeze, cut `release/vX.Y.Z` and continue next-version work on `develop`. Start maintenance and hotfix releases from their supported release line.
+2. Commit the release notes, changelog and exact active-consumer pins on the release branch. Correction PRs run the checks affected against that branch. Carry fixes to other affected lines through separate linked PRs.
+3. Open the release branch's promotion PR to `main`. A ready promotion PR runs Pre-Release against the last published stable tag in its target history. Its candidate tree and resulting merge tree must match. Any changes from `main` needed for that tree go into the release branch before qualification.
+4. Pre-Release selects checks from changed source, dependencies, documentation, workflow inputs and consumer pins. An affected group can inherit eligible gate definitions through the release requirements catalog. A failed, cancelled, missing or newly affected check blocks promotion. Use GitHub's failed-job rerun on the same candidate. A new candidate reruns applicable checks whose inputs changed or whose latest successful result cannot be verified. Tests and fixture definitions can change in the same correction PR.
+5. After successful `PR · Main release checks` and approval, promote the candidate and tag the resulting `main` commit. Squash merging may change the commit ID while preserving the qualified tree.
+6. Release matches the tag to that exact merged PR and qualified tree. It verifies and publishes the existing Pre-Release archives and multi-architecture OCI image with checksums and provenance. Build metadata identifies the candidate commit that produced the artifacts. Versioned releases can be published without moving the stable aliases backward.
+7. Verify the release assets and their provenance. Publish within the Pre-Release artifact retention period. Release publication failure can be retried for the same tag while the qualified artifacts remain available.
 
-The Pre-Release workflow records the exact candidate SHA and fetched `develop`
-tip SHA used by its ancestry guard. A normal candidate must contain that
-`develop` tip. Publish captures a `develop` SHA while validating the tag and
-passes that immutable SHA to the reusable Pre-Release workflow; the tag must be
-integrated into that same `develop` history. The workflow summary writes a
-qualification binding line with the candidate, `develop` and Demo SHAs and the
-selected suite so the release dossier can cite the exact source pair. Four-part
-hotfixes use the documented main-based path; their fixes are forward-ported to
-`develop` after publication.
-
-1. Complete implementation, contracts, documentation and release notes.
-2. Freeze exact Core and active-consumer commits required by the release scope. Archived or deferred consumers are excluded unless a release explicitly brings them back into scope.
-3. Run affected tests during development and fix diagnosed failures.
-4. Run complete pre-release validation on the immutable candidate only after explicit authorization. Normal required jobs must succeed; failing, cancelled or missing required work blocks.
-5. Open a release PR containing the validated release content against `main`. Promotion, tagging and publication each require the authorized scope.
-6. After authorization create an immutable tag on the explicit resulting `main` commit. The release workflow executes reusable full Pre-Release checks on that exact tag, then publishes the artifacts.
-7. Verify binaries, checksums, version/commit metadata, runtime image, provenance and published documentation.
-
-CI, Pre-Release and Release do not use gate manifests, evidence reuse, completed-run/job re-verification or a separate receipt approval chain. The only CI record contains merge SHA and PR number; see [minimal CI receipts](../development/minimal-ci-receipts.md). Build/image inputs, immutable consumer pins and published artifact checksums remain required.
+Protect each active release branch with `PR Selected Checks` and require `PR · Main release checks` for promotion to `main`. The normal develop receipt contains the merge SHA and PR number. See [minimal CI receipts](../development/minimal-ci-receipts.md).
 
 ### Historical ecosystem inputs
 

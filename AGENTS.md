@@ -74,9 +74,13 @@ workflow and explicit prerequisites before enabling them.
 
 ## CI checks and commit receipts
 
-CI, Pre-Release and Release run ordinary required jobs. Their dependency results determine success; missing, failing or cancelled required work blocks. There is no CI gate-manifest collection, completed-run/job re-verification, evidence reuse, receipt approval or shadow chain. Prior successful CI jobs are never acceptance evidence or merge receipts; an ephemeral same-PR scheduling optimization may omit unchanged successful checks only within 24 hours after authenticated ancestry, workflow/toolchain/test-definition identity, and dependency-aware invalidation checks. Missing or ambiguous proof always schedules the normal full selection. After an authorized develop merge the sole CI record contains merge SHA and PR number; see [minimal CI receipts](docs/development/minimal-ci-receipts.md).
+PR and Pre-Release checks run as Hosted CI jobs. Missing, failing, or cancelled required checks block. Select by actual affected inputs and dependencies. Pre-Release may retain a previously successful gate from the same release PR only if its inputs are demonstrably unchanged. Retry failed, missing, or newly affected gates. Release publishes the exact qualified tree and its Pre-Release artifacts. The develop merge receipt still records only merge SHA and PR number.
 
-Rulesets remain disabled during the current CI repair. Do not claim live Required Check enforcement until separately verified and enabled. This change authorizes no release or tag. Product audit/recovery records, source pinning, artifact checksums and build provenance retain their own semantics.
+Keep code, new or updated tests, fixtures and any necessary CI routing in the same PR. Workers may implement separate contributions in isolated worktrees. Run the required checks on the common integration candidate against its exact target branch. The PR may add or update checks for its impact. A candidate cannot suppress an applicable trusted requirement, and a required check must actually execute or have a valid unchanged-input result under the relevant workflow policy.
+
+At feature freeze, cut the release line and let the next version continue on `develop`. Each task declares its target version and branch. Keep qualification, dependency pins and retry decisions bound to that line. Port fixes only to other affected lines through explicit PRs. A release-specific failure blocks that release and any genuinely dependent change.
+
+Preserve live required-check protection and verify it before changing check contexts. CI work does not authorize tagging, promotion, or publication.
 
 ## CI execution discipline
 
@@ -103,11 +107,7 @@ Explicit validation branches and manual validation remain available.
   expensive gate (especially Backup/Restore), state what it uniquely proves
   and why cheaper checks are insufficient. Do not trade away required coverage,
   safety, runner isolation, actual test execution or fail-closed checks.
-- Select checks from actual impact. Run targeted native runtime gates only when
-  needed to prove uncovered behavior. Valid paths without a narrow mapping select
-  broad Go unit/vet/build checks and applicable Docker/Podman lifecycles. Invalid
-  source/diff/catalog data still fails; never automatically launch the complete
-  release matrix for a PR.
+- Select checks from actual impact. Discover ordinary Go tests by affected package. Select native runtime gates only when needed to prove affected behavior. Classify an unclear impact in the same PR; no automatic full catalog or repository-wide fallback. Existing applicable trusted checks remain required.
 - Run affected checks directly. Label deliberate negative pilots and their expected failure.
 - Repeated pushes that unnecessarily cancel running checks are a process
   defect. Do not hide the churn by disabling required checks or cancellation

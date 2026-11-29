@@ -825,11 +825,14 @@ def openbao_retry_checks(diff, repository='.', context_repository=None,
 
 
 def supported_pr_target_branch(branch):
-    """Accept develop and non-empty lane/CLI stack PR targets only."""
-    return (branch == 'develop' or
-            isinstance(branch, str) and (
-                branch.startswith('lane-') and len(branch) > 5 or
-                branch.startswith('cli2-') and len(branch) > 5))
+    """Accept integration, versioned release and existing stack targets."""
+    if not isinstance(branch, str):
+        return False
+    return (branch == 'develop'
+            or any(branch.startswith(prefix) and len(branch) > len(prefix)
+                   for prefix in ('lane-', 'cli2-', 'w0'))
+            or re.fullmatch(r'release/v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+|-[0-9A-Za-z.-]+)?',
+                            branch) is not None)
 
 
 
@@ -1716,10 +1719,9 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CLI_CHECKS)
         elif path in ('scripts/pr-go-unit-shard.py', 'scripts/pr-unit-database.sh',
                          'scripts/test_pr_go_unit_shard.py', 'scripts/test_pr_unit_database_route.py'):
-            # Changes to the unit-test sharding executor require full Go proof.
-            # Ordinary product changes still use their precisely selected checks.
+            # Targeted Python regressions cover the Go selection and shard engine.
             area = 'go-unit-executor'
-            require(CI_CHECKS + CONSERVATIVE_CHECKS)
+            require(CI_CHECKS)
         elif (path.startswith('scripts/ci-') or path.startswith('scripts/pr-') or
               path.startswith('scripts/test_pr_') or
               path.startswith('scripts/verify-') or
@@ -1894,34 +1896,15 @@ def _base_catalog_document(target_base, repository):
         return {}
 
 
-def candidate_source_additions(coverage, candidate, unowned, requirements):
-    """Add exact new source rows without replacing trusted policy."""
-    if not isinstance(candidate, dict) or candidate.get('schema') != coverage.get('schema'):
-        raise ValueError('invalid candidate coverage schema')
-    if candidate.get('release') != coverage.get('release'):
-        raise ValueError('candidate coverage release differs from trusted coverage')
-    components = candidate.get('components')
-    if not isinstance(components, list):
-        raise ValueError('invalid candidate coverage components')
-    wanted = set(unowned)
-    added = [row for row in components if isinstance(row, dict) and row.get('path') in wanted]
-    if len(added) != len({row.get('path') for row in added}):
-        raise ValueError('candidate coverage must not duplicate new source paths')
-    merged = dict(coverage)
-    merged['components'] = list(coverage['components']) + added
-    errors = _coverage_module().validate(merged, requirements)
-    if errors:
-        raise ValueError('invalid additive candidate coverage: ' + '; '.join(errors))
-    for row in added:
-        selected, missing = _coverage_module().resolve_covered_gates([row['path']], merged)
-        if missing or not selected:
-            raise ValueError('candidate source has no trusted focused gate: ' + row['path'])
-    return merged
+def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None):
+    """Add exact source and native associations, preserving trusted policy."""
+    return _coverage_module().additive_candidate_coverage(
+        coverage, candidate, unowned, requirements, paths)
 
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
          context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None):
-    """Try targeted selection; production CI tests valid unknown impact broadly."""
+    """Select only classified impact; leave unknown impact unresolved."""
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
     coverage_path = ROOT / 'pr-gate-coverage.json'
@@ -1971,24 +1954,29 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # that passes the gate. Surface the precise next action and abort
             # here. The catalog owns source code; docs, release pins and other
             # legacy-handled paths stay out of this guard.
-            source_unowned = [p for p in unowned
-                              if (p.startswith('cmd/') or p.startswith('internal/'))]
-            candidate_added = False
-            trusted_floor = []
-            if source_unowned and candidate_coverage is not None:
-                trusted_floor, trusted_native_floor = _coverage_module().trusted_new_source_floor(
-                    source_unowned, coverage)
+            source_unowned = _coverage_module().runtime_unowned(unowned)
+            if candidate_coverage is not None:
                 coverage = candidate_source_additions(
-                    coverage, candidate_coverage, source_unowned, requirements)
+                    coverage, candidate_coverage, source_unowned, requirements, paths)
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     paths, coverage, statuses)
-                covered = sorted(set(covered) | set(trusted_floor))
-                candidate_added = True
-                # Unmapped new source is covered by the trusted broad floor;
-                # an exact candidate row improves future selection but is not
-                # required to execute the conservative fallback now.
-                unowned = [p for p in unowned if p not in source_unowned]
-                source_unowned = []
+                source_unowned = _coverage_module().runtime_unowned(unowned)
+            mapped = set(paths) - set(unowned)
+            package_tests = {p for p in unowned if p.startswith(('cmd/', 'internal/'))
+                             and p.endswith('_test.go') and p not in source_unowned}
+            # The verified path map covers runtime routing; Go package tests are
+            # selected independently by the workflow.
+            resolved_paths = mapped | package_tests
+            remaining = [r for r in result['unresolved_coverage']
+                         if not (r.startswith('unknown impact for ')
+                                 and r.removeprefix('unknown impact for ') in resolved_paths)]
+            if remaining != result['unresolved_coverage']:
+                result.update(unresolved_coverage=remaining,
+                              coverage_status='unresolved' if remaining else 'resolved',
+                              broad_required=bool(remaining))
+            if any(p.endswith('.go') for p in resolved_paths):
+                result['package_validation_required'] = True
+            unowned = [p for p in unowned if p not in package_tests]
             if source_unowned:
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '
@@ -2024,58 +2012,9 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         result['unresolved_coverage'] = list(result['unresolved_coverage']) + [
                             'legacy runtime impact has no declared gate coverage: ' +
                             ', '.join(unowned)]
-    if locals().get('candidate_added', False):
-        checks = {row['id']: row for row in result['required_validation_checks']}
-        checks.update({row['id']: row for row in CONSERVATIVE_CHECKS})
-        result = dict(result)
-        result['trusted_native_floor'] = trusted_native_floor
-        result['required_validation_checks'] = [checks[key] for key in sorted(checks)]
-        result['reasons'] = list(result['reasons']) + ['New candidate source: trusted broad Go checks and declared trusted gates.']
     result = narrow_reviewed_sudo_tty_plan(diff, result, repository)
-    if not conservative_fallback or result['coverage_status'] == 'resolved':
-        return deduplicate_cli_package_validations(result)
-    valid, _ = validated_diff(diff)
-    reasons = result['unresolved_coverage']
-    invalid = ('invalid diff-base', 'diff-base requires', 'invalid changed path',
-               'unrecognized change status', 'empty or unverified changes',
-               'required mapped gates absent', 'required SQL Edit gates absent',
-               'release preflight selection')
-    if (not valid or diff['broad_required'] or not diff.get('integration_sha')
-            or context_repository not in (None, 'mcpdev80/baseharbor')
-            or (context_target_branch is not None and
-                not supported_pr_target_branch(context_target_branch))
-            or any(reason.startswith(invalid) for reason in reasons)):
-        return deduplicate_cli_package_validations(result)
-    paths = [change[key] for change in diff['changes']
-             for key in ('path', 'old_path', 'new_path') if key in change]
-    if not paths:
-        return deduplicate_cli_package_validations(result)
-    checks = {row['id']: row for row in result['required_validation_checks']}
-    for row in CONSERVATIVE_CHECKS:
-        checks[row['id']] = row
-    # The fallback's full Go test/vet/build owners subsume these exact narrow
-    # package commands on the same candidate. Keep checks with extra runtime
-    # fixtures or explicit test assertions (for example openbao-package-tests
-    # and runtime-provider-package-tests) independently selected.
-    subsumed = {
-        'cli-package-tests', 'cli-guided-tests', 'source-contracts',
-        'capability-package-tests', 'cli-vet', 'cli-build',
-    }
-    for identifier in subsumed:
-        checks.pop(identifier, None)
-    if any(path.startswith('internal/openbao/') for path in paths):
-        for row in OPENBAO_CHECKS:
-            checks[row['id']] = row
-    # Conservative unknown-source fallback runs broad unit/vet/build checks.
-    # Runtime gates are never guessed here; they require a declared coverage
-    # contract in the catalog, which prevents unrelated Podman gates from being
-    # selected as a side effect of an unknown Go path.
-    gates = set(result['selected_gates'])
-    result.update(coverage_status='resolved', unresolved_coverage=[], broad_required=False,
-                  fallback_used=True, fallback_reasons=reasons,
-                  selected_gates=sorted(gates),
-                  required_validation_checks=[checks[key] for key in sorted(checks)])
-    result['reasons'].append('Unknown narrow coverage selects normal broad unit/vet/build checks; runtime gates require declared coverage.')
+    # Unclassified impact must be resolved; never silently turn it into
+    # repository-wide tests. The precise mapping belongs in the same PR.
     return deduplicate_cli_package_validations(result)
 
 

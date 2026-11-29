@@ -77,32 +77,6 @@ def resolve_covered_gates(changed_paths: list[str], coverage: dict,
     return selected_gates, unresolved
 
 
-def trusted_new_source_floor(paths: list[str], coverage: dict) -> tuple[list[str], list[str]]:
-    """For unowned code, retain every focused trusted gate and native check."""
-    for path in paths:
-        parts = path.split('/')
-        if (len(parts) < 2 or parts[0] not in {'cmd', 'internal'}
-                or '..' in parts or any(not part for part in parts)):
-            raise ValueError('invalid new source path: ' + str(path))
-    if not paths:
-        return [], []
-    # These static checks have no PR executor and are explicitly release-only
-    # even where historical coverage rows still say "focused".
-    release_only = {'atomic/static/shell-ux', 'atomic/static/ci-fast-check',
-                    'atomic/static/mcp'}
-    gates = sorted(row['id'] for row in coverage.get('gates', [])
-                   if isinstance(row, dict) and isinstance(row.get('id'), str)
-                   and row.get('selection_scope', 'focused') == 'focused'
-                   and row['id'] not in release_only
-                   and not row['id'].startswith('journey/'))
-    native = sorted(row['id'] for row in coverage.get('native_checks', [])
-                    if isinstance(row, dict) and isinstance(row.get('id'), str)
-                    and row.get('selection_scope', 'focused') == 'focused')
-    if not gates or not native:
-        raise ValueError('missing trusted focused gates for new source')
-    return gates, native
-
-
 def unresolved_source_error(unowned: list[str]) -> str:
     """Build the fail-loud message for a changed source with no catalog entry.
 
@@ -122,6 +96,74 @@ def unresolved_source_error(unowned: list[str]) -> str:
             f'"source.gate.atomic.podman.data.capabilities"]}}'
         )
     return "uncataloged source change, no declared runtime gate owner: " + "; ".join(entries)
+
+
+def runtime_unowned(paths: list[str]) -> list[str]:
+    """Ordinary Go unit tests are package-discovered; native tests need routing."""
+    return [path for path in paths if path.startswith(("cmd/", "internal/"))
+            and (not path.endswith("_test.go")
+                 or path.endswith(("_native_test.go", "_integration_test.go", "_acceptance_test.go")))]
+
+
+def additive_candidate_coverage(coverage: dict, candidate: dict,
+                                unowned: list[str], requirements: dict,
+                                changed_paths: list[str] | None = None) -> dict:
+    """Add exact changed source mappings and their native links; retain trusted policy."""
+    if (not isinstance(candidate, dict) or candidate.get("schema") != coverage.get("schema")
+            or candidate.get("release") != coverage.get("release")
+            or not isinstance(candidate.get("components"), list)
+            or not isinstance(candidate.get("native_checks"), list)):
+        raise ValueError("invalid candidate coverage")
+    wanted = set(unowned)
+    changed = set(changed_paths or unowned) | wanted
+    trusted_by_path = {row["path"]: row for row in coverage["components"]}
+    incoming = {}
+    for row in candidate["components"]:
+        if not isinstance(row, dict) or row.get("path") not in changed:
+            continue
+        path = row["path"]
+        if path in incoming:
+            raise ValueError("duplicate candidate source path: " + path)
+        incoming[path] = row
+    if wanted - incoming.keys():
+        raise ValueError(unresolved_source_error(sorted(wanted - incoming.keys())))
+    added = [incoming[path] for path in sorted(incoming.keys() - trusted_by_path.keys())]
+    components = []
+    for trusted in coverage["components"]:
+        row = dict(trusted)
+        additions = incoming.get(row["path"], {}).get("surfaces", [])
+        if not isinstance(additions, list) or any(not isinstance(x, str) for x in additions):
+            raise ValueError("invalid candidate source surfaces")
+        row["surfaces"] = list(dict.fromkeys(row["surfaces"] + additions))
+        components.append(row)
+    changed_ids = {row.get("id") for row in components + added if row["path"] in changed}
+    candidate_native = {}
+    for row in candidate["native_checks"]:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            raise ValueError("invalid candidate native check")
+        if row["id"] in candidate_native:
+            raise ValueError("duplicate candidate native check")
+        candidate_native[row["id"]] = row
+    native = []
+    for trusted in coverage.get("native_checks", []):
+        row = dict(trusted)
+        claimed = candidate_native.get(row.get("id"), {}).get("source_components", [])
+        if not isinstance(claimed, list) or any(not isinstance(item, str) for item in claimed):
+            raise ValueError("invalid candidate native source components")
+        row["source_components"] = list(dict.fromkeys(
+            row.get("source_components", []) + [item for item in claimed if item in changed_ids]))
+        native.append(row)
+    merged = dict(coverage)
+    merged["components"] = components + added
+    merged["native_checks"] = native
+    errors = validate(merged, requirements)
+    if errors:
+        raise ValueError("invalid additive candidate coverage: " + "; ".join(errors))
+    for row in added:
+        selected, missing = resolve_covered_gates([row["path"]], merged)
+        if missing or (not selected and not resolve_native_checks([row["path"]], merged)):
+            raise ValueError("candidate source has no trusted focused gate: " + row["path"])
+    return merged
 
 
 def resolve_native_checks(changed_paths: list[str], coverage: dict) -> list[str]:

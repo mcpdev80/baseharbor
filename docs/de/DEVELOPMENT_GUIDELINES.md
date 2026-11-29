@@ -119,25 +119,15 @@ sowie fokussierte CI-Routing- und Fallback-Tests. Native Docker-/Podman- und
 Release-Prüfungen startet er nicht. `CI_BASE_REF` setzen, wenn der Vergleich
 nicht gegen `origin/develop` laufen soll.
 
-## CI-Prüfungen und Commit-Receipts
+## CI-Prüfungen und Freigabe
 
-CI, Pre-Release und Release führen normale Tests aus und verwenden deren Jobergebnisse direkt. Gate-Manifeste, erneute Actions-Lauf-/Job-Prüfungen, Evidence-Wiederverwendung und zusätzliche Receipt-Freigaben entfallen. Nach einem autorisierten Merge enthält der einzige CI-Vermerk Merge-SHA und PR-Nummer. Siehe [minimale CI-Receipts](development/minimal-ci-receipts.md). Während dieser Korrektur bleiben die Rulesets deaktiviert; eine aktive technische Durchsetzung darf nicht behauptet werden.
+Normale Branch-Pushes starten keine Tests. Drafts prüfen die Änderung mit minimalem Aufwand. Ready-PRs führen die betroffenen Paket-, Vertrags- und Laufzeitprüfungen in Hosted CI aus. Code, neue oder angepasste Tests, Fixtures und die nötige CI-Zuordnung gehören in denselben PR. Worker können diese Beiträge parallel vorbereiten. Die Pflichtprüfungen laufen auf dem gemeinsamen Stand gegen den tatsächlichen Zielbranch. Neue betroffene Prüfungen sind in diesem PR verbindlich. Bereits betroffene Pflichtprüfungen aus der vertrauenswürdigen Basis bleiben erhalten. Der Merge nach Develop wiederholt die PR-Prüfungen nicht.
 
-Für PRs gegen `develop` und `lane-*` lädt `PR · Trusted Plan` Planner und
-finalen Prüfer aus der verifizierten Zielbasis (oder für ältere Basen aus dem
-festgelegten Kompatibilitäts-Controller). Unbekannte gültige Pfade/Check-IDs
-wählen die breiten relevanten Prüfungen; ungültige Diffs oder nicht verifizierbare
-Eingaben schlagen fehl.
-
-Änderungen an Workflows und `scripts/` führen Kandidaten-Validierungen
-auf einem schreibgeschützten Hosted Runner aus. Fehler blockieren `PR Selected
-Checks`; der vertrauenswürdige Basisplan bleibt verpflichtend. Zusätzliche
-native Gates brauchen einen ausführbaren Prüfpfad. Rulesets bleiben während
-der CI-Reparatur deaktiviert.
+Der Release-PR bestimmt die betroffenen Prüfungen seit dem letzten veröffentlichten Stand, einschließlich geänderter Abhängigkeiten. Wiederholt werden offene oder fehlgeschlagene Prüfungen und Prüfungen mit geänderten Eingaben. Der Tag veröffentlicht den qualifizierten Stand und die in Pre-Release gebauten Artefakte.
 
 ## Entwicklungsablauf
 
-`develop` integriert die nächste Veröffentlichung und `main` enthält veröffentlichten Quellcode; das maßgebliche Branch- und Release-Modell steht in [Releases und Versionierung](reference/releases.md). Ab v0.4.26 wird jede Arbeitseinheit als eigener kleiner Branch und Pull Request gegen `develop` geliefert. v0.4.25 wurde nach dem früheren Shared-Branch-Verfahren abgeschlossen ([PR #881](https://github.com/mcpdev80/baseharbor/pull/881)); dessen Workflows und Nachweise bleiben unverändert und werden nicht nachträglich neu eingespielt.
+`develop` integriert die nächste Veröffentlichung und `main` enthält veröffentlichten Quellcode; das maßgebliche Branch- und Release-Modell steht in [Releases und Versionierung](reference/releases.md). Jede Arbeitseinheit wird als eigener kleiner Branch und Pull Request gegen ihren angegebenen Zielbranch geliefert. Zur Stabilisierung nutzt das aktuelle Release `release/vX.Y.Z`. Die nächste Version läuft parallel auf `develop`. Eigenständig gepflegte ältere Versionen haben eigene Ziellinien. Pre-Release-Eingaben, Wiederholungen und Warteschlangen gehören zur jeweiligen Version. Korrekturen werden gezielt per PR in weitere betroffene Linien übernommen. v0.4.25 wurde nach dem früheren Shared-Branch-Verfahren abgeschlossen ([PR #881](https://github.com/mcpdev80/baseharbor/pull/881)); dessen Workflows und Nachweise bleiben unverändert und werden nicht nachträglich neu eingespielt.
 
 **Maintainer.** Die Rolle Maintainer besitzt die Merge- und Freigabe-Hoheit für `develop`. Die aktuelle Zuordnung ist `@mcpdev80` und wird hier zentral definiert; ein weiterer Maintainer erfordert eine ausdrücklich aktualisierte Zuständigkeit. Einstiege nennen die Rolle „Maintainer" statt eines persönlichen Kontos.
 
@@ -145,10 +135,12 @@ der CI-Reparatur deaktiviert.
 
 **Review- und Freigabegrenze.** Die Integration in `develop` erfolgt weiterhin ausschließlich über Pull Requests. Mitwirkende ohne delegierte Maintainer-Befugnis folgen der normalen zustimmenden Code-Owner-Review. Das aktive Integrations-Ruleset `23754541` gewährt `@mcpdev80` eine `pull_request`-Review-Ausnahme; Agenten unter der vorstehenden Delegation dürfen dieselbe kontobezogene Ausnahme nutzen. Das separate Ruleset `25223521` verlangt grüne `PR Selected Checks` aus der GitHub-Actions-Integration `15368` und besitzt keinen Bypass. Die Review-Delegation erfindet keine Tests, nativen Nachweise oder unabhängige Source-Qualifikation, behebt keine bekannten Fehler, gewährt keine nicht verfügbaren Werkzeugrechte und autorisiert kein unbestelltes Release oder eine Promotion. Blockiert ein tatsächliches technisches Gate den autorisierten Merge, dieses Gate konkret benennen, statt standardmäßig eine weitere Review anzufordern. Die Trennung zwischen aktuellem und historischem Stand steht in `docs/internal/review-protection.md`.
 
+**CI-Änderungen im selben PR.** Tests, Testdaten und die betroffene CI-Zuordnung gehören zur Änderung. Go-Tests werden nach Paket ausgewählt. Geänderte Python-CI-Tests werden automatisch gefunden. Eine neue explizite PR-Pflichtprüfung kann in `scripts/pr-candidate-gate-checks.json` mit betroffenen Pfaden und einem konkreten Go-Test, Python-Unittest oder Workflow-Job eingetragen werden. Der gemeinsame PR muss die neue Prüfung und alle betroffenen Pflichtprüfungen des Zielbranches bestehen.
+
 **Multi-Session-Ausführung.** Wenn mehrere Agent- oder menschliche Sitzungen parallel arbeiten:
 
 - eine zugewiesene Aufgabe pro Sitzung und Zeitpunkt;
-- ein eigener Branch und Pull Request pro Task;
+- ein gemeinsamer Integrationsbranch und PR je Änderung; parallele Implementierung und Tests verwenden separate Arbeitsverzeichnisse und getrennte Dateibereiche;
 - Ownership vor Änderungen prüfen und dokumentieren, nachdem aktuelle Regeln und Remote-Stände gelesen wurden;
 - Task-Dateigrenzen und integrierte Abhängigkeiten einhalten;
 - Commits anderer Sitzungen erhalten und Remote-Änderungen vor dem Push integrieren;
