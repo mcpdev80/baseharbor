@@ -1,6 +1,7 @@
 """Tests for declarative PR gate coverage validation and resolution."""
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -771,6 +772,87 @@ class CoverageCatalogTests(unittest.TestCase):
         self.assertIn("scripts/pr-gate-coverage.json", message)
         self.assertIn("source.internal_runtime_new_feature_go", message)
         self.assertIn("atomic.docker.data.capabilities", message)
+
+    def test_ghost_source_absent_from_candidate_tree_fails_loud(self):
+        # card 0428-278: a coverage row whose declared component path matches a
+        # changed path but whose file is ABSENT from the candidate tree must
+        # fail loud with the path and source id, never select its gate by
+        # longest-prefix absorption. The perses_dashboard_provision ghost rows
+        # are forward-registration for #1819 and are absent on develop.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        self.assertFalse((ROOT.parent / "internal/metrics" / "perses_dashboard_provision.go").exists())
+        for path in ("internal/metrics/perses_dashboard_provision.go",
+                     "internal/metrics/perses_dashboard_provision_test.go"):
+            with self.subTest(path=path):
+                self.assertEqual([path],
+                                 coverage_module.candidate_source_missing([path], current, tree=set()))
+
+    def test_present_source_in_candidate_tree_does_not_fail(self):
+        # The same rows are valid forward-registration when their declared
+        # source is present in the same candidate; the guard then selects the
+        # gate as before.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/metrics/perses_dashboard_provision.go"
+        self.assertEqual([],
+                         coverage_module.candidate_source_missing([path], current, tree={path}))
+        selected, unresolved = coverage_module.resolve_covered_gates([path], current)
+        self.assertEqual(["atomic/docker/data-capabilities"], selected)
+        self.assertEqual([], unresolved)
+
+    def test_real_existing_source_flagged_absent_when_tree_omits_it(self):
+        # A source present on develop that a candidate tree would omit is a
+        # genuine ghost too: the guard reports it.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/metrics/perses_backend_status.go"
+        self.assertTrue((ROOT.parent / "internal/metrics" / "perses_backend_status.go").exists())
+        self.assertEqual([path],
+                         coverage_module.candidate_source_missing([path], current, tree=set()))
+
+    def test_ghost_source_absent_fails_loud_through_planner(self):
+        # End-to-end: the trusted planner aborts a ghost source row with a
+        # message naming the path and its declared source id, while the same
+        # row resolves cleanly when its declared file is present. Two copies of
+        # the real working-tree checkout are compared against the REAL develop
+        # base (all 321 rows incl. the perses_dashboard_provision
+        # forward-registration row): an absent .go file makes the candidate-tree
+        # presence guard fail loud, a present one keeps selecting the declared
+        # gate. The working tree itself lacks the .go file (it is a
+        # forward-registration ghost on develop), so the copy without it is the
+        # ghost scenario.
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        mapping = json.loads((ROOT / "pr-gate-map-v1.json").read_text())
+        diff = {
+            "target_base_sha": "6944e8761af6f07b801f55e39bb9a5409226c10b",
+            "head_sha": "b" * 40, "merge_base_sha": "c" * 40,
+            "integration_sha": "d" * 40, "broad_required": False, "reasons": [],
+            "changes": [{"status": "modified",
+                         "path": "internal/metrics/perses_dashboard_provision.go"}],
+        }
+        work = str((ROOT.parent).resolve())
+        with tempfile.TemporaryDirectory() as absent:
+            dst = str(Path(absent) / "checkout")
+            shutil.copytree(work, dst, dirs_exist_ok=True)
+            with self.assertRaises(ValueError) as ctx:
+                planner.plan(diff, requirements, mapping,
+                             repository=dst, conservative_fallback=True)
+            message = str(ctx.exception)
+            self.assertIn("internal/metrics/perses_dashboard_provision.go", message)
+            self.assertIn("source.internal_metrics_perses_dashboard_provision_go", message)
+            self.assertIn("scripts/pr-gate-coverage.json", message)
+        with tempfile.TemporaryDirectory() as present:
+            dst = str(Path(present) / "checkout")
+            shutil.copytree(work, dst, dirs_exist_ok=True)
+            (Path(dst) / "internal" / "metrics" /
+             "perses_dashboard_provision.go").write_text("// placeholder\n")
+            result = planner.plan(diff, requirements, mapping,
+                                  repository=dst, conservative_fallback=True)
+            self.assertEqual("resolved", result["coverage_status"])
+            self.assertIn("atomic/docker/data-capabilities", result["selected_gates"])
+
+    def test_unrelated_docs_change_is_not_ghost(self):
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        self.assertEqual([],
+                         coverage_module.candidate_source_missing(["docs/guide.md"], current, tree=set()))
 
 
 class ReleaseDemoPinSelectionTests(unittest.TestCase):

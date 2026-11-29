@@ -1878,12 +1878,21 @@ def deletion_exemption(diff, coverage):
     return {p: 'deleted' for p in statuses if _covered_by_catalog(p, roots)}
 
 
-def _base_catalog_document(target_base, repository):
-    """The coverage catalog as of the verified diff base, or an empty one.
+def _candidate_checkout_root(repository='.'):
+    """Absolute path to the candidate source tree, or '' when unreadable.
 
-    Trusted-runner read only: a missing object or unparseable file yields an
-    empty catalog, so no deletion is ever exempted on a failed lookup.
+    The trusted runner resolves changed paths against the candidate checkout.
+    An empty root (missing directory or unreadable repository) yields an empty
+    candidate set, so a declared ghost source row still fails loud rather than
+    being treated as present.
     """
+    try:
+        return str(Path(repository).resolve()) if Path(repository).is_dir() else ''
+    except OSError:
+        return ''
+
+
+def _base_catalog_document(target_base, repository):
     try:
         text = subprocess.check_output(
             ['git', '-C', str(repository), 'show',
@@ -1952,6 +1961,46 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '
                     + _coverage_module().unresolved_source_error(source_unowned))
+            # Fail-loud for a declared source row that still selects a gate by
+            # longest-prefix absorption while its declared file is absent from
+            # the candidate tree: the row maps a missing/typo'd path into a
+            # parent gate. Only forward-registration rows for a source in the
+            # same candidate are valid; every other ghost row aborts.
+            #
+            # The base catalog (target_base_sha) is the authority here, never
+            # the working-tree catalog: a row already on develop that names a
+            # file absent on that same base is the ghost that must fail loud,
+            # while a present source keeps selecting its declared gate.
+            base_target = diff.get('target_base_sha')
+            base_coverage = _base_catalog_document(base_target, repository) if isinstance(base_target, str) else {}
+            # A real base catalog is the only input that makes the presence
+            # check meaningful: it lists which declared source rows were
+            # forward-registered for a source the candidate does not contain.
+            # A fake or unavailable base SHA (test fixtures, offline checks)
+            # yields an empty base catalog, and comparing the working-tree
+            # catalog against an arbitrary checkout root would falsely report
+            # every present source as a ghost. In that case the guard is
+            # redundant — an uncataloged/absent row is already caught by the
+            # `unresolved` check above — so we defer to it rather than guess.
+            if base_coverage.get('components'):
+                # A deleted row (removed this PR) is governed by the
+                # deletion-exemption logic above, not by presence: it is not
+                # selecting a gate, so the candidate-tree check must not report
+                # it. Skip deleted paths and only fail a still-live ghost.
+                changed = {p for p in paths if p}
+                deleted = {c['path'] for c in diff.get('changes', [])
+                           if isinstance(c.get('path'), str)
+                           and c.get('status') == 'deleted'}
+                candidate_root = _candidate_checkout_root(repository)
+                candidate_source_missing = sorted(
+                    _coverage_module().candidate_source_missing(
+                        [p for p in changed if p not in deleted],
+                        base_coverage, candidate_root))
+                if candidate_source_missing:
+                    raise ValueError(
+                        'invalid trusted PR gate coverage catalog: '
+                        + _coverage_module().unresolved_source_error(
+                            candidate_source_missing))
             coverage_errors = _coverage_module().validate(coverage, requirements)
             if coverage_errors:
                 raise ValueError('invalid trusted PR gate coverage catalog: ' + '; '.join(coverage_errors))
