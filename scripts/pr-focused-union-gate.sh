@@ -13,7 +13,7 @@ set -euo pipefail
 
 kind=""
 gate=""
-runtime="static"
+runtime=""
 gate_id=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -24,6 +24,7 @@ while [[ $# -gt 0 ]]; do
     *) echo "REJECT: unknown runner argument $1" >&2; exit 2 ;;
   esac
 done
+[[ -n "$gate_id" ]] || reject "gate ID required"
 
 reject() { echo "REJECT: $1" >&2; exit 2; }
 
@@ -33,6 +34,9 @@ reject() { echo "REJECT: $1" >&2; exit 2; }
 if [[ "$gate" != "" && ! "$gate" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
   reject "invalid gate name"
 fi
+if [[ -z "$runtime" ]]; then
+  runtime="static"
+fi
 case "$runtime" in docker|podman|static) ;; *) reject "invalid runtime" ;; esac
 case "$gate_id" in
   atomic/static/mcp|atomic/static/shell-ux|atomic/static/ci-fast-check)
@@ -40,6 +44,9 @@ case "$gate_id" in
   native/*)
     reject "native checks run through the native planner executor: $gate_id" ;;
 esac
+
+# Requires python3, git and bash (>= 4).  No network, no container runtime and
+# no writable path outside RUNNER_TEMP is needed for descriptor validation.
 
 # The trusted executor registry is the sole command authority.  The workflow
 # must point BASEHARBOR_TRUSTED_REGISTRY at the trusted controller-pool copy
@@ -102,13 +109,17 @@ case "$kind" in
         #  2. scripts/adoption-conformance.sh:11-13 — run_conformance, the
         #     repo script of the adoption gate owner; its additional pattern
         #     TestRealWorldCorpusComposition executes as its own expression.
-        #  3. .github/workflows/pre-release.yml:667-673 — the legacy
+                #  3. .github/workflows/pre-release.yml:667-673 — the legacy
         #     workload-pattern guard, executed trusted from
         #     BASEHARBOR_TRUSTED_SCRIPT_DIR/pr-union-adoption-legacy-guard.sh.
         #     The directory requirement is checked here (dispatch point), not
         #     at the kind header: gates whose check needs no trusted helper
         #     (the realworld corpus family) stay executable without it.
-        : "${BASEHARBOR_TRUSTED_SCRIPT_DIR:?trusted script directory required}"
+        if [[ -z "${BASEHARBOR_TRUSTED_SCRIPT_DIR:-}" ]]; then
+          reject "trusted script directory required"
+        fi
+        [[ -d "$BASEHARBOR_TRUSTED_SCRIPT_DIR" ]] ||
+          reject "trusted script directory is not a directory"
         go test ./internal/repositoryinspect -run 'TestAdoptionConformanceCorpus|TestInspectionBudget|TestCollectSnapshotSkips|TestKubernetesDocumentLimit|TestWorkloadSourceCrossSourceSemanticParity|TestWorkloadSourceResolution' -count=1
         go test ./internal/repositoryinspect -run 'TestAdoptionConformanceCorpus|TestCollectSnapshotSkips|TestInspectionBudget|TestKubernetesDocumentLimit|TestRealWorldCorpusComposition' -count=1
         # The guard ALWAYS scans the PR candidate checkout, never the

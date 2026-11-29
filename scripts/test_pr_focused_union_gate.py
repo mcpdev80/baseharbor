@@ -191,6 +191,8 @@ class PRFocusedUnionGateTests(unittest.TestCase):
             }
 
         needs = {
+            'workflow_policy': {'result': 'success'},
+            'source_format': {'result': 'success'},
             'pr_plan': {'result': 'success', 'outputs': {
                 'runtime_matrix': json.dumps({'include': [
                     {'id': 'atomic/docker/lifecycle', 'runtime': 'docker',
@@ -199,11 +201,22 @@ class PRFocusedUnionGateTests(unittest.TestCase):
                     {'id': 'not-required', 'runtime': 'static',
                      'gate': 'not-required'}]}),
             }},
+            'pr_focused': {'result': 'success'},
+            'pr_validations': {'result': 'success'},
+            'pr_candidate': {'result': 'success'},
+            'pr_demo_pin': {'result': 'success'},
+            'pr_consumer_pins': {'result': 'skipped'},
+            'pr_runner_interface': {'result': 'success'},
+            'pr_runtime_selected': {'result': 'success'},
+            'pr_selected_integration': {'result': 'skipped'},
+            'pr_public_contracts': {'result': 'skipped'},
+            'pr_owner_node_native': {'result': 'skipped'},
             'pr_native_impact': {'result': 'success', 'outputs': {'matrix': json.dumps(
                 {'include': [{'id': gate, 'runtime': gate.split('/')[1]}
                              for gate in native]})}},
             'pr_native_selected': {'result': 'success'},
-            'pr_runtime_selected': {'result': 'success'},
+            'pr_unit_shards': {'result': 'success'},
+            'pr_candidate_advisory': {'result': 'success'},
         }
         self.assertEqual([], final.verify(plan_with_union(
             executors.focused_area_gate_ids()), needs))
@@ -232,21 +245,30 @@ class PRFocusedUnionGateTests(unittest.TestCase):
         # coverage rows and PR executors for them are Owner decisions; the
         # invariant this card guarantees: they can never pass as an
         # unknown-source PR union member without coverage and executor.
+        # The trusted PR planner's active release label (pr-gate-map-v1.json),
+        # never a hardcoded release string.
+        release = json.loads((ROOT / 'pr-gate-map-v1.json').read_text())['release']
         requirements = {row['id']: row for row in _requirements()['gates']}
-        active = [gate for gate, row in requirements.items()
-                  if gate.startswith('integration/')
-                  and 'v0.4.27' in row.get('required_for', [])]
         coverage_ids = _catalog_focused_ids('area')
         for gate in ('integration/docker/remote-target',
                      'integration/podman/remote-target',
                      'integration/static/live-console'):
-            self.assertIn(gate, active, gate)
-            if gate not in coverage_ids:
-                # Not in the trusted focused union and not silently executable:
-                # no registry executor may exist for an unkatologized gate.
+            self.assertIn(gate, requirements, gate)
+            active_for_release = release in requirements[gate].get('required_for', [])
+            in_coverage = gate in coverage_ids
+            # Release facts stay in the catalogs; this card invents nothing.
+            # A gate without trusted focused coverage can never pass as PR
+            # evidence: no registry executor exists for it and the stage
+            # boundary fails closed.  With coverage it needs a concrete
+            # executor and the union membership must equal the release fact.
+            if not in_coverage:
                 self.assertIsNone(executors.executor_for(gate), gate)
                 with self.assertRaises(ValueError):
                     stage.stage(_plan([gate]))
+            else:
+                self.assertIsNotNone(executors.executor_for(gate), gate)
+                self.assertEqual(active_for_release,
+                                 gate in executors.focused_area_gate_ids())
 
     def test_candidate_gate_requires_trusted_executor_and_blocks_final_check(self):
         area_ids = executors.focused_area_gate_ids()
@@ -416,6 +438,104 @@ class PRFocusedUnionGateTests(unittest.TestCase):
         # green, only the real command status remains; any failure here must
         # not come from the guard pattern scan.
         self.assertNotIn('--workload-compose', clean.stderr + clean.stdout)
+
+    def test_public_contracts_keeps_existing_blocking_pr_executor(self):
+        # Selected from trusted input, the gate maps to the existing
+        # pr_public_contracts job; missing or skipped job output blocks.
+        staged = stage.stage(_plan(['integration/static/public-contracts']))
+        descriptor = staged['expected_executors']['integration/static/public-contracts']
+        self.assertEqual('pr_public_contracts', descriptor['executor'])
+        needs = {
+            'workflow_policy': {'result': 'success'},
+            'source_format': {'result': 'success'},
+            'pr_plan': {'result': 'success', 'outputs': {}},
+            'pr_focused': {'result': 'success'},
+            'pr_validations': {'result': 'success'},
+            'pr_candidate': {'result': 'success'},
+            'pr_demo_pin': {'result': 'success'},
+            'pr_consumer_pins': {'result': 'skipped'},
+            'pr_runner_interface': {'result': 'success'},
+            'pr_runtime_selected': {'result': 'skipped'},
+            'pr_selected_integration': {'result': 'skipped'},
+            'pr_public_contracts': {'result': 'success'},
+            'pr_owner_node_native': {'result': 'skipped'},
+            'pr_native_impact': {'result': 'success', 'outputs': {}},
+            'pr_native_selected': {'result': 'skipped'},
+            'pr_unit_shards': {'result': 'success'},
+            'pr_candidate_advisory': {'result': 'success'},
+        }
+        self.assertEqual([], final.verify(staged, needs))
+        skipped = dict(needs, pr_public_contracts={'result': 'skipped'})
+        self.assertIn('trusted public contracts check did not succeed',
+                      final.verify(staged, skipped))
+        missing = {key: value for key, value in needs.items()
+                   if key != 'pr_public_contracts'}
+        self.assertIn('trusted public contracts check did not succeed',
+                      final.verify(staged, missing))
+
+    def test_public_contracts_required_only_when_selected_or_union_added(self):
+        # An ordinary trusted plan without the gate creates no expectation and
+        # never requires the job (Owner plan deff8069).
+        ordinary = stage.stage(_plan(['ha/docker/data']))
+        self.assertNotIn('integration/static/public-contracts',
+                         ordinary['expected_gate_ids'])
+        self.assertNotIn('integration/static/public-contracts',
+                         ordinary['deferred_integration_gates'])
+        needs = {
+            'workflow_policy': {'result': 'success'},
+            'source_format': {'result': 'success'},
+            'pr_plan': {'result': 'success', 'outputs': {
+                'focused_union_matrix': json.dumps({'include': [dict(
+                    executors.matrix_item(
+                        executors.executor_for('ha/docker/data')),
+                    executor='pr_focused_union_gate')]})}},
+            'pr_focused': {'result': 'success'},
+            'pr_validations': {'result': 'success'},
+            'pr_runtime_selected': {'result': 'skipped'},
+            'pr_selected_integration': {'result': 'skipped'},
+            'pr_candidate': {'result': 'skipped'},
+            'pr_demo_pin': {'result': 'skipped'},
+            'pr_consumer_pins': {'result': 'skipped'},
+            'pr_runner_interface': {'result': 'skipped'},
+            'pr_owner_node_native': {'result': 'skipped'},
+            'pr_native_impact': {'result': 'success', 'outputs': {}},
+            'pr_native_selected': {'result': 'skipped'},
+            'pr_unit_shards': {'result': 'skipped'},
+            'pr_candidate_advisory': {'result': 'skipped'},
+            'pr_focused_union_gate': {'result': 'success'},
+        }
+        self.assertEqual([], final.verify(ordinary, needs))
+        # Unknown-source union selection adds the gate and requires it as a
+        # non-skipped successful job: the union matrix and stage expectation
+        # both contain it while an ordinary plan did not.
+        union = matrix.select(ordinary, _requirements(), union=True)
+        self.assertIn('integration/static/public-contracts', union['union_area_ids'])
+        row = next(item for item in union['union_include']
+                   if item['id'] == 'integration/static/public-contracts')
+        self.assertEqual('pr_public_contracts', row['executor'])
+
+    def test_union_executor_matrix_emits_extra_include_schema(self):
+        # Handoff contract (plan deff8069): extra_include rows are exactly
+        # {id, runtime, gate} from trusted data; extra_required matches
+        # nonemptiness; no ID already covered by an existing matrix appears.
+        plan = _plan(['adoption/conformance', 'ha/docker/data',
+                      'atomic/docker/lifecycle',
+                      'integration/docker/coreless-lifecycle',
+                      'integration/static/public-contracts'])
+        result = matrix.select(plan, _requirements())
+        for row in result['extra_include']:
+            self.assertEqual({'id', 'runtime', 'gate'}, set(row))
+            self.assertIn(row['runtime'], ('static', 'docker', 'podman'))
+        covered = ({row['id'] for row in result['include']} |
+                   {row['id'] for row in result['integration_include']} |
+                   {'integration/static/public-contracts'})
+        self.assertEqual(set(), {row['id'] for row in result['extra_include']} & covered)
+        self.assertEqual({'adoption/conformance', 'ha/docker/data'},
+                         {row['id'] for row in result['extra_include']})
+        self.assertIs(bool(result['extra_include']), result['extra_required'])
+        empty = matrix.select(_plan(['atomic/docker/lifecycle']), _requirements())
+        self.assertEqual([], empty['extra_include'])
+        self.assertFalse(empty['extra_required'])
 
     def test_runner_reports_real_terminal_result_for_executed_checks(self):
         # The adoption/conformance dispatch reproduces the original release
