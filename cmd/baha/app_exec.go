@@ -269,9 +269,9 @@ func parseWorkloadExecArgs(args []string, commandName string) (selectorArgs []st
 // append a second generic error block. The child status passes through
 // unchanged, including 1 and 2 (card 0428-322): exit codes 1 and 2 may
 // therefore also originate from the child and are not by themselves proof of
-// a BaseHarbor runtime or usage failure. The preserved failure is a presented
-// runtime error, never a usage error, so a BaseHarbor invocation failure
-// stays distinguishable from a child status by its command context and
+// a BaseHarbor runtime or usage failure. The preserved failure carries the
+// workload-exit diagnostic as a presented runtime error, so a BaseHarbor
+// usage failure stays distinguishable by its own command context and
 // diagnostics rather than by the process exit code alone.
 func preserveWorkloadExitStatus(runErr error) error {
 	if runErr == nil {
