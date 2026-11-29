@@ -294,3 +294,4 @@ func deploymentOwnerMissingForDetach(target, targetRoot, deploymentID string) (b
 func TestOnlyRefuseApplicationIDCollisions(target string, records []DeploymentRecord) error {
 	return refuseApplicationIDCollisions(target, records)
 }
+
