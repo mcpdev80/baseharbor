@@ -65,37 +65,39 @@ def _catalog_focused_ids(kind):
 def _union_needs(native, union_ids, *, area_rows=None):
     """Complete needs map for a staged union plan with a native floor.
 
-    Only pr_focused_union_gate jobs appear in focused_union_matrix; embedded
-    classes (pr_runtime_selected, pr_selected_integration,
-    pr_public_contracts) keep their own existing blocking jobs.
+    Every matrix output mirrors what the trusted mapper emits for the SAME
+    gate set: `runtime_matrix`/`integration_matrix` carry the atomic-runtime
+    and coreless rows, `focused_union_matrix` only the pr_focused_union_gate
+    rows; embedded classes keep their own existing blocking jobs.
     """
+    # The mapper consumes the staged plan output, exactly as ci.yml does.
+    derived = matrix.select({'schema': 'baseharbor.pr-gate-plan/v1',
+                             'selected_gates': sorted(union_ids)},
+                            _requirements(), union=True)
     if area_rows is None:
-        rows = []
-        for gate in sorted(union_ids):
-            descriptor = executors.executor_for(gate)
-            if descriptor['executor'] == 'pr_focused_union_gate':
-                rows.append(executors.matrix_item(descriptor))
-        area_rows = rows
+        area_rows = [row for row in derived['union_include']
+                     if row['executor'] == 'pr_focused_union_gate']
     return {
         'workflow_policy': {'result': 'success'},
         'source_format': {'result': 'success'},
         'pr_plan': {'result': 'success', 'outputs': {
-            'runtime_matrix': json.dumps({'include': [
-                {'id': 'atomic/docker/lifecycle', 'runtime': 'docker',
-                 'gate': 'lifecycle'}]}),
-            'integration_matrix': json.dumps({'include': [
-                {'id': 'not-required', 'runtime': 'static',
-                 'gate': 'not-required'}]}),
+            'runtime_matrix': json.dumps({'include': derived['include']}),
+            'integration_matrix': json.dumps(
+                {'include': derived['integration_include']}),
             'focused_union_matrix': json.dumps({'include': area_rows}),
         }},
         'pr_focused': {'result': 'success'},
         'pr_validations': {'result': 'success'},
         'pr_candidate': {'result': 'success'},
         'pr_demo_pin': {'result': 'success'},
-        'pr_consumer_pins': {'result': 'skipped'},
+        'pr_consumer_pins': {'result': 'success'
+                             if 'integration/static/live-console' in union_ids
+                             else 'skipped'},
         'pr_runner_interface': {'result': 'success'},
         'pr_runtime_selected': {'result': 'success'},
-        'pr_selected_integration': {'result': 'skipped'},
+        'pr_selected_integration': {'result': 'success'
+                                    if derived['integration_required']
+                                    else 'skipped'},
         'pr_public_contracts': {'result': 'success'},
         'pr_owner_node_native': {'result': 'skipped'},
         'pr_focused_union_gate': {'result': 'success'},
