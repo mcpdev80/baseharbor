@@ -108,10 +108,22 @@ func runRuntimeIntegrationTestMain(m *testing.M) (code int) {
 	// Establish the package-owned data root before claiming its cleanup marker;
 	// the shared bootstrap helper must not move that root after TestMain starts.
 	if os.Getenv("BASEHARBOR_SINGLE_DEFAULT_NATIVE_ACCEPTANCE") == "1" {
+		previousIntegration, hadIntegration := os.LookupEnv("BASEHARBOR_CI_RUNTIME_INTEGRATION")
 		if err := os.Setenv("BASEHARBOR_CI_RUNTIME_INTEGRATION", "1"); err != nil {
 			fmt.Fprintf(os.Stderr, "native integration environment: %v\n", err)
 			return 1
 		}
+		defer func() {
+			var err error
+			if hadIntegration {
+				err = os.Setenv("BASEHARBOR_CI_RUNTIME_INTEGRATION", previousIntegration)
+			} else {
+				err = os.Unsetenv("BASEHARBOR_CI_RUNTIME_INTEGRATION")
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "native integration environment teardown: %v\n", err)
+			}
+		}()
 	}
 	// The cmd/baha package runs one process for every package invocation, and
 	// the deployment/org selection path (active-target + org active.json under
@@ -124,6 +136,16 @@ func runRuntimeIntegrationTestMain(m *testing.M) (code int) {
 	// run behind one private data/config root so no test observes state written
 	// by another test in this package. The marker/teardown below then owns
 	// exactly that root.
+	hadPackageIsolation := os.Getenv("HOME") != "" || os.Getenv("XDG_CONFIG_HOME") != "" || os.Getenv("XDG_DATA_HOME") != ""
+	defer func() {
+		if !hadPackageIsolation {
+			for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
+				if err := os.Unsetenv(key); err != nil {
+					fmt.Fprintf(os.Stderr, "cmd/baha package config isolation teardown %s: %v\n", key, err)
+				}
+			}
+		}
+	}()
 	if err := ensurePackageConfigIsolation(); err != nil {
 		fmt.Fprintf(os.Stderr, "cmd/baha package config isolation: %v\n", err)
 		return 1
@@ -136,6 +158,18 @@ func runRuntimeIntegrationTestMain(m *testing.M) (code int) {
 			fmt.Fprintf(os.Stderr, "native integration data root: %v\n", err)
 			return 1
 		}
+		previousDataHome, hadDataHome := os.LookupEnv("XDG_DATA_HOME")
+		defer func() {
+			var err error
+			if hadDataHome {
+				err = os.Setenv("XDG_DATA_HOME", previousDataHome)
+			} else {
+				err = os.Unsetenv("XDG_DATA_HOME")
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "native integration data root teardown: %v\n", err)
+			}
+		}()
 		if err := os.Setenv("XDG_DATA_HOME", root); err != nil {
 			fmt.Fprintf(os.Stderr, "native integration data root: %v\n", err)
 			return 1
@@ -722,6 +756,8 @@ func isUnbeginningTeardownError(err error) bool {
 
 func ensureRuntimeIntegrationTrustPlane(t *testing.T, ctx context.Context) {
 	t.Helper()
+	restoreIntegrationEnvironment := captureEnvironmentRestoreFunc(t, "XDG_CONFIG_HOME", "XDG_DATA_HOME", "BASEHARBOR_TARGET")
+	t.Cleanup(restoreIntegrationEnvironment)
 	runtimeIntegrationTrustPlaneOnce.Do(func() {
 		// The validate cell's integration step reaches the production ORAS
 		// gate at runtimeUpGuided (cmd/baha/runtime.go) through the shared
@@ -844,7 +880,7 @@ func ensureRuntimeIntegrationTrustPlane(t *testing.T, ctx context.Context) {
 		_ = os.Unsetenv("DOCKER_CONTEXT")
 
 		var out bytes.Buffer
-		if err := createRuntimeIntegrationBootstrapTarget(ctx, bootstrapTarget, os.Getenv("BASEHARBOR_TEST_RUNTIME"), &out); err != nil {
+		if err := createRuntimeIntegrationBootstrapTarget(t, ctx, bootstrapTarget, os.Getenv("BASEHARBOR_TEST_RUNTIME"), &out); err != nil {
 			runtimeIntegrationTrustPlaneErr = err
 			return
 		}
@@ -942,7 +978,8 @@ func ensureRuntimeIntegrationTrustPlane(t *testing.T, ctx context.Context) {
 // operation. The operator seam matches the package fixture's authenticated
 // setup path. Selecting the new name first makes target.create authorization
 // resolve a Target that does not exist yet.
-func createRuntimeIntegrationBootstrapTarget(ctx context.Context, name, runtime string, out *bytes.Buffer) error {
+func createRuntimeIntegrationBootstrapTarget(t *testing.T, ctx context.Context, name, runtime string, out *bytes.Buffer) error {
+	t.Helper()
 	runtime = strings.ToLower(strings.TrimSpace(runtime))
 	if runtime != "docker" && runtime != "podman" {
 		return fmt.Errorf("bootstrap Target requires docker or podman runtime, got %q", runtime)
@@ -950,6 +987,18 @@ func createRuntimeIntegrationBootstrapTarget(ctx context.Context, name, runtime 
 	// The caller may already have placed the fresh name in the environment.
 	// Clear it while target.create resolves its authorization preflight against
 	// the currently configured selection, then select the new target below.
+	previousTarget, hadTarget := os.LookupEnv("BASEHARBOR_TARGET")
+	defer func() {
+		var err error
+		if hadTarget {
+			err = os.Setenv("BASEHARBOR_TARGET", previousTarget)
+		} else {
+			err = os.Unsetenv("BASEHARBOR_TARGET")
+		}
+		if err != nil {
+			t.Errorf("restore bootstrap Target selection: %v", err)
+		}
+	}()
 	if err := os.Unsetenv("BASEHARBOR_TARGET"); err != nil {
 		return err
 	}
@@ -966,7 +1015,7 @@ func TestRuntimeIntegrationBootstrapTargetSelectsAfterCreate(t *testing.T) {
 	target := "w169-ci-bootstrap-ordering"
 	t.Setenv("BASEHARBOR_TARGET", target)
 	var out bytes.Buffer
-	if err := createRuntimeIntegrationBootstrapTarget(context.Background(), target, "docker", &out); err != nil {
+	if err := createRuntimeIntegrationBootstrapTarget(t, context.Background(), target, "docker", &out); err != nil {
 		t.Fatalf("create bootstrap Target before selecting it: %v\n%s", err, out.String())
 	}
 	resolved, err := effectiveTarget(context.Background())

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -120,12 +119,8 @@ func verifySharedCoreDeduplicationFixture(t *testing.T, ctx context.Context, rt 
 	}
 	assertInventory("two-consumers", "")
 	// Explicit application placement remains an independent deployment.
-	previous := os.Getenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL))
-	if err := os.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeApplication)); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeApplication))
 	func() {
-		defer os.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), previous)
 		scoped := application.New("shared-dedup-independent", "dev", true, false, false)
 		scopedFiles, err := application.EnsureRuntime(ctx, issuer, store, scoped)
 		if err != nil {
