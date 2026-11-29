@@ -80,6 +80,11 @@ def main(argv=None):
                         '--diff', str(args.diff.resolve()),
                         '--requirements', str(root / 'scripts/release-requirements.json'),
                         '--mapping', str(root / 'scripts/pr-gate-map-v1.json')]
+        help_result = run([sys.executable, str(root / 'scripts/pr-gate-plan.py'), '--help'],
+                          root, environment)
+        if help_result.returncode == 0 and '--candidate-coverage' in help_result.stdout:
+            plan_command.extend(['--candidate-coverage',
+                                 str(root / 'scripts/pr-gate-coverage.json')])
         planned = run(plan_command, root, environment)
         if planned.returncode:
             report(args.summary, [

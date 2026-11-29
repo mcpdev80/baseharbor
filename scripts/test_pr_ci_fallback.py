@@ -148,9 +148,19 @@ class ConservativeFallbackTests(unittest.TestCase):
         })
         with self.assertRaises(ValueError):
             planner.candidate_source_additions(trusted, candidate, [path], CATALOG)
-        with self.assertRaises(ValueError):
-            planner.candidate_source_additions(trusted, candidate,
-                                                ['internal/new/missing.go'], CATALOG)
+        unchanged = planner.candidate_source_additions(
+            trusted, candidate, ['internal/new/missing.go'], CATALOG)
+        self.assertEqual(trusted['components'], unchanged['components'])
+
+    def test_missing_candidate_source_row_uses_trusted_floor(self):
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        path = 'internal/new/missing.go'
+        result = planner.plan(changes(path), CATALOG, GATE_MAPPING,
+                              conservative_fallback=True, candidate_coverage=trusted)
+        area, native = planner._coverage_module().trusted_new_source_floor([path], trusted)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertTrue(set(area) <= set(result['selected_gates']))
+        self.assertEqual(set(native), set(result['trusted_native_floor']))
 
     def test_advisory_delta_runs_new_or_changed_commands_not_owner_text(self):
         base = {'schema': 'baseharbor.pr-gate-plan/v1',
