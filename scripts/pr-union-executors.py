@@ -130,6 +130,46 @@ EXECUTORS = {
 }
 
 
+# Explicit ID -> kind mapping (Owner rule 2026-11-29): registry completeness,
+# never name patterns.  Every trusted focused Area ID must be registered here
+# by its exact ID; an unknown ID resolves to None and fails closed before any
+# matrix or green plan.  The companion union_executor_ids() check below keeps
+# this table and the trusted coverage catalog exact on both directions.
+GATE_KIND_BY_ID = {
+    PUBLIC_CONTRACTS_GATE: "public-contracts",
+    "integration/static/configuration-policy": "integration-static",
+    "integration/static/browser-terminal": "integration-static",
+    "integration/docker/core-bootstrap": "integration-core-bootstrap",
+    "integration/podman/core-bootstrap": "integration-core-bootstrap",
+    "adoption/conformance": "adoption",
+    "adoption/realworld-compose": "adoption",
+    "adoption/realworld-quadlet": "adoption",
+    "adoption/realworld-kubernetes": "adoption",
+    "atomic/static/config-matrix": "static",
+    "atomic/static/init": "static",
+    "atomic/static/agent": "static",
+}
+for _runtime in ("docker", "podman"):
+    GATE_KIND_BY_ID[f"integration/{_runtime}/coreless-lifecycle"] = "coreless-integration"
+    for _group in ("data", "identity", "observability", "routing"):
+        GATE_KIND_BY_ID[f"ha/{_runtime}/{_group}"] = "ha"
+for _tier in ("docker", "podman"):
+    for _leaf in ("backup-restore", "connectivity", "control-plane-recovery",
+                  "data-capabilities", "durable-key-value", "failure",
+                  "full-destroy", "guided", "identity", "lifecycle",
+                  "loki-runtime", "mongodb-runtime", "observability", "policy",
+                  "rabbitmq-runtime", "reconciliation", "security",
+                  "tempo-runtime"):
+        GATE_KIND_BY_ID[f"atomic/{_tier}/{_leaf}"] = "atomic-runtime"
+del _runtime, _tier, _leaf, _group
+
+
+def union_executor_ids():
+    """Every registry-covered trusted focused Area ID (exact IDs, no patterns)."""
+    return {gate for gate, kind in GATE_KIND_BY_ID.items()
+            if kind is not None and gate not in RELEASE_ONLY_AREA_GATES}
+
+
 def registry_errors():
     """Fail closed when the trusted registry itself is incomplete or unsafe."""
     errors = []
@@ -144,6 +184,17 @@ def registry_errors():
             errors.append("executor kind without concrete runner command: " + kind)
         if not isinstance(executor.get("result"), str) or not executor["result"]:
             errors.append("executor kind without result semantics: " + kind)
+        if not isinstance(executor.get("check"), str) or not executor["check"]:
+            errors.append("executor kind without concrete check: " + kind)
+    for gate in union_executor_ids():
+        if gate in RELEASE_ONLY_AREA_GATES:
+            errors.append("release-only gate registered as PR executor: " + gate)
+        if gate.split("/")[0] not in ("adoption", "atomic", "ha", "integration"):
+            errors.append("registry gate outside Area tiers: " + gate)
+    missing = sorted(set(focused_area_gate_ids()) - set(GATE_KIND_BY_ID))
+    if missing:
+        errors.append("trusted focused catalog IDs without registry entry: "
+                      + ", ".join(missing))
     return errors
 
 
@@ -190,35 +241,20 @@ def _resolve_command(kind, gate_id):
 
 
 def executor_for(gate_id):
-    """Resolve one trusted Area ID to its executor descriptor; None when unmapped."""
+    """Resolve one trusted Area ID by EXACT ID through the registry table.
+
+    Name patterns never grant an executor: an ID missing from GATE_KIND_BY_ID
+    resolves to None, so the stage boundary and both matrix modes fail closed
+    before emitting any plan (Owner rule 2026-11-29).
+    """
     if not isinstance(gate_id, str) or not GATE_ID_RE.match(gate_id):
         return None
-    parts = gate_id.split("/")
-    runtime = parts[1] if len(parts) >= 3 else "static"
-    if gate_id in CORELESS_LIFECYCLE_GATES:
-        kind = "coreless-integration"
-    elif gate_id == PUBLIC_CONTRACTS_GATE:
-        kind = "public-contracts"
-    elif gate_id == "integration/static/configuration-policy":
-        kind = "integration-static"
-    elif gate_id == "integration/static/browser-terminal":
-        kind = "integration-static"
-    elif gate_id == "integration/docker/core-bootstrap":
-        kind = "integration-core-bootstrap"
-    elif gate_id == "integration/podman/core-bootstrap":
-        kind = "integration-core-bootstrap"
-    elif gate_id.startswith("adoption/"):
-        kind = "adoption"
-    elif gate_id.startswith("ha/"):
-        kind = "ha" if runtime in ("docker", "podman") else None
-    elif gate_id.startswith("atomic/docker/") or gate_id.startswith("atomic/podman/"):
-        kind = "atomic-runtime"
-    elif gate_id.startswith("atomic/static/"):
-        kind = "static" if parts[-1] in ("config-matrix", "init", "agent") else None
-    else:
-        kind = None
-    if kind is None or gate_id in RELEASE_ONLY_AREA_GATES:
+    if gate_id in RELEASE_ONLY_AREA_GATES:
         return None
+    kind = GATE_KIND_BY_ID.get(gate_id)
+    if kind is None:
+        return None
+    parts = gate_id.split("/")
     resolved = _resolve_command(kind, gate_id)
     if resolved is None:
         return None

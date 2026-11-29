@@ -161,6 +161,45 @@ class PRFocusedUnionGateTests(unittest.TestCase):
         # extra row adds coverage but the registry union stays catalog-exact.
         self.assertEqual(_catalog_focused_ids('area') - set(RELEASE_ONLY), area)
 
+    def _union_needs(floored_plan, union_ids):
+        rows = []
+        for gate in sorted(union_ids):
+            descriptor = executors.executor_for(gate)
+            if descriptor['executor'] == 'pr_focused_union_gate':
+                rows.append(dict(descriptor, id=gate))
+        return {
+            'workflow_policy': {'result': 'success'},
+            'source_format': {'result': 'success'},
+            'pr_plan': {'result': 'success', 'outputs': {
+                'runtime_matrix': json.dumps({'include': [
+                    {'id': 'atomic/docker/lifecycle', 'runtime': 'docker',
+                     'gate': 'lifecycle'}]}),
+                'integration_matrix': json.dumps({'include': [
+                    {'id': 'not-required', 'runtime': 'static',
+                     'gate': 'not-required'}]}),
+                'focused_union_matrix': json.dumps({'include': [
+                    {key: row[key] for key in ('id', 'runtime', 'gate', 'kind',
+                                               'executor')} for row in rows]}),
+            }},
+            'pr_focused': {'result': 'success'},
+            'pr_validations': {'result': 'success'},
+            'pr_candidate': {'result': 'success'},
+            'pr_demo_pin': {'result': 'success'},
+            'pr_consumer_pins': {'result': 'skipped'},
+            'pr_runner_interface': {'result': 'success'},
+            'pr_runtime_selected': {'result': 'success'},
+            'pr_selected_integration': {'result': 'skipped'},
+            'pr_public_contracts': {'result': 'success'},
+            'pr_owner_node_native': {'result': 'skipped'},
+            'pr_focused_union_gate': {'result': 'success'},
+            'pr_native_impact': {'result': 'success', 'outputs': {'matrix': json.dumps(
+                {'include': [{'id': gate, 'runtime': gate.split('/')[1]}
+                             for gate in native]})}},
+            'pr_native_selected': {'result': 'success'},
+            'pr_unit_shards': {'result': 'success'},
+            'pr_candidate_advisory': {'result': 'success'},
+        }
+
     def test_pr_selected_checks_reject_missing_union_matrix_member(self):
         # Both union sides are hard minimums: with every other job green and
         # required=true, one missing Area matrix member blocks, and one
@@ -344,6 +383,76 @@ class PRFocusedUnionGateTests(unittest.TestCase):
         self.assertEqual([], result['unsupported'])
         self.assertEqual([], matrix.select(staged, _requirements())['unsupported'])
         self.assertNotIn('advisory', json.dumps(staged['expected_executors']))
+
+    def test_catalog_mutation_without_executor_fails_closed(self):
+        # Registry completeness proof (Owner rule 2026-11-29): a new trusted
+        # focused catalog ID that is not registered by exact ID fails closed
+        # before any matrix or green plan — name patterns never rescue it; and
+        # after registering it in the trusted registry, it becomes a required
+        # blocking union member.
+        import tempfile as _tempfile
+        catalog = _coverage()
+        catalog['gates'].append({
+            'id': 'adoption/future-scenario', 'runtime': 'static',
+            'class': 'adoption', 'scope': 'pr',
+            'covers': ['adoption.future-scenario'],
+            'selection_scope': 'focused',
+        })
+        catalog['surfaces'].append('adoption.future-scenario')
+        with _tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'pr-gate-coverage.json'
+            path.write_text(json.dumps(catalog))
+            area = executors.focused_area_gate_ids(path)
+            self.assertIn('adoption/future-scenario', area)
+            # Unregistered: stage and union matrix both fail closed.
+            with self.assertRaises(ValueError):
+                stage.stage(_plan(['adoption/future-scenario']))
+            with self.assertRaises(ValueError):
+                matrix.select(stage.stage(_plan(['adoption/conformance'])),
+                              _requirements(), union=True, coverage_path=path)
+            # A same-prefix pattern cannot resolve it either:
+            self.assertIsNone(executors.executor_for('adoption/future-scenario'))
+            self.assertIsNone(executors.executor_for('ha/docker/invented-group'))
+            self.assertIsNone(executors.executor_for('atomic/podman/invented-leaf'))
+            # Registered by exact ID through the trusted registry, the union
+            # matrix emits it as a blocking item.
+            registry = Path(tmp) / 'pr-union-executors.py'
+            registry.write_text((ROOT / 'pr-union-executors.py').read_text()
+                                .replace('"adoption/conformance": "adoption",',
+                                         '"adoption/conformance": "adoption",\n'
+                                         '    "adoption/future-scenario": "adoption",'))
+            spec = importlib.util.spec_from_file_location('ue_mutated', registry)
+            mutated = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mutated)
+            self.assertIsNotNone(mutated.executor_for('adoption/future-scenario'))
+            registered = mutated.focused_area_gate_ids(path)
+            self.assertEqual([], sorted(set(registered) - mutated.union_executor_ids()))
+            # Point copies of the stage boundary and the mapper at the
+            # mutated registry, then require the new ID in the union matrix.
+            helper = Path(tmp) / 'pr-selected-runtime-matrix.py'
+            helper.write_text((ROOT / 'pr-selected-runtime-matrix.py').read_text().replace(
+                'ROOT / "pr-union-executors.py"', 'Path(r"' + str(registry) + '")"))
+            helper_spec = importlib.util.spec_from_file_location('rm_mut', helper)
+            rm_mut = importlib.util.module_from_spec(helper_spec)
+            helper_spec.loader.exec_module(rm_mut)
+            stage_helper = Path(tmp) / 'pr-stage-boundary.py'
+            stage_helper.write_text((ROOT / 'pr-stage-boundary.py').read_text().replace(
+                'ROOT / "pr-union-executors.py"', 'r"' + str(registry) + '"'))
+            stage_spec = importlib.util.spec_from_file_location('sb_mut', stage_helper)
+            sb_mut = importlib.util.module_from_spec(stage_spec)
+            stage_spec.loader.exec_module(sb_mut)
+            out = sb_mut.stage({
+                'schema': 'baseharbor.pr-gate-plan/v1',
+                'coverage_status': 'resolved', 'unresolved_coverage': [],
+                'selected_gates': registered,
+                'required_validation_checks': [{'id': 'go-unit-tests'}],
+                'required_consumer_dependencies': ['core'],
+            })
+            rows = rm_mut.select(out, _requirements(), union=True,
+                                 coverage_path=path)['union_include']
+            self.assertIn('adoption/future-scenario', [row['id'] for row in rows])
+            row = next(row for row in rows if row['id'] == 'adoption/future-scenario')
+            self.assertEqual('pr_focused_union_gate', row['executor'])
 
     def test_runner_requires_trusted_registry_and_fails_closed(self):
         # No registry at all: fail before any green result.
