@@ -136,7 +136,7 @@ CI, Pre-Release and Release execute normal tests and use their job results direc
 For `develop` and `lane-*` PRs, `PR · Trusted Plan` loads its planner and final
 verifier from the verified target base (or the pinned compatibility controller
 for older bases). Unknown valid paths/check IDs select broad relevant checks;
-invalid diffs or unverifiable inputs fail. For newly changed source files without a trusted owner, the exact PR integration candidate may add component rows that resolve to existing trusted gates. Existing trusted packages, component ownership, gate definitions and required checks remain authoritative; candidate rows cannot replace them. New source also selects broad Go test, vet and build checks. Unknown or invalid source mappings remain errors.
+invalid diffs or unverifiable inputs fail.
 
 Workflow and `scripts/` changes run candidate-added validation commands on a
 read-only hosted runner. Failures are advisory and stay outside `PR Selected
