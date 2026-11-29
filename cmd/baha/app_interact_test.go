@@ -381,7 +381,7 @@ func TestGuidedExecExitStatusIsPreserved(t *testing.T) {
 	if !strings.Contains(childTwo.Error(), "workload command exited with status 2") {
 		t.Fatalf("the child passthrough failure must carry its own diagnostic: %v", childTwo)
 	}
-	usage := &cli.UsageError{Message: "unknown option"}
+	usage := usageError("unknown option", "Run 'baha app exec --help' for usage.")
 	usageExit := cli.ExitCode(usage)
 	// The two failure classes can share an exit code (here 2). A shared code
 	// is only acceptable because the shapes and diagnostics differ:
