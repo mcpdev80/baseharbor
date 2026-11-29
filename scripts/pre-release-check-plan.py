@@ -27,7 +27,7 @@ INTEGRATION = {'integration/static/public-contracts', 'integration/static/config
                  for name in ['core-bootstrap', 'coreless-lifecycle', 'remote-target'])}
 
 
-def available_gates(inventory, tag):
+def applicable_releases(inventory, tag):
     active = {tag}
     parents = inventory.get('inherit_affected_gate_coverage', {})
     previous = tag
@@ -36,6 +36,11 @@ def available_gates(inventory, tag):
         if previous not in inventory['releases'] or previous in active:
             raise ValueError('invalid inherited release gate coverage for ' + tag)
         active.add(previous)
+    return active
+
+
+def available_gates(inventory, tag):
+    active = applicable_releases(inventory, tag)
     return {row['id'] for row in inventory['gates'] if active.intersection(row.get('required_for', []))}
 
 
@@ -45,7 +50,8 @@ def select(inventory, tag, requested=''):
     rows = inventory.get('gates')
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ValueError('invalid check catalog')
-    required = [row['id'] for row in rows if tag in row.get('required_for', [])]
+    active = applicable_releases(inventory, tag)
+    required = [row['id'] for row in rows if active.intersection(row.get('required_for', []))]
     if not required or len(required) != len(set(required)):
         raise ValueError('empty or duplicate required checks')
     if not requested:

@@ -29,6 +29,15 @@ class ReleaseCheckPlanTests(unittest.TestCase):
             plan.select(self.inventory, 'v0.4.28')
         self.assertEqual(0, sum(map(len, plan.select(self.inventory, 'v0.4.28', 'none').values())))
 
+    def test_new_release_can_inherit_affected_gate_catalog_without_own_gates(self):
+        inventory = json.loads((ROOT / 'release-requirements.json').read_text())
+        inventory['releases'].append('v0.4.29')
+        inventory.setdefault('inherit_affected_gate_coverage', {})['v0.4.29'] = 'v0.4.28'
+        self.assertFalse(any('v0.4.29' in row.get('required_for', [])
+                             for row in inventory['gates']))
+        selected = plan.select(inventory, 'v0.4.29', 'atomic/docker/failure')
+        self.assertEqual(['failure'], selected['light_docker'])
+
     def test_release_docs_change_does_not_select_runtime(self):
         coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
         impact = json.loads((ROOT / 'pre-release-runtime-impact.json').read_text())
