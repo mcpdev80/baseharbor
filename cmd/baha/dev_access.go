@@ -110,14 +110,19 @@ func devCredentialsCommand(ctx context.Context, args []string, out, errOut io.Wr
 		if err != nil {
 			return err
 		}
-		return writeJSON(out, map[string]any{"target": targetName, "environment": "dev", "username": credentials.Username, "protected_file": path})
+		result := map[string]any{"target": targetName, "environment": "dev", "username": credentials.Username, "protected_file": path}
+		writeJSON(out, result)
+		// Zero the plaintext secret once it has been rendered, including the
+		// JSON branch: the value must not outlive this command.
+		zeroBytes([]byte(credentials.Password))
+		credentials.Password = ""
+		return nil
 	}
 	fmt.Fprintf(out, "Developer management access\n")
 	fmt.Fprintf(out, "  Target    %s\n", targetName)
 	fmt.Fprintf(out, "  Scope     dev\n")
 	fmt.Fprintf(out, "  Username  %s\n", credentials.Username)
 	fmt.Fprintf(out, "  Password  %s\n", credentials.Password)
-	fmt.Fprintln(out, "\nThis explicit command reveals the secret. Normal BaseHarbor status, plans and evidence never do.")
 	if reset || passwordFile != "" || username != "" {
 		fmt.Fprintln(out, "Run 'baha up' to reconcile the updated login into selected development management UIs.")
 	}
