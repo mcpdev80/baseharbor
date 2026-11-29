@@ -61,6 +61,12 @@ def verify(base_plan, needs, *, head=None, integration=None):
                 actual = [row['id'] for row in items]
                 if len(actual) != len(set(actual)) or not set(native_floor) <= set(actual):
                     errors.append('native matrix omits trusted minimum')
+                for row in items:
+                    parts = row['id'].split('/')
+                    if (len(parts) != 3 or parts[0] != 'native' or
+                            parts[1] not in ('docker', 'podman') or row.get('runtime') != parts[1]):
+                        errors.append('native matrix runtime does not match check ID')
+                        break
                 if (impact.get('result') != 'success' or
                         needs.get('pr_native_selected', {}).get('result') != 'success'):
                     errors.append('trusted minimum native checks did not succeed')
@@ -82,9 +88,16 @@ def verify(base_plan, needs, *, head=None, integration=None):
                         not isinstance(row, dict) or not isinstance(row.get('id'), str)
                         for row in rows):
                     raise ValueError('invalid selected matrix')
-                actual = [row['id'] for row in rows if row['id'] != 'not-required']
+                actual_rows = [row for row in rows if row['id'] != 'not-required']
+                actual = [row['id'] for row in actual_rows]
                 if len(actual) != len(set(actual)) or set(actual) != expected:
                     errors.append(output + ' does not match trusted selected gates')
+                for row in actual_rows:
+                    parts = row['id'].split('/')
+                    if (len(parts) != 3 or parts[1] not in ('docker', 'podman') or
+                            row.get('runtime') != parts[1] or row.get('gate') != parts[2]):
+                        errors.append(output + ' runtime does not match gate ID')
+                        break
             except (KeyError, TypeError, ValueError, json.JSONDecodeError):
                 errors.append(output + ' unavailable')
     required = set(BASE_JOBS)

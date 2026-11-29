@@ -130,13 +130,13 @@ class FinalChecks(unittest.TestCase):
         self.plan['trusted_native_floor'] = ['native/docker/a', 'native/podman/a']
         self.needs['pr_native_impact'] = {
             'result': 'success', 'outputs': {'matrix':
-                '{"include":[{"id":"native/docker/a"}]}'}
+                '{"include":[{"id":"native/docker/a","runtime":"docker"}]}'}
         }
         self.needs['pr_native_selected'] = {'result': 'success'}
         self.assertIn('native matrix omits trusted minimum',
                       final.verify(self.plan, self.needs))
         self.needs['pr_native_impact']['outputs']['matrix'] = (
-            '{"include":[{"id":"native/docker/a"},{"id":"native/podman/a"}]}')
+            '{"include":[{"id":"native/docker/a","runtime":"docker"},{"id":"native/podman/a","runtime":"podman"}]}')
         self.assertEqual([], final.verify(self.plan, self.needs))
         self.needs['pr_native_selected']['result'] = 'skipped'
         self.assertIn('trusted minimum native checks did not succeed',
@@ -147,7 +147,7 @@ class FinalChecks(unittest.TestCase):
         self.plan['selected_gates'] = ['atomic/docker/data-capabilities']
         self.needs['pr_native_impact'] = {
             'result': 'success', 'outputs': {'matrix':
-                '{"include":[{"id":"native/docker/a"}]}'}}
+                '{"include":[{"id":"native/docker/a","runtime":"docker"}]}'}}
         self.needs['pr_native_selected'] = {'result': 'success'}
         self.needs['pr_plan']['outputs'] = {'runtime_matrix': '{"include":[]}'}
         self.needs['pr_candidate'] = {'result': 'success'}
@@ -158,8 +158,17 @@ class FinalChecks(unittest.TestCase):
         self.assertIn('runtime_matrix does not match trusted selected gates',
                       final.verify(self.plan, self.needs))
         self.needs['pr_plan']['outputs']['runtime_matrix'] = (
-            '{"include":[{"id":"atomic/docker/data-capabilities"}]}')
+            '{"include":[{"id":"atomic/docker/data-capabilities","runtime":"docker","gate":"data-capabilities"}]}')
         self.assertEqual([], final.verify(self.plan, self.needs))
+
+    def test_trusted_native_floor_rejects_wrong_runtime(self):
+        self.plan['trusted_native_floor'] = ['native/docker/a']
+        self.needs['pr_native_impact'] = {
+            'result': 'success', 'outputs': {'matrix':
+                '{"include":[{"id":"native/docker/a","runtime":"podman"}]}'}}
+        self.needs['pr_native_selected'] = {'result': 'success'}
+        self.assertIn('native matrix runtime does not match check ID',
+                      final.verify(self.plan, self.needs))
 
     def test_candidate_added_job_failure_blocks_final_result(self):
         self.needs['pr_candidate_advisory'] = {'result': 'failure'}
