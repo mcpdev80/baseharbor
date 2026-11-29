@@ -1,6 +1,7 @@
 """Focused regression contracts for required same-PR gate declarations."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import unittest
@@ -56,6 +57,14 @@ class CandidateGateTests(unittest.TestCase):
                 with patch.object(dispatch.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 0, stdout=output)):
                     self.assertEqual(passed, dispatch.execute(check, root, {}))
+
+    def test_python_executor_requires_one_real_passing_test(self):
+        root = Path(__file__).resolve().parent.parent
+        check = {"kind": "python_unittest", "target": "scripts/test_pr_candidate_advisory.py",
+                 "name": "CandidateGateTests.test_bootstrap_and_later_source_change_select_the_gate"}
+        self.assertTrue(dispatch.execute(check, root, os.environ.copy()))
+        check["name"] = "CandidateGateTests.test_missing"
+        self.assertFalse(dispatch.execute(check, root, os.environ.copy()))
 
 
 if __name__ == "__main__":

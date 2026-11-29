@@ -661,7 +661,9 @@ class CoverageCatalogTests(unittest.TestCase):
             "changes": [{"status": "modified", "path": "cmd/baha/app_core_requirement.go"}],
         }
         result = planner.plan(diff, requirements, mapping)
-        self.assertEqual("unresolved", result["coverage_status"])
+        self.assertEqual("resolved", result["coverage_status"])
+        self.assertFalse(result["broad_required"])
+        self.assertEqual([], result["unresolved_coverage"])
         self.assertEqual([
             "atomic/docker/data-capabilities", "atomic/docker/guided",
         ], result["selected_gates"])

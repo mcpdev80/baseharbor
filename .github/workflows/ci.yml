@@ -1201,6 +1201,22 @@ jobs:
             --summary "$GITHUB_STEP_SUMMARY" --workflow-jobs "$RUNNER_TEMP/candidate-workflow-jobs.json"
           printf 'workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
 
+  candidate_same_pr_gate_contract:
+    name: Candidate gate · candidate_same_pr_gate_contract
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_same_pr_gate_contract')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Run candidate gate
+        run: python3 scripts/test_pr_candidate_advisory.py
+
   pr_candidate_workflows:
     name: PR · Candidate workflow results
     needs: pr_candidate_advisory
@@ -1281,8 +1297,8 @@ jobs:
           if any(p == '.github/workflows/ci.yml' or p.startswith('scripts/pr-') for p in paths):
               selected.update({'scripts/test_pr_diff_base.py', 'scripts/test_pr_gate_plan.py',
                                'scripts/test_pr_required_final.py', 'scripts/test_pr_gate_coverage.py'})
-          if any(p.startswith('scripts/pr-candidate-') for p in paths):
-              selected.add('scripts/test_pr_candidate_advisory.py')
+          # The typed same-PR gate owns its executor regression.
+          selected.discard('scripts/test_pr_candidate_advisory.py')
           validations = {row['check'] for row in json.loads(os.environ['VALIDATIONS'])['include']}
           if 'ci-executor-tests' in validations:
               runner = runpy.run_path(str(Path(os.environ['RUNNER_TEMP']) / 'pr-check-runner.py'))

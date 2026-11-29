@@ -1,4 +1,22 @@
 {
   "schema": "baseharbor.pr-candidate-gate-checks/v1",
-  "gates": []
+  "gates": [
+    {
+      "id": "ci/same-pr-gate-contract",
+      "runtime": "workflow_job",
+      "paths": [
+        ".github/workflows/ci.yml",
+        "scripts/pr-candidate-advisory.py",
+        "scripts/pr-candidate-gate-checks.json",
+        "scripts/pr-candidate-gate-dispatch.py",
+        "scripts/test_pr_candidate_advisory.py"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_same_pr_gate_contract"
+        }
+      ]
+    }
+  ]
 }
