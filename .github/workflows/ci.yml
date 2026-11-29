@@ -715,7 +715,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           INTEGRATION_SHA: ${{ github.sha }}
           BASE_REF: ${{ github.base_ref }}
-          APPROVED_CI_HEAD: ${{ vars.BASEHARBOR_CI_MIGRATION_HEAD }}
+          APPROVED_CI_PR_TREE: ${{ vars.BASEHARBOR_CI_MIGRATION }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
           OWNER_AUTHORED: ${{ github.event.pull_request.user.id == github.event.repository.owner.id }}
           # Merged lane-compatible planner; old lane bases fall back to this immutable commit.
@@ -791,8 +792,12 @@ jobs:
           fi
           migration_args=()
           candidate_tree="$(git rev-parse "$HEAD_SHA^{tree}")"
-          if [[ "$APPROVED_CI_PR_TREE" == "$PR_NUMBER:$candidate_tree" &&
+          if [[ "$APPROVED_CI_PR_TREE" == "$PR_NUMBER:"* &&
                 "$BASE_REF" == develop && "$SAME_REPOSITORY" == true && "$OWNER_AUTHORED" == true ]]; then
+            if [[ "$APPROVED_CI_PR_TREE" != "$PR_NUMBER:$candidate_tree" ]]; then
+              echo "The CI-only migration approval belongs to another source tree." >&2
+              exit 1
+            fi
             # Preserve the trusted product path for every other PR. The
             # maintainer approved this exact PR and CI-only source tree.
             controller="$INTEGRATION_SHA"
