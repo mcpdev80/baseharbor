@@ -62,6 +62,93 @@ def _catalog_focused_ids(kind):
             if row.get('selection_scope', 'focused') == 'focused'}
 
 
+def _union_needs(native, union_ids, *, area_rows=None):
+    """Complete needs map for a staged union plan with a native floor.
+
+    Only pr_focused_union_gate jobs appear in focused_union_matrix; embedded
+    classes (pr_runtime_selected, pr_selected_integration,
+    pr_public_contracts) keep their own existing blocking jobs.
+    """
+    if area_rows is None:
+        rows = []
+        for gate in sorted(union_ids):
+            descriptor = executors.executor_for(gate)
+            if descriptor['executor'] == 'pr_focused_union_gate':
+                rows.append({key: descriptor[key] for key in
+                             ('id', 'runtime', 'gate', 'kind', 'executor')})
+        area_rows = rows
+    return {
+        'workflow_policy': {'result': 'success'},
+        'source_format': {'result': 'success'},
+        'pr_plan': {'result': 'success', 'outputs': {
+            'runtime_matrix': json.dumps({'include': [
+                {'id': 'atomic/docker/lifecycle', 'runtime': 'docker',
+                 'gate': 'lifecycle'}]}),
+            'integration_matrix': json.dumps({'include': [
+                {'id': 'not-required', 'runtime': 'static',
+                 'gate': 'not-required'}]}),
+            'focused_union_matrix': json.dumps({'include': area_rows}),
+        }},
+        'pr_focused': {'result': 'success'},
+        'pr_validations': {'result': 'success'},
+        'pr_candidate': {'result': 'success'},
+        'pr_demo_pin': {'result': 'success'},
+        'pr_consumer_pins': {'result': 'skipped'},
+        'pr_runner_interface': {'result': 'success'},
+        'pr_runtime_selected': {'result': 'success'},
+        'pr_selected_integration': {'result': 'skipped'},
+        'pr_public_contracts': {'result': 'success'},
+        'pr_owner_node_native': {'result': 'skipped'},
+        'pr_focused_union_gate': {'result': 'success'},
+        'pr_native_impact': {'result': 'success', 'outputs': {'matrix': json.dumps(
+            {'include': [{'id': gate, 'runtime': gate.split('/')[1]}
+                         for gate in native]})}},
+        'pr_native_selected': {'result': 'success'},
+        'pr_unit_shards': {'result': 'success'},
+        'pr_candidate_advisory': {'result': 'success'},
+    }
+
+
+def _full_needs(**overrides):
+    """Green needs map for a small runtime plan, overridable per job."""
+    needs = {
+        'workflow_policy': {'result': 'success'},
+        'source_format': {'result': 'success'},
+        'pr_plan': {'result': 'success', 'outputs': {
+            'runtime_matrix': json.dumps({'include': [
+                {'id': 'atomic/docker/lifecycle', 'runtime': 'docker',
+                 'gate': 'lifecycle'}]}),
+            'integration_matrix': json.dumps({'include': [
+                {'id': 'not-required', 'runtime': 'static',
+                 'gate': 'not-required'}]}),
+        }},
+        'pr_focused': {'result': 'success'},
+        'pr_validations': {'result': 'success'},
+        'pr_candidate': {'result': 'success'},
+        'pr_demo_pin': {'result': 'success'},
+        'pr_consumer_pins': {'result': 'skipped'},
+        'pr_runner_interface': {'result': 'success'},
+        'pr_runtime_selected': {'result': 'success'},
+        'pr_selected_integration': {'result': 'skipped'},
+        'pr_public_contracts': {'result': 'skipped'},
+        'pr_owner_node_native': {'result': 'skipped'},
+        'pr_native_impact': {'result': 'success', 'outputs': {}},
+        'pr_native_selected': {'result': 'skipped'},
+        'pr_unit_shards': {'result': 'success'},
+        'pr_candidate_advisory': {'result': 'success'},
+    }
+    for name, job in overrides.items():
+        if job is None:
+            needs.pop(name, None)
+        elif isinstance(job, dict) and 'outputs' in job:
+            current = needs.get(name, {})
+            needs[name] = dict(current, **job, outputs={
+                **current.get('outputs', {}), **job['outputs']})
+        else:
+            needs[name] = dict(needs.get(name, {}), **job)
+    return needs
+
+
 def _plan(gates):
     return {
         'schema': 'baseharbor.pr-gate-plan/v1',
@@ -161,122 +248,50 @@ class PRFocusedUnionGateTests(unittest.TestCase):
         # extra row adds coverage but the registry union stays catalog-exact.
         self.assertEqual(_catalog_focused_ids('area') - set(RELEASE_ONLY), area)
 
-    def _union_needs(floored_plan, union_ids):
-        rows = []
-        for gate in sorted(union_ids):
-            descriptor = executors.executor_for(gate)
-            if descriptor['executor'] == 'pr_focused_union_gate':
-                rows.append(dict(descriptor, id=gate))
-        return {
-            'workflow_policy': {'result': 'success'},
-            'source_format': {'result': 'success'},
-            'pr_plan': {'result': 'success', 'outputs': {
-                'runtime_matrix': json.dumps({'include': [
-                    {'id': 'atomic/docker/lifecycle', 'runtime': 'docker',
-                     'gate': 'lifecycle'}]}),
-                'integration_matrix': json.dumps({'include': [
-                    {'id': 'not-required', 'runtime': 'static',
-                     'gate': 'not-required'}]}),
-                'focused_union_matrix': json.dumps({'include': [
-                    {key: row[key] for key in ('id', 'runtime', 'gate', 'kind',
-                                               'executor')} for row in rows]}),
-            }},
-            'pr_focused': {'result': 'success'},
-            'pr_validations': {'result': 'success'},
-            'pr_candidate': {'result': 'success'},
-            'pr_demo_pin': {'result': 'success'},
-            'pr_consumer_pins': {'result': 'skipped'},
-            'pr_runner_interface': {'result': 'success'},
-            'pr_runtime_selected': {'result': 'success'},
-            'pr_selected_integration': {'result': 'skipped'},
-            'pr_public_contracts': {'result': 'success'},
-            'pr_owner_node_native': {'result': 'skipped'},
-            'pr_focused_union_gate': {'result': 'success'},
-            'pr_native_impact': {'result': 'success', 'outputs': {'matrix': json.dumps(
-                {'include': [{'id': gate, 'runtime': gate.split('/')[1]}
-                             for gate in native]})}},
-            'pr_native_selected': {'result': 'success'},
-            'pr_unit_shards': {'result': 'success'},
-            'pr_candidate_advisory': {'result': 'success'},
-        }
-
     def test_pr_selected_checks_reject_missing_union_matrix_member(self):
         # Both union sides are hard minimums: with every other job green and
-        # required=true, one missing Area matrix member blocks, and one
-        # missing or skipped native member blocks.  Native IDs come from the
-        # trusted catalog (dynamic; the count 15 is comment-only derivation).
+        # required=true, one missing Area/Native matrix member blocks and one
+        # skipped native executor blocks.  IDs derive from the trusted
+        # catalog; fixed counts never appear as assertions (Owner rule).
         native = executors.native_gate_ids()
         self.assertEqual(_catalog_focused_ids('native'), set(native))
-        union_gate = 'adoption/conformance'
-        self.assertIn(union_gate, executors.focused_area_gate_ids())
-
-        def native_output(ids):
-            return {'matrix': json.dumps({'include': [
-                {'id': gate, 'runtime': gate.split('/')[1]} for gate in ids]})}
-
-        def plan_with_union(union_ids):
-            # The Owner-scope final verifier reads the union through the
-            # trusted native floor field and the Area matrix outputs; this
-            # mirrors the stage boundary output without editing that file.
-            return {
-                'schema': 'baseharbor.pr-gate-plan/v1',
-                'head_sha': 'a' * 40, 'integration_sha': 'b' * 40,
-                'coverage_status': 'resolved', 'unresolved_coverage': [],
-                'selected_gates': ['atomic/docker/lifecycle'],
-                'required_validation_checks': [{'id': 'go-unit-tests'}],
-                'required_consumer_dependencies': ['core'],
-                'trusted_native_floor': native,
-                'union_area_ids': list(union_ids),
-            }
-
-        needs = {
-            'workflow_policy': {'result': 'success'},
-            'source_format': {'result': 'success'},
-            'pr_plan': {'result': 'success', 'outputs': {
-                'runtime_matrix': json.dumps({'include': [
-                    {'id': 'atomic/docker/lifecycle', 'runtime': 'docker',
-                     'gate': 'lifecycle'}]}),
-                'integration_matrix': json.dumps({'include': [
-                    {'id': 'not-required', 'runtime': 'static',
-                     'gate': 'not-required'}]}),
-            }},
-            'pr_focused': {'result': 'success'},
-            'pr_validations': {'result': 'success'},
-            'pr_candidate': {'result': 'success'},
-            'pr_demo_pin': {'result': 'success'},
-            'pr_consumer_pins': {'result': 'skipped'},
-            'pr_runner_interface': {'result': 'success'},
-            'pr_runtime_selected': {'result': 'success'},
-            'pr_selected_integration': {'result': 'skipped'},
-            'pr_public_contracts': {'result': 'skipped'},
-            'pr_owner_node_native': {'result': 'skipped'},
-            'pr_native_impact': {'result': 'success', 'outputs': {'matrix': json.dumps(
-                {'include': [{'id': gate, 'runtime': gate.split('/')[1]}
-                             for gate in native]})}},
-            'pr_native_selected': {'result': 'success'},
-            'pr_unit_shards': {'result': 'success'},
-            'pr_candidate_advisory': {'result': 'success'},
-        }
-        self.assertEqual([], final.verify(plan_with_union(
-            executors.focused_area_gate_ids()), needs))
+        union_ids = executors.focused_area_gate_ids()
+        staged_union = stage.stage(_plan(union_ids))
+        union_plan = dict(staged_union)
+        union_plan['trusted_native_floor'] = native
+        self.assertEqual([], final.verify(
+            union_plan, _union_needs(native, union_ids)))
         # One native member missing from the executed matrix: blocked.
-        short = needs['pr_native_impact']['outputs']['matrix']
-        rows = json.loads(short)['include']
-        dropped = dict(needs, pr_native_impact={'result': 'success', 'outputs': {
-            'matrix': json.dumps({'include': rows[:-1]})}})
+        dropped_needs = _union_needs(native, union_ids)
+        rows = json.loads(dropped_needs['pr_native_impact']['outputs']['matrix'])['include']
+        dropped_needs['pr_native_impact'] = {'result': 'success', 'outputs': {
+            'matrix': json.dumps({'include': rows[:-1]})}}
         self.assertIn('native matrix omits trusted minimum',
-                      final.verify(plan_with_union(
-                          executors.focused_area_gate_ids()), dropped))
+                      final.verify(union_plan, dropped_needs))
         # One native job skipped: blocked even though required=true.
-        skipped = dict(needs, pr_native_selected={'result': 'skipped'})
+        skipped = _union_needs(native, union_ids)
+        skipped['pr_native_selected'] = {'result': 'skipped'}
         self.assertIn('trusted minimum native checks did not succeed',
-                      final.verify(plan_with_union(
-                          executors.focused_area_gate_ids()), skipped))
+                      final.verify(union_plan, skipped))
+        # One Area union member missing from the focused union matrix:
+        # blocked as an omitted selected gate.
+        # Only pr_focused_union_gate jobs appear in that matrix; the
+        # pr_public_contracts member has its own job and stays untouched.
+        gap = _union_needs(native, union_ids)
+        rows = json.loads(gap['pr_plan']['outputs']['focused_union_matrix'])['include']
+        gap['pr_plan'] = {'result': 'success', 'outputs': dict(
+            gap['pr_plan']['outputs'],
+            focused_union_matrix=json.dumps(
+                {'include': [row for row in rows
+                             if row['id'] != 'adoption/conformance']}))}
+        self.assertIn('focused union matrix omits or duplicates selected gates',
+                      final.verify(union_plan, gap))
         # A missing Area union member is a planning error before the matrix:
-        # the stage boundary refuses any Area ID without executor.
+        # the stage boundary refuses any Area ID without an exact registry
+        # entry (no name patterns).
         with self.assertRaises(ValueError):
-            stage.stage(_plan(sorted(set(executors.focused_area_gate_ids())
-                                     - {union_gate} | {'adoption/candidate-only'})[:4]))
+            stage.stage(_plan(sorted(set(union_ids) - {'adoption/conformance'})
+                             + ['adoption/candidate-only']))
 
     def test_active_integration_requirements_have_coverage_and_pr_executor(self):
         # remote-target x2 and live-console are integration-evidence gates.
@@ -325,47 +340,18 @@ class PRFocusedUnionGateTests(unittest.TestCase):
                           'adoption/conformance'], row['command'])
         # (3) A missing or skipped executor job blocks final acceptance even
         # with every other job green and required=true.
-        def full_needs(**overrides):
-            needs = {
-                'workflow_policy': {'result': 'success'},
-                'source_format': {'result': 'success'},
-                'pr_plan': {'result': 'success', 'outputs': {
-                    'runtime_matrix': json.dumps({'include': [
-                        {'id': 'atomic/docker/lifecycle', 'runtime': 'docker',
-                         'gate': 'lifecycle'}]}),
-                    'integration_matrix': json.dumps({'include': [
-                        {'id': 'not-required', 'runtime': 'static',
-                         'gate': 'not-required'}]}),
-                }},
-                'pr_focused': {'result': 'success'},
-                'pr_validations': {'result': 'success'},
-                'pr_candidate': {'result': 'success'},
-                'pr_demo_pin': {'result': 'success'},
-                'pr_consumer_pins': {'result': 'skipped'},
-                'pr_runner_interface': {'result': 'success'},
-                'pr_runtime_selected': {'result': 'success'},
-                'pr_selected_integration': {'result': 'skipped'},
-                'pr_public_contracts': {'result': 'skipped'},
-                'pr_owner_node_native': {'result': 'skipped'},
-                'pr_native_impact': {'result': 'success', 'outputs': {}},
-                'pr_native_selected': {'result': 'skipped'},
-                'pr_unit_shards': {'result': 'success'},
-                'pr_candidate_advisory': {'result': 'success'},
-            }
-            for name, job in overrides.items():
-                if job is None:
-                    needs.pop(name, None)
-                elif isinstance(job, dict) and 'outputs' in job:
-                    current = needs.get(name, {})
-                    needs[name] = dict(current, **job, outputs={
-                        **current.get('outputs', {}), **job['outputs']})
-                else:
-                    needs[name] = dict(needs[name], **job)
-            return needs
+        full_needs = _full_needs
         staged_runtime = stage.stage(_plan(['atomic/docker/lifecycle']))
         staged_extra = stage.stage(_plan(['atomic/docker/lifecycle',
                                           'adoption/conformance']))
-        self.assertEqual([], final.verify(staged_runtime, full_needs()))
+        runtime_rows = {'include': [dict(
+            executors.matrix_item(executors.executor_for(gate)),
+            executor='pr_focused_union_gate')
+            for gate in staged_runtime['expected_gate_ids']
+            if executors.executor_for(gate) is not None
+            and executors.executor_for(gate)['executor'] == 'pr_focused_union_gate']}
+        self.assertEqual([], final.verify(staged_runtime, full_needs(pr_plan={
+            'outputs': {'focused_union_matrix': json.dumps(runtime_rows)}})))
         extra_rows = {'include': [dict(
             executors.matrix_item(executors.executor_for('adoption/conformance')),
             executor='pr_focused_union_gate')]}
@@ -431,13 +417,15 @@ class PRFocusedUnionGateTests(unittest.TestCase):
             # mutated registry, then require the new ID in the union matrix.
             helper = Path(tmp) / 'pr-selected-runtime-matrix.py'
             helper.write_text((ROOT / 'pr-selected-runtime-matrix.py').read_text().replace(
-                'ROOT / "pr-union-executors.py"', 'Path(r"' + str(registry) + '")"))
+                'ROOT / "pr-union-executors.py"',
+                'Path(%r)' % str(registry)))
             helper_spec = importlib.util.spec_from_file_location('rm_mut', helper)
             rm_mut = importlib.util.module_from_spec(helper_spec)
             helper_spec.loader.exec_module(rm_mut)
             stage_helper = Path(tmp) / 'pr-stage-boundary.py'
             stage_helper.write_text((ROOT / 'pr-stage-boundary.py').read_text().replace(
-                'ROOT / "pr-union-executors.py"', 'r"' + str(registry) + '"'))
+                'ROOT / "pr-union-executors.py"',
+                'Path(%r)' % str(registry)))
             stage_spec = importlib.util.spec_from_file_location('sb_mut', stage_helper)
             sb_mut = importlib.util.module_from_spec(stage_spec)
             stage_spec.loader.exec_module(sb_mut)
@@ -453,6 +441,21 @@ class PRFocusedUnionGateTests(unittest.TestCase):
             self.assertIn('adoption/future-scenario', [row['id'] for row in rows])
             row = next(row for row in rows if row['id'] == 'adoption/future-scenario')
             self.assertEqual('pr_focused_union_gate', row['executor'])
+
+    def test_union_runner_rejects_unregistered_ids_before_dispatch(self):
+        # Defense in depth (Owner rule 2026-11-29): even if a candidate plan
+        # somehow reached the runner, an ID absent from the exact-ID registry
+        # fails closed before any check command executes.
+        for kind, gate, gate_id in (
+                ('adoption', 'invented', 'adoption/invented'),
+                ('ha', 'invented-group', 'ha/docker/invented-group'),
+                ('static', 'invented-static', 'atomic/static/invented-static')):
+            process = _run_union_gate(
+                ['--kind', kind, '--gate', gate, '--gate-id', gate_id],
+                script_dir=str(ROOT))
+            self.assertNotEqual(0, process.returncode, gate_id)
+            self.assertIn('descriptor', process.stderr)
+            self.assertNotIn('UNION-GATE', process.stdout)
 
     def test_runner_requires_trusted_registry_and_fails_closed(self):
         # No registry at all: fail before any green result.
@@ -481,7 +484,7 @@ class PRFocusedUnionGateTests(unittest.TestCase):
     def test_runner_dispatch_rejects_unmapped_unsafe_and_release_only_inputs(self):
         cases = (
             (['--kind', 'adoption', '--gate', 'invented', '--gate-id',
-              'adoption/invented'], 'descriptor'),          # unmapped ID
+              'adoption/invented'], 'no trusted PR executor'),  # unmapped ID
             (['--kind', 'static', '--gate', 'mcp', '--gate-id',
               'atomic/static/mcp'], 'release-only'),        # release-only
             (['--kind', 'ha; id', '--gate', 'data', '--runtime', 'docker',
