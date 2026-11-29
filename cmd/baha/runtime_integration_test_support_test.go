@@ -108,15 +108,11 @@ func runRuntimeIntegrationTestMain(m *testing.M) (code int) {
 	// Establish the package-owned data root before claiming its cleanup marker;
 	// the shared bootstrap helper must not move that root after TestMain starts.
 	if os.Getenv("BASEHARBOR_SINGLE_DEFAULT_NATIVE_ACCEPTANCE") == "1" {
+		defer os.Setenv("BASEHARBOR_CI_RUNTIME_INTEGRATION", os.Getenv("BASEHARBOR_CI_RUNTIME_INTEGRATION"))
 		if err := os.Setenv("BASEHARBOR_CI_RUNTIME_INTEGRATION", "1"); err != nil {
 			fmt.Fprintf(os.Stderr, "native integration environment: %v\n", err)
 			return 1
 		}
-		defer func() {
-			if err := os.Unsetenv("BASEHARBOR_CI_RUNTIME_INTEGRATION"); err != nil {
-				fmt.Fprintf(os.Stderr, "native integration environment teardown: %v\n", err)
-			}
-		}()
 	}
 	// The cmd/baha package runs one process for every package invocation, and
 	// the deployment/org selection path (active-target + org active.json under

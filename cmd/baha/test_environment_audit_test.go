@@ -62,6 +62,24 @@ func TestUnpairedGuarded(t *testing.T) {
 	}
 }
 `
+	unpairedClosure := filepath.Join(root, "unpaired_closure_test.go")
+	const unpairedClosureSource = `package fixture
+
+import (
+	"os"
+	"testing"
+)
+
+var unpairedClosureOther = os.Getenv("BASEHARBOR_OTHER")
+
+func TestUnpairedClosure(t *testing.T) {
+	_ = unpairedClosureOther
+	f := func() {
+		os.Setenv("BASEHARBOR_CLOSURE_UNPAIRED", unpairedClosureOther)
+	}
+	f()
+}
+`
 	pairedUnsetenv := filepath.Join(root, "paired_test.go")
 	const pairedUnsetenvSource = `package fixture
 
@@ -136,6 +154,7 @@ func TestTSetenv(t *testing.T) {
 	}{
 		{unpaired, unpairedSource, false},
 		{unpairedGuarded, unpairedGuardedSource, false},
+		{unpairedClosure, unpairedClosureSource, false},
 		{pairedUnsetenv, pairedUnsetenvSource, true},
 		{pairedDeferSetenv, pairedDeferSetenvSource, true},
 		{pairedDeferClosure, pairedDeferClosureSource, true},
@@ -215,19 +234,28 @@ func assertRawSetenvCallsInSourceHaveRestores(t testReporter, path string, sourc
 		return
 	}
 	restores := map[string]bool{}
+	fileCaptured := capturedFileVariables(parsed)
+	variableCaptured := map[string]string{}
 	for _, fn := range parsed.Decls {
 		decl, ok := fn.(*ast.FuncDecl)
 		if !ok {
 			continue
 		}
-		maps.Copy(restores, restoreKeysInFunction(decl))
+		maps.Copy(variableCaptured, localCapturedKeys(decl))
+	}
+	for _, fn := range parsed.Decls {
+		decl, ok := fn.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		maps.Copy(restores, restoreKeysInFunction(decl, fileCaptured, variableCaptured))
 	}
 	for _, fn := range parsed.Decls {
 		decl, ok := fn.(*ast.FuncDecl)
 		if !ok || !isTestFunctionName(decl.Name.Name) {
 			continue
 		}
-		checkRawSetenvCalls(t, fileSet, path, decl.Body, restores, false)
+		checkRawSetenvCallsInBlock(t, fileSet, path, decl.Body, restores, false, nil, decl, fileCaptured)
 	}
 }
 
@@ -238,14 +266,21 @@ func isTestFunctionName(name string) bool {
 // checkRawSetenvCalls walks a block for raw os.Setenv mutations. The inRestore
 // flag marks whether the block sits inside a deferred or cleanup closure: a
 // call there is the restore itself rather than a mutation needing one.
-func checkRawSetenvCalls(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]bool, inRestore bool) {
+func checkRawSetenvCalls(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]bool, inRestore bool, decl *ast.FuncDecl, fileCaptured map[string]string) {
+	t.Helper()
+	checkRawSetenvCallsInBlock(t, fileSet, path, block, restores, inRestore, nil, decl, fileCaptured)
+}
+
+// checkRawSetenvCallsInBlock walks a block; closure records the innermost
+// enclosing function literal so a captured-variable restore can be resolved.
+func checkRawSetenvCallsInBlock(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]bool, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
 	t.Helper()
 	for _, statement := range block.List {
-		checkRawSetenvCallsInStmt(t, fileSet, path, statement, restores, inRestore)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, statement, restores, inRestore, closure, decl, fileCaptured)
 	}
 }
 
-func checkRawSetenvCallsInStmt(t testReporter, fileSet *token.FileSet, path string, stmt ast.Stmt, restores map[string]bool, inRestore bool) {
+func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, path string, stmt ast.Stmt, restores map[string]bool, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
 	t.Helper()
 	if stmt == nil {
 		return
@@ -255,63 +290,66 @@ func checkRawSetenvCallsInStmt(t testReporter, fileSet *token.FileSet, path stri
 		return
 	case *ast.AssignStmt:
 		for _, expr := range value.Rhs {
-			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore)
+			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, fileCaptured)
 		}
 	case *ast.ExprStmt:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.IncDecStmt:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.IfStmt:
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Init, restores, inRestore)
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Cond, restores, inRestore)
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Body, restores, inRestore)
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Else, restores, inRestore)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Cond, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Else, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.BlockStmt:
-		checkRawSetenvCalls(t, fileSet, path, value, restores, inRestore)
+		checkRawSetenvCallsInBlock(t, fileSet, path, value, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.LabeledStmt:
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Stmt, restores, inRestore)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Stmt, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.ForStmt:
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Init, restores, inRestore)
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Cond, restores, inRestore)
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Post, restores, inRestore)
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Body, restores, inRestore)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Cond, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Post, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.RangeStmt:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore)
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Body, restores, inRestore)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.SwitchStmt:
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Init, restores, inRestore)
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Tag, restores, inRestore)
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Body, restores, inRestore)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Tag, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.CaseClause:
 		for _, expr := range value.List {
-			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore)
+			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, fileCaptured)
 		}
 		for _, body := range value.Body {
-			checkRawSetenvCallsInStmt(t, fileSet, path, body, restores, inRestore)
+			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, body, restores, inRestore, closure, decl, fileCaptured)
 		}
 	case *ast.TypeSwitchStmt:
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Init, restores, inRestore)
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Assign, restores, inRestore)
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Body, restores, inRestore)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Assign, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.SelectStmt:
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Body, restores, inRestore)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.CommClause:
-		checkRawSetenvCallsInStmt(t, fileSet, path, value.Comm, restores, inRestore)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Comm, restores, inRestore, closure, decl, fileCaptured)
 		for _, body := range value.Body {
-			checkRawSetenvCallsInStmt(t, fileSet, path, body, restores, inRestore)
+			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, body, restores, inRestore, closure, decl, fileCaptured)
 		}
 	case *ast.GoStmt:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, false)
+		// A goroutine body mutates the shared process environment concurrently:
+		// every raw os.Setenv inside it is a mutation needing its own pair,
+		// never a deferred restore.
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, false, nil, decl, fileCaptured)
 	case *ast.DeferStmt:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, true)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, true, nil, decl, fileCaptured)
 	case *ast.ReturnStmt:
 		for _, expr := range value.Results {
-			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore)
+			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, fileCaptured)
 		}
 	}
 }
 
-func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path string, expr ast.Expr, restores map[string]bool, inRestore bool) {
+func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path string, expr ast.Expr, restores map[string]bool, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
 	t.Helper()
 	if expr == nil {
 		return
@@ -320,7 +358,7 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 	case *ast.Ident, *ast.BasicLit:
 		return
 	case *ast.FuncLit:
-		checkRawSetenvCalls(t, fileSet, path, value.Body, restores, inRestore)
+		checkRawSetenvCallsInBlock(t, fileSet, path, value.Body, restores, inRestore, value, decl, fileCaptured)
 	case *ast.CallExpr:
 		if isRawSetenvCall(value) {
 			position := fileSet.Position(value.Pos())
@@ -329,37 +367,96 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 				t.Errorf("%s:%d: raw os.Setenv with a non-literal key cannot be paired", path, position.Line)
 				return
 			}
+			// A well-formed restore call is only the restore itself when the
+			// walk reached it through defer; anywhere else it is a mutation
+			// that still needs its pair.
+			if !directEnvironmentSelector(value) {
+				t.Errorf("%s:%d: raw os.Setenv through an indirect function value cannot be paired", path, position.Line)
+				return
+			}
+			if !constantValueArgument(value) && !restoresPreviousValue(value, closure, decl, fileCaptured) {
+				t.Errorf("%s:%d: raw os.Setenv(%q, ...) is not a paired restore form: its value argument does not resolve the previous value of the same key", path, position.Line, key)
+				return
+			}
+			if inRestore && wellFormedRestore(value) {
+				return
+			}
 			if !inRestore && !restores[key] {
 				t.Errorf("%s:%d: raw os.Setenv(%q, ...) has no paired restore (t.Setenv, defer os.Setenv or defer os.Unsetenv)", path, position.Line, key)
 			}
-			for _, arg := range value.Args {
-				checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, false)
+			// A constant-valued os.Setenv is a mutation: walk its arguments so
+			// a nested mutation there cannot hide behind the call. A
+			// well-formed restore call (os.Getenv value or a captured
+			// variable) never hides another mutation, so nothing is walked
+			// below it.
+			if wellFormedRestore(value) {
+				return
+			}
+			for _, arg := range value.Args[1:] {
+				checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, false, closure, decl, fileCaptured)
 			}
 			return
 		}
 		for _, arg := range value.Args {
-			checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, inRestore)
+			checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, inRestore, closure, decl, fileCaptured)
 		}
 	case *ast.BinaryExpr:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore)
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Y, restores, inRestore)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Y, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.ParenExpr:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.UnaryExpr:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.SelectorExpr:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.IndexExpr:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore)
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Index, restores, inRestore)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Index, restores, inRestore, closure, decl, fileCaptured)
 	}
 }
 
 // restoreKeysInFunction collects every environment key restored within the
 // function: through t.Setenv, through defer os.Setenv / defer os.Unsetenv, or
 // through a deferred or t.Cleanup closure that restores the key.
-func restoreKeysInFunction(decl *ast.FuncDecl) map[string]bool {
+// localCapturedKeys maps every local variable of the function that holds a
+// previous environment value (`previous := os.Getenv(key)` or
+// `previous, ok := os.LookupEnv(key)`) to its key. A capture reads the
+// environment; it is never a mutation.
+func localCapturedKeys(decl *ast.FuncDecl) map[string]string {
+	captured := map[string]string{}
+	if decl.Body == nil {
+		return captured
+	}
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
+		if !ok || assign.Tok != token.DEFINE || len(assign.Rhs) != 1 {
+			return true
+		}
+		call, ok := assign.Rhs[0].(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || (selector.Sel.Name != "Getenv" && selector.Sel.Name != "LookupEnv") {
+			return true
+		}
+		key := stringLiteral(call.Args[0])
+		if key == "" {
+			return true
+		}
+		for _, lhs := range assign.Lhs {
+			if ident, ok := lhs.(*ast.Ident); ok && ident.Name != "_" {
+				captured[ident.Name] = key
+			}
+		}
+		return true
+	})
+	return captured
+}
+
+func restoreKeysInFunction(decl *ast.FuncDecl, fileCaptured map[string]string, variableCaptured map[string]string) map[string]bool {
 	restores := map[string]bool{}
+	captured := capturedEnvironmentKeys(decl.Body)
 	var inspect func(node ast.Node) bool
 	inspect = func(node ast.Node) bool {
 		switch value := node.(type) {
@@ -368,21 +465,17 @@ func restoreKeysInFunction(decl *ast.FuncDecl) map[string]bool {
 				markKey(restores, value.Call)
 				return false
 			}
-			if lit, ok := value.Call.Fun.(*ast.FuncLit); ok && restoreClosureShape(lit) {
-				markRestoreClosureKeys(restores, lit)
+			if lit, ok := value.Call.Fun.(*ast.FuncLit); ok {
+				// A deferred closure restores every captured key it touches
+				// with an explicit os.Setenv/os.Unsetenv, regardless of what
+				// other teardown logic the closure performs. An inline bare
+				// mutation like func() { os.Setenv(k, "value"); os.Exit(0) }()
+				// is not a capture and never counts.
+				markRestoreClosureKeys(restores, lit, fileCaptured, captured, variableCaptured)
 				return false
 			}
-			// A deferred closure that runs arbitrary logic (helper calls,
-			// unsets, exits): every raw os.Setenv inside it is still a restore
-			// of a value the closure captured or resolved at defer time.
-			ast.Inspect(value.Call, func(inner ast.Node) bool {
-				if innerCall, ok := inner.(*ast.CallExpr); ok {
-					if isSetenvNamedCall(innerCall, "os", "Setenv") || isSetenvNamedCall(innerCall, "os", "Unsetenv") {
-						markKey(restores, innerCall)
-					}
-				}
-				return true
-			})
+			// A deferred closure with any other shape is not a paired restore;
+			// its body is not inspected for restore claims at all.
 			return false
 		case *ast.IfStmt:
 			inspect(value.Init)
@@ -446,7 +539,14 @@ func restoreKeysInFunction(decl *ast.FuncDecl) map[string]bool {
 				return false
 			}
 			if isCleanupCall(value) {
-				markRestoreClosure(restores, value)
+				// A t.Cleanup closure restores every captured key it touches
+				// with an explicit os.Setenv/os.Unsetenv; see the deferred
+				// closure rule above. Uncaptured inline mutations never count.
+				for _, arg := range value.Args {
+					if lit, ok := arg.(*ast.FuncLit); ok {
+						markRestoreClosureKeys(restores, lit, fileCaptured, captured, variableCaptured)
+					}
+				}
 				return false
 			}
 			for _, arg := range value.Args {
@@ -460,34 +560,269 @@ func restoreKeysInFunction(decl *ast.FuncDecl) map[string]bool {
 	return restores
 }
 
-// markRestoreClosure records every environment key restored inside a deferred
-// or cleanup closure. Only the explicit restore-closure shape counts; a
-// general t.Cleanup(func(){...}) that runs arbitrary teardown logic is not a
-// paired os.Setenv restore.
-func markRestoreClosure(restores map[string]bool, call *ast.CallExpr) {
-	if isSetenvNamedCall(call, "os", "Setenv") || isSetenvNamedCall(call, "os", "Unsetenv") {
-		markKey(restores, call)
-		return
-	}
-	for _, arg := range call.Args {
-		if lit, ok := arg.(*ast.FuncLit); ok && restoreClosureShape(lit) {
-			markRestoreClosureKeys(restores, lit)
-		}
-	}
-}
-
-// restoreClosureShape reports whether a deferred closure only performs
-// paired-restore statements (os.Setenv / os.Unsetenv with guarded or direct
-// assignment), i.e. the explicit restore idiom. A closure that runs arbitrary
-// logic is never a paired os.Setenv restore.
-func restoreClosureShape(lit *ast.FuncLit) bool {
+// restoreClosureShape reports whether a deferred or t.Cleanup closure performs
+// paired restores of captured values and nothing else: guarded or direct
+// os.Setenv / os.Unsetenv restore statements (their value argument resolves
+// the previous value through os.Getenv of the same key or through a variable
+// captured earlier in the body or function), the os.Getenv / os.LookupEnv
+// capture statements they rely on, and the plain error branches of a guarded
+// restore. A closure with any other content is not a paired restore form.
+func restoreClosureShape(lit *ast.FuncLit, bodyCaptured map[string]bool) bool {
 	if lit.Body == nil || len(lit.Body.List) == 0 {
 		return false
 	}
+	captured := maps.Clone(bodyCaptured)
 	for _, statement := range lit.Body.List {
-		if !isRestoreStatement(statement) {
+		if key, ok := captureStatementKey(statement); ok {
+			captured[key] = true
+		}
+	}
+	restored := 0
+	for _, statement := range lit.Body.List {
+		if isRestoreStatementWithCaptured(statement, captured) {
+			restored++
+			continue
+		}
+		if isCaptureStatement(statement) || isRestoreErrorBranch(statement) {
+			continue
+		}
+		// A guarded restore whose error branch sits in a `var err error`
+		// declaration block: the os.Setenv call inside the guarded form is a
+		// restore statement and its key counts.
+		if claimRestoreKeys(statement, captured) {
+			continue
+		}
+		return false
+	}
+	return restored > 0
+}
+
+// claimRestoreKeys accepts statements that restore a captured key while doing
+// other teardown bookkeeping: the guarded `if err := os.Setenv(...); err != nil
+// {...}` form is checked by isRestoreStatementWithCaptured; this helper covers
+// a plain statement block that contains such a restore call for a captured key.
+func claimRestoreKeys(statement ast.Stmt, captured map[string]bool) bool {
+	claims := false
+	ast.Inspect(statement, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if !isSetenvNamedCall(call, "os", "Setenv") && !isSetenvNamedCall(call, "os", "Unsetenv") {
+			return true
+		}
+		key := stringLiteral(call.Args[0])
+		if key != "" && captured[key] {
+			claims = true
+		}
+		return true
+	})
+	return claims
+}
+
+// isCaptureStatement matches `x := os.Getenv(key)` and
+// `x, ok := os.LookupEnv(key)` style capture statements.
+func isCaptureStatement(statement ast.Stmt) bool {
+	_, ok := captureStatementKey(statement)
+	return ok
+}
+
+func captureStatementKey(statement ast.Stmt) (string, bool) {
+	assign, ok := statement.(*ast.AssignStmt)
+	if !ok || len(assign.Rhs) != 1 {
+		return "", false
+	}
+	call, ok := assign.Rhs[0].(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return "", false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || (selector.Sel.Name != "Getenv" && selector.Sel.Name != "LookupEnv") {
+		return "", false
+	}
+	key := stringLiteral(call.Args[0])
+	return key, key != ""
+}
+
+// isRestoreStatementWithCaptured accepts a restore statement whose value
+// argument is a variable captured from the environment.
+func isRestoreStatementWithCaptured(statement ast.Stmt, captured map[string]bool) bool {
+	if isRestoreStatement(statement) {
+		return true
+	}
+	extract := func(call *ast.CallExpr) bool {
+		if isSetenvNamedCall(call, "os", "Unsetenv") {
+			return captured[stringLiteral(call.Args[0])]
+		}
+		if !isSetenvNamedCall(call, "os", "Setenv") {
 			return false
 		}
+		key := stringLiteral(call.Args[0])
+		if key == "" || !captured[key] {
+			return false
+		}
+		ident, ok := call.Args[1].(*ast.Ident)
+		return ok && ident.Name != "_"
+	}
+	switch value := statement.(type) {
+	case *ast.ExprStmt:
+		if call, ok := value.X.(*ast.CallExpr); ok {
+			return extract(call)
+		}
+	case *ast.AssignStmt:
+		for _, expr := range value.Rhs {
+			if call, ok := expr.(*ast.CallExpr); ok {
+				if extract(call) {
+					continue
+				}
+			}
+			return false
+		}
+		return true
+	case *ast.IfStmt:
+		if value.Else != nil || value.Body == nil || value.Init == nil {
+			return false
+		}
+		assign, ok := value.Init.(*ast.AssignStmt)
+		if !ok || len(assign.Rhs) != 1 {
+			return false
+		}
+		call, ok := assign.Rhs[0].(*ast.CallExpr)
+		if !ok || !extract(call) {
+			return false
+		}
+		for _, bodyStatement := range value.Body.List {
+			switch bodyStatement.(type) {
+			case *ast.AssignStmt, *ast.IfStmt, *ast.ExprStmt, *ast.ReturnStmt:
+				continue
+			}
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// capturedFileVariables maps every package-level variable of the file that
+// holds the previous value of an environment key (`var name = os.Getenv(key)`
+// or `var name, ok = os.LookupEnv(key)`) to that key.
+func capturedFileVariables(parsed *ast.File) map[string]string {
+	captured := map[string]string{}
+	for _, decl := range parsed.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			value, ok := spec.(*ast.ValueSpec)
+			if !ok || len(value.Values) != 1 || len(value.Names) == 0 {
+				continue
+			}
+			call, ok := value.Values[0].(*ast.CallExpr)
+			if !ok || len(call.Args) != 1 {
+				continue
+			}
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (selector.Sel.Name != "Getenv" && selector.Sel.Name != "LookupEnv") {
+				continue
+			}
+			key := stringLiteral(call.Args[0])
+			if key == "" {
+				continue
+			}
+			for _, name := range value.Names {
+				if name.Name != "_" {
+					captured[name.Name] = key
+				}
+			}
+		}
+	}
+	return captured
+}
+
+// capturedEnvironmentKeys collects every key the function body reads back
+// through os.Getenv / os.LookupEnv, the variables a paired restore may use.
+func capturedEnvironmentKeys(block *ast.BlockStmt) map[string]bool {
+	captured := map[string]bool{}
+	ast.Inspect(block, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || (selector.Sel.Name != "Getenv" && selector.Sel.Name != "LookupEnv") {
+			return true
+		}
+		if key := stringLiteral(call.Args[0]); key != "" {
+			captured[key] = true
+		}
+		return true
+	})
+	return captured
+}
+
+// restoreCallKey reports the environment key a well-formed restore call
+// recovers: an os.Unsetenv of a captured key, an os.Setenv whose value argument
+// is os.Getenv of the same key, or an os.Setenv of a variable captured from the
+// environment for that key earlier in the function or closure.
+func restoreCallKey(call *ast.CallExpr, captured map[string]bool) string {
+	if isSetenvNamedCall(call, "os", "Unsetenv") {
+		key := stringLiteral(call.Args[0])
+		if captured[key] {
+			return key
+		}
+		return ""
+	}
+	if !isSetenvNamedCall(call, "os", "Setenv") {
+		return ""
+	}
+	key := stringLiteral(call.Args[0])
+	if key == "" {
+		return ""
+	}
+	switch value := call.Args[1].(type) {
+	case *ast.CallExpr:
+		selector, ok := value.Fun.(*ast.SelectorExpr)
+		if !ok || selector.Sel.Name != "Getenv" || len(value.Args) != 1 {
+			return ""
+		}
+		if stringLiteral(value.Args[0]) != key {
+			return ""
+		}
+		return key
+	case *ast.Ident:
+		if value.Name == "_" || value.Name == "err" {
+			return ""
+		}
+		if captured[key] {
+			return key
+		}
+		return ""
+	}
+	return ""
+}
+
+// isRestoreErrorBranch accepts the `if err != nil { ... }` error report that
+// follows a guarded os.Setenv/os.Unsetenv restore inside a restore closure.
+func isRestoreErrorBranch(statement ast.Stmt) bool {
+	ifStmt, ok := statement.(*ast.IfStmt)
+	if !ok || ifStmt.Init != nil || ifStmt.Else != nil || ifStmt.Body == nil {
+		return false
+	}
+	binary, ok := ifStmt.Cond.(*ast.BinaryExpr)
+	if !ok || binary.Op != token.NEQ {
+		return false
+	}
+	ident, ok := binary.X.(*ast.Ident)
+	if !ok || ident.Name != "err" {
+		return false
+	}
+	for _, bodyStatement := range ifStmt.Body.List {
+		switch bodyStatement.(type) {
+		case *ast.AssignStmt, *ast.IfStmt, *ast.ExprStmt, *ast.ReturnStmt:
+			continue
+		}
+		return false
 	}
 	return true
 }
@@ -496,12 +831,12 @@ func isRestoreStatement(statement ast.Stmt) bool {
 	switch value := statement.(type) {
 	case *ast.ExprStmt:
 		if call, ok := value.X.(*ast.CallExpr); ok {
-			return isSetenvNamedCall(call, "os", "Setenv") || isSetenvNamedCall(call, "os", "Unsetenv")
+			return isRestoreCall(call)
 		}
 	case *ast.AssignStmt:
 		for _, expr := range value.Rhs {
 			if call, ok := expr.(*ast.CallExpr); ok {
-				if isSetenvNamedCall(call, "os", "Setenv") || isSetenvNamedCall(call, "os", "Unsetenv") {
+				if isRestoreCall(call) {
 					continue
 				}
 			}
@@ -509,53 +844,288 @@ func isRestoreStatement(statement ast.Stmt) bool {
 		}
 		return true
 	case *ast.IfStmt:
-		if value.Init == nil || value.Else != nil || value.Body == nil || len(value.Body.List) != 1 {
+		if value.Else != nil || value.Body == nil {
 			return false
 		}
-		assign, ok := value.Init.(*ast.AssignStmt)
-		if !ok || len(assign.Rhs) != 1 {
+		if value.Init != nil {
+			assign, ok := value.Init.(*ast.AssignStmt)
+			if !ok || len(assign.Rhs) != 1 {
+				return false
+			}
+			call, ok := assign.Rhs[0].(*ast.CallExpr)
+			if !ok || !isRestoreCall(call) {
+				return false
+			}
+		} else {
+			binary, ok := value.Cond.(*ast.BinaryExpr)
+			if !ok || binary.Op != token.NEQ {
+				return false
+			}
+			ident, ok := binary.X.(*ast.Ident)
+			if !ok || ident.Name != "err" {
+				return false
+			}
+		}
+		// The body only reports the restore error through simple statements.
+		for _, bodyStatement := range value.Body.List {
+			switch bodyStatement.(type) {
+			case *ast.AssignStmt, *ast.IfStmt, *ast.ExprStmt, *ast.ReturnStmt:
+				continue
+			}
 			return false
 		}
-		call, ok := assign.Rhs[0].(*ast.CallExpr)
-		if !ok {
-			return false
-		}
-		if !isSetenvNamedCall(call, "os", "Setenv") && !isSetenvNamedCall(call, "os", "Unsetenv") {
-			return false
-		}
-		body, ok := value.Body.List[0].(*ast.AssignStmt)
-		if !ok || len(body.Rhs) != 1 {
-			return false
-		}
-		inner, ok := body.Rhs[0].(*ast.Ident)
-		return ok && inner.Name == "err"
+		return true
 	}
 	return false
 }
 
-func markRestoreClosureKeys(restores map[string]bool, lit *ast.FuncLit) {
+// isRestoreCall reports whether the call is a well-formed paired restore: an
+// os.Unsetenv or an os.Setenv whose value argument resolves the previous
+// value through os.Getenv of the same key or a captured variable.
+func isRestoreCall(call *ast.CallExpr) bool {
+	if isSetenvNamedCall(call, "os", "Unsetenv") {
+		return len(call.Args) == 1 && stringLiteral(call.Args[0]) != ""
+	}
+	if !isSetenvNamedCall(call, "os", "Setenv") || len(call.Args) != 2 {
+		return false
+	}
+	key := stringLiteral(call.Args[0])
+	if key == "" {
+		return false
+	}
+	return restoresSameKey(call.Args[1], key)
+}
+
+// restoresSameKey reports whether the value argument of a restore call
+// resolves the previous value of exactly this key: an os.Getenv(key) call or a
+// variable the caller has already bound to that key's capture.
+func restoresSameKey(expr ast.Expr, key string) bool {
+	switch value := expr.(type) {
+	case *ast.CallExpr:
+		nested, ok := value.Fun.(*ast.SelectorExpr)
+		if !ok || (nested.Sel.Name != "Getenv" && nested.Sel.Name != "LookupEnv") || len(value.Args) != 1 {
+			return false
+		}
+		return stringLiteral(value.Args[0]) == key
+	}
+	return false
+}
+
+// restoreValueArgument reports whether the expression resolves a previous
+// environment value through os.Getenv of a literal key.
+func restoreValueArgument(expr ast.Expr) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Getenv" {
+		return false
+	}
+	return stringLiteral(call.Args[0]) != ""
+}
+
+// directEnvironmentSelector reports whether the call's function expression is
+// the literal os.Setenv / os.Unsetenv selector, not an aliased function value.
+func directEnvironmentSelector(call *ast.CallExpr) bool {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	ident, ok := selector.X.(*ast.Ident)
+	return ok && ident.Name == "os"
+}
+
+// wellFormedRestore reports whether the call is an explicit paired restore
+// form: os.Unsetenv(key) or os.Setenv(key, os.Getenv(key)).
+func wellFormedRestore(call *ast.CallExpr) bool {
+	if isSetenvNamedCall(call, "os", "Unsetenv") {
+		return len(call.Args) == 1 && stringLiteral(call.Args[0]) != ""
+	}
+	if !isSetenvNamedCall(call, "os", "Setenv") || len(call.Args) != 2 {
+		return false
+	}
+	key := stringLiteral(call.Args[0])
+	if key == "" {
+		return false
+	}
+	value, ok := call.Args[1].(*ast.CallExpr)
+	if !ok || len(value.Args) != 1 {
+		return false
+	}
+	selector, ok := value.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Getenv" {
+		return false
+	}
+	return stringLiteral(value.Args[0]) == key
+}
+
+// capturesKeyInto reports whether the identifier is bound in the closure by
+// `name := os.Getenv(key)` (or a LookupEnv pair) for exactly this key.
+func capturesKeyInto(lit *ast.FuncLit, name string, key string) bool {
+	if lit == nil || lit.Body == nil {
+		return false
+	}
 	for _, statement := range lit.Body.List {
-		switch value := statement.(type) {
-		case *ast.ExprStmt:
-			if call, ok := value.X.(*ast.CallExpr); ok {
-				markKey(restores, call)
-			}
-		case *ast.AssignStmt:
-			for _, expr := range value.Rhs {
-				if call, ok := expr.(*ast.CallExpr); ok {
-					markKey(restores, call)
-				}
-			}
-		case *ast.IfStmt:
-			if assign, ok := value.Init.(*ast.AssignStmt); ok {
-				for _, expr := range assign.Rhs {
-					if call, ok := expr.(*ast.CallExpr); ok {
-						markKey(restores, call)
-					}
-				}
+		assign, ok := statement.(*ast.AssignStmt)
+		if !ok || len(assign.Rhs) != 1 || assign.Tok != token.DEFINE {
+			continue
+		}
+		call, ok := assign.Rhs[0].(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			continue
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || (selector.Sel.Name != "Getenv" && selector.Sel.Name != "LookupEnv") {
+			continue
+		}
+		if stringLiteral(call.Args[0]) != key {
+			continue
+		}
+		for _, lhs := range assign.Lhs {
+			if ident, ok := lhs.(*ast.Ident); ok && ident.Name == name {
+				return true
 			}
 		}
 	}
+	return false
+}
+
+// packageCapturesKeyInto reports whether a package-level variable of this file
+// holds the previous value of exactly this key (`var name = os.Getenv(key)`).
+func packageCapturesKeyInto(captured map[string]string, name string, key string) bool {
+	return captured[name] == key
+}
+
+// restoreCallStatements returns the explicit restore calls of a statement:
+// direct or guarded os.Setenv with a previous-value argument (os.Getenv or a
+// variable) and os.Unsetenv. A constant-valued os.Setenv is a mutation, not a
+// restore, and is never returned.
+func restoreCallStatements(statement ast.Stmt) []*ast.CallExpr {
+	collect := func(expr ast.Expr) []*ast.CallExpr {
+		call, ok := expr.(*ast.CallExpr)
+		if !ok {
+			return nil
+		}
+		if isSetenvNamedCall(call, "os", "Unsetenv") {
+			return []*ast.CallExpr{call}
+		}
+		if isSetenvNamedCall(call, "os", "Setenv") && len(call.Args) == 2 {
+			switch call.Args[1].(type) {
+			case *ast.BasicLit:
+				return nil
+			}
+			return []*ast.CallExpr{call}
+		}
+		return nil
+	}
+	switch value := statement.(type) {
+	case *ast.ExprStmt:
+		return collect(value.X)
+	case *ast.AssignStmt:
+		var calls []*ast.CallExpr
+		for _, expr := range value.Rhs {
+			calls = append(calls, collect(expr)...)
+		}
+		return calls
+	case *ast.IfStmt:
+		if value.Init != nil {
+			if assign, ok := value.Init.(*ast.AssignStmt); ok {
+				var calls []*ast.CallExpr
+				for _, expr := range assign.Rhs {
+					calls = append(calls, collect(expr)...)
+				}
+				return calls
+			}
+		}
+	}
+	return nil
+}
+
+// restoresSameKeyArgument reports whether the call restores exactly this key:
+// an os.Unsetenv(key) or an os.Setenv whose value argument resolves the
+// previous value of the same key through os.Getenv / os.LookupEnv.
+func restoresSameKeyArgument(call *ast.CallExpr, key string) bool {
+	if isSetenvNamedCall(call, "os", "Unsetenv") {
+		return true
+	}
+	if !isSetenvNamedCall(call, "os", "Setenv") || len(call.Args) != 2 {
+		return false
+	}
+	return restoresSameKey(call.Args[1], key)
+}
+
+// constantValueArgument reports whether an os.Setenv call carries a literal
+// value (a mutation such as os.Setenv(key, "value")) rather than a previous
+// value.
+func constantValueArgument(call *ast.CallExpr) bool {
+	if len(call.Args) != 2 {
+		return false
+	}
+	basic, ok := call.Args[1].(*ast.BasicLit)
+	return ok && basic.Kind == token.STRING
+}
+
+// restoresPreviousValue reports whether an os.Setenv call restores the same key
+// from a previous value: an inline os.Getenv(key) argument, or an identifier
+// the enclosing function or closure binds to os.LookupEnv(key)/os.Getenv(key).
+func restoresPreviousValue(call *ast.CallExpr, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) bool {
+	if len(call.Args) != 2 {
+		return false
+	}
+	key := stringLiteral(call.Args[0])
+	if key == "" {
+		return false
+	}
+	switch value := call.Args[1].(type) {
+	case *ast.CallExpr:
+		return restoresSameKey(value, key)
+	case *ast.Ident:
+		if value.Name == "_" || value.Name == "err" {
+			return false
+		}
+		if closure != nil && capturesKeyInto(closure, value.Name, key) {
+			return true
+		}
+		if declCapturesKey(decl, value.Name, key) {
+			return true
+		}
+		return fileCaptured[value.Name] == key
+	}
+	return false
+}
+
+// declCapturesKey reports whether the function (or a deferred closure inside
+// it) binds the named variable to the previous value of exactly this key.
+func declCapturesKey(decl *ast.FuncDecl, name string, key string) bool {
+	if decl == nil || decl.Body == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
+		if !ok || assign.Tok != token.DEFINE || len(assign.Rhs) != 1 {
+			return true
+		}
+		call, ok := assign.Rhs[0].(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || (selector.Sel.Name != "Getenv" && selector.Sel.Name != "LookupEnv") {
+			return true
+		}
+		if stringLiteral(call.Args[0]) != key {
+			return true
+		}
+		for _, lhs := range assign.Lhs {
+			if ident, ok := lhs.(*ast.Ident); ok && ident.Name == name {
+				found = true
+			}
+		}
+		return true
+	})
+	return found
 }
 
 func isCleanupCall(call *ast.CallExpr) bool {
@@ -565,6 +1135,83 @@ func isCleanupCall(call *ast.CallExpr) bool {
 	}
 	ident, ok := selector.X.(*ast.Ident)
 	return ok && ident.Name == "t"
+}
+
+// markRestoreClosureKeys marks the environment keys a closure restores: every
+// call that would be a well-formed restore for some key the function already
+// captured (an os.Getenv-of-same-key call or a variable identifier as the
+// value argument). A closure that merely mutates with a literal value, such as
+// the unpaired `func() { os.Setenv("K", "value") }()` form, claims nothing.
+func markRestoreClosureKeys(restores map[string]bool, lit *ast.FuncLit, fileCaptured map[string]string, captured map[string]bool, variableCaptured map[string]string) {
+	// Restore statements in the closure body are collected first; a call whose
+	// value argument is a constant is never treated as a restore, so it stays
+	// visible to the mutation walk.
+	for _, statement := range lit.Body.List {
+		for _, call := range restoreCallStatements(statement) {
+			key := stringLiteral(call.Args[0])
+			if key != "" && restoresSameKeyArgument(call, key) {
+				restores[key] = true
+			}
+		}
+	}
+	mark := func(call *ast.CallExpr) {
+		if isSetenvNamedCall(call, "os", "Unsetenv") {
+			key := stringLiteral(call.Args[0])
+			if captured[key] {
+				restores[key] = true
+			}
+			return
+		}
+		if !isSetenvNamedCall(call, "os", "Setenv") {
+			return
+		}
+		key := stringLiteral(call.Args[0])
+		if key == "" {
+			return
+		}
+		switch value := call.Args[1].(type) {
+		case *ast.CallExpr:
+			if restoresSameKey(value, key) {
+				restores[key] = true
+			}
+			return
+		case *ast.Ident:
+			if value.Name == "_" || value.Name == "err" {
+				return
+			}
+			// Only a variable that actually captures this key's previous
+			// value counts: `previous := os.Getenv(key)` in the same closure
+			// or `var previous = os.Getenv(key)` at package level. Capturing
+			// a different key must not pair this one.
+			if capturesKeyInto(lit, value.Name, key) || packageCapturesKeyInto(fileCaptured, value.Name, key) || variableCaptured[value.Name] == key {
+				restores[key] = true
+			}
+		}
+	}
+	for _, statement := range lit.Body.List {
+		switch value := statement.(type) {
+		case *ast.ExprStmt:
+			if call, ok := value.X.(*ast.CallExpr); ok {
+				mark(call)
+			}
+		case *ast.AssignStmt:
+			for _, expr := range value.Rhs {
+				if call, ok := expr.(*ast.CallExpr); ok {
+					mark(call)
+				}
+			}
+		case *ast.IfStmt:
+			if value.Init != nil {
+				if assign, ok := value.Init.(*ast.AssignStmt); ok {
+					for _, expr := range assign.Rhs {
+						if call, ok := expr.(*ast.CallExpr); ok {
+							mark(call)
+						}
+					}
+				}
+			}
+		}
+	}
 }
 
 func markKey(restores map[string]bool, call *ast.CallExpr) {
