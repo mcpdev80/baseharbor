@@ -47,7 +47,7 @@ Laufzeit- und Host-Voraussetzungen:
   Docker- oder Podman-Laufzeitsystem erforderlich (zur rootless Einrichtung
   [Losgeht's](../tutorials/getting-started.md), EN `[getting started](getting-started.md)`).
 
-Wenn BaseHarbor die CI-Qalifizierung für diesen Provider ausführt, wählt der Lauf exakt eine
+Wenn BaseHarbor die CI-Qualifizierung für diesen Provider ausführt, wählt der Lauf exakt eine
 Container-Runtime. Bei `BASEHARBOR_TEST_RUNTIME=docker` (Runtime dieser Akzeptanzsuite) muss das
 Hostsystem eine rootless Docker-Engine bereitstellen; der Lauf bereitet sie über
 `scripts/ci-core-rootless-runtime.sh` vor (Installation von `docker-ce-rootless-extras` für
@@ -56,4 +56,4 @@ verifiziert danach einen echten S3-Schreib/Lese/Lösch-Vorgang über die Laufzei
 Bucket mit dem SeaweedFS-`weed shell`-Befehl in seinem Container. Dieses Dokument ändert keine
 Produkt- oder CI-Dateien; es trägt nur die dokumentierten Voraussetzungen nach.
 
-[Kanomische Anleitung (EN)](https://mcpdev80.github.io/baseharbor/how-to/object-storage/).
+[Kanonische Anleitung (EN)](https://mcpdev80.github.io/baseharbor/how-to/object-storage/).
