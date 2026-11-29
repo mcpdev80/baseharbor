@@ -433,13 +433,13 @@ func TestProviderRegistryMigratesLegacyEnvironmentlessBindingOnReconcile(t *test
 func TestReconcileGarbageCollectsDanglingBindings(t *testing.T) {
 	m := New("demo", "dev", true, false, false)
 	shared := capability.ProviderInstance{
-		ID:              sharedProviderInstanceID(capability.ProviderPostgreSQL, "environment:production"),
-		Provider:        capability.Provider{Kind: capability.ProviderPostgreSQL, Capabilities: []capability.Kind{capability.SQL}},
-		Scope:           capability.ScopeShared,
-		SharingBoundary: "environment:production",
-		Ownership:       capability.OwnershipBaseHarbor,
-		ProviderID:      "baseharbor/postgresql",
-		ProviderVersion: "0.1.0",
+		ID:               sharedProviderInstanceID(capability.ProviderPostgreSQL, "environment:production"),
+		Provider:         capability.Provider{Kind: capability.ProviderPostgreSQL, Capabilities: []capability.Kind{capability.SQL}},
+		Scope:            capability.ScopeShared,
+		SharingBoundary:  "environment:production",
+		Ownership:        capability.OwnershipBaseHarbor,
+		ProviderID:       "baseharbor/postgresql",
+		ProviderVersion:  "0.1.0",
 		ProviderProtocol: capability.ProviderProtocolV1,
 	}
 	// A live binding for this manifest against the live shared instance.
@@ -478,5 +478,3 @@ func TestReconcileGarbageCollectsDanglingBindings(t *testing.T) {
 		t.Fatalf("phantom-instance binding was not garbage collected: %#v", phantom.Bindings)
 	}
 }
-
-
