@@ -33,10 +33,18 @@ jobs:
       heavy_podman: ${{ steps.runtime_reuse.outputs.heavy_podman }}
       heavy_podman_count: ${{ steps.selection.outputs.heavy_podman_count }}
       heavy_podman_execute_count: ${{ steps.runtime_reuse.outputs.heavy_podman_execute_count }}
-      ha_docker: ${{ steps.runtime_reuse.outputs.ha_docker }}
-      ha_docker_count: ${{ steps.runtime_reuse.outputs.ha_docker_count }}
-      ha_podman: ${{ steps.runtime_reuse.outputs.ha_podman }}
-      ha_podman_count: ${{ steps.runtime_reuse.outputs.ha_podman_count }}
+      ha_docker: ${{ steps.profile_plan.outputs.ha_docker }}
+      ha_docker_count: ${{ steps.profile_plan.outputs.ha_docker_count }}
+      bootstrap_docker_count: ${{ steps.profile_plan.outputs.bootstrap_docker_count }}
+      bootstrap_docker: ${{ steps.profile_plan.outputs.bootstrap_docker }}
+      coreless_docker_count: ${{ steps.profile_plan.outputs.coreless_docker_count }}
+      coreless_docker: ${{ steps.profile_plan.outputs.coreless_docker }}
+      ha_podman: ${{ steps.profile_plan.outputs.ha_podman }}
+      ha_podman_count: ${{ steps.profile_plan.outputs.ha_podman_count }}
+      bootstrap_podman_count: ${{ steps.profile_plan.outputs.bootstrap_podman_count }}
+      bootstrap_podman: ${{ steps.profile_plan.outputs.bootstrap_podman }}
+      coreless_podman_count: ${{ steps.profile_plan.outputs.coreless_podman_count }}
+      coreless_podman: ${{ steps.profile_plan.outputs.coreless_podman }}
       journey: ${{ steps.runtime_reuse.outputs.journey }}
       journey_count: ${{ steps.runtime_reuse.outputs.journey_count }}
       integration: ${{ steps.runtime_reuse.outputs.integration }}
@@ -274,6 +282,21 @@ jobs:
           --qualification "$QUALIFY" --qualification-base "$QUALIFICATION_BASE" \
           --source-checks "$SOURCE_CHECKS" --temp-dir "$RUNNER_TEMP/pre-release-runtime-reuse" \
           --output "$GITHUB_OUTPUT"
+    - name: Select affected native test profiles and preserve unchanged passes
+      id: profile_plan
+      env:
+        GH_TOKEN: ${{ github.token }}
+        QUALIFY: ${{ inputs.qualify }}
+        TAG: ${{ steps.release.outputs.tag }}
+        ONLY_GATES: ${{ steps.selection.outputs.only_gates }}
+        CHANGED_PATHS: ${{ steps.selection.outputs.changed_paths }}
+        HA_DOCKER: ${{ steps.runtime_reuse.outputs.ha_docker }}
+        HA_PODMAN: ${{ steps.runtime_reuse.outputs.ha_podman }}
+      run: |
+        python3 scripts/pre-release-test-scope.py --qualification "$QUALIFY" --tag "$TAG" \
+          --only-gates "$ONLY_GATES" --changed-paths "$CHANGED_PATHS" \
+          --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+          --ha-docker "$HA_DOCKER" --ha-podman "$HA_PODMAN" --output "$GITHUB_OUTPUT"
     - name: Record qualification source binding
       id: qualification_binding
       env:
@@ -538,8 +561,16 @@ jobs:
       heavy_podman_execute_count: ${{ needs.source_prepare.outputs.heavy_podman_execute_count }}
       ha_docker: ${{ needs.source_prepare.outputs.ha_docker }}
       ha_docker_count: ${{ needs.source_prepare.outputs.ha_docker_count }}
+      bootstrap_docker_count: ${{ needs.source_prepare.outputs.bootstrap_docker_count }}
+      bootstrap_docker: ${{ needs.source_prepare.outputs.bootstrap_docker }}
+      coreless_docker_count: ${{ needs.source_prepare.outputs.coreless_docker_count }}
+      coreless_docker: ${{ needs.source_prepare.outputs.coreless_docker }}
       ha_podman: ${{ needs.source_prepare.outputs.ha_podman }}
       ha_podman_count: ${{ needs.source_prepare.outputs.ha_podman_count }}
+      bootstrap_podman_count: ${{ needs.source_prepare.outputs.bootstrap_podman_count }}
+      bootstrap_podman: ${{ needs.source_prepare.outputs.bootstrap_podman }}
+      coreless_podman_count: ${{ needs.source_prepare.outputs.coreless_podman_count }}
+      coreless_podman: ${{ needs.source_prepare.outputs.coreless_podman }}
       journey: ${{ needs.source_prepare.outputs.journey }}
       journey_count: ${{ needs.source_prepare.outputs.journey_count }}
       integration: ${{ needs.source_prepare.outputs.integration }}
@@ -919,7 +950,7 @@ jobs:
         test "$DOCKER_RESULT" = success || { test "$DOCKER_RESULT" = skipped && test "$DOCKER_COUNT" = 0; }
         test "$PODMAN_RESULT" = success || { test "$PODMAN_RESULT" = skipped && test "$PODMAN_COUNT" = 0; }
   ha_groups_docker:
-    name: HA · ${{ matrix.group }} · ${{ matrix.runtime }}
+    name: ${{ matrix.job }}
     needs: source
     if: ${{ always() && !cancelled() && needs.source.result == 'success' && needs.source.outputs.ha_docker_count
       != '0' }}
@@ -928,9 +959,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runtime:
-        - docker
-        group: ${{ fromJSON(needs.source.outputs.ha_docker) }}
+        include: ${{ fromJSON(needs.source.outputs.ha_docker) }}
     env:
       BASEHARBOR_TEST_RUNTIME: ${{ matrix.runtime }}
     steps:
@@ -971,7 +1000,7 @@ jobs:
       timeout-minutes: 3
       run: bash scripts/ci-runtime-reset.sh "${{ matrix.runtime }}"
   ha_groups_podman:
-    name: HA · ${{ matrix.group }} · ${{ matrix.runtime }}
+    name: ${{ matrix.job }}
     needs: source
     if: ${{ always() && !cancelled() && needs.source.result == 'success' && needs.source.outputs.ha_podman_count
       != '0' }}
@@ -980,9 +1009,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runtime:
-        - podman
-        group: ${{ fromJSON(needs.source.outputs.ha_podman) }}
+        include: ${{ fromJSON(needs.source.outputs.ha_podman) }}
     env:
       BASEHARBOR_TEST_RUNTIME: ${{ matrix.runtime }}
     steps:
@@ -1279,12 +1306,15 @@ jobs:
       run: python scripts/pre-release-integration.py --gate integration/static/browser-terminal --candidate "$CANDIDATE_SHA"
         --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/integration-browser-terminal"
   integration_core_docker:
-    name: Integration · integration/docker/core-bootstrap
+    name: ${{ matrix.job }}
     needs: source
-    if: ${{ needs.source.result == 'success' && contains(fromJSON(needs.source.outputs.integration), 'integration/docker/core-bootstrap')
-      }}
+    if: ${{ needs.source.result == 'success' && needs.source.outputs.bootstrap_docker_count != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.source.outputs.bootstrap_docker) }}
     env:
       BASEHARBOR_TEST_RUNTIME: docker
       BASEHARBOR_RUNTIME_IMAGE: localhost/baseharbor-runtime:core-bootstrap
@@ -1304,24 +1334,30 @@ jobs:
         go-version-file: go.mod
         cache: false
     - name: Build exact Core runtime image
+      if: matrix.scope == 'installation'
       run: docker build --pull -t "$BASEHARBOR_RUNTIME_IMAGE" -f deploy/control-plane/Dockerfile .
     - name: Publish Core runtime image for ORAS verification
+      if: matrix.scope == 'installation'
       run: bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:core-bootstrap
-    - name: Verify Core-only bootstrap and ownership-safe retry
+    - name: Run the exact native Core bootstrap profile
       env:
+        PROFILE_TESTS: ${{ matrix.tests }}
         CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
         DEMO_REF: ${{ needs.source.outputs.demo_ref }}
         TAG: ${{ needs.source.outputs.tag }}
         BASEHARBOR_CONSUMER_REF: ${{ needs.source.outputs.consumer_ref }}
       run: python scripts/pre-release-integration.py --gate integration/docker/core-bootstrap --candidate "$CANDIDATE_SHA"
-        --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/core-bootstrap-docker"
+        --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/core-bootstrap-docker" --tests "$PROFILE_TESTS"
   integration_core_podman:
-    name: Integration · integration/podman/core-bootstrap
+    name: ${{ matrix.job }}
     needs: source
-    if: ${{ needs.source.result == 'success' && contains(fromJSON(needs.source.outputs.integration), 'integration/podman/core-bootstrap')
-      }}
+    if: ${{ needs.source.result == 'success' && needs.source.outputs.bootstrap_podman_count != '0' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.source.outputs.bootstrap_podman) }}
     env:
       BASEHARBOR_TEST_RUNTIME: podman
       BASEHARBOR_RUNTIME_IMAGE: localhost/baseharbor-runtime:core-bootstrap
@@ -1341,28 +1377,30 @@ jobs:
         go-version-file: go.mod
         cache: false
     - name: Build exact Core runtime image
+      if: matrix.scope == 'installation'
       run: podman build --pull -t "$BASEHARBOR_RUNTIME_IMAGE" -f deploy/control-plane/Dockerfile .
     - name: Publish Core runtime image for ORAS verification
+      if: matrix.scope == 'installation'
       run: bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:core-bootstrap
-    - name: Verify Core-only bootstrap and ownership-safe retry
+    - name: Run the exact native Core bootstrap profile
       env:
+        PROFILE_TESTS: ${{ matrix.tests }}
         CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
         DEMO_REF: ${{ needs.source.outputs.demo_ref }}
         TAG: ${{ needs.source.outputs.tag }}
         BASEHARBOR_CONSUMER_REF: ${{ needs.source.outputs.consumer_ref }}
       run: python scripts/pre-release-integration.py --gate integration/podman/core-bootstrap --candidate "$CANDIDATE_SHA"
-        --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/core-bootstrap-podman"
+        --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/core-bootstrap-podman" --tests "$PROFILE_TESTS"
   integration_coreless_docker_shards:
-    name: Integration · Docker Coreless · ${{ matrix.shard }}
+    name: ${{ matrix.job }}
     needs: source
-    if: ${{ needs.source.result == 'success' && contains(fromJSON(needs.source.outputs.integration), 'integration/docker/coreless-lifecycle')
-      }}
+    if: ${{ needs.source.result == 'success' && needs.source.outputs.coreless_docker_count != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [foundation, identity-backend, application, core-capability]
+        include: ${{ fromJSON(needs.source.outputs.coreless_docker) }}
     env:
       BASEHARBOR_TEST_RUNTIME: docker
       BASEHARBOR_RUNTIME_IMAGE: localhost/baseharbor-runtime:coreless-lifecycle
@@ -1391,14 +1429,16 @@ jobs:
         cp deploy/control-plane/Dockerfile.binary "$out/Dockerfile"
         docker build --pull -t "$BASEHARBOR_RUNTIME_IMAGE" "$out"
         bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:coreless-lifecycle
-    - name: Verify fresh Core-less lifecycle, ownership-safe recovery and managed reuse
+    - name: Run the affected tests for this Coreless shard
       env:
+        PROFILE_TESTS: ${{ matrix.tests }}
+        PROFILE_SHARD: ${{ matrix.scope }}
         CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
         DEMO_REF: ${{ needs.source.outputs.demo_ref }}
         TAG: ${{ needs.source.outputs.tag }}
         BASEHARBOR_CONSUMER_REF: ${{ needs.source.outputs.consumer_ref }}
       run: python scripts/pre-release-integration.py --gate integration/docker/coreless-lifecycle --candidate "$CANDIDATE_SHA"
-        --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/coreless-lifecycle-docker" --shard "${{ matrix.shard }}"
+        --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/coreless-lifecycle-docker" --shard "$PROFILE_SHARD" --tests "$PROFILE_TESTS"
     - name: Reset the isolated runtime after this shard
       if: always()
       run: bash scripts/ci-runtime-reset.sh docker
@@ -1411,18 +1451,23 @@ jobs:
     - name: Require every Docker Coreless shard to pass
       env:
         SHARDS_RESULT: ${{ needs.integration_coreless_docker_shards.result }}
-      run: test "$SHARDS_RESULT" = success
+        SHARDS_COUNT: ${{ needs.source.outputs.coreless_docker_count }}
+      run: |
+        if [[ "$SHARDS_COUNT" == 0 ]]; then
+          test "$SHARDS_RESULT" = skipped
+        else
+          test "$SHARDS_RESULT" = success
+        fi
   integration_coreless_podman_shards:
-    name: Integration · Podman Coreless · ${{ matrix.shard }}
+    name: ${{ matrix.job }}
     needs: source
-    if: ${{ needs.source.result == 'success' && contains(fromJSON(needs.source.outputs.integration), 'integration/podman/coreless-lifecycle')
-      }}
+    if: ${{ needs.source.result == 'success' && needs.source.outputs.coreless_podman_count != '0' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [foundation, identity-backend, application, core-capability]
+        include: ${{ fromJSON(needs.source.outputs.coreless_podman) }}
     env:
       BASEHARBOR_TEST_RUNTIME: podman
       BASEHARBOR_RUNTIME_IMAGE: localhost/baseharbor-runtime:coreless-lifecycle
@@ -1451,14 +1496,16 @@ jobs:
         cp deploy/control-plane/Dockerfile.binary "$out/Dockerfile"
         podman build --pull -t "$BASEHARBOR_RUNTIME_IMAGE" "$out"
         bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:coreless-lifecycle
-    - name: Verify fresh Core-less lifecycle, ownership-safe recovery and managed reuse
+    - name: Run the affected tests for this Coreless shard
       env:
+        PROFILE_TESTS: ${{ matrix.tests }}
+        PROFILE_SHARD: ${{ matrix.scope }}
         CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
         DEMO_REF: ${{ needs.source.outputs.demo_ref }}
         TAG: ${{ needs.source.outputs.tag }}
         BASEHARBOR_CONSUMER_REF: ${{ needs.source.outputs.consumer_ref }}
       run: python scripts/pre-release-integration.py --gate integration/podman/coreless-lifecycle --candidate "$CANDIDATE_SHA"
-        --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/coreless-lifecycle-podman" --shard "${{ matrix.shard }}"
+        --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/coreless-lifecycle-podman" --shard "$PROFILE_SHARD" --tests "$PROFILE_TESTS"
     - name: Reset the isolated runtime after this shard
       if: always()
       run: bash scripts/ci-runtime-reset.sh podman
@@ -1471,7 +1518,13 @@ jobs:
     - name: Require every Podman Coreless shard to pass
       env:
         SHARDS_RESULT: ${{ needs.integration_coreless_podman_shards.result }}
-      run: test "$SHARDS_RESULT" = success
+        SHARDS_COUNT: ${{ needs.source.outputs.coreless_podman_count }}
+      run: |
+        if [[ "$SHARDS_COUNT" == 0 ]]; then
+          test "$SHARDS_RESULT" = skipped
+        else
+          test "$SHARDS_RESULT" = success
+        fi
   integration_remote_target_docker:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -2232,7 +2285,13 @@ jobs:
             required.add('runtime_candidate')
         for gate in json.loads(out['integration']):
             _, runtime, name = gate.split('/')
-            key = {'core-bootstrap':'core', 'coreless-lifecycle':'coreless', 'remote-target':'remote_target'}.get(name)
+            if name == 'core-bootstrap':
+                count = int(out['bootstrap_' + runtime + '_count'])
+                assert count >= 0, 'invalid selected bootstrap profile count'
+                if count:
+                    required.add('integration_core_' + runtime)
+                continue
+            key = {'coreless-lifecycle':'coreless', 'remote-target':'remote_target'}.get(name)
             required.add('integration_' + key + '_' + runtime if key else 'integration_' + name.replace('-','_'))
         assert required <= jobs.keys(), 'selected check has no job'
         for key, job in jobs.items():
