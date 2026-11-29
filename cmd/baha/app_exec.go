@@ -50,7 +50,7 @@ func appExecCommand(store application.Store) *cli.Command {
 		Name:    "exec",
 		Summary: "Execute a command in an application workload service",
 		Usage:   "baha app exec [--app NAME] [-e ENV|--environment ENV] [COMPONENT|-c NAME] [--cmd CMD|COMMAND [ARG...]]",
-		Long:    "Runs COMMAND in the guided workload component; with no COMMAND the default interactive shell opens, same as 'baha app shell'. Choose a component with COMPONENT or -c NAME. Put selector options before COMMAND; once COMMAND starts, its remaining arguments, including flags such as Python's -c, are passed through unchanged. A missing COMPONENT follows the same guidance and never blocks scripts. --cmd takes exactly one command string and runs it through the workload's POSIX shell; it cannot be combined with positional command arguments. The command's exit status is preserved: baha exits with the same code the command returned.",
+		Long:    "Runs COMMAND in the guided workload component; with no COMMAND the default interactive shell opens, same as 'baha app shell'. Choose a component with COMPONENT or -c NAME. Put selector options before COMMAND; once COMMAND starts, its remaining arguments, including flags such as Python's -c, are passed through unchanged. A missing COMPONENT follows the same guidance and never blocks scripts. --cmd takes exactly one command string and runs it through the workload's POSIX shell; it cannot be combined with positional command arguments. The command's exit status is preserved: baha exits with the same code the command returned, including 1 and 2, so those codes may also originate from the command itself; a baha invocation failure is identified by its own diagnostics.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return runGuidedWorkloadExec(ctx, store, args, out, errOut, "exec", workloadInvocation{})
 		},
@@ -266,9 +266,13 @@ func parseWorkloadExecArgs(args []string, commandName string) (selectorArgs []st
 // preserveWorkloadExitStatus keeps the executed command's exit status: a
 // non-zero child exit fails the invocation without losing the code, and the
 // command tree reports the failure as already presented so main does not
-// append a second generic error block. The presented failure is a runtime
-// error, never a usage error, so a rejected child command never maps to the
-// usage exit code.
+// append a second generic error block. The child status passes through
+// unchanged, including 1 and 2 (card 0428-322): exit codes 1 and 2 may
+// therefore also originate from the child and are not by themselves proof of
+// a BaseHarbor runtime or usage failure. The preserved failure is a presented
+// runtime error, never a usage error, so a BaseHarbor invocation failure
+// stays distinguishable from a child status by its command context and
+// diagnostics rather than by the process exit code alone.
 func preserveWorkloadExitStatus(runErr error) error {
 	if runErr == nil {
 		return nil

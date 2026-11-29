@@ -108,7 +108,11 @@ renders; they never consult a second parallel source of truth.
   arguments, including flags such as Python's `-c`, pass through unchanged.
   `--cmd` remains the separate form for one string run through the workload's
   POSIX shell. Positional commands remain direct argv and preserve their exit
-  status.
+  status. The child's exit code passes through unchanged, including 1 and 2:
+  those codes may therefore also originate from the command itself and are not
+  by themselves a BaseHarbor runtime or usage failure. A BaseHarbor invocation
+  failure (for example an ambiguous or unknown component) is reported through
+  its own command context and diagnostics instead of a different exit code.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` lists only the
   application's own URLs and the GUI URLs of its bound app/shared services,
   each with its verified/unverified accessibility. Nothing is guessed, invented

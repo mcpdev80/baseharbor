@@ -356,6 +356,38 @@ func TestGuidedExecExitStatusIsPreserved(t *testing.T) {
 	if got := cli.ExitCode(failure); got != 7 {
 		t.Fatalf("the baha process exit status must preserve the child status: got %d want 7", got)
 	}
+	// Card 0428-322 regression: a child that exits with the reserved usage
+	// code 2 passes through unchanged. Exit 2 may therefore also originate
+	// from the child, never from BaseHarbor downgrading the child status;
+	// a BaseHarbor invocation failure stays a runtime error carrying 1.
+	childTwo := preserveWorkloadExitStatus(&exec.ExitError{ProcessState: exitedProcessStateForTest(t, 2)})
+	if childTwo == nil {
+		t.Fatal("a child exiting 2 must fail the invocation")
+	}
+	if got := cli.ExitCode(childTwo); got != 2 {
+		t.Fatalf("a child exit status of 2 must pass through unchanged: got %d want 2", got)
+	}
+	var childMarker *cli.PresentedError
+	if !errors.As(childTwo, &childMarker) {
+		t.Fatalf("the preserved child status must stay a presented failure, got %T", childTwo)
+	}
+	var childUsage *cli.UsageError
+	if errors.As(childTwo, &childUsage) {
+		t.Fatal("a child exit status must never be reclassified as a BaseHarbor usage error")
+	}
+	// Both a usage failure and a child exit 2 map to process exit code 2, so
+	// the two classes stay distinguishable only through their diagnostics: the
+	// child status carries the presented workload-exit message.
+	if !strings.Contains(childTwo.Error(), "workload command exited with status 2") {
+		t.Fatalf("the child passthrough failure must carry its own diagnostic: %v", childTwo)
+	}
+	usage := &cli.UsageError{Message: "unknown option"}
+	if cli.ExitCode(usage) != 2 {
+		t.Fatal("a BaseHarbor usage failure keeps the reserved code 2")
+	}
+	if errors.As(usage, new(*cli.PresentedError)) {
+		t.Fatal("a usage failure must not carry the presented child marker")
+	}
 }
 
 func TestGuidedExecNonInteractiveAmbiguityFailsClosed(t *testing.T) {
