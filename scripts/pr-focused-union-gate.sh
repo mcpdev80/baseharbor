@@ -93,11 +93,6 @@ cd "$(git rev-parse --show-toplevel)"
 
 case "$kind" in
   adoption)
-    # Trusted script directory (same controller bootstrap pattern as
-    # BASEHARBOR_TRUSTED_REGISTRY): the workflow exports it via
-    # `git show "$controller:scripts/..."`; a missing or invalid path fails
-    # closed before any green result, so a PR copy is never authority.
-    : "${BASEHARBOR_TRUSTED_SCRIPT_DIR:?trusted script directory required}"
     case "$gate_id" in
       adoption/conformance)
         # Exact adoption/conformance gate-owner parity (Owner correction
@@ -110,6 +105,10 @@ case "$kind" in
         #  3. .github/workflows/pre-release.yml:667-673 — the legacy
         #     workload-pattern guard, executed trusted from
         #     BASEHARBOR_TRUSTED_SCRIPT_DIR/pr-union-adoption-legacy-guard.sh.
+        #     The directory requirement is checked here (dispatch point), not
+        #     at the kind header: gates whose check needs no trusted helper
+        #     (the realworld corpus family) stay executable without it.
+        : "${BASEHARBOR_TRUSTED_SCRIPT_DIR:?trusted script directory required}"
         go test ./internal/repositoryinspect -run 'TestAdoptionConformanceCorpus|TestInspectionBudget|TestCollectSnapshotSkips|TestKubernetesDocumentLimit|TestWorkloadSourceCrossSourceSemanticParity|TestWorkloadSourceResolution' -count=1
         go test ./internal/repositoryinspect -run 'TestAdoptionConformanceCorpus|TestCollectSnapshotSkips|TestInspectionBudget|TestKubernetesDocumentLimit|TestRealWorldCorpusComposition' -count=1
         # The guard ALWAYS scans the PR candidate checkout, never the

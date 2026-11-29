@@ -264,8 +264,10 @@ class PRFocusedUnionGateTests(unittest.TestCase):
                           'adoption/conformance'], row['command'])
         # (3) A missing or skipped executor job blocks final acceptance even
         # with every other job green and required=true.
-        def base_needs():
-            return {
+        def full_needs(**overrides):
+            needs = {
+                'workflow_policy': {'result': 'success'},
+                'source_format': {'result': 'success'},
                 'pr_plan': {'result': 'success', 'outputs': {
                     'runtime_matrix': json.dumps({'include': [
                         {'id': 'atomic/docker/lifecycle', 'runtime': 'docker',
@@ -274,28 +276,52 @@ class PRFocusedUnionGateTests(unittest.TestCase):
                         {'id': 'not-required', 'runtime': 'static',
                          'gate': 'not-required'}]}),
                 }},
+                'pr_focused': {'result': 'success'},
+                'pr_validations': {'result': 'success'},
+                'pr_candidate': {'result': 'success'},
+                'pr_demo_pin': {'result': 'success'},
+                'pr_consumer_pins': {'result': 'skipped'},
+                'pr_runner_interface': {'result': 'success'},
+                'pr_runtime_selected': {'result': 'success'},
+                'pr_selected_integration': {'result': 'skipped'},
+                'pr_public_contracts': {'result': 'skipped'},
+                'pr_owner_node_native': {'result': 'skipped'},
                 'pr_native_impact': {'result': 'success', 'outputs': {}},
-                'pr_native_selected': {'result': 'success'},
+                'pr_native_selected': {'result': 'skipped'},
+                'pr_unit_shards': {'result': 'success'},
+                'pr_candidate_advisory': {'result': 'success'},
             }
+            for name, job in overrides.items():
+                if job is None:
+                    needs.pop(name, None)
+                elif isinstance(job, dict) and 'outputs' in job:
+                    current = needs.get(name, {})
+                    needs[name] = dict(current, **job, outputs={
+                        **current.get('outputs', {}), **job['outputs']})
+                else:
+                    needs[name] = dict(needs[name], **job)
+            return needs
         staged_runtime = stage.stage(_plan(['atomic/docker/lifecycle']))
-        self.assertEqual(
-            [], [error for error in final.verify(staged_runtime, dict(
-                base_needs(), pr_runtime_selected={'result': 'success'}))
-                if 'did not succeed: pr_' not in error
-                and 'trusted minimum' not in error and 'unavailable' not in error])
-        blocked = final.verify(staged_runtime, dict(
-            base_needs(), pr_runtime_selected={'result': 'skipped'}))
-        self.assertIn('required job did not succeed: pr_runtime_selected', blocked)
-        missing = final.verify(staged_runtime,
-                               {key: value for key, value in base_needs().items()
-                                if key != 'pr_runtime_selected'})
-        self.assertIn('required job did not succeed: pr_runtime_selected', missing)
+        staged_extra = stage.stage(_plan(['atomic/docker/lifecycle',
+                                          'adoption/conformance']))
+        self.assertEqual([], final.verify(staged_runtime, full_needs()))
+        extra_rows = {'include': [dict(
+            executors.matrix_item(executors.executor_for('adoption/conformance')),
+            executor='pr_focused_union_gate')]}
+        self.assertIn('required job did not succeed: pr_focused_union_gate',
+                      final.verify(staged_extra, full_needs(pr_plan={
+                          'outputs': {'focused_union_matrix': json.dumps(extra_rows)}})))
+        self.assertIn('required job did not succeed: pr_runtime_selected',
+                      final.verify(staged_runtime,
+                                   full_needs(pr_runtime_selected={'result': 'skipped'})))
+        self.assertIn('required job did not succeed: pr_runtime_selected',
+                      final.verify(staged_runtime,
+                                   full_needs(pr_runtime_selected=None)))
         # (4) A valid extra gate extends the expected set and stays blocking:
         # it never disappears into `unsupported` and never becomes advisory.
         self.assertEqual([], result['unsupported'])
         self.assertEqual([], matrix.select(staged, _requirements())['unsupported'])
-        candidate_plan = staged
-        self.assertNotIn('advisory', json.dumps(candidate_plan['expected_executors']))
+        self.assertNotIn('advisory', json.dumps(staged['expected_executors']))
 
     def test_runner_requires_trusted_registry_and_fails_closed(self):
         # No registry at all: fail before any green result.
