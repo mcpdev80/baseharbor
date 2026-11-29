@@ -85,7 +85,7 @@ func authorizeExternalProviderRemovalScope(ctx context.Context, scope applicatio
 			for _, function := range impact.Functions {
 				parts := strings.Split(function.Consumer, "/")
 				if len(parts) != 3 || parts[0] != "application" || parts[2] == "" {
-					return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "provider_consumer_authority_unverifiable", Message: "An affected provider consumer has no verified application/environment authority."}
+					return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "provider_consumer_authority_unverifiable", Message: "An affected provider consumer has no verified application/environment authority.", Next: "Inspect the consumer registrations on the Target and re-run 'baha provider remove' once every affected consumer resolves to an application/environment authority; ambiguous ownership is never inferred."}
 				}
 				key := target.Target + "/" + function.Consumer
 				if seen[key] {

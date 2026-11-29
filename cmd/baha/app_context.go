@@ -416,7 +416,7 @@ func resolveRegisteredApplication(ctx context.Context, target deployment.Resolve
 				Message:     fmt.Sprintf("multiple incomplete deployments match application %q on target %q", name, target.Name),
 				Resource:    target.Name + "/" + name,
 				Next:        "Select an environment with -e/--environment, or inspect protected deployment state before cleanup.",
-				Remediation: "operator_review",
+				Remediation: string(machine.RemediationOperatorReview),
 			}
 		}
 		// A non-missing owner error (an unreadable owner, or a present-but-
@@ -437,7 +437,7 @@ func resolveRegisteredApplication(ctx context.Context, target deployment.Resolve
 					Message:     fmt.Sprintf("deployment state for %s/%s/%s is not readable by this user: %v", stateErr.Identity.Target, stateErr.Identity.Application, stateErr.Identity.Environment, stateErr.Err),
 					Resource:    target.Name + "/" + stateErr.Identity.DeploymentID,
 					Next:        "Inspect the Core installation.json under targets/<target>/runtime and restore owner/permissions so its state becomes loadable.",
-					Remediation: "operator_review",
+					Remediation: string(machine.RemediationOperatorReview),
 				}
 			}
 			if stateErr.Kind == "malformed" {
@@ -447,7 +447,7 @@ func resolveRegisteredApplication(ctx context.Context, target deployment.Resolve
 					Message:     fmt.Sprintf("deployment state for %s/%s/%s holds a Core installation that could not be validated: %v", stateErr.Identity.Target, stateErr.Identity.Application, stateErr.Identity.Environment, stateErr.Err),
 					Resource:    target.Name + "/" + stateErr.Identity.DeploymentID,
 					Next:        "Restore a genuine Core installation under targets/<target>/runtime before its state is loadable.",
-					Remediation: "operator_review",
+					Remediation: string(machine.RemediationOperatorReview),
 				}
 			}
 			if stateErr.Kind == "deployable_version_mismatch" {
@@ -458,7 +458,7 @@ func resolveRegisteredApplication(ctx context.Context, target deployment.Resolve
 					Message:     fmt.Sprintf("deployment %s/%s/%s was written by an older BaseHarbor (record version %d); this version supports version %d and refuses to load or migrate it", stateErr.Identity.Target, stateErr.Identity.Application, stateErr.Identity.Environment, found, expected),
 					Resource:    target.Name + "/" + stateErr.Identity.DeploymentID,
 					Next:        "Run the same or a newer BaseHarbor that wrote this deployment's state to inspect or remove it.",
-					Remediation: "operator_review",
+					Remediation: string(machine.RemediationOperatorReview),
 				}
 			}
 		}
@@ -504,7 +504,7 @@ func resolveRegisteredApplication(ctx context.Context, target deployment.Resolve
 			Message:     fmt.Sprintf("application %q has multiple registered deployments on target %q: %v", name, target.Name, strings.Join(perEnvironment, "; ")),
 			Resource:    target.Name + "/" + name,
 			Next:        "Select one deployment by uuid: baha app " + command + " --uuid <deployment-id>, or by a distinct environment with -e/--environment.",
-			Remediation: "operator_review",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 	record := matches[0]
@@ -591,7 +591,7 @@ func incompleteError(id deployment.DeploymentIdentity, causeCode, messageSuffix 
 		Message:     fmt.Sprintf("incomplete deployment %s/%s %s", id.Target, id.DeploymentID, messageSuffix),
 		Resource:    id.Target + "/" + id.DeploymentID,
 		Next:        "Inspect the protected deployment state before cleanup.",
-		Remediation: "operator_review",
+		Remediation: string(machine.RemediationOperatorReview),
 		Cause:       cause,
 	}
 }

@@ -330,8 +330,8 @@ func authorizeMCPOperation(ctx context.Context, operationID, target, environment
 				CauseCode:   "operator_authentication_required",
 				Message:     "Managed-environment machine operations require an authenticated BaseHarbor operator.",
 				Resource:    strings.TrimSpace(target) + "/" + environment,
-				Remediation: "authenticate the BaseHarbor operator",
-				Next:        "Configure operator OIDC if required, run 'baha login' for the selected Target/environment, then retry.",
+				Remediation: string(machine.RemediationRequiresOperatorAction),
+				Next:        "Configure operator OIDC if required, then " + machine.CanonicalAuthenticationNext(),
 				Cause:       err,
 			}
 		}

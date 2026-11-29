@@ -26,7 +26,7 @@ func requestNodeDisconnect(ctx context.Context, record nodeRecord, path string, 
 	}
 	session, err := operatorauth.LoadSession(record.CoreTarget, record.Environment)
 	if err != nil || !session.ValidAt(time.Now()) {
-		return result, nil, machine.NewError(machine.ErrorAuthenticationFailed, "Node lifecycle requires a valid Core operator session.", "Log in to the registered Core Target/environment.", false)
+		return result, nil, machine.NewAuthenticationDenied("Node lifecycle requires a valid Core operator session.")
 	}
 	client, err := nodeHTTPSClient(record.CAFile)
 	if err != nil {
@@ -213,7 +213,7 @@ func runNodeDisconnectWithImpact(ctx context.Context, target string, format cliO
 	}
 	if operationErr != nil || err != nil || !result.OwnerPreserved {
 		result.State = "partial"
-		return &machine.Error{Code: machine.ErrorConflict, Message: "Node disconnect is partial; review actual admission, certificate revocation and retained owners.", Details: result}
+		return &machine.Error{Code: machine.ErrorConflict, CauseCode: "node_disconnect_partial", Message: "Node disconnect is partial; review actual admission, certificate revocation and retained owners.", Next: "Review the retained owners in Details, then retry the disconnect against the current plan; partial state never revokes silently.", Details: result}
 	}
 	if format == outputJSON {
 		return writeJSON(out, result)

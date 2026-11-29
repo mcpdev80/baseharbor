@@ -140,7 +140,7 @@ func executeApplicationRepairLifecycle(ctx context.Context, store application.St
 			CauseCode:   "repair_verification_failed",
 			Message:     "Application repair completed but verification is still degraded.",
 			Resource:    after.Application,
-			Remediation: "manual/admin action required",
+			Remediation: string(machine.RemediationOperatorReview),
 			Next:        "Inspect baseharbor.doctor findings and resolve the remaining non-repairable condition.",
 		}
 	}

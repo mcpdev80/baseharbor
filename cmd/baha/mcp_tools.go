@@ -507,7 +507,7 @@ func registerMCPApplicationMutationTools(server *mcp.Server, store application.S
 				CauseCode:   "post_apply_status_not_ready",
 				Message:     "Application apply completed but the verified application status is not READY.",
 				Resource:    status.Application,
-				Remediation: "manual/admin action required",
+				Remediation: string(machine.RemediationOperatorReview),
 				Next:        "Run baseharbor.doctor and resolve the reported degraded checks before retrying.",
 			})
 		}
@@ -536,7 +536,7 @@ func registerMCPApplicationMutationTools(server *mcp.Server, store application.S
 				CauseCode:   "recovery_choice_required",
 				Message:     "Updating an application with durable managed state requires an explicit recovery choice.",
 				Resource:    resolved.Manifest.Name,
-				Remediation: "requires operator approval",
+				Remediation: string(machine.RemediationRequiresOperatorApproval),
 				Next:        "Provide backup_password_file for an encrypted pre-update recovery point, or set no_backup=true to explicitly accept the risk.",
 			})
 		}

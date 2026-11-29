@@ -38,11 +38,12 @@ func inspectOperatorIdentity(ctx context.Context, environment string) (operatorI
 		return result, err
 	}
 	if !found {
-		return result, machine.NewError(machine.ErrorAuthenticationFailed, "Operator authentication is not configured.", "Configure operator OIDC for the selected Target/environment and log in.", false)
+		return result, machine.NewError(machine.ErrorAuthenticationFailed, "Operator authentication is not configured.",
+			"Configure operator OIDC for the selected Target/environment, then "+machine.CanonicalAuthenticationNext(), false)
 	}
 	principal, err := operatorauth.VerifySession(ctx, target.Name, environment, cfg)
 	if err != nil {
-		return result, machine.Wrap(machine.ErrorAuthenticationFailed, err, "Run baha login for the selected Target/environment.", false)
+		return result, machine.Wrap(machine.ErrorAuthenticationFailed, err, machine.CanonicalAuthenticationNext(), false)
 	}
 	ctx = operatorauth.WithVerifiedPrincipal(ctx, principal)
 	if err := authorizeMCPOperation(ctx, "operator.identity", target.Name, environment, "", ""); err != nil {
