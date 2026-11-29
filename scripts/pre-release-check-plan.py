@@ -174,6 +174,19 @@ def reviewed_transitions(paths, from_ref, to_ref, routes, cwd=None):
     return matches
 
 
+def requires_demo_reporting(demo_paths):
+    return DEMO_REPORT_PATH in demo_paths
+
+
+def requires_perses_runtime(paths, coverage):
+    return PERSES_RUNTIME in load_coverage_resolver().resolve_native_checks(paths, coverage)
+
+
+def requires_workflow_ci(paths):
+    return any(path.startswith(('.github/workflows/', 'scripts/')) or
+               path == '.github/actionlint.yaml' for path in paths)
+
+
 def plan_release(inventory, tag, base_tag, demo_ref):
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?', base_tag):
         raise ValueError('prior published release tag is missing or invalid')
@@ -211,8 +224,8 @@ def plan_release(inventory, tag, base_tag, demo_ref):
         'paths': paths,
         'demo_paths': demo_paths,
         'gates': gates,
-        'demo_reporting_required': DEMO_REPORT_PATH in demo_paths or bool(demo_overrides),
-        'perses_required': PERSES_RUNTIME in load_coverage_resolver().resolve_native_checks(paths, coverage),
+        'demo_reporting_required': requires_demo_reporting(demo_paths),
+        'perses_required': requires_perses_runtime(paths, coverage),
     }
 
 
@@ -244,8 +257,7 @@ def main():
     print('docs_required=' + str(any(p.startswith('docs/') or p.startswith('requirements-docs')
                                      or p.startswith('mkdocs') or p in ('README.md', 'CHANGELOG.md')
                                      for p in paths)).lower())
-    print('workflow_required=' + str(any(p.startswith(('.github/workflows/', 'scripts/'))
-                                         for p in paths)).lower())
+    print('workflow_required=' + str(requires_workflow_ci(paths)).lower())
     print('changed_paths=' + json.dumps(paths, separators=(',', ':')))
     for name, values in selection.items():
         print(name + '=' + json.dumps(values, separators=(',', ':')))

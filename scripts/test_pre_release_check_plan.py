@@ -46,6 +46,42 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         self.assertIn('ha/docker/observability', self.affected(['internal/logs/realization.go']))
         self.assertIn('ha/podman/observability', self.affected(['internal/traces/tempo_ha.go']))
 
+    def test_ha_observability_provider_inputs_are_exact(self):
+        ha = {'ha/docker/observability', 'ha/podman/observability'}
+        provider_paths = {
+            'prometheus': 'internal/metrics/prometheus_ha_runtime_integration_test.go',
+            'loki': 'internal/logs/loki_ha_runtime_integration_test.go',
+            'tempo': 'internal/traces/tempo_ha.go',
+            'otel': 'internal/telemetry/otlp_ha_runtime_integration_test.go',
+        }
+        for provider, path in provider_paths.items():
+            with self.subTest(provider=provider):
+                self.assertIn(path, self.impact['ha_observability_inputs'][provider])
+                self.assertEqual(ha, set(self.affected([path])) & ha)
+        self.assertEqual(set(), set(self.affected(
+            ['internal/telemetry/otlp_interaction_trace.go'])) & ha)
+
+    def test_perses_smoke_replacement_uses_its_declared_native_source(self):
+        sources = ['internal/application/perses_runtime.go',
+                   'internal/application/perses_runtime_test.go']
+        self.assertEqual(['native/docker/perses-runtime-smoke'],
+                         plan.load_coverage_resolver().resolve_native_checks(sources, self.coverage))
+        self.assertTrue(plan.requires_perses_runtime(sources, self.coverage))
+        self.assertFalse(plan.requires_perses_runtime(
+            ['internal/telemetry/otlp_interaction_trace.go'], self.coverage))
+
+    def test_demo_reporting_requires_the_reporter_input(self):
+        self.assertFalse(plan.requires_demo_reporting(['tests/lib.sh']))
+        self.assertTrue(plan.requires_demo_reporting(['scripts/report.sh']))
+
+    def test_unknown_runtime_source_fails_closed_without_runtime_fallback(self):
+        with self.assertRaisesRegex(ValueError, 'precise routing'):
+            self.affected(['internal/unowned/release_behavior.go'])
+
+    def test_actionlint_config_requires_workflow_ci(self):
+        self.assertTrue(plan.requires_workflow_ci(['.github/actionlint.yaml']))
+        self.assertFalse(plan.requires_workflow_ci(['docs/releases/v0.4.28.md']))
+
     def test_unchanged_provider_tests_are_not_added_to_other_provider_checks(self):
         self.assertEqual(['atomic/docker/mongodb-runtime', 'atomic/podman/mongodb-runtime'],
                          self.affected(['internal/application/mongodb_management_ui_integration_test.go']))
@@ -53,6 +89,15 @@ class ReleaseCheckPlanTests(unittest.TestCase):
     def test_core_bootstrap_runtime_test_selects_its_own_workflow_both_engines(self):
         self.assertTrue({'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap'}
                         .issubset(self.affected(['cmd/baha/core_installation_runtime_test.go'])))
+
+    def test_reviewed_workflow_transition_matches_real_release_blobs(self):
+        path = '.github/workflows/pre-release-runtime-suite.yml'
+        routes = self.impact['reviewed_core_gate_exclusions']
+        with patch.object(plan, 'git', side_effect=[
+                b'fe72c7fd763d154079c873fae588a5726fe98e61',
+                b'bf9e16a0f2da0f45be978d387e18bed18007c11a']):
+            self.assertEqual({path: routes[path]['gates']},
+                             plan.reviewed_transitions([path], 'v0.4.27', 'HEAD', routes))
 
     def test_core_review_excludes_the_workflow_source_only(self):
         workflow = '.github/workflows/pre-release-runtime-suite.yml'
@@ -70,6 +115,7 @@ class ReleaseCheckPlanTests(unittest.TestCase):
             overrides = plan.reviewed_transitions(
                 [path], 'old', 'new', self.impact['reviewed_demo_changes'])
         self.assertEqual({path: []}, overrides)
+        self.assertFalse(plan.requires_demo_reporting([path]))
         self.assertEqual([], self.affected(demo_paths=[path, 'scripts/report.sh'], demo_overrides=overrides))
         with patch.object(plan, 'git', side_effect=[route['from_blob'].encode(), b'unreviewed']):
             self.assertEqual({}, plan.reviewed_transitions(
