@@ -140,6 +140,12 @@ func assertPersesConfiguredUnverified(t *testing.T, report persesStatusReport) {
 // fail-closed not_configured default).
 func persesProbeAppReport(t *testing.T, ctx context.Context, perses bool) persesStatusReport {
 	t.Helper()
+	// Own the target resolution for this probe: the ambient process config is
+	// written by sibling cmd/baha tests that cfg.Save() without XDG isolation,
+	// so without this the probe reads an inherited default_target and fails
+	// closed with "target ... is not configured". Isolate XDG_CONFIG_HOME to a
+	// private root so the ambient config can never drive this probe's verdict.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	root := t.TempDir()
 	m := application.New("perses-cli", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
