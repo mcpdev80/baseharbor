@@ -1,12 +1,12 @@
 # Minimal CI receipts
 
-Normal CI, Pre-Release and Release execute their required tests directly. Failing, cancelled or missing required jobs block the workflow through its normal dependencies and final result check. CI does not download gate manifests, reinterpret completed Actions runs or use an additional evidence or receipt approval chain.
+Ready PRs execute the required affected checks against their target branch. Pre-Release qualifies a release candidate and may reuse successful gates from the same release PR when their inputs still match. Release verifies that qualification and publishes its artifacts.
 
 ## When checks run
 
-Ordinary branch pushes do not start CI. Draft PRs run only workflow policy, source formatting and readability checks. Marking a PR ready runs the selected checks; later pushes to a ready PR rerun the affected checks. Bundle local commits before pushing. A merge into `develop` writes the receipt without a duplicate Source & Quality run. Explicit validation branches and manual validation remain available.
+Ordinary branch pushes do not start CI. Draft PRs check changed Go formatting, module metadata and changed CI routing as applicable. Marking a PR ready runs the selected checks; later pushes to a ready PR rerun the affected checks. Bundle local commits before pushing. A merge into `develop` writes the receipt without a duplicate Source & Quality run. Explicit validation branches and manual validation remain available.
 
-A valid changed path without a narrow mapping selects full Go unit tests, vet and build; changes in product/runtime areas additionally select Docker/Podman lifecycle checks. Invalid source identities, diffs, paths or catalog configuration still fail. The fallback never automatically starts the complete release matrix.
+Hosted CI discovers ordinary Go tests by affected package. For changes that need a native gate, include a precise route in the same PR. Invalid source identities, diffs, paths or catalog configuration block the check.
 
 ## Commit record
 
@@ -28,6 +28,6 @@ Identical retries are harmless. A conflicting record or failed push fails public
 
 Normal checks remain mandatory in the development process. The final CI result uses the current workflow's job results; it must reject failing or missing required work and must not turn a skipped required check into success. Source identity, immutable consumer pins, runtime isolation, real test execution and cleanup remain required.
 
-Rulesets stay disabled while the CI correction is in progress. Their eventual activation is a separate operation. Pre-release execution, promotion, tagging and publication still need their authorized release scope; a commit record authorizes none of them.
+Required checks follow the configured rulesets for the target branch. Release qualification, promotion, tagging and publication follow the authorized release scope.
 
-Older pilot receipts remain historical data. The former live/approve/retained verifier, shadow consumer, automatic evidence links and gate-manifest reuse are retired.
+Older pilot receipts remain historical data.

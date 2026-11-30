@@ -45,9 +45,10 @@ def stage(plan):
         raise ValueError("invalid selected gate list")
     if len(gates) != len(set(gates)):
         raise ValueError("duplicate selected gates")
-    if not isinstance(checks, list) or not checks or not all(
+    if (not isinstance(checks, list) or
+            (not checks and plan.get("package_validation_required") is not True) or not all(
         isinstance(x, dict) and isinstance(x.get("id"), str) and x["id"] for x in checks
-    ):
+    )):
         raise ValueError("no independently executable PR validation checks")
     for gate in gates:
         parts = gate.split("/")
