@@ -71,6 +71,7 @@ class CandidateGateTests(unittest.TestCase):
         workflow = (root / ".github/workflows/ci.yml").read_text()
         runtime_setup_path = root / "scripts/ci-pr-remote-consent-runtime.sh"
         runtime_setup = runtime_setup_path.read_text()
+        core_runtime_setup = (root / "scripts/ci-core-rootless-runtime.sh").read_text()
         syntax = subprocess.run(
             ["bash", "-n", str(runtime_setup_path)], cwd=root,
             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
@@ -92,6 +93,13 @@ class CandidateGateTests(unittest.TestCase):
             'BASEHARBOR_CONNECTOR_RUNTIME_IMAGE=$image',
         ):
             self.assertIn(contract, runtime_setup)
+        self.assertIn('export DOCKER_HOST="unix:///var/run/docker.sock"', core_runtime_setup)
+        self.assertIn('printf \'DOCKER_HOST=%s\\nDOCKER_CONTEXT=\\n\' "$DOCKER_HOST"',
+                      core_runtime_setup)
+        manifest = dispatch.load_manifest(
+            (root / "scripts/pr-candidate-gate-checks.json").read_text())
+        self.assertIn("scripts/ci-core-rootless-runtime.sh",
+                      manifest["ci/remote-consent-runtime-setup-contract"]["paths"])
         for runtime in ("docker", "podman"):
             target = f"candidate_remote_consent_{runtime}"
             match = re.search(
@@ -139,7 +147,7 @@ class CandidateGateTests(unittest.TestCase):
                 "else\n"
                 '  export DOCKER_HOST="unix:///var/run/docker.sock"\n'
                 "fi\n"
-                'export DOCKER_CONTEXT="unexpected-context"\n')
+                'printf "DOCKER_HOST=%s\\nDOCKER_CONTEXT=\\n" "$DOCKER_HOST" >> "$GITHUB_ENV"\n')
             call_log = base / "calls.log"
             (tools / "go").write_text(
                 "#!/usr/bin/env python3\n"
@@ -182,8 +190,9 @@ class CandidateGateTests(unittest.TestCase):
                     "GITHUB_STEP_SUMMARY": str(summary),
                     "CALL_LOG": str(call_log),
                 })
-                for name in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST", "DOCKER_CONTEXT"):
+                for name in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST"):
                     environment.pop(name, None)
+                environment["DOCKER_CONTEXT"] = "unexpected-context"
                 result = subprocess.run(
                     ["/bin/bash", str(scripts / "ci-pr-remote-consent-runtime.sh"), runtime], cwd=base, env=environment,
                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

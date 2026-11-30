@@ -47,6 +47,7 @@
       "id": "ci/remote-consent-runtime-setup-contract",
       "runtime": "python_unittest",
       "paths": [
+        "scripts/ci-core-rootless-runtime.sh",
         "scripts/ci-pr-remote-consent-runtime.sh"
       ],
       "checks": [
