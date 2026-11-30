@@ -1697,6 +1697,18 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'resolver-routing-unresolved'
             require(RESOLVER_CHECKS)
             unresolved.append('unreviewed runtime resolver routing file needs targeted qualification: ' + path)
+        elif path == 'internal/runtimeresourceapi/handler.go':
+            # 0428-343: the runtime resource-API handler binds submitted resource
+            # operations to authenticated service identity on every runner. It is
+            # a lifecycle + data-capabilities surface: the exact catalog row
+            # (source.internal_runtimeresourceapi_handler_go, runtime_specific:
+            # true) declares the atomic docker/podman lifecycle + data-capabilities
+            # gates. Require the Go package checks here so the classifier records
+            # the exact ownership; gate selection itself is driven by the catalog.
+            # Path exact only; every other internal/runtimeresourceapi/ source
+            # still falls through to the fail-closed runtime-package route below.
+            area = 'runtime-resource-api-lifecycle'
+            require(CODE_CHECKS + RUNTIME_PROVIDER_CHECKS)
         elif path in ('internal/deployment/environment_destroy_scope.go',
                       'internal/deployment/environment_destroy_scope_test.go'):
             area = 'environment-destroy-deployment-scope'

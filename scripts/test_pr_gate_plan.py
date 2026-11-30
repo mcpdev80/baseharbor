@@ -2859,14 +2859,35 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                              repository=str(root), candidate_coverage=untrusted_surface)
 
     def test_new_cmd_entrypoint_and_sensitive_runtime_api_stay_fail_closed(self):
+        # cmd/baha/brand_new_command.go is a brand-new CLI entrypoint: it must
+        # stay fail-closed (unresolved) for explicit additive candidate coverage.
+        # internal/runtimeresourceapi/handler.go was re-classified as a runtime
+        # resource-API lifecycle source (0428-343) and now resolves via the
+        # existing atomic docker/podman lifecycle + data-capabilities gates, so it
+        # is asserted separately below. This sentinel keeps the fail-closed guard
+        # for the genuine new-entrypoint case.
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
-        for path, status in (
-                ('cmd/baha/brand_new_command.go', 'added'),
-                ('internal/runtimeresourceapi/handler.go', 'modified')):
-            with self.subTest(path=path):
-                with self.assertRaises(ValueError):
-                    planner.plan(diff([{'status': status, 'path': path}]),
-                                 requirements, MAP)
+        with self.subTest(path='cmd/baha/brand_new_command.go'):
+            with self.assertRaises(ValueError):
+                planner.plan(diff([{'status': 'added',
+                                    'path': 'cmd/baha/brand_new_command.go'}]),
+                             requirements, MAP)
+
+    def test_runtime_resource_api_handler_resolve_via_lifecycle_gate(self):
+        # Regression for 0428-343: internal/runtimeresourceapi/handler.go is a
+        # runtime resource-API source classified as lifecycle, not a fail-closed
+        # new entrypoint. The existing atomic docker/podman lifecycle +
+        # data-capabilities gates (declared in pr-gate-coverage.json) must resolve
+        # it, never leave it unresolved.
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        result = planner.plan(
+            diff([{'status': 'modified',
+                   'path': 'internal/runtimeresourceapi/handler.go'}]),
+            requirements, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'], result)
+        self.assertIn('atomic/docker/lifecycle', result['selected_gates'], result)
+        self.assertIn('atomic/podman/lifecycle', result['selected_gates'], result)
 
     def test_candidate_coverage_cannot_change_trusted_catalog_mapping(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
