@@ -45,7 +45,7 @@ Laufzeit- und Host-Voraussetzungen:
   Verifikation verwendet.
 - **Lokale Laufzeit.** Zur Bereitstellung der gemanagten Compose-Dienste ist ein laufendes
   Docker- oder Podman-Laufzeitsystem erforderlich (zur rootless Einrichtung
-  [Losgeht's](../tutorials/getting-started.md), EN `[getting started](getting-started.md)`).
+  [Los geht’s](../tutorials/getting-started.md)).
 
 Wenn BaseHarbor die CI-Qualifizierung für diesen Provider ausführt, wählt der Lauf exakt eine
 Container-Runtime. Bei `BASEHARBOR_TEST_RUNTIME=docker` (Runtime dieser Akzeptanzsuite) muss das
@@ -53,7 +53,6 @@ Hostsystem eine rootless Docker-Engine bereitstellen; der Lauf bereitet sie übe
 `scripts/ci-core-rootless-runtime.sh` vor (Installation von `docker-ce-rootless-extras` für
 `dockerd-rootless-setuptool.sh` und Einrichtung des rootless Daemons). Die Akzeptanzprüfung
 verifiziert danach einen echten S3-Schreib/Lese/Lösch-Vorgang über die Laufzeit und listet den
-Bucket mit dem SeaweedFS-`weed shell`-Befehl in seinem Container. Dieses Dokument ändert keine
-Produkt- oder CI-Dateien; es trägt nur die dokumentierten Voraussetzungen nach.
+Bucket mit dem SeaweedFS-`weed shell`-Befehl in seinem Container.
 
 [Kanonische Anleitung (EN)](https://mcpdev80.github.io/baseharbor/how-to/object-storage/).

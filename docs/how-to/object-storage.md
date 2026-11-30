@@ -47,7 +47,7 @@ runtime prerequisites apply:
   (hard-coded in `internal/objectstorage/seaweedfs.go` as `ProviderImage`). Its container entry
   point exposes the `weed` binary, which the provider uses for management and verification.
 - **Local runtime.** A running Docker or Podman runtime is required to provision the managed
-  Compose services (`[getting started](getting-started.md)` covers the rootless setup).
+  Compose services. See [Getting started](../tutorials/getting-started.md) for the rootless setup.
 
 When BaseHarbor runs its CI qualification for this provider, the run selects exactly one
 container runtime. With `BASEHARBOR_TEST_RUNTIME=docker` (the runtime for this acceptance suite)
@@ -55,5 +55,4 @@ the host must provide a rootless Docker engine; the suite prepares it via
 `scripts/ci-core-rootless-runtime.sh`, which installs `docker-ce-rootless-extras` (for
 `dockerd-rootless-setuptool.sh`) and configures the rootless daemon. The acceptance test then
 verifies a real S3 write/read/delete through the runtime and lists the bucket with the SeaweedFS
-`weed shell` command inside its container. No product code or CI workflow is changed by this
-document; it records the documented prerequisites only.
+`weed shell` command inside its container.
