@@ -135,6 +135,8 @@ Normal branch pushes start no tests. Draft PRs run minimal changed-scope checks.
 
 The release PR selects checks from the prior published release to the candidate, including changed dependency pins. Retry failed or incomplete gates and invalidate previous passes only when relevant inputs change or cannot be verified. The tag verifies the successful release PR and publishes its qualified artifacts. There is no all-gates default.
 
+When a CI failure blocks product work, track the CI repair as its own planning task and link the affected task through `depends_on`. Keep a task in `wait` only while that linked task is unaccepted; do not use a free-text CI hold as a substitute. After the dependency is accepted, run the planning renderer and validator: it returns the dependent task to `planned`, from which normal release and dependency rules derive `ready`. Dropped dependencies or unaccepted replacements do not make work ready.
+
 ## Development process
 
 `develop` integrates the next release and `main` holds released source; the authoritative branch and release model lives in [Releases and versioning](reference/releases.md). Each unit of work lands as its own small branch and pull request against its declared target. At feature freeze, the current release stabilizes on `release/vX.Y.Z` while the next version continues on `develop`. Independently maintained older versions use their own target lines. Pre-Release inputs, retry decisions and concurrency are scoped to the target release. Explicit cross-line PRs carry fixes only where the change applies. v0.4.25 followed the former shared-branch process ([PR #881](https://github.com/mcpdev80/baseharbor/pull/881)).
