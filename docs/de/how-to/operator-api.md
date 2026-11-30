@@ -238,8 +238,7 @@ Tenant-Kontext ab, niemals aus dem Request-Body:
 - Der Tenant stammt vom authentifizierten Operator-`tenancy`-Kontext
   (`scopeResolverFromContext`); dieser liest den geprüften Operator-Realm und
   lehnt eine fehlende oder nicht gebundene Anfrage ab (`ws.ErrDenied`).
-- Das im Request übergebene Workstation-`station`-Label wird syntaktisch gegen
-  den Tenant-Scope validiert; ein nicht syntaktisch gültiges Label wird abgewiesen.
+- Das im Request übergebene `station`-Label ist ein angefragtes, neutrales Label, das syntaktisch gegen den Tenant-Scope validiert wird; ein nicht syntaktisch gültiges Label wird abgewiesen. Die Prüfung ist eine syntaktische Validierung gegen den Tenant, keine Eigentumsprüfung; sie setzt weder eine bestehende Station noch eine Installation voraus und behauptet sie auch nicht.
 
 `installation_id` ist **KEIN** Tenant-Selector: Tenant/Scope werden aus dem
 authentifizierten Operator-Kontext abgeleitet, und das übergebene `station`-Label
@@ -251,7 +250,7 @@ Installation durch Setzen des Feldes nicht wählen oder ändern.
 ```json
 {
   "installation_id": "<tenant-uuid>",
-  "station": "<workstation-owned-station-label>",
+  "station": "<station-label>",
   "certificate_ttl_seconds": 86400
 }
 ```
@@ -259,7 +258,7 @@ Installation durch Setzen des Feldes nicht wählen oder ändern.
 | Feld | Zweck |
 | --- | --- |
 | `installation_id` | Vom Workstation-Client übergebenes Installations-Label; **kein** Selector. Die Installation wird aus dem authentifizierten Operator abgeleitet (siehe oben). |
-| `station` | Workstation-eigenes Label. Syntaktisch gegen den Tenant-Scope validiert; ein nicht syntaktisch gültiges Label wird abgewiesen. |
+| `station` | Angefragtes, neutrales Label. Syntaktisch gegen den Tenant-Scope validiert; ein nicht syntaktisch gültiges Label wird abgewiesen. Die Prüfung ist eine syntaktische Validierung gegen den Tenant, keine Eigentumsprüfung; sie setzt weder eine bestehende Station noch eine Installation voraus und behauptet sie auch nicht. |
 | `certificate_ttl_seconds` | Angefragte Zertifikats-Lebensdauer in Sekunden. Positiv und auf fünf Jahre (`MaxCertificateTTL`) begrenzt; alles außerhalb des Fensters schlägt fehl. |
 
 ### Response

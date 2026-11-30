@@ -231,8 +231,11 @@ never from the request body:
 - The installation tenant comes from the authenticated operator's
   `tenancy` context (`scopeResolverFromContext`), which reads the verified
   operator realm and rejects a missing or unscoped caller (`ws.ErrDenied`).
-- The workstation-owned `station` label in the request is syntactically validated
-  against that tenant; an invalid or malformed label fails closed.
+- The `station` label in the request is a requested, neutral label validated
+  only for syntax against that tenant's scope; an invalid or malformed label
+  fails closed. The validation is a syntactic check against the tenant, not an
+  ownership check: it neither requires nor asserts that a matching station or
+  installation already exists.
 
 The installation tenant comes from the authenticated operator context and the
 supplied station label is validated syntactically against it. A caller cannot
@@ -243,7 +246,7 @@ choose or change the installation by setting the field.
 ```json
 {
   "installation_id": "<tenant-uuid>",
-  "station": "<workstation-owned-station-label>",
+  "station": "<station-label>",
   "certificate_ttl_seconds": 86400
 }
 ```
@@ -251,7 +254,7 @@ choose or change the installation by setting the field.
 | Field | Purpose |
 | --- | --- |
 | `installation_id` | Tenant label the workstation reports; it is **not** a selector. The installation is bound from the authenticated operator (see above). |
-| `station` | Workstation-owned label. Syntactically validated against the authenticated tenant; an invalid label fails closed. |
+| `station` | Requested, neutral label. Syntactically validated against the authenticated tenant scope; an invalid label fails closed. The check is a syntactic validation against the tenant, not an ownership check — it neither requires nor asserts a matching station. |
 | `certificate_ttl_seconds` | Requested certificate lifetime in seconds. Positive and capped at five years (`MaxCertificateTTL`); anything outside the window fails closed. |
 
 ### Response
