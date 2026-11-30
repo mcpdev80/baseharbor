@@ -856,9 +856,12 @@ class CoverageCatalogTests(unittest.TestCase):
             else:
                 if source.exists():
                     source.unlink()
-                add_args = ["add", "-A", "--", "internal/metrics/perses_dashboard_provision.go"]
-            subprocess.run(["git", "-C", dst, *add_args], check=True,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    add_args = ["add", "-u", "--", "internal/metrics/perses_dashboard_provision.go"]
+                else:
+                    add_args = None
+            if add_args:
+                subprocess.run(["git", "-C", dst, *add_args], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             staged = subprocess.run(["git", "-C", dst, "diff", "--cached", "--quiet"])
             if staged.returncode:
                 subprocess.run(["git", "-C", dst, "-c", "user.name=Test",
