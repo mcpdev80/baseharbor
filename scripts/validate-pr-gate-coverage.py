@@ -77,6 +77,61 @@ def resolve_covered_gates(changed_paths: list[str], coverage: dict,
     return selected_gates, unresolved
 
 
+def candidate_source_missing(
+    changed_paths: list[str],
+    coverage: dict,
+    tree: set[str] | str | None = None,
+) -> list[str]:
+    """Changed source rows whose declared file is absent from the candidate tree.
+
+    A coverage row whose exact component path matches a changed path, or whose
+    package root longest-prefix-absorbs that path, names a source the catalog
+    claims to own. If that path is not present in the candidate tree, the row
+    is a ghost: it still selects its declared gate by longest-prefix absorption,
+    silently mapping an absent or typo'd file into a parent gate. This returns
+    those paths so the caller can fail loud instead of absorbing a missing
+    source, while a source present in the same candidate keeps selecting its
+    declared gate.
+
+    ``tree`` selects how presence is decided:
+
+    * ``None`` — no filesystem given. A changed path the diff lists as changed is
+      present by definition, so the guard only reports a declared source row
+      whose changed path is *not* among the reported changed paths (a typo'd or
+      renamed file still absorbed by a parent package).
+    * an empty ``set`` — no filesystem and no changed paths, so every declared
+      source is reported absent.
+    * a path root string — the candidate checkout directory; a source is present
+      when its declared path exists at that root.
+    """
+    if isinstance(tree, str):
+        root = Path(tree)
+        base = str(root) + "/"
+        present = {
+            str(rel)[len(base):].replace("\\", "/")
+            for rel in root.rglob("*") if rel.is_file()
+        }
+    elif tree is None:
+        present = {p for p in changed_paths if isinstance(p, str) and p}
+    else:
+        present = set(tree)
+    packages = coverage.get("packages", [])
+    components = coverage.get("components", [])
+    missing: list[str] = []
+    for changed in changed_paths:
+        if not isinstance(changed, str) or not changed or changed in present:
+            continue
+        owners = [row for row in components
+                  if isinstance(row, dict) and row.get("path") == changed]
+        if not owners:
+            owners = [row for row in packages if isinstance(row, dict)
+                      and isinstance(row.get("path"), str)
+                      and changed.startswith(row["path"].rstrip("/") + "/")]
+        if owners:
+            missing.append(changed)
+    return missing
+
+
 def unresolved_source_error(unowned: list[str]) -> str:
     """Build the fail-loud message for a changed source with no catalog entry.
 
