@@ -1,4 +1,5 @@
 """Normal release selection preserves every required check and rejects unknown ones."""
+import fnmatch
 import importlib.util
 import json
 import shutil
@@ -6,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).parent
 spec = importlib.util.spec_from_file_location('release_check_plan', ROOT / 'pre-release-check-plan.py')
@@ -16,13 +18,125 @@ spec.loader.exec_module(plan)
 class ReleaseCheckPlanTests(unittest.TestCase):
     def setUp(self):
         self.inventory = json.loads((ROOT / 'release-requirements.json').read_text())
+        self.coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        self.impact = json.loads((ROOT / 'pre-release-runtime-impact.json').read_text())
 
-    def test_every_required_check_is_scheduled_without_reuse(self):
-        for release in self.inventory['releases']:
-            with self.subTest(release=release):
-                matrices = plan.select(self.inventory, release)
-                expected = sum(release in g['required_for'] for g in self.inventory['gates'])
-                self.assertEqual(expected, sum(len(values) for values in matrices.values()))
+    def affected(self, paths=(), demo_paths=(), **routes):
+        return plan.affected_gates(paths, demo_paths, self.inventory, 'v0.4.28',
+                                   self.coverage, self.impact, **routes)
+
+    def test_missing_selection_is_not_a_full_run(self):
+        with self.assertRaisesRegex(ValueError, 'explicit gate selection'):
+            plan.select(self.inventory, 'v0.4.28')
+        self.assertEqual(0, sum(map(len, plan.select(self.inventory, 'v0.4.28', 'none').values())))
+
+    def test_new_release_can_inherit_affected_gate_catalog_without_own_gates(self):
+        inventory = json.loads((ROOT / 'release-requirements.json').read_text())
+        inventory['releases'].append('v0.4.29')
+        inventory.setdefault('inherit_affected_gate_coverage', {})['v0.4.29'] = 'v0.4.28'
+        self.assertFalse(any('v0.4.29' in row.get('required_for', [])
+                             for row in inventory['gates']))
+        selected = plan.select(inventory, 'v0.4.29', 'atomic/docker/failure')
+        self.assertEqual(['failure'], selected['light_docker'])
+
+    def test_release_docs_change_does_not_select_runtime(self):
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        impact = json.loads((ROOT / 'pre-release-runtime-impact.json').read_text())
+        self.assertEqual([], plan.affected_gates(
+            ['CHANGELOG.md', 'docs/releases/v0.4.28.md'], [], self.inventory,
+            'v0.4.28', coverage, impact))
+
+    def test_browser_and_ha_follow_concrete_inputs(self):
+        self.assertNotIn('integration/static/browser-terminal',
+                         self.affected(['internal/application/perses_management_ui.go']))
+        self.assertIn('integration/static/browser-terminal',
+                      self.affected(['internal/machinehttp/terminal.go']))
+        self.assertNotIn('ha/docker/observability',
+                         self.affected(['internal/telemetry/otlp_interaction_trace.go']))
+        self.assertIn('ha/docker/observability', self.affected(['internal/logs/realization.go']))
+        self.assertIn('ha/podman/observability', self.affected(['internal/traces/tempo_ha.go']))
+
+    def test_ha_observability_provider_inputs_are_exact(self):
+        ha = {'ha/docker/observability', 'ha/podman/observability'}
+        provider_paths = {
+            'prometheus': 'internal/metrics/prometheus_ha_runtime_integration_test.go',
+            'loki': 'internal/logs/loki_ha_runtime_integration_test.go',
+            'tempo': 'internal/traces/tempo_ha.go',
+            'otel': 'internal/telemetry/otlp_ha_runtime_integration_test.go',
+        }
+        for provider, path in provider_paths.items():
+            with self.subTest(provider=provider):
+                patterns = self.impact['ha_observability_inputs'][provider]
+                self.assertTrue(any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns))
+                self.assertEqual(ha, set(self.affected([path])) & ha)
+        self.assertEqual(set(), set(self.affected(
+            ['internal/telemetry/otlp_interaction_trace.go'])) & ha)
+
+    def test_perses_smoke_replacement_uses_its_declared_native_source(self):
+        sources = ['internal/application/perses_runtime.go',
+                   'internal/application/perses_runtime_test.go']
+        self.assertEqual(['native/docker/perses-runtime-smoke'],
+                         plan.load_coverage_resolver().resolve_native_checks(sources, self.coverage))
+        self.assertTrue(plan.requires_perses_runtime(sources, self.coverage))
+        self.assertFalse(plan.requires_perses_runtime(
+            ['internal/telemetry/otlp_interaction_trace.go'], self.coverage))
+
+    def test_demo_reporting_requires_the_reporter_input(self):
+        self.assertFalse(plan.requires_demo_reporting(['tests/lib.sh']))
+        self.assertTrue(plan.requires_demo_reporting(['scripts/report.sh']))
+
+    def test_unknown_runtime_source_fails_closed_without_runtime_fallback(self):
+        with self.assertRaisesRegex(ValueError, 'precise routing'):
+            self.affected(['internal/unowned/release_behavior.go'])
+
+    def test_actionlint_config_requires_workflow_ci(self):
+        self.assertTrue(plan.requires_workflow_ci(['.github/actionlint.yaml']))
+        self.assertFalse(plan.requires_workflow_ci(['docs/releases/v0.4.28.md']))
+
+    def test_unchanged_provider_tests_are_not_added_to_other_provider_checks(self):
+        self.assertEqual(['atomic/docker/mongodb-runtime', 'atomic/podman/mongodb-runtime'],
+                         self.affected(['internal/application/mongodb_management_ui_integration_test.go']))
+
+    def test_core_bootstrap_runtime_test_selects_its_own_workflow_both_engines(self):
+        self.assertTrue({'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap'}
+                        .issubset(self.affected(['cmd/baha/core_installation_runtime_test.go'])))
+
+    def test_reviewed_workflow_transition_matches_real_release_blobs(self):
+        path = '.github/workflows/pre-release-runtime-suite.yml'
+        routes = self.impact['reviewed_core_gate_exclusions']
+        with patch.object(plan, 'git', side_effect=[
+                b'fe72c7fd763d154079c873fae588a5726fe98e61',
+                b'bf9e16a0f2da0f45be978d387e18bed18007c11a']):
+            self.assertEqual({path: routes[path]['gates']},
+                             plan.reviewed_transitions([path], 'v0.4.27', 'HEAD', routes))
+
+    def test_core_review_excludes_the_workflow_source_only(self):
+        workflow = '.github/workflows/pre-release-runtime-suite.yml'
+        cases = self.impact['reviewed_core_gate_exclusions'][workflow]['gates']
+        self.assertIn('atomic/docker/failure', self.affected([workflow]))
+        self.assertNotIn('atomic/docker/failure', self.affected(
+            [workflow], core_exclusions={workflow: cases}))
+        self.assertIn('atomic/docker/failure', self.affected(
+            [workflow], ['tests/failure/run.sh'], core_exclusions={workflow: cases}))
+
+    def test_reviewed_demo_reporting_transition_does_not_select_runtime(self):
+        path = 'tests/lib.sh'
+        route = self.impact['reviewed_demo_changes'][path]
+        with patch.object(plan, 'git', side_effect=[route['from_blob'].encode(), route['to_blob'].encode()]):
+            overrides = plan.reviewed_transitions(
+                [path], 'old', 'new', self.impact['reviewed_demo_changes'])
+        self.assertEqual({path: []}, overrides)
+        self.assertFalse(plan.requires_demo_reporting([path]))
+        self.assertEqual([], self.affected(demo_paths=[path, 'scripts/report.sh'], demo_overrides=overrides))
+        with patch.object(plan, 'git', side_effect=[route['from_blob'].encode(), b'unreviewed']):
+            self.assertEqual({}, plan.reviewed_transitions(
+                [path], 'old', 'new', self.impact['reviewed_demo_changes']))
+        with self.assertRaisesRegex(ValueError, 'Demo:tests/lib.sh'):
+            self.affected(demo_paths=[path])
+
+    def test_ci_sources_do_not_select_duplicate_runtime_gate(self):
+        self.assertNotIn('atomic/static/ci-fast-check',
+                         self.affected(['scripts/ci-fast-check.sh', 'scripts/test_pre_release_check_plan.py']))
 
     def test_targeted_selection_runs_only_requested_checks(self):
         result = plan.select(self.inventory, 'v0.4.26', 'atomic/docker/lifecycle,integration/static/live-console')
@@ -64,7 +178,8 @@ class ReleaseCheckPlanTests(unittest.TestCase):
             })
             (temp / 'release-requirements.json').write_text(json.dumps(inventory))
             result = subprocess.run(
-                ['python3', str(temp / 'pre-release-check-plan.py'), '--tag', 'v0.4.28'],
+                ['python3', str(temp / 'pre-release-check-plan.py'), '--tag', 'v0.4.28',
+                 '--only-gates', 'atomic/static/test-uncatalogued'],
                 text=True, capture_output=True, check=False,
             )
         self.assertNotEqual(0, result.returncode)
@@ -77,7 +192,7 @@ class ReleaseCheckPlanTests(unittest.TestCase):
                 plan.select(self.inventory, 'v0.4.26', request)
         self.inventory['gates'].append({'id':'atomic/docker/new-unimplemented-check','required_for':['v0.4.26']})
         with self.assertRaisesRegex(ValueError, 'missing release-suite executor'):
-            plan.select(self.inventory, 'v0.4.26')
+            plan.select(self.inventory, 'v0.4.26', 'atomic/docker/new-unimplemented-check')
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Run candidate-added validation checks without making them merge-required."""
+"""Run candidate-added validation checks in addition to the trusted base plan."""
 import argparse
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -50,7 +51,7 @@ def report(path, lines):
     print(text, end='')
     if path:
         with path.open('a') as summary:
-            summary.write('## Candidate-added checks (advisory)\n\n')
+            summary.write('## Candidate-added checks\n\n')
             summary.write(text)
 
 
@@ -60,6 +61,7 @@ def main(argv=None):
     parser.add_argument('--diff', type=Path, required=True)
     parser.add_argument('--repository', type=Path, default=Path('.'))
     parser.add_argument('--summary', type=Path)
+    parser.add_argument('--workflow-jobs', type=Path, required=True)
     args = parser.parse_args(argv)
     root = args.repository.resolve()
     try:
@@ -70,7 +72,10 @@ def main(argv=None):
         for field in ('target_base_sha', 'head_sha', 'integration_sha'):
             if base_plan.get(field) != diff.get(field):
                 raise ValueError('candidate/base plan input mismatch for ' + field)
-        environment = os.environ.copy()
+        environment = {name: value for name, value in os.environ.items()
+                       if name not in {'GITHUB_OUTPUT', 'GITHUB_ENV', 'GITHUB_PATH',
+                                       'GITHUB_STEP_SUMMARY', 'GITHUB_STATE', 'GH_TOKEN', 'GITHUB_TOKEN'}
+                       and not name.startswith('ACTIONS_')}
         environment.update({
             'BASE_SHA': base_plan['target_base_sha'],
             'HEAD_SHA': base_plan['head_sha'],
@@ -80,10 +85,15 @@ def main(argv=None):
                         '--diff', str(args.diff.resolve()),
                         '--requirements', str(root / 'scripts/release-requirements.json'),
                         '--mapping', str(root / 'scripts/pr-gate-map-v1.json')]
+        help_result = run(plan_command[:2] + ['--help'], root, environment)
+        if help_result.returncode == 0 and '--candidate-coverage' in help_result.stdout:
+            plan_command.extend(['--candidate-coverage', str(root / 'scripts/pr-gate-coverage.json')])
+        if base_plan.get('ci_policy_migration') is True:
+            plan_command.append('--approved-ci-migration')
         planned = run(plan_command, root, environment)
         if planned.returncode:
             report(args.summary, [
-                'Candidate planner: FAIL (the required base plan is unaffected).',
+                'Candidate planner: FAIL.',
                 'Candidate plan reproduction: `python3 scripts/pr-gate-plan.py --diff pr-diff.json`.',
                 '```text', planned.stdout.rstrip(), '```',
             ])
@@ -105,17 +115,47 @@ def main(argv=None):
                 not isinstance(base_gates, list) or
                 not all(isinstance(gate, str) for gate in base_gates)):
             raise ValueError('plan selected gates must be string lists')
-        gates = sorted(set(candidate_gates) - set(base_gates))
+        gates = sorted(set(candidate_gates) - set(base_gates)
+                       - set(base_plan.get('deferred_integration_gates', [])))
+        helper = Path(__file__).with_name('pr-candidate-gate-dispatch.py')
+        spec = importlib.util.spec_from_file_location('candidate_gate_dispatch', helper)
+        dispatch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dispatch)
+        base_tree = set(subprocess.check_output(
+            ['git', 'ls-tree', '--name-only', base_plan['target_base_sha'], '--', dispatch.MANIFEST],
+            cwd=root, text=True).splitlines())
+        if dispatch.MANIFEST in base_tree:
+            base_manifest = dispatch.load_manifest(subprocess.check_output(
+                ['git', 'show', base_plan['target_base_sha'] + ':' + dispatch.MANIFEST],
+                cwd=root, text=True))
+        else:
+            base_manifest = {}
+        candidate_manifest = dispatch.load_manifest((root / dispatch.MANIFEST).read_text())
+        changed = {row[key] for row in diff['changes']
+                   for key in ('path', 'old_path', 'new_path') if key in row}
+        selected = dispatch.required_gates(base_manifest, candidate_manifest, changed, gates)
+        workflow_jobs = sorted({check['target'] for gate in selected for check in gate['checks']
+                                if check['kind'] == 'workflow_job'})
+        args.workflow_jobs.write_text(json.dumps(workflow_jobs))
+        typed_failed = []
+        typed_executed = set()
+        for gate in selected:
+            for check in gate['checks']:
+                key = json.dumps(check, sort_keys=True)
+                if check['kind'] == 'workflow_job' or key in typed_executed:
+                    continue
+                typed_executed.add(key)
+                if not dispatch.execute(check, root, environment):
+                    typed_failed.append(gate['id'] + ': ' + check['name'])
+        if typed_failed:
+            raise ValueError('candidate tests absent, skipped or failed: ' + ', '.join(typed_failed))
         if not checks:
-            lines = ['No candidate-added validation checks. The trusted base plan remains the only merge requirement.']
-            if gates:
-                lines.extend(['', 'Candidate-added native gates are advisory: ' + ', '.join(gates),
-                              'Exercise them in candidate workflow jobs; do not add them to PR Selected Checks.'])
-            report(args.summary, lines)
+            report(args.summary, ['Candidate checks selected: ' +
+                                  (', '.join(gate['id'] for gate in selected) or 'none')])
             return 0
 
-        lines = ['The trusted base plan remains the only merge requirement.',
-                 'Candidate-added validation checks run here as advisory checks.']
+        lines = ['The trusted base plan remains mandatory.',
+                 'Candidate-added validation checks are required.']
         results = execute_checks(checks, root, environment)
         for result in results:
             status = 'PASS' if result['returncode'] == 0 else 'FAIL'
@@ -124,14 +164,11 @@ def main(argv=None):
             if result['output'].strip():
                 lines.extend(['', '```text', result['output'].rstrip(), '```'])
         failed = any(result['returncode'] != 0 for result in results)
-        if gates:
-            lines.extend(['', 'Candidate-added native gates are advisory: ' + ', '.join(gates),
-                          'Exercise them in candidate workflow jobs; do not add them to PR Selected Checks.'])
         report(args.summary, lines)
         return 1 if failed else 0
-    except (OSError, ValueError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         report(args.summary, [
-            'Candidate advisory setup/planning: FAIL (the required base plan is unaffected).',
+            'Candidate validation setup/planning: FAIL.',
             'Inspect the candidate plan input and reproduce with `scripts/ci-fast-check.sh`.',
             '```text', str(error), '```',
         ])
