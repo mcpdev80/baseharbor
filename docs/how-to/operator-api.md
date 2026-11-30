@@ -254,7 +254,7 @@ choose or change the installation by setting the field.
 | Field | Purpose |
 | --- | --- |
 | `installation_id` | Tenant label the workstation reports; it is **not** a selector. The installation is bound from the authenticated operator (see above). |
-| `station` | Requested, neutral label. Syntactically validated against the authenticated tenant scope; an invalid label fails closed. The check is a syntactic validation against the tenant, not an ownership check — it neither requires nor asserts a matching station. |
+| `station` | Requested, neutral label. Syntactically validated against the authenticated tenant scope; an invalid label fails closed. The check is a syntactic validation against the tenant, not an ownership check — it neither requires nor asserts that a matching station or installation already exists. |
 | `certificate_ttl_seconds` | Requested certificate lifetime in seconds. Positive and capped at five years (`MaxCertificateTTL`); anything outside the window fails closed. |
 
 ### Response
