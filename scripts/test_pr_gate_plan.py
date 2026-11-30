@@ -2760,7 +2760,7 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 self.assertTrue(result['package_validation_required'])
                 self.assertEqual([], result['selected_gates'])
 
-    def test_cataloged_ordinary_source_cannot_be_restored_by_candidate_coverage(self):
+    def test_candidate_coverage_cannot_change_trusted_catalog_mapping(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
         trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
         candidate = {
@@ -2778,8 +2778,18 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
             requirements, MAP, candidate_coverage=candidate)
         self.assertEqual('resolved', result['coverage_status'], result)
         self.assertTrue(result['package_validation_required'])
-        self.assertEqual([], result['selected_gates'])
+        self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
         self.assertEqual([], result['unresolved_coverage'])
+
+    def test_deployment_record_keeps_trusted_lifecycle_coverage(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        result = planner.plan(
+            diff([{'status': 'modified', 'path': 'cmd/baha/deployment_record.go'}]),
+            requirements, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual(['atomic/docker/lifecycle'], result['selected_gates'])
+        self.assertIn('deployment-package-tests', self.check_ids(result))
+        self.assertTrue(result['package_validation_required'])
 
     def test_security_runtime_and_ci_policy_sources_do_not_use_package_fallback(self):
         for path in ('cmd/baha/dev_access.go',
@@ -2833,12 +2843,12 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
         ids = self.check_ids(result)
         self.assertEqual('resolved', result['coverage_status'], result)
         self.assertTrue(result['package_validation_required'])
-        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/docker/guided'],
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/docker/guided',
+                          'atomic/docker/lifecycle'],
                          result['selected_gates'])
         self.assertIn('ci-policy', ids)
         self.assertIn('ci-executor-tests', ids)
         self.assertIn('pr-planner-tests', ids)
-        self.assertNotIn('atomic/docker/lifecycle', result['selected_gates'])
         self.assertFalse(planner.auto_package_source(
             'cmd/baha/app_remote_candidate_consent_native_test.go'))
 

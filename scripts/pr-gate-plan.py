@@ -1812,6 +1812,15 @@ def auto_package_source(path):
     return True
 
 
+def has_generic_planner_route(path, reasons):
+    """Permit package fallback only for the planner's generic catch-alls."""
+    labels = [reason[len(path) + 2:] for reason in reasons
+              if isinstance(reason, str) and reason.startswith(path + ': ')]
+    return bool(labels) and all(
+        label in ('unresolved', 'cli-unresolved-runtime-impact')
+        for label in labels)
+
+
 # Exact reviewed terminal-only follow-up, PR #1667. This is deliberately
 # head- and path-pinned: future Rootless Docker setup changes still require
 # their declared native Docker guided gate. The existing CLI unit, build,
@@ -1984,16 +1993,17 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         _base_catalog_document(target_base, repository))
                     statuses.update((p, 'deleted') for p in pending
                                     if _covered_by_catalog(p, base_roots))
-            # Ordinary product sources use affected-package validation instead
-            # of inheriting broad runtime gates from a containing catalog row.
-            # This decision is made by the trusted-base planner; candidate
-            # coverage cannot add runtime authority back for these paths.
+            # Start with exact trusted ownership. The package fallback applies
+            # only to otherwise-unowned product sources that reached one of
+            # the planner's generic catch-alls; it never overrides a catalog
+            # row or a path-specific impact rule.
+            _, initially_unowned = _coverage_module().resolve_covered_gates(
+                paths, coverage, statuses)
+            initial_source_unowned = _coverage_module().runtime_unowned(initially_unowned)
             auto_sources = {
-                change.get(key)
-                for change in diff.get('changes', [])
-                if isinstance(change, dict) and change.get('status') in ('added', 'modified')
-                for key in ('path', 'new_path')
-                if isinstance(change.get(key), str) and auto_package_source(change[key])
+                path for path in initial_source_unowned
+                if auto_package_source(path) and
+                has_generic_planner_route(path, result['reasons'])
             }
             catalog_paths = [path for path in paths if path not in auto_sources]
             covered, unowned = _coverage_module().resolve_covered_gates(
@@ -2005,9 +2015,14 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # legacy-handled paths stay out of this guard.
             source_unowned = _coverage_module().runtime_unowned(unowned)
             if candidate_coverage is not None:
+                # Candidate additions may offer routes only for sources that
+                # have no trusted-base owner; they cannot extend or replace
+                # surfaces already assigned by the trusted catalog.
+                candidate_sources = [path for path in source_unowned
+                                     if path in catalog_paths]
                 coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements,
-                    catalog_paths)
+                    candidate_sources)
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
