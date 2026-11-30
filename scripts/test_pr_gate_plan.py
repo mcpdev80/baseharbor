@@ -2760,6 +2760,27 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 self.assertTrue(result['package_validation_required'])
                 self.assertEqual([], result['selected_gates'])
 
+    def test_cataloged_ordinary_source_cannot_be_restored_by_candidate_coverage(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        candidate = {
+            'schema': trusted['schema'],
+            'release': trusted['release'],
+            'components': [{
+                'id': 'candidate.app.apply',
+                'path': 'cmd/baha/app_apply.go',
+                'surfaces': ['source.gate.atomic.podman.lifecycle'],
+            }],
+            'native_checks': [],
+        }
+        result = planner.plan(
+            diff([{'status': 'modified', 'path': 'cmd/baha/app_apply.go'}]),
+            requirements, MAP, candidate_coverage=candidate)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertTrue(result['package_validation_required'])
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual([], result['unresolved_coverage'])
+
     def test_security_runtime_and_ci_policy_sources_do_not_use_package_fallback(self):
         for path in ('cmd/baha/dev_access.go',
                      'internal/apierror/scrub.go',
