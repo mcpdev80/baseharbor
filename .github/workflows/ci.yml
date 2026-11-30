@@ -987,8 +987,12 @@ jobs:
               raise SystemExit('matrix selected a validation absent from trusted plan')
           scope = 'full' if 'go-unit-tests' in requested else (
               'cli' if 'cli-package-tests' in requested else 'none')
+          # `workflow_policy` already runs this exact policy on every
+          # non-draft PR candidate, and PR Selected Checks requires that job.
+          # Keep the trusted-plan ID, but do not execute the same command again
+          # in the parallel validation matrix.
           remaining = [row for row in rows
-                       if row['check'] not in ('go-unit-tests', 'cli-package-tests')]
+                       if row['check'] not in ('go-unit-tests', 'cli-package-tests', 'ci-policy')]
           if not remaining:
               remaining = [{'check': 'not-required'}]
           shards = ['cli-0', 'cli-1', 'cli-2', 'cli-3']
