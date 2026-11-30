@@ -153,6 +153,8 @@ func (c *Command) Execute(ctx context.Context, args []string, out, errOut io.Wri
 	// a runnable parent. A bare flag to a namespace with a default Run (e.g.
 	// `baha target --json`) still flows through the Run and is not treated as a
 	// subcommand, so the guard only fires for a command token, never a flag.
+	// The UsageError (not a raw error) keeps the exit-2 + suggestion contract
+	// the runnable-parent fix guarantees for unknown subcommands.
 	if args[0] != "" && !strings.HasPrefix(args[0], "-") && len(c.Children) > 0 && c.Run != nil {
 		hint := buildUnknownCommandHint(c, args[0])
 		return &UsageError{
