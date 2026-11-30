@@ -159,6 +159,13 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         outputs['light_docker_count'] = '1'
         outputs['light_docker_execute_count'] = '1'
         outputs['tag'] = 'v0.4.26'
+        outputs.update({
+            'bootstrap_docker_count': '0', 'bootstrap_podman_count': '0',
+            'coreless_docker_count': '0', 'coreless_podman_count': '0',
+            'integration_count': '0', 'format_required': 'false', 'tests_required': 'false',
+            'docs_execute': 'false', 'workflow_execute': 'false',
+            'demo_reporting_required': 'false', 'perses_required': 'false',
+        })
         outputs['integration'] = '[]'
         required = {'source', 'runtime_candidate', 'runtime_light_gates', 'runtime_heavy_gates',
                     'ha_groups', 'runtime_light_gates_docker'}
@@ -175,7 +182,15 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
                 env={**os.environ, 'JOB_RESULTS':json.dumps(candidate)}, capture_output=True, text=True)
             self.assertEqual(completed.returncode == 0, result == 'success', completed.stderr)
 
-    def test_v0427_native_greenfield_matrix_has_eight_real_cli_cells(self):
+        for missing in ['format_required', 'tests_required', 'docs_execute', 'workflow_execute',
+                        'demo_reporting_required', 'perses_required']:
+            candidate = copy.deepcopy(jobs)
+            candidate['source']['outputs'].pop(missing)
+            completed = subprocess.run(['bash', '-euo', 'pipefail', '-c', finalizer],
+                env={**os.environ, 'JOB_RESULTS':json.dumps(candidate)}, capture_output=True, text=True)
+            self.assertNotEqual(completed.returncode, 0, missing)
+
+    def test_standalone_greenfield_workflow_has_eight_real_cli_cells(self):
         workflow = yaml.safe_load((self.source / '.github/workflows/nextjs-greenfield-e2e.yml').read_text())
         matrix = workflow['jobs']['greenfield-native']['strategy']['matrix']
         self.assertEqual(set(matrix['runtime']), {'docker', 'podman'})
@@ -190,12 +205,9 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         for guard in ('"impact-confirmation-required"', '"destructive"', '"confirmations_required"',
                       '"plan_id"', '"--confirm-candidate"', '"up", "--yes"'):
             self.assertIn(guard, apply_script)
-        pre_release = self.jobs['greenfield_native']
-        self.assertEqual(pre_release['uses'], './.github/workflows/nextjs-greenfield-e2e.yml')
-        self.assertIn('needs.source.outputs.candidate_sha', pre_release['with']['candidate_ref'])
-        self.assertIn('greenfield_native', self.jobs['checks']['needs'])
+        self.assertNotIn('greenfield_native', self.jobs['checks']['needs'])
 
-    def test_v0427_greenfield_apply_requests_typed_plan_and_binds_consent(self):
+    def test_greenfield_apply_requests_typed_plan_and_binds_consent(self):
         target = 'gf-podman-python'
         plan = {
             'version': 'baseharbor.provider-impact/v1',
@@ -234,46 +246,42 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         self.assertNotIn('BASEHARBOR_PROVIDER_CHANGE_CONSENT', calls[0][1])
         self.assertEqual(calls[1][1]['BASEHARBOR_PROVIDER_CHANGE_CONSENT'], expected_consent)
 
-    def test_v0427_greenfield_is_required_and_never_skip_green(self):
-        finalizer = self.jobs['checks']['steps'][0]['run']
-        outputs = {key: '0' for key in ['adoption_count', 'static_count', 'light_docker_count',
-                   'light_podman_count', 'heavy_docker_count', 'heavy_podman_count',
-                   'ha_docker_count', 'ha_podman_count', 'journey_count',
-                   'light_docker_execute_count', 'light_podman_execute_count',
-                   'heavy_docker_execute_count', 'heavy_podman_execute_count']}
-        outputs['integration'] = '[]'
-        outputs['tag'] = 'v0.4.27'
-        required = {'source', 'runtime_light_gates', 'runtime_heavy_gates',
-                    'ha_groups', 'greenfield_native'}
-        jobs = {key: {'result': 'success' if key in required else 'skipped'}
-                for key in self.jobs['checks']['needs']}
-        jobs['source']['outputs'] = outputs
-        for result in ['success', 'failure', 'cancelled', 'skipped', None]:
-            candidate = copy.deepcopy(jobs)
-            if result is None:
-                candidate.pop('greenfield_native')
-            else:
-                candidate['greenfield_native']['result'] = result
-            completed = subprocess.run(['bash', '-euo', 'pipefail', '-c', finalizer],
-                env={**os.environ, 'JOB_RESULTS': json.dumps(candidate), 'ONLY_GATES': ''},
-                capture_output=True, text=True)
-            self.assertEqual(completed.returncode == 0, result == 'success', completed.stderr)
+    def test_release_does_not_make_standalone_greenfield_a_required_job(self):
+        self.assertIn('greenfield-native', yaml.safe_load(
+            (self.source / '.github/workflows/nextjs-greenfield-e2e.yml').read_text())['jobs'])
+        self.assertNotIn('greenfield_native', self.jobs['checks']['needs'])
 
-    def test_release_executes_checks_on_the_exact_tag_instead_of_reusing_old_runs(self):
+    def test_release_reuses_only_exact_qualified_artifacts(self):
         release = yaml.safe_load((self.source / '.github/workflows/release.yml').read_text())
         jobs = release['jobs']
-        self.assertEqual(jobs['checks']['uses'], './.github/workflows/pre-release.yml')
-        self.assertEqual(jobs['checks']['with']['ref'], '${{ needs.tag.outputs.tag_sha }}')
-        self.assertEqual(jobs['tag']['outputs']['develop_sha'], '${{ steps.tag.outputs.develop_sha }}')
-        self.assertEqual(jobs['checks']['with']['develop_sha'], '${{ needs.tag.outputs.develop_sha }}')
-        self.assertIn('git merge-base --is-ancestor "$sha" "$develop_sha"',
-                      jobs['tag']['steps'][1]['run'])
-        self.assertIn('docs/reference/releases.md#hotfix-releases',
-                      jobs['tag']['steps'][1]['run'])
-        for job in ['runtime-image', 'release']:
-            self.assertIn('checks', jobs[job]['needs'])
-        self.assertNotIn('approval', jobs)
-        self.assertNotIn('evidence', jobs)
+        qualified_job = jobs['checks']
+        self.assertEqual(qualified_job['name'], 'Resolve the qualified Pre-Release')
+        self.assertNotIn('uses', qualified_job)
+        qualify = next(step for step in qualified_job['steps'] if step.get('id') == 'qualified')
+        run = qualify['run']
+        for marker in ('actions/workflows/ci.yml/runs', 'qualified-release-$TAG',
+                       'git rev-parse "$SHA^{tree}"', '.candidate == $head',
+                       '.tree == $tree', '.demo == $demo', '.pr == $pr',
+                       '.target == $target', 'PR · Main release checks',
+                       'PR · Maintenance release checks',
+                       'expected one merged release promotion PR',
+                       'No successful Pre-Release qualification'):
+            self.assertIn(marker, run)
+        for digest in ('archives', 'runtime'):
+            self.assertIn(f'(.{digest} | test("^[0-9a-f]{{64}}$"))', run)
+            self.assertIn(digest, qualified_job['outputs'])
+        publish = jobs['release']
+        self.assertEqual(publish['needs'], ['tag', 'checks'])
+        self.assertEqual(publish['name'], 'Publish the qualified artifacts')
+        download = next(step for step in publish['steps']
+                        if step.get('name') == 'Download the verified Pre-Release artifacts')
+        self.assertIn('needs.checks.outputs.run_id', str(download['env']))
+        self.assertIn('needs.checks.outputs.archives', str(download['env']))
+        self.assertIn('needs.checks.outputs.runtime', str(download['env']))
+        self.assertIn('sha256sum --strict -c -', download['run'])
+        self.assertNotIn('./.github/workflows/pre-release.yml', str(qualified_job))
+        tag_sha_expr = '$' + '{{ steps.tag.outputs.tag_sha }}'
+        self.assertEqual(jobs['tag']['outputs']['tag_sha'], tag_sha_expr)
         events = release.get('on', release.get(True))
         self.assertEqual(events['push'], {'tags': ['v*']})
         self.assertNotIn('pre_release_run_id', events['workflow_dispatch']['inputs'])
