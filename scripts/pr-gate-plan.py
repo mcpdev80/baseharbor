@@ -1569,6 +1569,14 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.add('atomic/docker/lifecycle')
             selected.add('atomic/podman/lifecycle')
+        elif path in {'internal/application/manifest_validation.go',
+                      'internal/application/runtime_identity_workload_test.go'}:
+            # Runtime permission manifest validation is a pure application
+            # policy check. The application package tests exercise the exact
+            # validation path; it does not change runtime lifecycle behavior,
+            # so do not select Docker/Podman lifecycle gates for this scope.
+            area = 'application-runtime-permission-manifest-validation'
+            require(CODE_CHECKS)
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
