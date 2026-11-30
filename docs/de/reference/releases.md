@@ -32,19 +32,25 @@ Beobachtbarkeits-Backends (Prometheus, Loki, Tempo) sind optionale, opt-in Daten
 
 ## Entwicklung versus Veröffentlichungen
 
-BaseHarbor nutzt zwei langlebige Niederlassungen mit unterschiedlichen Verantwortlichkeiten:
+BaseHarbor nutzt zwei langlebige Zweige und legt für jede aktive Release-Linie einen eigenen Zweig an.
 
-- `main ` ist die freigegebene Quellleitung. Sie sollte die derzeit veröffentlichte Veröffentlichung darstellen und sollte nur durch eine Freigabe PR von`develop` oder ein explizit dokumentiertes Hotfix.
-- `develop ` ist der Integrationszweig für das nächste Release. Normales Feature, Fix, Aufgaben und Abhängigkeitszweige Ziel`develop`.
+- `main` enthält den veröffentlichten Quellstand. Der PR zur Freigabe kommt aus dem zugehörigen Release-Zweig.
+- `develop` integriert die Änderungen für die nächste Version. Diese Arbeit läuft weiter, sobald die aktuelle Version in die Stabilisierung geht.
+- `release/vX.Y.Z` bündelt die Korrekturen, festen Eingaben und Pre-Release-Prüfungen dieser Version. Korrektur-PRs richten sich gegen diesen Zweig.
+- `maintenance/vX.Y.Z` ist das Freigabeziel für Hotfixes einer älteren Version. Gemeinsame Korrekturen gehen per PR in die betroffenen Linien.
 
-Veröffentlichte Kanäle:
+Jede Aufgabe benennt Version und Zielzweig. Release-Linien qualifizieren parallel, gemeinsame Aliasse folgen der Versionsreihenfolge.
 
-- Tag/Freigabe von GitHub `vX.Y.Z` oder v0.4 Hotfix `vX.Y.Z.H`: unveränderliche unterstützte Veröffentlichung erstellt aus ` main`;
-- `ghcr.io/mcpdev80/baseharbor-runtime:X.Y.Z ` or ` X.Y.Z.H`: passendes Laufzeitbild;
-- `ghcr.io/mcpdev80/baseharbor-runtime:latest`: neuestes stabiles Release;
-- `ghcr.io/mcpdev80/baseharbor-runtime:edge `: bewegliche Entwicklung aus bauen` develop`.
+Veröffentlichte Kanäle
 
-Normale Entwicklungszweige dürfen nicht angestrebt werden `main` direkt. Hotfix-Zweige starten von `main`, werden durch ` main`, und muss dann zusammengeführt/zurückportiert werden ` develop`so behält die nächste Veröffentlichung den Fix.
+- `vX.Y.Z` oder `vX.Y.Z.H` ist das unveränderliche Tag des freigegebenen Stands.
+- `ghcr.io/mcpdev80/baseharbor-runtime:X.Y.Z` oder `X.Y.Z.H` ist das zugehörige Runtime-Image.
+- `ghcr.io/mcpdev80/baseharbor-runtime:latest` zeigt auf das neueste stabile Release.
+- `ghcr.io/mcpdev80/baseharbor-runtime:edge` enthält den Entwicklungsstand von `develop`.
+
+## Explizite PR-Prüfungen
+
+Die CI wählt Go-Tests nach betroffenem Paket und geänderte Python-CI-Tests in `scripts/test_*.py` aus. Explizite Prüfungen stehen in `scripts/pr-candidate-gate-checks.json`. Dort werden die betroffenen Pfade und ein konkreter Go-Test, Python-Unittest oder Workflow-Job eingetragen. Ein Workflow-Job hat die ID `candidate_<id>`, den Anzeigenamen `Candidate gate · candidate_<id>` und den ausgeführten Schritt `Run candidate gate`. Der PR muss alle betroffenen Pflichtprüfungen bestehen.
 
 ## Hotfix-Freisetzungen
 
@@ -60,18 +66,9 @@ Beispiel:
 v0.4.15 -> v0.4.15.1
 ```
 
-Hotfix-Workflow:
-
-1. Starten Sie den Hotfix-Release-Zweig aus dem exakt freigegebenen `main` Linie, nie von in-progress `develop`.
-2. Verknüpfen Sie jede Korrektur mit dem Problem hotfix release parent.
-3. Bewahren Sie den Zweig nur auf: keine unabhängigen Features, Refaktors oder Abhängigkeitsupdates.
-4. Verwenden Sie eine fokussierte Validierung bei der Implementierung individueller Korrekturen.
-5. Update Changelog, Release Notes und alle betroffenen Operator/Referenz-Dokumentation.
-6. Führen Sie das komplette Pre-Release-Gate genau einmal an der Freigabegrenze gegen den finalen Hotfix-Kandidat aus.
-7. Öffnen Sie die Hotfix-Release-PR für `main` erst, nachdem der Kandidatennachweis grün ist.
-8. Veröffentlichen Sie das unveränderliche vierteilige Tag und das passende Laufzeitbild aus dem zusammengeführten `main` Verpflichten.
-9. Verifizieren Sie Release-Artefakte/Beweis, dann forward-port die gleichen Fixes zu `develop`.
-10. Entfernt temporäre Hotfix/Validierungszweige erst nach Veröffentlichung und Forward-Port sind abgeschlossen.
+1. `release/vX.Y.Z.H` aus der unterstützten Linie abzweigen. Wenn `main` weiter ist, `maintenance/vX.Y.Z` aus dem veröffentlichten Tag anlegen oder den bestehenden Wartungszweig weiterverwenden.
+2. Korrekturen und exakte Consumer-Pins dokumentieren. Die vierteilige Version im Release-Katalog registrieren.
+3. Den geprüften Merge auf dem passenden Ziel markieren. Artefakte prüfen und den Fix in betroffene Linien übernehmen.
 
 Wenn eine vorgeschlagene Änderung die Laufzeitidentität, die anhaltende Migration von Staaten, öffentliche Aufträge oder Architektur über das hinaus verändert, was zur Behebung des freigegebenen Defekts erforderlich ist, schieben Sie sie zurück in die normale Roadmap, anstatt das Hotfix zu erweitern.
 
@@ -81,28 +78,15 @@ Quellregel: Die Release-Ausgabe und Release-Notes müssen den genauen BaseHarbor
 
 ## Vorbereitung der Freisetzung
 
-Normale Releases werden auf `develop` vorbereitet und erst nach Prüfung des unveränderlichen Kandidaten nach `main` übernommen. Hotfixes beginnen auf `main`. Der [vollständige Release-Audit](https://github.com/mcpdev80/baseharbor/blob/develop/docs/internal/pre-release-documentation-audit.md) umfasst Implementierung, Ökosystem, EN/DE-Dokumentation, Pages-Kandidatenbuild, Changelog und verständliche Release Notes.
+1. Beim Feature-Freeze `release/vX.Y.Z` abzweigen. Die nächste Version läuft auf `develop` weiter. Wartungs- und Hotfix-Releases beginnen auf der unterstützten Release-Linie.
+2. Release Notes, Changelog und die exakten Eingaben der aktiven Consumer im Release-Zweig festhalten. Korrektur-PRs prüfen gegen diesen Zweig.
+3. Den PR vom Release-Zweig nach `main` oder `maintenance/vX.Y.Z` öffnen. Pre-Release betrachtet die Änderungen seit dem letzten veröffentlichten stabilen Tag auf der Ziellinie. Der Inhalt des Kandidaten muss mit dem resultierenden Merge übereinstimmen.
+4. Pre-Release wählt die betroffenen Prüfungen anhand der Änderungen und Abhängigkeiten aus. Bei demselben Kandidaten lassen sich fehlgeschlagene Jobs erneut starten. Bei einem neuen Kandidaten laufen offene oder neu betroffene Prüfungen erneut. Eine erfolgreiche Prüfung bleibt gültig, wenn ihre Eingaben nachweislich gleich geblieben sind.
+5. Nach bestandener Prüfung und Freigabe den zusammengeführten Commit markieren. Ein Squash-Merge kann die Commit-ID ändern, während der Quellbaum gleich bleibt.
+6. Release ordnet das Tag dem qualifizierten PR und dem geprüften Quellbaum zu. Der Workflow prüft die Prüfsummen und veröffentlicht die vorbereiteten Archive und das Multi-Arch-OCI-Image mit Herkunftsnachweisen. Stabile Aliasse werden nur auf eine neuere Version gesetzt.
+7. Die veröffentlichten Artefakte und Herkunftsnachweise verifizieren. Eine fehlgeschlagene Veröffentlichung kann mit demselben Tag wiederholt werden, solange die qualifizierten Artefakte verfügbar sind.
 
-Der Pre-Release-Workflow protokolliert den exakten Kandidaten-SHA und den
-abgerufenen `develop`-Tip-SHA, den seine Abstammungsprüfung verwendet. Ein
-normaler Kandidat muss diesen `develop`-Tip enthalten. Publish erfasst bei der
-Tag-Prüfung einen `develop`-SHA und übergibt genau diesen unveränderlichen Wert
-an den wiederverwendeten Pre-Release-Workflow; der Tag muss in derselben
-`develop`-Historie integriert sein. Die Workflow-Zusammenfassung schreibt eine
-Qualifikationszeile mit Kandidaten-, `develop`- und Demo-SHA sowie der gewählten
-Suite, damit das Release-Dossier die genaue Quellpaarung belegen kann. Vierteilige
-Hotfixes verwenden den dokumentierten Pfad über `main`; ihre Änderungen werden
-nach der Veröffentlichung nach `develop` übernommen.
-
-1. Implementierung, Verträge, Dokumentation und Release Notes fertigstellen.
-2. Exakte Core-, Demo-, Console- und Connector-Commits festlegen, soweit sie zum Release gehören.
-3. Betroffene Tests während der Entwicklung gezielt ausführen und Fehler beheben.
-4. Den vollständigen Pre-Release erst nach ausdrücklicher Genehmigung am unveränderlichen Kandidaten ausführen. Normale Pflichtjobs müssen erfolgreich sein; fehlgeschlagene, abgebrochene oder fehlende Pflichtarbeit blockiert.
-5. Einen Release-PR mit dem geprüften Release-Inhalt nach `main` öffnen. Promotion, Tagging und Veröffentlichung brauchen jeweils den autorisierten Auftrag.
-6. Nach der Freigabe einen unveränderlichen Tag auf dem konkreten `main`-Commit erstellen. Der Release-Workflow führt die wiederverwendbaren vollständigen Pre-Release-Prüfungen am exakten Tag aus und veröffentlicht anschließend die Artefakte.
-7. Binärdateien, Prüfsummen, Version/Commit, Runtime-Image, Provenance und veröffentlichte Dokumentation tatsächlich prüfen.
-
-CI, Pre-Release und Release verwenden keine Gate-Manifeste, Evidence-Wiederverwendung, erneute Run-/Job-Prüfung oder zusätzliche Receipt-Freigabe. Der einzige CI-Vermerk enthält Merge-SHA und PR-Nummer; siehe [minimale CI-Receipts](../development/minimal-ci-receipts.md). Builds und Images als Eingaben, unveränderliche Consumer-Pins und veröffentlichte Artefakt-Prüfsummen bleiben erhalten.
+Korrekturzweige erfordern `PR Selected Checks`, `main` erfordert `PR · Main release checks` und Wartungsziele erfordern `PR · Maintenance release checks`. Der reguläre Develop-Vermerk enthält den Merge-SHA und die PR-Nummer. Siehe [minimale CI-Receipts](../development/minimal-ci-receipts.md).
 
 ### Historische Ökosystem-Eingaben
 

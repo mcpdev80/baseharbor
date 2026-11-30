@@ -2,6 +2,51 @@
 # Ephemeral PostgreSQL fixture for PR go-unit-tests only.
 set -euo pipefail
 
+mode="${1:-all}"
+if [[ "$mode" == affected || "$mode" == changed-paths ]]; then
+  if [[ "$mode" == changed-paths ]]; then
+    scope=none
+    base="${2:?verified release comparison base required}"
+    selected_paths="$(jq -er 'map(select(endswith(".go") or . == "go.mod" or . == "go.sum")) | .[]'
+                       <<< "${CHANGED_PATHS:?required changed paths}")"
+    mapfile -t changed <<< "$selected_paths"
+  else
+    base="${2:?verified comparison base required}"
+    scope="${3:-none}"
+    case "$scope" in
+      full) exit 0 ;; # Existing canonical shards cover all Go packages.
+      cli|none) ;;
+      *) exit 2 ;;
+    esac
+    diff="$(mktemp)"
+    trap 'rm -f "$diff"' EXIT
+    git diff --no-renames --name-only -z "$base" HEAD -- '*.go' go.mod go.sum > "$diff"
+    mapfile -d '' -t changed < "$diff"
+    rm -f "$diff"
+  fi
+  [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+  selected="$(python3 scripts/pr-draft-go-packages.py --base "$base" "${changed[@]}")"
+  packages=()
+  while IFS= read -r item; do
+    [[ -n "$item" ]] || continue
+    if [[ "$scope" == cli && ( "$item" == ./cmd/baha || "$item" == */cmd/baha ) ]]; then
+      continue
+    fi
+    packages+=("$item")
+  done <<< "$selected"
+  if (( ${#packages[@]} == 0 )); then
+    if [[ -z "$selected" ]]; then
+      echo "No Go packages depend on the changed dependency inputs."
+      exit 0
+    fi
+    if [[ "$scope" == cli && ( "$selected" == ./cmd/baha || "$selected" == */cmd/baha ) ]]; then
+      exit 0
+    fi
+    echo "Affected Go package selection is empty." >&2
+    exit 1
+  fi
+fi
+
 name="baha-pr-unit-db-${GITHUB_RUN_ID:-local}-$$"
 cleanup() {
   docker rm -f "$name" >/dev/null 2>&1 || true
@@ -30,8 +75,12 @@ if [ "$ready" != true ]; then
 fi
 
 export BASEHARBOR_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/baseharbor_test?sslmode=disable"
-mode="${1:-all}"
 case "$mode" in
+  affected|changed-paths)
+    go test -p 1 "${packages[@]}" -count=1
+    if [[ "$mode" == changed-paths ]]; then go vet "${packages[@]}"; fi
+    exit 0
+    ;;
   all)
     go test ./... -count=1
     ;;

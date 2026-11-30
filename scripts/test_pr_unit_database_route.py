@@ -12,7 +12,7 @@ class PRUnitDatabaseRouteTests(unittest.TestCase):
         self.assertIn("go-unit-tests) bash scripts/pr-unit-database.sh ;;", workflow)
         self.assertEqual(3, workflow.count("bash scripts/pr-unit-database.sh"))
         self.assertIn("pr_unit_shards:", workflow)
-        self.assertIn("main_release_go_shards:", workflow)
+        self.assertIn("pr_affected_go:", workflow)
         self.assertIn("unit_scope:", workflow)
         self.assertIn("cli-0', 'cli-1', 'cli-2', 'cli-3", workflow)
         self.assertIn("Require complete selected Go shard coverage", workflow)

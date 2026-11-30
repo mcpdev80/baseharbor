@@ -200,6 +200,24 @@ def validate_coreless_shard_partition(gate, repository=None):
         raise ValueError('Coreless lifecycle shards must partition every registered test exactly once')
 
 
+def select_exact_commands(selections, tests):
+    """Constrain a scoped runner to registered exact test names for that runner."""
+    names = tests.split(',')
+    if any(not re.fullmatch(r'Test[A-Za-z0-9_]+', name) for name in names) or len(names) != len(set(names)):
+        raise ValueError('expected unique, exact Go test names')
+    requested_names = set(names)
+    selected = []
+    for command in selections:
+        expression = command[command.index('-run') + 1]
+        match = re.fullmatch(r'\^(Test[A-Za-z0-9_]+)\$', expression)
+        if match and match[1] in requested_names:
+            requested_names.remove(match[1])
+            selected.append(command)
+    if requested_names:
+        raise ValueError('unregistered tests in this native profile: ' + ', '.join(sorted(requested_names)))
+    return selected
+
+
 def checked_tests(command, output, timeout=900):
     """Stream Go test output while retaining JSONL and reject empty/skipped selections."""
     with output.open('w') as log:
@@ -299,6 +317,7 @@ def main():
     parser.add_argument('--tag', required=True)
     parser.add_argument('--output', required=True, type=pathlib.Path)
     parser.add_argument('--shard', choices=CORELESS_SHARD_NAMES)
+    parser.add_argument('--tests', help='Comma-separated exact native test names from the release plan')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     if any(not re.fullmatch('[0-9a-f]{40}', sha) for sha in [args.candidate, args.demo]):
@@ -314,6 +333,10 @@ def main():
         if args.shard:
             raise ValueError('--shard is only valid for Coreless lifecycle gates')
         selections = CHECKS[args.gate]
+    if args.tests is not None:
+        if not runtime_bootstrap:
+            raise ValueError('--tests requires a native Core Bootstrap or Coreless profile')
+        selections = select_exact_commands(selections, args.tests)
     checks = [checked_tests(go_test_command(selection),
                             args.output / f'check-{index}.jsonl', 1800 if runtime_bootstrap else 900)
               for index, selection in enumerate(selections)]
