@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location(
@@ -778,6 +779,129 @@ class CoverageCatalogTests(unittest.TestCase):
         self.assertIn("scripts/pr-gate-coverage.json", message)
         self.assertIn("source.internal_runtime_new_feature_go", message)
         self.assertIn("atomic.docker.data.capabilities", message)
+
+    def test_ghost_source_absent_from_candidate_tree_fails_loud(self):
+        # card 0428-278: a coverage row whose declared component path matches a
+        # changed path but whose file is ABSENT from the candidate tree must
+        # fail loud with the path and source id, never select its gate by
+        # longest-prefix absorption. The perses_dashboard_provision ghost rows
+        # are forward-registration for #1819 and are absent on develop.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        self.assertFalse((ROOT.parent / "internal/metrics" / "perses_dashboard_provision.go").exists())
+        for path in ("internal/metrics/perses_dashboard_provision.go",
+                     "internal/metrics/perses_dashboard_provision_test.go"):
+            with self.subTest(path=path):
+                self.assertEqual([path],
+                                 coverage_module.candidate_source_missing([path], current, tree=set()))
+
+    def test_present_source_in_candidate_tree_does_not_fail(self):
+        # The same rows are valid forward-registration when their declared
+        # source is present in the same candidate; the guard then selects the
+        # gate as before.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/metrics/perses_dashboard_provision.go"
+        self.assertEqual([],
+                         coverage_module.candidate_source_missing([path], current, tree={path}))
+        selected, unresolved = coverage_module.resolve_covered_gates([path], current)
+        self.assertEqual(["atomic/docker/data-capabilities"], selected)
+        self.assertEqual([], unresolved)
+
+    def test_real_existing_source_flagged_absent_when_tree_omits_it(self):
+        # A source present on develop that a candidate tree would omit is a
+        # genuine ghost too: the guard reports it.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/metrics/perses_backend_status.go"
+        self.assertTrue((ROOT.parent / "internal/metrics" / "perses_backend_status.go").exists())
+        self.assertEqual([path],
+                         coverage_module.candidate_source_missing([path], current, tree=set()))
+
+    def test_ghost_source_absent_fails_loud_through_planner(self):
+        # End-to-end: the trusted planner aborts a ghost source row with a
+        # message naming the path and source id. A second immutable candidate
+        # commit adds that same forward-registered source and must resolve it,
+        # even though the planner checkout remains on the base tree.
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        mapping = json.loads((ROOT / "pr-gate-map-v1.json").read_text())
+        diff = {
+            "target_base_sha": "6944e8761af6f07b801f55e39bb9a5409226c10b",
+            "head_sha": "b" * 40, "merge_base_sha": "c" * 40,
+            "integration_sha": "d" * 40, "broad_required": False, "reasons": [],
+            "changes": [{"status": "modified",
+                         "path": "internal/metrics/perses_dashboard_provision.go"}],
+        }
+        work = str((ROOT.parent).resolve())
+        base_coverage = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        self.assertTrue(any(row.get("path") ==
+                            "internal/metrics/perses_dashboard_provision.go"
+                            for row in base_coverage.get("components", [])))
+
+        def candidate_checkout(parent, *, present):
+            dst = str(Path(parent) / "checkout")
+            base_head = subprocess.check_output(
+                ["git", "-C", work, "rev-parse", "HEAD"], text=True).strip()
+            # Use a shared clone with its own refs and .git directory. Copying
+            # a linked worktree's .git pointer would let fixture commits move
+            # the real lane branch while this test runs locally.
+            subprocess.run(["git", "clone", "--shared", "--no-checkout", work, dst],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "-C", dst, "checkout", "--detach", base_head],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            source = Path(dst) / "internal" / "metrics" / "perses_dashboard_provision.go"
+            if present:
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text("// candidate forward-registration source\n")
+                add_args = ["add", "--", "internal/metrics/perses_dashboard_provision.go"]
+            else:
+                if source.exists():
+                    source.unlink()
+                    add_args = ["add", "-u", "--", "internal/metrics/perses_dashboard_provision.go"]
+                else:
+                    add_args = None
+            if add_args:
+                subprocess.run(["git", "-C", dst, *add_args], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            staged = subprocess.run(["git", "-C", dst, "diff", "--cached", "--quiet"])
+            if staged.returncode:
+                subprocess.run(["git", "-C", dst, "-c", "user.name=Test",
+                                "-c", "user.email=test@example.invalid", "commit",
+                                "-m", "set candidate source presence"], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            candidate_sha = subprocess.check_output(
+                ["git", "-C", dst, "rev-parse", "HEAD"], text=True).strip()
+            # The trusted planner executes from the base checkout while it
+            # inspects the candidate tree by immutable SHA.
+            subprocess.run(["git", "-C", dst, "checkout", "--detach", base_head],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            return dst, candidate_sha
+        with tempfile.TemporaryDirectory() as absent:
+            dst, candidate_sha = candidate_checkout(absent, present=False)
+            absent_diff = dict(diff, head_sha=candidate_sha)
+            with patch.object(planner, "_base_catalog_document",
+                              return_value=base_coverage):
+                with self.assertRaises(ValueError) as ctx:
+                    planner.plan(absent_diff, requirements, mapping,
+                                 repository=dst, conservative_fallback=True)
+            message = str(ctx.exception)
+            self.assertIn("internal/metrics/perses_dashboard_provision.go", message)
+            self.assertIn("source.internal_metrics_perses_dashboard_provision_go", message)
+            self.assertIn("scripts/pr-gate-coverage.json", message)
+        with tempfile.TemporaryDirectory() as present:
+            dst, candidate_sha = candidate_checkout(present, present=True)
+            present_diff = dict(diff, head_sha=candidate_sha)
+            with patch.object(planner, "_base_catalog_document",
+                              return_value=base_coverage):
+                result = planner.plan(present_diff, requirements, mapping,
+                                      repository=dst, conservative_fallback=True)
+            self.assertEqual("resolved", result["coverage_status"])
+            self.assertIn("atomic/docker/data-capabilities", result["selected_gates"])
+
+    def test_unrelated_docs_change_is_not_ghost(self):
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        self.assertEqual([],
+                         coverage_module.candidate_source_missing(["docs/guide.md"], current, tree=set()))
 
 
 class ReleaseDemoPinSelectionTests(unittest.TestCase):

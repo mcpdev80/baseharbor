@@ -95,6 +95,26 @@ class ConservativeFallbackTests(unittest.TestCase):
         self.assertFalse({'go-unit-tests', 'go-vet', 'go-build'} &
                          {row['id'] for row in result['required_validation_checks']})
 
+    def test_remote_consent_helper_uses_focused_plan(self):
+        path = 'scripts/ci-pr-remote-consent-runtime.sh'
+        result = planner.plan(changes(path), CATALOG, GATE_MAPPING)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual([], result['unresolved_coverage'])
+        self.assertFalse(result['broad_required'])
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({
+            'pr-planner-tests', 'ci-policy', 'ci-executor-tests',
+            'receipt-execution-tests',
+        }, {row['id'] for row in result['required_validation_checks']})
+
+    def test_unregistered_github_action_remains_fail_closed(self):
+        result = planner.plan(
+            changes('.github/actions/unregistered/action.yml'), CATALOG, GATE_MAPPING)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertTrue(result['broad_required'])
+        self.assertIn('unknown impact for .github/actions/unregistered/action.yml',
+                      result['unresolved_coverage'])
+
     def test_same_pr_coverage_adds_a_precise_source_route(self):
         catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
         source = 'internal/coreupdate/ha_spilo_compose.go'
@@ -185,7 +205,10 @@ class ConservativeFallbackTests(unittest.TestCase):
         # while the required base plan stays untouched.
         deleted_source = 'internal/metrics/perses_dashboards_promql_test.go'
         sibling = 'internal/metrics/perses_dashboards_test.go'
-        diff = {'target_base_sha': 'a'*40, 'head_sha': 'b'*40, 'merge_base_sha': 'c'*40,
+        candidate_head = subprocess.run(
+            ['git', '-C', str(ROOT.parent), 'rev-parse', 'HEAD'],
+            capture_output=True, text=True, check=True).stdout.strip()
+        diff = {'target_base_sha': 'a'*40, 'head_sha': candidate_head, 'merge_base_sha': 'c'*40,
                 'integration_sha': 'd'*40, 'broad_required': False, 'reasons': [],
                 'changes': [{'status': 'deleted', 'path': deleted_source},
                             {'status': 'modified', 'path': sibling}]}
@@ -224,13 +247,18 @@ class ConservativeFallbackTests(unittest.TestCase):
         # still selects its observability gates.
         self.assertEqual(['atomic/docker/observability', 'atomic/podman/observability'],
                          result['selected_gates'])
-        # Unknown runner context (no authenticated repository/target branch):
-        # rule (b) never fires and the deletion stays uncataloged, so the
-        # fail-loud guard aborts - the fixture SHA is never consulted.
-        with self.assertRaises(ValueError) as ctx:
-            planner.plan(diff, CATALOG, GATE_MAPPING,
-                         repository=str(ROOT.parent))
-        self.assertIn('uncataloged source change', str(ctx.exception))
+        # An ordinary Go test is package-discovered even when the trusted
+        # base catalog cannot be consulted. The uncataloged source guard is
+        # reserved for product sources and native/integration tests; it must
+        # not reject this ordinary test deletion or lose the sibling gates.
+        unknown_context = planner.plan(diff, CATALOG, GATE_MAPPING,
+                                       repository=str(ROOT.parent))
+        self.assertEqual('resolved', unknown_context['coverage_status'])
+        self.assertEqual([], unknown_context['unresolved_coverage'])
+        self.assertTrue(unknown_context['package_validation_required'])
+        self.assertFalse(unknown_context['broad_required'])
+        self.assertEqual(['atomic/docker/observability', 'atomic/podman/observability'],
+                         unknown_context['selected_gates'])
 
     def test_lone_deleted_uncataloged_source_still_fails_loud(self):
         for path in ('internal/newarea/a.go', 'internal/newarea/a_native_test.go'):
