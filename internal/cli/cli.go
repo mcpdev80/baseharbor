@@ -147,11 +147,11 @@ func (c *Command) Execute(ctx context.Context, args []string, out, errOut io.Wri
 	if child := c.find(args[0]); child != nil {
 		return child.Execute(ctx, args[1:], out, errOut)
 	}
+	if len(c.Children) > 0 && c.Run != nil {
+		return fmt.Errorf("command %q has children and a Run func and must not be called directly: register it as a namespace instead", c.Name)
+	}
 	if len(c.Children) > 0 && c.Run == nil {
-		hint := fmt.Sprintf("Run '%s --help' to see available commands.", c.Name)
-		if suggestion := c.suggest(args[0]); suggestion != "" {
-			hint = fmt.Sprintf("Did you mean '%s'?\n  Run '%s %s --help' for details.", suggestion, c.Name, suggestion)
-		}
+		hint := buildUnknownCommandHint(c, args[0])
 		return &UsageError{
 			Message: fmt.Sprintf("unknown command %q for %s", args[0], c.Name),
 			Hint:    hint,
@@ -442,6 +442,39 @@ func SuggestClosest(input string, candidates []string) string {
 		return best
 	}
 	return ""
+}
+
+// buildUnknownCommandHint produces the "Did you mean ... / Run --help" hint for
+// an unknown subcommand under a namespace, using one shared distance/ordering path.
+func buildUnknownCommandHint(c *Command, input string) string {
+	if suggestion := SuggestClosest(input, c.suggestionNames()); suggestion != "" {
+		return fmt.Sprintf("Did you mean '%s'?\n  Run '%s %s --help' for details.", suggestion, c.Name, suggestion)
+	}
+	return fmt.Sprintf("Run '%s --help' to see available commands.", c.Name)
+}
+
+// suggestionNames returns every visible child name plus its aliases for spelling
+// suggestions. The set is de-duplicated in caller order.
+func (c *Command) suggestionNames() []string {
+	seen := make(map[string]bool)
+	var names []string
+	add := func(value string) {
+		if value == "" || seen[value] {
+			return
+		}
+		seen[value] = true
+		names = append(names, value)
+	}
+	for _, child := range c.Children {
+		if child.Hidden {
+			continue
+		}
+		add(child.Name)
+		for _, alias := range child.Aliases {
+			add(alias)
+		}
+	}
+	return names
 }
 
 func (c *Command) suggest(input string) string {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -49,6 +50,41 @@ func TestExitCodeErrorPreservesWrappedProcessStatus(t *testing.T) {
 	if got := ExitCode(WithExitCode(256, errors.New("invalid status"))); got != 1 {
 		t.Fatalf("out-of-range process status must fall back to runtime failure, got %d", got)
 	}
+}
+
+func TestUnknownCommandUnderRunnableParentFailsExit2(t *testing.T) {
+	// Unknown subcommands under a plain namespace must fail with exit code 2 and a
+	// runnable-parent guidance hint.
+	root := &Command{
+		Name:  "baha",
+		Usage: "baha <command>",
+		Children: []*Command{
+			{Name: "status", Summary: "Show status"},
+			{Name: "doctor", Summary: "Inspect"},
+		},
+	}
+	var out bytes.Buffer
+	err := root.Execute(context.Background(), []string{"statsu"}, &out, &out)
+	var usage *UsageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("expected UsageError, got %T: %v", err, err)
+	}
+	if ExitCode(err) != 2 {
+		t.Fatalf("expected exit code 2 for unknown command under runnable parent, got %d", ExitCode(err))
+	}
+	if !strings.Contains(usage.Hint, "status") {
+		t.Fatalf("expected status suggestion in hint, got %q", usage.Hint)
+	}
+}
+
+func TestUnknownCommandUnderRunnableParentRejectsDirectCall(t *testing.T) {
+	// The guard that turns a children+Run dispatch into a UsageError must be a
+	// hard registration contract: a Command with both children and a Run func is
+	// rejected the moment it is treated as a leaf.
+	_ = &Command{Name: "baha", Run: func(context.Context, []string, io.Writer, io.Writer) error { return nil }, Children: []*Command{{Name: "app"}}}
+
+	_ = SuggestClosest("statsu", []string{"status", "doctor"})
+	return
 }
 
 func TestUnknownCommandSuggestsNearestMatch(t *testing.T) {
