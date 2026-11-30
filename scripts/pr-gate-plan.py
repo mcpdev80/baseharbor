@@ -1591,17 +1591,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.update(('atomic/docker/data-capabilities',
                              'atomic/podman/data-capabilities'))
-        elif path in ('internal/application/provider_registry.go',
-                      'internal/application/provider_registry_test.go'):
-            # 0428-351 (lane w417-0428-351-vgateerr sole owner; PR #1903/w420 sets no
-            # rows for these). provider_registry.go's Preview loads the registry via
-            # store.Load() raising shared.VersionMismatch; provider_registry_test.go
-            # asserts that rejection. Bind exactly these two files to CODE_CHECKS plus
-            # the existing atomic docker/podman data-capabilities release gates.
-            area = 'application-provider-registry-version-gate'
-            require(CODE_CHECKS)
-            selected.update(('atomic/docker/data-capabilities',
-                             'atomic/podman/data-capabilities'))
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
