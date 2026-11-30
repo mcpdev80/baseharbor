@@ -2748,17 +2748,28 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
 
     def test_unowned_ordinary_go_product_source_uses_affected_package_checks(self):
         active_requirements = json.loads((ROOT / 'release-requirements.json').read_text())
-        for path in ('internal/unmapped/publisher.go',
-                     'internal/runtimeresourceapi/handler.go',
-                     'cmd/baha/brand_new_command.go'):
-            with self.subTest(path=path):
-                result = planner.plan(diff([{'status': 'added', 'path': path}]),
-                                     active_requirements, MAP)
+        changes = (
+            {'status': 'added', 'path': 'internal/unmapped/publisher.go'},
+            {'status': 'modified', 'path': 'cmd/baha/app_remote_lifecycle.go'},
+        )
+        for change in changes:
+            with self.subTest(path=change['path']):
+                result = planner.plan(diff([change]), active_requirements, MAP)
                 self.assertEqual('resolved', result['coverage_status'], result)
                 self.assertEqual([], result['unresolved_coverage'])
                 self.assertFalse(result['broad_required'])
                 self.assertTrue(result['package_validation_required'])
                 self.assertEqual([], result['selected_gates'])
+
+    def test_new_cmd_entrypoint_and_sensitive_runtime_api_stay_fail_closed(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        for path, status in (
+                ('cmd/baha/brand_new_command.go', 'added'),
+                ('internal/runtimeresourceapi/handler.go', 'modified')):
+            with self.subTest(path=path):
+                with self.assertRaises(ValueError):
+                    planner.plan(diff([{'status': status, 'path': path}]),
+                                 requirements, MAP)
 
     def test_candidate_coverage_cannot_change_trusted_catalog_mapping(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
@@ -2793,12 +2804,19 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
 
     def test_security_runtime_and_ci_policy_sources_do_not_use_package_fallback(self):
         for path in ('cmd/baha/dev_access.go',
+                     'cmd/baha/brand_new_command.go',
                      'internal/apierror/scrub.go',
+                     'internal/runtimeresourceapi/handler.go',
+                     'internal/targetsession/project.go',
                      'internal/runtime/compose_command.go',
                      'internal/application/unknown_impl.go',
                      'scripts/pr-gate-plan.py'):
             with self.subTest(path=path):
                 self.assertFalse(planner.auto_package_source(path))
+        self.assertTrue(planner.auto_package_source(
+            'cmd/baha/app_remote_lifecycle.go', status='modified'))
+        self.assertFalse(planner.auto_package_source(
+            'cmd/baha/brand_new_command.go', status='added'))
 
     def test_gate_policy_inputs_keep_their_trusted_policy_checks(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())

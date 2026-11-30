@@ -1780,7 +1780,7 @@ def deduplicate_cli_package_validations(result):
     return result
 
 
-def auto_package_source(path):
+def auto_package_source(path, status=None):
     """Allow ordinary Go product sources to use trusted affected-package CI.
 
     This classifier runs from the target-base planner. Keep policy and known
@@ -1790,8 +1790,14 @@ def auto_package_source(path):
     """
     if (not isinstance(path, str) or not path.endswith('.go') or
             path.endswith(('_test.go', '_native_test.go', '_integration_test.go',
-                           '_acceptance_test.go')) or
-            not path.startswith(('cmd/', 'internal/'))):
+                           '_acceptance_test.go'))):
+        return False
+    if path.startswith('cmd/'):
+        # A new CLI source can introduce an entry point or lifecycle route;
+        # require an exact trusted catalog/planner route for additions.
+        if status != 'modified':
+            return False
+    elif not path.startswith('internal/'):
         return False
     parts = path.split('/')
     if len(parts) < 3:
@@ -1806,8 +1812,14 @@ def auto_package_source(path):
         return False
     # These trees contain lifecycle, provider, capability and runtime authority
     # where package tests alone cannot qualify the native/security impact.
-    if path.startswith(('internal/application/', 'internal/capability/',
-                        'internal/providers/', 'internal/runtime/')):
+    if path.startswith((
+            'internal/application/', 'internal/capability/', 'internal/providers/',
+            'internal/runtime/', 'internal/runtimeresourceapi/',
+            'internal/runtimeoperation/', 'internal/deployment/',
+            'internal/delivery/', 'internal/coreinstallation/',
+            'internal/installauthority/', 'internal/serviceaccess/',
+            'internal/targetaccess/', 'internal/targetenrollment/',
+            'internal/targetsession/', 'internal/identityprovider/')):
         return False
     return True
 
@@ -2000,9 +2012,16 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             _, initially_unowned = _coverage_module().resolve_covered_gates(
                 paths, coverage, statuses)
             initial_source_unowned = _coverage_module().runtime_unowned(initially_unowned)
+            changed_statuses = {
+                change.get(key): change.get('status')
+                for change in diff.get('changes', [])
+                if isinstance(change, dict)
+                for key in ('path', 'new_path')
+                if isinstance(change.get(key), str)
+            }
             auto_sources = {
                 path for path in initial_source_unowned
-                if auto_package_source(path) and
+                if auto_package_source(path, status=changed_statuses.get(path)) and
                 has_generic_planner_route(path, result['reasons'])
             }
             catalog_paths = [path for path in paths if path not in auto_sources]
