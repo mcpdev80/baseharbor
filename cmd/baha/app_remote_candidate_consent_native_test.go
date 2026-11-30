@@ -30,14 +30,15 @@ import (
 )
 
 // TestRemoteApplyCandidateConsentConnectorRuntime drives the Core-side remote
-// application lifecycle through a real PTY, authenticated outbound Connector,
-// and the selected Docker/rootless-Podman runtime. The workstation management
-// CLI challenge/retry is covered separately by management remote journey tests.
-// The test CA and admission registry qualify this route only; they do not
-// qualify production enrollment or persisted certificate admission.
+// application lifecycle through an authenticated outbound Connector and the
+// selected Docker/rootless-Podman runtime. The accepted digest is supplied at
+// Core's request boundary; the workstation challenge/retry is covered
+// separately by management remote journey tests. The test CA and admission
+// registry do not qualify production enrollment or persisted certificate
+// admission.
 func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 	if os.Getenv("BASEHARBOR_REMOTE_APPLY_CONSENT_ACCEPTANCE") != "true" {
-		t.Skip("explicit full remote-apply Connector/runtime qualification")
+		t.Skip("explicit Core remote-apply Connector/runtime qualification")
 	}
 	engine := os.Getenv("BASEHARBOR_CONNECTOR_RUNTIME_KIND")
 	image := os.Getenv("BASEHARBOR_CONNECTOR_RUNTIME_IMAGE")
