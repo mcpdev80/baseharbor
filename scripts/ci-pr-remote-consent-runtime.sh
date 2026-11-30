@@ -5,7 +5,13 @@ runtime="${1:-}"
 case "$runtime" in docker|podman) ;; *) echo "unsupported runtime: $runtime" >&2; exit 2 ;; esac
 test "${BASEHARBOR_TEST_RUNTIME:-}" = "$runtime"
 
-bash scripts/ci-core-rootless-runtime.sh
+# Keep the setup exports in this shell too: GITHUB_ENV is consumed only by
+# later workflow steps, but the runtime pull below happens before this step ends.
+source scripts/ci-core-rootless-runtime.sh
+: "${XDG_RUNTIME_DIR:?rootless setup did not export XDG_RUNTIME_DIR}"
+: "${DBUS_SESSION_BUS_ADDRESS:?rootless setup did not export DBUS_SESSION_BUS_ADDRESS}"
+: "${DOCKER_HOST:?rootless setup did not export DOCKER_HOST}"
+unset DOCKER_CONTEXT
 
 if [[ "$runtime" == podman ]]; then
   quadlet_root="$XDG_RUNTIME_DIR/containers/systemd"

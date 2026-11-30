@@ -79,7 +79,11 @@ class CandidateGateTests(unittest.TestCase):
             "set -euo pipefail",
             'case "$runtime" in docker|podman)',
             'test "${BASEHARBOR_TEST_RUNTIME:-}" = "$runtime"',
-            "bash scripts/ci-core-rootless-runtime.sh",
+            "source scripts/ci-core-rootless-runtime.sh",
+            '"${XDG_RUNTIME_DIR:?rootless setup did not export XDG_RUNTIME_DIR}"',
+            '"${DBUS_SESSION_BUS_ADDRESS:?rootless setup did not export DBUS_SESSION_BUS_ADDRESS}"',
+            '"${DOCKER_HOST:?rootless setup did not export DOCKER_HOST}"',
+            "unset DOCKER_CONTEXT",
             "go build -trimpath -o",
             '"$runtime" pull docker.io/library/alpine:3.23',
             '"$runtime" image inspect docker.io/library/alpine:3.23',
@@ -122,11 +126,21 @@ class CandidateGateTests(unittest.TestCase):
             base = Path(temporary)
             tools = base / "tools"
             tools.mkdir()
+            scripts = base / "scripts"
+            scripts.mkdir()
+            (scripts / "ci-pr-remote-consent-runtime.sh").write_text(helper.read_text())
+            (scripts / "ci-core-rootless-runtime.sh").write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                'export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"\n'
+                'export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"\n'
+                'if [[ "$BASEHARBOR_TEST_RUNTIME" == docker ]]; then\n'
+                '  export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"\n'
+                "else\n"
+                '  export DOCKER_HOST="unix:///var/run/docker.sock"\n'
+                "fi\n"
+                'export DOCKER_CONTEXT="unexpected-context"\n')
             call_log = base / "calls.log"
-            (tools / "bash").write_text(
-                "#!/bin/sh\n"
-                'if [ "$1" = scripts/ci-core-rootless-runtime.sh ]; then exit 0; fi\n'
-                'exec /bin/bash "$@"\n')
             (tools / "go").write_text(
                 "#!/usr/bin/env python3\n"
                 "import os, pathlib, sys\n"
@@ -136,13 +150,13 @@ class CandidateGateTests(unittest.TestCase):
             runtime_tool = (
                 "#!/usr/bin/env python3\n"
                 "import os, sys\n"
-                "with open(os.environ['CALL_LOG'], 'a') as log: log.write(os.path.basename(sys.argv[0]) + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                "with open(os.environ['CALL_LOG'], 'a') as log: log.write(os.path.basename(sys.argv[0]) + ' ' + ' '.join(sys.argv[1:]) + ' XDG=' + os.environ.get('XDG_RUNTIME_DIR', '') + ' DBUS=' + os.environ.get('DBUS_SESSION_BUS_ADDRESS', '') + ' DOCKER_HOST=' + os.environ.get('DOCKER_HOST', '') + ' DOCKER_CONTEXT=' + os.environ.get('DOCKER_CONTEXT', '<unset>') + '\\n')\n"
                 "if sys.argv[1:] == ['pull', 'docker.io/library/alpine:3.23']: raise SystemExit(0)\n"
                 "if sys.argv[1:] == ['image', 'inspect', 'docker.io/library/alpine:3.23', '--format', '{{index .RepoDigests 0}}']:\n"
                 f"    print('{digest}')\n"
                 "    raise SystemExit(0)\n"
                 "raise SystemExit('unexpected runtime arguments')\n")
-            for executable in ("bash", "go", "docker", "podman"):
+            for executable in ("go", "docker", "podman"):
                 path = tools / executable
                 if executable in ("docker", "podman"):
                     path.write_text(runtime_tool)
@@ -154,7 +168,7 @@ class CandidateGateTests(unittest.TestCase):
                 (workspace / "candidate-consent-connector").mkdir(parents=True)
                 runner_temp = run_root / "runner-temp"
                 runner_temp.mkdir(parents=True)
-                runtime_dir = run_root / "runtime"
+                runtime_dir = runner_temp / "runtime"
                 runtime_dir.mkdir(parents=True)
                 github_env = run_root / "github-env"
                 summary = run_root / "summary"
@@ -164,13 +178,14 @@ class CandidateGateTests(unittest.TestCase):
                     "BASEHARBOR_TEST_RUNTIME": runtime,
                     "GITHUB_WORKSPACE": str(workspace),
                     "RUNNER_TEMP": str(runner_temp),
-                    "XDG_RUNTIME_DIR": str(runtime_dir),
                     "GITHUB_ENV": str(github_env),
                     "GITHUB_STEP_SUMMARY": str(summary),
                     "CALL_LOG": str(call_log),
                 })
+                for name in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST", "DOCKER_CONTEXT"):
+                    environment.pop(name, None)
                 result = subprocess.run(
-                    ["/bin/bash", str(helper), runtime], cwd=root, env=environment,
+                    ["/bin/bash", str(scripts / "ci-pr-remote-consent-runtime.sh"), runtime], cwd=base, env=environment,
                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     check=False, timeout=30)
                 self.assertEqual(0, result.returncode, result.stdout)
@@ -179,10 +194,14 @@ class CandidateGateTests(unittest.TestCase):
                 self.assertIn(f"BASEHARBOR_TEST_CONNECTOR_BIN={runner_temp}/baseharbor-node-connector", exported)
                 self.assertIn(f"BASEHARBOR_CONNECTOR_RUNTIME_IMAGE={digest}", exported)
                 self.assertIn(digest, summary.read_text())
+                expected_host = (f"unix://{runtime_dir}/docker.sock" if runtime == "docker"
+                                 else "unix:///var/run/docker.sock")
+                calls = call_log.read_text()
+                self.assertIn(f" DOCKER_HOST={expected_host} DOCKER_CONTEXT=<unset>", calls)
+                self.assertIn(f" XDG={runtime_dir} DBUS=unix:path={runtime_dir}/bus", calls)
                 marker = runner_temp / "remote-consent-created-quadlet-dir"
                 self.assertEqual(runtime == "podman", marker.exists())
             calls = call_log.read_text()
-            self.assertEqual(2, calls.count("bash scripts/ci-core-rootless-runtime.sh"))
             self.assertEqual(2, calls.count("go build -trimpath -o"))
             self.assertEqual(4, calls.count("docker.io/library/alpine:3.23"))
             self.assertEqual(2, calls.count("image inspect docker.io/library/alpine:3.23"))
