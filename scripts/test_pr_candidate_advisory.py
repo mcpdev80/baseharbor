@@ -133,7 +133,8 @@ class CandidateGateTests(unittest.TestCase):
         helper = root / "scripts/ci-pr-remote-consent-runtime.sh"
         core_setup = root / "scripts/ci-core-rootless-runtime.sh"
         image_cache = root / "scripts/ci-public-image-cache.py"
-        digest = "docker.io/library/alpine@sha256:" + "a" * 64
+        digest = "alpine@sha256:" + "a" * 64
+        normalized_digest = "docker.io/library/" + digest
         with tempfile.TemporaryDirectory(prefix="remote-consent-setup-") as temporary:
             base = Path(temporary)
             tools = base / "tools"
@@ -231,8 +232,8 @@ class CandidateGateTests(unittest.TestCase):
                 self.assertTrue((runner_temp / "baseharbor-node-connector").is_file())
                 exported = github_env.read_text()
                 self.assertIn(f"BASEHARBOR_TEST_CONNECTOR_BIN={runner_temp}/baseharbor-node-connector", exported)
-                self.assertIn(f"BASEHARBOR_CONNECTOR_RUNTIME_IMAGE={digest}", exported)
-                self.assertIn(digest, summary.read_text())
+                self.assertIn(f"BASEHARBOR_CONNECTOR_RUNTIME_IMAGE={normalized_digest}", exported)
+                self.assertIn(normalized_digest, summary.read_text())
                 expected_host = (f"unix:///run/user/{mock_uid}/docker.sock" if runtime == "docker"
                                  else "unix:///var/run/docker.sock")
                 calls = call_log.read_text()
