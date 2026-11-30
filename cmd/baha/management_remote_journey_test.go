@@ -461,7 +461,6 @@ func TestRemoteRepositorySourceChangeCannotReuseCombinedConfirmation(t *testing.
 
 func TestRemoteApplyAcknowledgesExactCandidateDigestOnCurrentInvocation(t *testing.T) {
 	ctx, _, f := remoteJourneyFixture(t)
-	f.noProviderChanges = true
 	ctx = cli.WithOutputOptions(ctx, cli.OutputOptions{Plain: true})
 	previousInput := runtimeInput
 	runtimeInput = strings.NewReader("y\n")
@@ -472,7 +471,10 @@ func TestRemoteApplyAcknowledgesExactCandidateDigestOnCurrentInvocation(t *testi
 	}
 	text := output.String() + errorsOut.String()
 	wantDigest := strings.Repeat("a", 64)
-	if !strings.Contains(text, "Source SHA-256: "+wantDigest) || strings.Count(text, "[y/N]") != 1 {
+	digestIndex := strings.Index(text, "Source SHA-256: "+wantDigest)
+	confirmationIndex := strings.Index(text, "[y/N]")
+	if digestIndex < 0 || confirmationIndex < 0 || digestIndex >= confirmationIndex ||
+		!strings.Contains(text, "Set up postgres") || strings.Count(text, "[y/N]") != 1 {
 		t.Fatalf("remote CLI did not show and accept one exact candidate challenge: %s", text)
 	}
 	f.mu.Lock()

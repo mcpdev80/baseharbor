@@ -178,9 +178,7 @@ func acknowledgeRemoteApplyChallenge(ctx context.Context, target deployment.Reso
 				return ctx, false, errors.New("application source changed after confirmation; review the new plan")
 			}
 			fmt.Fprintln(out, "  Deploy application from the current source")
-			if cli.OutputOptionsFromContext(ctx).Verbose {
-				fmt.Fprintf(out, "  Source SHA-256: %s\n", digest)
-			}
+			fmt.Fprintf(out, "  Source SHA-256: %s\n", digest)
 		}
 		consent, err := readProviderApplyAcknowledgement(reader, out, plan)
 		if errors.Is(err, io.EOF) || (err == nil && !consent.First) {
