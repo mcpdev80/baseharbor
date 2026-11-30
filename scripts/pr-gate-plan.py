@@ -1780,6 +1780,102 @@ def deduplicate_cli_package_validations(result):
     return result
 
 
+def trusted_base_has_package_tests(path, target_base_sha, repository):
+    """Check that the trusted base already owns a production+unit-test Go package.
+
+    A newly introduced internal package has no established package-test owner,
+    so it must remain unresolved for explicit additive candidate coverage.
+    Inspect the immutable target tree, not the candidate checkout.
+    """
+    if (not isinstance(path, str) or not path.startswith('internal/') or
+            not isinstance(target_base_sha, str) or
+            not re.fullmatch(r'[0-9a-f]{40}', target_base_sha)):
+        return False
+    package_dir = path.rsplit('/', 1)[0]
+    try:
+        result = subprocess.run(
+            ['git', '-C', str(repository), 'ls-tree',
+             target_base_sha + ':' + package_dir],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, check=False)
+    except OSError:
+        return False
+    if result.returncode != 0:
+        return False
+    entries = []
+    for line in result.stdout.splitlines():
+        metadata, separator, name = line.partition('\t')
+        fields = metadata.split()
+        if separator and len(fields) >= 2 and fields[1] == 'blob':
+            entries.append(name)
+    has_production = any(name.endswith('.go') and not name.endswith('_test.go')
+                         for name in entries)
+    has_unit_tests = any(name.endswith('_test.go') and
+                         not name.endswith(('_native_test.go',
+                                            '_integration_test.go',
+                                            '_acceptance_test.go'))
+                         for name in entries)
+    return has_production and has_unit_tests
+
+
+def auto_package_source(path, status=None, *, target_base_sha=None, repository='.'):
+    """Allow ordinary Go product sources to use trusted affected-package CI.
+
+    This classifier runs from the target-base planner. Keep policy and known
+    authority/runtime/security packages on their explicit, fail-closed routes;
+    only an otherwise ordinary production Go file under cmd/ or an already
+    tested internal package is eligible. A new internal package needs explicit
+    additive candidate coverage. Native/integration tests have their own route.
+    """
+    if (not isinstance(path, str) or not path.endswith('.go') or
+            path.endswith(('_test.go', '_native_test.go', '_integration_test.go',
+                           '_acceptance_test.go'))):
+        return False
+    if path.startswith('cmd/'):
+        # A new CLI source can introduce an entry point or lifecycle route;
+        # require an exact trusted catalog/planner route for additions.
+        if status != 'modified':
+            return False
+    elif path.startswith('internal/'):
+        if (status not in ('added', 'modified') or
+                not trusted_base_has_package_tests(path, target_base_sha, repository)):
+            return False
+    else:
+        return False
+    parts = path.split('/')
+    if len(parts) < 3:
+        return False
+    sensitive = {'access', 'auth', 'authorization', 'certificate', 'consent',
+                 'credential', 'credentials', 'crypto', 'identity', 'key',
+                 'mask', 'oauth', 'oidc', 'password', 'passwd', 'permission',
+                 'policy', 'principal', 'redact', 'scrub', 'secret', 'secrets',
+                 'security', 'session', 'token', 'tls', 'trust', 'zero'}
+    path_tokens = set(re.findall(r'[a-z0-9]+', path.lower()))
+    if path_tokens & sensitive:
+        return False
+    # These trees contain lifecycle, provider, capability and runtime authority
+    # where package tests alone cannot qualify the native/security impact.
+    if path.startswith((
+            'internal/application/', 'internal/capability/', 'internal/providers/',
+            'internal/runtime/', 'internal/runtimeresourceapi/',
+            'internal/runtimeoperation/', 'internal/deployment/',
+            'internal/delivery/', 'internal/coreinstallation/',
+            'internal/installauthority/', 'internal/serviceaccess/',
+            'internal/targetaccess/', 'internal/targetenrollment/',
+            'internal/targetsession/', 'internal/identityprovider/')):
+        return False
+    return True
+
+
+def has_generic_planner_route(path, reasons):
+    """Permit package fallback only for the planner's generic catch-alls."""
+    labels = [reason[len(path) + 2:] for reason in reasons
+              if isinstance(reason, str) and reason.startswith(path + ': ')]
+    return bool(labels) and all(
+        label in ('unresolved', 'cli-unresolved-runtime-impact')
+        for label in labels)
+
+
 # Exact reviewed terminal-only follow-up, PR #1667. This is deliberately
 # head- and path-pinned: future Rootless Docker setup changes still require
 # their declared native Docker guided gate. The existing CLI unit, build,
@@ -1952,8 +2048,31 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         _base_catalog_document(target_base, repository))
                     statuses.update((p, 'deleted') for p in pending
                                     if _covered_by_catalog(p, base_roots))
-            covered, unowned = _coverage_module().resolve_covered_gates(
+            # Start with exact trusted ownership. The package fallback applies
+            # only to otherwise-unowned product sources that reached one of
+            # the planner's generic catch-alls; it never overrides a catalog
+            # row or a path-specific impact rule.
+            _, initially_unowned = _coverage_module().resolve_covered_gates(
                 paths, coverage, statuses)
+            initial_source_unowned = _coverage_module().runtime_unowned(initially_unowned)
+            changed_statuses = {
+                change.get(key): change.get('status')
+                for change in diff.get('changes', [])
+                if isinstance(change, dict)
+                for key in ('path', 'new_path')
+                if isinstance(change.get(key), str)
+            }
+            auto_sources = {
+                path for path in initial_source_unowned
+                if auto_package_source(
+                    path, status=changed_statuses.get(path),
+                    target_base_sha=diff.get('target_base_sha'),
+                    repository=repository) and
+                has_generic_planner_route(path, result['reasons'])
+            }
+            catalog_paths = [path for path in paths if path not in auto_sources]
+            covered, unowned = _coverage_module().resolve_covered_gates(
+                catalog_paths, coverage, statuses)
             # Fail-loud: a changed SOURCE component (cmd/ or internal/) with no
             # declared catalog owner must never resolve to an empty/gray matrix
             # that passes the gate. Surface the precise next action and abort
@@ -1961,17 +2080,23 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # legacy-handled paths stay out of this guard.
             source_unowned = _coverage_module().runtime_unowned(unowned)
             if candidate_coverage is not None:
+                # Candidate additions may offer routes only for sources that
+                # have no trusted-base owner; they cannot extend or replace
+                # surfaces already assigned by the trusted catalog.
+                candidate_sources = [path for path in source_unowned
+                                     if path in catalog_paths]
                 coverage = candidate_source_additions(
-                    coverage, candidate_coverage, source_unowned, requirements, paths)
+                    coverage, candidate_coverage, source_unowned, requirements,
+                    candidate_sources)
                 covered, unowned = _coverage_module().resolve_covered_gates(
-                    paths, coverage, statuses)
+                    catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
             mapped = set(paths) - set(unowned)
             package_tests = {p for p in unowned if p.startswith(('cmd/', 'internal/'))
                              and p.endswith('_test.go') and p not in source_unowned}
             # The verified catalog owns runtime routing. The workflow discovers
             # ordinary Go tests by package. Preserve unrelated diff/catalog errors.
-            resolved_paths = mapped | package_tests
+            resolved_paths = mapped | package_tests | auto_sources
             legacy_path_reasons = {
                 prefix + path
                 for path in resolved_paths
@@ -1986,7 +2111,8 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                               broad_required=bool(remaining))
             if any(p.endswith('.go') for p in resolved_paths):
                 result['package_validation_required'] = True
-            unowned = [p for p in unowned if p not in package_tests]
+            unowned = [p for p in unowned
+                       if p not in package_tests and p not in auto_sources]
             if source_unowned:
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '
@@ -2062,12 +2188,22 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 if unowned:
                     result['reasons'] = list(result['reasons']) + [
                         'No declared runtime gate owner for: ' + ', '.join(unowned)]
-                    if legacy_selected:
+                    # CI policy inputs already carry their own trusted
+                    # planner/executor validations. They do not need a
+                    # product runtime owner merely because another changed
+                    # source selected a runtime gate.
+                    ci_routed = {
+                        reason.rsplit(': ', 1)[0]
+                        for reason in result['reasons']
+                        if reason.endswith((': ci-executor', ': ci-planner'))
+                    }
+                    runtime_unowned = [path for path in unowned if path not in ci_routed]
+                    if legacy_selected and runtime_unowned:
                         result['coverage_status'] = 'unresolved'
                         result['broad_required'] = True
                         result['unresolved_coverage'] = list(result['unresolved_coverage']) + [
                             'legacy runtime impact has no declared gate coverage: ' +
-                            ', '.join(unowned)]
+                            ', '.join(runtime_unowned)]
     result = narrow_reviewed_sudo_tty_plan(diff, result, repository)
     # Unclassified impact must be resolved; never silently turn it into
     # repository-wide tests. The precise mapping belongs in the same PR.
