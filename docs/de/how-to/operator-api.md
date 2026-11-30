@@ -233,19 +233,19 @@ Ebene (siehe [Routen](#routen)).
 
 ### Operator-Grenzraum und Tenant-Selector
 
-Der Handler leitet den Workstation-Scope aus dem authentifizierten Installation-
-Kontext ab, niemals aus dem Request-Body:
+Der Handler leitet den Workstation-Scope aus dem authentifizierten Operator-
+Tenant-Kontext ab, niemals aus dem Request-Body:
 
-- Der Installation-Tenant stammt vom authentifizierten Operator-`tenancy`-
-  Kontext (`scopeResolverFromContext`); dieser liest den geprüften Operator-Realm
-  und lehnt eine fehlende oder nicht gebundene Anfrage ab (`ws.ErrDenied`).
+- Der Tenant stammt vom authentifizierten Operator-`tenancy`-Kontext
+  (`scopeResolverFromContext`); dieser liest den geprüften Operator-Realm und
+  lehnt eine fehlende oder nicht gebundene Anfrage ab (`ws.ErrDenied`).
 - Das im Request übergebene Workstation-`station`-Label wird syntaktisch gegen
-  den Tenant-Scope validiert; ein fremdes oder ungültiges Label schließt fehl.
+  den Tenant-Scope validiert; ein nicht syntaktisch gültiges Label schließt fehl.
 
-`installation_id` ist **KEIN** Tenant-Selector: Der Tenant/Scope wird aus dem
-authentifizierten Operator-Kontext abgeleitet, und das übergebene Label wird
-gegen ihn geprüft. Ein Aufrufer kann die Installation durch Setzen des Feldes
-nicht wählen oder ändern.
+`installation_id` ist **KEIN** Tenant-Selector: Tenant/Scope werden aus dem
+authentifizierten Operator-Kontext abgeleitet, und das übergebene `station`-Label
+wird nur syntaktisch gegen diesen Tenant-Scope geprüft. Ein Aufrufer kann die
+Installation durch Setzen des Feldes nicht wählen oder ändern.
 
 ### Request-Felder
 
@@ -260,7 +260,7 @@ nicht wählen oder ändern.
 | Feld | Zweck |
 | --- | --- |
 | `installation_id` | Vom Workstation-Client übergebenes Installations-Label; **kein** Selector. Die Installation wird aus dem authentifizierten Operator abgeleitet (siehe oben). |
-| `station` | Workstation-eigenes Label. Syntaktisch gegen den Tenant-Scope validiert; ein fremdes oder ungültiges Label schließt fehl. |
+| `station` | Workstation-eigenes Label. Syntaktisch gegen den Tenant-Scope validiert; ein nicht syntaktisch gültiges Label schließt fehl. |
 | `certificate_ttl_seconds` | Angefragte Zertifikats-Lebensdauer in Sekunden. Positiv und auf fünf Jahre (`MaxCertificateTTL`) begrenzt; alles außerhalb des Fensters schließt fehl. |
 
 ### Response
@@ -291,7 +291,7 @@ einmaligen Bootstrap.
 ### Einmal-Grant-Lebensdauer
 
 Der einmalige Bootstrap-Grant läuft **30 Sekunden** nach der Gewährung ab. Eine
-zweite Nutzung desseligen Bootstrap oder eine Vorstellung nach Ablauf schließt
+zweite Nutzung des einmaligen Bootstrap oder eine Vorstellung nach Ablauf schließt
 fehl. Der Registrierungs-Speicher speichert die Einlösung vor dem Erfolg, sodass
 parallele Enrollments desseligen Bootstrap nicht beide gelingen können.
 
@@ -304,7 +304,7 @@ parallele Enrollments desseligen Bootstrap nicht beide gelingen können.
 | Scope-Auflösung schlägt fehl (fehlender/nicht gebundener Operator oder `station` nicht syntaktisch gültig) | `403 Forbidden` |
 | Erzeugung des Grants schlägt fehl (Persistence der Instanz, ungültiger Scope, Außerfenster-TTL) | `403 Forbidden` |
 
-Die Fehlerhülle ist die stabile JSON-Fehlerhülle:
+Die Fehlerhülle ist die stabile JSON-Struktur:
 
 ```json
 { "code": "<error-code>", "message": "<client-safe message>" }
