@@ -147,8 +147,18 @@ func (c *Command) Execute(ctx context.Context, args []string, out, errOut io.Wri
 	if child := c.find(args[0]); child != nil {
 		return child.Execute(ctx, args[1:], out, errOut)
 	}
-	if len(c.Children) > 0 && c.Run != nil {
-		return fmt.Errorf("command %q has children and a Run func and must not be called directly: register it as a namespace instead", c.Name)
+	// A parent with both children and a Run must never dispatch an unknown
+	// subcommand through its Run: the first arg is a command token, not a flag.
+	// Keep `baha <garbage>` failing with a UsageError (exit 2 + suggestion) under
+	// a runnable parent. A bare flag to a namespace with a default Run (e.g.
+	// `baha target --json`) still flows through the Run and is not treated as a
+	// subcommand, so the guard only fires for a command token, never a flag.
+	if args[0] != "" && !strings.HasPrefix(args[0], "-") && len(c.Children) > 0 && c.Run != nil {
+		hint := buildUnknownCommandHint(c, args[0])
+		return &UsageError{
+			Message: fmt.Sprintf("unknown command %q for %s", args[0], c.Name),
+			Hint:    hint,
+		}
 	}
 	if len(c.Children) > 0 && c.Run == nil {
 		hint := buildUnknownCommandHint(c, args[0])
