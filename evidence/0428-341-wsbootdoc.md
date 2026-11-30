@@ -4,7 +4,7 @@ Lane `w434-0428-341-wsbootdoc` original implementation; lane `w436-0428-341-docf
 correction, card `t-20261128-hunt48-workstation-bootstrap-contract` (0428-341).
 Doc-only PR. Base `origin/develop` = `939dc6a9c3e49a0530309facbd9360aff9e22ea1`
 (Owner-merge #1899). PR #1913 head (corrected) =
-`e654dcb18c65208b8531f947910ccacc3571cc6f`.
+`6feae166c2bef223dd25f840e511bb79140587c3`.
 
 ## Worktree and identity (w436-0428-341-docfix correction)
 
@@ -80,7 +80,8 @@ cherry-pick, no second branch.
 
 ## Required check — Hosted MkDocs EN + DE (run to completion)
 
-PR #1913 on `lane-0428-341-wsbootdoc`, head `e654dcb18c65208b8531f947910ccacc3571cc6f`.
+PR #1913 on `lane-0428-341-wsbootdoc`, head `6feae166c2bef223dd25f840e511bb79140587c3`
+(exact corrected candidate; parent `e654dcb18c65208b8531f947910ccacc3571cc6f`).
 
 | Check (ci.yml `pr_validations` matrix) | Result |
 | --- | --- |
@@ -89,10 +90,14 @@ PR #1913 on `lane-0428-341-wsbootdoc`, head `e654dcb18c65208b8531f947910ccacc357
 | `pages-candidate-build` (EN + DE + site/index.html) | SUCCESS |
 | `documentation-audit` (EN/DE parity + governance) | SUCCESS |
 | `ci-policy` | SUCCESS |
-| `ci-executor-tests` | FAILURE — see below |
+| `ci-executor-tests` | SUCCESS on exact head `6feae166c2` (run `46390216307`) |
 
 The three Hosted MkDocs EN+DE builds are the required check for this doc-only PR and
-passed on the corrected head `e654dcb18`.
+passed on the corrected head `6feae166c2`. Hosted run `46390216307` is the exact-head
+run on `6feae166c2`: `mkdocs-en-strict`, `mkdocs-de-strict`, `pages-candidate-build`,
+`documentation-audit`, `ci-policy`, `ci-executor-tests`, and PR Selected Checks all
+report SUCCESS. The earlier `ci-executor-tests` FAILURE was on the prior head
+`e654dcb18` and is superseded by this exact-head run.
 
 Push chronology (corrected). The earlier worker evidence described the doc parity fix
 as an amend + force-push that occurred before the PR was PR-bound. That
@@ -126,7 +131,7 @@ this PR:
 
 ## Push / PR
 
-- Commit SHA: `e654dcb18c65208b8531f947910ccacc3571cc6f`
+- Commit SHA: `6feae166c2bef223dd25f840e511bb79140587c3`
 - PR: https://github.com/mcpdev80/baseharbor/pull/1913 (ready, against `develop`)
 - Push: one normal push to `lane-0428-341-wsbootdoc`, no force, no amend, no
   cherry-pick.
