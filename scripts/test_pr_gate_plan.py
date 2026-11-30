@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import shutil
 import sys
 import tempfile
 from unittest.mock import patch
@@ -2255,6 +2256,89 @@ class WorkflowPolicyRegistrationTests(unittest.TestCase):
             path.write_text(path.read_text() + '# unrelated comment\n')
         result = self._run_policy(update)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+
+    def _run_policy_without_jq(self):
+        """Run ci-workflow-policy.sh with jq absent from PATH.
+
+        Uses an isolated PATH (empty bin dir prepended) so no system jq is
+        reachable, with a minimal coreutils set the helper still needs. Runs
+        through the push event arm so the jq prerequisite guard is reached.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / 'scripts'
+            scripts.mkdir()
+            policy_source = (ROOT / 'ci-workflow-policy.sh').read_text()
+            (scripts / 'ci-workflow-policy.sh').write_text(policy_source)
+            workflows = root / '.github' / 'workflows'
+            workflows.mkdir(parents=True)
+            expected_names = re.search(r'expected=\(\s*(.*?)\s*\)', policy_source, re.S)
+            workflow_names = re.findall(r'^\s*([a-z0-9-]+\.yml)$', expected_names.group(1), re.M)
+            for name in workflow_names:
+                (workflows / name).write_text('\n')
+            subprocess.run(['git', '-C', str(root), 'init', '-q'], check=True)
+            subprocess.run(['git', '-C', str(root), 'config', 'user.name', 'Policy fixture'], check=True)
+            subprocess.run(['git', '-C', str(root), 'config', 'user.email', 'policy@example.invalid'], check=True)
+            subprocess.run(['git', '-C', str(root), 'add', '.'], check=True)
+            subprocess.run(['git', '-C', str(root), 'commit', '-qm', 'policy base'], check=True)
+            base_sha = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'],
+                                      check=True, text=True, capture_output=True).stdout.strip()
+            head_sha = base_sha
+            bin_dir = Path(tmp) / 'bin'
+            bin_dir.mkdir()
+            # Only bash and the coreutils the helper still needs are linked in;
+            # git is deliberately absent so `git cat-file` cannot resolve the
+            # SHAs and the comparison stops at the jq prerequisite guard.
+            for tool in ('bash', 'find', 'sort', 'diff', 'sed', 'grep', 'cat'):
+                src = shutil.which(tool)
+                if src is not None:
+                    os.symlink(src, bin_dir / tool)
+            # jq is intentionally left out of the bin dir.
+            event_path = root / 'event.json'
+            absent = '0' * 40
+            event_path.write_text(json.dumps({
+                'number': '42',
+                'pull_request': {'base': {'sha': absent}, 'head': {'sha': absent}},
+                'before': absent,
+            }))
+            env = os.environ.copy()
+            # Isolated PATH containing only the symlinked bin dir so git, jq and
+            # every other system tool are unreachable except bash plus the linked
+            # coreutils. This guarantees the jq prerequisite guard fires.
+            env['PATH'] = str(bin_dir)
+            env['GITHUB_EVENT_NAME'] = 'pull_request'
+            env['GITHUB_EVENT_PATH'] = str(event_path)
+            env['GITHUB_SHA'] = 'f' * 40
+            return subprocess.run(['bash', str(scripts / 'ci-workflow-policy.sh')],
+                                  cwd=root, env=env, text=True, capture_output=True)
+
+    def test_ci_workflow_policy_fails_clearly_when_jq_absent(self):
+        result = self._run_policy_without_jq()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('jq', result.stderr)
+        self.assertNotIn('command not found', result.stderr)
+
+    def test_ci_workflow_policy_passes_when_jq_present(self):
+        """Positive regression: with jq on PATH the policy runs to completion."""
+        if shutil.which('jq') is None:
+            self.skipTest('jq not installed on this host')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / 'scripts'
+            scripts.mkdir()
+            policy_source = (ROOT / 'ci-workflow-policy.sh').read_text()
+            (scripts / 'ci-workflow-policy.sh').write_text(policy_source)
+            workflows = root / '.github' / 'workflows'
+            workflows.mkdir(parents=True)
+            expected_names = re.search(r'expected=\(\s*(.*?)\s*\)', policy_source, re.S)
+            workflow_names = re.findall(r'^\s*([a-z0-9-]+\.yml)$', expected_names.group(1), re.M)
+            for name in workflow_names:
+                (workflows / name).write_text('\n')
+            result = subprocess.run(['bash', str(scripts / 'ci-workflow-policy.sh')],
+                                    cwd=root, text=True, capture_output=True)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn('Workflow policy PASS', result.stdout)
 
 
 # Registration coverage is part of the trusted planner qualification suite.
