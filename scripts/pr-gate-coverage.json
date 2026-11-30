@@ -2994,6 +2994,42 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "runtime_specific": false
+    },
+    {
+      "id": "source.cmd_baha_config_version_two_status_test_go",
+      "path": "cmd/baha/config_version_two_status_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_deployment_config_version_gate_test_go",
+      "path": "internal/deployment/config_version_gate_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_shared_version_gate_direction_test_go",
+      "path": "internal/shared/version_gate_direction_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_shared_version_mismatch_test_go",
+      "path": "internal/shared/version_mismatch_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
     }
   ],
   "gates": [
