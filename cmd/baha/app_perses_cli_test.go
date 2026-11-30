@@ -549,6 +549,14 @@ func TestBahaStatusDatabaseDashboardsExposesUnavailableDatabases(t *testing.T) {
 // an empty-witness inference (0428-142 class).
 func TestBahaStatusDatabaseDashboardsUnverifiedTargetFailsClosed(t *testing.T) {
 	ctx := t.Context()
+	// Own the target resolution for this probe: the ambient process config is
+	// written by sibling cmd/baha tests that cfg.Save() without XDG isolation,
+	// so without this the probe reads an inherited default_target and fails
+	// closed with "target ... is not configured". Isolate XDG_CONFIG_HOME to a
+	// private root so the ambient config can never drive this probe's verdict
+	// (matches persesProbeAppReport). Production ResolveTarget fail-closed
+	// behaviour is unchanged.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	root := t.TempDir()
 	m := application.New("perses-cli", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
