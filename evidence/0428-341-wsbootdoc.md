@@ -96,10 +96,13 @@ This is a forward commit on top of the r3 candidate `049e5605...`, i.e. the r3 p
 below remains the r3 binding and is untouched.
 
 Exact-head candidate = `2ed97ac7a459b1abba35937e6be415f79c3fa8d1`, base
-`939dc6a9c3e49a0530309facbd9360aff9e22ea1`. Final run on this exact head is Hosted
-run `46408846731` (completed/SUCCESS at `2ed97ac7a4...`): `mkdocs-en-strict`,
-`mkdocs-de-strict`, `pages-candidate-build`, `documentation-audit` all SUCCESS on
-`2ed97ac7a4...`.
+`939dc6a9c3e49a0530309facbd9360aff9e22ea1`. The r5 forward commit is
+`6893835e6840cfbc887c537f88ab00d20f40ccb7` on top of `2ed97ac7a4`. The final run on
+this exact r5 head is Hosted run `46416442749` (completed/SUCCESS at `6893835e6...`):
+`mkdocs-en-strict`, `mkdocs-de-strict`, `pages-candidate-build`, `documentation-audit`
+all SUCCESS on `6893835e6...` (run https://github.com/mcpdev80/baseharbor/actions/runs/46416442749).
+The pre-correction exact-head run `46408846731` (completed/SUCCESS on `2ed97ac7a4`) is the
+r4 binding and remains valid; it does not cover the r5 text corrections.
 
 Write-set (DE only, two files):
 - `docs/de/how-to/operator-api.md` — r5 corrections D1–D5 from the Codex verdict
@@ -118,16 +121,22 @@ Write-set (DE only, two files):
 
 ## Push / PR
 
-- Commit SHA: `6feae166c2bef223dd25f840e511bb79140587c3`
+- R5 forward-commit SHA: `6893835e6840cfbc887c537f88ab00d20f40ccb7`
+  (on top of r4 head `2ed97ac7a459b1abba35937e6be415f79c3fa8d1`, base `939dc6a9c`).
 - PR: https://github.com/mcpdev80/baseharbor/pull/1913 (ready, against `develop`)
-- Push: one normal push to `lane-0428-341-wsbootdoc`, no force, no amend, no
-  cherry-pick.
+- Push: one normal push to `lane-0428-341-wsbootdoc` (2ed97ac7a..6893835e6), no
+  force, no amend, no cherry-pick. `ls-remote` after push confirms
+  `refs/heads/lane-0428-341-wsbootdoc` = `6893835e6...`.
+- CI run on the exact r5 head `6893835e6`: Hosted run `46416442749` (completed/SUCCESS):
+  `mkdocs-en-strict`, `mkdocs-de-strict`, `pages-candidate-build`, `documentation-audit`,
+  `ci-executor-tests`, `ci-policy`, `native/docker/onboarding`,
+  `native/podman/workstation-onboarding`, `PR Selected Checks` all SUCCESS.
+  https://github.com/mcpdev80/baseharbor/actions/runs/46416442749
 - PR timeline (GitHub): PR opened `2026-11-30T08:27:11Z`; `head_ref_force_pushed`
   event at `08:32:09Z` (actor `mcpdev80`), pointing to `86ffa424...`. The
   superseded commit `385624ed6dcfa952cf2c69aeeb9d6afdf3d94081` and its replacement
   `86ffa424...` share parent `939dc6a9...` and touch the same three paths; the
   content delta is limited to making JSON example placeholders language-neutral.
-- `ls-remote` after push confirms `refs/heads/lane-0428-341-wsbootdoc`.
 - No displaced contributor work was found in the history (see the Codex verdict
   `coordinator/evidence/handoff-2026-11-30/0428-341-codex-verdict.md`, finding 3).
 
