@@ -1238,10 +1238,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Prepare pinned remote consent runtime
-        uses: ./.github/actions/pr-remote-consent-runtime
+      - name: Checkout immutable Connector source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          runtime: docker
+          repository: mcpdev80/baseharbor-node-connector
+          ref: 365094890c091fbf627c9d71c94e44751018e6e9
+          path: candidate-consent-connector
+          persist-credentials: false
+      - name: Prepare pinned remote consent runtime
+        run: bash scripts/ci-pr-remote-consent-runtime.sh docker
       - name: Run candidate gate
         shell: bash
         run: |
@@ -1292,10 +1297,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Prepare pinned remote consent runtime
-        uses: ./.github/actions/pr-remote-consent-runtime
+      - name: Checkout immutable Connector source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          runtime: podman
+          repository: mcpdev80/baseharbor-node-connector
+          ref: 365094890c091fbf627c9d71c94e44751018e6e9
+          path: candidate-consent-connector
+          persist-credentials: false
+      - name: Prepare pinned remote consent runtime
+        run: bash scripts/ci-pr-remote-consent-runtime.sh podman
       - name: Run candidate gate
         shell: bash
         run: |

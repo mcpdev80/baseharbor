@@ -68,7 +68,25 @@ class CandidateGateTests(unittest.TestCase):
     def test_remote_consent_workflow_targets_are_fixed_and_fail_on_skip(self):
         root = Path(__file__).resolve().parent.parent
         workflow = (root / ".github/workflows/ci.yml").read_text()
-        runtime_action = (root / ".github/actions/pr-remote-consent-runtime/action.yml").read_text()
+        runtime_setup_path = root / "scripts/ci-pr-remote-consent-runtime.sh"
+        runtime_setup = runtime_setup_path.read_text()
+        syntax = subprocess.run(
+            ["bash", "-n", str(runtime_setup_path)], cwd=root,
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+        self.assertEqual(0, syntax.returncode, syntax.stdout)
+        for contract in (
+            "set -euo pipefail",
+            'case "$runtime" in docker|podman)',
+            'test "${BASEHARBOR_TEST_RUNTIME:-}" = "$runtime"',
+            "bash scripts/ci-core-rootless-runtime.sh",
+            "go build -trimpath -o",
+            '"$runtime" pull docker.io/library/alpine:3.23',
+            '"$runtime" image inspect docker.io/library/alpine:3.23',
+            r"^docker\.io/library/alpine@sha256:[0-9a-f]{64}$",
+            'BASEHARBOR_TEST_CONNECTOR_BIN=$binary',
+            'BASEHARBOR_CONNECTOR_RUNTIME_IMAGE=$image',
+        ):
+            self.assertIn(contract, runtime_setup)
         for runtime in ("docker", "podman"):
             target = f"candidate_remote_consent_{runtime}"
             match = re.search(
@@ -81,6 +99,8 @@ class CandidateGateTests(unittest.TestCase):
             self.assertIn(f"'{target}'", job)
             self.assertIn("workflow_jobs || '[]'", job)
             self.assertIn("ref: ${{ github.sha }}", job)
+            self.assertIn("repository: mcpdev80/baseharbor-node-connector", job)
+            self.assertIn("ref: 365094890c091fbf627c9d71c94e44751018e6e9", job)
             self.assertIn("name: Run candidate gate", job)
             self.assertIn("TestRemoteApplyCandidateConsentConnectorRuntime", job)
             self.assertIn('"run", "pass"', job)
@@ -89,9 +109,8 @@ class CandidateGateTests(unittest.TestCase):
             self.assertIn(f"bash scripts/ci-runtime-reset.sh {runtime}", job)
             self.assertIn(f"runtime: {runtime}", job)
             self.assertIn("BASEHARBOR_REMOTE_APPLY_CONSENT_ACCEPTANCE: \"true\"", job)
-        self.assertIn("ref: 365094890c091fbf627c9d71c94e44751018e6e9", runtime_action)
-        self.assertIn("@sha256:", runtime_action)
-        self.assertIn("remote-consent-created-quadlet-dir", runtime_action)
+        self.assertIn("@sha256:", runtime_setup)
+        self.assertIn("remote-consent-created-quadlet-dir", runtime_setup)
         self.assertIn('rmdir "$XDG_RUNTIME_DIR/containers/systemd"', workflow)
 
     def test_candidate_workflow_finalizer_is_fail_closed_for_exact_head(self):

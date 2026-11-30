@@ -42,6 +42,25 @@
           "name": "TestRuntimeBrokerBuildIdentityMismatchReportsTrueRuntimeVersion"
         }
       ]
+    },
+    {
+      "id": "ci/remote-consent-runtime-setup-contract",
+      "runtime": "python_unittest",
+      "paths": [
+        "scripts/ci-pr-remote-consent-runtime.sh"
+      ],
+      "checks": [
+        {
+          "kind": "python_unittest",
+          "target": "scripts/test_pr_ci_fallback.py",
+          "name": "ConservativeFallbackTests.test_candidate_remote_consent_runtime_helper_is_focused"
+        },
+        {
+          "kind": "python_unittest",
+          "target": "scripts/test_pr_candidate_advisory.py",
+          "name": "CandidateGateTests.test_remote_consent_workflow_targets_are_fixed_and_fail_on_skip"
+        }
+      ]
     }
   ]
 }
