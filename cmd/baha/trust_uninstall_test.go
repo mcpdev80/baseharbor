@@ -116,6 +116,12 @@ func TestTrustUninstallWizardDeclinePreservesOwnedState(t *testing.T) {
 // yields bufio Reader.ReadString '\n' as ("y", io.EOF). The reader must treat
 // that EOF as a clean cancel, never as an approval, so only complete lines
 // count (karte-138). It must not remove the owned anchor.
+//
+// Targeted (no False-Green): the run must take the EOF abort path exactly, never
+// a raw read error and never an affirmative removal of the owned anchor. We
+// therefore require the prompt to be shown on errOut, the abort notice to follow,
+// and the anchor to remain. A bare "err == nil" would still pass if a buggy fix
+// read "y" as an approval and removed the anchor while returning nil.
 func TestTrustUninstallPromptUnterminatedAffirmativeEOFRejects(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("BASEHARBOR_STATE_DIR", root)
@@ -131,8 +137,12 @@ func TestTrustUninstallPromptUnterminatedAffirmativeEOFRejects(t *testing.T) {
 	if err := trustUninstallCommand().Run(testOperatorContext(context.Background()), nil, &out, &errOut); err != nil {
 		t.Fatalf("EOF surfaced raw read error instead of clean abort: %v", err)
 	}
+	errOutStr := errOut.String()
+	if !strings.Contains(errOutStr, "[y/N]: ") {
+		t.Fatalf("EOF abort path not taken: removal prompt not shown: %s", errOutStr)
+	}
 	if !strings.Contains(out.String(), "Host trust unchanged.") {
-		t.Fatalf("missing clean EOF abort notice: %s", out.String())
+		t.Fatalf("EOF did not abort cleanly, abort notice missing: %s", out.String())
 	}
 	if _, err := os.Stat(filepath.Join(root, "host-trust.json")); err != nil {
 		t.Fatalf("aborted affirmative removed host trust ownership: %v", err)
@@ -166,6 +176,10 @@ func TestTrustUninstallPromptEOFRejects(t *testing.T) {
 
 // TestTrustUninstallPromptCompleteAffirmativeApproves covers the happy path:
 // a complete "y\n" line authorizes the uninstall and removes the owned anchor.
+//
+// Targeted (no False-Green): the run must take the affirmative removal path
+// exactly, never the EOF abort. A bare "err == nil" would still pass if a buggy
+// fix dropped the prompt entirely and removed the anchor without a complete line.
 func TestTrustUninstallPromptCompleteAffirmativeApproves(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("BASEHARBOR_STATE_DIR", root)
@@ -188,6 +202,13 @@ func TestTrustUninstallPromptCompleteAffirmativeApproves(t *testing.T) {
 	if err := trustUninstallCommand().Run(testOperatorContext(context.Background()), nil, &out, &errOut); err != nil {
 		t.Fatalf("complete affirmative should approve: %v", err)
 	}
+	errOutStr := errOut.String()
+	if !strings.Contains(errOutStr, "[y/N]: ") {
+		t.Fatalf("affirmative prompt not reached: removal prompt not shown: %s", errOutStr)
+	}
+	if strings.Contains(out.String(), "Host trust unchanged.") {
+		t.Fatalf("complete affirmative aborted via EOF instead of approving: %s", out.String())
+	}
 	if _, err := os.Stat(filepath.Join(root, "host-trust.json")); !os.IsNotExist(err) {
 		t.Fatalf("complete affirmative should have removed host trust ownership: %v", err)
 	}
@@ -199,6 +220,12 @@ func TestTrustUninstallPromptCompleteAffirmativeApproves(t *testing.T) {
 // io.EOF guard and the karte-138 unification. The existing decline test drives
 // "no\n"; this one drives an empty reader (immediate EOF) and must have failed
 // before the guard was added.
+//
+// Targeted (no False-Green): the run must take the EOF abort path exactly, never
+// a raw read error and never an affirmative removal of the owned anchor. We
+// therefore require the prompt to be shown on errOut and the abort notice to
+// follow. A bare "err == nil" would still pass if a buggy fix skipped the prompt
+// and removed the anchor while returning nil.
 func TestTrustUninstallPromptEOFAbortsCleanly(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("BASEHARBOR_STATE_DIR", root)
@@ -214,8 +241,12 @@ func TestTrustUninstallPromptEOFAbortsCleanly(t *testing.T) {
 	if err := trustUninstallCommand().Run(testOperatorContext(context.Background()), nil, &out, &errOut); err != nil {
 		t.Fatalf("EOF surfaced raw read error instead of clean abort: %v", err)
 	}
+	errOutStr := errOut.String()
+	if !strings.Contains(errOutStr, "[y/N]: ") {
+		t.Fatalf("EOF abort path not taken: removal prompt not shown: %s", errOutStr)
+	}
 	if !strings.Contains(out.String(), "Host trust unchanged.") {
-		t.Fatalf("missing clean EOF abort notice: %s", out.String())
+		t.Fatalf("EOF did not abort cleanly, abort notice missing: %s", out.String())
 	}
 	if _, err := os.Stat(filepath.Join(root, "host-trust.json")); err != nil {
 		t.Fatalf("EOF abort mutated host trust ownership: %v", err)
