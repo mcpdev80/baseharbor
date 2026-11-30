@@ -21,8 +21,7 @@ CORELESS_LIFECYCLE_GATES = {
 def verify(base_plan, needs, *, head=None, integration=None):
     """Verify only the trusted base plan and its declared job results.
 
-    Candidate-added checks stay outside the required dependency set. Their
-    results can be shown as advisory workflow jobs without changing this plan.
+    The workflow additionally requires candidate-added checks before this verifier.
     """
     if not isinstance(base_plan, dict) or base_plan.get('schema') != 'baseharbor.pr-gate-plan/v1':
         return ['missing or invalid selected-check plan']
@@ -41,9 +40,11 @@ def verify(base_plan, needs, *, head=None, integration=None):
         return errors + ['invalid selected gates']
     if not isinstance(checks, list) or not all(isinstance(x, dict) and isinstance(x.get('id'), str) for x in checks):
         return errors + ['invalid validation checks']
-    if not gates and not checks:
+    if not gates and not checks and base_plan.get('package_validation_required') is not True:
         errors.append('no selected checks')
     required = set(BASE_JOBS)
+    if base_plan.get('package_validation_required') is True:
+        required.add('pr_affected_go')
     if set(gates) & CORELESS_LIFECYCLE_GATES:
         required.update(('pr_selected_integration', 'pr_demo_pin'))
     deferred = base_plan.get('deferred_integration_gates')
@@ -90,8 +91,7 @@ def verify(base_plan, needs, *, head=None, integration=None):
         job = needs.get(name)
         if not isinstance(job, dict) or job.get('result') != 'success':
             errors.append('required job did not succeed: ' + name)
-    # Preserve the existing failure behavior for the base-defined job graph.
-    # New candidate-only jobs are reported separately until they merge.
+    # Keep established job failures blocking even when a job is optional.
     for name in BASE_WORKFLOW_JOBS:
         if name not in needs:
             continue

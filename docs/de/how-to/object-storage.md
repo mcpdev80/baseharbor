@@ -34,4 +34,25 @@ _, err := s3Client.PutObject(ctx, &s3.PutObjectInput{
 
 SDK-Fehler behandeln, bevor der Objektschlüssel in Geschäftsdaten landet. Zugangsdaten bleiben in Bindungen; speichere Objektschlüssel statt credential-haltiger URLs. `baha doctor` prüft Storage, Uploads gehören in [Backup/Restore](backup-restore.md).
 
+## Laufzeit- und Host-Voraussetzungen
+
+Object Storage nutzt den gemanagten SeaweedFS-Provider (S3-kompatible Storage). Es gelten diese
+Laufzeit- und Host-Voraussetzungen:
+
+- **Provider-Image.** Das SeaweedFS-Provider-Image ist `docker.io/chrislusf/seaweedfs:4.47`
+  (im Go-Source festgelegt als `ProviderImage` in `internal/objectstorage/seaweedfs.go`). Das
+  Container-Entry-Point stellt das `weed`-Binary bereit, das der Provider für Verwaltung und
+  Verifikation verwendet.
+- **Lokale Laufzeit.** Zur Bereitstellung der gemanagten Compose-Dienste ist ein laufendes
+  Docker- oder Podman-Laufzeitsystem erforderlich (zur rootless Einrichtung
+  [Los geht’s](../tutorials/getting-started.md)).
+
+Der Object-Storage-Akzeptanzworkflow `.github/workflows/runtime-s3-acceptance.yml` wählt
+exakt eine Container-Runtime. Bei `BASEHARBOR_TEST_RUNTIME=docker` (Runtime dieser
+Akzeptanzsuite) muss das Hostsystem eine rootless Docker-Engine bereitstellen; der Lauf bereitet sie über
+`scripts/ci-core-rootless-runtime.sh` vor (Installation von `docker-ce-rootless-extras` für
+`dockerd-rootless-setuptool.sh` und Einrichtung des rootless Daemons). Die Akzeptanzprüfung
+verifiziert danach einen echten S3-Schreib/Lese/Lösch-Vorgang über die Laufzeit und listet den
+Bucket mit dem SeaweedFS-`weed shell`-Befehl in seinem Container.
+
 [Kanonische Anleitung (EN)](https://mcpdev80.github.io/baseharbor/how-to/object-storage/).

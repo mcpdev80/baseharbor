@@ -2201,6 +2201,21 @@ class OpenBaoValidationTests(unittest.TestCase):
                 self.assertEqual('unresolved', result['coverage_status'])
                 self.assertTrue(result['unresolved_coverage'])
 
+class ApprovedCIMigrationTests(unittest.TestCase):
+    def test_preserves_affected_ci_and_docs_without_runtime_fallback(self):
+        checks = [{'id': name} for name in
+                  ('ci-policy', 'pr-planner-tests', 'documentation-audit', 'go-unit-tests')]
+        selected = {'coverage_status': 'resolved', 'required_validation_checks': checks,
+                    'selected_gates': ['atomic/docker/lifecycle'], 'reasons': []}
+        actual = planner.ci_only_migration(
+            diff(paths('.github/workflows/ci.yml', 'scripts/pr-gate-plan.py')), selected)
+        self.assertEqual([], actual['selected_gates'])
+        self.assertEqual([checks[0], checks[1], checks[2]], actual['required_validation_checks'])
+        for path in ('cmd/baha/main.go', 'go.mod', 'scripts/product.go'):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'CI migration'):
+                planner.ci_only_migration(diff(paths('.github/workflows/ci.yml', path)), selected)
+
+
 # main() entrypoint must source the authenticated evaluation context from the
 # runner environment, never from the candidate PR, and must fail closed when
 # either value is absent. These tests drive planner.main() with monkeypatched
@@ -2257,36 +2272,20 @@ class MainRunnerContextEntrypointTests(unittest.TestCase):
         self.assertIsNone(code)
         self.assertIn('"coverage_status": "resolved"', out)
 
-    def test_stacked_lane_runner_context_resolves_and_keeps_unknown_paths_broad(self):
-        # card 0428-242: the fail-loud guard rejects uncataloged sources, so the
-        # entrypoint context test uses a cataloged CLI source (app_broker.go)
-        # that reaches the broad Go fallback under the lane-old-base context.
+    def test_stack_and_release_contexts_keep_classified_go_checks_focused(self):
         self._actual = diff(paths('cmd/baha/app_broker.go'))
-        code, out, msg = self._run_main({
-            'GITHUB_REPOSITORY': 'mcpdev80/baseharbor',
-            'GITHUB_BASE_REF': 'lane-old-base',
-        })
-        self.assertIsNone(code, msg or out)
-        result = json.loads(out)
-        self.assertEqual('resolved', result['coverage_status'])
-        self.assertTrue(result['fallback_used'])
-        self.assertTrue({'go-unit-tests', 'go-vet', 'go-build'} <=
-                        {row['id'] for row in result['required_validation_checks']})
-
-    def test_stacked_cli_runner_context_resolves(self):
-        # Cataloged CLI source reaches the broad Go fallback under the
-        # cli2-env-policy-head context (fail-loud guard rejects uncataloged).
-        self._actual = diff(paths('cmd/baha/app_broker.go'))
-        code, out, msg = self._run_main({
-            'GITHUB_REPOSITORY': 'mcpdev80/baseharbor',
-            'GITHUB_BASE_REF': 'cli2-env-policy-head',
-        })
-        self.assertIsNone(code, msg or out)
-        result = json.loads(out)
-        self.assertEqual('resolved', result['coverage_status'])
-        self.assertTrue(result['fallback_used'])
-        self.assertTrue({'go-unit-tests', 'go-vet', 'go-build'} <=
-                        {row['id'] for row in result['required_validation_checks']})
+        for target in ('lane-old-base', 'cli2-env-policy-head', 'w091-release-fix', 'release/v0.4.28'):
+            with self.subTest(target=target):
+                code, out, msg = self._run_main({
+                    'GITHUB_REPOSITORY': 'mcpdev80/baseharbor',
+                    'GITHUB_BASE_REF': target,
+                })
+                self.assertIsNone(code, msg or out)
+                result = json.loads(out)
+                self.assertEqual('resolved', result['coverage_status'])
+                self.assertFalse(result.get('fallback_used', False))
+                self.assertTrue(result['package_validation_required'])
+                self.assertNotIn('go-unit-tests', {row['id'] for row in result['required_validation_checks']})
 
     def test_empty_context_fails_closed(self):
         # Missing runner context must be rejected before plan() runs: the
@@ -3174,13 +3173,11 @@ class IdentityProviderPackageRoutingTests(unittest.TestCase):
         self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
                          result['selected_gates'])
 
-    def test_unrelated_unknown_code_remains_conservative_fallback(self):
+    def test_unrelated_unknown_code_remains_unresolved(self):
         result = planner.plan(diff(paths('internal/newly_unknown/feature.go')), REQ, MAP_26,
                               conservative_fallback=True)
-        self.assertTrue(result['fallback_used'])
-        checks = {row['id'] for row in result['required_validation_checks']}
-        self.assertTrue({'go-unit-tests', 'go-build', 'go-vet'} <= checks)
-        self.assertNotIn('identity-provider-package-tests', checks)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertFalse(result['selected_gates'])
 
 
 class EnvironmentDestroyNativeGateRoutingTests(unittest.TestCase):

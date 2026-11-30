@@ -527,13 +527,20 @@ class CoverageCatalogTests(unittest.TestCase):
         legacy = json.loads((ROOT / "pre-release-runtime-impact.json").read_text())
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         requirements = json.loads((ROOT / "release-requirements.json").read_text())
-        active_release_gates = {
-            gate["id"] for gate in requirements["gates"]
-            if current["release"] in gate.get("required_for", [])
-        }
+        release_spec = importlib.util.spec_from_file_location(
+            "release_planner", ROOT / "pre-release-check-plan.py")
+        release_planner = importlib.util.module_from_spec(release_spec)
+        release_spec.loader.exec_module(release_planner)
+        active_release_gates = release_planner.available_gates(requirements, current["release"])
         for path, expected in legacy["core"].items():
             with self.subTest(path=path):
                 selected, _ = coverage_module.resolve_covered_gates([path], current)
+                if path == "cmd/baha/core_installation_runtime_test.go":
+                    release_selected = release_planner.affected_gates(
+                        [path], [], requirements, current["release"], current, legacy)
+                    self.assertIn("integration/docker/core-bootstrap", release_selected)
+                    self.assertNotIn("integration/docker/core-bootstrap", selected)
+                    continue
                 # The release impact map can include gates introduced by a newer
                 # release. PR coverage remains pinned to its declared release,
                 # so only require gates active for that coverage version here.
@@ -655,7 +662,9 @@ class CoverageCatalogTests(unittest.TestCase):
             "changes": [{"status": "modified", "path": "cmd/baha/app_core_requirement.go"}],
         }
         result = planner.plan(diff, requirements, mapping)
-        self.assertEqual("unresolved", result["coverage_status"])
+        self.assertEqual("resolved", result["coverage_status"])
+        self.assertFalse(result["broad_required"])
+        self.assertEqual([], result["unresolved_coverage"])
         self.assertEqual([
             "atomic/docker/data-capabilities", "atomic/docker/guided",
         ], result["selected_gates"])
@@ -746,9 +755,7 @@ class CoverageCatalogTests(unittest.TestCase):
             "broad_required": False, "reasons": [],
             "changes": [{"status": "modified", "path": "cmd/baha/app_broker.go"}],
         }
-        # CI authenticates the runner context, which enables the conservative
-        # fallback that adds the broad Go vet/build/unit checks for a CLI source
-        # whose runtime impact is not otherwise targeted.
+        # The declarative catalog provides the runtime route for this CLI source.
         result = planner.plan(diff, requirements, mapping, conservative_fallback=True)
         self.assertEqual("resolved", result["coverage_status"])
         self.assertEqual([], result["unresolved_coverage"])
