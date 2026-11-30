@@ -1457,6 +1457,31 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
             selected.add('integration/static/public-contracts')
+        elif path in ('internal/capability/registry.go',):
+            # 0428-351 (lane w417-0428-351-vgateerr sole owner; PR #1901): provider registry
+            # loader raises shared.VersionMismatch (direction + next-action) on an older/newer
+            # registry. Registry version is a provider/capability data capability; regression runs
+            # in the package's own unit tests and is asserted by
+            # internal/application/provider_registry_test.go
+            # (TestCheckReferenceProviderRegistryRejectsCorruptStateBeforeReconcile). A standalone
+            # single-file registry.go change stays fail-closed unresolved
+            # (test_unreviewed_capability_implementation_stays_fail_closed and
+            # test_application_and_capability_production_remain_unresolved assert the
+            # registry/provider_placement surface stays unresolved). registry.go only resolves when
+            # it is part of the reviewed full version-gate candidate, exactly like its siblings
+            # provider_placement.go/manifest.go here. No internal/capability/* directory fallback.
+            if len(paths) == 1 and path_status.get(path) == 'modified':
+                area = 'capability-implementation-unresolved'
+                require(CODE_CHECKS)
+                require(CAPABILITY_CHECKS)
+                unresolved.append(
+                    'provider/capability registry or lifecycle impact needs targeted qualification: '
+                    + path)
+            else:
+                area = 'capability-version-gate'
+                require(CODE_CHECKS)
+                selected.update(('atomic/docker/data-capabilities',
+                                 'atomic/podman/data-capabilities'))
         elif path.startswith('internal/capability/'):
             area = 'capability-implementation-unresolved'
             require(CODE_CHECKS)
