@@ -49,9 +49,9 @@ runtime prerequisites apply:
 - **Local runtime.** A running Docker or Podman runtime is required to provision the managed
   Compose services. See [Getting started](../tutorials/getting-started.md) for the rootless setup.
 
-When BaseHarbor runs its CI qualification for this provider, the run selects exactly one
-container runtime. With `BASEHARBOR_TEST_RUNTIME=docker` (the runtime for this acceptance suite)
-the host must provide a rootless Docker engine; the suite prepares it via
+The object-storage acceptance workflow, `.github/workflows/runtime-s3-acceptance.yml`,
+selects exactly one container runtime. With `BASEHARBOR_TEST_RUNTIME=docker` (the runtime for
+this acceptance suite), the host must provide a rootless Docker engine; the suite prepares it via
 `scripts/ci-core-rootless-runtime.sh`, which installs `docker-ce-rootless-extras` (for
 `dockerd-rootless-setuptool.sh`) and configures the rootless daemon. The acceptance test then
 verifies a real S3 write/read/delete through the runtime and lists the bucket with the SeaweedFS

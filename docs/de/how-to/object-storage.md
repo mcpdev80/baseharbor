@@ -47,9 +47,9 @@ Laufzeit- und Host-Voraussetzungen:
   Docker- oder Podman-Laufzeitsystem erforderlich (zur rootless Einrichtung
   [Los geht’s](../tutorials/getting-started.md)).
 
-Wenn BaseHarbor die CI-Qualifizierung für diesen Provider ausführt, wählt der Lauf exakt eine
-Container-Runtime. Bei `BASEHARBOR_TEST_RUNTIME=docker` (Runtime dieser Akzeptanzsuite) muss das
-Hostsystem eine rootless Docker-Engine bereitstellen; der Lauf bereitet sie über
+Der Object-Storage-Akzeptanzworkflow `.github/workflows/runtime-s3-acceptance.yml` wählt
+exakt eine Container-Runtime. Bei `BASEHARBOR_TEST_RUNTIME=docker` (Runtime dieser
+Akzeptanzsuite) muss das Hostsystem eine rootless Docker-Engine bereitstellen; der Lauf bereitet sie über
 `scripts/ci-core-rootless-runtime.sh` vor (Installation von `docker-ce-rootless-extras` für
 `dockerd-rootless-setuptool.sh` und Einrichtung des rootless Daemons). Die Akzeptanzprüfung
 verifiziert danach einen echten S3-Schreib/Lese/Lösch-Vorgang über die Laufzeit und listet den
