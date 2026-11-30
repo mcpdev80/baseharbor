@@ -344,7 +344,7 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 			t.Fatalf("read test-owned pending deployment record at the durable write boundary: %v", observerErr)
 		}
 		if persistedPending.Consent == nil || persistedPending.Consent.Digest != shown || persistedPending.Consent.By != "operator" {
-			t.Fatalf("durable pending consent does not match the exact PTY-confirmed hash %q: persisted=%+v", shown, persistedPending.Consent)
+			t.Fatalf("durable pending consent does not match the exact accepted candidate hash %q: persisted=%+v", shown, persistedPending.Consent)
 		}
 		record, err := deployment.LoadDeploymentRecord(resolved.DeploymentIdentity)
 		if err != nil {
@@ -353,8 +353,8 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 		if record.Applied.RemoteProject == nil || record.Observed.State != "ready" || !record.Observed.Ready {
 			t.Fatalf("remote publication/application was not retained as verified: state=%+v applied=%+v", record.Observed, record.Applied.RemoteProject)
 		}
-		// A successful invocation must consume its one-shot binding. A direct
-		// retry at the write boundary without a new PTY answer therefore fails
+		// A successful remote submission does not authorize a later request. A
+		// retry at the write boundary without a fresh accepted digest fails
 		// closed and leaves the verified record untouched.
 		if _, err := recordDeploymentBeforeMutation(poolCtx, resolved, "applying", ""); !errors.Is(err, errConsentRequiredForCandidateSubmission) {
 			t.Fatalf("retry without a fresh confirmation did not fail closed: %v", err)
