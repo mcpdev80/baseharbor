@@ -95,6 +95,26 @@ class ConservativeFallbackTests(unittest.TestCase):
         self.assertFalse({'go-unit-tests', 'go-vet', 'go-build'} &
                          {row['id'] for row in result['required_validation_checks']})
 
+    def test_remote_consent_helper_uses_focused_plan(self):
+        path = 'scripts/ci-pr-remote-consent-runtime.sh'
+        result = planner.plan(changes(path), CATALOG, GATE_MAPPING)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual([], result['unresolved_coverage'])
+        self.assertFalse(result['broad_required'])
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({
+            'pr-planner-tests', 'ci-policy', 'ci-executor-tests',
+            'receipt-execution-tests',
+        }, {row['id'] for row in result['required_validation_checks']})
+
+    def test_unregistered_github_action_remains_fail_closed(self):
+        result = planner.plan(
+            changes('.github/actions/unregistered/action.yml'), CATALOG, GATE_MAPPING)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertTrue(result['broad_required'])
+        self.assertIn('unknown impact for .github/actions/unregistered/action.yml',
+                      result['unresolved_coverage'])
+
     def test_same_pr_coverage_adds_a_precise_source_route(self):
         catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
         source = 'internal/coreupdate/ha_spilo_compose.go'

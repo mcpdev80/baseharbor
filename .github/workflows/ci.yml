@@ -1217,12 +1217,141 @@ jobs:
       - name: Run candidate gate
         run: python3 scripts/test_pr_candidate_advisory.py
 
+  candidate_remote_consent_docker:
+    name: Candidate gate · candidate_remote_consent_docker
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_remote_consent_docker')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: docker
+      BASEHARBOR_CONNECTOR_RUNTIME_KIND: docker
+      BASEHARBOR_REMOTE_APPLY_CONSENT_ACCEPTANCE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Checkout immutable Connector source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mcpdev80/baseharbor-node-connector
+          ref: 365094890c091fbf627c9d71c94e44751018e6e9
+          path: candidate-consent-connector
+          persist-credentials: false
+      - name: Prepare pinned remote consent runtime
+        run: bash scripts/ci-pr-remote-consent-runtime.sh docker
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/remote-consent-docker-test.jsonl"
+          set +e
+          go test -json -count=1 -run '^TestRemoteApplyCandidateConsentConnectorRuntime$' ./cmd/baha > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          actions = set()
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if event.get("Test") == "TestRemoteApplyCandidateConsentConnectorRuntime":
+                  actions.add(event.get("Action"))
+          if not {"run", "pass"} <= actions or "skip" in actions or "fail" in actions:
+              raise SystemExit("exact remote consent test did not run and pass without skipping")
+          PY
+      - name: Cleanup Docker runtime
+        if: always()
+        run: bash scripts/ci-runtime-reset.sh docker
+
+  candidate_remote_consent_podman:
+    name: Candidate gate · candidate_remote_consent_podman
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_remote_consent_podman')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: podman
+      BASEHARBOR_CONNECTOR_RUNTIME_KIND: podman
+      BASEHARBOR_REMOTE_APPLY_CONSENT_ACCEPTANCE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Checkout immutable Connector source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mcpdev80/baseharbor-node-connector
+          ref: 365094890c091fbf627c9d71c94e44751018e6e9
+          path: candidate-consent-connector
+          persist-credentials: false
+      - name: Prepare pinned remote consent runtime
+        run: bash scripts/ci-pr-remote-consent-runtime.sh podman
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/remote-consent-podman-test.jsonl"
+          set +e
+          go test -json -count=1 -run '^TestRemoteApplyCandidateConsentConnectorRuntime$' ./cmd/baha > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          actions = set()
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if event.get("Test") == "TestRemoteApplyCandidateConsentConnectorRuntime":
+                  actions.add(event.get("Action"))
+          if not {"run", "pass"} <= actions or "skip" in actions or "fail" in actions:
+              raise SystemExit("exact remote consent test did not run and pass without skipping")
+          PY
+      - name: Cleanup Podman runtime
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci-runtime-reset.sh podman
+          if [[ -f "$RUNNER_TEMP/remote-consent-created-quadlet-dir" ]]; then
+            if [[ -d "$XDG_RUNTIME_DIR/containers/systemd" ]]; then
+              rmdir "$XDG_RUNTIME_DIR/containers/systemd"
+            fi
+            if [[ -d "$XDG_RUNTIME_DIR/containers" ]]; then
+              rmdir --ignore-fail-on-non-empty "$XDG_RUNTIME_DIR/containers"
+            fi
+          fi
+
   pr_candidate_workflows:
     name: PR · Candidate workflow results
     needs: pr_candidate_advisory
     if: needs.pr_candidate_advisory.outputs.workflow_jobs != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       actions: read
     steps:
@@ -1235,7 +1364,7 @@ jobs:
           set -euo pipefail
           jobs_url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100"
           jq -e 'type == "array" and length > 0 and all(test("^candidate_[a-z0-9_]{1,60}$"))' <<< "$REQUIRED_JOBS" >/dev/null
-          for _ in $(seq 1 60); do
+          for _ in $(seq 1 150); do
             data="$(gh api --paginate "$jobs_url" | jq -cs '
               map(.jobs[]) | group_by(.name) | map(
                 (map(.run_attempt // 1) | max) as $attempt |
