@@ -101,10 +101,12 @@ eine fehlende Wahl aus demselben geheimnissicheren Read-View, den
   Prozess-Status allein nicht mehr aus, um eine BaseHarbor-Fehlerklasse zu
   beweisen: Exit-Code `1` kann ein Runtime-Fehler oder ein
   Child-Runtime-Fehler sein, Exit-Code `2` kann ein BaseHarbor-Usage-Fehler
-  oder ein Child-Usage-Fehler sein. BaseHarbor-Auslösungsfehler bleiben an
+  oder ein Child-Usage-Fehler sein. BaseHarbor-Auslöungsfehler bleibt an
   ihrem eigenen Command-Kontext und ihrer eigenen Diagnose unterscheidbar,
-  nicht an einem eigenen Exit-Code, damit der Child-Status nicht mit ihnen
-  kollidiert.
+  nicht an einem eigenen Exit-Code: die zwei Werte überlappen sich
+  numerisch, doch die Diagnose-Ausgabe unterscheidet sie. Diese
+  Unterscheidung, nicht der Exit-Code, verhindert, dass der Child-Status
+  mit einem BaseHarbor-Auslöungsfehler kollidiert.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` listet nur die URLs
   der Anwendung selbst und die GUI-URLs ihrer gebundenen App-/Shared-Dienste,
   jeweils mit verifiziertem oder ungeprüftem Zugriffsstatus. Nichts wird

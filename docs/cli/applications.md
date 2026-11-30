@@ -116,8 +116,10 @@ renders; they never consult a second parallel source of truth.
   prove a BaseHarbor failure class: exit code `1` may be a runtime failure or a
   child runtime failure, and exit code `2` may be a BaseHarbor usage error or a
   child usage error. BaseHarbor invocation failures stay distinguishable by
-  their own command context and diagnostics, not by a unique exit code, so the
-  child status never collides with them.
+  their own command context and diagnostics (not by a unique exit code):
+  the two values collide numerically, but the diagnostic output tells them
+  apart. That distinction, not the exit code, is what keeps the child status
+  from colliding with a BaseHarbor invocation failure.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` lists only the
   application's own URLs and the GUI URLs of its bound app/shared services,
   each with its verified/unverified accessibility. Nothing is guessed, invented
