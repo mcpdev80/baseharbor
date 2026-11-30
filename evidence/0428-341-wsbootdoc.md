@@ -107,7 +107,7 @@ r4 binding and remains valid; it does not cover the r5 text corrections.
 Write-set (DE only, two files):
 - `docs/de/how-to/operator-api.md` — r5 corrections D1–D5 from the Codex verdict
   `coordinator/evidence/handoff-2026-11-30/0428-341-codex-verdict-r5.md`:
-  - D1 ~L318: `nicht-authenziierte` → `nicht authenfzierte` (Getrenntschreibung).
+  - D1 ~L318: `nicht-authenziierte` → `nicht authenziierte` (Getrenntschreibung).
   - D2 ~L218-219: `hinter dem … Tenant-Middleware` → `hinter der … Tenant-Middleware`
     (correct feminine article for `die Middleware`).
   - D3 ~L222-223: redundant `Managed-Core-Standardsetzung setzt` →
@@ -118,6 +118,25 @@ Write-set (DE only, two files):
     `Einlösung der Scope- oder Grant-Autorisierung`.
   - Plus a full German-language pass (no content change).
 - `evidence/0428-341-wsbootdoc.md` — this file (r3 pair preserved verbatim; r5 section added).
+
+## r6 final binding (exact-head candidate + run)
+
+Lane `w445-0428-341-bundle` (Luna-Disposition h825). Doc-only DE + evidence
+correction on the existing PR #1913 branch `lane-0428-341-wsbootdoc`, exact head
+`4904ad2d599055463998f718ba4c084c69c28b47` (parent `6893835e6...`, base `939dc6a9c3`).
+This is a forward commit on top of the r5 candidate `6893835e6...`, i.e. the r3 and
+r5 pairs below remain untouched and stay as their respective bindings.
+
+Exact-head candidate = `4904ad2d599055463998f718ba4c084c69c28b47`, base
+`939dc6a9c3e49a0530309facbd9360aff9e22ea1`. The final run on this exact r6 head is
+Hosted run `46417823427` (completed/SUCCESS at `4904ad2d5...`): `mkdocs-en-strict`,
+`mkdocs-de-strict`, `pages-candidate-build`, `documentation-audit`, `ci-policy`,
+`ci-executor-tests`, and `PR Selected Checks` all report SUCCESS on
+`4904ad2d5...`. The r6 correction fixes the evidence typo `nicht authenfzierte` ->
+`nicht authenziierte` (r6 finding 2), adds the managed-Core start sets the activation
+variable (r6 finding 3), and makes the scope/grant redemption unambiguous (r6 finding
+3), while the historical r3 pair `049e5605...`/Run `46398462951` and r5 pair
+`6893835e6...`/Run `46416442749` remain standing.
 
 ## Push / PR
 

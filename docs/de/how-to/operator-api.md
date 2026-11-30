@@ -220,8 +220,9 @@ Operator-Authentifizierungs- und Tenant-Middleware:
 
 - Methode: Nur `POST`. Jede andere Methode liefert `405 Method Not Allowed`.
 - Aktivierung: `BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true`, was die
-  Managed-Core-Standardsetzung betrifft (siehe [Routen](#routen)). Ohne aktive
-  Workstation-Registrierung ist die Route nicht registriert.
+  Managed-Core-Standardsetzung betrifft (siehe [Routen](#routen)). Der Start des
+  Managed Cores setzt diese Aktivierungsvariable; ohne aktive Workstation-
+  Registrierung ist die Route nicht registriert.
 - Authentifizierung: ein authentifizierter Operator-Bearer-Token. Der Endpunkt
   ist nie anonym; TLS-, Bearer-OIDC-, Mitgliedschafts-, Tenant-Kontext-, RBAC-
   und Eigentumsprüfungen laufen durch, bevor die Anfrage den Handler erreicht.
@@ -313,7 +314,7 @@ Die Fehlerhülle ist die stabile JSON-Struktur:
 Nur client-sichere Meldungen; innere Ursachen (Datenbankfehler, geheimes Material,
 Anbieterdetails) werden niemals serialisiert. Eine ungültige Anfrage oder
 unbekannte Methode meldet die generische `invalid workstation enrollment request`.
-Eine fehlgeschlagene Einlösung der Scope- oder Grant-Autorisierung meldet den
+Eine fehlgeschlagene einmalige Einlösung eines Scopes oder Grants meldet den
 Autorisierungsfehler. Dies unterscheidet sich von der Middleware-Authentifizierungs-
 Ebene: Eine nicht authentifizierte Anfrage wird bei Bearer-OIDC-, Mitgliedschafts- und
 RBAC-Prüfung mit der Operator-Authentifizierungs-`401`-Hülle abgewiesen, bevor
