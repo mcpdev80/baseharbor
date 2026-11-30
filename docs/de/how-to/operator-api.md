@@ -227,8 +227,8 @@ Operator-Authentifizierungs- und Tenant-Middleware:
   Prüfung, Mitgliedschaft, Tenant-Kontext, RBAC und Eigentumsprüfung nicht
   durchlaufen sind.
 
-Jede `/api/`-Anfrage durchläuft daher die Operator-Authentifizierungs-Ebene
-vorembindend das Routing; der Bootstrap-Endpunkt selbst liegt hinter dieser
+Jede `/api/`-Anfrage durchläuft daher die Operator-Authentifizierungs-Ebene,
+bevor das Routing läuft; der Bootstrap-Endpunkt selbst liegt hinter dieser
 Ebene (siehe [Routen](#routen)).
 
 ### Operator-Grenzraum und Tenant-Selector
@@ -238,9 +238,9 @@ Kontext ab, niemals aus dem Request-Body:
 
 - Der Installation-Tenant stammt vom authentifizierten Operator-`tenancy`-
   Kontext (`scopeResolverFromContext`); dieser liest den geprüften Operator-Realm
-  undweist eine fehlende oder nicht gebundene Anfrage ab (`ws.ErrDenied`).
-- Das im Request übergebene Workstation-`station`-Label wird gegen diesen Tenant
-  geprüft; ein fremder oder nicht gebundener Aufrufer schließt fehl.
+  und lehnt eine fehlende oder nicht gebundene Anfrage ab (`ws.ErrDenied`).
+- Das im Request übergebene Workstation-`station`-Label wird syntaktisch gegen
+  den Tenant-Scope validiert; ein fremdes oder ungültiges Label schließt fehl.
 
 `installation_id` ist **KEIN** Tenant-Selector: Der Tenant/Scope wird aus dem
 authentifizierten Operator-Kontext abgeleitet, und das übergebene Label wird
@@ -259,9 +259,9 @@ nicht wählen oder ändern.
 
 | Feld | Zweck |
 | --- | --- |
-| `installation_id` | Vom WorkstationClient gemeletes Installations-Label; **kein** Selector. Die Installation wird aus dem authentifizierten Operator abgeleitet (siehe oben). |
-| `station` | Workstation-eigenes Label. Gegen den authentifizierten Tenant geprüft; ein fremder Scope schließt fehl. |
-| `certificate_ttl_seconds` | Angefragte Zertifikats-Lebensdauer in Sekunden. Positiv und auf fünf Jahre (`MaxCertificateTTL`) begrenzt; alles außerhalb des Fensters schückselt fehl. |
+| `installation_id` | Vom Workstation-Client übergebenes Installations-Label; **kein** Selector. Die Installation wird aus dem authentifizierten Operator abgeleitet (siehe oben). |
+| `station` | Workstation-eigenes Label. Syntaktisch gegen den Tenant-Scope validiert; ein fremdes oder ungültiges Label schließt fehl. |
+| `certificate_ttl_seconds` | Angefragte Zertifikats-Lebensdauer in Sekunden. Positiv und auf fünf Jahre (`MaxCertificateTTL`) begrenzt; alles außerhalb des Fensters schließt fehl. |
 
 ### Response
 
@@ -290,7 +290,7 @@ einmaligen Bootstrap.
 
 ### Einmal-Grant-Lebensdauer
 
-Der einmalige Bootstrap-Grant Läuft **30 Sekunden** nach der Gewährung ab. Eine
+Der einmalige Bootstrap-Grant läuft **30 Sekunden** nach der Gewährung ab. Eine
 zweite Nutzung desseligen Bootstrap oder eine Vorstellung nach Ablauf schließt
 fehl. Der Registrierungs-Speicher speichert die Einlösung vor dem Erfolg, sodass
 parallele Enrollments desseligen Bootstrap nicht beide gelingen können.
@@ -301,10 +301,10 @@ parallele Enrollments desseligen Bootstrap nicht beide gelingen können.
 | --- | --- |
 | Nicht-`POST`-Methode | `405 Method Not Allowed` |
 | Ungültiger oder nicht dekodierbarer JSON-Body | `400 Bad Request` |
-| Scope-Auflösung schlägt fehl (fehlender/nicht gebundener Operator oder `station` nicht gegen den Tenant) | `403 Forbidden` |
+| Scope-Auflösung schlägt fehl (fehlender/nicht gebundener Operator oder `station` nicht syntaktisch gültig) | `403 Forbidden` |
 | Erzeugung des Grants schlägt fehl (Persistence der Instanz, ungültiger Scope, Außerfenster-TTL) | `403 Forbidden` |
 
-Die Fehlerbody ist die stabile JSON-Fehlerhülle:
+Die Fehlerhülle ist die stabile JSON-Fehlerhülle:
 
 ```json
 { "code": "<error-code>", "message": "<client-safe message>" }
@@ -315,7 +315,7 @@ Anbieterdetails) werden niemals serialisiert. Eine ungültige Anfrage oder
 unbekannte Methode meldet die generische `invalid workstation enrollment request`.
 Eine Scope- oder Grant-Ablösung meldet den Autorisierungsfehler. Dies grenzt sich
 von der Middleware-Authentifizierungs-Ebene ab: Eine nicht-authentifizierte
-Anfrage wird beim Bearer-OIDC-, Mitgliedschafts- und RBAC-Prüfung mit der
+Anfrage wird bei Bearer-OIDC-, Mitgliedschafts- und RBAC-Prüfung mit der
 Operator-Authentifizierungs-`401`-Hülle abgewiesen, bevor irgendein
 Registrierungs-Handler läuft, nicht mit dem `403` des Endpunkts.
 

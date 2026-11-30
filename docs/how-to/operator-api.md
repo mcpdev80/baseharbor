@@ -231,13 +231,12 @@ never from the request body:
 - The installation tenant comes from the authenticated operator's
   `tenancy` context (`scopeResolverFromContext`), which reads the verified
   operator realm and rejects a missing or unscoped caller (`ws.ErrDenied`).
-- The workstation-owned `station` label in the request is authorized against
-  that tenant; a foreign or unscoped caller fails closed.
+- The workstation-owned `station` label in the request is syntactically validated
+  against that tenant; an invalid or malformed label fails closed.
 
-`installation_id` is **not** a tenant selector: the tenant/scope is derived from
-the authenticated operator context and the supplied station label is validated
-against it. A caller cannot choose or change the installation by setting the
-field.
+The installation tenant comes from the authenticated operator context and the
+supplied station label is validated syntactically against it. A caller cannot
+choose or change the installation by setting the field.
 
 ### Request body
 
@@ -252,7 +251,7 @@ field.
 | Field | Purpose |
 | --- | --- |
 | `installation_id` | Tenant label the workstation reports; it is **not** a selector. The installation is bound from the authenticated operator (see above). |
-| `station` | Workstation-owned label. Authorized against the authenticated tenant; a foreign scope fails closed. |
+| `station` | Workstation-owned label. Syntactically validated against the authenticated tenant; an invalid label fails closed. |
 | `certificate_ttl_seconds` | Requested certificate lifetime in seconds. Positive and capped at five years (`MaxCertificateTTL`); anything outside the window fails closed. |
 
 ### Response
@@ -292,7 +291,7 @@ enrollments of the same bootstrap cannot both succeed.
 | --- | --- |
 | Non-`POST` method | `405 Method Not Allowed` |
 | Malformed or undecodable JSON body | `400 Bad Request` |
-| Scope resolution fails (missing/unscoped operator, or station not authorized against the tenant) | `403 Forbidden` |
+| Scope resolution fails (missing/unscoped operator, or station fails syntactic validation) | `403 Forbidden` |
 | Grant creation fails (authority persistence, invalid scope, out-of-window TTL) | `403 Forbidden` |
 
 The error body is the stable JSON error envelope:
