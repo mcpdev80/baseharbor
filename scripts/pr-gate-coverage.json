@@ -1856,15 +1856,6 @@
       "runtime_specific": true
     },
     {
-      "id": "source.cmd.baha.ux.go",
-      "path": "cmd/baha/ux.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "source.cmd.baha.mcp.go",
       "path": "cmd/baha/mcp.go",
       "surfaces": [
