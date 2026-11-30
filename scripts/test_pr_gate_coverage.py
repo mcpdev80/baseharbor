@@ -817,15 +817,9 @@ class CoverageCatalogTests(unittest.TestCase):
 
     def test_ghost_source_absent_fails_loud_through_planner(self):
         # End-to-end: the trusted planner aborts a ghost source row with a
-        # message naming the path and its declared source id, while the same
-        # row resolves cleanly when its declared file is present. Two copies of
-        # the real working-tree checkout are compared against the REAL develop
-        # base (all 321 rows incl. the perses_dashboard_provision
-        # forward-registration row): an absent .go file makes the candidate-tree
-        # presence guard fail loud, a present one keeps selecting the declared
-        # gate. The working tree itself lacks the .go file (it is a
-        # forward-registration ghost on develop), so the copy without it is the
-        # ghost scenario.
+        # message naming the path and source id. A second immutable candidate
+        # commit adds that same forward-registered source and must resolve it,
+        # even though the planner checkout remains on the base tree.
         requirements = json.loads((ROOT / "release-requirements.json").read_text())
         mapping = json.loads((ROOT / "pr-gate-map-v1.json").read_text())
         diff = {
@@ -839,8 +833,10 @@ class CoverageCatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as absent:
             dst = str(Path(absent) / "checkout")
             shutil.copytree(work, dst, dirs_exist_ok=True)
+            absent_diff = dict(diff, head_sha=subprocess.check_output(
+                ["git", "-C", dst, "rev-parse", "HEAD"], text=True).strip())
             with self.assertRaises(ValueError) as ctx:
-                planner.plan(diff, requirements, mapping,
+                planner.plan(absent_diff, requirements, mapping,
                              repository=dst, conservative_fallback=True)
             message = str(ctx.exception)
             self.assertIn("internal/metrics/perses_dashboard_provision.go", message)
@@ -849,9 +845,19 @@ class CoverageCatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as present:
             dst = str(Path(present) / "checkout")
             shutil.copytree(work, dst, dirs_exist_ok=True)
-            (Path(dst) / "internal" / "metrics" /
-             "perses_dashboard_provision.go").write_text("// placeholder\n")
-            result = planner.plan(diff, requirements, mapping,
+            candidate_file = (Path(dst) / "internal" / "metrics" /
+                              "perses_dashboard_provision.go")
+            candidate_file.parent.mkdir(parents=True, exist_ok=True)
+            candidate_file.write_text("// candidate forward-registration source\n")
+            subprocess.run(["git", "-C", dst, "add", str(candidate_file.relative_to(dst))],
+                           check=True)
+            subprocess.run(["git", "-C", dst, "-c", "user.name=Test",
+                            "-c", "user.email=test@example.invalid", "commit",
+                            "-m", "add candidate source"], check=True,
+                           stdout=subprocess.DEVNULL)
+            present_diff = dict(diff, head_sha=subprocess.check_output(
+                ["git", "-C", dst, "rev-parse", "HEAD"], text=True).strip())
+            result = planner.plan(present_diff, requirements, mapping,
                                   repository=dst, conservative_fallback=True)
             self.assertEqual("resolved", result["coverage_status"])
             self.assertIn("atomic/docker/data-capabilities", result["selected_gates"])

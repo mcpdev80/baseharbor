@@ -1880,18 +1880,29 @@ def deletion_exemption(diff, coverage):
     return {p: 'deleted' for p in statuses if _covered_by_catalog(p, roots)}
 
 
-def _candidate_checkout_root(repository='.'):
-    """Absolute path to the candidate source tree, or '' when unreadable.
+def _candidate_tree_paths(repository, head_sha, paths):
+    """Return changed paths present in the exact candidate Git tree.
 
-    The trusted runner resolves changed paths against the candidate checkout.
-    An empty root (missing directory or unreadable repository) yields an empty
-    candidate set, so a declared ghost source row still fails loud rather than
-    being treated as present.
+    The trusted planner may run from a checkout of the PR base, not the PR
+    candidate. Resolve presence by immutable ``head_sha`` so forward-registered
+    sources added in the same PR remain valid without checking out untrusted
+    files or scanning the whole working tree.
     """
-    try:
-        return str(Path(repository).resolve()) if Path(repository).is_dir() else ''
-    except OSError:
-        return ''
+    if (not isinstance(head_sha, str) or len(head_sha) != 40 or
+            any(char not in '0123456789abcdef' for char in head_sha)):
+        return set()
+    present = set()
+    for path in paths:
+        if not isinstance(path, str) or not path:
+            continue
+        try:
+            subprocess.run(
+                ['git', '-C', str(repository), 'cat-file', '-e', f'{head_sha}:{path}'],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        present.add(path)
+    return present
 
 
 def _base_catalog_document(target_base, repository):
@@ -2006,15 +2017,21 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # deletion-exemption logic above, not by presence: it is not
                 # selecting a gate, so the candidate-tree check must not report
                 # it. Skip deleted paths and only fail a still-live ghost.
-                changed = {p for p in paths if p}
                 deleted = {c['path'] for c in diff.get('changes', [])
                            if isinstance(c.get('path'), str)
                            and c.get('status') == 'deleted'}
-                candidate_root = _candidate_checkout_root(repository)
+                candidate_paths = [
+                    change.get('new_path') or change.get('path')
+                    for change in diff.get('changes', [])
+                    if isinstance(change, dict) and change.get('status') != 'deleted'
+                ]
+                candidate_paths = [path for path in candidate_paths
+                                   if isinstance(path, str) and path and path not in deleted]
+                candidate_present = _candidate_tree_paths(
+                    repository, diff.get('head_sha'), candidate_paths)
                 candidate_source_missing = sorted(
                     _coverage_module().candidate_source_missing(
-                        [p for p in changed if p not in deleted],
-                        base_coverage, candidate_root))
+                        candidate_paths, base_coverage, candidate_present))
                 if candidate_source_missing:
                     raise ValueError(
                         'invalid trusted PR gate coverage catalog: '
