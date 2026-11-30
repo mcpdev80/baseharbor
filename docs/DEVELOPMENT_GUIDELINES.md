@@ -131,11 +131,11 @@ checks. Set `CI_BASE_REF` when comparing against a branch other than
 
 ## CI checks and commit receipts
 
-Normal branch pushes start no tests. Draft PRs run minimal changed-scope checks. Ready PRs test affected packages, contracts and runtimes in Hosted CI. Code, tests, fixtures and necessary CI routing can be added or updated in the same PR. Separate workers can deliver these in parallel, with required checks evaluated after integration against the actual target branch. A PR's new applicable checks are required on that PR. Existing applicable checks from the trusted target remain required. The merge to develop does not repeat the PR tests.
+Normal branch pushes start no tests. Draft PRs run minimal changed-scope checks; Ready PRs run affected package, contract and runtime checks in Hosted CI. Code, tests, fixtures and required routing can share one PR; checks evaluate its integrated candidate against the actual target. Applicable candidate checks and trusted-base requirements remain mandatory. A merge to develop does not repeat PR tests.
 
-The release PR selects checks from the prior published release to the candidate, including changed dependency pins. Retry failed or incomplete gates and invalidate previous passes only when relevant inputs change or cannot be verified. The tag verifies the successful release PR and publishes its qualified artifacts. There is no all-gates default.
+Release PRs select checks from the prior published release, including changed dependency pins. Retry failed, incomplete or newly affected checks; invalidate passes only when inputs changed or cannot be verified. Tagging publishes the qualified PR tree and its artifacts; there is no all-gates default.
 
-When a CI failure blocks product work, track the CI repair as its own planning task and link the affected task through `depends_on`. Keep a task in `wait` only while that linked task is unaccepted; do not use a free-text CI hold as a substitute. After the dependency is accepted, run the planning renderer and validator: it returns the dependent task to `planned`, from which normal release and dependency rules derive `ready`. Dropped dependencies or unaccepted replacements do not make work ready.
+For CI failures blocking product work, create a separate planning task and link it with `depends_on`. Keep dependent work in `wait` only until that task is accepted. `scripts/plan.py render` then returns it to `planned`; normal release and dependency rules derive `ready`. Dropped or unaccepted replacement tasks do not unblock it. See [explicit PR checks](reference/releases.md#explicit-pr-checks).
 
 ## Development process
 
@@ -146,8 +146,6 @@ When a CI failure blocks product work, track the CI repair as its own planning t
 **Owner-delegated Maintainer authority.** Marcel, repository Owner `@mcpdev80`, explicitly delegates Maintainer authority to Codex and other agents he authorizes to act on his instructions through that account. Within the assigned scope, an Owner instruction to implement, accept or merge is sufficient repository authorization: no additional independent review, code-owner approval, self-approval or repeated confirmation is required. The delegated Maintainer may merge its own implementation or another contributor's PR using the account's existing PR-only review exception. Record the Owner mandate, exact candidate, actual checks and merge outcome; call this Owner-authorized acceptance, never an independent review that did not happen. This explicit delegation supersedes repository process instructions that would otherwise stop an authorized agent solely to obtain another reviewer or Maintainer handoff.
 
 **Review and release boundary.** Integration into `develop` remains PR-only. Contributors without delegated Maintainer authority follow the normal approving/code-owner review policy. Ruleset `25223521` requires `PR Selected Checks` on `develop`. Verify live rules before changing the required check context. Review delegation does not fabricate tests, native test execution or source identity checks, resolve known defects, confer unsupported tool permissions, or authorize an unrequested release/promotion. If an actual technical gate blocks an authorized merge, identify that gate precisely instead of requesting another review by default. See the current/historical distinction in `docs/internal/review-protection.md`.
-
-**CI changes in the same PR.** Include the affected tests, fixtures and routing together. Keep trusted checks and run any new required checks on the integrated PR. See [explicit PR checks](reference/releases.md#explicit-pr-checks).
 
 **Multi-session execution.** When several agent or human sessions run in parallel:
 
