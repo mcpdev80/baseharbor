@@ -462,7 +462,7 @@ func TestRemoteRepositorySourceChangeCannotReuseCombinedConfirmation(t *testing.
 func TestRemoteApplyAcknowledgesExactCandidateDigestOnCurrentInvocation(t *testing.T) {
 	ctx, _, f := remoteJourneyFixture(t)
 	f.noProviderChanges = true
-	ctx = cli.WithOutputOptions(ctx, cli.OutputOptions{Verbose: true, Plain: true})
+	ctx = cli.WithOutputOptions(ctx, cli.OutputOptions{Plain: true})
 	previousInput := runtimeInput
 	runtimeInput = strings.NewReader("y\n")
 	t.Cleanup(func() { runtimeInput = previousInput })
