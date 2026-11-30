@@ -59,6 +59,11 @@
           "kind": "python_unittest",
           "target": "scripts/test_pr_candidate_advisory.py",
           "name": "CandidateGateTests.test_remote_consent_jobs_execute_setup_contract"
+        },
+        {
+          "kind": "python_unittest",
+          "target": "scripts/test_pr_candidate_advisory.py",
+          "name": "CandidateGateTests.test_remote_consent_setup_executes_with_pinned_inputs"
         }
       ]
     }

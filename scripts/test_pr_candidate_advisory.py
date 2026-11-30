@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -112,6 +113,79 @@ class CandidateGateTests(unittest.TestCase):
         self.assertIn("@sha256:", runtime_setup)
         self.assertIn("remote-consent-created-quadlet-dir", runtime_setup)
         self.assertIn('rmdir "$XDG_RUNTIME_DIR/containers/systemd"', workflow)
+
+    def test_remote_consent_setup_executes_with_pinned_inputs(self):
+        root = Path(__file__).resolve().parent.parent
+        helper = root / "scripts/ci-pr-remote-consent-runtime.sh"
+        digest = "docker.io/library/alpine@sha256:" + "a" * 64
+        with tempfile.TemporaryDirectory(prefix="remote-consent-setup-") as temporary:
+            base = Path(temporary)
+            tools = base / "tools"
+            tools.mkdir()
+            call_log = base / "calls.log"
+            (tools / "bash").write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = scripts/ci-core-rootless-runtime.sh ]; then exit 0; fi\n'
+                'exec /bin/bash "$@"\n')
+            (tools / "go").write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, pathlib, sys\n"
+                "with open(os.environ['CALL_LOG'], 'a') as log: log.write('go ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
+                "out.write_text('mock connector')\n")
+            runtime_tool = (
+                "#!/usr/bin/env python3\n"
+                "import os, sys\n"
+                "with open(os.environ['CALL_LOG'], 'a') as log: log.write(os.path.basename(sys.argv[0]) + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                "if sys.argv[1:] == ['pull', 'docker.io/library/alpine:3.23']: raise SystemExit(0)\n"
+                "if sys.argv[1:] == ['image', 'inspect', 'docker.io/library/alpine:3.23', '--format', '{{index .RepoDigests 0}}']:\n"
+                f"    print('{digest}')\n"
+                "    raise SystemExit(0)\n"
+                "raise SystemExit('unexpected runtime arguments')\n")
+            for executable in ("bash", "go", "docker", "podman"):
+                path = tools / executable
+                if executable in ("docker", "podman"):
+                    path.write_text(runtime_tool)
+                path.chmod(0o755)
+
+            for runtime in ("docker", "podman"):
+                run_root = base / runtime
+                workspace = run_root / "workspace"
+                (workspace / "candidate-consent-connector").mkdir(parents=True)
+                runner_temp = run_root / "runner-temp"
+                runner_temp.mkdir(parents=True)
+                runtime_dir = run_root / "runtime"
+                runtime_dir.mkdir(parents=True)
+                github_env = run_root / "github-env"
+                summary = run_root / "summary"
+                environment = os.environ.copy()
+                environment.update({
+                    "PATH": str(tools) + os.pathsep + environment["PATH"],
+                    "BASEHARBOR_TEST_RUNTIME": runtime,
+                    "GITHUB_WORKSPACE": str(workspace),
+                    "RUNNER_TEMP": str(runner_temp),
+                    "XDG_RUNTIME_DIR": str(runtime_dir),
+                    "GITHUB_ENV": str(github_env),
+                    "GITHUB_STEP_SUMMARY": str(summary),
+                    "CALL_LOG": str(call_log),
+                })
+                result = subprocess.run(
+                    ["/bin/bash", str(helper), runtime], cwd=root, env=environment,
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    check=False, timeout=30)
+                self.assertEqual(0, result.returncode, result.stdout)
+                self.assertTrue((runner_temp / "baseharbor-node-connector").is_file())
+                exported = github_env.read_text()
+                self.assertIn(f"BASEHARBOR_TEST_CONNECTOR_BIN={runner_temp}/baseharbor-node-connector", exported)
+                self.assertIn(f"BASEHARBOR_CONNECTOR_RUNTIME_IMAGE={digest}", exported)
+                self.assertIn(digest, summary.read_text())
+                marker = runner_temp / "remote-consent-created-quadlet-dir"
+                self.assertEqual(runtime == "podman", marker.exists())
+            calls = call_log.read_text()
+            self.assertEqual(2, calls.count("bash scripts/ci-core-rootless-runtime.sh"))
+            self.assertEqual(2, calls.count("go build -trimpath -o"))
+            self.assertEqual(4, calls.count("docker.io/library/alpine:3.23"))
+            self.assertEqual(2, calls.count("image inspect docker.io/library/alpine:3.23"))
 
     def test_candidate_workflow_finalizer_is_fail_closed_for_exact_head(self):
         workflow = (Path(__file__).resolve().parent.parent /
