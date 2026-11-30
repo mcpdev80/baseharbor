@@ -152,7 +152,7 @@ Hosted run `46423107106` (completed/SUCCESS at `c5a54b5d0...`): `mkdocs-en-stric
 `mkdocs-de-strict`, `pages-candidate-build`, `documentation-audit`, `ci-policy`,
 `ci-executor-tests`, and `PR Selected Checks` all report SUCCESS on
 `c5a54b5d0...`. The r7 correction fixes the evidence typo result `nicht authenfzierte`
--> `nicht authenziierte` (r7 finding 1), makes the scope/grant failure unambiguous as
+-> `nicht authenfzierte` (r7 finding 1), makes the scope/grant failure unambiguous as
 "scope resolution fails or grant creation fails" (r7 finding 2), removes the redundant
 "Managed-Core-Standardsetzung betrifft" lead-in at the DE activation bullet (r7 finding
 2), and translates the English "Persistence der Instanz" into the German "Datenpersistenz
