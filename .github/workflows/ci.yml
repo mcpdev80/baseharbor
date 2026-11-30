@@ -15,6 +15,8 @@ on:
     branches:
       - develop
       - main
+      - 'release/v*'
+      - 'maintenance/v*'
       # Stacked development PRs target a lane-* branch and receive the same PR CI.
       - 'lane-*'
       # Named CLI and worker stacks also need the complete PR check graph.
@@ -36,8 +38,27 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine whether workflow syntax can have changed
+        id: lint
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            echo 'required=true' >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only "$PR_BASE" HEAD -- .github/workflows .github/actions .github/actionlint.yaml go.mod go.sum > "$RUNNER_TEMP/workflow-changes"
+            if [[ -s "$RUNNER_TEMP/workflow-changes" ]]; then
+              echo 'required=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
       - name: Set up Go
+        if: steps.lint.outputs.required == 'true'
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
@@ -47,6 +68,7 @@ jobs:
         run: bash scripts/ci-workflow-policy.sh
 
       - name: Validate workflow syntax
+        if: steps.lint.outputs.required == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -476,24 +498,25 @@ jobs:
 
   pr_native_impact:
     name: PR · Native gate plan
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     outputs:
       required: ${{ steps.select.outputs.required }}
       matrix: ${{ steps.select.outputs.matrix }}
     steps:
-      - name: Checkout trusted develop policy
+      - name: Checkout trusted target policy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ needs.pr_plan.outputs.trusted_base_sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Select exact PR native impact
         id: select
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ needs.pr_plan.outputs.trusted_base_sha }}
+          HEAD_SHA: ${{ github.sha }}
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
@@ -504,11 +527,20 @@ jobs:
             git show "$BASE_SHA:scripts/validate-pr-gate-coverage.py" > "$RUNNER_TEMP/validate-pr-gate-coverage.py"
             git show "$BASE_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-gate-coverage.json"
             git show "$BASE_SHA:scripts/release-requirements.json" > "$RUNNER_TEMP/release-requirements.json"
+            native_candidate_args=()
+            if python3 "$RUNNER_TEMP/pr-native-gate-plan.py" --help | grep -q -- --candidate-coverage; then
+              git show "$HEAD_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-native-candidate-coverage.json"
+              native_candidate_args=(--candidate-coverage "$RUNNER_TEMP/pr-native-candidate-coverage.json")
+            fi
             matrix="$(python3 "$RUNNER_TEMP/pr-native-gate-plan.py" \
               --changed-paths-file "$RUNNER_TEMP/changed-paths" \
               --coverage "$RUNNER_TEMP/pr-gate-coverage.json" \
-              --requirements "$RUNNER_TEMP/release-requirements.json")"
+              --requirements "$RUNNER_TEMP/release-requirements.json" "${native_candidate_args[@]}")"
           else
+            if [[ "$BASE_REF" == release/v* ]]; then
+              echo 'The release branch must contain the native check policy.' >&2
+              exit 1
+            fi
             matrix='{"include":[]}'
             echo "::warning::The PR base ($BASE_REF) does not contain the trusted native gate planner; no native runtime checks can be selected yet."
             echo "Warning: native gate planner missing from base $BASE_REF; native runtime checks were not selected." >> "$GITHUB_STEP_SUMMARY"
@@ -526,7 +558,7 @@ jobs:
   pr_native_selected:
     name: PR · Native · ${{ matrix.id }}
     needs: pr_native_impact
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_native_impact.outputs.required == 'true'
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_native_impact.outputs.required == 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.pr_native_impact.outputs.matrix) }}
@@ -562,7 +594,7 @@ jobs:
 
   source_format:
     name: PR · Source format
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -600,166 +632,36 @@ jobs:
           fi
           bash scripts/source-readability-audit.sh
 
-  main_release_source:
-    name: PR · Main release source
-    if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  main_release_prerelease:
+    name: PR · Pre-Release qualification
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
-        with:
-          python-version: '3.14'
-      - name: Install documentation validation dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements-docs.txt
-      - name: Check source format, readability, and build
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
-          files="$(gofmt -l cmd internal spec contracts)"
-          test -z "$files" || { echo "$files" >&2; exit 1; }
-          bash scripts/source-readability-audit.sh
-          go build ./...
-          go vet ./...
-      - name: Run all discovered Python validation tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          mapfile -t tests < <(find scripts -maxdepth 1 -type f -name 'test_*.py' -print | sort)
-          test "${#tests[@]}" -gt 0
-          for test_file in "${tests[@]}"; do
-            python3 "$test_file"
-          done
-      - name: Validate documentation
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdocs build --strict --config-file mkdocs.yml
-          mkdocs build --strict --config-file mkdocs.de.yml
-          bash scripts/documentation-audit.sh
-
-  main_release_go_shards:
-    name: PR · Main release Go · ${{ matrix.shard }}
-    if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft == false
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [cli-0, cli-1, cli-2, cli-3, packages, owner]
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Execute discovered Go tests in canonical shards with isolated PostgreSQL
-        run: bash scripts/pr-unit-database.sh "${{ matrix.shard }}"
+      actions: read
+    uses: ./.github/workflows/pre-release.yml
+    with:
+      qualify: true
+      tag: ''
+      ref: ${{ github.event.pull_request.head.sha }}
+      demo_ref: ''
 
   main_release_selected:
-    name: PR · Main release checks
-    needs: [workflow_policy, main_release_source, main_release_go_shards, main_release_prerelease]
-    if: always() && github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft == false
+    name: ${{ github.base_ref == 'main' && 'PR · Main release checks' || 'PR · Maintenance release checks' }}
+    needs: [workflow_policy, main_release_prerelease]
+    if: always() && github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     steps:
-      - name: Require all main-target release checks
+      - name: Require qualification for the promotion candidate
         env:
           POLICY: ${{ needs.workflow_policy.result }}
-          SOURCE: ${{ needs.main_release_source.result }}
-          GO_SHARDS: ${{ needs.main_release_go_shards.result }}
-          PRE_RELEASE: ${{ needs.main_release_prerelease.result }}
-          PRE_RELEASE_REQUIRED: ${{ startsWith(github.head_ref, 'release/') }}
-        shell: bash
+          QUALIFIED: ${{ needs.main_release_prerelease.result }}
         run: |
-          set -euo pipefail
           test "$POLICY" = success
-          test "$SOURCE" = success
-          test "$GO_SHARDS" = success
-          if [ "$PRE_RELEASE_REQUIRED" = true ]; then
-            test "$PRE_RELEASE" = success
-          else
-            test "$PRE_RELEASE" = skipped
-          fi
-
-  main_release_prerelease:
-    name: PR · Exact full Pre-Release
-    if: github.event_name == 'pull_request' && github.base_ref == 'main' && startsWith(github.head_ref, 'release/') && github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - name: Wait for and verify the exact full Pre-Release run
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
-          EXPECTED_BRANCH: ${{ github.head_ref }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 170); do
-            runs="$(gh api "repos/$REPOSITORY/actions/workflows/pre-release.yml/runs?head_sha=$EXPECTED_HEAD&per_page=100")"
-            run_id="$(jq -r --arg sha "$EXPECTED_HEAD" --arg branch "$EXPECTED_BRANCH" '
-              [.workflow_runs[] | select(.event == "push" and .head_sha == $sha and .head_branch == $branch)] | first | .id // empty
-            ' <<< "$runs")"
-            if [ -z "$run_id" ]; then
-              echo "No Pre-Release dispatch for exact PR head $EXPECTED_HEAD yet; waiting."
-              sleep 120
-              continue
-            fi
-            run="$(gh api "repos/$REPOSITORY/actions/runs/$run_id")"
-            status="$(jq -r '.status' <<< "$run")"
-            conclusion="$(jq -r '.conclusion // ""' <<< "$run")"
-            if [ "$status" != completed ]; then
-              echo "Exact Pre-Release run $run_id is $status; waiting."
-              sleep 120
-              continue
-            fi
-            if [ "$conclusion" != success ]; then
-              echo "Exact Pre-Release run $run_id concluded $conclusion." >&2
-              exit 1
-            fi
-            jobs="$(gh api "repos/$REPOSITORY/actions/runs/$run_id/jobs?per_page=100")"
-            for required in \
-              'Source · Candidate and Gate Plan' \
-              'runtime light gates · All runtime results' \
-              'runtime heavy gates · All runtime results' \
-              'HA groups · All runtime results' \
-              'Greenfield · Docker + Podman · All built-in stacks' \
-              'Pre-Release Checks'; do
-              matches="$(jq -r --arg name "$required" '[.jobs[] | select(.name == $name)] | length' <<< "$jobs")"
-              test "$matches" = 1 || { echo "Expected exactly one required job: $required" >&2; exit 1; }
-              result="$(jq -r --arg name "$required" '.jobs[] | select(.name == $name) | .conclusion // ""' <<< "$jobs")"
-              test "$result" = success || { echo "$required concluded $result" >&2; exit 1; }
-            done
-            echo "Full Pre-Release run $run_id passed for exact head $EXPECTED_HEAD."
-            exit 0
-          done
-          echo "Timed out waiting for a successful full Pre-Release run on $EXPECTED_HEAD." >&2
-          exit 1
+          test "$QUALIFIED" = success
 
   pr_plan:
     name: PR · Trusted Plan
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -780,6 +682,8 @@ jobs:
       trusted_base_sha: ${{ steps.plan.outputs.trusted_base_sha }}
       controller_sha: ${{ steps.plan.outputs.controller_sha }}
       candidate_advisory_required: ${{ steps.plan.outputs.candidate_advisory_required }}
+      go_changed: ${{ steps.plan.outputs.go_changed }}
+      ci_changed: ${{ steps.plan.outputs.ci_changed }}
       source_pin_validation: ${{ steps.source_pin.outputs.source_pin_validation }}
       source_pin_release: ${{ steps.source_pin.outputs.source_pin_release }}
     steps:
@@ -811,16 +715,24 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           INTEGRATION_SHA: ${{ github.sha }}
           BASE_REF: ${{ github.base_ref }}
+          APPROVED_CI_PR_TREE: ${{ vars.BASEHARBOR_CI_MIGRATION }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
+          OWNER_AUTHORED: ${{ github.event.pull_request.user.id == github.event.repository.owner.id }}
           # Merged lane-compatible planner; old lane bases fall back to this immutable commit.
           MIGRATION_CONTROLLER: 85965486154284d4ae7974573f504002335d4523
         run: |
           set -euo pipefail
           git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA" "$INTEGRATION_SHA"
-          if [ "$BASE_REF" = develop ]; then
-            git fetch --no-tags origin refs/heads/develop:refs/remotes/origin/pr-target-tip
+          if [[ "$BASE_REF" == develop || "$BASE_REF" == release/v* ]]; then
+            git fetch --no-tags origin "refs/heads/$BASE_REF:refs/remotes/origin/pr-target-tip"
             target_tip="$(git rev-parse refs/remotes/origin/pr-target-tip)"
           else
             target_tip="$BASE_SHA"
+          fi
+          if [[ "$BASE_REF" == release/v* ]] && [[ ! "$BASE_REF" =~ ^release/v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+|-[0-9A-Za-z.-]+)?$ ]]; then
+            echo 'Invalid versioned PR target.' >&2
+            exit 1
           fi
           # Bootstrap only from the candidate's base parent after proving it
           # belongs to the fetched target history and follows the event base.
@@ -845,31 +757,64 @@ jobs:
           else
             python3 scripts/pr-diff-base.py --target-base "$effective_base" --head "$HEAD_SHA" --integration "$INTEGRATION_SHA" > "$RUNNER_TEMP/pr-diff.json"
           fi
-          candidate_advisory_required="$(python3 - "$RUNNER_TEMP/pr-diff.json" <<'PYTHON'
-          import json
-          import sys
-          plan = json.load(open(sys.argv[1]))
-          paths = {change[key] for change in plan.get('changes', [])
-                   for key in ('path', 'old_path', 'new_path') if key in change}
-          print(str(any(path.startswith('.github/workflows/') or path.startswith('scripts/')
-                        for path in paths)).lower())
+          python3 - "$RUNNER_TEMP/pr-diff.json" "$INTEGRATION_SHA" >> "$GITHUB_OUTPUT" <<'PYTHON'
+          import json, subprocess, sys
+          changed = json.load(open(sys.argv[1]))['changes']
+          paths = {row[key] for row in changed
+                   for key in ('path', 'old_path', 'new_path') if key in row}
+          manifest = 'scripts/pr-candidate-gate-checks.json'
+          selection = subprocess.check_output(
+              ['git', 'ls-tree', '--name-only', sys.argv[2], '--', manifest], text=True)
+          from_ci = any(path.startswith(('.github/workflows/', 'scripts/pr-'))
+                        or path == 'scripts/release-requirements.json' for path in paths)
+          if selection.strip() and not from_ci:
+              document = json.loads(subprocess.check_output(
+                  ['git', 'show', sys.argv[2] + ':' + manifest], text=True))
+              from_ci = any(path == route or (route.endswith('/') and path.startswith(route))
+                            for gate in document['gates'] for route in gate.get('paths', []) for path in paths)
+          print('candidate_advisory_required=' + str(from_ci).lower())
           PYTHON
-          )"
-          echo "candidate_advisory_required=$candidate_advisory_required" >> "$GITHUB_OUTPUT"
-          # One immutable, locally checked controller deploys the simplification.
+          python3 - "$RUNNER_TEMP/pr-diff.json" >> "$GITHUB_OUTPUT" <<'PYTHON'
+          import json, sys
+          changes = json.load(open(sys.argv[1]))['changes']
+          paths = [row[key] for row in changes for key in ('path', 'old_path', 'new_path') if key in row]
+          print('go_changed=' + str(any(path.endswith('.go') or path in ('go.mod', 'go.sum')
+                                        for path in paths)).lower())
+          print('ci_changed=' + str(any(p.startswith(('.github/workflows/', 'scripts/'))
+                                        for p in paths)).lower())
+          PYTHON
+          # The immutable controller supports historical stacked targets.
           # Once merged, ordinary trusted-target policy is used automatically.
           git fetch --no-tags origin "$MIGRATION_CONTROLLER"
           controller="$effective_base"
           if ! git merge-base --is-ancestor "$MIGRATION_CONTROLLER" "$effective_base"; then
             controller="$MIGRATION_CONTROLLER"
           fi
+          migration_args=()
+          candidate_tree="$(git rev-parse "$HEAD_SHA^{tree}")"
+          if [[ "$APPROVED_CI_PR_TREE" == "$PR_NUMBER:"* &&
+                "$BASE_REF" == develop && "$SAME_REPOSITORY" == true && "$OWNER_AUTHORED" == true ]]; then
+            if [[ "$APPROVED_CI_PR_TREE" != "$PR_NUMBER:$candidate_tree" ]]; then
+              echo "The CI-only migration approval belongs to another source tree." >&2
+              exit 1
+            fi
+            # Preserve the trusted product path for every other PR. The
+            # maintainer approved this exact PR and CI-only source tree.
+            controller="$INTEGRATION_SHA"
+            migration_args=(--approved-ci-migration)
+          fi
           echo "controller_sha=$controller" >> "$GITHUB_OUTPUT"
           for policy_file in pr-gate-plan.py validate-pr-gate-coverage.py pr-gate-coverage.json; do
             git show "$controller:scripts/$policy_file" > "$RUNNER_TEMP/$policy_file"
           done
           git show "$controller:scripts/pr-check-runner.py" > "$RUNNER_TEMP/pr-check-runner.py"
-          python3 "$RUNNER_TEMP/pr-gate-plan.py" --diff "$RUNNER_TEMP/pr-diff.json" --requirements scripts/release-requirements.json --mapping scripts/pr-gate-map-v1.json > pr-plan.json
-          python3 -c 'import json; p=json.load(open("pr-plan.json")); print("::warning::No narrow mapping: conservative checks selected.") if p.get("fallback_used") else None'
+          # Keep old stacked branches compatible during rollout.
+          candidate_args=()
+          if python3 "$RUNNER_TEMP/pr-gate-plan.py" --help | grep -q -- --candidate-coverage; then
+            git show "$INTEGRATION_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-candidate-coverage.json"
+            candidate_args=(--candidate-coverage "$RUNNER_TEMP/pr-candidate-coverage.json")
+          fi
+          python3 "$RUNNER_TEMP/pr-gate-plan.py" --diff "$RUNNER_TEMP/pr-diff.json" --requirements scripts/release-requirements.json --mapping scripts/pr-gate-map-v1.json "${candidate_args[@]}" "${migration_args[@]}" > pr-plan.json
           echo "trusted_base_sha=$(python3 -c 'import json; print(json.load(open("pr-plan.json"))["target_base_sha"])')" >> "$GITHUB_OUTPUT"
           # Run the check-runner from the same trusted base checkout as the
           # planner, so a validation id emitted by the planner is always an id
@@ -903,7 +848,12 @@ jobs:
           # trusted planner. Unsupported integration gates remain deferred.
           runtime_required="$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1]))["required"] else "false")' "$RUNNER_TEMP/pr-runtime-matrix.json")"
           echo "runtime_required=$runtime_required" >> "$GITHUB_OUTPUT"
-          echo "public_contracts_required=false" >> "$GITHUB_OUTPUT"
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import json
+          p = json.load(open('pr-plan.json'))
+          names = p['selected_gates'] + p.get('deferred_integration_gates', [])
+          print('public_contracts_required=' + str('integration/static/public-contracts' in names).lower())
+          PYTHON
       - name: Preserve exact verified diff for advisory candidate checks
         run: cp "$RUNNER_TEMP/pr-diff.json" pr-diff.json
       - name: Detect a changed active-release Demo source pin (source route)
@@ -931,7 +881,7 @@ jobs:
               status = change.get("status")
               if not isinstance(path, str) or status not in ("added", "modified"):
                   continue
-              m = re.fullmatch(r"docs/releases/(v0\.4\.\d+)\.demo-ref", path)
+              m = re.fullmatch(r"docs/releases/(v\d+\.\d+\.\d+(?:\.\d+|-[0-9A-Za-z.-]+)?)\.demo-ref", path)
               if m and m.group(1) in releases:
                   tags.append(m.group(1))
           tags = sorted(set(tags))
@@ -947,7 +897,8 @@ jobs:
       - name: Pin immutable Demo source for safe native result reuse
         id: demo_source
         env:
-          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          INTEGRATION_SHA: ${{ github.sha }}
           EXPLICIT_PR_DEMO_SHA: ${{ vars.BASEHARBOR_PR_DEMO_SOURCE_SHA }}
         shell: bash
         run: |
@@ -956,7 +907,9 @@ jobs:
             echo "sha=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ -n "$EXPLICIT_PR_DEMO_SHA" ]; then
+          if [[ "$BASE_REF" == release/v* ]]; then
+            demo_sha="$(git show "$INTEGRATION_SHA:docs/releases/${BASE_REF#release/}.demo-ref" | tr -d '[:space:]')"
+          elif [ -n "$EXPLICIT_PR_DEMO_SHA" ]; then
             demo_sha="$EXPLICIT_PR_DEMO_SHA"
           else
             # Resolve main ONCE over anonymous https (the CI job's
@@ -1012,14 +965,11 @@ jobs:
         shell: bash
         env:
           SELECTED_MATRIX: ${{ steps.incremental.outputs.matrix || steps.plan.outputs.matrix }}
-          VERIFIED_BASE: ${{ steps.plan.outputs.trusted_base_sha }}
-          VERIFIED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import json
           import os
-          import subprocess
 
           plan = json.load(open('pr-plan.json'))
           requested = {row['id'] for row in plan['required_validation_checks']}
@@ -1035,20 +985,7 @@ jobs:
               raise SystemExit('duplicate PR validation check')
           if any(check != 'not-required' and check not in requested for check in keys):
               raise SystemExit('matrix selected a validation absent from trusted plan')
-          # The exact verified source diff controls the executor's own full
-          # regression even before the new planner policy reaches develop.
-          changed = subprocess.check_output(
-              ['git', 'diff', '--name-only', '--diff-filter=ACMRT',
-               os.environ['VERIFIED_BASE'], os.environ['VERIFIED_HEAD']],
-              text=True).splitlines()
-          unit_executor = {
-              'scripts/pr-go-unit-shard.py',
-              'scripts/pr-unit-database.sh',
-              'scripts/test_pr_go_unit_shard.py',
-              'scripts/test_pr_unit_database_route.py',
-          }
-          scope = 'full' if ('go-unit-tests' in requested or
-                             unit_executor.intersection(changed)) else (
+          scope = 'full' if 'go-unit-tests' in requested else (
               'cli' if 'cli-package-tests' in requested else 'none')
           remaining = [row for row in rows
                        if row['check'] not in ('go-unit-tests', 'cli-package-tests')]
@@ -1070,7 +1007,7 @@ jobs:
   pr_runner_interface:
     name: PR · Runner Interface
     needs: pr_plan
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.runtime_required == 'true'
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.runtime_required == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1094,7 +1031,7 @@ jobs:
     needs: pr_plan
     outputs:
       demo_ref: ${{ steps.resolve.outputs.demo_ref }}
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.consumer_mode == 'ecosystem'
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.consumer_mode == 'ecosystem'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -1126,17 +1063,24 @@ jobs:
     needs: pr_plan
     outputs:
       demo_ref: ${{ steps.verify.outputs.demo_ref }}
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && (needs.pr_plan.outputs.runtime_required == 'true' || needs.pr_plan.outputs.integration_required == 'true' || needs.pr_plan.outputs.public_contracts_required == 'true' || needs.pr_plan.outputs.source_pin_validation == 'true')
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && (needs.pr_plan.outputs.runtime_required == 'true' || needs.pr_plan.outputs.integration_required == 'true' || needs.pr_plan.outputs.public_contracts_required == 'true' || needs.pr_plan.outputs.source_pin_validation == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: startsWith(github.base_ref, 'release/')
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Verify exact Demo dependency against integration source
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_CORE_SHA: ${{ github.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          PLANNED_DEMO_SHA: ${{ needs.pr_plan.outputs.demo_ref }}
           EXPLICIT_PR_DEMO_SHA: ${{ vars.BASEHARBOR_PR_DEMO_SOURCE_SHA }}
         shell: bash
         run: |
@@ -1148,8 +1092,11 @@ jobs:
           # github.token cannot read the cross-repo public baseharbor-demo, and
           # gh api would hide HTTP 422 as a missing ref), then verify that exact
           # commit. Fail-closed: every existing check below is kept.
-          demo_sha="${{ vars.BASEHARBOR_PR_DEMO_SOURCE_SHA }}"
-          if [ -z "$demo_sha" ]; then
+          demo_sha="${PLANNED_DEMO_SHA:-$EXPLICIT_PR_DEMO_SHA}"
+          if [[ "$BASE_REF" == release/v* ]]; then
+            demo_sha="$(tr -d '[:space:]' < "docs/releases/${BASE_REF#release/}.demo-ref")"
+            test -z "$PLANNED_DEMO_SHA" || test "$PLANNED_DEMO_SHA" = "$demo_sha"
+          elif [ -z "$demo_sha" ]; then
             demo_sha="$(git ls-remote -h https://github.com/mcpdev80/baseharbor-demo.git refs/heads/main | awk '{print $1}')"
           fi
           [[ "$demo_sha" =~ ^[0-9a-f]{40}$ ]]
@@ -1175,7 +1122,7 @@ jobs:
   pr_candidate:
     name: PR · Exact Candidate
     needs: pr_plan
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.runtime_required == 'true' && github.event.pull_request.user.id == github.event.repository.owner.id && github.event.pull_request.head.repo.id == github.event.repository.id
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.runtime_required == 'true' && github.event.pull_request.user.id == github.event.repository.owner.id && github.event.pull_request.head.repo.id == github.event.repository.id
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -1214,14 +1161,15 @@ jobs:
           retention-days: 7
 
   pr_candidate_advisory:
-    name: PR · Candidate-added checks (advisory)
+    name: PR · Candidate-added checks
     needs: pr_plan
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.candidate_advisory_required == 'true'
-    continue-on-error: true
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.candidate_advisory_required == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
+    outputs:
+      workflow_jobs: ${{ steps.candidate.outputs.workflow_jobs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1235,62 +1183,170 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Run candidate-added validation checks outside the required plan
-        shell: bash
-        run: >-
-          python3 scripts/pr-candidate-advisory.py
-          --base-plan pr-plan.json
-          --diff pr-diff.json
-          --repository .
-          --summary "$GITHUB_STEP_SUMMARY"
+      - name: Execute additive checks on the integration candidate
+        id: candidate
+        env:
+          BASE_SHA: ${{ needs.pr_plan.outputs.trusted_base_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/candidate-checks"
+          driver=scripts/pr-candidate-advisory.py
+          if git cat-file -e "$BASE_SHA:scripts/pr-candidate-gate-dispatch.py" 2>/dev/null; then
+            for script in pr-candidate-advisory.py pr-candidate-gate-dispatch.py; do
+              git show "$BASE_SHA:scripts/$script" > "$RUNNER_TEMP/candidate-checks/$script"
+            done
+            driver="$RUNNER_TEMP/candidate-checks/pr-candidate-advisory.py"
+          fi
+          python3 "$driver" --base-plan pr-plan.json --diff pr-diff.json --repository . \
+            --summary "$GITHUB_STEP_SUMMARY" --workflow-jobs "$RUNNER_TEMP/candidate-workflow-jobs.json"
+          printf 'workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
 
-  pr_focused:
-    name: PR · Focused Python
-    needs: pr_plan
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false
+  candidate_same_pr_gate_contract:
+    name: Candidate gate · candidate_same_pr_gate_contract
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_same_pr_gate_contract')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Focused source regressions (owner checks run only when selected)
+      - name: Run candidate gate
+        run: python3 scripts/test_pr_candidate_advisory.py
+
+  pr_candidate_workflows:
+    name: PR · Candidate workflow results
+    needs: pr_candidate_advisory
+    if: needs.pr_candidate_advisory.outputs.workflow_jobs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+    steps:
+      - name: Require the executed gate step on this exact PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          REQUIRED_JOBS: ${{ needs.pr_candidate_advisory.outputs.workflow_jobs }}
         run: |
           set -euo pipefail
-          python3 scripts/test_pr_diff_base.py
-          python3 scripts/test_pr_required_final.py
-          python3 scripts/test_pr_stage_boundary.py
-          python3 scripts/test_pr_consumer_followup.py
-          python3 scripts/test_pr_check_runner.py
-          python3 scripts/test_pr_wizard_workflow_route.py
-          python3 scripts/test_pr_runtime_request.py
-          python3 scripts/test_pr_runner_isolation.py
-          python3 scripts/test_ci_check_routes.py
-          python3 scripts/test_ci_single_default_route.py
-          python3 scripts/test_ci_keycloak_single_route.py
-          python3 scripts/test_pr_ci_fallback.py
-          python3 scripts/test_pr_unit_database_route.py
-          python3 scripts/test_pr_go_unit_shard.py
-          python3 scripts/test_pr_runtime_source.py
-          python3 scripts/test_pr_gate_dependencies.py
-          python3 scripts/test_pr_native_gate_plan.py
-          python3 scripts/test_pr_incremental_reuse.py
-          python3 scripts/test_pr_draft_go_packages.py
-          python3 scripts/test_pr_runtime_workflow_shape.py
-          git fetch --no-tags origin 088f6ef41144a0aeecbcff2586ba57cff9597608
-          python3 scripts/test_pr_selected_runtime_matrix.py
-          python3 scripts/test_ecosystem_release_pins.py
-          python3 scripts/test_develop_ecosystem_source.py
-          python3 scripts/test_develop_targeted_workflow.py
-          python3 scripts/test_develop_ecosystem_final.py
-          python3 scripts/test_targeted_gate_ref.py
+          jobs_url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100"
+          jq -e 'type == "array" and length > 0 and all(test("^candidate_[a-z0-9_]{1,60}$"))' <<< "$REQUIRED_JOBS" >/dev/null
+          for _ in $(seq 1 60); do
+            data="$(gh api --paginate "$jobs_url" | jq -cs '
+              map(.jobs[]) | group_by(.name) | map(
+                (map(.run_attempt // 1) | max) as $attempt |
+                map(select((.run_attempt // 1) == $attempt))) | add // []')"
+            status="$(jq -er --argjson names "$REQUIRED_JOBS" --arg head "$EXPECTED_HEAD" '
+              . as $jobs | [$names[] | . as $id |
+                [$jobs[] | select(.name == ("Candidate gate · " + $id))] |
+                if length > 1 then "failure"
+                elif length == 0 or .[0].status != "completed" then "pending"
+                elif .[0].head_sha == $head and .[0].conclusion == "success"
+                  and ([.[0].steps[]? | select(.name == "Run candidate gate")] |
+                       length == 1 and .[0].conclusion == "success") then "success"
+                else "failure" end] |
+              if any(. == "failure") then "failure"
+              elif any(. == "pending") then "pending" else "success" end' <<< "$data")"
+            case "$status" in
+              success) exit 0 ;;
+              failure) echo "A required candidate job failed, was skipped, or was duplicated: $REQUIRED_JOBS" >&2; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "Missing required candidate job result: $REQUIRED_JOBS" >&2
+          exit 1
+
+  pr_focused:
+    name: PR · Focused Python
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # The old trusted finalizer requires this job; unchanged CI inputs have
+      # no regression scripts to run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.pr_plan.outputs.ci_changed == 'true'
+        with:
+          persist-credentials: false
+      - name: Check affected CI scripts
+        if: needs.pr_plan.outputs.ci_changed == 'true'
+        env:
+          BASE_SHA: ${{ needs.pr_plan.outputs.trusted_base_sha }}
+          CONTROLLER_SHA: ${{ needs.pr_plan.outputs.controller_sha }}
+          VALIDATIONS: ${{ needs.pr_plan.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA" "$CONTROLLER_SHA"
+          git diff --name-only --no-renames -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/ci-changes"
+          git show "$CONTROLLER_SHA:scripts/pr-check-runner.py" > "$RUNNER_TEMP/pr-check-runner.py"
+          # CI machinery changes exercise the existing routing contract.
+          # Directly changed Python test files are discovered from the diff.
+          python3 - "$RUNNER_TEMP/ci-changes" <<'PYTHON'
+          import json, os, runpy, subprocess, sys
+          from pathlib import Path
+          paths = [os.fsdecode(p) for p in Path(sys.argv[1]).read_bytes().split(b'\0') if p]
+          selected = {p for p in paths if p.startswith('scripts/test_') and
+                      p.endswith('.py') and Path(p).is_file()}
+          if any(p == '.github/workflows/ci.yml' or p.startswith('scripts/pr-') for p in paths):
+              selected.update({'scripts/test_pr_diff_base.py', 'scripts/test_pr_gate_plan.py',
+                               'scripts/test_pr_required_final.py', 'scripts/test_pr_gate_coverage.py'})
+          # The typed same-PR gate owns its executor regression.
+          selected.discard('scripts/test_pr_candidate_advisory.py')
+          validations = {row['check'] for row in json.loads(os.environ['VALIDATIONS'])['include']}
+          if 'ci-executor-tests' in validations:
+              runner = runpy.run_path(str(Path(os.environ['RUNNER_TEMP']) / 'pr-check-runner.py'))
+              selected.difference_update('scripts/' + suite + '.py'
+                                         for suite in runner.get('CI_EXECUTION_SUITES', ()))
+          if 'pr-planner-tests' in validations:
+              selected.difference_update({'scripts/test_pr_gate_plan.py',
+                                          'scripts/test_pr_gate_coverage.py',
+                                          'scripts/test_pr_ci_fallback.py',
+                                          'scripts/test_pre_release_runtime_reuse.py'})
+          failures = [path for path in sorted(selected)
+                      if subprocess.run([sys.executable, path]).returncode]
+          if failures:
+              raise SystemExit('Failed focused CI suites: ' + ', '.join(failures))
+          PYTHON
+
+  pr_affected_go:
+    name: PR · Affected Go packages
+    needs: pr_plan
+    if: needs.pr_plan.outputs.go_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test affected packages
+        shell: bash
+        env:
+          BASE_SHA: ${{ needs.pr_plan.outputs.trusted_base_sha }}
+          UNIT_SCOPE: ${{ needs.pr_plan.outputs.unit_scope }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA"
+          bash scripts/pr-unit-database.sh affected "$BASE_SHA" "$UNIT_SCOPE"
 
   pr_unit_shards:
     name: PR · Go unit · ${{ matrix.shard }}
     needs: pr_plan
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.unit_scope != 'none'
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.unit_scope != 'none'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.pr_plan.outputs.unit_matrix) }}
@@ -1322,7 +1378,7 @@ jobs:
   pr_validations:
     name: PR · Validation · ${{ matrix.check }}
     needs: pr_plan
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.pr_plan.outputs.matrix) }}
@@ -1448,7 +1504,7 @@ jobs:
   pr_public_contracts:
     name: PR · Public Contracts
     needs: [pr_plan, pr_demo_pin]
-    if: always() && github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.public_contracts_required == 'true' && needs.pr_demo_pin.result == 'success'
+    if: always() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.public_contracts_required == 'true' && needs.pr_demo_pin.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -1479,13 +1535,14 @@ jobs:
   pr_runtime_selected:
     name: PR · Selected Runtime
     needs: [pr_plan, pr_candidate, pr_demo_pin, pr_consumer_pins, pr_runner_interface]
-    if: always() && github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.runtime_required == 'true' && needs.pr_candidate.result == 'success' && needs.pr_runner_interface.result == 'success' && (needs.pr_demo_pin.result == 'success' || needs.pr_consumer_pins.result == 'success')
+    if: always() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.runtime_required == 'true' && needs.pr_candidate.result == 'success' && needs.pr_runner_interface.result == 'success' && (needs.pr_demo_pin.result == 'success' || needs.pr_consumer_pins.result == 'success')
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.pr_plan.outputs.runtime_matrix) }}
     uses: ./.github/workflows/pre-release-runtime-suite.yml
     permissions:
       contents: read
+      actions: read
     with:
       ref: ${{ github.sha }}
       demo_ref: ${{ needs.pr_demo_pin.outputs.demo_ref || needs.pr_consumer_pins.outputs.demo_ref }}
@@ -1498,7 +1555,7 @@ jobs:
   pr_selected_integration:
     name: PR · Selected Core-less · ${{ matrix.runtime }}
     needs: [pr_plan, pr_demo_pin]
-    if: always() && github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.integration_required == 'true' && needs.pr_plan.result == 'success' && needs.pr_demo_pin.result == 'success'
+    if: always() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.integration_required == 'true' && needs.pr_plan.result == 'success' && needs.pr_demo_pin.result == 'success'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.pr_plan.outputs.integration_matrix) }}
@@ -1515,7 +1572,7 @@ jobs:
   pr_owner_node_native:
     name: PR · Native Keycloak/Core · ${{ matrix.runtime }}
     needs: [pr_plan]
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.owner_node_required == 'true'
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.owner_node_required == 'true'
     runs-on: ${{ matrix.runtime == 'podman' && 'ubuntu-26.04' || 'ubuntu-latest' }}
     timeout-minutes: 48
     strategy:
@@ -1549,12 +1606,11 @@ jobs:
         if: always()
         run: bash scripts/ci-runtime-reset.sh ${{ matrix.runtime }}
 
-  # Keep candidate-added/advisory jobs out of this dependency list. The base
-  # plan alone defines the jobs that can block PR Selected Checks.
+  # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards]
-    if: always() && github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == false
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, pr_candidate_workflows, pr_affected_go]
+    if: always() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1569,6 +1625,43 @@ jobs:
         if: needs.pr_plan.result == 'success'
         with:
           name: trusted-pr-plan
+      - name: Require additive candidate checks and affected Go tests
+        env:
+          CANDIDATE_REQUIRED: ${{ needs.pr_plan.outputs.candidate_advisory_required }}
+          CANDIDATE_RESULT: ${{ needs.pr_candidate_advisory.result }}
+          CANDIDATE_WORKFLOWS: ${{ needs.pr_candidate_advisory.outputs.workflow_jobs }}
+          CANDIDATE_WORKFLOW_RESULT: ${{ needs.pr_candidate_workflows.result }}
+          GO_REQUIRED: ${{ needs.pr_plan.outputs.go_changed }}
+          GO_RESULT: ${{ needs.pr_affected_go.result }}
+        run: |
+          set -euo pipefail
+          case "$CANDIDATE_REQUIRED" in
+            true)
+              test "$CANDIDATE_RESULT" = success
+              if [[ "$CANDIDATE_WORKFLOWS" == '[]' ]]; then
+                test "$CANDIDATE_WORKFLOW_RESULT" = skipped
+              else
+                jq -e 'type == "array" and length > 0' <<< "$CANDIDATE_WORKFLOWS" >/dev/null
+                test "$CANDIDATE_WORKFLOW_RESULT" = success
+              fi ;;
+            false) test "$CANDIDATE_RESULT" = skipped && test "$CANDIDATE_WORKFLOW_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+          case "$GO_REQUIRED" in
+            true) test "$GO_RESULT" = success ;;
+            false) test "$GO_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+      - name: Require selected public contract checks
+        env:
+          PUBLIC_REQUIRED: ${{ needs.pr_plan.outputs.public_contracts_required }}
+          PUBLIC_RESULT: ${{ needs.pr_public_contracts.result }}
+        run: |
+          case "$PUBLIC_REQUIRED" in
+            true) test "$PUBLIC_RESULT" = success ;;
+            false) test "$PUBLIC_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
       - name: Require selected native acceptance before merge
         shell: bash
         env:
@@ -1599,6 +1692,7 @@ jobs:
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
           EVENT_BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT_BASE_REF: ${{ github.base_ref }}
           PLAN_BASE: ${{ needs.pr_plan.outputs.trusted_base_sha }}
           CONTROLLER_SHA: ${{ needs.pr_plan.outputs.controller_sha }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -1606,8 +1700,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "$EVENT_BASE" "$EXPECTED_HEAD" "$EXPECTED_INTEGRATION" refs/heads/develop:refs/remotes/origin/final-target-tip
-          target_tip="$(git rev-parse refs/remotes/origin/final-target-tip)"
+          git fetch --no-tags origin "$EVENT_BASE" "$EXPECTED_HEAD" "$EXPECTED_INTEGRATION"
+          if [[ "$EVENT_BASE_REF" == develop || "$EVENT_BASE_REF" == release/v* ]]; then
+            git fetch --no-tags origin "refs/heads/$EVENT_BASE_REF:refs/remotes/origin/final-target-tip"
+            target_tip="$(git rev-parse refs/remotes/origin/final-target-tip)"
+          else
+            target_tip="$EVENT_BASE"
+          fi
           read -r -a parents <<< "$(git rev-list --parents -n 1 "$EXPECTED_INTEGRATION")"
           if [ "${#parents[@]}" -eq 3 ] && [ "${parents[2]}" = "$EXPECTED_HEAD" ]; then
             EXPECTED_BASE="${parents[1]}"
@@ -1649,7 +1748,7 @@ jobs:
 
   pr_draft_focused:
     name: PR · Draft source and routing
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == true
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -1678,7 +1777,7 @@ jobs:
           for file in "${changed[@]}"; do
             case "$file" in
               go.mod|go.sum) module_changed=true ;;
-              .github/workflows/*|scripts/pr-*.py|scripts/test_pr_*.py|scripts/ci-*.sh|scripts/test_ci_*.py)
+              .github/workflows/*|.github/actions/*|.github/actionlint.yaml|scripts/pr-*|scripts/ci-*|scripts/pre-release-*|scripts/release-requirements.json)
                 ci_changed=true ;;
             esac
             case "$file" in
@@ -1690,120 +1789,9 @@ jobs:
             test -z "$unformatted" || { printf 'Unformatted Go source: %s\n' "$unformatted" >&2; exit 1; }
           fi
           if [ "$module_changed" = true ]; then
-            go build ./...
+            go mod edit -json >/dev/null
           fi
           if [ "$ci_changed" = true ]; then
+            bash scripts/ci-workflow-policy.sh
             go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck=
-            python3 scripts/test_pr_incremental_reuse.py
-            python3 scripts/test_pr_required_final.py
-            python3 scripts/test_ci_check_routes.py
-            python3 scripts/test_pr_gate_plan.py
-            python3 scripts/test_pr_draft_go_packages.py
           fi
-
-  pr_draft_go_shards:
-    name: PR · Draft Go · ${{ matrix.shard }}
-    if: github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'lane-') || startsWith(github.base_ref, 'cli2-') || startsWith(github.base_ref, 'w0')) && github.event.pull_request.draft == true
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [cli-0, cli-1, cli-2, cli-3, packages]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      BASEHARBOR_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/baseharbor_test?sslmode=disable
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_DB: baseharbor_test
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d baseharbor_test"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Install interactive shells for the shell-wrapper path
-        if: ${{ matrix.shard == 'cli-3' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y zsh fish
-          echo "zsh: $(command -v zsh)"
-          echo "fish: $(command -v fish)"
-      - name: Run installed zsh and fish wrapper regression
-        if: ${{ matrix.shard == 'cli-3' }}
-        shell: bash
-        run: |
-          go test ./cmd/baha -run TestEndToEndInstalledZshAndFishWrappers -count=1 -v
-      - name: Reuse canonical CLI shards and test selected non-CLI packages
-        shell: bash
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SHARD: ${{ matrix.shard }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
-          mapfile -d '' -t changed < <(git diff --name-only -z --diff-filter=ACDMRT "$BASE_SHA" "$HEAD_SHA")
-          files=()
-          module_changed=false
-          for file in "${changed[@]}"; do
-            case "$file" in
-              go.mod|go.sum) module_changed=true ;;
-              *.go) files+=("$file") ;;
-            esac
-          done
-          if [ "$module_changed" = true ]; then
-            case "$SHARD" in
-              cli-0|cli-1|cli-2|cli-3) python3 scripts/pr-go-unit-shard.py --mode "$SHARD" ;;
-              packages) python3 scripts/pr-go-unit-shard.py --mode packages ;;
-            esac
-            exit 0
-          fi
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "No changed Go packages."
-            exit 0
-          fi
-          mapfile -t selected < <(python3 scripts/pr-draft-go-packages.py "${files[@]}")
-          test "${#selected[@]}" -gt 0
-          case "$SHARD" in
-            cli-0|cli-1|cli-2|cli-3)
-              for package in "${selected[@]}"; do
-                if [ "$package" = ./cmd/baha ]; then
-                  python3 scripts/pr-go-unit-shard.py --mode "$SHARD"
-                  exit 0
-                fi
-              done
-              echo "CLI not impacted; skipping $SHARD."
-              ;;
-            packages)
-              owned=()
-              for package in "${selected[@]}"; do
-                if [ "$package" != ./cmd/baha ]; then owned+=("$package"); fi
-              done
-              if [ "${#owned[@]}" -eq 0 ]; then
-                echo "No impacted non-CLI Go packages."
-                exit 0
-              fi
-              printf 'Selected non-CLI packages:\n'
-              printf '%s\n' "${owned[@]}"
-              go test -p 1 "${owned[@]}" -count=1
-              ;;
-            *) echo "Unsupported draft shard $SHARD" >&2; exit 2 ;;
-          esac

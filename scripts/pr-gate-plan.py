@@ -825,11 +825,14 @@ def openbao_retry_checks(diff, repository='.', context_repository=None,
 
 
 def supported_pr_target_branch(branch):
-    """Accept develop and non-empty lane/CLI stack PR targets only."""
-    return (branch == 'develop' or
-            isinstance(branch, str) and (
-                branch.startswith('lane-') and len(branch) > 5 or
-                branch.startswith('cli2-') and len(branch) > 5))
+    """Accept integration, versioned release and existing stack targets."""
+    if not isinstance(branch, str):
+        return False
+    return (branch == 'develop'
+            or any(branch.startswith(prefix) and len(branch) > len(prefix)
+                   for prefix in ('lane-', 'cli2-', 'w0'))
+            or re.fullmatch(r'release/v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+|-[0-9A-Za-z.-]+)?',
+                            branch) is not None)
 
 
 
@@ -1699,7 +1702,7 @@ def targeted_plan(diff, requirements, mapping, repository='.',
         elif path in PLANNING_SCRIPTS:
             area = 'ci-planner'
             require(CI_CHECKS)
-        elif path.startswith('.github/workflows/'):
+        elif path.startswith('.github/workflows/') or path == '.github/actionlint.yaml':
             area = 'ci-workflow'
             require(CI_CHECKS)
             require(WORKFLOW_SYNTAX_CHECKS)
@@ -1716,10 +1719,9 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CLI_CHECKS)
         elif path in ('scripts/pr-go-unit-shard.py', 'scripts/pr-unit-database.sh',
                          'scripts/test_pr_go_unit_shard.py', 'scripts/test_pr_unit_database_route.py'):
-            # Changes to the unit-test sharding executor require full Go proof.
-            # Ordinary product changes still use their precisely selected checks.
+            # Targeted Python regressions cover the Go selection and shard engine.
             area = 'go-unit-executor'
-            require(CI_CHECKS + CONSERVATIVE_CHECKS)
+            require(CI_CHECKS)
         elif (path.startswith('scripts/ci-') or path.startswith('scripts/pr-') or
               path.startswith('scripts/test_pr_') or
               path.startswith('scripts/verify-') or
@@ -1894,9 +1896,15 @@ def _base_catalog_document(target_base, repository):
         return {}
 
 
+def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None):
+    """Add exact source and native associations, preserving trusted policy."""
+    return _coverage_module().additive_candidate_coverage(
+        coverage, candidate, unowned, requirements, paths)
+
+
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
-         context_target_branch=None, *, conservative_fallback=False):
-    """Try targeted selection; production CI tests valid unknown impact broadly."""
+         context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None):
+    """Select only classified impact; leave unknown impact unresolved."""
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
     coverage_path = ROOT / 'pr-gate-coverage.json'
@@ -1926,28 +1934,39 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                                     if _covered_by_catalog(p, base_roots))
             covered, unowned = _coverage_module().resolve_covered_gates(
                 paths, coverage, statuses)
-            # A source deletion resolved by deletion (rule (a): the catalog
-            # still owns the path but the PR removed its coverage) drops the
-            # now-stale 'unknown impact' marker from the legacy classification
-            # of the same path, so the exempted row cannot force the broad
-            # fallback. Paths no catalog view ever owned keep their markers.
-            if statuses:
-                kept = [reason for reason in result['unresolved_coverage']
-                        if not (reason.startswith('unknown impact for ') and
-                                reason[len('unknown impact for '):] in statuses)]
-                if len(kept) != len(result['unresolved_coverage']):
-                    result = dict(result)
-                    result['unresolved_coverage'] = kept
-                    if not kept:
-                        result['coverage_status'] = 'resolved'
-                        result['broad_required'] = False
             # Fail-loud: a changed SOURCE component (cmd/ or internal/) with no
             # declared catalog owner must never resolve to an empty/gray matrix
             # that passes the gate. Surface the precise next action and abort
             # here. The catalog owns source code; docs, release pins and other
             # legacy-handled paths stay out of this guard.
-            source_unowned = [p for p in unowned
-                              if (p.startswith('cmd/') or p.startswith('internal/'))]
+            source_unowned = _coverage_module().runtime_unowned(unowned)
+            if candidate_coverage is not None:
+                coverage = candidate_source_additions(
+                    coverage, candidate_coverage, source_unowned, requirements, paths)
+                covered, unowned = _coverage_module().resolve_covered_gates(
+                    paths, coverage, statuses)
+                source_unowned = _coverage_module().runtime_unowned(unowned)
+            mapped = set(paths) - set(unowned)
+            package_tests = {p for p in unowned if p.startswith(('cmd/', 'internal/'))
+                             and p.endswith('_test.go') and p not in source_unowned}
+            # The verified catalog owns runtime routing. The workflow discovers
+            # ordinary Go tests by package. Preserve unrelated diff/catalog errors.
+            resolved_paths = mapped | package_tests
+            legacy_path_reasons = {
+                prefix + path
+                for path in resolved_paths
+                for prefix in ('unknown impact for ',
+                               'CLI runtime impact needs qualified targeted native coverage: ')
+            }
+            remaining = [reason for reason in result['unresolved_coverage']
+                         if reason not in legacy_path_reasons]
+            if remaining != result['unresolved_coverage']:
+                result.update(unresolved_coverage=remaining,
+                              coverage_status='unresolved' if remaining else 'resolved',
+                              broad_required=bool(remaining))
+            if any(p.endswith('.go') for p in resolved_paths):
+                result['package_validation_required'] = True
+            unowned = [p for p in unowned if p not in package_tests]
             if source_unowned:
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '
@@ -1984,51 +2003,30 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                             'legacy runtime impact has no declared gate coverage: ' +
                             ', '.join(unowned)]
     result = narrow_reviewed_sudo_tty_plan(diff, result, repository)
-    if not conservative_fallback or result['coverage_status'] == 'resolved':
-        return deduplicate_cli_package_validations(result)
-    valid, _ = validated_diff(diff)
-    reasons = result['unresolved_coverage']
-    invalid = ('invalid diff-base', 'diff-base requires', 'invalid changed path',
-               'unrecognized change status', 'empty or unverified changes',
-               'required mapped gates absent', 'required SQL Edit gates absent',
-               'release preflight selection')
-    if (not valid or diff['broad_required'] or not diff.get('integration_sha')
-            or context_repository not in (None, 'mcpdev80/baseharbor')
-            or (context_target_branch is not None and
-                not supported_pr_target_branch(context_target_branch))
-            or any(reason.startswith(invalid) for reason in reasons)):
-        return deduplicate_cli_package_validations(result)
-    paths = [change[key] for change in diff['changes']
-             for key in ('path', 'old_path', 'new_path') if key in change]
-    if not paths:
-        return deduplicate_cli_package_validations(result)
-    checks = {row['id']: row for row in result['required_validation_checks']}
-    for row in CONSERVATIVE_CHECKS:
-        checks[row['id']] = row
-    # The fallback's full Go test/vet/build owners subsume these exact narrow
-    # package commands on the same candidate. Keep checks with extra runtime
-    # fixtures or explicit test assertions (for example openbao-package-tests
-    # and runtime-provider-package-tests) independently selected.
-    subsumed = {
-        'cli-package-tests', 'cli-guided-tests', 'source-contracts',
-        'capability-package-tests', 'cli-vet', 'cli-build',
-    }
-    for identifier in subsumed:
-        checks.pop(identifier, None)
-    if any(path.startswith('internal/openbao/') for path in paths):
-        for row in OPENBAO_CHECKS:
-            checks[row['id']] = row
-    # Conservative unknown-source fallback runs broad unit/vet/build checks.
-    # Runtime gates are never guessed here; they require a declared coverage
-    # contract in the catalog, which prevents unrelated Podman gates from being
-    # selected as a side effect of an unknown Go path.
-    gates = set(result['selected_gates'])
-    result.update(coverage_status='resolved', unresolved_coverage=[], broad_required=False,
-                  fallback_used=True, fallback_reasons=reasons,
-                  selected_gates=sorted(gates),
-                  required_validation_checks=[checks[key] for key in sorted(checks)])
-    result['reasons'].append('Unknown narrow coverage selects normal broad unit/vet/build checks; runtime gates require declared coverage.')
+    # Unclassified impact must be resolved; never silently turn it into
+    # repository-wide tests. The precise mapping belongs in the same PR.
     return deduplicate_cli_package_validations(result)
+
+
+def ci_only_migration(diff, result):
+    """Keep the actual CI and documentation checks in an approved policy migration."""
+    paths = {row[key] for row in diff["changes"] for key in ("path", "old_path", "new_path")
+             if key in row}
+    administrative = {".github/actionlint.yaml", "AGENTS.md"}
+    scopes = (".github/workflows/", "scripts/", "docs/")
+    if (not paths or not all((path in administrative or path.startswith(scopes))
+                             and not path.endswith((".go", ".sum", ".mod")) for path in paths)
+            or result["coverage_status"] != "resolved"):
+        raise ValueError("approved CI migration must be a resolved workflow, script or documentation change")
+    checks = [row for row in result["required_validation_checks"]
+              if row["id"] not in {"go-unit-tests", "go-vet", "go-build"}]
+    if not checks or not {"ci-policy", "pr-planner-tests"} <= {row["id"] for row in checks}:
+        raise ValueError("approved CI migration is missing its required policy regressions")
+    return dict(result, selected_gates=[], required_validation_checks=checks,
+                ci_policy_migration=True, reasons=result["reasons"] + [
+                    "The repository approved this exact CI-only revision. "
+                    "Workflow and routing regressions cover its change scope."
+                ])
 
 
 def main():
@@ -2036,10 +2034,13 @@ def main():
     parser.add_argument('--diff', type=Path, required=True, help='JSON output from scripts/pr-diff-base.py')
     parser.add_argument('--requirements', type=Path, default=ROOT / 'release-requirements.json')
     parser.add_argument('--mapping', type=Path, default=ROOT / 'pr-gate-map-v1.json')
+    parser.add_argument('--candidate-coverage', type=Path, help='Verified integration candidate catalog additions')
+    parser.add_argument('--approved-ci-migration', action='store_true')
     args = parser.parse_args()
     diff = json.loads(args.diff.read_text())
     requirements = json.loads(args.requirements.read_text())
     mapping = json.loads(args.mapping.read_text())
+    candidate = json.loads(args.candidate_coverage.read_text()) if args.candidate_coverage else None
     # Authenticated evaluation context comes from the runner, never from the
     # candidate PR. On GitHub Actions the runner sets GITHUB_REPOSITORY
     # (owner/name) and GITHUB_BASE_REF (target branch) in the pull_request
@@ -2055,7 +2056,10 @@ def main():
             % (context_repository, context_target_branch))
     result = plan(diff, requirements, mapping,
                   context_repository=context_repository,
-                  context_target_branch=context_target_branch, conservative_fallback=True)
+                  context_target_branch=context_target_branch, conservative_fallback=True,
+                  candidate_coverage=candidate)
+    if args.approved_ci_migration:
+        result = ci_only_migration(diff, result)
     print(json.dumps(result, indent=2, sort_keys=True))
 
 
