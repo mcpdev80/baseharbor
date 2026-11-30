@@ -131,6 +131,8 @@ class CandidateGateTests(unittest.TestCase):
     def test_remote_consent_setup_executes_with_pinned_inputs(self):
         root = Path(__file__).resolve().parent.parent
         helper = root / "scripts/ci-pr-remote-consent-runtime.sh"
+        core_setup = root / "scripts/ci-core-rootless-runtime.sh"
+        image_cache = root / "scripts/ci-public-image-cache.py"
         digest = "docker.io/library/alpine@sha256:" + "a" * 64
         with tempfile.TemporaryDirectory(prefix="remote-consent-setup-") as temporary:
             base = Path(temporary)
@@ -139,38 +141,59 @@ class CandidateGateTests(unittest.TestCase):
             scripts = base / "scripts"
             scripts.mkdir()
             (scripts / "ci-pr-remote-consent-runtime.sh").write_text(helper.read_text())
-            (scripts / "ci-core-rootless-runtime.sh").write_text(
-                "#!/usr/bin/env bash\n"
-                "set -euo pipefail\n"
-                'export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"\n'
-                'export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"\n'
-                'if [[ "$BASEHARBOR_TEST_RUNTIME" == docker ]]; then\n'
-                '  export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"\n'
-                "else\n"
-                '  export DOCKER_HOST="unix:///var/run/docker.sock"\n'
-                "fi\n"
-                'printf "DOCKER_HOST=%s\\nDOCKER_CONTEXT=\\n" "$DOCKER_HOST" >> "$GITHUB_ENV"\n')
+            (scripts / "ci-core-rootless-runtime.sh").write_text(core_setup.read_text())
+            (scripts / "ci-public-image-cache.py").write_text(image_cache.read_text())
             call_log = base / "calls.log"
-            (tools / "go").write_text(
-                "#!/usr/bin/env python3\n"
-                "import os, pathlib, sys\n"
-                "with open(os.environ['CALL_LOG'], 'a') as log: log.write('go ' + ' '.join(sys.argv[1:]) + '\\n')\n"
-                "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
-                "out.write_text('mock connector')\n")
-            runtime_tool = (
-                "#!/usr/bin/env python3\n"
-                "import os, sys\n"
-                "with open(os.environ['CALL_LOG'], 'a') as log: log.write(os.path.basename(sys.argv[0]) + ' ' + ' '.join(sys.argv[1:]) + ' XDG=' + os.environ.get('XDG_RUNTIME_DIR', '') + ' DBUS=' + os.environ.get('DBUS_SESSION_BUS_ADDRESS', '') + ' DOCKER_HOST=' + os.environ.get('DOCKER_HOST', '') + ' DOCKER_CONTEXT=' + os.environ.get('DOCKER_CONTEXT', '<unset>') + '\\n')\n"
-                "if sys.argv[1:] == ['pull', 'docker.io/library/alpine:3.23']: raise SystemExit(0)\n"
-                "if sys.argv[1:] == ['image', 'inspect', 'docker.io/library/alpine:3.23', '--format', '{{index .RepoDigests 0}}']:\n"
-                f"    print('{digest}')\n"
-                "    raise SystemExit(0)\n"
-                "raise SystemExit('unexpected runtime arguments')\n")
-            for executable in ("go", "docker", "podman"):
+            fake_tool = (
+                "#!/bin/bash\n"
+                "set -euo pipefail\n"
+                "tool=${0##*/}\n"
+                "printf '%s %s XDG=%s DBUS=%s DOCKER_HOST=%s DOCKER_CONTEXT=%s\\n' "
+                '"$tool" "$*" "${XDG_RUNTIME_DIR-}" "${DBUS_SESSION_BUS_ADDRESS-}" '
+                '"${DOCKER_HOST-}" "${DOCKER_CONTEXT-<unset>}" >> "$CALL_LOG"\n'
+                'case "$tool" in\n'
+                "  id)\n"
+                '    if [[ "${1-}" == -u ]]; then echo "$MOCK_UID"; else echo runner; fi\n'
+                "    ;;\n"
+                "  getent) echo 'systemd-journal:x:999:runner' ;;\n"
+                "  python3)\n"
+                '    if [[ "${1-}" == *ci-public-image-cache.py ]]; then\n'
+                '      while (($#)); do if [[ "$1" == --endpoint-file ]]; then shift; printf "http://127.0.0.1:12345\\n" > "$1"; break; fi; shift; done\n'
+                "    else cat >/dev/null; fi\n"
+                "    ;;\n"
+                "  go)\n"
+                '    while (($#)); do if [[ "$1" == -o ]]; then shift; : > "$1"; exit 0; fi; shift; done\n'
+                "    echo 'go invocation lacked output path' >&2; exit 2\n"
+                "    ;;\n"
+                "  docker|podman) : ;;\n"
+                "  sudo|apt-get|loginctl|sysctl|dockerd-rootless-setuptool.sh) : ;;\n"
+                "  *) echo \"unexpected command: $tool\" >&2; exit 127 ;;\n"
+                "esac\n")
+            for executable in ("id", "getent", "python3", "go", "docker", "podman",
+                               "sudo", "apt-get", "loginctl", "sysctl",
+                               "dockerd-rootless-setuptool.sh"):
                 path = tools / executable
-                if executable in ("docker", "podman"):
-                    path.write_text(runtime_tool)
+                path.write_text(fake_tool)
                 path.chmod(0o755)
+            runtime_tool = (
+                "#!/bin/bash\n"
+                "set -euo pipefail\n"
+                'printf "%s %s XDG=%s DBUS=%s DOCKER_HOST=%s DOCKER_CONTEXT=%s\\n" '
+                '"${0##*/}" "$*" "${XDG_RUNTIME_DIR-}" "${DBUS_SESSION_BUS_ADDRESS-}" '
+                '"${DOCKER_HOST-}" "${DOCKER_CONTEXT-<unset>}" >> "$CALL_LOG"\n'
+                'if [[ "${1-}" == pull && "${2-}" == docker.io/library/alpine:3.23 ]]; then exit 0; fi\n'
+                'if [[ "${1-}" == image && "${2-}" == inspect ]]; then\n'
+                f"  echo '{digest}'; exit 0;\n"
+                "fi\n"
+                'if [[ "${1-}" == context && "${2-}" == use && "${3-}" == default ]]; then exit 0; fi\n'
+                'if [[ "${1-}" == info ]]; then echo true; exit 0; fi\n'
+                'echo "unexpected runtime arguments: ${0##*/} $*" >&2; exit 2\n')
+            for executable in ("docker", "podman"):
+                (tools / executable).write_text(runtime_tool)
+                (tools / executable).chmod(0o755)
+            (tools / "dockerd-rootless-setuptool.sh").write_text(
+                "#!/bin/bash\nexit 0\n")
+            (tools / "dockerd-rootless-setuptool.sh").chmod(0o755)
 
             for runtime in ("docker", "podman"):
                 run_root = base / runtime
@@ -178,10 +201,13 @@ class CandidateGateTests(unittest.TestCase):
                 (workspace / "candidate-consent-connector").mkdir(parents=True)
                 runner_temp = run_root / "runner-temp"
                 runner_temp.mkdir(parents=True)
-                runtime_dir = runner_temp / "runtime"
-                runtime_dir.mkdir(parents=True)
                 github_env = run_root / "github-env"
                 summary = run_root / "summary"
+                home = run_root / "home"
+                home.mkdir()
+                mock_uid = 50000 + os.getpid() % 10000
+                while Path(f"/run/user/{mock_uid}/containers/systemd").exists():
+                    mock_uid += 1
                 environment = os.environ.copy()
                 environment.update({
                     "PATH": str(tools) + os.pathsep + environment["PATH"],
@@ -191,6 +217,8 @@ class CandidateGateTests(unittest.TestCase):
                     "GITHUB_ENV": str(github_env),
                     "GITHUB_STEP_SUMMARY": str(summary),
                     "CALL_LOG": str(call_log),
+                    "HOME": str(home),
+                    "MOCK_UID": str(mock_uid),
                 })
                 for name in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST"):
                     environment.pop(name, None)
@@ -205,11 +233,12 @@ class CandidateGateTests(unittest.TestCase):
                 self.assertIn(f"BASEHARBOR_TEST_CONNECTOR_BIN={runner_temp}/baseharbor-node-connector", exported)
                 self.assertIn(f"BASEHARBOR_CONNECTOR_RUNTIME_IMAGE={digest}", exported)
                 self.assertIn(digest, summary.read_text())
-                expected_host = (f"unix://{runtime_dir}/docker.sock" if runtime == "docker"
+                expected_host = (f"unix:///run/user/{mock_uid}/docker.sock" if runtime == "docker"
                                  else "unix:///var/run/docker.sock")
                 calls = call_log.read_text()
                 self.assertIn(f" DOCKER_HOST={expected_host} DOCKER_CONTEXT=<unset>", calls)
-                self.assertIn(f" XDG={runtime_dir} DBUS=unix:path={runtime_dir}/bus", calls)
+                self.assertIn(f" XDG=/run/user/{mock_uid} DBUS=unix:path=/run/user/{mock_uid}/bus", calls)
+                self.assertRegex(calls, rf"(?m)^{runtime} pull docker.io/library/alpine:3\.23 XDG=/run/user/{mock_uid} DBUS=unix:path=/run/user/{mock_uid}/bus DOCKER_HOST={re.escape(expected_host)} DOCKER_CONTEXT=<unset>$")
                 marker = runner_temp / "remote-consent-created-quadlet-dir"
                 self.assertEqual(runtime == "podman", marker.exists())
             calls = call_log.read_text()
