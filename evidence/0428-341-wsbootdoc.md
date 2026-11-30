@@ -133,7 +133,7 @@ Hosted run `46417823427` (completed/SUCCESS at `4904ad2d5...`): `mkdocs-en-stric
 `mkdocs-de-strict`, `pages-candidate-build`, `documentation-audit`, `ci-policy`,
 `ci-executor-tests`, and `PR Selected Checks` all report SUCCESS on
 `4904ad2d5...`. The r6 correction fixes the evidence typo `nicht authenfzierte` ->
-`nicht authenfzierte` (r6 finding 2), adds the managed-Core start sets the activation
+`nicht authenzierte` (r6 finding 2), adds the managed-Core start sets the activation
 variable (r6 finding 3), and makes the scope/grant redemption unambiguous (r6 finding
 3), while the historical r3 pair `049e5605...`/Run `46398462951` and r5 pair
 `6893835e6...`/Run `46416442749` remain standing.
@@ -152,7 +152,7 @@ Hosted run `46423107106` (completed/SUCCESS at `c5a54b5d0...`): `mkdocs-en-stric
 `mkdocs-de-strict`, `pages-candidate-build`, `documentation-audit`, `ci-policy`,
 `ci-executor-tests`, and `PR Selected Checks` all report SUCCESS on
 `c5a54b5d0...`. The r7 correction fixes the evidence typo result `nicht authenfzierte`
--> `nicht authenfzierte` (r7 finding 1), makes the scope/grant failure unambiguous as
+-> `nicht authenzierte` (r7 finding 1), makes the scope/grant failure unambiguous as
 "scope resolution fails or grant creation fails" (r7 finding 2), removes the redundant
 "Managed-Core-Standardsetzung betrifft" lead-in at the DE activation bullet (r7 finding
 2), and translates the English "Persistence der Instanz" into the German "Datenpersistenz
