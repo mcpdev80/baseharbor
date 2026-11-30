@@ -1462,6 +1462,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Install interactive shells for affected Go package tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y zsh fish
+          echo "zsh: $(command -v zsh)"
+          echo "fish: $(command -v fish)"
       - name: Test affected packages
         shell: bash
         env:
