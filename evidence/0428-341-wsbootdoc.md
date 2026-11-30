@@ -5,6 +5,9 @@ correction, card `t-20261128-hunt48-workstation-bootstrap-contract` (0428-341).
 Doc-only PR. Base `origin/develop` = `939dc6a9c3e49a0530309facbd9360aff9e22ea1`
 (Owner-merge #1899). PR #1913 head (corrected) =
 `6feae166c2bef223dd25f840e511bb79140587c3`.
+PR #1913 final candidate head =
+`049e5605dfa32cf21da356f986c4ad710bfd72f8` (parent `a41a9abf7a2c11d78c44966ddafba344d5245546`,
+base `939dc6a9c3e49a0530309facbd9360aff9e22ea1`).
 
 ## Worktree and identity (w436-0428-341-docfix correction)
 
@@ -98,6 +101,17 @@ run on `6feae166c2`: `mkdocs-en-strict`, `mkdocs-de-strict`, `pages-candidate-bu
 `documentation-audit`, `ci-policy`, `ci-executor-tests`, and PR Selected Checks all
 report SUCCESS. The earlier `ci-executor-tests` FAILURE was on the prior head
 `e654dcb18` and is superseded by this exact-head run.
+
+## r3 final binding (exact-head candidate + run)
+
+PR #1913 final exact-head candidate =
+`049e5605dfa32cf21da356f986c4ad710bfd72f8`, parent `a41a9abf7a2c11d78c44966ddafba344d5245546`,
+base `939dc6a9c3e49a0530309facbd9360aff9e22ea1`. This is the massgeblichen (authoritative)
+candidate for card 0428-341 r3. The final run on this exact head is Hosted run
+`46398462951` (completed/SUCCESS at `049e5605...`): `mkdocs-en-strict`, `mkdocs-de-strict`,
+`pages-candidate-build`, `documentation-audit`, `ci-policy`, `ci-executor-tests`, and
+PR Selected Checks all report SUCCESS on `049e5605...`. It supersedes the earlier exact-head
+run `46390216307` on `6feae166c2` (the intermediate corrected candidate).
 
 Push chronology (corrected). The earlier worker evidence described the doc parity fix
 as an amend + force-push that occurred before the PR was PR-bound. That

@@ -293,7 +293,7 @@ einmaligen Bootstrap.
 Der einmalige Bootstrap-Grant läuft **30 Sekunden** nach der Gewährung ab. Eine
 zweite Nutzung des einmaligen Bootstrap oder eine Vorstellung nach Ablauf schließt
 fehl. Der Registrierungs-Speicher speichert die Einlösung vor dem Erfolg, sodass
-parallele Enrollments desseligen Bootstrap nicht beide gelingen können.
+parallele Enrollments desselben Bootstrap nicht beide gelingen können.
 
 ### Status- und Fehlerverhalten
 
@@ -313,11 +313,11 @@ Die Fehlerhülle ist die stabile JSON-Struktur:
 Nur client-sichere Meldungen; innere Ursachen (Datenbankfehler, geheimes Material,
 Anbieterdetails) werden niemals serialisiert. Eine ungültige Anfrage oder
 unbekannte Methode meldet die generische `invalid workstation enrollment request`.
-Eine Scope- oder Grant-Ablösung meldet den Autorisierungsfehler. Dies grenzt sich
-von der Middleware-Authentifizierungs-Ebene ab: Eine nicht-authentifizierte
-Anfrage wird bei Bearer-OIDC-, Mitgliedschafts- und RBAC-Prüfung mit der
-Operator-Authentifizierungs-`401`-Hülle abgewiesen, bevor irgendein
-Registrierungs-Handler läuft, nicht mit dem `403` des Endpunkts.
+Eine fehlgeschlagene Einlösung von Scope- oder Grant-Autorisierung meldet den
+Autorisierungsfehler. Dies unterscheidet sich von der Middleware-Authentifizierungs-
+Ebene: Eine nicht-authenfizierte Anfrage wird bei Bearer-OIDC-, Mitgliedschafts- und
+RBAC-Prüfung mit der Operator-Authentifizierungs-`401`-Hülle abgewiesen, bevor
+irgendein Registrierungs-Handler läuft, und nicht mit dem `403` des Endpunkts.
 
 ### Quellenbelegung
 
