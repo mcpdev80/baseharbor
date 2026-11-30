@@ -1457,19 +1457,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
             selected.add('integration/static/public-contracts')
-        elif path in ('internal/capability/registry.go',):
-            # 0428-351: provider registry loader raises shared.VersionMismatch
-            # (direction + next-action) on an older/newer registry. Registry version
-            # is a provider/capability data capability; regression runs in the
-            # package's own unit tests and is asserted by
-            # internal/application/provider_registry_test.go (TestCheckReferenceProviderRegistryRejectsCorruptStateBeforeReconcile).
-            # Bind exactly this file to CODE_CHECKS plus the existing atomic
-            # docker/podman data-capabilities release gates. No
-            # internal/capability/* directory fallback.
-            area = 'capability-version-gate'
-            require(CODE_CHECKS)
-            selected.update(('atomic/docker/data-capabilities',
-                             'atomic/podman/data-capabilities'))
         elif path.startswith('internal/capability/'):
             area = 'capability-implementation-unresolved'
             require(CODE_CHECKS)
