@@ -184,7 +184,7 @@ class CandidateGateTests(unittest.TestCase):
                 '"${DOCKER_HOST-}" "${DOCKER_CONTEXT-<unset>}" >> "$CALL_LOG"\n'
                 'if [[ "${1-}" == pull && "${2-}" == docker.io/library/alpine:3.23 ]]; then exit 0; fi\n'
                 'if [[ "${1-}" == image && "${2-}" == inspect ]]; then\n'
-                f"  echo '{digest}'; exit 0;\n"
+                f"  printf '%s\\n' \"${{MOCK_REPO_DIGEST:-{digest}}}\"; exit 0;\n"
                 "fi\n"
                 'if [[ "${1-}" == context && "${2-}" == use && "${3-}" == default ]]; then exit 0; fi\n'
                 'if [[ "${1-}" == info ]]; then echo true; exit 0; fi\n'
@@ -242,10 +242,34 @@ class CandidateGateTests(unittest.TestCase):
                 self.assertRegex(calls, rf"(?m)^{runtime} pull docker.io/library/alpine:3\.23 XDG=/run/user/{mock_uid} DBUS=unix:path=/run/user/{mock_uid}/bus DOCKER_HOST={re.escape(expected_host)} DOCKER_CONTEXT=<unset>$")
                 marker = runner_temp / "remote-consent-created-quadlet-dir"
                 self.assertEqual(runtime == "podman", marker.exists())
+            invalid_root = base / "invalid-digest"
+            invalid_temp = invalid_root / "runner-temp"
+            invalid_temp.mkdir(parents=True)
+            invalid_env = invalid_root / "github-env"
+            invalid_summary = invalid_root / "summary"
+            invalid_home = invalid_root / "home"
+            invalid_home.mkdir()
+            invalid_environment = environment.copy()
+            invalid_environment.update({
+                "BASEHARBOR_TEST_RUNTIME": "docker",
+                "GITHUB_WORKSPACE": str(workspace),
+                "RUNNER_TEMP": str(invalid_temp),
+                "GITHUB_ENV": str(invalid_env),
+                "GITHUB_STEP_SUMMARY": str(invalid_summary),
+                "HOME": str(invalid_home),
+                "MOCK_REPO_DIGEST": "alpine@sha256:abc",
+            })
+            invalid_result = subprocess.run(
+                ["/bin/bash", str(scripts / "ci-pr-remote-consent-runtime.sh"), "docker"],
+                cwd=base, env=invalid_environment, text=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, check=False, timeout=30)
+            self.assertNotEqual(0, invalid_result.returncode, invalid_result.stdout)
+            self.assertIn("unexpected Alpine repository digest from docker: alpine@sha256:abc", invalid_result.stdout)
+            self.assertNotIn("BASEHARBOR_CONNECTOR_RUNTIME_IMAGE=", invalid_env.read_text())
             calls = call_log.read_text()
-            self.assertEqual(2, calls.count("go build -trimpath -o"))
-            self.assertEqual(4, calls.count("docker.io/library/alpine:3.23"))
-            self.assertEqual(2, calls.count("image inspect docker.io/library/alpine:3.23"))
+            self.assertEqual(3, calls.count("go build -trimpath -o"))
+            self.assertEqual(6, calls.count("docker.io/library/alpine:3.23"))
+            self.assertEqual(3, calls.count("image inspect docker.io/library/alpine:3.23"))
 
     def test_candidate_workflow_finalizer_is_fail_closed_for_exact_head(self):
         workflow = (Path(__file__).resolve().parent.parent /

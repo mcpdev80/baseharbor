@@ -192,7 +192,12 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 			t.Cleanup(func() {
 				if quadletRootMissing {
 					if err := os.Remove(quadletRoot); err != nil && !errors.Is(err, os.ErrNotExist) {
-						t.Errorf("remove empty test-created Quadlet directory %s: %v", quadletRoot, err)
+						entries, _ := os.ReadDir(quadletRoot)
+						var remaining []string
+						for _, entry := range entries {
+							remaining = append(remaining, entry.Name())
+						}
+						t.Errorf("remove empty test-created Quadlet directory %s: %v; remaining entries: %v", quadletRoot, err, remaining)
 						return
 					}
 				}
@@ -325,7 +330,16 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 			continue
 		}
 		if cliErr != nil {
-			t.Fatalf("remote apply with the client's accepted digest failed: %v\n%s", cliErr, output.String())
+			var diagnostics strings.Builder
+			if observedRuntime, _, restoreErr := restoreRemoteApplication(poolCtx, resolved); restoreErr != nil {
+				fmt.Fprintf(&diagnostics, "restore published remote runtime for diagnostics: %v\n", restoreErr)
+			} else if observed, observeErr := observedRuntime.Observe(poolCtx); observeErr != nil {
+				fmt.Fprintf(&diagnostics, "observe published remote runtime for diagnostics: %v\n", observeErr)
+			} else {
+				fmt.Fprintf(&diagnostics, "published remote service observations: %+v\n", observed)
+			}
+			connectorLog, _ := os.ReadFile(log.Name())
+			t.Fatalf("remote apply with the client's accepted digest failed: %v\n%s\n%sconnector log:\n%s", cliErr, output.String(), diagnostics.String(), connectorLog)
 		}
 		shown := consentHashFromOutput(output.String())
 		if shown == "" {
