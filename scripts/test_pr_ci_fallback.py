@@ -205,7 +205,10 @@ class ConservativeFallbackTests(unittest.TestCase):
         # while the required base plan stays untouched.
         deleted_source = 'internal/metrics/perses_dashboards_promql_test.go'
         sibling = 'internal/metrics/perses_dashboards_test.go'
-        diff = {'target_base_sha': 'a'*40, 'head_sha': 'b'*40, 'merge_base_sha': 'c'*40,
+        candidate_head = subprocess.run(
+            ['git', '-C', str(ROOT.parent), 'rev-parse', 'HEAD'],
+            capture_output=True, text=True, check=True).stdout.strip()
+        diff = {'target_base_sha': 'a'*40, 'head_sha': candidate_head, 'merge_base_sha': 'c'*40,
                 'integration_sha': 'd'*40, 'broad_required': False, 'reasons': [],
                 'changes': [{'status': 'deleted', 'path': deleted_source},
                             {'status': 'modified', 'path': sibling}]}

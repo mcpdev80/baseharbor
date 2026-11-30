@@ -1,7 +1,6 @@
 """Tests for declarative PR gate coverage validation and resolution."""
 import importlib.util
 import json
-import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -830,11 +829,47 @@ class CoverageCatalogTests(unittest.TestCase):
                          "path": "internal/metrics/perses_dashboard_provision.go"}],
         }
         work = str((ROOT.parent).resolve())
+
+        def candidate_checkout(parent, *, present):
+            dst = str(Path(parent) / "checkout")
+            base_head = diff["target_base_sha"]
+            # Use a shared clone with its own refs and .git directory. Copying
+            # a linked worktree's .git pointer would let fixture commits move
+            # the real lane branch while this test runs locally.
+            subprocess.run(["git", "clone", "--shared", "--no-checkout", work, dst],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "-C", dst, "checkout", "--detach", base_head],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            source = Path(dst) / "internal" / "metrics" / "perses_dashboard_provision.go"
+            if present:
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text("// candidate forward-registration source\n")
+                add_args = ["add", "--", "internal/metrics/perses_dashboard_provision.go"]
+            else:
+                if source.exists():
+                    source.unlink()
+                add_args = ["add", "-A", "--", "internal/metrics/perses_dashboard_provision.go"]
+            subprocess.run(["git", "-C", dst, *add_args], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            staged = subprocess.run(["git", "-C", dst, "diff", "--cached", "--quiet"])
+            if staged.returncode:
+                subprocess.run(["git", "-C", dst, "-c", "user.name=Test",
+                                "-c", "user.email=test@example.invalid", "commit",
+                                "-m", "set candidate source presence"], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            candidate_sha = subprocess.check_output(
+                ["git", "-C", dst, "rev-parse", "HEAD"], text=True).strip()
+            # The trusted planner executes from the base checkout while it
+            # inspects the candidate tree by immutable SHA.
+            subprocess.run(["git", "-C", dst, "checkout", "--detach", base_head],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            return dst, candidate_sha
         with tempfile.TemporaryDirectory() as absent:
-            dst = str(Path(absent) / "checkout")
-            shutil.copytree(work, dst, dirs_exist_ok=True)
-            absent_diff = dict(diff, head_sha=subprocess.check_output(
-                ["git", "-C", dst, "rev-parse", "HEAD"], text=True).strip())
+            dst, candidate_sha = candidate_checkout(absent, present=False)
+            absent_diff = dict(diff, head_sha=candidate_sha)
             with self.assertRaises(ValueError) as ctx:
                 planner.plan(absent_diff, requirements, mapping,
                              repository=dst, conservative_fallback=True)
@@ -843,20 +878,8 @@ class CoverageCatalogTests(unittest.TestCase):
             self.assertIn("source.internal_metrics_perses_dashboard_provision_go", message)
             self.assertIn("scripts/pr-gate-coverage.json", message)
         with tempfile.TemporaryDirectory() as present:
-            dst = str(Path(present) / "checkout")
-            shutil.copytree(work, dst, dirs_exist_ok=True)
-            candidate_file = (Path(dst) / "internal" / "metrics" /
-                              "perses_dashboard_provision.go")
-            candidate_file.parent.mkdir(parents=True, exist_ok=True)
-            candidate_file.write_text("// candidate forward-registration source\n")
-            subprocess.run(["git", "-C", dst, "add", str(candidate_file.relative_to(dst))],
-                           check=True)
-            subprocess.run(["git", "-C", dst, "-c", "user.name=Test",
-                            "-c", "user.email=test@example.invalid", "commit",
-                            "-m", "add candidate source"], check=True,
-                           stdout=subprocess.DEVNULL)
-            present_diff = dict(diff, head_sha=subprocess.check_output(
-                ["git", "-C", dst, "rev-parse", "HEAD"], text=True).strip())
+            dst, candidate_sha = candidate_checkout(present, present=True)
+            present_diff = dict(diff, head_sha=candidate_sha)
             result = planner.plan(present_diff, requirements, mapping,
                                   repository=dst, conservative_fallback=True)
             self.assertEqual("resolved", result["coverage_status"])
