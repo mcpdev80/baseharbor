@@ -3012,6 +3012,24 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "runtime_specific": false
+    },
+    {
+      "id": "source.internal_apierror_error_go",
+      "path": "internal/apierror/error.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_runtimeresourceapi_handler_go",
+      "path": "internal/runtimeresourceapi/handler.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
     }
   ],
   "gates": [
