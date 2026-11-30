@@ -224,13 +224,18 @@ class ConservativeFallbackTests(unittest.TestCase):
         # still selects its observability gates.
         self.assertEqual(['atomic/docker/observability', 'atomic/podman/observability'],
                          result['selected_gates'])
-        # Unknown runner context (no authenticated repository/target branch):
-        # rule (b) never fires and the deletion stays uncataloged, so the
-        # fail-loud guard aborts - the fixture SHA is never consulted.
-        with self.assertRaises(ValueError) as ctx:
-            planner.plan(diff, CATALOG, GATE_MAPPING,
-                         repository=str(ROOT.parent))
-        self.assertIn('uncataloged source change', str(ctx.exception))
+        # An ordinary Go test is package-discovered even when the trusted
+        # base catalog cannot be consulted. The uncataloged source guard is
+        # reserved for product sources and native/integration tests; it must
+        # not reject this ordinary test deletion or lose the sibling gates.
+        unknown_context = planner.plan(diff, CATALOG, GATE_MAPPING,
+                                       repository=str(ROOT.parent))
+        self.assertEqual('resolved', unknown_context['coverage_status'])
+        self.assertEqual([], unknown_context['unresolved_coverage'])
+        self.assertTrue(unknown_context['package_validation_required'])
+        self.assertFalse(unknown_context['broad_required'])
+        self.assertEqual(['atomic/docker/observability', 'atomic/podman/observability'],
+                         unknown_context['selected_gates'])
 
     def test_lone_deleted_uncataloged_source_still_fails_loud(self):
         for path in ('internal/newarea/a.go', 'internal/newarea/a_native_test.go'):
