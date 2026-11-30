@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location(
@@ -829,10 +830,15 @@ class CoverageCatalogTests(unittest.TestCase):
                          "path": "internal/metrics/perses_dashboard_provision.go"}],
         }
         work = str((ROOT.parent).resolve())
+        base_coverage = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        self.assertTrue(any(row.get("path") ==
+                            "internal/metrics/perses_dashboard_provision.go"
+                            for row in base_coverage.get("components", [])))
 
         def candidate_checkout(parent, *, present):
             dst = str(Path(parent) / "checkout")
-            base_head = diff["target_base_sha"]
+            base_head = subprocess.check_output(
+                ["git", "-C", work, "rev-parse", "HEAD"], text=True).strip()
             # Use a shared clone with its own refs and .git directory. Copying
             # a linked worktree's .git pointer would let fixture commits move
             # the real lane branch while this test runs locally.
@@ -870,9 +876,11 @@ class CoverageCatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as absent:
             dst, candidate_sha = candidate_checkout(absent, present=False)
             absent_diff = dict(diff, head_sha=candidate_sha)
-            with self.assertRaises(ValueError) as ctx:
-                planner.plan(absent_diff, requirements, mapping,
-                             repository=dst, conservative_fallback=True)
+            with patch.object(planner, "_base_catalog_document",
+                              return_value=base_coverage):
+                with self.assertRaises(ValueError) as ctx:
+                    planner.plan(absent_diff, requirements, mapping,
+                                 repository=dst, conservative_fallback=True)
             message = str(ctx.exception)
             self.assertIn("internal/metrics/perses_dashboard_provision.go", message)
             self.assertIn("source.internal_metrics_perses_dashboard_provision_go", message)
@@ -880,8 +888,10 @@ class CoverageCatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as present:
             dst, candidate_sha = candidate_checkout(present, present=True)
             present_diff = dict(diff, head_sha=candidate_sha)
-            result = planner.plan(present_diff, requirements, mapping,
-                                  repository=dst, conservative_fallback=True)
+            with patch.object(planner, "_base_catalog_document",
+                              return_value=base_coverage):
+                result = planner.plan(present_diff, requirements, mapping,
+                                      repository=dst, conservative_fallback=True)
             self.assertEqual("resolved", result["coverage_status"])
             self.assertIn("atomic/docker/data-capabilities", result["selected_gates"])
 
