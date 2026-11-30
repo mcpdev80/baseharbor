@@ -58,6 +58,37 @@ Repository-Inspektion und Laufzeitgenehmigung sind bewusst getrennt. Quellennach
 
 Eine Laufzeitanfrage wird nur akzeptiert, wenn die authentifizierte Workload-Identität explizit für die angeforderte Funktion und den gewünschten Betrieb autorisiert ist.
 
+## Fehlerantworten
+
+Jede Fehlerantwort der Runtime Resource API verwendet die kanonische BaseHarbor-Fehlerstruktur:
+
+```json
+{
+  "code": "forbidden",
+  "message": "runtime operation not allowed"
+}
+```
+
+Der `code` ist ein stabile, maschinenlesbarer Wert aus der Taxonomie von `internal/apierror`
+(`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
+`unprocessable`, `internal_error`); die `message` ist für Kunden sicher und enthält niemals
+interne Ursachen, Anmeldewerte oder anbieterspezifische Details. Der HTTP-Statuscode und seine
+gemeinsame öffentliche Bedeutung bleiben erhalten, der Statuscode selbst und interne Ursachen
+werden jedoch nicht in dem Antworttext serialisiert.
+
+Fehlerantworten lassen sich nach Klasse zuordnen:
+
+| Bedingung | Code | HTTP-Status |
+| --- | --- | --- |
+| Fehlender Idempotency-Key, fehlerhafte Anfrage, ungültige Identifikation | `bad_request` | 400 |
+| Nicht für die Funktion/Operation autorisiert | `forbidden` | 403 |
+| Nicht unterstützte Fähigkeit-Operation | `unprocessable` | 422 |
+| Ressource oder Operation nicht gefunden | `not_found` | 404 |
+| Interner Zustand konnte nicht geladen werden | `internal_error` | 500 |
+
+Die Fehlerstruktur ist die einzige dokumentierte Fehlerantwortstruktur für diese API; das
+frühere RFC-7807-ähnliche Objekt wird für Runtime-Resource-Antworten nicht verwendet.
+
 ## Idempotenz und asynchrone Operationen
 
 Jede mutierende Laufzeitanforderung erfordert eine `Idempotency-Key`.

@@ -58,6 +58,37 @@ Repository inspection and runtime authorization are deliberately separate. Sourc
 
 A runtime request is accepted only when the authenticated workload identity is explicitly authorized for the requested capability and operation. Knowing a resource identifier is never sufficient authorization.
 
+## Error responses
+
+Every runtime-resource error response uses the canonical BaseHarbor error envelope:
+
+```json
+{
+  "code": "forbidden",
+  "message": "runtime operation not allowed"
+}
+```
+
+The `code` is a stable machine-readable value from the `internal/apierror` taxonomy
+(`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
+`unprocessable`, `internal_error`); the `message` is safe for clients and never
+exposes internal causes, credentials or provider-specific details. The HTTP status
+code and its intended public meaning are preserved, but the status code itself and
+any internal cause are never serialized into the body.
+
+Error responses map by class:
+
+| Condition | Code | HTTP status |
+| --- | --- | --- |
+| Missing idempotency key, malformed request, invalid identifier | `bad_request` | 400 |
+| Not authorized for the capability/operation | `forbidden` | 403 |
+| Unsupported capability operation | `unprocessable` | 422 |
+| Resource or operation not found | `not_found` | 404 |
+| Backing state could not be loaded | `internal_error` | 500 |
+
+The error envelope is the only error response shape documented for this API; the
+previous RFC 7807-style object is not used for runtime-resource responses.
+
 ## Idempotency and asynchronous operations
 
 Every mutating runtime request requires an `Idempotency-Key`.

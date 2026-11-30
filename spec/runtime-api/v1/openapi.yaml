@@ -417,21 +417,16 @@ components:
         error:
           $ref: '#/components/schemas/Problem'
     Problem:
+      description: >-
+        BaseHarbor canonical API error envelope. Both machine-readable code and
+        human-readable message are safe for clients; HTTP status and internal
+        causes are never serialized.
       type: object
-      additionalProperties: true
-      required: [type, title, status]
+      additionalProperties: false
+      required: [code, message]
       properties:
-        type:
+        code:
           type: string
-          format: uri-reference
-        title:
+          examples: [bad_request, forbidden, not_found, unprocessable, internal_error]
+        message:
           type: string
-        status:
-          type: integer
-          minimum: 400
-          maximum: 599
-        detail:
-          type: string
-        instance:
-          type: string
-          format: uri-reference
