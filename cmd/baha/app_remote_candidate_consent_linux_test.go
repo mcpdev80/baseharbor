@@ -236,7 +236,7 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 	t.Setenv("BASEHARBOR_TARGET", "")
 	t.Setenv("BASEHARBOR_ENV", "")
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("compose.yaml", []byte("name: remote-consent-"+hex.EncodeToString(nonce[:])+"\nservices:\n  api:\n    image: "+image+"\n    command: [/bin/sh, -ec, 'printf ready >/tmp/ready; exec sleep 300']\n"), 0600); err != nil {
+	if err := os.WriteFile("compose.yaml", []byte("name: remote-consent-"+hex.EncodeToString(nonce[:])+"\nservices:\n  api:\n    image: "+image+"\n    user: '1000:1000'\n    healthcheck:\n      test: [CMD, /bin/sh, -ec, 'test -f /tmp/ready']\n      interval: 1s\n      timeout: 1s\n      retries: 10\n    command: [/bin/sh, -ec, 'printf ready >/tmp/ready; exec sleep 300']\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	manifest := application.WithWorkloadComponents(application.New("remote-consent-"+hex.EncodeToString(nonce[:]), "dev", false, false, false), "api")
