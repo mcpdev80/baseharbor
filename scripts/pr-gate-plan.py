@@ -1780,13 +1780,52 @@ def deduplicate_cli_package_validations(result):
     return result
 
 
-def auto_package_source(path, status=None):
+def trusted_base_has_package_tests(path, target_base_sha, repository):
+    """Check that the trusted base already owns a production+unit-test Go package.
+
+    A newly introduced internal package has no established package-test owner,
+    so it must remain unresolved for explicit additive candidate coverage.
+    Inspect the immutable target tree, not the candidate checkout.
+    """
+    if (not isinstance(path, str) or not path.startswith('internal/') or
+            not isinstance(target_base_sha, str) or
+            not re.fullmatch(r'[0-9a-f]{40}', target_base_sha)):
+        return False
+    package_dir = path.rsplit('/', 1)[0]
+    try:
+        result = subprocess.run(
+            ['git', '-C', str(repository), 'ls-tree',
+             target_base_sha + ':' + package_dir],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, check=False)
+    except OSError:
+        return False
+    if result.returncode != 0:
+        return False
+    entries = []
+    for line in result.stdout.splitlines():
+        metadata, separator, name = line.partition('\t')
+        fields = metadata.split()
+        if separator and len(fields) >= 2 and fields[1] == 'blob':
+            entries.append(name)
+    has_production = any(name.endswith('.go') and not name.endswith('_test.go')
+                         for name in entries)
+    has_unit_tests = any(name.endswith('_test.go') and
+                         not name.endswith(('_native_test.go',
+                                            '_integration_test.go',
+                                            '_acceptance_test.go'))
+                         for name in entries)
+    return has_production and has_unit_tests
+
+
+def auto_package_source(path, status=None, *, target_base_sha=None, repository='.'):
     """Allow ordinary Go product sources to use trusted affected-package CI.
 
     This classifier runs from the target-base planner. Keep policy and known
     authority/runtime/security packages on their explicit, fail-closed routes;
-    only an otherwise ordinary production Go file under cmd/ or internal/ is
-    eligible. Native/integration tests have their own routing contract.
+    only an otherwise ordinary production Go file under cmd/ or an already
+    tested internal package is eligible. A new internal package needs explicit
+    additive candidate coverage. Native/integration tests have their own route.
     """
     if (not isinstance(path, str) or not path.endswith('.go') or
             path.endswith(('_test.go', '_native_test.go', '_integration_test.go',
@@ -1797,7 +1836,11 @@ def auto_package_source(path, status=None):
         # require an exact trusted catalog/planner route for additions.
         if status != 'modified':
             return False
-    elif not path.startswith('internal/'):
+    elif path.startswith('internal/'):
+        if (status not in ('added', 'modified') or
+                not trusted_base_has_package_tests(path, target_base_sha, repository)):
+            return False
+    else:
         return False
     parts = path.split('/')
     if len(parts) < 3:
@@ -2021,7 +2064,10 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             }
             auto_sources = {
                 path for path in initial_source_unowned
-                if auto_package_source(path, status=changed_statuses.get(path)) and
+                if auto_package_source(
+                    path, status=changed_statuses.get(path),
+                    target_base_sha=diff.get('target_base_sha'),
+                    repository=repository) and
                 has_generic_planner_route(path, result['reasons'])
             }
             catalog_paths = [path for path in paths if path not in auto_sources]
