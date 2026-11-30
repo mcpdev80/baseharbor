@@ -1984,23 +1984,32 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         _base_catalog_document(target_base, repository))
                     statuses.update((p, 'deleted') for p in pending
                                     if _covered_by_catalog(p, base_roots))
+            # Ordinary product sources use affected-package validation instead
+            # of inheriting broad runtime gates from a containing catalog row.
+            # This decision is made by the trusted-base planner; candidate
+            # coverage cannot add runtime authority back for these paths.
+            auto_sources = {
+                change.get(key)
+                for change in diff.get('changes', [])
+                if isinstance(change, dict) and change.get('status') in ('added', 'modified')
+                for key in ('path', 'new_path')
+                if isinstance(change.get(key), str) and auto_package_source(change[key])
+            }
+            catalog_paths = [path for path in paths if path not in auto_sources]
             covered, unowned = _coverage_module().resolve_covered_gates(
-                paths, coverage, statuses)
+                catalog_paths, coverage, statuses)
             # Fail-loud: a changed SOURCE component (cmd/ or internal/) with no
             # declared catalog owner must never resolve to an empty/gray matrix
             # that passes the gate. Surface the precise next action and abort
             # here. The catalog owns source code; docs, release pins and other
             # legacy-handled paths stay out of this guard.
             source_unowned = _coverage_module().runtime_unowned(unowned)
-            auto_sources = {path for path in source_unowned
-                            if auto_package_source(path)}
-            source_unowned = [path for path in source_unowned
-                              if path not in auto_sources]
             if candidate_coverage is not None:
                 coverage = candidate_source_additions(
-                    coverage, candidate_coverage, source_unowned, requirements, paths)
+                    coverage, candidate_coverage, source_unowned, requirements,
+                    catalog_paths)
                 covered, unowned = _coverage_module().resolve_covered_gates(
-                    paths, coverage, statuses)
+                    catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
             mapped = set(paths) - set(unowned)
             package_tests = {p for p in unowned if p.startswith(('cmd/', 'internal/'))
@@ -2099,12 +2108,22 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 if unowned:
                     result['reasons'] = list(result['reasons']) + [
                         'No declared runtime gate owner for: ' + ', '.join(unowned)]
-                    if legacy_selected:
+                    # CI policy inputs already carry their own trusted
+                    # planner/executor validations. They do not need a
+                    # product runtime owner merely because another changed
+                    # source selected a runtime gate.
+                    ci_routed = {
+                        reason.rsplit(': ', 1)[0]
+                        for reason in result['reasons']
+                        if reason.endswith((': ci-executor', ': ci-planner'))
+                    }
+                    runtime_unowned = [path for path in unowned if path not in ci_routed]
+                    if legacy_selected and runtime_unowned:
                         result['coverage_status'] = 'unresolved'
                         result['broad_required'] = True
                         result['unresolved_coverage'] = list(result['unresolved_coverage']) + [
                             'legacy runtime impact has no declared gate coverage: ' +
-                            ', '.join(unowned)]
+                            ', '.join(runtime_unowned)]
     result = narrow_reviewed_sudo_tty_plan(diff, result, repository)
     # Unclassified impact must be resolved; never silently turn it into
     # repository-wide tests. The precise mapping belongs in the same PR.

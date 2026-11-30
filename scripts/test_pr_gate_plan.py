@@ -2783,6 +2783,44 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 self.assertIn('ci-executor-tests', ids)
                 self.assertIn('pr-planner-tests', ids)
 
+    def test_mixed_consent_and_ci_metadata_plan_uses_only_trusted_routes(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        changes = [
+            {'status': 'modified', 'path': 'cmd/baha/app_apply.go'},
+            {'status': 'modified', 'path': 'cmd/baha/app_candidate_consent.go'},
+            {'status': 'added', 'path': 'cmd/baha/app_candidate_consent_test.go'},
+            {'status': 'modified', 'path': 'cmd/baha/app_edit_apply_result.go'},
+            {'status': 'modified', 'path': 'cmd/baha/deployment_record.go'},
+            {'status': 'modified', 'path': 'scripts/pr-candidate-gate-checks.json'},
+            {'status': 'modified', 'path': 'scripts/pr-gate-coverage.json'},
+            {'status': 'modified', 'path': 'scripts/test_pr_gate_plan.py'},
+        ]
+        trusted_coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        # A candidate-added source mapping must not restore runtime authority
+        # for a path that the trusted planner routed to affected-package CI.
+        candidate_coverage = {
+            'schema': trusted_coverage['schema'],
+            'release': trusted_coverage['release'],
+            'components': [{
+                'id': 'untrusted.apply', 'path': 'cmd/baha/app_apply.go',
+                'surfaces': ['source.gate.atomic.podman.lifecycle'],
+            }],
+            'native_checks': [],
+        }
+        result = planner.plan(
+            diff(changes), requirements, MAP, candidate_coverage=candidate_coverage)
+        ids = self.check_ids(result)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertTrue(result['package_validation_required'])
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/docker/guided'],
+                         result['selected_gates'])
+        self.assertIn('ci-policy', ids)
+        self.assertIn('ci-executor-tests', ids)
+        self.assertIn('pr-planner-tests', ids)
+        self.assertNotIn('atomic/docker/lifecycle', result['selected_gates'])
+        self.assertFalse(planner.auto_package_source(
+            'cmd/baha/app_remote_candidate_consent_native_test.go'))
+
     def test_native_workflow_changes_select_normal_ci_checks(self):
         for path in ('.github/workflows/runtime-s3-acceptance.yml',
                      '.github/workflows/pre-release.yml',
