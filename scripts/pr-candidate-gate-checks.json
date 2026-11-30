@@ -74,7 +74,7 @@
       "paths": [
         "cmd/baha/app_candidate_consent.go",
         "cmd/baha/app_apply.go",
-        "cmd/baha/app_remote_candidate_consent_native_test.go",
+        "cmd/baha/app_remote_candidate_consent_linux_test.go",
         "cmd/baha/app_remote_lifecycle.go",
         "cmd/baha/core_installation.go",
         "cmd/baha/deployment_record.go",
@@ -94,7 +94,7 @@
       "paths": [
         "cmd/baha/app_candidate_consent.go",
         "cmd/baha/app_apply.go",
-        "cmd/baha/app_remote_candidate_consent_native_test.go",
+        "cmd/baha/app_remote_candidate_consent_linux_test.go",
         "cmd/baha/app_remote_lifecycle.go",
         "cmd/baha/core_installation.go",
         "cmd/baha/deployment_record.go",

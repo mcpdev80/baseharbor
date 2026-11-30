@@ -2543,14 +2543,6 @@
       ]
     },
     {
-      "id": "source.cmd_baha_app_remote_candidate_consent_native_test_go",
-      "path": "cmd/baha/app_remote_candidate_consent_native_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "id": "source.cmd_baha_app_remote_lifecycle_go",
       "path": "cmd/baha/app_remote_lifecycle.go",
       "surfaces": [
