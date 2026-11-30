@@ -215,12 +215,12 @@ einen einmaligen Bootstrap, und dieser wird beim Enroll genau einmal eingelöst.
 
 ### Endpunkt und Aktivierung
 
-Die Route bedient der Production-Workstation-Registrierungs-Handler hinter dem
+Die Route bedient der Production-Workstation-Registrierungs-Handler hinter der
 Operator-Authentifizierungs- und Tenant-Middleware:
 
 - Methode: Nur `POST`. Jede andere Methode liefert `405 Method Not Allowed`.
 - Aktivierung: `BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true`, was die
-  Managed-Core-Standardsetzung setzt (siehe [Routen](#routen)). Ohne aktive
+  Managed-Core-Standardsetzung betrifft (siehe [Routen](#routen)). Ohne aktive
   Workstation-Registrierung ist die Route nicht registriert.
 - Authentifizierung: ein authentifizierter Operator-Bearer-Token. Der Endpunkt
   ist nie anonym; TLS-, Bearer-OIDC-, Mitgliedschafts-, Tenant-Kontext-, RBAC-
@@ -290,7 +290,7 @@ einmaligen Bootstrap.
 ### Einmal-Grant-Lebensdauer
 
 Der einmalige Bootstrap-Grant läuft **30 Sekunden** nach der Gewährung ab. Eine
-zweite Nutzung des einmaligen Bootstrap oder eine erneute Vorstellung des Grants
+zweite Nutzung des einmaligen Bootstrap oder eine erneute Einlösung des Grants
 nach dessen Ablauf schlägt fehl. Der Registrierungs-Speicher speichert die
 Einlösung vor dem Erfolg, sodass parallele Enrollments desselben Bootstrap nicht
 beide gelingen können.
@@ -313,9 +313,9 @@ Die Fehlerhülle ist die stabile JSON-Struktur:
 Nur client-sichere Meldungen; innere Ursachen (Datenbankfehler, geheimes Material,
 Anbieterdetails) werden niemals serialisiert. Eine ungültige Anfrage oder
 unbekannte Methode meldet die generische `invalid workstation enrollment request`.
-Eine fehlgeschlagene Einlösung von Scope- oder Grant-Autorisierung meldet den
+Eine fehlgeschlagene Einlösung der Scope- oder Grant-Autorisierung meldet den
 Autorisierungsfehler. Dies unterscheidet sich von der Middleware-Authentifizierungs-
-Ebene: Eine nicht-authenziierte Anfrage wird bei Bearer-OIDC-, Mitgliedschafts- und
+Ebene: Eine nicht authentifizierte Anfrage wird bei Bearer-OIDC-, Mitgliedschafts- und
 RBAC-Prüfung mit der Operator-Authentifizierungs-`401`-Hülle abgewiesen, bevor
 irgendein Registrierungs-Handler läuft, und nicht mit dem `403` des Endpunkts.
 

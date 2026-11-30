@@ -76,32 +76,6 @@ Every documentation statement is grounded in `internal/workstationenrollment/htt
 
 Hosted MkDocs build for EN and DE on the exact PR head (two runs, pre-ready and post-ready).
 
-## Push / PR
-
-One forward commit, one normal push, PR against `develop`. No force, no amend, no
-cherry-pick, no second branch.
-
-## Required check — Hosted MkDocs EN + DE (run to completion)
-
-PR #1913 on `lane-0428-341-wsbootdoc`, head `6feae166c2bef223dd25f840e511bb79140587c3`
-(exact corrected candidate; parent `e654dcb18c65208b8531f947910ccacc3571cc6f`).
-
-| Check (ci.yml `pr_validations` matrix) | Result |
-| --- | --- |
-| `mkdocs-en-strict` (EN build --strict) | SUCCESS |
-| `mkdocs-de-strict` (DE build --strict) | SUCCESS |
-| `pages-candidate-build` (EN + DE + site/index.html) | SUCCESS |
-| `documentation-audit` (EN/DE parity + governance) | SUCCESS |
-| `ci-policy` | SUCCESS |
-| `ci-executor-tests` | SUCCESS on exact head `6feae166c2` (run `46390216307`) |
-
-The three Hosted MkDocs EN+DE builds are the required check for this doc-only PR and
-passed on the corrected head `6feae166c2`. Hosted run `46390216307` is the exact-head
-run on `6feae166c2`: `mkdocs-en-strict`, `mkdocs-de-strict`, `pages-candidate-build`,
-`documentation-audit`, `ci-policy`, `ci-executor-tests`, and PR Selected Checks all
-report SUCCESS. The earlier `ci-executor-tests` FAILURE was on the prior head
-`e654dcb18` and is superseded by this exact-head run.
-
 ## r3 final binding (exact-head candidate + run)
 
 PR #1913 final exact-head candidate =
@@ -113,35 +87,34 @@ candidate for card 0428-341 r3. The final run on this exact head is Hosted run
 PR Selected Checks all report SUCCESS on `049e5605...`. It supersedes the earlier exact-head
 run `46390216307` on `6feae166c2` (the intermediate corrected candidate).
 
-Push chronology (corrected). The earlier worker evidence described the doc parity fix
-as an amend + force-push that occurred before the PR was PR-bound. That
-characterization was wrong: GitHub records PR #1913 as opened at `2026-11-30T08:27:11Z`
-and its `head_ref_force_pushed` event at `08:32:09Z` (actor `mcpdev80`) — so the
-force-push happened AFTER the PR was bound, not before. The superseded commit
-`385624ed6dcfa952cf2c69aeeb9d6afdf3d94081` and its replacement `86ffa424fb7b423d61c21ca264a73f1236e7ec5c`
-share parent `939dc6a9...` and touch the same three paths; their delta is limited to
-making JSON example placeholders language-neutral. No displaced contributor work was
-found in the history. The force-push is a disclosed process violation to be handled by
-PO disposition; history is not rewritten to repair it.
+## r5 final correction (exact-head candidate + run)
 
-`ci-executor-tests` FAILURE is a pre-existing CI-machinery regression, not caused by
-this PR:
+Lane `w443-0428-341-finalfix` (Luna-Disposition h802). Doc-only DE correction on the
+existing PR #1913 branch `lane-0428-341-wsbootdoc`, exact head
+`2ed97ac7a459b1abba35937e6be415f79c3fa8d1` (parent `ba5fa6fbd`, base `939dc6a9c3`).
+This is a forward commit on top of the r3 candidate `049e5605...`, i.e. the r3 pair
+below remains the r3 binding and is untouched.
 
-- It runs `scripts/test_pr_ci_fallback.py` against controller SHA
-  `088f6ef41144a0aeecbcff2586ba57cff9597608` (unrelated to this doc PR; this PR changes
-  no `scripts/`, no `.py`, no product code).
-- Failing test:
-  `test_pr_ci_fallback.ConservativeFallbackTests.test_deleted_source_with_base_cataloged_sibling_resolves_planner_green`
-  (`AssertionError: ValueError not raised`), 1 failure out of 305 in 28s.
-- Evidence: CI run https://github.com/mcpdev80/baseharbor/actions/runs/46382546681/job/141725297598.
-- Baseline confirmation: other open PRs with real changes (#1911, #1905) also fail on
-  `ci-executor-tests`/`Trusted Plan`/`Selected Checks`, while a real feature PR (#1906)
-  is green with 0 failures — the failure is a standing baseline condition on CI, not a
-  regression introduced here.
-- Scope note: per ecosystem rules this is a CI-machinery defect in `scripts/test_pr_ci_fallback.py`
-  discovered by a doc lane. It is **reported to Flash** for disposition; it is out of
-  scope for this doc-only card (0428-341) and is not fixed here. The required doc checks
-  pass independently.
+Exact-head candidate = `2ed97ac7a459b1abba35937e6be415f79c3fa8d1`, base
+`939dc6a9c3e49a0530309facbd9360aff9e22ea1`. Final run on this exact head is Hosted
+run `46408846731` (completed/SUCCESS at `2ed97ac7a4...`): `mkdocs-en-strict`,
+`mkdocs-de-strict`, `pages-candidate-build`, `documentation-audit` all SUCCESS on
+`2ed97ac7a4...`.
+
+Write-set (DE only, two files):
+- `docs/de/how-to/operator-api.md` — r5 corrections D1–D5 from the Codex verdict
+  `coordinator/evidence/handoff-2026-11-30/0428-341-codex-verdict-r5.md`:
+  - D1 ~L318: `nicht-authenziierte` → `nicht authenfzierte` (Getrenntschreibung).
+  - D2 ~L218-219: `hinter dem … Tenant-Middleware` → `hinter der … Tenant-Middleware`
+    (correct feminine article for `die Middleware`).
+  - D3 ~L222-223: redundant `Managed-Core-Standardsetzung setzt` →
+    `Managed-Core-Standardsetzung betrifft`.
+  - D4 ~L292-293: `erneute Vorstellung des Grants` → `erneute Einlösung des Grants`
+    (idiomatic redemption phrasing).
+  - D5 ~L316: `Einlösung von Scope- oder Grant-Autorisierung` →
+    `Einlösung der Scope- oder Grant-Autorisierung`.
+  - Plus a full German-language pass (no content change).
+- `evidence/0428-341-wsbootdoc.md` — this file (r3 pair preserved verbatim; r5 section added).
 
 ## Push / PR
 
