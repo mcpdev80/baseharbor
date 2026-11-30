@@ -1780,6 +1780,38 @@ def deduplicate_cli_package_validations(result):
     return result
 
 
+def auto_package_source(path):
+    """Allow ordinary Go product sources to use trusted affected-package CI.
+
+    This classifier runs from the target-base planner. Keep policy and known
+    authority/runtime/security packages on their explicit, fail-closed routes;
+    only an otherwise ordinary production Go file under cmd/ or internal/ is
+    eligible. Native/integration tests have their own routing contract.
+    """
+    if (not isinstance(path, str) or not path.endswith('.go') or
+            path.endswith(('_test.go', '_native_test.go', '_integration_test.go',
+                           '_acceptance_test.go')) or
+            not path.startswith(('cmd/', 'internal/'))):
+        return False
+    parts = path.split('/')
+    if len(parts) < 3:
+        return False
+    sensitive = {'access', 'auth', 'authorization', 'certificate', 'consent',
+                 'credential', 'credentials', 'crypto', 'identity', 'key',
+                 'mask', 'oauth', 'oidc', 'password', 'passwd', 'permission',
+                 'policy', 'principal', 'redact', 'scrub', 'secret', 'secrets',
+                 'security', 'session', 'token', 'tls', 'trust', 'zero'}
+    path_tokens = set(re.findall(r'[a-z0-9]+', path.lower()))
+    if path_tokens & sensitive:
+        return False
+    # These trees contain lifecycle, provider, capability and runtime authority
+    # where package tests alone cannot qualify the native/security impact.
+    if path.startswith(('internal/application/', 'internal/capability/',
+                        'internal/providers/', 'internal/runtime/')):
+        return False
+    return True
+
+
 # Exact reviewed terminal-only follow-up, PR #1667. This is deliberately
 # head- and path-pinned: future Rootless Docker setup changes still require
 # their declared native Docker guided gate. The existing CLI unit, build,
@@ -1960,6 +1992,10 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # here. The catalog owns source code; docs, release pins and other
             # legacy-handled paths stay out of this guard.
             source_unowned = _coverage_module().runtime_unowned(unowned)
+            auto_sources = {path for path in source_unowned
+                            if auto_package_source(path)}
+            source_unowned = [path for path in source_unowned
+                              if path not in auto_sources]
             if candidate_coverage is not None:
                 coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements, paths)
@@ -1971,7 +2007,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                              and p.endswith('_test.go') and p not in source_unowned}
             # The verified catalog owns runtime routing. The workflow discovers
             # ordinary Go tests by package. Preserve unrelated diff/catalog errors.
-            resolved_paths = mapped | package_tests
+            resolved_paths = mapped | package_tests | auto_sources
             legacy_path_reasons = {
                 prefix + path
                 for path in resolved_paths
@@ -1986,7 +2022,8 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                               broad_required=bool(remaining))
             if any(p.endswith('.go') for p in resolved_paths):
                 result['package_validation_required'] = True
-            unowned = [p for p in unowned if p not in package_tests]
+            unowned = [p for p in unowned
+                       if p not in package_tests and p not in auto_sources]
             if source_unowned:
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '

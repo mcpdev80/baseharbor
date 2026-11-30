@@ -2740,11 +2740,48 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
         self.assertTrue(self.check_ids(result) <= set(runner_validations()))
 
     def test_unknown_product_path_stays_unresolved(self):
-        for path in ('internal/unmapped/publisher.go', 'spec/unmapped.json'):
+        for path in ('spec/unmapped.json',):
             with self.subTest(path=path):
                 result = planner.plan(diff([{'status': 'added', 'path': path}]), REQ, MAP_26)
                 self.assertEqual('unresolved', result['coverage_status'])
                 self.assertIn(path, ' '.join(result['unresolved_coverage']))
+
+    def test_unowned_ordinary_go_product_source_uses_affected_package_checks(self):
+        active_requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        for path in ('internal/unmapped/publisher.go',
+                     'internal/runtimeresourceapi/handler.go',
+                     'cmd/baha/brand_new_command.go'):
+            with self.subTest(path=path):
+                result = planner.plan(diff([{'status': 'added', 'path': path}]),
+                                     active_requirements, MAP)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual([], result['unresolved_coverage'])
+                self.assertFalse(result['broad_required'])
+                self.assertTrue(result['package_validation_required'])
+                self.assertEqual([], result['selected_gates'])
+
+    def test_security_runtime_and_ci_policy_sources_do_not_use_package_fallback(self):
+        for path in ('cmd/baha/dev_access.go',
+                     'internal/apierror/scrub.go',
+                     'internal/runtime/compose_command.go',
+                     'internal/application/unknown_impl.go',
+                     'scripts/pr-gate-plan.py'):
+            with self.subTest(path=path):
+                self.assertFalse(planner.auto_package_source(path))
+
+    def test_gate_policy_inputs_keep_their_trusted_policy_checks(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        for path in ('scripts/pr-gate-coverage.json', 'scripts/pr-gate-plan.py',
+                     '.github/workflows/ci.yml'):
+            with self.subTest(path=path):
+                result = planner.plan(
+                    diff([{'status': 'modified', 'path': path}]), requirements, MAP)
+                ids = self.check_ids(result)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertFalse(result.get('package_validation_required', False))
+                self.assertIn('ci-policy', ids)
+                self.assertIn('ci-executor-tests', ids)
+                self.assertIn('pr-planner-tests', ids)
 
     def test_native_workflow_changes_select_normal_ci_checks(self):
         for path in ('.github/workflows/runtime-s3-acceptance.yml',
@@ -2800,8 +2837,8 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
 
 class PodmanDoctorRuntimeImpactMappingTests(unittest.TestCase):
     """gatemap-r5: the three PR #1267 podman-doctor files bind to the existing
-    atomic lifecycle gates; a genuinely unrelated new cmd/baha file stays
-    unresolved (the catch-all is unchanged)."""
+    atomic lifecycle gates; current-release ordinary-source fallback is covered
+    separately while sensitive paths retain explicit routing."""
 
     def test_three_podman_doctor_files_resolve_on_both_lifecycle_gates(self):
         reviewed = [
@@ -2819,7 +2856,7 @@ class PodmanDoctorRuntimeImpactMappingTests(unittest.TestCase):
         self.assertEqual({c['id'] for c in result['required_validation_checks']},
                          {c['id'] for c in required})
 
-    def test_unrelated_new_cmd_baha_file_stays_unresolved(self):
+    def test_unrelated_new_cmd_baha_file_stays_unresolved_on_legacy_fixture(self):
         result = planner.plan(
             diff([{'status': 'added', 'path': 'cmd/baha/brand_new_command.go'}]),
             REQ, MAP_26)
