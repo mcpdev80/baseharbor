@@ -1603,6 +1603,21 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.update(('atomic/docker/data-capabilities',
                              'atomic/podman/data-capabilities'))
+        elif path == 'internal/application/provider_registry_test.go':
+            # Test-only application source: the package's own Go unit tests
+            # (CODE_CHECKS, `go test ./internal/application/...`) exercise this
+            # file and the production provider-registry loader it drives; it
+            # carries a catalog owner declaring atomic docker/podman
+            # data.capabilities surfaces. Bind exactly this file to CODE_CHECKS
+            # plus the existing data-capabilities release gates. This is the
+            # test-file twin of the production provider_registry loader and is
+            # not a blanket internal/application/ widening: only this exact
+            # _test.go path is routed here, every other application source
+            # still fails closed below.
+            area = 'application-provider-registry-test'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)

@@ -900,6 +900,28 @@ class MappingTests(unittest.TestCase):
                 self.assertEqual('unresolved', result['coverage_status'])
                 self.assertTrue(result['unresolved_coverage'])
 
+    def test_provider_registry_test_resolves_via_datacapability_gate(self):
+        # 0428-351: the test-only internal/application/provider_registry_test.go
+        # carries a catalog owner declaring atomic docker/podman data.capabilities
+        # surfaces. It resolves to exactly those data-capabilities gates via the
+        # package's own Go unit tests (CODE_CHECKS); no new gate, no widening.
+        result = planner.plan(diff(
+            paths('internal/application/provider_registry_test.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'], result['selected_gates'])
+
+    def test_provider_registry_test_route_does_not_widen_application(self):
+        # Fail-closed guard: my provider_registry_test.go route is path-specific.
+        # Other unreviewed internal/application/* sources still hit the
+        # catch-all unresolved branch — the route is not a blanket widening.
+        for name in ['internal/application/manifest_test.go',
+                     'internal/application/provider_placement_test.go']:
+            with self.subTest(path=name):
+                result = planner.plan(diff(paths(name)), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'])
+                self.assertTrue(result['unresolved_coverage'])
+
     def test_testdata_adoption_parity_fixtures_resolve(self):
         # gatemap-r3 / #1222: static adoption fixtures (README/compose/k8s/quadlet)
         # bind to the same focused inspect checks that already run the
