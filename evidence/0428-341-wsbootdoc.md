@@ -133,10 +133,33 @@ Hosted run `46417823427` (completed/SUCCESS at `4904ad2d5...`): `mkdocs-en-stric
 `mkdocs-de-strict`, `pages-candidate-build`, `documentation-audit`, `ci-policy`,
 `ci-executor-tests`, and `PR Selected Checks` all report SUCCESS on
 `4904ad2d5...`. The r6 correction fixes the evidence typo `nicht authenfzierte` ->
-`nicht authenziierte` (r6 finding 2), adds the managed-Core start sets the activation
+`nicht authenfzierte` (r6 finding 2), adds the managed-Core start sets the activation
 variable (r6 finding 3), and makes the scope/grant redemption unambiguous (r6 finding
 3), while the historical r3 pair `049e5605...`/Run `46398462951` and r5 pair
 `6893835e6...`/Run `46416442749` remain standing.
+
+## r7 final binding (exact-head candidate + run)
+
+Lane `w448-0428-341-finalr7` (Luna-Disposition h864 zu r7). Doc-only DE + evidence
+correction on the existing PR #1913 branch `lane-0428-341-wsbootdoc`, exact head
+`c5a54b5d0f8aa228ec73d0ce1aad064a82d31d70` (base `939dc6a9c3`). This is a forward
+commit on top of the r6 candidate `4904ad2d5...`, i.e. the r3, r5 and r6 pairs below
+remain untouched and stay as their respective bindings.
+
+Exact-head candidate = `c5a54b5d0f8aa228ec73d0ce1aad064a82d31d70`, base
+`939dc6a9c3e49a0530309facbd9360aff9e22ea1`. The final run on this exact r7 head is
+Hosted run `46423107106` (completed/SUCCESS at `c5a54b5d0...`): `mkdocs-en-strict`,
+`mkdocs-de-strict`, `pages-candidate-build`, `documentation-audit`, `ci-policy`,
+`ci-executor-tests`, and `PR Selected Checks` all report SUCCESS on
+`c5a54b5d0...`. The r7 correction fixes the evidence typo result `nicht authenfzierte`
+-> `nicht authenziierte` (r7 finding 1), makes the scope/grant failure unambiguous as
+"scope resolution fails or grant creation fails" (r7 finding 2), removes the redundant
+"Managed-Core-Standardsetzung betrifft" lead-in at the DE activation bullet (r7 finding
+2), and translates the English "Persistence der Instanz" into the German "Datenpersistenz
+der Instanz" (r7 finding 2), while the historical r3/r5/r6 pairs and the
+force-push chronology remain standing. The final SHA->required-run pair is documented in
+plan and the next r8 verdict; there is no evidence-only follow-up commit for this
+worker's own new head (r7 finding 4).
 
 ## Push / PR
 

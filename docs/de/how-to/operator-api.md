@@ -219,8 +219,7 @@ Die Route bedient der Production-Workstation-Registrierungs-Handler hinter der
 Operator-Authentifizierungs- und Tenant-Middleware:
 
 - Methode: Nur `POST`. Jede andere Methode liefert `405 Method Not Allowed`.
-- Aktivierung: `BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true`, was die
-  Managed-Core-Standardsetzung betrifft (siehe [Routen](#routen)). Der Start des
+- Aktivierung: `BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true`. Der Start des
   Managed Cores setzt diese Aktivierungsvariable; ohne aktive Workstation-
   Registrierung ist die Route nicht registriert.
 - Authentifizierung: ein authentifizierter Operator-Bearer-Token. Der Endpunkt
@@ -303,7 +302,7 @@ beide gelingen können.
 | Nicht-`POST`-Methode | `405 Method Not Allowed` |
 | Ungültiger oder nicht dekodierbarer JSON-Body | `400 Bad Request` |
 | Scope-Auflösung schlägt fehl (fehlender/nicht gebundener Operator oder `station` nicht syntaktisch gültig) | `403 Forbidden` |
-| Erzeugung des Grants schlägt fehl (Persistence der Instanz, ungültiger Scope, Außerfenster-TTL) | `403 Forbidden` |
+| Erzeugung des Grants schlägt fehl (Datenpersistenz der Instanz, ungültiger Scope, Außerfenster-TTL) | `403 Forbidden` |
 
 Die Fehlerhülle ist die stabile JSON-Struktur:
 
@@ -314,7 +313,7 @@ Die Fehlerhülle ist die stabile JSON-Struktur:
 Nur client-sichere Meldungen; innere Ursachen (Datenbankfehler, geheimes Material,
 Anbieterdetails) werden niemals serialisiert. Eine ungültige Anfrage oder
 unbekannte Methode meldet die generische `invalid workstation enrollment request`.
-Eine fehlgeschlagene einmalige Einlösung eines Scopes oder Grants meldet den
+Eine fehlgeschlagene einmalige Scope-Auflösung oder fehlgeschlagene Grant-Einlösung meldet den
 Autorisierungsfehler. Dies unterscheidet sich von der Middleware-Authentifizierungs-
 Ebene: Eine nicht authentifizierte Anfrage wird bei Bearer-OIDC-, Mitgliedschafts- und
 RBAC-Prüfung mit der Operator-Authentifizierungs-`401`-Hülle abgewiesen, bevor
