@@ -2787,6 +2787,24 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                            active_requirements, MAP)
         self.assertEqual('resolved', cli['coverage_status'], cli)
         self.assertTrue(cli['package_validation_required'])
+        self.assertEqual(['cmd/baha/app_remote_lifecycle.go'],
+                         cli['trusted_package_fallback_sources'])
+
+    def test_m2_modified_cli_sources_are_exported_for_native_planner(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        changed = [
+            'cmd/baha/app_remote_lifecycle.go',
+            'cmd/baha/core_installation.go',
+            'cmd/baha/management_remote_apply_cli.go',
+        ]
+        result = planner.plan(
+            diff([{'status': 'modified', 'path': path} for path in changed]),
+            requirements, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertTrue(result['package_validation_required'])
+        self.assertEqual(changed, result['trusted_package_fallback_sources'])
+        self.assertEqual([], result['selected_gates'])
 
     def test_new_internal_package_needs_additive_trusted_gate_coverage(self):
         active_requirements = json.loads((ROOT / 'release-requirements.json').read_text())

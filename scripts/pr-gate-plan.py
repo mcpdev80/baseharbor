@@ -2023,6 +2023,11 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
     """Select only classified impact; leave unknown impact unresolved."""
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
+    # The native impact planner consumes this target-base classification to
+    # avoid inventing a second source-owner policy. Only paths that passed the
+    # trusted package fallback below are eligible; catalog-owned and
+    # path-specific sources remain in the native planner's normal route.
+    result.setdefault('trusted_package_fallback_sources', [])
     coverage_path = ROOT / 'pr-gate-coverage.json'
     if coverage_path.is_file():
         coverage = json.loads(coverage_path.read_text())
@@ -2070,6 +2075,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     repository=repository) and
                 has_generic_planner_route(path, result['reasons'])
             }
+            result['trusted_package_fallback_sources'] = sorted(auto_sources)
             catalog_paths = [path for path in paths if path not in auto_sources]
             covered, unowned = _coverage_module().resolve_covered_gates(
                 catalog_paths, coverage, statuses)
