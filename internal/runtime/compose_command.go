@@ -8,7 +8,26 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+
+	"github.com/mcpdev80/baseharbor/internal/apierror"
 )
+
+// secret returns the value that could plausibly appear on the external runtime
+// stderr of this compose command, so the error-path scrub can redact it before
+// it reaches the terminal. The docker socket context carries the management
+// credentials; podman's default endpoint carries none, so the scrub is a
+// no-op there. It is defensive: it never reveals a secret of its own, it only
+// hands a candidate string to ScrubSecret.
+func (c Compose) secret() string {
+	if c.command == "" {
+		return ""
+	}
+	if strings.Contains(c.command, "docker") {
+		endpoint, _ := exec.CommandContext(context.Background(), c.command, "context", "inspect").Output()
+		return strings.TrimSpace(string(endpoint))
+	}
+	return ""
+}
 
 func (c Compose) directOutput(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, c.command, append(append([]string{}, c.engineArgs...), args...)...)
@@ -17,7 +36,7 @@ func (c Compose) directOutput(ctx context.Context, args ...string) (string, erro
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		message := strings.TrimSpace(stderr.String())
+		message := apierror.ScrubSecret(strings.TrimSpace(stderr.String()), c.secret())
 		if message == "" {
 			message = err.Error()
 		}
@@ -59,7 +78,7 @@ func (c Compose) outputProjectInputProgress(ctx context.Context, project, compos
 	err := cmd.Run()
 	progress.Flush()
 	if err != nil {
-		message := strings.TrimSpace(progress.String())
+		message := apierror.ScrubSecret(strings.TrimSpace(progress.String()), c.secret())
 		if message == "" {
 			message = err.Error()
 		}
@@ -89,7 +108,7 @@ func (c Compose) outputProjectInput(ctx context.Context, project, composeFile, e
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		message := strings.TrimSpace(stderr.String())
+		message := apierror.ScrubSecret(strings.TrimSpace(stderr.String()), c.secret())
 		if message == "" {
 			message = err.Error()
 		}

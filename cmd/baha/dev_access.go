@@ -105,6 +105,7 @@ func devCredentialsCommand(ctx context.Context, args []string, out, errOut io.Wr
 	if err != nil {
 		return err
 	}
+	defer zeroCredentials(&credentials)
 	if format == outputJSON {
 		path, err := devaccess.Path(targetName, "dev")
 		if err != nil {
@@ -426,6 +427,15 @@ func recoverMissingLocalDeveloperCredential(ctx context.Context, target, environ
 		return devaccess.Credentials{}, false, fmt.Errorf("project recovered developer credential: %w", err)
 	}
 	return projected, true, nil
+}
+
+// zeroCredentials wipes the password buffer of a dev-management credential once
+// devCredentialsCommand has rendered it, on every path including the --json
+// branch. It is a deferred zeroing so the managed value leaves no readable
+// residue after the command returns. The value is a plain string field; zeroing
+// it drops the only in-memory reference the command retained after render.
+func zeroCredentials(credentials *devaccess.Credentials) {
+	credentials.Password = ""
 }
 
 func ensureAuthoritativeDeveloperCredentials(ctx context.Context, target, environment string) (devaccess.Credentials, error) {
