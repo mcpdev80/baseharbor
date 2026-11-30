@@ -125,7 +125,7 @@ Normale Branch-Pushes starten keine Tests. Drafts prüfen die Änderung mit mini
 
 Der Release-PR bestimmt die betroffenen Prüfungen seit dem letzten veröffentlichten Stand, einschließlich geänderter Abhängigkeiten. Wiederholt werden offene oder fehlgeschlagene Prüfungen und Prüfungen mit geänderten Eingaben. Der Tag veröffentlicht den qualifizierten Stand und die in Pre-Release gebauten Artefakte.
 
-Blockiert ein CI-Fehler Produktarbeit, wird die CI-Reparatur als eigene Planungskarte erfasst und über `depends_on` mit der betroffenen Karte verknüpft. Eine Karte bleibt nur so lange auf `wait`, wie diese Abhängigkeit nicht angenommen ist; ein Freitextvermerk zu einem CI-Fehler ersetzt die Abhängigkeit nicht. Nach Annahme der abhängigen Karte Renderer und Validator ausführen: Der Renderer setzt die wartende Karte auf `planned` zurück; die normalen Release- und Abhängigkeitsregeln leiten daraus `ready` ab. Verworfene Abhängigkeiten oder nicht angenommene Ersatzkarten machen die Arbeit nicht bereit.
+Blockiert ein CI-Fehler Produktarbeit, wird die CI-Reparatur als eigene Planungskarte erfasst und über `depends_on` mit der betroffenen Karte verknüpft. Eine Karte bleibt nur so lange auf `wait`, wie diese Abhängigkeit nicht angenommen ist; ein Freitextvermerk zu einem CI-Fehler ersetzt die Abhängigkeit nicht. Nach Annahme der abhängigen Karte `scripts/plan.py render` und `scripts/plan.py check` ausführen: Der Renderer setzt die wartende Karte auf `planned` zurück; die normalen Release- und Abhängigkeitsregeln leiten daraus `ready` ab. Verworfene Abhängigkeiten oder nicht angenommene Ersatzkarten machen die Arbeit nicht bereit.
 
 ## Entwicklungsablauf
 
