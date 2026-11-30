@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -37,6 +38,79 @@ class CandidateGateTests(unittest.TestCase):
             dispatch.required_gates(manifest, {}, [], [])
         with self.assertRaisesRegex(ValueError, "missing executable"):
             dispatch.required_gates({}, {}, [], ["new-regression"])
+
+    def test_new_gate_declaration_is_executed_on_manifest_change(self):
+        row = {"id": "new-runtime-regression", "runtime": "workflow_job",
+               "paths": ["cmd/baha/remote.go"],
+               "checks": [{"kind": "workflow_job",
+                           "target": "candidate_remote_consent_docker"}]}
+        candidate = self.load(row)
+        selected = dispatch.required_gates({}, candidate, [dispatch.MANIFEST], [])
+        self.assertEqual([row], selected)
+        self.assertEqual("candidate_remote_consent_docker",
+                         selected[0]["checks"][0]["target"])
+
+    def test_trusted_broker_gate_runs_on_bootstrap_and_its_exact_source_paths(self):
+        path = Path(__file__).resolve().parent / "pr-candidate-gate-checks.json"
+        manifest = self.load(*json.loads(path.read_text())["gates"])
+        row = manifest["cli/broker-build-identity-focused"]
+        names = {check["name"] for check in row["checks"]}
+        self.assertEqual({
+            "TestVerifyRuntimeBrokerBuildIdentity",
+            "TestRuntimeBrokerBuildIdentityMismatchReportsTrueRuntimeVersion",
+        }, names)
+        bootstrap = dispatch.required_gates({}, manifest, [dispatch.MANIFEST], [])
+        self.assertIn(row, bootstrap)
+        changed = dispatch.required_gates(
+            manifest, manifest, ["cmd/baha/app_broker.go"], [])
+        self.assertEqual([row], changed)
+
+    def test_remote_consent_workflow_targets_are_fixed_and_fail_on_skip(self):
+        root = Path(__file__).resolve().parent.parent
+        workflow = (root / ".github/workflows/ci.yml").read_text()
+        runtime_action = (root / ".github/actions/pr-remote-consent-runtime/action.yml").read_text()
+        for runtime in ("docker", "podman"):
+            target = f"candidate_remote_consent_{runtime}"
+            match = re.search(
+                rf"(?ms)^  {re.escape(target)}:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
+                workflow)
+            self.assertIsNotNone(match, f"missing fixed workflow job {target}")
+            job = match.group(1)
+            self.assertIn(f"Candidate gate · {target}", job)
+            self.assertIn("needs: pr_candidate_advisory", job)
+            self.assertIn(f"'{target}'", job)
+            self.assertIn("workflow_jobs || '[]'", job)
+            self.assertIn("ref: ${{ github.sha }}", job)
+            self.assertIn("name: Run candidate gate", job)
+            self.assertIn("TestRemoteApplyCandidateConsentConnectorRuntime", job)
+            self.assertIn('"run", "pass"', job)
+            self.assertIn('"skip" in actions', job)
+            self.assertIn("if: always()", job)
+            self.assertIn(f"bash scripts/ci-runtime-reset.sh {runtime}", job)
+            self.assertIn(f"runtime: {runtime}", job)
+            self.assertIn("BASEHARBOR_REMOTE_APPLY_CONSENT_ACCEPTANCE: \"true\"", job)
+        self.assertIn("ref: 365094890c091fbf627c9d71c94e44751018e6e9", runtime_action)
+        self.assertIn("@sha256:", runtime_action)
+        self.assertIn("remote-consent-created-quadlet-dir", runtime_action)
+        self.assertIn('rmdir "$XDG_RUNTIME_DIR/containers/systemd"', workflow)
+
+    def test_candidate_workflow_finalizer_is_fail_closed_for_exact_head(self):
+        workflow = (Path(__file__).resolve().parent.parent /
+                    ".github/workflows/ci.yml").read_text()
+        match = re.search(
+            r"(?ms)^  pr_candidate_workflows:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
+            workflow)
+        self.assertIsNotNone(match)
+        finalizer = match.group(1)
+        self.assertIn("timeout-minutes: 30", finalizer)
+        self.assertIn("EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}", finalizer)
+        self.assertIn('select(.name == ("Candidate gate · " + $id))', finalizer)
+        self.assertIn('select(.name == "Run candidate gate")', finalizer)
+        self.assertIn("for _ in $(seq 1 150)", finalizer)
+        self.assertIn("exit 1", finalizer)
+        self.assertIn("if: needs.pr_candidate_advisory.outputs.workflow_jobs != '[]'", finalizer)
+        self.assertIn('if [[ "$CANDIDATE_WORKFLOWS" == \'[]\' ]]; then', workflow)
+        self.assertIn('test "$CANDIDATE_WORKFLOW_RESULT" = skipped', workflow)
 
     def test_duplicate_or_shell_expression_is_rejected(self):
         row = descriptor()

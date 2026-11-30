@@ -1,0 +1,45 @@
+name: Prepare remote consent Connector runtime
+description: Prepare a pinned Connector and digest-pinned workload image for the exact remote consent gate.
+inputs:
+  runtime:
+    description: Docker or rootless Podman runtime
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Checkout immutable Connector source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: mcpdev80/baseharbor-node-connector
+        ref: 365094890c091fbf627c9d71c94e44751018e6e9
+        path: candidate-consent-connector
+        persist-credentials: false
+    - name: Prepare isolated rootless runtime
+      shell: bash
+      env:
+        BASEHARBOR_TEST_RUNTIME: ${{ inputs.runtime }}
+      run: bash scripts/ci-core-rootless-runtime.sh
+    - name: Record test-owned Podman directory boundary
+      if: inputs.runtime == 'podman'
+      shell: bash
+      run: |
+        set -euo pipefail
+        quadlet_root="$XDG_RUNTIME_DIR/containers/systemd"
+        if [[ ! -e "$quadlet_root" ]]; then
+          touch "$RUNNER_TEMP/remote-consent-created-quadlet-dir"
+        fi
+    - name: Build pinned Connector and digest-pin test workload
+      shell: bash
+      env:
+        RUNTIME: ${{ inputs.runtime }}
+      run: |
+        set -euo pipefail
+        case "$RUNTIME" in docker|podman) ;; *) echo "unsupported runtime: $RUNTIME" >&2; exit 2 ;; esac
+        binary="$RUNNER_TEMP/baseharbor-node-connector"
+        (cd "$GITHUB_WORKSPACE/candidate-consent-connector" && go build -trimpath -o "$binary" ./cmd/baseharbor-node-connector)
+        echo "BASEHARBOR_TEST_CONNECTOR_BIN=$binary" >> "$GITHUB_ENV"
+        "$RUNTIME" pull docker.io/library/alpine:3.23
+        image="$("$RUNTIME" image inspect docker.io/library/alpine:3.23 --format '{{index .RepoDigests 0}}')"
+        [[ "$image" =~ ^docker\.io/library/alpine@sha256:[0-9a-f]{64}$ ]]
+        echo "BASEHARBOR_CONNECTOR_RUNTIME_IMAGE=$image" >> "$GITHUB_ENV"
+        echo "Remote consent runtime image: $image" >> "$GITHUB_STEP_SUMMARY"
