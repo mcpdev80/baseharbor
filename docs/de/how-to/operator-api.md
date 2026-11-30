@@ -206,6 +206,145 @@ Knoten und der Console-Browserfluss. Ein Rechner mit voller Core-Installation
 und einer Workstation-Registrierung muss einmal gegen diese Seite geprüft
 werden; die Smoke-Karten 0427-168 und 0427-023 bleiben die Tracker.
 
+## POST /api/v1/workstations/bootstrap
+
+`POST /api/v1/workstations/bootstrap` gewährt hinter Operator-Authentifizierung
+und Workstation-Registrierung einen Satz kurzlebiger Workstation-Bootstrap-
+Anmeldeinformationen. Es ist ein separater Vertrag: Eine Anfrage erzeugt genau
+einen einmaligen Bootstrap, und dieser wird beim Enroll genau einmal eingelöst.
+
+### Endpunkt und Aktivierung
+
+Die Route bedient der Production-Workstation-Registrierungs-Handler hinter dem
+Operator-Authentifizierungs- und Tenant-Middleware:
+
+- Methode: Nur `POST`. Jede andere Methode liefert `405 Method Not Allowed`.
+- Aktivierung: `BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true`, was die
+  Managed-Core-Standardsetzung setzt (siehe [Routen](#routen)). Ohne aktive
+  Workstation-Registrierung ist die Route nicht registriert.
+- Authentifizierung: ein authentifizierter Operator-Bearer-Token. Der Endpunkt
+  ist nie anonym; keine Anfrage erreicht den Handler, bevor TLS, Bearer-OIDC-
+  Prüfung, Mitgliedschaft, Tenant-Kontext, RBAC und Eigentumsprüfung nicht
+  durchlaufen sind.
+
+Jede `/api/`-Anfrage durchläuft daher die Operator-Authentifizierungs-Ebene
+vorembindend das Routing; der Bootstrap-Endpunkt selbst liegt hinter dieser
+Ebene (siehe [Routen](#routen)).
+
+### Operator-Grenzraum und Tenant-Selector
+
+Der Handler leitet den Workstation-Scope aus dem authentifizierten Installation-
+Kontext ab, niemals aus dem Request-Body:
+
+- Der Installation-Tenant stammt vom authentifizierten Operator-`tenancy`-
+  Kontext (`scopeResolverFromContext`); dieser liest den geprüften Operator-Realm
+  undweist eine fehlende oder nicht gebundene Anfrage ab (`ws.ErrDenied`).
+- Das im Request übergebene Workstation-`station`-Label wird gegen diesen Tenant
+  geprüft; ein fremder oder nicht gebundener Aufrufer schließt fehl.
+
+`installation_id` ist **KEIN** Tenant-Selector: Der Tenant/Scope wird aus dem
+authentifizierten Operator-Kontext abgeleitet, und das übergebene Label wird
+gegen ihn geprüft. Ein Aufrufer kann die Installation durch Setzen des Feldes
+nicht wählen oder ändern.
+
+### Request-Felder
+
+```json
+{
+  "installation_id": "<tenant-uuid>",
+  "station": "<workstation-owned-station-label>",
+  "certificate_ttl_seconds": 86400
+}
+```
+
+| Feld | Zweck |
+| --- | --- |
+| `installation_id` | Vom WorkstationClient gemeletes Installations-Label; **kein** Selector. Die Installation wird aus dem authentifizierten Operator abgeleitet (siehe oben). |
+| `station` | Workstation-eigenes Label. Gegen den authentifizierten Tenant geprüft; ein fremder Scope schließt fehl. |
+| `certificate_ttl_seconds` | Angefragte Zertifikats-Lebensdauer in Sekunden. Positiv und auf fünf Jahre (`MaxCertificateTTL`) begrenzt; alles außerhalb des Fensters schückselt fehl. |
+
+### Response
+
+```json
+{
+  "bootstrap_id": "<token>|<nonce>",
+  "token": "<one-use-token>",
+  "nonce": "<one-use-nonce>",
+  "expires_at": "2026-11-30T09:30:00Z",
+  "certificate_ttl_seconds": 86400
+}
+```
+
+| Feld | Bedeutung |
+| --- | --- |
+| `bootstrap_id` | Kompositum aus `token|nonce`, je Gewährung einzigartig. |
+| `token` | Einmalige Bootstrap-Anmeldeinformation, beim Enroll vorzulegen. |
+| `nonce` | Einmalige Bootstrap-Anmeldeinformation, beim Enroll vorzulegen. |
+| `expires_at` | Wenn der einmalige Bootstrap abläuft (30 Sekunden nach der Gewährung). |
+| `certificate_ttl_seconds` | Die gewährte Zertifikats-Lebensdauer, auf die fünfjährige Obergrenze begrenzt. |
+
+Die Response enthält nur kurzlebige Bootstrap-Anmeldeinformationen. Sie liefert
+kein Gerät-Zertifikat und keinen privaten Schlüssel; das signierte Blatt wird
+erst beim `POST /api/v1/workstations/enroll` erzeugt, nach der Einlösung des
+einmaligen Bootstrap.
+
+### Einmal-Grant-Lebensdauer
+
+Der einmalige Bootstrap-Grant Läuft **30 Sekunden** nach der Gewährung ab. Eine
+zweite Nutzung desseligen Bootstrap oder eine Vorstellung nach Ablauf schließt
+fehl. Der Registrierungs-Speicher speichert die Einlösung vor dem Erfolg, sodass
+parallele Enrollments desseligen Bootstrap nicht beide gelingen können.
+
+### Status- und Fehlerverhalten
+
+| Bedingung | Ergebnis |
+| --- | --- |
+| Nicht-`POST`-Methode | `405 Method Not Allowed` |
+| Ungültiger oder nicht dekodierbarer JSON-Body | `400 Bad Request` |
+| Scope-Auflösung schlägt fehl (fehlender/nicht gebundener Operator oder `station` nicht gegen den Tenant) | `403 Forbidden` |
+| Erzeugung des Grants schlägt fehl (Persistence der Instanz, ungültiger Scope, Außerfenster-TTL) | `403 Forbidden` |
+
+Die Fehlerbody ist die stabile JSON-Fehlerhülle:
+
+```json
+{ "code": "<error-code>", "message": "<client-safe message>" }
+```
+
+Nur client-sichere Meldungen; innere Ursachen (Datenbankfehler, geheimes Material,
+Anbieterdetails) werden niemals serialisiert. Eine ungültige Anfrage oder
+unbekannte Methode meldet die generische `invalid workstation enrollment request`.
+Eine Scope- oder Grant-Ablösung meldet den Autorisierungsfehler. Dies grenzt sich
+von der Middleware-Authentifizierungs-Ebene ab: Eine nicht-authentifizierte
+Anfrage wird beim Bearer-OIDC-, Mitgliedschafts- und RBAC-Prüfung mit der
+Operator-Authentifizierungs-`401`-Hülle abgewiesen, bevor irgendein
+Registrierungs-Handler läuft, nicht mit dem `403` des Endpunkts.
+
+### Quellenbelegung
+
+Alle oben stehenden Aussagen sind belegt gegen den Production-Workstation-
+Registrierungs-Handler auf `develop` beim Commit `939dc6a9c`:
+
+- Request-/Response-Felder und `bootstrap_id` = `token|nonce`:
+  `internal/workstationenrollment/http/http.go:25-41` und
+  `internal/workstationenrollment/http/production_handler.go:123-129`.
+- Nur `POST` (405) und ungültiger Body (400):
+  `internal/workstationenrollment/http/production_handler.go:102-110`.
+- Scope aus authentifizierten Kontext abgeleitet, `installation_id` kein Selector:
+  `internal/workstationenrollment/http/production_handler.go:111`,
+  `:379-399`; `ws.ErrDenied` bei `internal/workstationenrollment/scope.go:50`.
+- 30-Sekunden-Einmal-Grant-Lebensdauer:
+  `internal/workstationenrollment/http/production_handler.go:116`,
+  `internal/workstationenrollment/authority.go:86`; Einlösung im Speicher bei
+  `internal/workstationenrollment/store.go:62-92`.
+- Fünfjährige Zertifikats-Obergrenze (`MaxCertificateTTL`):
+  `internal/serviceaccess/csr.go:21`, erzwungen bei
+  `internal/workstationenrollment/authority.go:86`.
+- Response enthält nur kurzlebige Anmeldeinformationen, kein Gerät-Zertifikat/privater Schlüssel:
+  `internal/workstationenrollment/http/http.go:31-34`,
+  `internal/workstationenrollment/http/production_handler.go:118-129`.
+- JSON-Fehlerhülle, keine innere Ursache: `internal/apierror` (siehe
+  [Authentifizierung und API-Fehler](../reference/authentication-and-api-errors.md)).
+
 ## Siehe auch
 
 - [Spezifikation Laufzeit des Control Planes](../spec/control-plane-runtime.md)
