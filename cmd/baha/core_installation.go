@@ -300,9 +300,25 @@ func applicationInput(ctx context.Context, fallback io.Reader) io.Reader {
 	return fallback
 }
 
+// withInteractiveApplicationInput threads an explicit reader as this
+// invocation's application input. Production CLI entry points use
+// withApplicationInput; the consent prompt accepts only the typed terminal
+// reader produced at that boundary.
+func withInteractiveApplicationInput(ctx context.Context, in io.Reader) context.Context {
+	return context.WithValue(ctx, applicationInputKey{}, in)
+}
+
 func withApplicationInput(ctx context.Context, in io.Reader) context.Context {
 	if readerIsTerminal(in) {
-		return context.WithValue(ctx, applicationInputKey{}, bufio.NewReader(in))
+		// Keep the terminal file identity with its buffer so the consent prompt
+		// can require terminal input and reuse the same buffered reader.
+		if wrapped, ok := in.(*terminalStdinReader); ok {
+			return context.WithValue(ctx, applicationInputKey{}, wrapped)
+		}
+		if file, ok := in.(*os.File); ok {
+			return context.WithValue(ctx, applicationInputKey{}, &terminalStdinReader{Reader: bufio.NewReader(file), File: file})
+		}
+		return ctx
 	}
 	return ctx
 }

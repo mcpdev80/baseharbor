@@ -157,9 +157,10 @@ func executeRemoteApplicationApply(ctx context.Context, resolved resolvedApplica
 		}
 		issuer = brokerIssuer
 	}
-	// Operator confirmation before any candidate submission is persisted (same
-	// fail-closed choke point as the local apply path).
-	promptConfirmCandidateSubmission(ctx, resolved, out)
+	// The workstation handles the remote challenge and returns the exact digest
+	// on the accepted retry. Core displays the bound hash but never consumes its
+	// own terminal input; absent that explicit digest, the write fails closed.
+	promptConfirmCandidateSubmissionDisplayOnly(ctx, resolved, out)
 	pending, err := recordDeploymentBeforeMutation(ctx, resolved, "applying", candidateConsentOverride(ctx))
 	if err != nil {
 		return err
