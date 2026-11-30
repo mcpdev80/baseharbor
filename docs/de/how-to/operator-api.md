@@ -30,7 +30,7 @@ werden gar nicht bedient.
 
 ## Voraussetzungen
 
-Der Server schließt fehl, bevor er lauscht, wenn eine Anforderung fehlt. Alle
+Der Server lehnt den Start ab, bevor er lauscht, wenn eine Anforderung fehlt. Alle
 Schritte laufen auf dem Core-Rechner.
 
 1. `baha up` ist fertig und `baha status` meldet einen READY-Core (PostgreSQL,
@@ -81,7 +81,7 @@ BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true baha serve
 Issuer und Audience aus dem geprüften Realm, schaltet die
 Workstation-Registrierung ein, setzt den Lauscher auf die LAN-Adresse des
 Rechners Port `18443` und das Maschinen-Operationsverzeichnis unter dem
-Target-Zustandsroot. Ein explizites `BASEHARBOR_API_LISTEN_ADDR` behält seine
+Target-Zustandsroot. Ein explizites `BASEHARBOR_API_LISTEN_ADDR` behält ihre
 Autorität. `BASEHARBOR_MANAGED_CORE_TLS=false` deaktiviert nur diese
 Standardsetzung.
 
@@ -129,7 +129,7 @@ Der Server bindet TLS 1.2 oder neuer, lauscht standardmäßig auf
 Der Runtime-Executor bietet seine eigene Operator-HTTP-Oberfläche auf
 `0.0.0.0:9443` (überschreibbar über `BASEHARBOR_EXECUTOR_LISTEN_ADDR`),
 nicht auf dem Operator-Listener `127.0.0.1:8443` von Core. Sein `GET /metrics`
-gibt OpenMetrics vom Executor-Observer hinter derselben TLS 1.2-oder-neuer- und
+gibt OpenMetrics vom Executor-Observer hinter derselben TLS-1.2-oder-neuer- und
 Client-Zertifikat-Authentifizierung wie die `/internal/`- und `/healthz`-Routen
 des Executors zurück; ein Scrape muss einen verifizierten Executor-Clientzertifikat
 präsentieren. Dies ist ein provider-interner Operator-Endpunkt, getrennt
@@ -223,9 +223,8 @@ Operator-Authentifizierungs- und Tenant-Middleware:
   Managed-Core-Standardsetzung setzt (siehe [Routen](#routen)). Ohne aktive
   Workstation-Registrierung ist die Route nicht registriert.
 - Authentifizierung: ein authentifizierter Operator-Bearer-Token. Der Endpunkt
-  ist nie anonym; keine Anfrage erreicht den Handler, bevor TLS, Bearer-OIDC-
-  Prüfung, Mitgliedschaft, Tenant-Kontext, RBAC und Eigentumsprüfung nicht
-  durchlaufen sind.
+  ist nie anonym; TLS-, Bearer-OIDC-, Mitgliedschafts-, Tenant-Kontext-, RBAC-
+  und Eigentumsprüfungen laufen durch, bevor die Anfrage den Handler erreicht.
 
 Jede `/api/`-Anfrage durchläuft daher die Operator-Authentifizierungs-Ebene,
 bevor das Routing läuft; der Bootstrap-Endpunkt selbst liegt hinter dieser
@@ -240,7 +239,7 @@ Tenant-Kontext ab, niemals aus dem Request-Body:
   (`scopeResolverFromContext`); dieser liest den geprüften Operator-Realm und
   lehnt eine fehlende oder nicht gebundene Anfrage ab (`ws.ErrDenied`).
 - Das im Request übergebene Workstation-`station`-Label wird syntaktisch gegen
-  den Tenant-Scope validiert; ein nicht syntaktisch gültiges Label schließt fehl.
+  den Tenant-Scope validiert; ein nicht syntaktisch gültiges Label wird abgewiesen.
 
 `installation_id` ist **KEIN** Tenant-Selector: Tenant/Scope werden aus dem
 authentifizierten Operator-Kontext abgeleitet, und das übergebene `station`-Label
@@ -260,8 +259,8 @@ Installation durch Setzen des Feldes nicht wählen oder ändern.
 | Feld | Zweck |
 | --- | --- |
 | `installation_id` | Vom Workstation-Client übergebenes Installations-Label; **kein** Selector. Die Installation wird aus dem authentifizierten Operator abgeleitet (siehe oben). |
-| `station` | Workstation-eigenes Label. Syntaktisch gegen den Tenant-Scope validiert; ein nicht syntaktisch gültiges Label schließt fehl. |
-| `certificate_ttl_seconds` | Angefragte Zertifikats-Lebensdauer in Sekunden. Positiv und auf fünf Jahre (`MaxCertificateTTL`) begrenzt; alles außerhalb des Fensters schließt fehl. |
+| `station` | Workstation-eigenes Label. Syntaktisch gegen den Tenant-Scope validiert; ein nicht syntaktisch gültiges Label wird abgewiesen. |
+| `certificate_ttl_seconds` | Angefragte Zertifikats-Lebensdauer in Sekunden. Positiv und auf fünf Jahre (`MaxCertificateTTL`) begrenzt; alles außerhalb des Fensters schlägt fehl. |
 
 ### Response
 
@@ -291,9 +290,10 @@ einmaligen Bootstrap.
 ### Einmal-Grant-Lebensdauer
 
 Der einmalige Bootstrap-Grant läuft **30 Sekunden** nach der Gewährung ab. Eine
-zweite Nutzung des einmaligen Bootstrap oder eine Vorstellung nach Ablauf schließt
-fehl. Der Registrierungs-Speicher speichert die Einlösung vor dem Erfolg, sodass
-parallele Enrollments desselben Bootstrap nicht beide gelingen können.
+zweite Nutzung des einmaligen Bootstrap oder eine erneute Vorstellung des Grants
+nach dessen Ablauf schlägt fehl. Der Registrierungs-Speicher speichert die
+Einlösung vor dem Erfolg, sodass parallele Enrollments desselben Bootstrap nicht
+beide gelingen können.
 
 ### Status- und Fehlerverhalten
 
@@ -315,7 +315,7 @@ Anbieterdetails) werden niemals serialisiert. Eine ungültige Anfrage oder
 unbekannte Methode meldet die generische `invalid workstation enrollment request`.
 Eine fehlgeschlagene Einlösung von Scope- oder Grant-Autorisierung meldet den
 Autorisierungsfehler. Dies unterscheidet sich von der Middleware-Authentifizierungs-
-Ebene: Eine nicht-authenfizierte Anfrage wird bei Bearer-OIDC-, Mitgliedschafts- und
+Ebene: Eine nicht-authenziierte Anfrage wird bei Bearer-OIDC-, Mitgliedschafts- und
 RBAC-Prüfung mit der Operator-Authentifizierungs-`401`-Hülle abgewiesen, bevor
 irgendein Registrierungs-Handler läuft, und nicht mit dem `403` des Endpunkts.
 
