@@ -95,7 +95,7 @@ class ConservativeFallbackTests(unittest.TestCase):
         self.assertFalse({'go-unit-tests', 'go-vet', 'go-build'} &
                          {row['id'] for row in result['required_validation_checks']})
 
-    def test_candidate_remote_consent_runtime_helper_is_focused(self):
+    def test_remote_consent_helper_uses_focused_plan(self):
         path = 'scripts/ci-pr-remote-consent-runtime.sh'
         result = planner.plan(changes(path), CATALOG, GATE_MAPPING)
         self.assertEqual('resolved', result['coverage_status'])

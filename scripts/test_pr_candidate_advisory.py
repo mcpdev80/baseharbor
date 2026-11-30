@@ -65,7 +65,7 @@ class CandidateGateTests(unittest.TestCase):
             manifest, manifest, ["cmd/baha/app_broker.go"], [])
         self.assertEqual([row], changed)
 
-    def test_remote_consent_workflow_targets_are_fixed_and_fail_on_skip(self):
+    def test_remote_consent_jobs_execute_setup_contract(self):
         root = Path(__file__).resolve().parent.parent
         workflow = (root / ".github/workflows/ci.yml").read_text()
         runtime_setup_path = root / "scripts/ci-pr-remote-consent-runtime.sh"

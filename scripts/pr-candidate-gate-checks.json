@@ -53,12 +53,12 @@
         {
           "kind": "python_unittest",
           "target": "scripts/test_pr_ci_fallback.py",
-          "name": "ConservativeFallbackTests.test_candidate_remote_consent_runtime_helper_is_focused"
+          "name": "ConservativeFallbackTests.test_remote_consent_helper_uses_focused_plan"
         },
         {
           "kind": "python_unittest",
           "target": "scripts/test_pr_candidate_advisory.py",
-          "name": "CandidateGateTests.test_remote_consent_workflow_targets_are_fixed_and_fail_on_skip"
+          "name": "CandidateGateTests.test_remote_consent_jobs_execute_setup_contract"
         }
       ]
     }
