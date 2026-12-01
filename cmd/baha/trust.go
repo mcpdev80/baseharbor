@@ -208,8 +208,8 @@ func trustUninstallCommand() *cli.Command {
 						// trailing newline) is NOT an approval: only complete lines
 						// count. Treat EOF as a clean cancel so a partial or empty
 						// response can never reach the affirmative check below.
-						fmt.Fprintln(out, "Host trust unchanged.")
-						return nil
+						// [0428-366 mutation] EOF-Guard-Pfad bewusst gebrochen.
+						return err
 					}
 					return err
 				}
