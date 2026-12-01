@@ -358,6 +358,23 @@ func TestGuidedExecExitStatusIsPreserved(t *testing.T) {
 	}
 }
 
+// Card 0428-322 (Hunt H-V45 F3): a child that exits with a reserved usage code
+// (2) must still pass through unchanged, never collapsed to a BaseHarbor
+// runtime/usage failure code.
+func TestGuidedExecExit2Passthrough(t *testing.T) {
+	failure := preserveWorkloadExitStatus(&exec.ExitError{ProcessState: exitedProcessStateForTest(t, 2)})
+	if failure == nil {
+		t.Fatal("a child exiting 2 must fail the invocation")
+	}
+	if cli.ExitCode(failure) != 2 {
+		t.Fatalf("reserved usage exit code 2 must pass through unchanged: got %d want 2", cli.ExitCode(failure))
+	}
+	var presented *cli.PresentedError
+	if !errors.As(failure, &presented) {
+		t.Fatalf("the preserved status must be a presented failure, not a usage error, got %T", failure)
+	}
+}
+
 func TestGuidedExecNonInteractiveAmbiguityFailsClosed(t *testing.T) {
 	target := configureTestTarget(t)
 	guidedURLFixture(t, target, "api", "worker")
