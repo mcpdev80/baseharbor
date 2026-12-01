@@ -26,11 +26,11 @@ auch die reservierten Nutzungs-Codes `1` und `2`:
 baha app exec COMPONENT --cmd "exit 2"
 ```
 
-Ein Kind can legal mit `1` (Laufzeitfehler) oder `2` (Nutzungsfehler) beenden, daher
-ist der Prozess-Exit-Code allein kein Beweis für eine BaseHarbor-Fehlerklasse.
+Ein Kind kann rechtmäßig mit `1` (Laufzeitfehler) oder `2` (Nutzungsfehler) beenden,
+daher ist der Prozess-Exit-Code allein kein Beweis für eine BaseHarbor-Fehlerklasse.
 BaseHarbor-Aufruffehler lassen sich stattdessen an Hand seiner Diagnosen und
 Kommandokontexte unterscheiden, nicht an einem eigenen Exit-Code. Der Fehler wird als
-präsensor Laufzeitfehler und nicht als Nutzungsfehler encodiert, damit ein
+Laufzeitfehler und nicht als Nutzungsfehler encodiert, damit ein
 abgelehntes Kindskommando nie als BaseHarbor-Nutzungsfehler durchgeht. Dies ist die
 0428-322-Entscheidung (Hunt H-V45 F3); die BaseHarbor-Aufruffehler bleiben an Hand
 ihrer Kommandokontexte und Diagnosen beschrieben.
