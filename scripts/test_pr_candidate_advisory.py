@@ -54,7 +54,10 @@ class CandidateGateTests(unittest.TestCase):
             {}, candidate, ["cmd/baha/app_broker.go"], [trusted["id"]],
             base_sha="96f18baafd6cf25705a6c6c13324ca5de06324a9",
             base_selected=[trusted["id"]])
+        # The gate is not routed through this candidate-only executor: its executable
+        # obligation stays required on the verified native routing, witnessed exactly.
         self.assertEqual([], selected)
+        self.assertEqual({trusted["id"]}, dispatch.required_gates.native_retained)
 
     def test_candidate_coverage_row_does_not_grant_trusted_base_exemption(self):
         # Regression for the r1 finding: a genuine candidate-only selected gate that is
@@ -75,48 +78,147 @@ class CandidateGateTests(unittest.TestCase):
         # lift a selected candidate-only gate out of the missing-declaration fail via a
         # self-authored ``scope == "pr"`` coverage row in its own working tree. The
         # trusted-base membership is read from the verified base catalog
-        # (base_sha-pinned via ``git show``), never the candidate working tree, so a
-        # self-authored row there lifts nothing. required_gates is driven with the gate
-        # in `selected`, no candidate declaration, the gate is absent from the verified
-        # base catalog, and the base_sha is available, so it must fail closed.
+        # (base_sha-pinned via ``git show``, run in the caller's root), never the
+        # candidate working tree, so a self-authored row there lifts nothing.
         candidate = self.load()  # empty candidate-only manifest
         base_sha = "96f18baafd6cf25705a6c6c13324ca5de06324a9"
+        gate = "atomic/docker/candidate-only-bypass"
         with self.assertRaisesRegex(ValueError, "missing executable"):
             dispatch.required_gates(
-                {}, candidate, ["cmd/baha/app_broker.go"],
-                ["atomic/docker/candidate-only-bypass"], base_sha=base_sha)
-
-    def test_candidate_coverage_row_does_not_suppress_trusted_base_gate(self):
-        # The native trusted base path must still honor its required gate even when the
-        # candidate working tree carries a scope == "pr" coverage row. The gate is a
-        # genuine trusted base obligation present in the base catalog (not candidate-only),
-        # selected by the trusted plan, but absent from the candidate manifest. The trusted
-        # base membership is read from the verified base catalog (base_sha-pinned), never
-        # the candidate working tree, so a candidate coverage row cannot suppress it: the
-        # native/trusted path still retains the gate (no missing-declaration fail), proving
-        # the executable declaration stays required via that path rather than being erased.
-        candidate = self.load()  # empty candidate-only manifest, base gate absent here
-        base_sha = "96f18baafd6cf25705a6c6c13324ca5de06324a9"
-        with tempfile.TemporaryDirectory(prefix="trusted-base-root-") as temporary:
+                {}, candidate, ["cmd/baha/app_broker.go"], [gate], base_sha=base_sha)
+        # With a self-authored row visible only in a tampered working-tree root, the
+        # verified reader resolves nothing there and the gate still fails closed.
+        with tempfile.TemporaryDirectory(prefix="self-authored-") as temporary:
             root = Path(temporary)
-            # A candidate working tree that self-authors a scope == "pr" row for the
-            # trusted base gate cannot remove it from the native required set: the trusted
-            # base membership is pinned to the verified base catalog, not this root.
             (root / "scripts").mkdir()
             (root / "scripts" / "pr-gate-coverage.json").write_text(
-                json.dumps({"schema": "baseharbor.pr-gate-coverage/v1", "gates": [
-                    {"id": "atomic/docker/data-capabilities", "scope": "pr"}]}))
-            # The gate is selected, absent from the candidate manifest, but present in the
-            # verified base catalog: the trusted path retains it, so no fail-closed error.
-            selected = dispatch.required_gates(
-                {}, candidate, ["cmd/baha/app_broker.go"],
-                ["atomic/docker/data-capabilities"],
-                base_sha=base_sha, base_selected=["atomic/docker/data-capabilities"], root=root)
-        # Retained via the native path: no missing-declaration failure is raised, so the
-        # trusted base gate is not erased from the native required set by a candidate
-        # coverage row. The gate is not returned as a candidate row (no candidate-only
-        # declaration) but its absent candidate declaration is not a fail-closed error.
-        self.assertTrue(isinstance(selected, list))
+                json.dumps({"schema": "baseharbor.pr-gate-coverage/v1",
+                            "gates": [{"id": gate, "scope": "pr"}]}))
+            # Precondition: the base commit is unresolvable from this foreign root, so
+            # the verified reader yields nothing there and only base-pinned data can
+            # grant trust.
+            self.assertEqual([], dispatch.load_base_coverage(base_sha, root=root))
+            with self.assertRaisesRegex(ValueError, "missing executable"):
+                dispatch.required_gates(
+                    {}, candidate, ["cmd/baha/app_broker.go"], [gate],
+                    base_sha=base_sha, base_selected=[gate], root=root)
+            # The identical self-authored row on the verified reader path (no root: the
+            # checkout's real base catalog, where the ID is absent) fails closed too.
+            with self.assertRaisesRegex(ValueError, "missing executable"):
+                dispatch.required_gates(
+                    {}, candidate, ["cmd/baha/app_broker.go"], [gate],
+                    base_sha=base_sha, base_selected=[gate])
+
+    def test_candidate_coverage_row_does_not_suppress_trusted_base_gate(self):
+        # Befund 1 (r4): trusted-base membership is STRICT.  A selected, undeclared gate
+        # is trusted only when the verified base plan selects it AND the base_sha-pinned
+        # catalog read via ``git show`` confirms it.  Candidate working-tree coverage
+        # rows never feed the decision: the reader runs its ``git show`` in the caller's
+        # root, where a tampered tree resolves no base commit, so trust can only come
+        # from the verified base data.  Retention itself is Befund 2's job: the exact
+        # native-retained witness set, asserted concretely below.
+        candidate = self.load()  # empty candidate-only manifest, base gate absent here
+        base_sha = "96f18baafd6cf25705a6c6c13324ca5de06324a9"
+        gate = "atomic/docker/data-capabilities"
+        suppression = "atomic/docker/candidate-suppression-attempt"
+        # Precondition: the gate is a genuine pr-scoped obligation of the verified base
+        # catalog, read with git show at the base SHA — never candidate working-tree data.
+        catalog_rows = dispatch.load_base_coverage(base_sha)
+        self.assertIn({"id": gate, "scope": "pr"}, catalog_rows)
+        with tempfile.TemporaryDirectory(prefix="trusted-base-root-") as temporary:
+            root = Path(temporary)
+            (root / "scripts").mkdir()
+            tampered_rows = [{"id": gate, "scope": "pr"},
+                             {"id": suppression, "scope": "pr"}]
+            (root / "scripts" / "pr-gate-coverage.json").write_text(
+                json.dumps({"schema": "baseharbor.pr-gate-coverage/v1",
+                            "gates": tampered_rows}))
+            # The tampered root is not the verified base commit: the reader's git show
+            # runs in ``root`` and resolves nothing there, so it yields no rows and the
+            # candidate working tree can never feed trusted_base_gates() by itself.
+            self.assertEqual([], dispatch.load_base_coverage(base_sha, root=root))
+            # Even a reader driven with the tampered rows: the trusted gate keeps its
+            # verified native routing (retained, exact witness below), while the
+            # self-authored suppression row the base plan never selects fails closed
+            # next to it — catalog presence alone exempts nothing.
+            with patch.object(dispatch, "load_base_coverage",
+                              return_value=tampered_rows) as reader:
+                selected = dispatch.required_gates(
+                    {}, candidate, ["cmd/baha/app_broker.go"], [gate],
+                    base_sha=base_sha, base_selected=[gate], root=root)
+                self.assertEqual([], selected)
+                self.assertEqual({gate}, dispatch.required_gates.native_retained)
+                with self.assertRaisesRegex(ValueError, "missing executable"):
+                    dispatch.required_gates(
+                        {}, candidate, ["cmd/baha/app_broker.go"], [gate, suppression],
+                        base_sha=base_sha, base_selected=[gate], root=root)
+                # The reader is genuinely driven with the verified base SHA and the
+                # caller's root, so trust is pinned to base data end to end.
+                reader.assert_called_with(base_sha, root=root)
+        # Exact membership semantics, independent of any reader: selection AND a catalog
+        # obligation row are both required; either side alone grants nothing.
+        self.assertEqual({gate}, dispatch.trusted_base_gates(
+            base_coverage=[{"id": gate, "scope": "pr"}], base_selected=[gate]))
+        self.assertEqual(set(), dispatch.trusted_base_gates(
+            base_coverage=[{"id": gate, "scope": "pr"}], base_selected=set()))
+        self.assertEqual(set(), dispatch.trusted_base_gates(
+            base_coverage=[], base_selected=[gate]))
+        # A release-only coverage row is not a native-path obligation witness and
+        # exempts no candidate declaration; a native check IS one.
+        self.assertEqual(set(), dispatch.trusted_base_gates(
+            base_coverage=[{"id": gate, "scope": "release-only"}], base_selected=[gate]))
+        native_row = next(row for row in dispatch.load_base_coverage(base_sha)
+                          if row.get("native") is True)
+        self.assertEqual({native_row["id"]}, dispatch.trusted_base_gates(
+            base_coverage=[native_row], base_selected=[native_row["id"]]))
+        # Membership never unions the two verified sources across gates: each trusted ID
+        # needs its own selection-and-catalog confirmation.
+        self.assertEqual({gate}, dispatch.trusted_base_gates(
+            base_coverage=[{"id": gate, "scope": "pr"}, native_row],
+            base_selected=[gate, "native/unselected-attempt"]))
+        # A selected catalog ID the base plan never selects (a release-only row is not a
+        # native-path obligation witness) is not trusted and stays fail-closed.
+        release_only = next(row["id"] for row in dispatch.load_base_coverage(base_sha)
+                            if row.get("scope") == "release-only")
+        with self.assertRaisesRegex(ValueError, "missing executable"):
+            dispatch.required_gates(
+                {}, candidate, ["cmd/baha/app_broker.go"], [release_only],
+                base_sha=base_sha, base_selected=[release_only])
+
+    def test_unbacked_base_selection_fails_closed(self):
+        # Befund 2 (r4) part one: a base-plan selection the base_sha-pinned catalog does
+        # not confirm (an unreachable or manipulated base read) is not trusted base
+        # membership: the gate stays in the fail-closed missing-declaration set instead
+        # of silently routing through an unverifiable native claim.
+        candidate = self.load()
+        base_sha = "96f18baafd6cf25705a6c6c13324ca5de06324a9"
+        gate = "atomic/docker/data-capabilities"
+        with patch.object(dispatch, "load_base_coverage", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "missing executable"):
+                dispatch.required_gates(
+                    {}, candidate, ["cmd/baha/app_broker.go"], [gate],
+                    base_sha=base_sha, base_selected=[gate])
+        # The verified reader is genuinely driven with the base SHA and caller root.
+        with tempfile.TemporaryDirectory(prefix="reader-routing-") as temporary:
+            root = Path(temporary)
+            with patch.object(dispatch, "load_base_coverage",
+                              return_value=[{"id": gate, "scope": "pr"}]) as reader:
+                retained = dispatch.required_gates(
+                    {}, candidate, ["cmd/baha/app_broker.go"], [gate],
+                    base_sha=base_sha, base_selected=[gate], root=root)
+                reader.assert_called_once_with(base_sha, root=root)
+        self.assertEqual([], retained)
+        self.assertEqual({gate}, dispatch.required_gates.native_retained)
+        # A retained trusted gate never vanishes: routing rows plus the exact retained
+        # witness set cover every selected gate, asserted as concrete sets.
+        native_row = {"id": gate, "runtime": "workflow_job", "paths": ["internal/data/"],
+                      "checks": [{"kind": "workflow_job",
+                                  "target": "candidate_atomic_docker_data_cap"}]}
+        rows = dispatch.required_gates({gate: native_row}, dispatch.load_manifest(
+            json.dumps({"schema": dispatch.SCHEMA, "gates": [native_row]})),
+            ["cmd/baha/app_broker.go"], [gate], base_sha=base_sha, base_selected=[gate])
+        self.assertEqual([native_row], rows)
+        self.assertEqual(set(), dispatch.required_gates.native_retained)
 
     def test_real_candidate_only_gate_still_selects_from_valid_declaration(self):
         row = {"id": "atomic/podman/data-capabilities", "runtime": "workflow_job",

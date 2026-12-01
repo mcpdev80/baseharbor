@@ -79,54 +79,57 @@ def matches_path(pattern, path):
     return path.startswith(pattern) if pattern.endswith("/") else path == pattern
 
 
-def trusted_base_gates(base_sha=None, candidate_gates=(), base_coverage=(), base_selected=()):
+def trusted_base_gates(base_coverage=(), base_selected=()):
     """Gate IDs that are trusted base plan obligations, not candidate-only additions.
 
-    The trusted base selection comes from the trusted base plan/native path: the base
-    catalog at ``target_base_sha`` lists every trusted base gate with a ``pr``/
-    ``runtime`` selection scope. A gate selected by the trusted base plan and already
-    required through the trusted/native path is not a candidate-only addition: its
-    absent candidate-only declaration is not a missing executable declaration, so it
-    stays required via that path.
-
-    ``base_selected`` (the base plan's verified ``selected_gates``, authoritative) is
-    always trusted-base membership. ``base_coverage`` is the verified base coverage
-    catalog, never the candidate working tree, as an independent cross-check; a
-    candidate cannot lift its own selected gate out of the fail-closed
-    missing-declaration list by self-authoring a ``scope == "pr"`` row in its own
-    working tree. A gate is trusted base only when it is selected by the verified base
-    plan AND (catalogued with a ``pr`` scope in the verified base catalog OR already
-    required through the trusted/native path) AND it is not itself a candidate-only
-    gate: a candidate-only selected gate with a self-authored ``scope: pr`` coverage
-    row but no typed candidate declaration stays fail-closed. ``candidate_gates`` is the
-    set of candidate-manifest IDs, passed by the caller, so membership is judged
-    against the candidate's own declarations rather than its catalog alone.
+    Membership is STRICT (the r3 bypass fix): a gate is trusted base only when the
+    verified base plan selects it (``base_selected``, the base plan's authoritative
+    ``selected_gates`` the candidate cannot rewrite) AND the base_sha-pinned verified
+    base catalog (``base_coverage``, read with ``git show`` via ``load_base_coverage``,
+    never the candidate working tree) confirms it as a base obligation of the native
+    path: a coverage gate row with a ``pr`` scope, or a native-path obligation the
+    catalog lists among its ``native_checks`` (``load_base_coverage`` renders those as
+    scopeless ``{"id": ..., "native": True}`` rows).  Each family needs its own exact
+    selection-and-row witness: a base-catalog ID outside the verified selection —
+    including a release-only coverage row, which exempts no PR-time declaration — and
+    any arbitrary candidate-authored row, in particular a self-authored ``scope == "pr"``
+    row in the candidate working tree, are NOT trusted base membership.  Such a
+    selected, undeclared gate stays in the fail-closed missing-declaration set, so a
+    candidate cannot withdraw a selected gate's executable declaration by relying on
+    catalog presence alone.  A candidate's own manifest rows never feed this decision:
+    a candidate copy of a trusted gate must repeat the base row verbatim, which
+    ``required_gates`` enforces, so an altered copy can never steal its routing.
     """
-    candidate_gates = set(candidate_gates)
-    ids = set(base_selected) - candidate_gates
-    for row in base_coverage:
-        if (isinstance(row, dict) and isinstance(row.get("id"), str)
-                and row.get("scope") == "pr"
-                and row["id"] not in candidate_gates):
-            ids.add(row["id"])
-    return ids
+    catalogued = {row["id"] for row in base_coverage
+                  if isinstance(row, dict) and isinstance(row.get("id"), str)
+                  and row.get("scope") == "pr"}
+    native_obligations = {row["id"] for row in base_coverage
+                          if isinstance(row, dict) and isinstance(row.get("id"), str)
+                          and row.get("native") is True}
+    selected = set(base_selected)
+    return (selected & catalogued) | (selected & native_obligations)
 
 
-def load_base_coverage(base_sha):
-    """Verified base coverage catalog rows for trusted-base membership.
+def load_base_coverage(base_sha, root=None):
+    """Verified base obligation rows for trusted-base membership.
 
     Reads ``scripts/pr-gate-coverage.json`` from the real base commit identified by
-    ``base_sha`` via ``git show``. ``git show`` runs from the process working
-    directory, which is the checked-out baseharbor repository in CI (the candidate job
-    runs there with ``--repository .``) and the baseharbor worktree in local checks.
-    This is the authoritative trusted-base catalog and lives on a base commit the
-    candidate working tree cannot tamper with. A shallow checkout without that commit
-    yields an empty catalog, so the caller keeps failing closed on a selected,
-    unmanifested candidate-only gate rather than trusting the candidate working tree.
+    ``base_sha`` via ``git show``: the coverage ``gates`` rows as ``{id, scope}`` with
+    the catalog's own scope, plus a scopeless ``{id, native: True}`` row for every
+    ``native_checks`` ID that is not also a coverage gate row (the two catalog ID
+    families are disjoint; native checks are obligations of the native path itself and
+    carry no candidate-forgeable pr scope).  ``git show`` runs in ``root`` when given,
+    otherwise in the process working directory, which is the checked-out baseharbor
+    repository in CI (the candidate job runs there with ``--repository .``) and the
+    baseharbor worktree in local checks. This is the authoritative trusted-base catalog
+    and lives on a base commit the candidate working tree cannot tamper with. A shallow
+    checkout without that commit yields no rows, so the caller keeps failing closed on a
+    selected, unmanifested candidate-only gate rather than trusting the candidate
+    working tree.
     """
-    if not base_sha:
+    if not base_sha or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base_sha):
         return []
-    repo_root = Path.cwd()
+    repo_root = Path(root) if root is not None else Path.cwd()
     try:
         result = subprocess.run(
             ["git", "show", f"{base_sha}:scripts/pr-gate-coverage.json"],
@@ -140,11 +143,22 @@ def load_base_coverage(base_sha):
         catalog = json.loads(result.stdout)
     except ValueError:
         return []
-    rows = catalog.get("gates") if isinstance(catalog, dict) else catalog
-    return list(rows) if isinstance(rows, list) else []
+    if not isinstance(catalog, dict):
+        return list(catalog) if isinstance(catalog, list) else []
+    rows = [{"id": row["id"], "scope": row.get("scope")}
+            for row in catalog.get("gates", [])
+            if isinstance(row, dict) and isinstance(row.get("id"), str)] \
+        if isinstance(catalog.get("gates"), list) else []
+    native = catalog.get("native_checks")
+    if isinstance(native, list):
+        rows.extend({"id": row["id"], "native": True}
+                    for row in native
+                    if isinstance(row, dict) and isinstance(row.get("id"), str))
+    return rows
 
 
-def required_gates(base, candidate, changed, selected, base_sha="", base_selected=(), root=None):
+def required_gates(base, candidate, changed, selected, base_sha="", base_selected=(),
+                   root=None):
     for gate, row in base.items():
         if candidate.get(gate) != row:
             raise ValueError("candidate removed or changed a required gate definition: " + gate)
@@ -155,20 +169,14 @@ def required_gates(base, candidate, changed, selected, base_sha="", base_selecte
         if any(matches_path(pattern, path) for pattern in row.get("paths", []) for path in changed):
             must_run.add(gate)
     # The candidate-only executor input is the selected candidate gate set minus the
-    # trusted base gates. A trusted base gate selected by the trusted base plan and
-    # already required through the trusted/native path is not a candidate-only addition:
-    # its absent candidate-only declaration is not a missing executable declaration, so
-    # it stays required via the trusted path. Only a gate that is neither declared in the
-    # candidate manifest nor a known trusted base plan obligation is a genuine missing
-    # candidate-only declaration and still fails closed. trusted_base_gates() is driven
-    # by the base plan's verified selected_gates (authoritative, available to every job,
-    # independent of checkout depth) and cross-checked against the verified base catalog
-    # (base_sha-pinned), never the candidate working tree, so the candidate cannot lift
-    # its own selected gate out of the fail-closed list.
-    base_coverage = load_base_coverage(base_sha)
-    trusted = trusted_base_gates(
-        base_sha=base_sha, candidate_gates=candidate.keys(),
-        base_coverage=base_coverage, base_selected=set(base_selected))
+    # trusted base gates.  Trust is STRICT: BOTH the verified base plan selection AND the
+    # base_sha-pinned catalog confirmation are required, so a base-catalog ID the base
+    # plan never selected stays fail-closed (the r3 bypass), an unbacked (unreachable)
+    # base selection fails closed, and a self-authored candidate coverage row lifts
+    # nothing.  trusted_base_gates() is never driven by the candidate working tree.
+    base_coverage = load_base_coverage(base_sha, root=root)
+    trusted = trusted_base_gates(base_coverage=base_coverage,
+                                 base_selected=set(base_selected))
     missing = [gate for gate in must_run
                if gate not in candidate.keys() and gate not in trusted]
     if missing:
@@ -182,6 +190,21 @@ def required_gates(base, candidate, changed, selected, base_sha="", base_selecte
             rows.append(candidate[gate])
         elif gate in base:
             rows.append(base[gate])
+    # A trusted base gate without a candidate declaration is not erased here: it stays
+    # required and executes on the trusted native path — the base plan routes its
+    # selected gates to their native executor jobs (pr_runtime_selected for atomic
+    # runtime gates, pr_native_selected for native checks, the matching focused job
+    # otherwise) and the trusted final check pr-required-final verifies those results.
+    # That routing is a property of the verified base plan, never of candidate-side
+    # data.  Every selected gate must reach exactly one routing: a row here or the
+    # verified retained native set; a gate in neither fails closed instead of vanishing.
+    native_retained = must_run - {row["id"] for row in rows}
+    if native_retained - trusted:
+        raise ValueError("selected gates lost their required execution routing")
+    # The exact retained native set — native-required and natively executed via the
+    # routing above — computed only from the verified inputs, so a candidate manifest
+    # row or candidate working-tree coverage row adds or removes nothing.
+    required_gates.native_retained = native_retained
     return rows
 
 
