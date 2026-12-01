@@ -163,10 +163,13 @@ class CandidateGateTests(unittest.TestCase):
             base_coverage=[{"id": gate, "scope": "pr"}], base_selected=set()))
         self.assertEqual(set(), dispatch.trusted_base_gates(
             base_coverage=[], base_selected=[gate]))
-        # A release-only coverage row is not a native-path obligation witness and
-        # exempts no candidate declaration; a native check IS one.
-        self.assertEqual(set(), dispatch.trusted_base_gates(
+        # A release-only row of a SELECTED gate is a native obligation too (its
+        # executable runs at its declared stage; pr-required-final records the
+        # deferral), while an UNSELECTED catalog ID of any shape grants nothing.
+        self.assertEqual({gate}, dispatch.trusted_base_gates(
             base_coverage=[{"id": gate, "scope": "release-only"}], base_selected=[gate]))
+        self.assertEqual(set(), dispatch.trusted_base_gates(
+            base_coverage=[{"id": gate, "scope": "release-only"}], base_selected=set()))
         native_row = next(row for row in dispatch.load_base_coverage(base_sha)
                           if row.get("native") is True)
         self.assertEqual({native_row["id"]}, dispatch.trusted_base_gates(
@@ -176,14 +179,28 @@ class CandidateGateTests(unittest.TestCase):
         self.assertEqual({gate}, dispatch.trusted_base_gates(
             base_coverage=[{"id": gate, "scope": "pr"}, native_row],
             base_selected=[gate, "native/unselected-attempt"]))
-        # A selected catalog ID the base plan never selects (a release-only row is not a
-        # native-path obligation witness) is not trusted and stays fail-closed.
+        # A catalog ID the verified base plan never selects is not trusted and stays
+        # fail-closed, whatever shape its catalog row carries.
         release_only = next(row["id"] for row in dispatch.load_base_coverage(base_sha)
                             if row.get("scope") == "release-only")
         with self.assertRaisesRegex(ValueError, "missing executable"):
             dispatch.required_gates(
                 {}, candidate, ["cmd/baha/app_broker.go"], [release_only],
-                base_sha=base_sha, base_selected=[release_only])
+                base_sha=base_sha, base_selected=[])
+        # A trusted gate's declaration may never be diverted: a candidate copy of a
+        # base-manifest row must repeat it verbatim, selected or not.
+        native_row = {"id": release_only, "runtime": "go_test", "paths": ["internal/x/"],
+                      "checks": [{"kind": "go_test", "target": "./internal/x",
+                                  "name": "TestAltered"}]}
+        with self.assertRaisesRegex(ValueError, "removed or changed"):
+            dispatch.required_gates(
+                {release_only: {"id": release_only, "runtime": "go_test",
+                                "paths": ["internal/y/"],
+                                "checks": [{"kind": "go_test", "target": "./internal/y",
+                                            "name": "TestOriginal"}]}},
+                dispatch.load_manifest(json.dumps(
+                    {"schema": dispatch.SCHEMA, "gates": [native_row]})),
+                [], [], base_sha=base_sha, base_selected=[release_only])
 
     def test_unbacked_base_selection_fails_closed(self):
         # Befund 2 (r4) part one: a base-plan selection the base_sha-pinned catalog does
