@@ -55,7 +55,13 @@ func withDestroyFailureCauseCollector(ctx context.Context) (context.Context, *de
 	return context.WithValue(ctx, destroyFailureCauseContextKey{}, collector), collector
 }
 
+// destroyFailureCauseCollectorFrom reads the collector carried by a destroy
+// context; a nil context records nothing (read-only surfaces, unit seams) and
+// never panics (0428-293).
 func destroyFailureCauseCollectorFrom(ctx context.Context) *destroyFailureCauseCollector {
+	if ctx == nil {
+		return nil
+	}
 	collector, _ := ctx.Value(destroyFailureCauseContextKey{}).(*destroyFailureCauseCollector)
 	return collector
 }
@@ -65,7 +71,14 @@ func destroyFailureCauseCollectorFrom(ctx context.Context) *destroyFailureCauseC
 // it is a no-op, so their behavior stays unchanged.
 func recordProviderOwnershipFailure(ctx context.Context, cause destroyProviderFailureCause) {
 	if collector := destroyFailureCauseCollectorFrom(ctx); collector != nil {
-		collector.causes = append(collector.causes, cause)
+		collector.record(cause)
+	}
+}
+
+// record stores one redacted cause in the collector.
+func (c *destroyFailureCauseCollector) record(cause destroyProviderFailureCause) {
+	if c != nil {
+		c.causes = append(c.causes, cause)
 	}
 }
 
@@ -195,4 +208,39 @@ func recordDestroyResults(ctx context.Context, results []fullDestroyResult, comp
 	report.Results = append(report.Results, results...)
 	report.Preview = false
 	report.Destroyed = complete
+}
+
+// beginDestroyFailureCauses opens the per-execution failure-cause collector.
+// Without an active collector (for example the read-only plan surfaces) the
+// record helpers below stay no-ops, so their previous shape stays unchanged
+// (0428-293).
+func (e *applicationDestroyExecution) beginDestroyFailureCauses() {
+	e.ownershipCauses = &destroyFailureCauseCollector{}
+}
+
+// drainOwnershipCauses takes the collected explanations out of the execution,
+// falling back to the preflight context collector of the base route so no
+// cause is lost on either path (0428-293).
+func (e *applicationDestroyExecution) drainOwnershipCauses() []destroyProviderFailureCause {
+	if e.ownershipCauses == nil {
+		return nil
+	}
+	causes := e.ownershipCauses.drain()
+	if len(causes) == 0 {
+		if collector := destroyFailureCauseCollectorFrom(e.destroyContext); collector != nil {
+			causes = collector.drain()
+		}
+	}
+	return causes
+}
+
+// recordProviderOwnershipCause stores one redacted cause on the active
+// collectors: the context-bound collector of the destroy route and, when the
+// execution opened one, the execution collector too. Drain routes keep each
+// cause exactly once (0428-293).
+func (e *applicationDestroyExecution) recordProviderOwnershipCause(ctx context.Context, cause destroyProviderFailureCause) {
+	recordProviderOwnershipFailure(ctx, cause)
+	if e.ownershipCauses != nil {
+		e.ownershipCauses.record(cause)
+	}
 }

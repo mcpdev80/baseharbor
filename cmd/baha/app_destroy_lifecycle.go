@@ -47,6 +47,12 @@ type applicationDestroyExecution struct {
 	coreRuntime         bhruntime.RuntimeProvider
 	platformFiles       bhruntime.Files
 	destroyOpenBaoScope bool
+	// ownershipCauses optionally collects the redacted per-provider ownership
+	// failure explanations recorded during THIS destroy execution (0428-293).
+	ownershipCauses *destroyFailureCauseCollector
+	// destroyContext carries the preflight context so the execution drain can
+	// reach the context-bound collector of the base route (0428-293).
+	destroyContext context.Context
 	// selection carries the explicit deployment-id selection of the command
 	// invocation (the uuid-addressed repair) down to the mutation seam, which
 	// refuses to delete anything but the record that was selected (0427-175).
@@ -262,7 +268,7 @@ func (e *applicationDestroyExecution) checkRetainedProviderOwnershipWithCause(ct
 			named.Resource = instance.ID
 			firstErr = &named
 		}
-		recordProviderOwnershipFailure(ctx, e.redactedProviderOwnershipCause(instance, fact, verified))
+		e.recordProviderOwnershipCause(ctx, e.redactedProviderOwnershipCause(instance, fact, verified))
 	}
 	return firstErr
 }
@@ -338,6 +344,8 @@ func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
 	// collector covers all of them and its causes are drained exactly once
 	// after the checks below.
 	ctx, _ = withDestroyFailureCauseCollector(ctx)
+	e.beginDestroyFailureCauses()
+	e.destroyContext = ctx
 	// Reject a changed installation before any provider cleanup can begin.
 	selected := withTargetOverride(ctx, e.resolved.Target.Name)
 	if _, _, err := applicationCoreTarget(selected); err != nil {
