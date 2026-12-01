@@ -70,14 +70,33 @@ func (c Compose) InventoryRepositoryVolumes(ctx context.Context, project string,
 		if volume.Project == "" {
 			volume.Reason = "mounted volume without verified Compose ownership"
 		}
-		for key, value := range metadata.Labels {
-			if strings.Contains(strings.ToLower(key), "recovery") || strings.Contains(strings.ToLower(key), "backup") || strings.Contains(strings.ToLower(value), "recovery") {
+		// Full destroy (card 0428-329) deletes every installation-owned volume,
+		// including owned recovery/backup volumes: no label-text based
+		// preservation exception applies within the destruction scope. Ownership is
+		// authoritative (the Compose project label), never a recovery/backup
+		// substring, so a foreign volume is not adopted into the destroy scope
+		// because an unrelated label contains "backup" or "recovery".
+		if authoritative, ok := authoritativeProject(metadata.Labels); ok {
+			if authoritative != project {
 				volume.Shared = true
-				volume.Reason = "recovery/backup data; preserved"
+				volume.Reason = "foreign or conflicting Compose ownership"
 			}
 		}
 		result = append(result, volume)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, nil
+}
+
+// authoritativeProject reports the installable Compose project of a volume from
+// its authoritative ownership/scope label, if one is recorded. This is the sole
+// source of deletion-vs-preservation ownership for full destroy (card 0428-329):
+// ownership is never inferred from a recovery/backup substring in an unrelated
+// label, so an owned volume is never preserved and a foreign volume is never
+// adopted into the destroy scope on the strength of misleading label text.
+func authoritativeProject(labels map[string]string) (string, bool) {
+	if v, ok := labels["io.baseharbor.owner"]; ok {
+		return v, true
+	}
+	return "", false
 }
