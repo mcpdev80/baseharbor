@@ -156,6 +156,46 @@
   ],
   "components": [
     {
+      "id": "source.cmd_baha_control_plane_destroy_go",
+      "path": "cmd/baha/control_plane_destroy.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_impact_go",
+      "path": "cmd/baha/runtime_destroy_impact.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ]
+    },
+    {
+      "id": "source.internal.application.provider_change_consent_go",
+      "path": "internal/application/provider_change_consent.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_control_plane_destroy_test_go",
+      "path": "cmd/baha/control_plane_destroy_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_impact_test_go",
+      "path": "cmd/baha/runtime_destroy_impact_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ]
+    },
+    {
       "id": "source.cmd_baha_app_status_collect_go",
       "path": "cmd/baha/app_status_collect.go",
       "surfaces": [
@@ -4382,6 +4422,30 @@
       "source_components": [
         "runtime.podman-service-stop",
         "runtime.podman-service-stop-tests"
+      ],
+      "selection_scope": "focused"
+    },
+    {
+      "id": "native/docker/full-destroy-consent",
+      "runtime": "docker",
+      "covers": [
+        "source.gate.atomic.docker.full.destroy"
+      ],
+      "source_components": [
+        "source.cmd_baha_control_plane_destroy_test_go",
+        "source.cmd_baha_runtime_destroy_impact_test_go"
+      ],
+      "selection_scope": "focused"
+    },
+    {
+      "id": "native/podman/full-destroy-consent",
+      "runtime": "podman",
+      "covers": [
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "source_components": [
+        "source.cmd_baha_control_plane_destroy_test_go",
+        "source.cmd_baha_runtime_destroy_impact_test_go"
       ],
       "selection_scope": "focused"
     }
