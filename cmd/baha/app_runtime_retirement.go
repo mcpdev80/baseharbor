@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
+	"os"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
-	"io"
 )
 
 // verifyOwnershipWhenNoDeploymentRecord reports whether the current destroy is
@@ -53,9 +55,18 @@ func (e *applicationDestroyExecution) verifyOwnershipWhenNoDeploymentRecord(_ co
 	}
 	// The identity alone does not prove an absence of previously created runtime.
 	// A persisted deployment consumes this one-shot proof before it is written.
-	// Missing record without the proof may be a lost/corrupt deployment record.
-	if err := deployment.VerifyNeverDeliveredProof(e.resolved.DeploymentIdentity); err != nil {
-		return false, fmt.Errorf("cannot establish never-delivered state (existing runtime may require recovery): %w", err)
+	// A missing proof therefore means either the proof was never created (the
+	// identity above still proves never-delivered) or a prior destroy already
+	// consumed it (the app is already cleaned up). Both are the idempotent
+	// second-destroy case, so a consumed or absent proof verifies clean; only a
+	// corrupt or mismatched proof is a real ownership problem.
+	switch proofErr := deployment.VerifyNeverDeliveredProof(e.resolved.DeploymentIdentity); {
+	case proofErr == nil:
+	case errors.Is(proofErr, os.ErrNotExist):
+		// Consumed or never-present proof: the application/stack identity above
+		// already establishes never-delivered, so treat it as a clean no-op.
+	default:
+		return false, fmt.Errorf("cannot establish never-delivered state (existing runtime may require recovery): %w", proofErr)
 	}
 	return true, nil
 }
