@@ -226,7 +226,52 @@ require amqp091-go v1.0.0
 	}
 }
 
+// noopWriter discards output for the guided-manifest probe.
 type noopWriter struct{}
+
+// TestMessagingQueuePreselectIsRedFirstOnBaseline asserts the 0428-291
+// red-first contract: this preselect regression must fail against the
+// unfixed guided path, where a positively identified RabbitMQ is never
+// preselected. The test asserts the detected instance is preselected; on the
+// pre-fix code the preselection is empty and the assertion fails. It is
+// CI-runnable (no external fixture), so the red baseline is proven through the
+// hosted check, not a local run.
+func TestMessagingQueuePreselectIsRedFirstOnBaseline(t *testing.T) {
+	root := t.TempDir()
+	// RabbitMQ compose service: classified as infrastructure messaging.
+	mustWriteWizardTestFile(t, filepath.Join(root, "compose.yaml"), `services:
+  api:
+    image: example/api
+  rabbitmq:
+    image: rabbitmq:3
+`)
+	withWizardTestDir(t, root)
+
+	d, err := detectAppProject(root)
+	if err != nil {
+		t.Fatalf("detectAppProject: %v", err)
+	}
+	// Positive detection supplies the instance name; the unfixed guided path
+	// hardcodes the messaging-queue default to none, so this assertion fails on
+	// the pre-fix baseline and passes only after the preselect fix.
+	if len(d.MessagingQueueInstances) == 0 {
+		t.Fatalf("positively identified messaging queue must be preselected (red-first baseline fails here)")
+	}
+
+	// "5" selects the Messaging Queue capability (number 5). The two leading
+	// newlines accept the application name and environment defaults; typing the
+	// detected instance name confirms the preselected default (confirming via
+	// Enter would yield no instances, so the detected name is echoed here).
+	reader := bufio.NewReader(strings.NewReader("\n\n5\nrabbitmq\n"))
+	selection, err := collectGuidedInitSelection(reader, &noopWriter{}, d)
+	if err != nil {
+		t.Fatalf("collectGuidedInitSelection: %v", err)
+	}
+	if strings.Join(selection.messagingQueueInstances, ",") != strings.Join(uniqueSorted(d.MessagingQueueInstances), ",") {
+		t.Fatalf("messaging queue must be preselected to the detected instance on the candidate path:\n got %v\nwant %v",
+			selection.messagingQueueInstances, d.MessagingQueueInstances)
+	}
+}
 
 func (noopWriter) Write(p []byte) (int, error) { return len(p), nil }
 
