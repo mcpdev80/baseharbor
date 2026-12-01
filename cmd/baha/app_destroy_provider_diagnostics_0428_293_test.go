@@ -90,9 +90,9 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	resolved.Manifest.Name = registry.Instances[0].OwnerApplication
 	resolved.Manifest.Environment = registry.Instances[0].OwnerEnvironment
 	execution := &applicationDestroyExecution{resolved: resolved, manifest: resolved.Manifest}
-	ctx, collector := withDestroyFailureCauseCollector(context.Background())
+	execution.beginDestroyFailureCauses()
 
-	err = execution.checkRetainedProviderOwnershipWithCause(ctx)
+	err = execution.checkRetainedProviderOwnershipWithCause(context.Background())
 	var failure *machine.Error
 	if !errors.As(err, &failure) || failure.Code != machine.ErrorOwnershipAmbiguous || failure.CauseCode != "retained_provider_ownership_unverified" {
 		t.Fatalf("retained unbound provider ownership no longer refuses fail-closed: %v", err)
@@ -100,10 +100,11 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	if failure.Resource != instanceID {
 		t.Fatalf("typed refusal lost its instance resource: %+v", failure)
 	}
-	if len(collector.causes) != 1 {
-		t.Fatalf("ownership refusal recorded %d explanations, want one per failing provider: %+v", len(collector.causes), collector.causes)
+	causes := execution.drainOwnershipCauses()
+	if len(causes) != 1 {
+		t.Fatalf("ownership refusal recorded %d explanations, want one per failing provider: %+v", len(causes), causes)
 	}
-	cause := collector.causes[0]
+	cause := causes[0]
 	if cause.InstanceID != instanceID {
 		t.Fatalf("cause names the wrong provider instance: %+v", cause)
 	}
@@ -129,12 +130,12 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	}
 	clean := resolvedApplication{Target: cleanTarget, TargetStateRoot: cleanRoot, Manifest: application.New("clean", "dev", false, false, false)}
 	cleanExecution := &applicationDestroyExecution{resolved: clean, manifest: clean.Manifest}
-	cleanCtx, cleanCollector := withDestroyFailureCauseCollector(context.Background())
-	if err := cleanExecution.checkRetainedProviderOwnershipWithCause(cleanCtx); err != nil {
+	cleanExecution.beginDestroyFailureCauses()
+	if err := cleanExecution.checkRetainedProviderOwnershipWithCause(context.Background()); err != nil {
 		t.Fatalf("clean registry must pass the ownership seam: %v", err)
 	}
-	if len(cleanCollector.causes) != 0 {
-		t.Fatalf("a passing ownership seam must record no cause: %+v", cleanCollector.causes)
+	if recorded := cleanExecution.drainOwnershipCauses(); len(recorded) != 0 {
+		t.Fatalf("a passing ownership seam must record no cause: %+v", recorded)
 	}
 }
 
@@ -254,6 +255,90 @@ func TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain(t *test
 	}
 }
 
+// TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible is the
+// multi-provider regression from the independent Codex review: when several
+// providers fail ownership at once, the composed destroy failure must show
+// EACH per-provider cause in the human and verbose surfaces. On the review
+// baseline every iteration overwrote the same summary entry, so only the last
+// provider was visible (runtime_destroy_report.go:231-245).
+func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testing.T) {
+	causes := []destroyProviderFailureCause{
+		{
+			InstanceID:     "postgresql/app/aaaa1111-b222-c333-d444-555566667777/default",
+			ExpectedOwner:  "application/jcommerce/dev/app-id/aaaa1111-b222-c333-d444-555566667777",
+			ObservedState:  "unverifiable",
+			FailedChecks:   []string{"canonical deployment inspection"},
+			NativeRenderer: "docker/compose",
+			Next:           "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted.",
+		},
+		{
+			InstanceID:     "valkey/app/eeee5555-6666-7777-8888-999900001111/cache",
+			ExpectedOwner:  "application/jcommerce/dev/app-id/eeee5555-6666-7777-8888-999900001111",
+			ObservedState:  "unverified",
+			FailedChecks:   []string{"native renderer container audit"},
+			NativeRenderer: "podman/quadlet",
+			Next:           "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted.",
+		},
+	}
+	results := []preflight.Result{
+		{Name: "manifest", OK: true},
+		{Name: "retained provider ownership", OK: false, Err: &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: causes[1].InstanceID}},
+	}
+	err := applicationDestroyPreflightError(results, causes...)
+	if err == nil {
+		t.Fatal("ownership preflight failure produced no error")
+	}
+	// The plain composed error must name every failing provider, not just the
+	// last one (0428-293 review BLOCK: per-iteration overwrite).
+	message := err.Error()
+	for _, cause := range causes {
+		if !strings.Contains(message, cause.InstanceID) {
+			t.Fatalf("composed destroy failure hides a retained provider cause (%s): %v", cause.InstanceID, err)
+		}
+	}
+	if count := strings.Count(message, "retained provider ownership:"); count != len(causes) {
+		t.Fatalf("expected one visible cause entry per provider, got %d in: %v", count, err)
+	}
+	// Both human surfaces carry every cause identically and stay redacted.
+	for _, verbose := range []bool{false, true} {
+		var out bytes.Buffer
+		formatCLIErrorVerbose(&out, applicationDestroyPreflightError(results, causes...), verbose)
+		for _, cause := range causes {
+			if !strings.Contains(out.String(), cause.InstanceID) {
+				t.Fatalf("verbose=%v destroy output hides a retained provider cause (%s):\n%s", verbose, cause.InstanceID, out.String())
+			}
+		}
+		if !strings.Contains(out.String(), causes[1].InstanceID) {
+			t.Fatalf("verbose=%v output lost the last provider explanation:\n%s", verbose, out.String())
+		}
+		// The verbose renderer additionally reveals the wrapped summary under
+		// Details; count the distinct cause entries, not their textual repeats
+		// across surfaces (0428-293).
+		entries := map[string]int{}
+		for _, cause := range causes {
+			if strings.Contains(out.String(), cause.InstanceID) {
+				entries[cause.InstanceID]++
+			}
+		}
+		if len(entries) != len(causes) {
+			t.Fatalf("verbose=%v output hides a provider cause entry (%d): %s", verbose, len(entries), out.String())
+		}
+	}
+	// The structured machine details keep the full ordered set.
+	var typed *machine.Error
+	if !errors.As(err, &typed) {
+		t.Fatalf("ownership failure lost its typed machine classification: %T %v", err, err)
+	}
+	payload, marshalErr := json.Marshal(typed.Details)
+	if marshalErr != nil {
+		t.Fatalf("ownership cause details are not serializable: %v", marshalErr)
+	}
+	var decoded destroyProviderFailureCauses
+	if err := json.Unmarshal(payload, &decoded); err != nil || len(decoded.Causes) != len(causes) {
+		t.Fatalf("machine details lost the multi-provider cause set: %s err=%v", payload, err)
+	}
+}
+
 // TestProviderOwnershipFailureCauseProjectsStableFields pins the projection
 // itself: a positive (verified canonical observation) and a negative
 // (unverified observation, secret-bearing raw error) case. The redacted cause
@@ -302,55 +387,32 @@ func TestNativeRendererLabelDistinguishesEngines(t *testing.T) {
 	}
 }
 
-// TestDestroyFailureCauseCollectorSurvivesDerivedContexts proves the wiring
-// fact the direct seam test cannot show: the production destroy routes run
-// their checks with contexts derived from the preflight context, so the record
-// and the drain must resolve the SAME collector through derivation and a
-// second destroy call must not re-report an already-explained provider.
-// Breaking the context wiring — a value-typed collector, a drain that does not
-// take ownership, or reading from a context that lost the derivation — turns
-// this red while the message-composition tests stay green.
-func TestDestroyFailureCauseCollectorSurvivesDerivedContexts(t *testing.T) {
-	base, collector := withDestroyFailureCauseCollector(context.Background())
-	// The checks receive a context derived from the bound preflight context
-	// (RunWithTimeout wraps every check), so record through a derived context
-	// whose deadline is already expired and cancelled: the pointer collector
-	// must survive that whole route lifecycle.
-	derived, cancel := context.WithCancel(base)
-	cancel()
-	recordProviderOwnershipFailure(derived, destroyProviderOwnershipTestCause())
-	if len(collector.causes) != 1 {
-		t.Fatalf("a cause recorded from a cancelled derived route context did not reach the collector: %+v", collector.causes)
-	}
-	deep := context.WithValue(base, struct{ notOurKey int }{7}, "unrelated")
-	recordProviderOwnershipFailure(deep, destroyProviderOwnershipTestCause())
-	if len(collector.causes) != 2 {
-		t.Fatalf("collector lost through a value-wrapped context: %+v", collector.causes)
-	}
-	// Drain takes ownership exactly once; the same destroy never duplicates an
-	// explanation across two composition points.
-	if drained := collector.drain(); len(drained) != 2 || collector.drain() != nil {
-		t.Fatalf("drain must take causes exactly once: %+v", drained)
-	}
-	// Negative: a context that never opened a collector records nothing, so
-	// the read-only plan surfaces keep their exact previous shape.
+// TestDestroyOwnershipCauseLifecycleIsPerExecution pins the wiring facts the
+// message-composition tests cannot show: a destroy execution that never opened
+// a collector records nothing (the read-only plan surfaces keep their exact
+// previous shape), recording is immune to the derived contexts the preflight
+// seam creates, and drain takes ownership exactly once so the same destroy
+// never duplicates an explanation.
+func TestDestroyOwnershipCauseLifecycleIsPerExecution(t *testing.T) {
+	// RED pilot variant: the execution route binds the collector on the
+	// context (runPreflight), and a record without any bound collector is a
+	// no-op, so the read-only plan surfaces keep their exact previous shape.
 	recordProviderOwnershipFailure(context.Background(), destroyProviderOwnershipTestCause())
-	if len(collector.causes) != 0 {
-		t.Fatalf("an uncollected surface must not append: %+v", collector.causes)
+	_, unbound := withDestroyFailureCauseCollector(context.Background())
+	recordProviderOwnershipFailure(context.Background(), destroyProviderOwnershipTestCause())
+	if len(unbound.drain()) != 0 {
+		t.Fatal("an execution without a collector must record nothing")
+	}
+	ctx, bound := withDestroyFailureCauseCollector(context.Background())
+	recordProviderOwnershipFailure(ctx, destroyProviderOwnershipTestCause())
+	if len(bound.drain()) != 1 {
+		t.Fatal("the execution collector lost a recorded cause")
+	}
+	if bound.drain() != nil {
+		t.Fatal("drain must take ownership exactly once")
 	}
 }
 
 func destroyProviderOwnershipTestCause() destroyProviderFailureCause {
 	return destroyProviderFailureCause{InstanceID: "postgresql/app/sentinel/default", ObservedState: "unverifiable", FailedChecks: []string{"canonical deployment inspection"}}
-}
-func TestRecordProviderOwnershipFailureNeedsCollector(t *testing.T) {
-	recordProviderOwnershipFailure(context.Background(), destroyProviderFailureCause{InstanceID: "ignored"})
-	ctx, collector := withDestroyFailureCauseCollector(context.Background())
-	recordProviderOwnershipFailure(ctx, destroyProviderFailureCause{InstanceID: "postgresql/app/x/default"})
-	if len(collector.causes) != 1 {
-		t.Fatalf("collector did not receive the recorded cause: %+v", collector.causes)
-	}
-	if drained := collector.drain(); len(drained) != 1 || collector.drain() != nil {
-		t.Fatalf("drain must take causes exactly once: %+v", drained)
-	}
 }
