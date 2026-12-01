@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/machine"
+	"github.com/mcpdev80/baseharbor/internal/preflight"
 )
 
 type ownedDestroyResource struct {
@@ -55,17 +58,10 @@ func withDestroyFailureCauseCollector(ctx context.Context) (context.Context, *de
 	return context.WithValue(ctx, destroyFailureCauseContextKey{}, collector), collector
 }
 
-func destroyFailureCauseCollectorFrom(ctx context.Context) *destroyFailureCauseCollector {
-	collector, _ := ctx.Value(destroyFailureCauseContextKey{}).(*destroyFailureCauseCollector)
-	return collector
-}
-
-// recordProviderOwnershipFailure stores one redacted cause for the running
-// destroy. Without a collector (read-only plan surfaces, MCP and HTTP routes)
-// it is a no-op, so their behavior stays unchanged.
-func recordProviderOwnershipFailure(ctx context.Context, cause destroyProviderFailureCause) {
-	if collector := destroyFailureCauseCollectorFrom(ctx); collector != nil {
-		collector.causes = append(collector.causes, cause)
+// record stores one redacted cause in the collector.
+func (c *destroyFailureCauseCollector) record(cause destroyProviderFailureCause) {
+	if c != nil {
+		c.causes = append(c.causes, cause)
 	}
 }
 
@@ -195,4 +191,70 @@ func recordDestroyResults(ctx context.Context, results []fullDestroyResult, comp
 	report.Results = append(report.Results, results...)
 	report.Preview = false
 	report.Destroyed = complete
+}
+
+func applicationDestroyPreflightError(results []preflight.Result, causes ...destroyProviderFailureCause) error {
+	failed := make([]string, 0)
+	for _, result := range results {
+		if result.OK {
+			continue
+		}
+		if len(causes) > 0 && result.Name == "retained provider ownership" {
+			// Never echo the raw provider error of the ownership check here:
+			// the per-provider summary below replaces it verbatim, which is
+			// what keeps verbose and non-verbose output equal and redacted
+			// (0428-293).
+			failed = append(failed, result.Name)
+			continue
+		}
+		detail := strings.TrimSpace(result.Detail)
+		if len(detail) > 200 {
+			detail = detail[:197] + "..."
+		}
+		if detail == "" {
+			failed = append(failed, result.Name)
+		} else {
+			failed = append(failed, result.Name+": "+detail)
+		}
+	}
+	// Explain a destroyed resource's owner failure per provider, not just with
+	// the generic check label (0428-293). The redacted instance summary uses
+	// stable identifiers only and is identical in verbose and non-verbose
+	// output; the structured set rides in machine.Error.Details so the JSON,
+	// MCP and HTTP surfaces carry the same facts.
+	explained := false
+	for _, result := range results {
+		if !result.OK && result.Name == "retained provider ownership" {
+			explained = true
+		}
+	}
+	for _, cause := range causes {
+		summary := fmt.Sprintf("retained provider ownership: instance %s expected owner %s observed %s failed checks [%s] renderer %s",
+			cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, strings.Join(cause.FailedChecks, ","), cause.NativeRenderer)
+		if len(summary) > 400 {
+			summary = summary[:397] + "..."
+		}
+		if explained {
+			// Replace the generic label with the explanation; the raw provider
+			// error text stays out of the composed summary (redaction).
+			for i, entry := range failed {
+				if strings.HasPrefix(entry, "retained provider ownership") {
+					failed[i] = summary
+					break
+				}
+			}
+		} else {
+			failed = append(failed, summary)
+		}
+	}
+	if len(failed) == 0 {
+		return errors.New("application destroy preflight failed; nothing was deleted")
+	}
+	err := fmt.Errorf("application destroy preflight failed; nothing was deleted (%s)", strings.Join(failed, "; "))
+	if len(causes) > 0 {
+		typed := machine.Classify(err)
+		typed.Details = destroyProviderFailureCauses{Causes: causes}
+		return typed
+	}
+	return err
 }
