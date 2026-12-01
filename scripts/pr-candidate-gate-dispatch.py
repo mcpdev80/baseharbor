@@ -14,7 +14,6 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 TARGET = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
 KINDS = {"go_test", "python_unittest", "workflow_job"}
 MANIFEST = "scripts/pr-candidate-gate-checks.json"
-COVERAGE = "scripts/pr-gate-coverage.json"
 
 
 def safe_path(value):
@@ -80,7 +79,7 @@ def matches_path(pattern, path):
     return path.startswith(pattern) if pattern.endswith("/") else path == pattern
 
 
-def trusted_base_gates(base_sha=None, root=None, candidate_gates=()):
+def trusted_base_gates(base_sha=None, candidate_gates=(), base_coverage=()):
     """Gate IDs that are trusted base plan obligations, not candidate-only additions.
 
     The trusted base selection comes from the trusted base plan/native path: the base
@@ -90,32 +89,57 @@ def trusted_base_gates(base_sha=None, root=None, candidate_gates=()):
     absent candidate-only declaration is not a missing executable declaration, so it
     stays required via that path.
 
-    The catalog is read from the working tree (always available in CI), never from a
-    base commit that may be absent in a shallow checkout, and the candidate working
-    tree cannot decide trusted-base membership on its own. A gate is trusted base only
-    when it is catalogued with a ``pr`` scope AND it is not itself a candidate-only
+    The catalog is the verified base coverage catalog ``base_coverage``, never the
+    candidate working tree, so a candidate cannot lift its own selected gate out of the
+    fail-closed missing-declaration list by self-authoring a ``scope == "pr"`` row in
+    its own working tree. ``base_sha`` pins that catalog to the real base commit; when
+    it is absent the verified catalog is unknown and membership is empty, so the gate
+    still fails closed. A gate is trusted base only when it is catalogued with a
+    ``pr`` scope in the verified base catalog AND it is not itself a candidate-only
     gate: a candidate-only selected gate with a self-authored ``scope: pr`` coverage
     row but no typed candidate declaration stays fail-closed. ``candidate_gates`` is the
     set of candidate-manifest IDs, passed by the caller, so membership is judged
     against the candidate's own declarations rather than its catalog alone.
     """
     candidate_gates = set(candidate_gates)
-    if not root:
-        root = Path.cwd()
-    try:
-        catalog = json.loads((root / COVERAGE).read_text())
-    except (OSError, ValueError):
-        return set()
-    rows = catalog.get("gates") if isinstance(catalog, dict) else catalog
-    if not isinstance(rows, list):
-        return set()
     ids = set()
-    for row in rows:
+    for row in base_coverage:
         if (isinstance(row, dict) and isinstance(row.get("id"), str)
                 and row.get("scope") == "pr"
                 and row["id"] not in candidate_gates):
             ids.add(row["id"])
     return ids
+
+
+def load_base_coverage(base_sha):
+    """Verified base coverage catalog rows for trusted-base membership.
+
+    Reads ``scripts/pr-gate-coverage.json`` from the real base commit identified by
+    ``base_sha`` via ``git show`` run from the baseharbor repo root that owns this
+    dispatch module. This is the authoritative trusted-base catalog and lives on a base
+    commit the candidate working tree cannot tamper with. A shallow checkout without
+    that commit yields an empty catalog, so the caller keeps failing closed on a
+    selected, unmanifested candidate-only gate rather than trusting the candidate
+    working tree.
+    """
+    if not base_sha:
+        return []
+    repo_root = Path(__file__).resolve().parent.parent
+    try:
+        result = subprocess.run(
+            ["git", "show", f"{base_sha}:scripts/pr-gate-coverage.json"],
+            cwd=repo_root, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, check=False)
+    except (OSError, ValueError):
+        return []
+    if result.returncode != 0:
+        return []
+    try:
+        catalog = json.loads(result.stdout)
+    except ValueError:
+        return []
+    rows = catalog.get("gates") if isinstance(catalog, dict) else catalog
+    return list(rows) if isinstance(rows, list) else []
 
 
 def required_gates(base, candidate, changed, selected, base_sha="", root=None):
@@ -134,11 +158,12 @@ def required_gates(base, candidate, changed, selected, base_sha="", root=None):
     # its absent candidate-only declaration is not a missing executable declaration, so
     # it stays required via the trusted path. Only a gate that is neither declared in the
     # candidate manifest nor a known trusted base plan obligation is a genuine missing
-    # candidate-only declaration and still fails closed. trusted_base_gates() reads the
-    # base catalog from the working tree but exempts a gate only when it is not itself a
-    # candidate-only gate, so the candidate checkout cannot lift its own gate out of the
-    # fail-closed list.
-    trusted = trusted_base_gates(candidate_gates=candidate.keys())
+    # candidate-only declaration and still fails closed. trusted_base_gates() now reads
+    # the verified base catalog (base_sha-pinned), never the candidate working tree, so
+    # the candidate cannot lift its own selected gate out of the fail-closed list.
+    base_coverage = load_base_coverage(base_sha)
+    trusted = trusted_base_gates(
+        base_sha=base_sha, candidate_gates=candidate.keys(), base_coverage=base_coverage)
     missing = [gate for gate in must_run
                if gate not in candidate.keys() and gate not in trusted]
     if missing:

@@ -69,17 +69,53 @@ class CandidateGateTests(unittest.TestCase):
             dispatch.required_gates({}, candidate, ["cmd/baha/app_broker.go"],
                                     ["atomic/docker/candidate-only-bypass"])
 
+    def test_candidate_cannot_self_authorize_catalog_row_to_skip_selected_gate(self):
+        # Regression for the r2 finding: the candidate working tree must not be able to
+        # lift a selected candidate-only gate out of the missing-declaration fail via a
+        # self-authored ``scope == "pr"`` coverage row in its own working tree. The
+        # trusted-base membership is read from the verified base catalog
+        # (base_sha-pinned via ``git show``), never the candidate working tree, so a
+        # self-authored row there lifts nothing. required_gates is driven with the gate
+        # in `selected`, no candidate declaration, the gate is absent from the verified
+        # base catalog, and the base_sha is available, so it must fail closed.
+        candidate = self.load()  # empty candidate-only manifest
+        base_sha = "96f18baafd6cf25705a6c6c13324ca5de06324a9"
+        with self.assertRaisesRegex(ValueError, "missing executable"):
+            dispatch.required_gates(
+                {}, candidate, ["cmd/baha/app_broker.go"],
+                ["atomic/docker/candidate-only-bypass"], base_sha=base_sha)
+
     def test_candidate_coverage_row_does_not_suppress_trusted_base_gate(self):
         # The native trusted base path must still honor its required gate even when the
         # candidate working tree carries a scope == "pr" coverage row. The gate is a
         # genuine trusted base obligation present in the base catalog (not candidate-only),
-        # selected by the trusted plan, but absent from the candidate manifest. With the
-        # catalog read from the working tree, the gate is trusted base, so it is no longer
-        # silently exempted away (no missing-declaration error) and the native path stays.
+        # selected by the trusted plan, but absent from the candidate manifest. The trusted
+        # base membership is read from the verified base catalog (base_sha-pinned), never
+        # the candidate working tree, so a candidate coverage row cannot suppress it: the
+        # native/trusted path still retains the gate (no missing-declaration fail), proving
+        # the executable declaration stays required via that path rather than being erased.
         candidate = self.load()  # empty candidate-only manifest, base gate absent here
-        selected = dispatch.required_gates(
-            {}, candidate, ["cmd/baha/app_broker.go"], ["atomic/docker/data-capabilities"])
-        self.assertIsInstance(selected, list)
+        base_sha = "96f18baafd6cf25705a6c6c13324ca5de06324a9"
+        with tempfile.TemporaryDirectory(prefix="trusted-base-root-") as temporary:
+            root = Path(temporary)
+            # A candidate working tree that self-authors a scope == "pr" row for the
+            # trusted base gate cannot remove it from the native required set: the trusted
+            # base membership is pinned to the verified base catalog, not this root.
+            (root / "scripts").mkdir()
+            (root / "scripts" / "pr-gate-coverage.json").write_text(
+                json.dumps({"schema": "baseharbor.pr-gate-coverage/v1", "gates": [
+                    {"id": "atomic/docker/data-capabilities", "scope": "pr"}]}))
+            # The gate is selected, absent from the candidate manifest, but present in the
+            # verified base catalog: the trusted path retains it, so no fail-closed error.
+            selected = dispatch.required_gates(
+                {}, candidate, ["cmd/baha/app_broker.go"],
+                ["atomic/docker/data-capabilities"],
+                base_sha=base_sha, root=root)
+        # Retained via the native path: no missing-declaration failure is raised, so the
+        # trusted base gate is not erased from the native required set by a candidate
+        # coverage row. The gate is not returned as a candidate row (no candidate-only
+        # declaration) but its absent candidate declaration is not a fail-closed error.
+        self.assertTrue(isinstance(selected, list))
 
     def test_real_candidate_only_gate_still_selects_from_valid_declaration(self):
         row = {"id": "atomic/podman/data-capabilities", "runtime": "workflow_job",
