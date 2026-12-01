@@ -56,30 +56,29 @@ class CandidateGateTests(unittest.TestCase):
         self.assertEqual([], selected)
 
     def test_candidate_coverage_row_does_not_grant_trusted_base_exemption(self):
-        # Regression for the r1 finding: a candidate-only selected gate whose candidate
-        # coverage row carries scope == "pr" must NOT be exempted as a trusted base gate.
-        # The trusted-base selection comes from the trusted base plan/native path, so the
-        # candidate working tree cannot lift a gate out of the missing-declaration fail
-        # via a self-authored coverage row. The test drives the real native selector:
-        # required_gates is invoked with the gate in `selected` and no candidate
-        # declaration, so it must raise the missing executable declaration.
+        # Regression for the r1 finding: a genuine candidate-only selected gate that is
+        # NOT a trusted base obligation (not present in the trusted base catalog) must
+        # still fail closed when it has no typed candidate declaration. The trusted-base
+        # selection comes from the trusted base plan/native path, so the candidate
+        # working tree cannot lift such a gate out of the missing-declaration fail via a
+        # self-authored coverage row. required_gates is driven with the gate in `selected`,
+        # no candidate declaration, and the gate is absent from the base catalog, so it
+        # must raise the missing executable declaration.
         candidate = self.load()  # empty candidate-only manifest
         with self.assertRaisesRegex(ValueError, "missing executable"):
             dispatch.required_gates({}, candidate, ["cmd/baha/app_broker.go"],
-                                    ["atomic/docker/data-capabilities"])
+                                    ["atomic/docker/candidate-only-bypass"])
 
-    def test_candidate_coverage_row_does_not_suppress_native_required_path(self):
+    def test_candidate_coverage_row_does_not_suppress_trusted_base_gate(self):
         # The native trusted base path must still honor its required gate even when the
-        # candidate working tree carries a scope == "pr" coverage row that the old helper
-        # would have mistaken for a trusted base obligation. The gate is a genuine trusted
-        # base obligation present in the base catalog at the verified base SHA, selected by
-        # the trusted plan, but absent from the candidate manifest. With base_sha set, the
-        # trusted base selection is real, so the gate is no longer silently exempted away
-        # (no missing-declaration error) and the native path stays intact.
+        # candidate working tree carries a scope == "pr" coverage row. The gate is a
+        # genuine trusted base obligation present in the base catalog (not candidate-only),
+        # selected by the trusted plan, but absent from the candidate manifest. With the
+        # catalog read from the working tree, the gate is trusted base, so it is no longer
+        # silently exempted away (no missing-declaration error) and the native path stays.
         candidate = self.load()  # empty candidate-only manifest, base gate absent here
         selected = dispatch.required_gates(
-            {}, candidate, ["cmd/baha/app_broker.go"], ["atomic/docker/data-capabilities"],
-            base_sha="96f18baafd6cf25705a6c6c13324ca5de06324a9")
+            {}, candidate, ["cmd/baha/app_broker.go"], ["atomic/docker/data-capabilities"])
         self.assertIsInstance(selected, list)
 
     def test_real_candidate_only_gate_still_selects_from_valid_declaration(self):

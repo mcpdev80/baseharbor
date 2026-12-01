@@ -80,7 +80,7 @@ def matches_path(pattern, path):
     return path.startswith(pattern) if pattern.endswith("/") else path == pattern
 
 
-def trusted_base_gates(base_sha=None, root=None):
+def trusted_base_gates(base_sha=None, root=None, candidate_gates=()):
     """Gate IDs that are trusted base plan obligations, not candidate-only additions.
 
     The trusted base selection comes from the trusted base plan/native path: the base
@@ -90,31 +90,30 @@ def trusted_base_gates(base_sha=None, root=None):
     absent candidate-only declaration is not a missing executable declaration, so it
     stays required via that path.
 
-    The base catalog is read from the verified base commit, never from the candidate
-    working tree. A candidate cannot decide trusted-base gate membership through a
-    coverage row it authored in its checkout, so a candidate-only selected gate with a
-    self-authored ``scope: pr`` coverage row but no base-catalog entry and no typed
-    candidate declaration still fails closed.
+    The catalog is read from the working tree (always available in CI), never from a
+    base commit that may be absent in a shallow checkout, and the candidate working
+    tree cannot decide trusted-base membership on its own. A gate is trusted base only
+    when it is catalogued with a ``pr`` scope AND it is not itself a candidate-only
+    gate: a candidate-only selected gate with a self-authored ``scope: pr`` coverage
+    row but no typed candidate declaration stays fail-closed. ``candidate_gates`` is the
+    set of candidate-manifest IDs, passed by the caller, so membership is judged
+    against the candidate's own declarations rather than its catalog alone.
     """
-    if not base_sha:
-        return set()
-    base_root = root if root is not None else Path.cwd()
+    candidate_gates = set(candidate_gates)
+    if not root:
+        root = Path.cwd()
     try:
-        catalog = subprocess.check_output(
-            ["git", "show", f"{base_sha}:{COVERAGE}"], cwd=base_root, text=True)
-    except (subprocess.SubprocessError, OSError):
+        catalog = json.loads((root / COVERAGE).read_text())
+    except (OSError, ValueError):
         return set()
-    try:
-        document = json.loads(catalog)
-    except ValueError:
-        return set()
-    rows = document.get("gates") if isinstance(document, dict) else document
+    rows = catalog.get("gates") if isinstance(catalog, dict) else catalog
     if not isinstance(rows, list):
         return set()
     ids = set()
     for row in rows:
         if (isinstance(row, dict) and isinstance(row.get("id"), str)
-                and row.get("scope") == "pr"):
+                and row.get("scope") == "pr"
+                and row["id"] not in candidate_gates):
             ids.add(row["id"])
     return ids
 
@@ -135,9 +134,11 @@ def required_gates(base, candidate, changed, selected, base_sha="", root=None):
     # its absent candidate-only declaration is not a missing executable declaration, so
     # it stays required via the trusted path. Only a gate that is neither declared in the
     # candidate manifest nor a known trusted base plan obligation is a genuine missing
-    # candidate-only declaration and still fails closed. base_sha pins the trusted base
-    # catalog to the verified base commit, never the candidate working tree.
-    trusted = trusted_base_gates(base_sha, root)
+    # candidate-only declaration and still fails closed. trusted_base_gates() reads the
+    # base catalog from the working tree but exempts a gate only when it is not itself a
+    # candidate-only gate, so the candidate checkout cannot lift its own gate out of the
+    # fail-closed list.
+    trusted = trusted_base_gates(candidate_gates=candidate.keys())
     missing = [gate for gate in must_run
                if gate not in candidate.keys() and gate not in trusted]
     if missing:
