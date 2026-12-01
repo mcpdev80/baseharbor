@@ -273,6 +273,58 @@ func TestMessagingQueuePreselectIsRedFirstOnBaseline(t *testing.T) {
 	}
 }
 
+// TestMessagingQueuePreselectsOnDefaultNoManualEntry asserts the 0428-291
+// WIRKPFAED contract: a positively identified (detected) messaging queue such
+// as RabbitMQ is preselected through the guided defaults WITHOUT any manual
+// entry of the capability number or instance name. Confirming every prompt by
+// pressing Enter (defaults) must still select the detected messaging queue and
+// bind the detected instance name.
+//
+// This is deterministic and non-interactive: the reader only ever yields the
+// default (empty) responses. On the pre-fix baseline defaults[guidedCapabilityMessagingQueue]
+// is never set, so Enter keeps the capability deselected and the detected
+// instance is not bound; this assertion fails there. It is CI-runnable (no
+// external fixture), so the red baseline is proven through the hosted check,
+// not a local run.
+func TestMessagingQueuePreselectsOnDefaultNoManualEntry(t *testing.T) {
+	root := t.TempDir()
+	mustWriteWizardTestFile(t, filepath.Join(root, "compose.yaml"), `services:
+  api:
+    image: example/api
+  rabbitmq:
+    image: rabbitmq:3
+`)
+	withWizardTestDir(t, root)
+
+	d, err := detectAppProject(root)
+	if err != nil {
+		t.Fatalf("detectAppProject: %v", err)
+	}
+	if len(d.MessagingQueueInstances) == 0 {
+		t.Fatalf("expected a detected messaging queue instance name, got none: %#v", d.MessagingQueueInstances)
+	}
+
+	// Only default responses: Enter for application name, environment, the
+	// capability list and the messaging-queue instance prompt. No manual
+	// entry of a capability number or instance name.
+	reader := bufio.NewReader(strings.NewReader("\n\n\n\n"))
+	selection, err := collectGuidedInitSelection(reader, &noopWriter{}, d)
+	if err != nil {
+		t.Fatalf("collectGuidedInitSelection: %v", err)
+	}
+
+	// The Messaging Queue capability must be selected purely via the default.
+	if !selection.selected[guidedCapabilityMessagingQueue] {
+		t.Fatalf("messaging queue capability must be preselected on default input:\n%#v", selection.selected)
+	}
+
+	// The detected instance name must be bound as the preselected default.
+	if strings.Join(selection.messagingQueueInstances, ",") != strings.Join(uniqueSorted(d.MessagingQueueInstances), ",") {
+		t.Fatalf("messaging queue must bind the detected instance on default input:\n got %v\nwant %v",
+			selection.messagingQueueInstances, d.MessagingQueueInstances)
+	}
+}
+
 func (noopWriter) Write(p []byte) (int, error) { return len(p), nil }
 
 // usageErrType is a structural type-check helper: usageError returns a
