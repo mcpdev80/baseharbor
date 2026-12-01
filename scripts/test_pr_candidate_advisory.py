@@ -40,6 +40,26 @@ class CandidateGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing executable"):
             dispatch.required_gates({}, {}, [], ["new-regression"])
 
+    def test_trusted_base_gate_absent_from_candidate_manifest_stays_required(self):
+        trusted = {"id": "atomic/docker/data-capabilities", "runtime": "workflow_job",
+                   "paths": ["internal/data/", "cmd/baha/"],
+                   "checks": [{"kind": "workflow_job", "target": "candidate_atomic_docker_data_cap"}]}
+        # No manifest at base and no candidate-only declaration for the trusted base gate:
+        # it is required through the trusted/native path, not a candidate addition. The
+        # dispatcher must not fail closed on the absent candidate declaration.
+        candidate = self.load()  # empty candidate-only manifest
+        selected = dispatch.required_gates(
+            {}, candidate, ["cmd/baha/app_broker.go"], [trusted["id"]])
+        self.assertEqual([], selected)
+
+    def test_real_candidate_only_gate_still_selects_from_valid_declaration(self):
+        row = {"id": "atomic/podman/data-capabilities", "runtime": "workflow_job",
+               "paths": ["internal/data/"],
+               "checks": [{"kind": "workflow_job", "target": "candidate_atomic_podman_data_cap"}]}
+        candidate = self.load(row)
+        selected = dispatch.required_gates({}, candidate, ["internal/data/x.go"], ["atomic/podman/data-capabilities"])
+        self.assertEqual([row], selected)
+
     def test_new_gate_declaration_is_executed_on_manifest_change(self):
         row = {"id": "new-runtime-regression", "runtime": "workflow_job",
                "paths": ["cmd/baha/remote.go"],

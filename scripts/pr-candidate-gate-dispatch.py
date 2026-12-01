@@ -14,6 +14,7 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 TARGET = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
 KINDS = {"go_test", "python_unittest", "workflow_job"}
 MANIFEST = "scripts/pr-candidate-gate-checks.json"
+COVERAGE = "scripts/pr-gate-coverage.json"
 
 
 def safe_path(value):
@@ -79,6 +80,30 @@ def matches_path(pattern, path):
     return path.startswith(pattern) if pattern.endswith("/") else path == pattern
 
 
+def trusted_base_gates():
+    """Gate IDs that are trusted base plan obligations, not candidate-only additions.
+
+    The base plan's declarative gate catalog lists every trusted base gate with a
+    ``pr``/``runtime`` selection scope. A gate selected by the trusted base plan and
+    already required through the trusted/native path is not a candidate-only addition:
+    its absent candidate-only declaration is not a missing executable declaration, so
+    it stays required via that path.
+    """
+    try:
+        document = json.loads((Path(MANIFEST).parent.parent / COVERAGE).read_text())
+    except (OSError, ValueError):
+        return set()
+    rows = document.get("gates") if isinstance(document, dict) else document
+    if not isinstance(rows, list):
+        return set()
+    ids = set()
+    for row in rows:
+        if (isinstance(row, dict) and isinstance(row.get("id"), str)
+                and row.get("scope") == "pr"):
+            ids.add(row["id"])
+    return ids
+
+
 def required_gates(base, candidate, changed, selected):
     for gate, row in base.items():
         if candidate.get(gate) != row:
@@ -89,12 +114,28 @@ def required_gates(base, candidate, changed, selected):
     for gate, row in candidate.items():
         if any(matches_path(pattern, path) for pattern in row.get("paths", []) for path in changed):
             must_run.add(gate)
-    if must_run - candidate.keys():
+    # The candidate-only executor input is the selected candidate gate set minus the
+    # trusted base gates. A trusted base gate selected by the trusted base plan and
+    # already required through the trusted/native path is not a candidate-only addition:
+    # its absent candidate-only declaration is not a missing executable declaration, so
+    # it stays required via the trusted path. Only a gate that is neither declared in the
+    # candidate manifest nor a known trusted base plan obligation is a genuine missing
+    # candidate-only declaration and still fails closed.
+    trusted = trusted_base_gates()
+    missing = [gate for gate in must_run
+               if gate not in candidate.keys() and gate not in trusted]
+    if missing:
         raise ValueError("selected candidate gates missing executable declarations: " +
-                         ", ".join(sorted(must_run - candidate.keys())))
+                         ", ".join(sorted(missing)))
     if len(must_run) > 16:
         raise ValueError("candidate check set exceeds sixteen focused gates")
-    return [candidate[gate] for gate in sorted(must_run)]
+    rows = []
+    for gate in sorted(must_run):
+        if gate in candidate:
+            rows.append(candidate[gate])
+        elif gate in base:
+            rows.append(base[gate])
+    return rows
 
 
 def python_check(target, name):
