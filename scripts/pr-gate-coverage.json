@@ -159,25 +159,28 @@
       "id": "source.internal_deployment_config_mutation_test_go",
       "path": "internal/deployment/config_mutation_test.go",
       "surfaces": [
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle"
-      ]
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
     },
     {
       "id": "source.internal_deployment_config_mutation_readpath_parity_test_go",
       "path": "internal/deployment/config_mutation_readpath_parity_test.go",
       "surfaces": [
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle"
-      ]
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
     },
     {
       "id": "source.internal_deployment_target_id_go",
       "path": "internal/deployment/target_id.go",
       "surfaces": [
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle"
-      ]
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
     },
     {
       "id": "source.cmd_baha_app_status_collect_go",
