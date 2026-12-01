@@ -1,8 +1,18 @@
 #!/usr/bin/env python3
 """Select normal release checks from the candidate-owned catalog."""
 import argparse
+import fnmatch
+import importlib.util
 import json
+import os
+import re
+import subprocess
+import tempfile
 from pathlib import Path
+
+DEMO_REPORT_PATH = 'scripts/report.sh'
+PERSES_RUNTIME = 'native/docker/perses-runtime-smoke'
+HA_OBSERVABILITY = {'ha/docker/observability', 'ha/podman/observability'}
 
 STATIC = ['config-matrix', 'init', 'mcp', 'agent', 'shell-ux', 'ci-fast-check']
 LIGHT = ['guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation', 'failure', 'full-destroy']
@@ -17,18 +27,38 @@ INTEGRATION = {'integration/static/public-contracts', 'integration/static/config
                  for name in ['core-bootstrap', 'coreless-lifecycle', 'remote-target'])}
 
 
+def applicable_releases(inventory, tag):
+    active = {tag}
+    parents = inventory.get('inherit_affected_gate_coverage', {})
+    previous = tag
+    while previous in parents:
+        previous = parents[previous]
+        if previous not in inventory['releases'] or previous in active:
+            raise ValueError('invalid inherited release gate coverage for ' + tag)
+        active.add(previous)
+    return active
+
+
+def available_gates(inventory, tag):
+    active = applicable_releases(inventory, tag)
+    return {row['id'] for row in inventory['gates'] if active.intersection(row.get('required_for', []))}
+
+
 def select(inventory, tag, requested=''):
     if not isinstance(inventory, dict) or tag not in inventory.get('releases', []):
         raise ValueError('release is absent from the candidate check catalog')
     rows = inventory.get('gates')
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ValueError('invalid check catalog')
-    required = [row['id'] for row in rows if tag in row.get('required_for', [])]
+    active = applicable_releases(inventory, tag)
+    required = [row['id'] for row in rows if active.intersection(row.get('required_for', []))]
     if not required or len(required) != len(set(required)):
         raise ValueError('empty or duplicate required checks')
-    selected = required if not requested else requested.split(',')
+    if not requested:
+        raise ValueError('supply an explicit gate selection or derive it from the release diff')
+    selected = [] if requested == 'none' else requested.split(',')
     if (any(not key or key.strip() != key for key in selected) or
-            len(selected) != len(set(selected)) or not set(selected) <= set(required)):
+            len(selected) != len(set(selected)) or not set(selected) <= available_gates(inventory, tag)):
         raise ValueError('selected checks must be unique exact required check IDs')
     keys = set(selected)
     result = {'adoption': [g for g in ADOPTION if 'adoption/' + g in keys],
@@ -49,16 +79,192 @@ def select(inventory, tag, requested=''):
     return result
 
 
+def git(*args, cwd=None):
+    return subprocess.check_output(['git', *args], cwd=cwd)
+
+
+def changed_paths(base, head, cwd=None):
+    return [os.fsdecode(p) for p in git('diff', '--no-renames', '--name-only', '-z',
+                                         base, head, cwd=cwd).split(b'\0') if p]
+
+
+def release_core_routes(path, impact):
+    routes = [row['gates'] for row in impact.get('release_core_routes', [])
+              if any(fnmatch.fnmatchcase(path, pattern) for pattern in row['paths'])]
+    if any(fnmatch.fnmatchcase(path, pattern)
+           for patterns in impact.get('ha_observability_inputs', {}).values()
+           for pattern in patterns):
+        routes.append(HA_OBSERVABILITY)
+    return routes
+
+
+def load_coverage_resolver():
+    resolver = Path(__file__).with_name('validate-pr-gate-coverage.py')
+    spec = importlib.util.spec_from_file_location('coverage', resolver)
+    validator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(validator)
+    return validator
+
+
+def affected_gates(paths, demo_paths, inventory, tag, coverage, impact, demo_overrides=None,
+                   core_exclusions=None):
+    validator = load_coverage_resolver()
+    allowed = available_gates(inventory, tag)
+    demo_overrides = demo_overrides or {}
+    core_exclusions = core_exclusions or {}
+    gate_ids, unresolved = validator.resolve_covered_gates(
+        [path for path in paths if path not in core_exclusions], coverage)
+    selected = set(gate_ids)
+    unresolved = set(validator.runtime_unowned(unresolved))
+    unmapped = set()
+    for path in paths:
+        routes = release_core_routes(path, impact)
+        targets = {gate for route in routes for gate in route}
+        if path in impact['core']:
+            targets.update(impact['core'][path])
+        elif not routes and path in unresolved and not any(fnmatch.fnmatchcase(path, pattern)
+                                                           for pattern in impact['safe_core_paths']):
+            unmapped.add(path)
+        elif not routes and path.startswith(('deploy/', 'spec/', 'contracts/')) and not (
+                path not in unresolved and validator.resolve_covered_gates([path], coverage)[0]):
+            if path.startswith(('spec/', 'contracts/')):
+                targets.add('integration/static/public-contracts')
+            else:
+                unmapped.add(path)
+        if path in core_exclusions:
+            covered, _ = validator.resolve_covered_gates([path], coverage)
+            targets.update(covered)
+            targets.difference_update(core_exclusions[path])
+        if '*' in targets:
+            unmapped.add(path)
+        else:
+            selected.update(targets)
+    for path in demo_paths:
+        if path in demo_overrides or path in impact['demo']:
+            targets = demo_overrides.get(path, impact['demo'].get(path))
+            if '*' in targets:
+                unmapped.add('Demo:' + path)
+            else:
+                selected.update(targets)
+        elif any(fnmatch.fnmatchcase(path, pattern) for pattern in impact['safe_demo_paths']):
+            continue
+        elif path.startswith('tests/') and '/' in path.removeprefix('tests/'):
+            leaf = path.split('/')[1]
+            matches = {g for g in allowed if g.split('/')[-1] == leaf}
+            if matches:
+                selected.update(matches)
+            else:
+                unmapped.add('Demo:' + path)
+        else:
+            unmapped.add('Demo:' + path)
+    if unmapped:
+        raise ValueError('release impact needs precise routing: ' + ', '.join(sorted(unmapped)))
+    return sorted(allowed & selected)
+
+
+def reviewed_transitions(paths, from_ref, to_ref, routes, cwd=None):
+    """Use reviewed routes only when both Git blob identities match."""
+    matches = {}
+    for path in paths:
+        route = routes.get(path)
+        if not route:
+            continue
+        try:
+            old = git('rev-parse', '--verify', '--quiet', f'{from_ref}:{path}', cwd=cwd).decode().strip()
+            new = git('rev-parse', '--verify', '--quiet', f'{to_ref}:{path}', cwd=cwd).decode().strip()
+        except subprocess.CalledProcessError:
+            continue
+        candidates = route.get('to_blobs', [route.get('to_blob')])
+        if old == route['from_blob'] and new in candidates:
+            matches[path] = route['gates']
+    return matches
+
+
+def requires_demo_reporting(demo_paths):
+    return DEMO_REPORT_PATH in demo_paths
+
+
+def requires_perses_runtime(paths, coverage):
+    return PERSES_RUNTIME in load_coverage_resolver().resolve_native_checks(paths, coverage)
+
+
+def requires_workflow_ci(paths):
+    return any(path.startswith(('.github/workflows/', 'scripts/')) or
+               path == '.github/actionlint.yaml' for path in paths)
+
+
+def plan_release(inventory, tag, base_tag, demo_ref):
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?', base_tag):
+        raise ValueError('prior published release tag is missing or invalid')
+    if not re.fullmatch(r'[0-9a-f]{40}', demo_ref):
+        raise ValueError('Demo pin is missing or invalid')
+    base = git('rev-parse', base_tag + '^{commit}').decode().strip()
+    paths = changed_paths(base, 'HEAD')
+    old_demo = git('show', base + ':docs/releases/' + base_tag + '.demo-ref').decode().strip()
+    if not re.fullmatch(r'[0-9a-f]{40}', old_demo):
+        raise ValueError('prior published release Demo pin is invalid')
+    root = Path(__file__).parent
+    coverage = json.loads((root / 'pr-gate-coverage.json').read_text())
+    impact = json.loads((root / 'pre-release-runtime-impact.json').read_text())
+    demo_paths, demo_overrides = [], {}
+    if demo_ref != old_demo:
+        with tempfile.TemporaryDirectory(prefix='baseharbor-demo-diff-') as folder:
+            git('init', '--quiet', cwd=folder)
+            git('fetch', '--quiet', '--no-tags',
+                'https://github.com/mcpdev80/baseharbor-demo.git', old_demo, demo_ref, cwd=folder)
+            demo_paths = changed_paths(old_demo, demo_ref, cwd=folder)
+            demo_overrides = reviewed_transitions(
+                demo_paths, old_demo, demo_ref, impact.get('reviewed_demo_changes', {}), cwd=folder)
+    core_exclusions = reviewed_transitions(
+        paths, base, 'HEAD', impact.get('reviewed_core_gate_exclusions', {}))
+    gates = affected_gates(paths, demo_paths, inventory, tag, coverage, impact,
+                           demo_overrides, core_exclusions)
+    if any(p.endswith('.consumer-pins.json') for p in paths):
+        applicable = {r['id'] for r in inventory['gates'] if tag in r['required_for']}
+        mapped = {g for g in applicable if g.startswith('integration/') and
+                  g.endswith(('/remote-target', '/live-console'))}
+        if not mapped:
+            raise ValueError('consumer pin changed without a release integration route')
+        gates = sorted(set(gates) | mapped)
+    return {
+        'paths': paths,
+        'demo_paths': demo_paths,
+        'gates': gates,
+        'demo_reporting_required': requires_demo_reporting(demo_paths),
+        'perses_required': requires_perses_runtime(paths, coverage),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tag', required=True)
-    parser.add_argument('--only-gates', default='')
+    parser.add_argument('--only-gates')
+    parser.add_argument('--base-tag')
+    parser.add_argument('--demo-ref')
     args = parser.parse_args()
     inventory = json.loads(Path(__file__).with_name('release-requirements.json').read_text())
     try:
-        selection = select(inventory, args.tag, args.only_gates)
-    except ValueError as exc:
+        plan = {}
+        selection_arg = args.only_gates
+        if args.base_tag:
+            if args.only_gates is not None:
+                raise ValueError('release qualification cannot override the required selection')
+            plan = plan_release(inventory, args.tag, args.base_tag, args.demo_ref or '')
+            selection_arg = ','.join(plan['gates']) or 'none'
+        selection = select(inventory, args.tag, selection_arg)
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(2, f'Pre-Release gate selection failed: {exc}\n')
+    paths = plan.get('paths', [])
+    print('selected_gates=' + selection_arg)
+    print('demo_changed_paths=' + json.dumps(plan.get('demo_paths', []), separators=(',', ':')))
+    print('demo_reporting_required=' + str(plan.get('demo_reporting_required', False)).lower())
+    print('perses_required=' + str(plan.get('perses_required', False)).lower())
+    print('go_required=' + str(any(p.endswith('.go') or p in ('go.mod', 'go.sum') for p in paths)).lower())
+    print('docs_required=' + str(any(p.startswith('docs/') or p.startswith('requirements-docs')
+                                     or p.startswith('mkdocs') or p in ('README.md', 'CHANGELOG.md')
+                                     for p in paths)).lower())
+    print('workflow_required=' + str(requires_workflow_ci(paths)).lower())
+    print('changed_paths=' + json.dumps(paths, separators=(',', ':')))
     for name, values in selection.items():
         print(name + '=' + json.dumps(values, separators=(',', ':')))
         print(name + '_count=' + str(len(values)))
