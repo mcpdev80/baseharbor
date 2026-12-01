@@ -223,7 +223,121 @@ func newApplicationDestroyExecution(ctx context.Context, store application.Store
 	}, nil
 }
 
+// checkRetainedProviderOwnershipWithCause keeps the fail-closed refusal of the
+// shared ownership seam (0428-286) and explains it: for every retained provider
+// instance whose ownership could not be verified it records one redacted
+// per-provider cause — instance ID, expected owner, observed canonical state,
+// the failed verification channels and a safe next step — on the destroy
+// failure-cause collector (0428-293). The cause arrives identically for verbose
+// and non-verbose runs and through JSON and human output; raw provider error
+// text never leaves this function.
+func (e *applicationDestroyExecution) checkRetainedProviderOwnershipWithCause(ctx context.Context) error {
+	registry, err := (capability.RegistryStore{Path: filepath.Join(e.resolved.TargetStateRoot, "provider-registry.json")}).Load()
+	if err != nil {
+		return err
+	}
+	// The refusal keeps the shared seam's exact identity so existing owners of
+	// the typed error (0428-286) stay byte-compatible; the explanation below
+	// adds the per-provider detail on top (0428-293).
+	refusal := &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Message: "Retained provider ownership could not be verified through its canonical deployment and native renderer.", Next: "Inspect the existing owner and retry; runtime and data ownership remain available."}
+	var firstErr error
+	for _, instance := range registry.Instances {
+		if instance.Scope != capability.ScopeApplication || instance.OwnerApplicationID != e.resolved.Manifest.ApplicationID || (instance.OwnerEnvironment != "" && instance.OwnerEnvironment != e.resolved.Manifest.Environment) {
+			continue
+		}
+		if len(registry.BindingsForProviderInstance(instance.ID)) != 0 {
+			continue
+		}
+		facts := observeApplicationProviderFacts(ctx, e.resolved)
+		fact, verified := facts[instance.ID]
+		if verified && (fact.State == application.ProviderRunning || fact.State == application.ProviderStoppedOwned) && fact.Containers.Value != nil {
+			continue
+		}
+		if firstErr == nil {
+			// Fail closed exactly like the shared seam (0428-286): the FIRST
+			// unverified instance refuses the destroy, naming its instance ID.
+			// Every failing instance still records its own explanation, so one
+			// destroy reports all affected providers at once (0428-293).
+			named := *refusal
+			named.Resource = instance.ID
+			firstErr = &named
+		}
+		recordProviderOwnershipFailure(ctx, e.redactedProviderOwnershipCause(instance, fact, verified))
+	}
+	return firstErr
+}
+
+// redactedProviderOwnershipCause projects ONE unverified retained instance
+// into the stable diagnostic fields. Everything here is a bounded identifier
+// from the registry or the closed observation vocabulary: instance ID,
+// application owner (the destroyed application's own identity), canonical
+// state, and which verification channels failed. No filesystem path, provider
+// command output, error text or credential value is included (0428-293).
+func (e *applicationDestroyExecution) redactedProviderOwnershipCause(instance capability.ProviderInstance, fact application.ProviderFact, observed bool) destroyProviderFailureCause {
+	failed := []string{}
+	if !observed {
+		failed = append(failed, "canonical deployment inspection")
+	} else {
+		switch fact.State {
+		case application.ProviderRunning, application.ProviderStoppedOwned:
+		default:
+			failed = append(failed, "canonical deployment inspection")
+		}
+	}
+	if fact.Containers.Value == nil {
+		failed = append(failed, "native renderer container audit")
+	}
+	// The renderer follows the provider implementation selected for this
+	// Target, so the cause states WHICH native renderer should have owned the
+	// canonical resources. The observation source stays in the closed
+	// vocabulary of the container audit fields only. An unknown engine gets
+	// no renderer claim at all rather than a guessed one.
+	return providerOwnershipFailureCause(nil, expectedDestroyOwnerLabel(e.resolved), nativeRendererLabel(targetRuntimeKindForDestroy(e.resolved), instance), failed, fact.State, instance.ID)
+}
+
+// targetRuntimeKindForDestroy reports the configured engine of the Target
+// without touching the live runtime, so recording a cause never adds a new
+// failure channel.
+func targetRuntimeKindForDestroy(resolved resolvedApplication) bhruntime.ProviderKind {
+	return bhruntime.ProviderKind(strings.TrimSpace(resolved.Target.RuntimeProvider))
+}
+
+// expectedDestroyOwnerLabel names the owner the retained resource was expected
+// to have, using only the application identity fields the destroy plan already
+// displays.
+func expectedDestroyOwnerLabel(resolved resolvedApplication) string {
+	owner := "application/" + resolved.Manifest.Name + "/" + resolved.Manifest.Environment
+	if resolved.Manifest.ApplicationID != "" {
+		owner += "/app-id/" + resolved.Manifest.ApplicationID
+	}
+	return owner
+}
+
+// nativeRendererLabel reports the provider renderer that should own the
+// canonical resources, from the engine and provider kind identifiers only:
+// e.g. "docker/compose" or "podman/quadlet". No command output is included.
+func nativeRendererLabel(runtimeKind bhruntime.ProviderKind, instance capability.ProviderInstance) string {
+	switch runtimeKind {
+	case bhruntime.ProviderPodman:
+		return "podman/quadlet"
+	case bhruntime.ProviderDocker:
+		return "docker/compose"
+	default:
+		// Never guess an engine: report the provider family and mark the
+		// renderer as not resolvable instead of claiming a wrong one.
+		return string(instance.Provider.Kind) + "/renderer-unresolved"
+	}
+}
+
 func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
+	// Bind one failure-cause collector to this preflight run so the ownership
+	// seam can explain WHICH provider failed WHICH verification while the
+	// refusal itself stays unchanged (0428-293). runPreflight is the single
+	// funnel of the destroy and retirement routes (both the standalone app
+	// destroy and the installation destroy child go through it), so the
+	// collector covers all of them and its causes are drained exactly once
+	// after the checks below.
+	ctx, _ = withDestroyFailureCauseCollector(ctx)
 	// Reject a changed installation before any provider cleanup can begin.
 	selected := withTargetOverride(ctx, e.resolved.Target.Name)
 	if _, _, err := applicationCoreTarget(selected); err != nil {
@@ -251,7 +365,7 @@ func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
 	}
 	if !e.incompleteInventory {
 		checks = append(checks, preflight.Check{Name: "retained provider ownership", Run: func(ctx context.Context) error {
-			return checkRetainedApplicationProviderOwnership(ctx, e.resolved)
+			return e.checkRetainedProviderOwnershipWithCause(ctx)
 		}})
 	}
 	if composeRequired {
@@ -352,18 +466,35 @@ func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
 	}
 
 	results, ok := preflight.RunWithTimeout(ctx, checks, 30*time.Second)
+	var causes []destroyProviderFailureCause
+	if collector := destroyFailureCauseCollectorFrom(ctx); collector != nil {
+		// Drain through the context the checks actually received. The checks
+		// ran inside the derived contexts of RunWithTimeout, whose cancel
+		// functions were already called, so the PARENT read below is the live
+		// one; the same destroy never duplicates a cause because drain takes
+		// ownership exactly once.
+		causes = collector.drain()
+	}
 	renderPreflightUX(e.term, results)
 	if !ok {
-		return applicationDestroyPreflightError(results)
+		return applicationDestroyPreflightError(results, causes...)
 	}
 	e.excludeManagedInfrastructureVolumes()
 	return nil
 }
 
-func applicationDestroyPreflightError(results []preflight.Result) error {
+func applicationDestroyPreflightError(results []preflight.Result, causes ...destroyProviderFailureCause) error {
 	failed := make([]string, 0)
 	for _, result := range results {
 		if result.OK {
+			continue
+		}
+		if len(causes) > 0 && result.Name == "retained provider ownership" {
+			// Never echo the raw provider error of the ownership check here:
+			// the per-provider summary below replaces it verbatim, which is
+			// what keeps verbose and non-verbose output equal and redacted
+			// (0428-293).
+			failed = append(failed, result.Name)
 			continue
 		}
 		detail := strings.TrimSpace(result.Detail)
@@ -376,10 +507,46 @@ func applicationDestroyPreflightError(results []preflight.Result) error {
 			failed = append(failed, result.Name+": "+detail)
 		}
 	}
+	// Explain a destroyed resource's owner failure per provider, not just with
+	// the generic check label (0428-293). The redacted instance summary uses
+	// stable identifiers only and is identical in verbose and non-verbose
+	// output; the structured set rides in machine.Error.Details so the JSON,
+	// MCP and HTTP surfaces carry the same facts.
+	explained := false
+	for _, result := range results {
+		if !result.OK && result.Name == "retained provider ownership" {
+			explained = true
+		}
+	}
+	for _, cause := range causes {
+		summary := fmt.Sprintf("retained provider ownership: instance %s expected owner %s observed %s failed checks [%s] renderer %s",
+			cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, strings.Join(cause.FailedChecks, ","), cause.NativeRenderer)
+		if len(summary) > 400 {
+			summary = summary[:397] + "..."
+		}
+		if explained {
+			// Replace the generic label with the explanation; the raw provider
+			// error text stays out of the composed summary (redaction).
+			for i, entry := range failed {
+				if strings.HasPrefix(entry, "retained provider ownership") {
+					failed[i] = summary
+					break
+				}
+			}
+		} else {
+			failed = append(failed, summary)
+		}
+	}
 	if len(failed) == 0 {
 		return errors.New("application destroy preflight failed; nothing was deleted")
 	}
-	return fmt.Errorf("application destroy preflight failed; nothing was deleted (%s)", strings.Join(failed, "; "))
+	err := fmt.Errorf("application destroy preflight failed; nothing was deleted (%s)", strings.Join(failed, "; "))
+	if len(causes) > 0 {
+		typed := machine.Classify(err)
+		typed.Details = destroyProviderFailureCauses{Causes: causes}
+		return typed
+	}
+	return err
 }
 
 func (e *applicationDestroyExecution) renderDeletePlan() error {
