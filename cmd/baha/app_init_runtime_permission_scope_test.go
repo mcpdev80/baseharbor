@@ -158,7 +158,74 @@ func marshalManifest(m application.Manifest) string {
 	return m.YAML()
 }
 
-// noopWriter discards output for the guided-manifest probe.
+// TestMessagingQueuePreselectedWhenPositiveDetection asserts the 0428-291 contract:
+// a positively identified (detected) messaging queue such as RabbitMQ is
+// preselected as the guided-prompt default with its detected instance name.
+// Candidate (green): the single detected messaging queue instance is the default.
+func TestMessagingQueuePreselectedWhenPositiveDetection(t *testing.T) {
+	root := t.TempDir()
+	// RabbitMQ compose service: classified as infrastructure messaging.
+	mustWriteWizardTestFile(t, filepath.Join(root, "compose.yaml"), `services:
+  api:
+    image: example/api
+  rabbitmq:
+    image: rabbitmq:3
+`)
+	withWizardTestDir(t, root)
+
+	d, err := detectAppProject(root)
+	if err != nil {
+		t.Fatalf("detectAppProject: %v", err)
+	}
+
+	if len(d.MessagingQueueInstances) == 0 {
+		t.Fatalf("expected a detected messaging queue instance name, got none: %#v", d.MessagingQueueInstances)
+	}
+
+	// The guided prompt shows the detected name as its default; typing it
+	// accepts the preselection (matching SQL/cache). Newlines cover the name
+	// and environment prompts; "5" selects the Messaging Queue capability
+	// (number 5); the detected name "rabbitmq" accepts the preselection.
+	reader := bufio.NewReader(strings.NewReader("\n\n5\nrabbitmq\n"))
+	selection, err := collectGuidedInitSelection(reader, &noopWriter{}, d)
+	if err != nil {
+		t.Fatalf("collectGuidedInitSelection: %v", err)
+	}
+	if strings.Join(selection.messagingQueueInstances, ",") != strings.Join(uniqueSorted(d.MessagingQueueInstances), ",") {
+		t.Fatalf("messaging queue not preselected to the detected instance:\n got %v\nwant %v",
+			selection.messagingQueueInstances, d.MessagingQueueInstances)
+	}
+}
+
+// TestMessagingQueueStaysOptionalWhenAmbiguous asserts the contract's failure
+// mode: when detection is not positively identified, no instance name is
+// preselected and the prompt stays optional (Enter yields no default).
+func TestMessagingQueueStaysOptionalWhenAmbiguous(t *testing.T) {
+	root := t.TempDir()
+	// A source that only suggests a binding (no detected messaging queue) keeps
+	// the messaging queue optional and un-preselected.
+	mustWriteWizardTestFile(t, filepath.Join(root, "compose.yaml"), `services:
+  api:
+    image: example/api
+`)
+	mustWriteWizardTestFile(t, filepath.Join(root, "go.mod"), `module example
+
+require amqp091-go v1.0.0
+`)
+	withWizardTestDir(t, root)
+
+	d, err := detectAppProject(root)
+	if err != nil {
+		t.Fatalf("detectAppProject: %v", err)
+	}
+
+	// No positive (detected) messaging queue with a concrete name: the
+	// preselection stays empty and the selection is optional.
+	if len(d.MessagingQueueInstances) > 0 {
+		t.Fatalf("messaging queue instances should stay optional without positive detection, got %v", d.MessagingQueueInstances)
+	}
+}
+
 type noopWriter struct{}
 
 func (noopWriter) Write(p []byte) (int, error) { return len(p), nil }

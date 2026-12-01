@@ -106,7 +106,13 @@ func collectGuidedInitSelection(reader *bufio.Reader, out io.Writer, d appProjec
 		}
 	}
 	if selection.selected[guidedCapabilityMessagingQueue] {
-		selection.messagingQueueInstances, err = promptServiceInstances(reader, out, "Messaging queue", nil)
+		if len(d.MessagingQueueInstances) > 0 {
+			// Visible reasoning: a positive (detected) messaging queue such as
+			// RabbitMQ is preselected as the default so the developer can
+			// confirm or override it. The prompt stays optional (Enter = none).
+			fmt.Fprintf(out, "Detected messaging queue instance (for example RabbitMQ): %s\n", strings.Join(d.MessagingQueueInstances, ", "))
+		}
+		selection.messagingQueueInstances, err = promptServiceInstances(reader, out, "Messaging queue", d.MessagingQueueInstances)
 		if err != nil {
 			return selection, err
 		}

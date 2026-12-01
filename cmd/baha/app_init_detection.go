@@ -74,6 +74,11 @@ func detectAppProject(root string) (appProjectDetection, error) {
 			return appProjectDetection{}, err
 		}
 		d.WorkloadProtocols = analysis.WorkloadProtocols
+		// A positive (detected) compose messaging service such as RabbitMQ is
+		// preselected with its detected name, mirroring SQL/cache. Only the
+		// compose-classified messaging services are carried here, so an
+		// ambiguous or unrouted service never becomes a guessed default.
+		d.MessagingQueueInstances = append(d.MessagingQueueInstances, analysis.MessagingServices...)
 		policies, err := repositoryinspect.ReadComposeSecretSourcePolicies(root, d.Compose)
 		if err != nil {
 			return appProjectDetection{}, err
@@ -174,6 +179,15 @@ func detectAppProject(root string) (appProjectDetection, error) {
 			}
 		case "logs":
 			d.LogsSuggested = d.LogsSuggested || detected || suggested
+		case "messaging.queue":
+			// A detected messaging queue (for example RabbitMQ) declared via an
+			// AMQP/RABBITMQ binding carries its intent name. Only a positively
+			// identified (ConfidenceDetected) finding with a concrete name is
+			// carried: a nameless or suggested message leaves the selection
+			// optional and un-guessed (see 0428-291).
+			if detected && finding.Name != "" {
+				d.MessagingQueueInstances = append(d.MessagingQueueInstances, finding.Name)
+			}
 		case "runtime-api":
 			d.RuntimeAPI = d.RuntimeAPI || detected
 		}
@@ -181,6 +195,7 @@ func detectAppProject(root string) (appProjectDetection, error) {
 	d.EnvFiles = uniqueSorted(d.EnvFiles)
 	d.SQLInstances = uniqueSorted(d.SQLInstances)
 	d.CacheInstances = uniqueSorted(d.CacheInstances)
+	d.MessagingQueueInstances = uniqueSorted(d.MessagingQueueInstances)
 	d.OTLPSignals = uniqueSorted(d.OTLPSignals)
 	for capabilityID, operations := range d.RuntimePermissions {
 		d.RuntimePermissions[capabilityID] = uniqueSorted(operations)
