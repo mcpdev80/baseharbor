@@ -9,6 +9,9 @@
     "v0.4.27",
     "v0.4.28"
   ],
+  "inherit_affected_gate_coverage": {
+    "v0.4.28": "v0.4.27"
+  },
   "gates": [
     {
       "id": "atomic/static/config-matrix",

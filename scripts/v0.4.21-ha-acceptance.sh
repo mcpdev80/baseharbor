@@ -20,11 +20,20 @@ run_acceptance() {
   local package="$4"
   local test_name="$5"
   local timeout="$6"
+  local log
+  log="$(mktemp)"
 
   echo "::group::HA · $group · $label · $runtime"
   reset_runtime
-  env "$env_name=$env_value" \
-    go test -p 1 "$package" -run "^${test_name}$" -count=1 -timeout "$timeout" -v
+  if ! env "$env_name=$env_value" \
+    go test -p 1 "$package" -run "^${test_name}$" -count=1 -timeout "$timeout" -v | tee "$log" \
+      || ! grep -Eq "^=== RUN[[:space:]]+$test_name$" "$log" \
+      || ! grep -Eq "^--- PASS: $test_name([[:space:]]|$)" "$log"; then
+    rm -f "$log"
+    echo "Required HA case did not execute successfully: $test_name" >&2
+    return 1
+  fi
+  rm -f "$log"
   reset_runtime
   echo "::endgroup::"
 }
@@ -75,15 +84,26 @@ case "$group" in
       ./internal/identityprovider TestKeycloakHARuntimeFailoverAcceptanceInCI 18m
     ;;
   observability)
+    for provider in otel prometheus loki tempo; do
+      bash "$0" "observability-$provider"
+    done
+    ;;
+  observability-otel)
     run_acceptance "OpenTelemetry Collector" \
       BASEHARBOR_OTEL_HA_ACCEPTANCE 1 \
       ./internal/telemetry TestOTelHARuntimeFailoverAcceptanceInCI 12m
+    ;;
+  observability-prometheus)
     run_acceptance "Prometheus" \
       BASEHARBOR_PROMETHEUS_HA_ACCEPTANCE 1 \
       ./internal/metrics TestPrometheusHARuntimeFailoverAcceptanceInCI 12m
+    ;;
+  observability-loki)
     run_acceptance "Loki" \
       BASEHARBOR_LOKI_HA_ACCEPTANCE 1 \
       ./internal/logs TestLokiHARuntimeFailoverAcceptanceInCI 12m
+    ;;
+  observability-tempo)
     run_acceptance "Tempo" \
       BASEHARBOR_TEMPO_HA_ACCEPTANCE 1 \
       ./internal/traces TestTempoHARuntimeFailoverAcceptanceInCI 18m
