@@ -1435,6 +1435,28 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS + CLI_CHECKS)
             selected.update(('integration/docker/coreless-lifecycle',
                              'integration/podman/coreless-lifecycle'))
+        elif path in ('internal/application/provider_change_consent.go',
+                      'cmd/baha/control_plane_destroy.go',
+                      'cmd/baha/runtime_destroy_impact.go',
+                      'cmd/baha/control_plane_destroy_test.go',
+                      'cmd/baha/runtime_destroy_impact_test.go'):
+            # Card 0428-330 unified the "owned volumes permanently lost" data-loss
+            # consequence across both destructive scopes (full-destroy and selected
+            # Core --delete-data) via one shared DestructiveDataLossTag const. The
+            # wording/consent change re-prefixes the "after" text of both scopes but
+            # changes neither deletion scope. The affected sources and the shared tag
+            # are declared in scripts/pr-gate-coverage.json with the existing
+            # atomic/*/full-destroy native gates, which run the real destroy-consent
+            # path on both Docker and rootless Podman/Quadlet. This handler sits
+            # BEFORE the internal/application/ and cmd/baha/ catch-alls so the
+            # consent-surface change resolves (selecting the existing full-destroy
+            # gates) instead of falling through to application-implementation or
+            # cli-unresolved-runtime-impact and blocking PR Selected checks
+            # (#1255 precedent).
+            area = 'destroy-data-loss-vocabulary'
+            require(CODE_CHECKS)
+            selected.add('atomic/docker/full-destroy')
+            selected.add('atomic/podman/full-destroy')
         elif path.startswith('cmd/baha/') and path.endswith('.go'):
             area = 'cli-unresolved-runtime-impact'
             require(CODE_CHECKS)
