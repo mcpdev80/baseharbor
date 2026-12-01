@@ -80,18 +80,33 @@ def matches_path(pattern, path):
     return path.startswith(pattern) if pattern.endswith("/") else path == pattern
 
 
-def trusted_base_gates():
+def trusted_base_gates(base_sha=None, root=None):
     """Gate IDs that are trusted base plan obligations, not candidate-only additions.
 
-    The base plan's declarative gate catalog lists every trusted base gate with a
-    ``pr``/``runtime`` selection scope. A gate selected by the trusted base plan and
-    already required through the trusted/native path is not a candidate-only addition:
-    its absent candidate-only declaration is not a missing executable declaration, so
-    it stays required via that path.
+    The trusted base selection comes from the trusted base plan/native path: the base
+    catalog at ``target_base_sha`` lists every trusted base gate with a ``pr``/
+    ``runtime`` selection scope. A gate selected by the trusted base plan and already
+    required through the trusted/native path is not a candidate-only addition: its
+    absent candidate-only declaration is not a missing executable declaration, so it
+    stays required via that path.
+
+    The base catalog is read from the verified base commit, never from the candidate
+    working tree. A candidate cannot decide trusted-base gate membership through a
+    coverage row it authored in its checkout, so a candidate-only selected gate with a
+    self-authored ``scope: pr`` coverage row but no base-catalog entry and no typed
+    candidate declaration still fails closed.
     """
+    if not base_sha:
+        return set()
+    base_root = root if root is not None else Path.cwd()
     try:
-        document = json.loads((Path(MANIFEST).parent.parent / COVERAGE).read_text())
-    except (OSError, ValueError):
+        catalog = subprocess.check_output(
+            ["git", "show", f"{base_sha}:{COVERAGE}"], cwd=base_root, text=True)
+    except (subprocess.SubprocessError, OSError):
+        return set()
+    try:
+        document = json.loads(catalog)
+    except ValueError:
         return set()
     rows = document.get("gates") if isinstance(document, dict) else document
     if not isinstance(rows, list):
@@ -104,7 +119,7 @@ def trusted_base_gates():
     return ids
 
 
-def required_gates(base, candidate, changed, selected):
+def required_gates(base, candidate, changed, selected, base_sha="", root=None):
     for gate, row in base.items():
         if candidate.get(gate) != row:
             raise ValueError("candidate removed or changed a required gate definition: " + gate)
@@ -120,8 +135,9 @@ def required_gates(base, candidate, changed, selected):
     # its absent candidate-only declaration is not a missing executable declaration, so
     # it stays required via the trusted path. Only a gate that is neither declared in the
     # candidate manifest nor a known trusted base plan obligation is a genuine missing
-    # candidate-only declaration and still fails closed.
-    trusted = trusted_base_gates()
+    # candidate-only declaration and still fails closed. base_sha pins the trusted base
+    # catalog to the verified base commit, never the candidate working tree.
+    trusted = trusted_base_gates(base_sha, root)
     missing = [gate for gate in must_run
                if gate not in candidate.keys() and gate not in trusted]
     if missing:
