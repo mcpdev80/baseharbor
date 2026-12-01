@@ -115,16 +115,17 @@ def load_base_coverage(base_sha):
     """Verified base coverage catalog rows for trusted-base membership.
 
     Reads ``scripts/pr-gate-coverage.json`` from the real base commit identified by
-    ``base_sha`` via ``git show`` run from the baseharbor repo root that owns this
-    dispatch module. This is the authoritative trusted-base catalog and lives on a base
-    commit the candidate working tree cannot tamper with. A shallow checkout without
-    that commit yields an empty catalog, so the caller keeps failing closed on a
-    selected, unmanifested candidate-only gate rather than trusting the candidate
-    working tree.
+    ``base_sha`` via ``git show``. ``git show`` runs from the process working
+    directory, which is the checked-out baseharbor repository in CI (the candidate job
+    runs there with ``--repository .``) and the baseharbor worktree in local checks.
+    This is the authoritative trusted-base catalog and lives on a base commit the
+    candidate working tree cannot tamper with. A shallow checkout without that commit
+    yields an empty catalog, so the caller keeps failing closed on a selected,
+    unmanifested candidate-only gate rather than trusting the candidate working tree.
     """
     if not base_sha:
         return []
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = Path.cwd()
     try:
         result = subprocess.run(
             ["git", "show", f"{base_sha}:scripts/pr-gate-coverage.json"],
