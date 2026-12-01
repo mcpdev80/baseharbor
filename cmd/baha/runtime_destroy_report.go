@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/machine"
+	"github.com/mcpdev80/baseharbor/internal/preflight"
 )
 
 type ownedDestroyResource struct {
@@ -53,26 +56,6 @@ type destroyFailureCauseCollector struct {
 func withDestroyFailureCauseCollector(ctx context.Context) (context.Context, *destroyFailureCauseCollector) {
 	collector := &destroyFailureCauseCollector{}
 	return context.WithValue(ctx, destroyFailureCauseContextKey{}, collector), collector
-}
-
-// destroyFailureCauseCollectorFrom reads the collector carried by a destroy
-// context; a nil context records nothing (read-only surfaces, unit seams) and
-// never panics (0428-293).
-func destroyFailureCauseCollectorFrom(ctx context.Context) *destroyFailureCauseCollector {
-	if ctx == nil {
-		return nil
-	}
-	collector, _ := ctx.Value(destroyFailureCauseContextKey{}).(*destroyFailureCauseCollector)
-	return collector
-}
-
-// recordProviderOwnershipFailure stores one redacted cause for the running
-// destroy. Without a collector (read-only plan surfaces, MCP and HTTP routes)
-// it is a no-op, so their behavior stays unchanged.
-func recordProviderOwnershipFailure(ctx context.Context, cause destroyProviderFailureCause) {
-	if collector := destroyFailureCauseCollectorFrom(ctx); collector != nil {
-		collector.record(cause)
-	}
 }
 
 // record stores one redacted cause in the collector.
@@ -210,37 +193,95 @@ func recordDestroyResults(ctx context.Context, results []fullDestroyResult, comp
 	report.Destroyed = complete
 }
 
-// beginDestroyFailureCauses opens the per-execution failure-cause collector.
-// Without an active collector (for example the read-only plan surfaces) the
-// record helpers below stay no-ops, so their previous shape stays unchanged
-// (0428-293).
-func (e *applicationDestroyExecution) beginDestroyFailureCauses() {
-	e.ownershipCauses = &destroyFailureCauseCollector{}
-}
-
-// drainOwnershipCauses takes the collected explanations out of the execution,
-// falling back to the preflight context collector of the base route so no
-// cause is lost on either path (0428-293).
-func (e *applicationDestroyExecution) drainOwnershipCauses() []destroyProviderFailureCause {
-	if e.ownershipCauses == nil {
-		return nil
-	}
-	causes := e.ownershipCauses.drain()
-	if len(causes) == 0 {
-		if collector := destroyFailureCauseCollectorFrom(e.destroyContext); collector != nil {
-			causes = collector.drain()
+func applicationDestroyPreflightError(results []preflight.Result, causes ...destroyProviderFailureCause) error {
+	failed := make([]string, 0)
+	for _, result := range results {
+		if result.OK {
+			continue
+		}
+		if len(causes) > 0 && result.Name == "retained provider ownership" {
+			// Never echo the raw provider error of the ownership check here:
+			// the per-provider summary below replaces it verbatim, which is
+			// what keeps verbose and non-verbose output equal and redacted
+			// (0428-293).
+			failed = append(failed, result.Name)
+			continue
+		}
+		detail := strings.TrimSpace(result.Detail)
+		if len(detail) > 200 {
+			detail = detail[:197] + "..."
+		}
+		if detail == "" {
+			failed = append(failed, result.Name)
+		} else {
+			failed = append(failed, result.Name+": "+detail)
 		}
 	}
-	return causes
+	// Explain a destroyed resource's owner failure per provider, not just with
+	// the generic check label (0428-293). The redacted instance summary uses
+	// stable identifiers only and is identical in verbose and non-verbose
+	// output; the structured set rides in machine.Error.Details so the JSON,
+	// MCP and HTTP surfaces carry the same facts.
+	explained := false
+	for _, result := range results {
+		if !result.OK && result.Name == "retained provider ownership" {
+			explained = true
+		}
+	}
+	for i, cause := range causes {
+		summary := fmt.Sprintf("retained provider ownership: instance %s expected owner %s observed %s failed checks [%s] renderer %s",
+			cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, strings.Join(cause.FailedChecks, ","), cause.NativeRenderer)
+		if len(summary) > 400 {
+			summary = summary[:397] + "..."
+		}
+		if explained && i == 0 {
+			// Replace the generic label with the FIRST explanation; the raw
+			// provider error text stays out of the composed summary (redaction).
+			// Every later provider APPENDS its own entry, so a multi-provider
+			// failure never collapses to the last provider (0428-293 review).
+			replaced := false
+			for j, entry := range failed {
+				if strings.HasPrefix(entry, "retained provider ownership") {
+					failed[j] = summary
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				failed = append(failed, summary)
+			}
+		} else {
+			failed = append(failed, summary)
+		}
+	}
+	if len(failed) == 0 {
+		return errors.New("application destroy preflight failed; nothing was deleted")
+	}
+	err := fmt.Errorf("application destroy preflight failed; nothing was deleted (%s)", strings.Join(failed, "; "))
+	if len(causes) > 0 {
+		typed := machine.Classify(err)
+		typed.Details = destroyProviderFailureCauses{Causes: causes}
+		return typed
+	}
+	return err
 }
 
-// recordProviderOwnershipCause stores one redacted cause on the active
-// collectors: the context-bound collector of the destroy route and, when the
-// execution opened one, the execution collector too. Drain routes keep each
-// cause exactly once (0428-293).
-func (e *applicationDestroyExecution) recordProviderOwnershipCause(ctx context.Context, cause destroyProviderFailureCause) {
-	recordProviderOwnershipFailure(ctx, cause)
-	if e.ownershipCauses != nil {
-		e.ownershipCauses.record(cause)
+// destroyFailureCauseCollectorFrom reads the collector carried by a destroy
+// context; a nil context resolves to no collector (read-only surfaces, unit
+// seams) (0428-293).
+func destroyFailureCauseCollectorFrom(ctx context.Context) *destroyFailureCauseCollector {
+	if ctx == nil {
+		return nil
+	}
+	collector, _ := ctx.Value(destroyFailureCauseContextKey{}).(*destroyFailureCauseCollector)
+	return collector
+}
+
+// recordProviderOwnershipFailure stores one redacted cause in the collector
+// bound to the running destroy context. Without a collector it is a no-op, so
+// the read-only and remote surfaces keep their previous shape (0428-293).
+func recordProviderOwnershipFailure(ctx context.Context, cause destroyProviderFailureCause) {
+	if collector := destroyFailureCauseCollectorFrom(ctx); collector != nil {
+		collector.record(cause)
 	}
 }
