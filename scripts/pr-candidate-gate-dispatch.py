@@ -203,18 +203,27 @@ def required_gates(base, candidate, changed, selected, base_sha="", base_selecte
                           and row.get("native") is True}
     rows = []
     for gate in sorted(must_run):
-        if gate in candidate:
-            # The verbatim rule above already pinned this copy to the base row; a
-            # candidate declaration keeps its exact routing (head behaviour intact).
-            rows.append(candidate[gate])
-        elif gate in base:
-            rows.append(base[gate])
-        elif gate in trusted:
+        if gate in trusted:
+            # The r6 fix (r5 verdict, dispatch.py:205-209): the NATIVE route wins
+            # ALWAYS for trusted-base-selected IDs. A candidate re-declaration of a
+            # base-selected ID is additive only — it may add routing for genuinely
+            # candidate-only IDs, but it can never steal or divert the native executor
+            # row of a trusted gate. The pre-fix loop returned the candidate row
+            # verbatim, so a valid candidate_* workflow job could replace the native
+            # routing; here the verified selection forces the concrete native row and
+            # the candidate target is ignored. This holds regardless of checkout depth
+            # (native_obligations is computed from the verified base inputs alone).
             rows.append({"id": gate, "runtime": "workflow_job", "paths": [],
                          "checks": [{"kind": "workflow_job",
                                      "target": ("pr_native_selected"
                                                 if gate in native_obligations
                                                 else "pr_runtime_selected")}]})
+        elif gate in candidate:
+            # Genuinely candidate-only now: the verified base selection never carried
+            # this ID, so the candidate declaration keeps its exact routing.
+            rows.append(candidate[gate])
+        elif gate in base:
+            rows.append(base[gate])
     # The trusted-first routing above never erases a retained gate; additionally, a
     # selected gate that is neither trusted nor declared fails closed instead of
     # vanishing between the two routings.

@@ -222,14 +222,20 @@ class CandidateGateTests(unittest.TestCase):
             dispatch.required_gates(
                 {gate: base_row}, self.load(altered), [], [],
                 base_sha=base_sha, base_selected=[gate])
-        # Routing rows never duplicate: a selected gate reaches exactly one routing —
-        # the candidate declaration when present (verbatim-checked), the native
-        # executor witness otherwise — asserted as an exact set union.
+        # Routing rows never duplicate: a selected gate reaches exactly one routing.
+        # The r6 fix forces the NATIVE executor witness for a trusted-base-selected
+        # gate even when the candidate manifest copies it verbatim (the pre-fix loop
+        # returned the candidate copy's target verbatim, so a candidate_* target
+        # could steal the native routing). The candidate copy is additive only and
+        # never diverts a trusted gate; asserted as an exact native row union.
         declared = self.load(base_row)
         both = dispatch.required_gates(
             {gate: base_row}, declared, [], [gate],
             base_sha=base_sha, base_selected=[gate])
-        self.assertEqual([base_row], both)
+        native_expected = {"id": gate, "runtime": "workflow_job", "paths": [],
+                           "checks": [{"kind": "workflow_job",
+                                       "target": "pr_runtime_selected"}]}
+        self.assertEqual([native_expected], both)
         self.assertEqual({gate}, {row["id"] for row in both})
         self.assertEqual(set(), dispatch.required_gates.native_retained)
 
@@ -306,10 +312,14 @@ class CandidateGateTests(unittest.TestCase):
                                          ["scripts/pr-candidate-gate-checks.json"],
                                          [gate], base_sha="", base_selected=base_selected)
         # Exact routing rows (not isinstance): the gate still reaches a native
-        # executor witness — pr_native_selected here (a native-path obligation).
-        self.assertEqual([base_row], routed)
+        # executor witness. The r6 fix forces the NATIVE route for every
+        # trusted-base-selected ID regardless of the candidate copy: this
+        # plan-selected gate is not a native_path obligation, so it routes to
+        # pr_runtime_selected (the r5 comment's "native-path obligation" wording was
+        # describing the pre-fix copy's own target, now corrected by the r6 fix).
+        self.assertEqual([gate], [row["id"] for row in routed])
+        self.assertEqual("pr_runtime_selected", routed[0]["checks"][0]["target"])
         self.assertEqual({gate}, {row["id"] for row in routed})
-        self.assertEqual("pr_native_selected", routed[0]["checks"][0]["target"])
         # The trusted base plan keeps the gate required: no vanish between routings.
         # With a catalog unreadable (empty read) the verified plan selection alone
         # keeps the gate required AND executed — the r5 retention in shallow CI.
@@ -322,6 +332,49 @@ class CandidateGateTests(unittest.TestCase):
         self.assertEqual({base_selected2}, {row["id"] for row in rows})
         self.assertIn(rows[0]["checks"][0]["target"],
                       {"pr_native_selected", "pr_runtime_selected"})
+
+    def test_r6_diverted_candidate_route_never_beats_native_routing(self):
+        # Befund (r6 contract, dispatch.py:205-209): the NATIVE route wins ALWAYS for
+        # trusted-base-selected IDs. A candidate manifest line that copies a
+        # base-selected ID with its own valid candidate_* workflow job target is
+        # additive only — it must be forced back onto the native executor witness,
+        # never return the diverted target. This is the missing regression the r5
+        # verdict left out: the r5 test set its candidate row back to
+        # pr_native_selected, so it never exercised a *diverted* candidate route.
+        # Pre-fix this is red (the diverted target wins); the isolated repro
+        # .evidence/w503/scripts/r5-bug-repro.py proves exactly that.
+        gate = "atomic/docker/data-capabilities"
+        diverted = {"id": gate, "runtime": "workflow_job", "paths": ["internal/data/"],
+                    "checks": [{"kind": "workflow_job",
+                                "target": "candidate_atomic_docker_data_cap"}]}
+        candidate = {gate: dict(diverted)}
+        routed = dispatch.required_gates({}, candidate,
+                                         ["scripts/pr-candidate-gate-checks.json"],
+                                         [gate], base_sha="", base_selected=[gate])
+        # Exact routing row, concrete (not isinstance/[]): the diverted candidate
+        # target is forced onto the native executor witness, never returned —
+        # this plan-selected gate is not a native_path obligation, so it routes to
+        # pr_runtime_selected. The point is the candidate_* target is never returned.
+        self.assertNotEqual("candidate_atomic_docker_data_cap",
+                            routed[0]["checks"][0]["target"])
+        self.assertEqual("pr_runtime_selected", routed[0]["checks"][0]["target"])
+        self.assertEqual([gate], [row["id"] for row in routed])
+        # With the candidate re-declaration present, native_retained subtracts it
+        # (it is routed via the forced native row above, not the empty-set path);
+        # the r5 undeclared case still names it native-routed.
+        self.assertEqual(set(), dispatch.required_gates.native_retained)
+        # And a native_path obligation copies its own pr_native_selected witness.
+        native_gate = "atomic/docker/data-capabilities"
+        native_row = {"id": native_gate, "runtime": "workflow_job", "paths": [
+            "internal/data/"], "checks": [{"kind": "workflow_job",
+            "target": "candidate_native_diverted"}]}
+        with patch.object(dispatch, "load_base_coverage",
+                          return_value=[{"id": native_gate, "native": True}]):
+            routed2 = dispatch.required_gates(
+                {}, {native_gate: dict(native_row)},
+                ["scripts/pr-candidate-gate-checks.json"], [native_gate],
+                base_sha="deadbeef", base_selected=[native_gate])
+        self.assertEqual("pr_native_selected", routed2[0]["checks"][0]["target"])
 
     def test_real_candidate_only_gate_still_selects_from_valid_declaration(self):
         row = {"id": "atomic/podman/data-capabilities", "runtime": "workflow_job",
