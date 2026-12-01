@@ -265,6 +265,14 @@ func promptAmbiguousComposeServices(reader *bufio.Reader, out io.Writer, service
 }
 
 func promptServiceInstances(reader *bufio.Reader, out io.Writer, label string, detected []string) ([]string, error) {
+	// Purpose-bound (0428-291 r3): for exactly ONE detected instance (for
+	// example a single RabbitMQ) the detected name is the preselected default
+	// so the developer confirms the preselect with Enter. Multiple detected
+	// instances fall back to the generic multi-select default; none stays
+	// optional (Enter = none).
+	if len(detected) == 1 {
+		return promptServiceInstancesDefault(reader, out, label, detected, detected[0])
+	}
 	return promptServiceInstancesDefault(reader, out, label, detected, "default")
 }
 
