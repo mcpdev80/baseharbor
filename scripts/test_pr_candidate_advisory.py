@@ -52,7 +52,8 @@ class CandidateGateTests(unittest.TestCase):
         candidate = self.load()  # empty candidate-only manifest
         selected = dispatch.required_gates(
             {}, candidate, ["cmd/baha/app_broker.go"], [trusted["id"]],
-            base_sha="96f18baafd6cf25705a6c6c13324ca5de06324a9")
+            base_sha="96f18baafd6cf25705a6c6c13324ca5de06324a9",
+            base_selected=[trusted["id"]])
         self.assertEqual([], selected)
 
     def test_candidate_coverage_row_does_not_grant_trusted_base_exemption(self):
@@ -110,7 +111,7 @@ class CandidateGateTests(unittest.TestCase):
             selected = dispatch.required_gates(
                 {}, candidate, ["cmd/baha/app_broker.go"],
                 ["atomic/docker/data-capabilities"],
-                base_sha=base_sha, root=root)
+                base_sha=base_sha, base_selected=["atomic/docker/data-capabilities"], root=root)
         # Retained via the native path: no missing-declaration failure is raised, so the
         # trusted base gate is not erased from the native required set by a candidate
         # coverage row. The gate is not returned as a candidate row (no candidate-only

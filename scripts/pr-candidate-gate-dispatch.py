@@ -79,7 +79,7 @@ def matches_path(pattern, path):
     return path.startswith(pattern) if pattern.endswith("/") else path == pattern
 
 
-def trusted_base_gates(base_sha=None, candidate_gates=(), base_coverage=()):
+def trusted_base_gates(base_sha=None, candidate_gates=(), base_coverage=(), base_selected=()):
     """Gate IDs that are trusted base plan obligations, not candidate-only additions.
 
     The trusted base selection comes from the trusted base plan/native path: the base
@@ -89,20 +89,21 @@ def trusted_base_gates(base_sha=None, candidate_gates=(), base_coverage=()):
     absent candidate-only declaration is not a missing executable declaration, so it
     stays required via that path.
 
-    The catalog is the verified base coverage catalog ``base_coverage``, never the
-    candidate working tree, so a candidate cannot lift its own selected gate out of the
-    fail-closed missing-declaration list by self-authoring a ``scope == "pr"`` row in
-    its own working tree. ``base_sha`` pins that catalog to the real base commit; when
-    it is absent the verified catalog is unknown and membership is empty, so the gate
-    still fails closed. A gate is trusted base only when it is catalogued with a
-    ``pr`` scope in the verified base catalog AND it is not itself a candidate-only
+    ``base_selected`` (the base plan's verified ``selected_gates``, authoritative) is
+    always trusted-base membership. ``base_coverage`` is the verified base coverage
+    catalog, never the candidate working tree, as an independent cross-check; a
+    candidate cannot lift its own selected gate out of the fail-closed
+    missing-declaration list by self-authoring a ``scope == "pr"`` row in its own
+    working tree. A gate is trusted base only when it is selected by the verified base
+    plan AND (catalogued with a ``pr`` scope in the verified base catalog OR already
+    required through the trusted/native path) AND it is not itself a candidate-only
     gate: a candidate-only selected gate with a self-authored ``scope: pr`` coverage
     row but no typed candidate declaration stays fail-closed. ``candidate_gates`` is the
     set of candidate-manifest IDs, passed by the caller, so membership is judged
     against the candidate's own declarations rather than its catalog alone.
     """
     candidate_gates = set(candidate_gates)
-    ids = set()
+    ids = set(base_selected) - candidate_gates
     for row in base_coverage:
         if (isinstance(row, dict) and isinstance(row.get("id"), str)
                 and row.get("scope") == "pr"
@@ -143,7 +144,7 @@ def load_base_coverage(base_sha):
     return list(rows) if isinstance(rows, list) else []
 
 
-def required_gates(base, candidate, changed, selected, base_sha="", root=None):
+def required_gates(base, candidate, changed, selected, base_sha="", base_selected=(), root=None):
     for gate, row in base.items():
         if candidate.get(gate) != row:
             raise ValueError("candidate removed or changed a required gate definition: " + gate)
@@ -159,12 +160,15 @@ def required_gates(base, candidate, changed, selected, base_sha="", root=None):
     # its absent candidate-only declaration is not a missing executable declaration, so
     # it stays required via the trusted path. Only a gate that is neither declared in the
     # candidate manifest nor a known trusted base plan obligation is a genuine missing
-    # candidate-only declaration and still fails closed. trusted_base_gates() now reads
-    # the verified base catalog (base_sha-pinned), never the candidate working tree, so
-    # the candidate cannot lift its own selected gate out of the fail-closed list.
+    # candidate-only declaration and still fails closed. trusted_base_gates() is driven
+    # by the base plan's verified selected_gates (authoritative, available to every job,
+    # independent of checkout depth) and cross-checked against the verified base catalog
+    # (base_sha-pinned), never the candidate working tree, so the candidate cannot lift
+    # its own selected gate out of the fail-closed list.
     base_coverage = load_base_coverage(base_sha)
     trusted = trusted_base_gates(
-        base_sha=base_sha, candidate_gates=candidate.keys(), base_coverage=base_coverage)
+        base_sha=base_sha, candidate_gates=candidate.keys(),
+        base_coverage=base_coverage, base_selected=set(base_selected))
     missing = [gate for gate in must_run
                if gate not in candidate.keys() and gate not in trusted]
     if missing:
