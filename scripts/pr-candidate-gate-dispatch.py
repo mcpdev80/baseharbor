@@ -108,7 +108,11 @@ def trusted_base_gates(candidate_gates=(), base_coverage=(), base_selected=()):
     native_obligations = {row["id"] for row in base_coverage
                           if isinstance(row, dict) and isinstance(row.get("id"), str)
                           and row.get("native") is True}
-    return (set(base_selected) | native_obligations) - set(candidate_gates)
+    # Candidate-immune trusted membership: subtract only candidate IDs that are NOT
+    # themselves trusted-base-selected, so a candidate copy of a trusted gate adds
+    # routing but never withdraws its native retention (the r5 retention fix).
+    candidate_only = set(candidate_gates) - (set(base_selected) | native_obligations)
+    return (set(base_selected) | native_obligations) - candidate_only
 
 
 def load_base_coverage(base_sha, root=None):

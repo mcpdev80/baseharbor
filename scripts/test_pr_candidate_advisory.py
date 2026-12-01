@@ -199,9 +199,19 @@ class CandidateGateTests(unittest.TestCase):
         self.assertEqual(set(), dispatch.trusted_base_gates(
             base_coverage=[{"id": gate, "scope": "release-only"}],
             base_selected=set()))
-        # A candidate copy never enlarges trust: candidate IDs subtract from the set.
-        self.assertEqual(set(), dispatch.trusted_base_gates(
+        # r5 retention: a candidate copy of a base-selected ID never subtracts its
+        # native retention — the verified plan selection is candidate-immune, so the
+        # gate stays trusted even where the candidate re-declares that same ID.
+        self.assertEqual({gate}, dispatch.trusted_base_gates(
             candidate_gates={gate}, base_coverage=[], base_selected=[gate]))
+        # A candidate-only ID (never base-selected) still subtracts from an empty set.
+        self.assertEqual(set(), dispatch.trusted_base_gates(
+            candidate_gates={"atomic/other/added"}, base_coverage=[], base_selected=[]))
+        # A candidate copy never enlarges trust: it may add nothing new and never
+        # removes a trusted-base-selected ID — the r5 additive-only contract.
+        self.assertEqual({native_only["id"]}, dispatch.trusted_base_gates(
+            candidate_gates={native_only["id"]}, base_coverage=[native_only],
+            base_selected=[]))
         # A trusted gate's declaration may never be diverted: an altered candidate
         # copy of a base row fails the verbatim rule instead of stealing the routing.
         base_row = {"id": gate, "runtime": "workflow_job", "paths": ["internal/data/"],
@@ -272,6 +282,46 @@ class CandidateGateTests(unittest.TestCase):
             dispatch.required_gates(
                 {}, candidate, ["cmd/baha/app_broker.go"], ["ci/unwitnessed-gate"],
                 base_sha=base_sha, base_selected=[])
+
+    def test_r5_candidate_manifest_line_never_withdraws_native_retention(self):
+        # Befund (r5 retention contract): a candidate-manifest line for a base-selected
+        # ID must NOT remove that ID\x27s native required/executor routing — the fix
+        # contract is additive-only.  This is an isolated trusted_base_gates() test of
+        # the exact subtraction bug, not an isinstance/[] bare assertion.
+        gate = "atomic/retained/native-cap"
+        base_selected = [gate]
+        # A candidate re-declaration of a base-selected ID keeps it trusted.
+        self.assertEqual(
+            {gate},
+            dispatch.trusted_base_gates(
+                candidate_gates={gate}, base_coverage=[], base_selected=base_selected),
+        )
+        # And required_gates() keeps the retained set exact even when the candidate
+        # manifest carries that very ID (the r4 regression asserted the subtraction).
+        base_row = {"id": gate, "runtime": "workflow_job", "paths": [],
+                    "checks": [{"kind": "workflow_job",
+                                "target": "pr_native_selected"}]}
+        candidate = {gate: dict(base_row)}
+        routed = dispatch.required_gates({}, candidate,
+                                         ["scripts/pr-candidate-gate-checks.json"],
+                                         [gate], base_sha="", base_selected=base_selected)
+        # Exact routing rows (not isinstance): the gate still reaches a native
+        # executor witness — pr_native_selected here (a native-path obligation).
+        self.assertEqual([base_row], routed)
+        self.assertEqual({gate}, {row["id"] for row in routed})
+        self.assertEqual("pr_native_selected", routed[0]["checks"][0]["target"])
+        # The trusted base plan keeps the gate required: no vanish between routings.
+        # With a catalog unreadable (empty read) the verified plan selection alone
+        # keeps the gate required AND executed — the r5 retention in shallow CI.
+        base_selected2 = "atomic/retained/native-cap2"
+        with patch.object(dispatch, "load_base_coverage", return_value=[]):
+            rows = dispatch.required_gates({}, {},
+                                           ["scripts/pr-candidate-gate-checks.json"],
+                                           [base_selected2], base_sha="deadbeef",
+                                           base_selected=[base_selected2])
+        self.assertEqual({base_selected2}, {row["id"] for row in rows})
+        self.assertIn(rows[0]["checks"][0]["target"],
+                      {"pr_native_selected", "pr_runtime_selected"})
 
     def test_real_candidate_only_gate_still_selects_from_valid_declaration(self):
         row = {"id": "atomic/podman/data-capabilities", "runtime": "workflow_job",
