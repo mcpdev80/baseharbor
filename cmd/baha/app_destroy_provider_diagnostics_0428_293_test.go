@@ -255,6 +255,81 @@ func TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain(t *test
 	}
 }
 
+// TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible is the
+// multi-provider regression from the independent Codex review: when several
+// providers fail ownership at once, the composed destroy failure must show
+// EACH per-provider cause in the human and verbose surfaces. On the review
+// baseline every iteration overwrote the same summary entry, so only the last
+// provider was visible (runtime_destroy_report.go:231-245).
+func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testing.T) {
+	causes := []destroyProviderFailureCause{
+		{
+			InstanceID:     "postgresql/app/aaaa1111-b222-c333-d444-555566667777/default",
+			ExpectedOwner:  "application/jcommerce/dev/app-id/aaaa1111-b222-c333-d444-555566667777",
+			ObservedState:  "unverifiable",
+			FailedChecks:   []string{"canonical deployment inspection"},
+			NativeRenderer: "docker/compose",
+			Next:           "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted.",
+		},
+		{
+			InstanceID:     "valkey/app/eeee5555-6666-7777-8888-999900001111/cache",
+			ExpectedOwner:  "application/jcommerce/dev/app-id/eeee5555-6666-7777-8888-999900001111",
+			ObservedState:  "unverified",
+			FailedChecks:   []string{"native renderer container audit"},
+			NativeRenderer: "podman/quadlet",
+			Next:           "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted.",
+		},
+	}
+	results := []preflight.Result{
+		{Name: "manifest", OK: true},
+		{Name: "retained provider ownership", OK: false, Err: &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: causes[1].InstanceID}},
+	}
+	err := applicationDestroyPreflightError(results, causes...)
+	if err == nil {
+		t.Fatal("ownership preflight failure produced no error")
+	}
+	// The plain composed error must name every failing provider, not just the
+	// last one (0428-293 review BLOCK: per-iteration overwrite).
+	message := err.Error()
+	for _, cause := range causes {
+		if !strings.Contains(message, cause.InstanceID) {
+			t.Fatalf("composed destroy failure hides a retained provider cause (%s): %v", cause.InstanceID, err)
+		}
+	}
+	if count := strings.Count(message, "retained provider ownership:"); count != len(causes) {
+		t.Fatalf("expected one visible cause entry per provider, got %d in: %v", count, err)
+	}
+	// Both human surfaces carry every cause identically and stay redacted.
+	for _, verbose := range []bool{false, true} {
+		var out bytes.Buffer
+		formatCLIErrorVerbose(&out, applicationDestroyPreflightError(results, causes...), verbose)
+		for _, cause := range causes {
+			if !strings.Contains(out.String(), cause.InstanceID) {
+				t.Fatalf("verbose=%v destroy output hides a retained provider cause (%s):\n%s", verbose, cause.InstanceID, out.String())
+			}
+		}
+		if !strings.Contains(out.String(), causes[1].InstanceID) {
+			t.Fatalf("verbose=%v output lost the last provider explanation:\n%s", verbose, out.String())
+		}
+		if count := strings.Count(out.String(), "retained provider ownership:"); count != len(causes) {
+			t.Fatalf("verbose=%v output hides a provider cause entry (%d): %s", verbose, count, out.String())
+		}
+	}
+	// The structured machine details keep the full ordered set.
+	var typed *machine.Error
+	if !errors.As(err, &typed) {
+		t.Fatalf("ownership failure lost its typed machine classification: %T %v", err, err)
+	}
+	payload, marshalErr := json.Marshal(typed.Details)
+	if marshalErr != nil {
+		t.Fatalf("ownership cause details are not serializable: %v", marshalErr)
+	}
+	var decoded destroyProviderFailureCauses
+	if err := json.Unmarshal(payload, &decoded); err != nil || len(decoded.Causes) != len(causes) {
+		t.Fatalf("machine details lost the multi-provider cause set: %s err=%v", payload, err)
+	}
+}
+
 // TestProviderOwnershipFailureCauseProjectsStableFields pins the projection
 // itself: a positive (verified canonical observation) and a negative
 // (unverified observation, secret-bearing raw error) case. The redacted cause
