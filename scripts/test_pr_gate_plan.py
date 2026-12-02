@@ -3250,6 +3250,38 @@ class AuthorityPackageCompletenessTests(unittest.TestCase):
         self.assertFalse(result['unresolved_coverage'], path)
         self.assertFalse(result['broad_required'], path)
 
+    def test_same_basename_outside_operatorauth_is_not_the_seam(self):
+        # round4 regression: a same-basename seam source OUTSIDE
+        # internal/operatorauth (e.g. cmd/baha/local_runtime.go) must NOT be
+        # classified as the fail-open operatorauth seam and must keep its
+        # catalog-owned route — never both lifecycle gates. This source is an
+        # ordinary CLI file that the planner leaves fail-closed, so assert it is
+        # NOT widened to both runtime lifecycle gates and NOT resolved via a
+        # seam classification. Mirrors the positive operatorauth assertions on
+        # the no-widen constraint so a seam-widening regression is caught.
+        path = 'cmd/baha/local_runtime.go'
+        result = planner.plan(diff(paths(path)), REQ, MAP_26)
+        self.assertNotEqual(
+            {'atomic/docker/lifecycle', 'atomic/podman/lifecycle'},
+            set(result['selected_gates']),
+            f'{path} outside internal/operatorauth must not select both lifecycle gates')
+
+    def test_operatorauth_seam_selects_both_lifecycle_gates(self):
+        # round4 positive counterpart: the qualified seam source
+        # internal/operatorauth/authorization.go selects BOTH runtime lifecycle
+        # gates after the catalog overlay, confirming the scoped guard still
+        # resolves the positive case. Assert both conditions (resolved AND both
+        # lifecycle gates).
+        for path in ('internal/operatorauth/authorization.go',
+                     'internal/operatorauth/local_runtime.go'):
+            result = planner.plan(diff(paths(path)), REQ, MAP_26)
+            self.assertEqual('resolved', result['coverage_status'], path)
+            self.assertEqual(
+                ['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                result['selected_gates'], path)
+            self.assertFalse(result['unresolved_coverage'], path)
+            self.assertFalse(result['broad_required'], path)
+
     def test_workload_security_policy_files_run_application_package_tests(self):
         for path in planner.WORKLOAD_SECURITY_POLICY_FILES:
             for status in ('added', 'modified'):

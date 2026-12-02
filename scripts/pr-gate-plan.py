@@ -113,6 +113,12 @@ _OPERATORAUTH_SEAM_BASENAMES = {
     if not p.endswith('_test.go')
 }
 _SEAM_SOURCE_BASENAMES = _OPERATORAUTH_SEAM_BASENAMES
+# Exact non-test seam files. A trusted package fallback source widens the seam
+# only when it is one of these exact paths, never a same-basename file elsewhere.
+_OPERATORAUTH_SEAM_FILES = {
+    p for p in OPERATORAUTH_POLICY_FILES
+    if not p.endswith('_test.go')
+}
 
 
 DELIVERY_PACKAGE_CHECKS = [{'id': 'delivery-package-tests', 'owner': 'delivery owner and selection contract',
@@ -2233,9 +2239,16 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # dropping them. This stays scoped to the seam: ordinary runtime
                 # sources (e.g. internal/runtime/container_identity.go) keep their
                 # catalog-owned data-capabilities route and are not widened.
-                seam_sources = {p for p in result['trusted_package_fallback_sources']} | {
-                    p for p in paths if p.split('/')[-1] in _SEAM_SOURCE_BASENAMES}
-                changed_seam = seam_sources & set(paths)
+                # Qualified operatorauth seam sources only: internal/operatorauth/**.
+                # A same-basename file outside internal/operatorauth (e.g.
+                # cmd/baha/local_runtime.go) is NOT the seam and must keep its
+                # catalog-owned route. A trusted package fallback source widens
+                # the seam only when it is one of the seam's exact non-test files.
+                changed_seam = {p for p in paths
+                                if p.split('/')[-1] in _SEAM_SOURCE_BASENAMES
+                                and p.startswith('internal/operatorauth/')}
+                changed_seam |= ({p for p in result['trusted_package_fallback_sources']
+                                  if p in _OPERATORAUTH_SEAM_FILES} & set(paths))
                 if changed_seam:
                     route_selected = set(result.get('selected_gates')) - set(covered)
                     catalog_runtime = {g for g in covered
