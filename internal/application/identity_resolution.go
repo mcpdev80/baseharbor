@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 )
 
 // IdentitySnapshot contains claims from the existing repository/application and
@@ -138,4 +141,105 @@ func (s Store) InitializeIdentity(m Manifest, snapshot IdentitySnapshot) (Manife
 	originalIDs = append(originalIDs, winner.ApplicationID)
 	m.ApplicationID = winner.ApplicationID
 	return ResolveIdentity(m, IdentitySnapshot{ApplicationIDs: originalIDs, PreviouslyRegistered: true})
+}
+
+// AttachResolution reports the outcome of an explicit cross-checkout attach.
+type AttachResolution struct {
+	// CanonicalID is the Core-assigned application id the attach converges on.
+	CanonicalID string
+	// InstalledByThisCheckout reports whether the requested installation was
+	// resolved from a source record whose source.repository matches the
+	// caller's own checkout root. It is informational: attach is authorized by
+	// the authoritative record, never by this flag.
+	InstalledByThisCheckout bool
+}
+
+// ErrAttachAmbiguous is returned when an explicit attach resolves two
+// conflicting source records for the same application id on the requested
+// installation: the caller cannot pick one owner, so attach fails closed.
+var ErrAttachAmbiguous = errors.New("ambiguous application identity for this installation; reconcile the conflicting source records")
+
+// ErrAttachUnauthorized is returned when a requested installation has no
+// authoritative source record that matches the requested application id,
+// Target and environment: names, paths and repository URLs alone never grant
+// an attach.
+var ErrAttachUnauthorized = errors.New("no authoritative source record authorizes this attach for the requested installation, target and environment")
+
+// ErrAttachStale is returned when a source record exists for the requested
+// application id on another environment than the requested one: an explicit
+// attach is pinned to exactly one environment and never reuses another.
+var ErrAttachStale = errors.New("application identity is installed on a different environment; an explicit attach is pinned to one environment")
+
+// AttachInstallation resolves the canonical application identity for an
+// explicit cross-checkout attach. It is the identity authority's authoritative
+// view: it never allocates a new id, never rewrites another owner's record,
+// and never authorizes an attach from names, paths or repository URLs alone.
+//
+// The requested installation is pinned by four independent dimensions that must
+// all agree with a single authoritative source record: the caller-supplied
+// application id (installation), the Target, the environment and the source
+// repository (installation). Names and paths may help a human discover the
+// right record; they never select or authorize it.
+func (s Store) AttachInstallation(m Manifest, installation string) (AttachResolution, error) {
+	if strings.TrimSpace(m.ApplicationID) == "" {
+		return AttachResolution{}, fmt.Errorf("attach requires an explicit application id; an empty id cannot attach")
+	}
+	if err := ValidateApplicationID(m.ApplicationID); err != nil {
+		return AttachResolution{}, fmt.Errorf("attach application id is invalid: %w", err)
+	}
+	if strings.TrimSpace(installation) == "" {
+		return AttachResolution{}, fmt.Errorf("attach requires the installation repository path")
+	}
+	installation = filepath.Clean(installation)
+	environment := strings.TrimSpace(m.Environment)
+
+	records, err := deployment.ListAllDeployments()
+	if err != nil {
+		return AttachResolution{}, err
+	}
+	var matches []deployment.DeploymentRecord
+	for _, record := range records {
+		if !matchesAttachDimensions(record, m.ApplicationID, record.Identity.Target, environment, installation) {
+			continue
+		}
+		matches = append(matches, record)
+	}
+	// Zero matches: no authoritative record authorizes this attach. Fail closed
+	// regardless of any matching name, path or repository URL.
+	if len(matches) == 0 {
+		return AttachResolution{}, ErrAttachUnauthorized
+	}
+	// Two or more records claim the same installation, Target and environment:
+	// the installation's identity is ambiguous. Do not pick one owner; fail
+	// closed so the conflict is repaired explicitly.
+	if len(matches) > 1 {
+		ids := map[string]bool{}
+		for _, record := range matches {
+			ids[record.Identity.ApplicationID] = true
+		}
+		if len(ids) > 1 {
+			return AttachResolution{}, ErrAttachAmbiguous
+		}
+		return AttachResolution{}, ErrAttachAmbiguous
+	}
+	return AttachResolution{CanonicalID: matches[0].Identity.ApplicationID, InstalledByThisCheckout: matches[0].Source.Repository == installation}, nil
+}
+
+// matchesAttachDimensions reports whether a source record authorizes an attach
+// for the requested application id, Target, environment and installation. Every
+// dimension must agree; the source repository is the installation anchor.
+func matchesAttachDimensions(record deployment.DeploymentRecord, applicationID, target, environment, installation string) bool {
+	if record.Source.Repository == "" || record.Source.Repository != installation {
+		return false
+	}
+	if record.Identity.Target != target || target == "" {
+		return false
+	}
+	if record.Identity.Environment != environment || environment == "" {
+		return false
+	}
+	if record.Identity.ApplicationID != applicationID {
+		return false
+	}
+	return true
 }

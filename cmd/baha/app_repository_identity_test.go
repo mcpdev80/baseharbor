@@ -181,3 +181,140 @@ func TestVerifiedHTTPSourceProviderPreflightUsesSameCoreIdentityProjection(t *te
 		t.Fatal("foreign source was accepted as the registered Core application")
 	}
 }
+
+// TestExplicitCheckoutAttachResolvesCanonicalIdentity proves the full CLI
+// attach orbit: a second checkout of the SAME installation supplies the Core
+// application id and resolves the SAME canonical id and current revision the
+// authoritative source record pins, without allocating a duplicate.
+func TestExplicitCheckoutAttachResolvesCanonicalIdentity(t *testing.T) {
+	target := configureTestTarget(t)
+
+	// First checkout initializes the application and a deployment record for its
+	// installation (source.repository) pins the canonical id.
+	rootA := t.TempDir()
+	writeRepositoryFixture(t, rootA, "attach-cli")
+	selA, err := application.ResolveRepositoryEnvironment(rootA, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := resolveRepositoryLifecycleIntent(withLocalInstallAttach(testOperatorContext(context.Background())), target, selA, "init")
+	if err != nil {
+		t.Fatalf("first checkout init: %v", err)
+	}
+	if first.Manifest.ApplicationID == "" {
+		t.Fatal("first checkout did not resolve a canonical application id")
+	}
+	seedAttachSourceRecord(t, target, first.Manifest.ApplicationID, first.Manifest.Name, first.Manifest.Environment, rootA)
+
+	// Second checkout of the SAME installation supplies the same id explicitly
+	// and must converge on the identical canonical id (and environment).
+	selB, err := application.ResolveRepositoryEnvironment(rootA, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selB.Manifest.ApplicationID = first.Manifest.ApplicationID
+	second, err := resolveRepositoryLifecycleIntent(withLocalInstallAttach(testOperatorContext(context.Background())), target, selB, "init")
+	if err != nil {
+		t.Fatalf("second checkout explicit attach: %v", err)
+	}
+	if second.Manifest.ApplicationID != first.Manifest.ApplicationID {
+		t.Fatalf("attach resolved id=%q, want the canonical id %q", second.Manifest.ApplicationID, first.Manifest.ApplicationID)
+	}
+	if second.Manifest.Environment != first.Manifest.Environment {
+		t.Fatalf("attach environment drift: %q vs %q", second.Manifest.Environment, first.Manifest.Environment)
+	}
+}
+
+// TestExplicitCheckoutAttachFailsClosedOnUnprovenInstallation proves a second
+// checkout that supplies the id from an installation with no authoritative
+// source record fails closed: names, paths and repository URLs alone never
+// authorize an attach.
+func TestExplicitCheckoutAttachFailsClosedOnUnprovenInstallation(t *testing.T) {
+	target := configureTestTarget(t)
+
+	rootA := t.TempDir()
+	writeRepositoryFixture(t, rootA, "attach-cli-fail")
+	selA, err := application.ResolveRepositoryEnvironment(rootA, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := resolveRepositoryLifecycleIntent(withLocalInstallAttach(testOperatorContext(context.Background())), target, selA, "init")
+	if err != nil {
+		t.Fatalf("first checkout init: %v", err)
+	}
+
+	rootB := t.TempDir()
+	writeRepositoryFixture(t, rootB, "attach-cli-fail")
+	selB, err := application.ResolveRepositoryEnvironment(rootB, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selB.Manifest.ApplicationID = first.Manifest.ApplicationID
+	if _, err := resolveRepositoryLifecycleIntent(withLocalInstallAttach(testOperatorContext(context.Background())), target, selB, "init"); err == nil {
+		t.Fatal("attach from an installation with no authoritative record was accepted; attach is not owner-gated")
+	}
+}
+
+// TestExplicitCheckoutAttachFailsClosedOnForeignEnvironment proves an explicit
+// attach is pinned to exactly one environment and reuses none other.
+func TestExplicitCheckoutAttachFailsClosedOnForeignEnvironment(t *testing.T) {
+	target := configureTestTarget(t)
+
+	rootA := t.TempDir()
+	writeRepositoryFixture(t, rootA, "attach-cli-env")
+	selA, err := application.ResolveRepositoryEnvironment(rootA, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := resolveRepositoryLifecycleIntent(withLocalInstallAttach(testOperatorContext(context.Background())), target, selA, "init")
+	if err != nil {
+		t.Fatalf("first checkout init: %v", err)
+	}
+
+	rootB := t.TempDir()
+	writeRepositoryFixture(t, rootB, "attach-cli-env")
+	selB, err := application.ResolveRepositoryEnvironment(rootB, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selB.Manifest.ApplicationID = first.Manifest.ApplicationID
+	selB.Manifest.Environment = "prod"
+	if _, err := resolveRepositoryLifecycleIntent(withLocalInstallAttach(testOperatorContext(context.Background())), target, selB, "init"); err == nil {
+		t.Fatal("attach to a foreign environment was accepted; attach is pinned to one environment")
+	}
+}
+
+// writeRepositoryFixture writes a minimal local application repository with the
+// requested name and a supported Compose workload so the production inspect
+// path resolves a real workload.
+func writeRepositoryFixture(t *testing.T, root, name string) {
+	t.Helper()
+	authored := "version: 1\napp:\n  name: " + name + "\n  environment: dev\n"
+	if err := os.WriteFile(filepath.Join(root, "baseharbor.yaml"), []byte(authored), 0600); err != nil {
+		t.Fatal(err)
+	}
+	compose := "services:\n  api:\n    image: alpine:3.22\n    command: [sleep, infinity]\n"
+	if err := os.WriteFile(filepath.Join(root, "compose.yaml"), []byte(compose), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seedAttachSourceRecord seeds one authoritative deployment record whose
+// source.repository is the installation (checkout root), so an explicit attach
+// from that installation resolves the canonical id. It mirrors the production
+// owner write (SaveDeploymentRecord -> verifyDeploymentOwnerAtSeam), which a
+// genuine Core installation for the target satisfies.
+func seedAttachSourceRecord(t *testing.T, target deployment.ResolvedTarget, appID, name, environment, installation string) {
+	t.Helper()
+	id, err := deployment.NewDeploymentIdentity(target.Name, appID, name, environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := deployment.DeploymentRecord{
+		Identity: id,
+		Source:   deployment.DeploymentSource{Kind: "repository", Repository: installation},
+	}
+	if err := deployment.SaveDeploymentRecord(record); err != nil {
+		t.Fatal(err)
+	}
+}

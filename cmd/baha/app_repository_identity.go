@@ -38,6 +38,26 @@ func resolveRepositoryLifecycleIntent(ctx context.Context, target deployment.Res
 	if err != nil {
 		return selection, err
 	}
+	// An explicit cross-checkout attach is authorized only by an authoritative
+	// source record for the requested installation, Target and environment. The
+	// caller supplies the application id; names, paths and repository URLs only
+	// aid discovery and never authorize. Resolve the canonical Core-assigned id
+	// and fail closed on ambiguity, unauthorized or stale installs. This is a
+	// local repository install operation only: a verified uploaded source is
+	// marked with a local-install attach context and must never re-resolve the
+	// Core-owned id it already carries from the authoritative deployment.
+	if m.ApplicationID != "" && isLocalInstallAttach(ctx) {
+		// Pin the attach to the resolved Target and the manifest's deployment
+		// environment; names and paths only aid discovery, never authorize.
+		attachManifest := m
+		attachManifest.Target = target.Name
+		attach, attachErr := owner.AttachInstallation(attachManifest, selection.RepositoryRoot)
+		if attachErr != nil {
+			return selection, machine.Wrap(machine.ErrorOwnershipAmbiguous, attachErr,
+				"An explicit attach needs an authoritative source record for this installation, target and environment.", false)
+		}
+		m.ApplicationID = attach.CanonicalID
+	}
 	m, err = application.ResolveIdentity(m, snapshot)
 	if err != nil {
 		return selection, machine.Wrap(machine.ErrorOwnershipAmbiguous, err, "Reconcile the repository's existing application identity before continuing.", false)

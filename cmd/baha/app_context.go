@@ -92,6 +92,23 @@ func (r resolvedApplication) stateRoot() string {
 
 type verifiedHTTPSourceContextKey struct{}
 
+// localInstallAttachContextKey marks a resolveRepositoryLifecycleIntent call
+// that originates from a local repository install (not an uploaded/verified
+// immutable source). The explicit cross-checkout attach only resolves the
+// canonical application id for a local install; a verified source is marked
+// with this context and must never re-resolve the Core-owned id it already
+// carries from the authoritative deployment.
+type localInstallAttachContextKey struct{}
+
+func withLocalInstallAttach(ctx context.Context) context.Context {
+	return context.WithValue(ctx, localInstallAttachContextKey{}, true)
+}
+
+func isLocalInstallAttach(ctx context.Context) bool {
+	v, ok := ctx.Value(localInstallAttachContextKey{}).(bool)
+	return ok && v
+}
+
 func withVerifiedHTTPSource(ctx context.Context, source resolvedApplication) context.Context {
 	return context.WithValue(ctx, verifiedHTTPSourceContextKey{}, source)
 }
@@ -187,7 +204,7 @@ func resolveApplicationEnvironment(ctx context.Context, _ application.Store, arg
 			if authErr := ensureOperatorAuthForBoundary(ctx, target.Name, selection.Manifest.Environment); authErr != nil {
 				return resolvedApplication{}, authErr
 			}
-			selection, err = resolveRepositoryLifecycleIntent(ctx, target, selection, command)
+			selection, err = resolveRepositoryLifecycleIntent(withLocalInstallAttach(ctx), target, selection, command)
 			if err != nil {
 				return resolvedApplication{}, err
 			}

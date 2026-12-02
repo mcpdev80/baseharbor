@@ -21,18 +21,22 @@ type Manifest struct {
 	ApplicationID     string
 	Name              string
 	Environment       string
-	Services          Services
-	Secrets           SecretRequirements
-	Workload          WorkloadConfig
-	Exposures         []HTTPExposureRequirement
-	Telemetry         TelemetryRequirements
-	Metrics           MetricsRequirements
-	Logs              LogsRequirements
-	Runtime           RuntimeRequirements
-	Identity          IdentityRequirements
-	HA                bool
-	Availability      map[string]availability.Override
-	Consumes          []ConsumptionRequirement
+	// Target is the deployment Target an explicit cross-checkout attach is
+	// pinned to. It is resolved attach context, never part of the authored
+	// intent and never serialized as application scope.
+	Target       string
+	Services     Services
+	Secrets      SecretRequirements
+	Workload     WorkloadConfig
+	Exposures    []HTTPExposureRequirement
+	Telemetry    TelemetryRequirements
+	Metrics      MetricsRequirements
+	Logs         LogsRequirements
+	Runtime      RuntimeRequirements
+	Identity     IdentityRequirements
+	HA           bool
+	Availability map[string]availability.Override
+	Consumes     []ConsumptionRequirement
 	// Private selects an application-scoped backend (own SQL + own key/value in
 	// their own network) instead of the shared environment bridge. It is a
 	// single, explicit opt-in switch: when false (the default) the existing

@@ -18,6 +18,9 @@ REQUIRED_CLIENT_TESTS = {
     "TestClientCommandsServerLossOverTwoHomes",
     "TestClientCommandsStaleConsentOverTwoHomes",
     "TestClientCommandsErrorParityOverTwoHomes",
+    "TestExplicitCheckoutAttachResolvesCanonicalIdentity",
+    "TestExplicitCheckoutAttachFailsClosedOnUnprovenInstallation",
+    "TestExplicitCheckoutAttachFailsClosedOnForeignEnvironment",
 }
 
 
