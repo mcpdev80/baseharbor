@@ -1327,7 +1327,8 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
-      ]
+      ],
+      "runtime_specific": true
     },
     {
       "id": "cmd.baha.runtime_integration_test_support_test",
