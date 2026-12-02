@@ -262,12 +262,17 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 	// every field; a hand-built or leaked cause gets the SAME bound here, at
 	// render time, so no hostile value ever widens a surfaced line (0428-293
 	// Codex r2, redaction by construction).
-	for n := range causes {
-		causes[n].InstanceID = boundCauseField(causes[n].InstanceID)
-		causes[n].ExpectedOwner = boundCauseField(causes[n].ExpectedOwner)
-		causes[n].ObservedState = boundCauseField(causes[n].ObservedState)
-		causes[n].NativeRenderer = boundCauseField(causes[n].NativeRenderer)
-		causes[n].Next = boundedCauseNext(causes[n].Next)
+	bounded := make([]destroyProviderFailureCause, len(causes))
+	copy(bounded, causes)
+	// Bound a COPY, never the caller's slice: an already-collected or retried
+	// destroy composes the identical diagnosis because the caller's causes
+	// stay exactly as recorded (0428-293 forward fix, retry purity).
+	for n := range bounded {
+		bounded[n].InstanceID = boundCauseField(bounded[n].InstanceID)
+		bounded[n].ExpectedOwner = boundCauseField(bounded[n].ExpectedOwner)
+		bounded[n].ObservedState = boundCauseField(bounded[n].ObservedState)
+		bounded[n].NativeRenderer = boundCauseField(bounded[n].NativeRenderer)
+		bounded[n].Next = boundedCauseNext(bounded[n].Next)
 	}
 	explained := false
 	for _, result := range results {
@@ -275,7 +280,7 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 			explained = true
 		}
 	}
-	for _, cause := range causes {
+	for i, cause := range bounded {
 		// The human summary carries EVERY field of the acceptance, the safe
 		// next step included (0428-293 Codex r2): what the operator reads in
 		// plain and --verbose output is what the structured cause holds. A
@@ -289,14 +294,21 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 		if len(summary) > destroyDiagEntryBudget {
 			summary = summary[:destroyDiagEntryBudget-3] + "..."
 		}
-		if explained {
-			// Replace the generic label with the explanation; the raw provider
-			// error text stays out of the composed summary (redaction).
+		if explained && i == 0 {
+			// Replace the generic label with the FIRST explanation; the raw
+			// provider error text stays out of the composed summary (redaction).
+			// Every later provider APPENDS its own entry, so a multi-provider
+			// failure never collapses to the last provider (0428-293 review).
+			replaced := false
 			for j, entry := range failed {
 				if strings.HasPrefix(entry, "retained provider ownership") {
 					failed[j] = summary
+					replaced = true
 					break
 				}
+			}
+			if !replaced {
+				failed = append(failed, summary)
 			}
 		} else {
 			failed = append(failed, summary)
@@ -306,9 +318,9 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 		return errors.New("application destroy preflight failed; nothing was deleted")
 	}
 	err := fmt.Errorf("application destroy preflight failed; nothing was deleted (%s)", strings.Join(failed, "; "))
-	if len(causes) > 0 {
+	if len(bounded) > 0 {
 		typed := machine.Classify(err)
-		typed.Details = destroyProviderFailureCauses{Causes: causes}
+		typed.Details = destroyProviderFailureCauses{Causes: bounded}
 		return typed
 	}
 	return err
