@@ -2,6 +2,81 @@
   "schema": "baseharbor.pr-candidate-gate-checks/v1",
   "gates": [
     {
+      "id": "atomic/docker/data-capabilities",
+      "runtime": "go_test",
+      "paths": [
+        "cmd/baha/app_destroy_lifecycle.go",
+        "cmd/baha/runtime_destroy_report.go"
+      ],
+      "checks": [
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetainedOwnershipSeamExplainsEveryFailingProvider"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetainedOwnershipPreflightErrorExplainsEachProvider"
+        }
+      ]
+    },
+    {
+      "id": "atomic/podman/data-capabilities",
+      "runtime": "go_test",
+      "paths": [
+        "cmd/baha/app_destroy_lifecycle.go",
+        "cmd/baha/runtime_destroy_report.go"
+      ],
+      "checks": [
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestNativeRendererLabelDistinguishesEngines"
+        }
+      ]
+    },
+    {
+      "id": "ci/remote-consent-runtime-setup-contract",
+      "runtime": "python_unittest",
+      "paths": [
+        "scripts/ci-core-rootless-runtime.sh",
+        "scripts/ci-pr-remote-consent-runtime.sh"
+      ],
+      "checks": [
+        {
+          "kind": "python_unittest",
+          "target": "scripts/test_pr_ci_fallback.py",
+          "name": "ConservativeFallbackTests.test_remote_consent_helper_uses_focused_plan"
+        },
+        {
+          "kind": "python_unittest",
+          "target": "scripts/test_pr_candidate_advisory.py",
+          "name": "CandidateGateTests.test_remote_consent_jobs_execute_setup_contract"
+        },
+        {
+          "kind": "python_unittest",
+          "target": "scripts/test_pr_candidate_advisory.py",
+          "name": "CandidateGateTests.test_remote_consent_setup_executes_with_pinned_inputs"
+        }
+      ]
+    },
+    {
       "id": "ci/same-pr-gate-contract",
       "runtime": "workflow_job",
       "paths": [
@@ -40,31 +115,6 @@
           "kind": "go_test",
           "target": "./cmd/baha",
           "name": "TestRuntimeBrokerBuildIdentityMismatchReportsTrueRuntimeVersion"
-        }
-      ]
-    },
-    {
-      "id": "ci/remote-consent-runtime-setup-contract",
-      "runtime": "python_unittest",
-      "paths": [
-        "scripts/ci-core-rootless-runtime.sh",
-        "scripts/ci-pr-remote-consent-runtime.sh"
-      ],
-      "checks": [
-        {
-          "kind": "python_unittest",
-          "target": "scripts/test_pr_ci_fallback.py",
-          "name": "ConservativeFallbackTests.test_remote_consent_helper_uses_focused_plan"
-        },
-        {
-          "kind": "python_unittest",
-          "target": "scripts/test_pr_candidate_advisory.py",
-          "name": "CandidateGateTests.test_remote_consent_jobs_execute_setup_contract"
-        },
-        {
-          "kind": "python_unittest",
-          "target": "scripts/test_pr_candidate_advisory.py",
-          "name": "CandidateGateTests.test_remote_consent_setup_executes_with_pinned_inputs"
         }
       ]
     }

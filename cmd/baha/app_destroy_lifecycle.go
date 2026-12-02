@@ -47,6 +47,9 @@ type applicationDestroyExecution struct {
 	coreRuntime         bhruntime.RuntimeProvider
 	platformFiles       bhruntime.Files
 	destroyOpenBaoScope bool
+	// ownershipCauses collects the redacted per-provider ownership failure
+	// explanations of THIS destroy execution (0428-293).
+	ownershipCauses *destroyFailureCauseCollector
 	// selection carries the explicit deployment-id selection of the command
 	// invocation (the uuid-addressed repair) down to the mutation seam, which
 	// refuses to delete anything but the record that was selected (0427-175).
@@ -207,7 +210,7 @@ func newApplicationDestroyExecution(ctx context.Context, store application.Store
 	term.Header(m.Name, m.Environment)
 	term.Info("target", resolved.Target.Name)
 
-	return &applicationDestroyExecution{
+	execution := &applicationDestroyExecution{
 		resolved:        resolved,
 		manifest:        m,
 		runtimeProject:  application.RuntimeComposeProjectNameForStore(resolved.Store, m),
@@ -220,7 +223,12 @@ func newApplicationDestroyExecution(ctx context.Context, store application.Store
 		runtimeErr:      runtimeErr,
 		partialRuntime:  partialRuntime,
 		selection:       appArgs,
-	}, nil
+	}
+	// Every destroy route funnels through this constructor, so the
+	// failure-cause collector is opened here and drained by the preflight
+	// composition exactly once per execution (0428-293).
+	execution.beginDestroyFailureCauses()
+	return execution, nil
 }
 
 func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
@@ -251,7 +259,7 @@ func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
 	}
 	if !e.incompleteInventory {
 		checks = append(checks, preflight.Check{Name: "retained provider ownership", Run: func(ctx context.Context) error {
-			return checkRetainedApplicationProviderOwnership(ctx, e.resolved)
+			return e.checkRetainedProviderOwnershipWithCause(ctx)
 		}})
 	}
 	if composeRequired {
@@ -354,32 +362,10 @@ func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
 	results, ok := preflight.RunWithTimeout(ctx, checks, 30*time.Second)
 	renderPreflightUX(e.term, results)
 	if !ok {
-		return applicationDestroyPreflightError(results)
+		return applicationDestroyPreflightError(results, e.drainOwnershipCauses()...)
 	}
 	e.excludeManagedInfrastructureVolumes()
 	return nil
-}
-
-func applicationDestroyPreflightError(results []preflight.Result) error {
-	failed := make([]string, 0)
-	for _, result := range results {
-		if result.OK {
-			continue
-		}
-		detail := strings.TrimSpace(result.Detail)
-		if len(detail) > 200 {
-			detail = detail[:197] + "..."
-		}
-		if detail == "" {
-			failed = append(failed, result.Name)
-		} else {
-			failed = append(failed, result.Name+": "+detail)
-		}
-	}
-	if len(failed) == 0 {
-		return errors.New("application destroy preflight failed; nothing was deleted")
-	}
-	return fmt.Errorf("application destroy preflight failed; nothing was deleted (%s)", strings.Join(failed, "; "))
 }
 
 func (e *applicationDestroyExecution) renderDeletePlan() error {
