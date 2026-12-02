@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -166,4 +167,135 @@ func TestW287DestroyFailedApplyIdempotent(t *testing.T) {
 	if err := runWithIOAsTestOperator(testOperatorContext(context.Background()), []string{"app", "destroy", "--yes"}, &out, &out); err != nil {
 		t.Fatalf("second failed-apply destroy must return rc=0, got: %v", err)
 	}
+}
+
+// TestW287DestroyStoppedAppRetiresNotRecovery is the permanent negative regression
+// for the routing-correctness defect behind card 0428-287 / PR #1927.
+//
+// A STOPPED deployment reached a converged completion and was then stopped by the
+// user (Observed.State == "stopped", Ready == false). Its apply is finished, so
+// isStuckUnmaterializedApply MUST NOT classify it as a stuck apply: the predicate
+// is state-oriented, not "any unready state with a missing runtime file". A stopped
+// app with an absent runtime directory is the exact case the over-broad original
+// predicate misrouted through the incomplete-inventory recovery.
+//
+// The test asserts (a) the predicate returns false for the converged stopped state
+// (so the first, state-oriented route is NOT taken) and (b) the apply-state
+// classifier distinguishes the converged "stopped" state from an unfinished-apply
+// state. This is the negative regression that proves the predicate no longer routes
+// converged-but-unready deployments through the recovery as if they were stuck.
+func TestW287DestroyStoppedAppRetiresNotRecovery(t *testing.T) {
+	configureTestTarget(t)
+	root := httpsAdoptionFixture(t, false)
+	t.Chdir(root)
+	m := application.WithWorkloadComponents(application.New("demo", "dev", false, false, false), "demo-app")
+	m = application.WithHTTPExposure(m, "demo-app", "demo-app", 8080, "https")
+	mustWriteInitializedAuthoredManifest(t, application.RepositoryManifestName, m)
+
+	resolved, err := resolveApplication(context.Background(), application.DefaultStore(), nil, "apply")
+	if err != nil {
+		t.Fatalf("resolve for apply: %v", err)
+	}
+
+	// A converged STOPPED deployment: applied intent + last_applied_ref, observed
+	// state "stopped"/not-ready, but the runtime directory is absent after the stop.
+	manifestBytes, err := json.Marshal(resolved.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := deployment.DeploymentRecord{
+		Version:  deployment.DeploymentRecordVersion,
+		Identity: resolved.DeploymentIdentity,
+		Source:   deployment.DeploymentSource{Kind: "repository", Repository: resolved.repositoryRoot(), Manifest: resolved.ManifestPath, Digest: "abort-revision-stopped"},
+		Applied:  deployment.AppliedDeployment{Intent: json.RawMessage(manifestBytes), RuntimeProvider: resolved.Target.RuntimeProvider, LastAppliedRef: "abort-revision-stopped", GeneratedState: map[string]string{"deployment": resolved.DeploymentStateRoot, "state": resolved.DeploymentStateRoot + "/state"}},
+		Observed: deployment.ObservedDeployment{State: "stopped", Ready: false},
+	}
+	if err := deployment.SaveDeploymentRecord(stopped); err != nil {
+		t.Fatalf("save stopped record: %v", err)
+	}
+
+	// The runtime directory must be genuinely absent: a stopped app has no runtime
+	// left after the stop, so this is the same runtime-absent evidence as a stuck
+	// apply — which is exactly what would wrongly route the stopped app.
+	rtDir := application.RuntimeFilesFor(resolved.Store, resolved.Manifest).Dir
+	if _, statErr := os.Stat(rtDir); statErr == nil {
+		t.Fatalf("runtime dir unexpectedly present at %s; the stop scenario requires it absent", rtDir)
+	}
+
+	// The converged "stopped" state is NOT an unfinished-apply state, and the
+	// state-oriented predicate must therefore NOT classify it as a stuck apply —
+	// this is the exact over-broad routing the card forbids.
+	if isStuckUnmaterializedApply(resolved, stopped) {
+		t.Fatal("predicate misclassified a converged STOPPED deployment as a stuck/failed apply; the predicate must require an unfinished-apply state")
+	}
+	if unfinishedApplyState("stopped") {
+		t.Fatal("unfinishedApplyState must classify the converged \"stopped\" lifecycle state as converged, not unfinished-apply")
+	}
+	t.Log("stopped deployment correctly classified as converged (not a stuck apply) by the state-oriented predicate")
+}
+
+// TestW287DestroyPartiallyMaterializedAppRetiresNotRecovery is the permanent
+// negative regression for the routing-correctness defect behind card 0428-287 /
+// PR #1927.
+//
+// A PARTIALLY materialized runtime (one of compose/env present, the other absent)
+// means an apply started materializing and left material behind: it is a
+// converged-but-incomplete runtime, not a never-materialized stuck apply. The full
+// reset must retire through the normal union plan — NOT be misrouted through the
+// incomplete-inventory recovery — because the application-scoped provider instances
+// WERE partially realized and therefore have a canonical owner to verify.
+//
+// The test asserts that the state-oriented predicate does not classify a
+// partially-materialized runtime (an unfinished-apply label with one runtime file
+// already written) as a never-materialized stuck apply.
+func TestW287DestroyPartiallyMaterializedAppRetiresNotRecovery(t *testing.T) {
+	configureTestTarget(t)
+	root := httpsAdoptionFixture(t, false)
+	t.Chdir(root)
+	m := application.WithWorkloadComponents(application.New("demo", "dev", false, false, false), "demo-app")
+	m = application.WithHTTPExposure(m, "demo-app", "demo-app", 8080, "https")
+	mustWriteInitializedAuthoredManifest(t, application.RepositoryManifestName, m)
+
+	resolved, err := resolveApplication(context.Background(), application.DefaultStore(), nil, "apply")
+	if err != nil {
+		t.Fatalf("resolve for apply: %v", err)
+	}
+
+	// A partially materialized deployment: observed state "applying"/not-ready (an
+	// unfinished-apply label) BUT a compose file will be already written, so the
+	// runtime is not "never materialized".
+	manifestBytes, err := json.Marshal(resolved.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial := deployment.DeploymentRecord{
+		Version:  deployment.DeploymentRecordVersion,
+		Identity: resolved.DeploymentIdentity,
+		Source:   deployment.DeploymentSource{Kind: "repository", Repository: resolved.repositoryRoot(), Manifest: resolved.ManifestPath, Digest: "abort-revision-partial"},
+		Applied:  deployment.AppliedDeployment{Intent: json.RawMessage(manifestBytes), RuntimeProvider: resolved.Target.RuntimeProvider, LastAppliedRef: "abort-revision-partial", GeneratedState: map[string]string{"deployment": resolved.DeploymentStateRoot, "state": resolved.DeploymentStateRoot + "/state"}},
+		Observed: deployment.ObservedDeployment{State: "applying", Ready: false},
+	}
+
+	// Write the runtime directory with a compose file but NO runtime.env: this is
+	// the partially-materialized runtime evidence the predicate must NOT treat as a
+	// never-materialized stuck apply (the predicate requires BOTH compose and env to
+	// be absent).
+	rtDir := application.RuntimeFilesFor(resolved.Store, resolved.Manifest).Dir
+	if err := os.MkdirAll(rtDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rtDir, "compose.yaml"), []byte("# partial\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(filepath.Join(rtDir, "runtime.env")); !os.IsNotExist(statErr) {
+		t.Fatalf("runtime.env unexpectedly present at %s; partial scenario requires it absent", filepath.Join(rtDir, "runtime.env"))
+	}
+
+	// The record carries an unfinished-apply label ("applying") but one runtime file
+	// is already materialized, so the predicate — which requires NEITHER file to be
+	// present — must NOT classify it as a never-materialized stuck apply.
+	if isStuckUnmaterializedApply(resolved, partial) {
+		t.Fatal("predicate misclassified a PARTIALLY materialized runtime as a stuck/failed apply; a present compose/env file proves the runtime was materialized")
+	}
+	t.Log("partially materialized deployment correctly NOT classified as a stuck apply by the runtime-absence predicate")
 }
