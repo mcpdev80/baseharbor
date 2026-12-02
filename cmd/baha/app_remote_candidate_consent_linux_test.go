@@ -101,6 +101,7 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	applicationName := "remote-consent-" + hex.EncodeToString(nonce[:])
+	runtimeNonce := hex.EncodeToString(nonce[:])
 	coreIdentity := "spiffe://baseharbor/platform/core/remote-apply-consent-" + hex.EncodeToString(nonce[:])
 	issuer := serviceissuer.New(t)
 	nodeURI, _ := url.Parse(connectorNode.Identity)
@@ -349,7 +350,7 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 				fmt.Fprintf(&diagnostics, "published remote service observations: %+v\n", observed)
 			}
 			if engine == "podman" {
-				diagnostics.WriteString(remoteApplyQuadletDiagnosis(poolCtx, t, run, beforeUnits, quadletRoot, hex.EncodeToString(nonce[:]), engine))
+				diagnostics.WriteString(remoteApplyQuadletDiagnosis(poolCtx, t, run, beforeUnits, quadletRoot, runtimeNonce, engine))
 			}
 			connectorLog, _ := os.ReadFile(log.Name())
 			t.Fatalf("remote apply with the client's accepted digest failed: %v\n%s\n%sconnector log:\n%s", cliErr, output.String(), diagnostics.String(), connectorLog)
@@ -402,7 +403,7 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 			// unit must fail here with evidence instead of only expiring the
 			// Core readiness deadline. Without a unique terminal signal,
 			// readiness alone stays authoritative (Luna spec 3285).
-			created := remoteApplyNonceUnits(t, beforeUnits, hex.EncodeToString(nonce[:]))
+			created := remoteApplyNonceUnits(t, beforeUnits, runtimeNonce)
 			if evidence := remoteApplyTerminalActivationFailure(poolCtx, t, engine, created); evidence != "" {
 				t.Fatalf("accepted remote apply reached readiness while its Quadlet activation failed terminally:\n%s", evidence)
 			}
@@ -450,7 +451,10 @@ func remoteApplyNonceUnits(t *testing.T, before map[string]string, nonce string)
 		if _, existed := before[unit]; existed {
 			continue
 		}
-		if !strings.Contains(unit, nonce) && !strings.Contains(remoteApplyUnitExecStart(ctx, unit), nonce) {
+		// The nonce appears in the generated command line as the literal
+		// "remote-consent-<nonce>" name (compose service name equals the
+		// application name), never as the bare hex token.
+		if !strings.Contains(unit, nonce) && !strings.Contains(remoteApplyUnitExecStart(ctx, unit), "remote-consent-"+nonce) {
 			t.Fatalf("unit %s appeared during this run but names neither the per-run nonce %s nor any this-run name", unit, nonce)
 		}
 		created = append(created, unit)
