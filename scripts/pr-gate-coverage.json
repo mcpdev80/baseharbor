@@ -156,6 +156,30 @@
   ],
   "components": [
     {
+      "id": "source.cmd_baha_runtime_destroy_cause_go",
+      "path": "cmd/baha/runtime_destroy_cause.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_report_go",
+      "path": "cmd/baha/runtime_destroy_report.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_app_destroy_lifecycle_go",
+      "path": "cmd/baha/app_destroy_lifecycle.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.cmd_baha_app_status_collect_go",
       "path": "cmd/baha/app_status_collect.go",
       "surfaces": [
