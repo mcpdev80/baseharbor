@@ -100,9 +100,9 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 	if _, err := rand.Read(nonce[:]); err != nil {
 		t.Fatal(err)
 	}
-	applicationName := "remote-consent-" + hex.EncodeToString(nonce[:])
 	runtimeNonce := hex.EncodeToString(nonce[:])
-	coreIdentity := "spiffe://baseharbor/platform/core/remote-apply-consent-" + hex.EncodeToString(nonce[:])
+	applicationName := "remote-consent-" + runtimeNonce
+	coreIdentity := "spiffe://baseharbor/platform/core/" + applicationName
 	issuer := serviceissuer.New(t)
 	nodeURI, _ := url.Parse(connectorNode.Identity)
 	coreURI, _ := url.Parse(coreIdentity)
@@ -350,6 +350,9 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 				fmt.Fprintf(&diagnostics, "published remote service observations: %+v\n", observed)
 			}
 			if engine == "podman" {
+				// The node-unit attribution runs before this Fatal, so a unit
+				// this run created but cannot name is reported with evidence
+				// and never collapses into the bare readiness-diagnostic path.
 				diagnostics.WriteString(remoteApplyQuadletDiagnosis(poolCtx, t, run, beforeUnits, quadletRoot, runtimeNonce, engine))
 			}
 			connectorLog, _ := os.ReadFile(log.Name())
@@ -451,10 +454,14 @@ func remoteApplyNonceUnits(t *testing.T, before map[string]string, nonce string)
 		if _, existed := before[unit]; existed {
 			continue
 		}
-		// The nonce appears in the generated command line as the literal
-		// "remote-consent-<nonce>" name (compose service name equals the
-		// application name), never as the bare hex token.
-		if !strings.Contains(unit, nonce) && !strings.Contains(remoteApplyUnitExecStart(ctx, unit), "remote-consent-"+nonce) {
+		// The nonce appears in the service unit name and in the container
+		// ExecStart line as the literal "remote-consent-<nonce>" name (the
+		// compose service name equals the application name). Network and
+		// volume units carry only the compacted name, so their fragment and
+		// drop-in paths decide the attribution (Luna correction, plan
+		// d187788): a unique path match marks this-run, anything else is
+		// treated as unattributable and fails fast instead of being claimed.
+		if !strings.Contains(unit, nonce) && !strings.Contains(remoteApplyUnitExecStart(ctx, unit), "remote-consent-"+nonce) && !remoteApplyUnitRunPaths(ctx, unit, nonce) {
 			t.Fatalf("unit %s appeared during this run but names neither the per-run nonce %s nor any this-run name", unit, nonce)
 		}
 		created = append(created, unit)
@@ -486,6 +493,35 @@ func remoteApplyUnitExecStart(ctx context.Context, unit string) string {
 		return ""
 	}
 	return string(output)
+}
+
+// remoteApplyUnitRunPaths reports whether a unit's FragmentPath or one of its
+// DropInPaths names this run: the nonce directly, or the deterministic
+// operator-visible project prefix bh-remote-remote-consent-<nonce>-<env>.
+// The compacted bh-unit-<sha> unit names are one-way digests of that long
+// project-prefixed source name (internal/runtime/remoteprojection/
+// unit_names.go), so the file paths — the source file and the activation/
+// execution drop-ins under "<name>.d/" — are the attribution witness for
+// units whose names carry no readable nonce. A unit with no matching path is
+// never claimed for this run: it is reported as unattributable (ambiguous).
+func remoteApplyUnitRunPaths(ctx context.Context, unit, nonce string) bool {
+	output, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=FragmentPath", "--property=DropInPaths", unit).CombinedOutput()
+	if err != nil {
+		return false
+	}
+	project := "bh-remote-remote-consent-" + nonce
+	for _, line := range strings.Split(string(output), "\n") {
+		_, value, found := strings.Cut(strings.TrimSpace(line), "=")
+		if !found {
+			continue
+		}
+		for _, path := range strings.Fields(value) {
+			if strings.Contains(path, nonce) || strings.Contains(path, project) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func remoteApplyBoundedText(text string, limit int) string {
@@ -559,6 +595,12 @@ func remoteApplyTerminalActivationFailure(ctx context.Context, t *testing.T, eng
 func remoteApplyQuadletDiagnosis(ctx context.Context, t *testing.T, run func(...string) string, before map[string]string, quadletRoot, nonce, engine string) string {
 	t.Helper()
 	var report strings.Builder
+	// Attribution is deliberately name/ExecStart-content based. The Node
+	// Connector derives the compacted bh-unit-<sha> file names through the
+	// Node-side unit_names helper, whose exact hash input is outside this
+	// Core-side test scope; recomputing a guessed variant here would be a
+	// false claim. A unit whose names and source carry no run signal is
+	// therefore reported (fail fast), not silently accepted or mapped.
 	units := remoteApplyNonceUnits(t, before, nonce)
 	fmt.Fprintf(&report, "this-run Quadlet units: %d\n", len(units))
 	for _, unit := range units {
