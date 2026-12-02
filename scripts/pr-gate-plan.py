@@ -102,6 +102,18 @@ WORKLOAD_SECURITY_POLICY_FILES = {
     'internal/application/workload_security_test.go',
 }
 
+# Basenames of the fail-open operatorauth seam's non-test sources. The catalog
+# maps these to data-capabilities only, yet a real seam mutation affects both
+# runner backends and must qualify via the native runtime lifecycle gates that
+# targeted_plan selected for the seam. The planner overlay retains those gates
+# ONLY when a changed source is one of these seam sources.
+_OPERATORAUTH_SEAM_BASENAMES = {
+    p.split('/')[-1]
+    for p in OPERATORAUTH_POLICY_FILES
+    if not p.endswith('_test.go')
+}
+_SEAM_SOURCE_BASENAMES = _OPERATORAUTH_SEAM_BASENAMES
+
 
 DELIVERY_PACKAGE_CHECKS = [{'id': 'delivery-package-tests', 'owner': 'delivery owner and selection contract',
     'command': 'python3 scripts/pr-check-runner.py execute --check delivery-package-tests --repository .'}]
@@ -2210,30 +2222,31 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # Legacy path heuristics below still choose package validations,
                 # but must not add lifecycle, journey, or other runtime gates.
                 #
-                # A targeted source route (e.g. the fail-open operatorauth seam)
-                # resolves its exact runtime gate set in targeted_plan BEFORE
-                # this overlay. The catalog maps those same sources to
-                # data-capabilities only; it must not downgrade OR extend the
-                # route's own gate set. Retain ONLY the route-selected gates so
-                # a Docker-only route stays Docker-only and a both-runtimes route
-                # keeps both — never absorbs an extra catalog runtime gate. Fall
-                # back to the catalog when the route selected none.
-                route_selected = set(result.get('selected_gates')) - set(covered)
-                # The catalog already resolved a runtime lifecycle/observability
-                # gate for this path: trust it (Docker-only stays Docker-only).
-                # data-capabilities only is not a runtime lifecycle surface, so
-                # when the catalog provides only data-capabilities we retain the
-                # route's own lifecycle/observability gates instead of dropping
-                # them. Never absorb an extra catalog runtime gate the route did
-                # not select.
-                catalog_runtime = {g for g in covered
-                                   if g.startswith(('atomic/docker/', 'atomic/podman/'))
-                                   and 'data-capabilities' not in g}
-                if not catalog_runtime and route_selected:
-                    result['selected_gates'] = sorted(route_selected)
-                    result['reasons'] = list(result['reasons']) + [
-                        'Resolved runtime route gates retained over catalog '
-                        'data-capabilities for: ' + ', '.join(sorted(route_selected))]
+                # The fail-open operatorauth seam is a deliberate exception:
+                # its catalog row maps internal/operatorauth/authorization.go
+                # (and the seam's non-test sources) to data-capabilities only,
+                # yet a real seam mutation affects BOTH runner backends and must
+                # qualify via the native lifecycle gates that targeted_plan
+                # selected for the seam. When the changed source is one of those
+                # seam sources AND the catalog supplies no runtime lifecycle
+                # gate for it, retain the route's own lifecycle gates instead of
+                # dropping them. This stays scoped to the seam: ordinary runtime
+                # sources (e.g. internal/runtime/container_identity.go) keep their
+                # catalog-owned data-capabilities route and are not widened.
+                seam_sources = {p for p in result['trusted_package_fallback_sources']} | {
+                    p for p in paths if p.split('/')[-1] in _SEAM_SOURCE_BASENAMES}
+                changed_seam = seam_sources & set(paths)
+                if changed_seam:
+                    route_selected = set(result.get('selected_gates')) - set(covered)
+                    catalog_runtime = {g for g in covered
+                                       if g.startswith(('atomic/docker/', 'atomic/podman/'))
+                                       and 'data-capabilities' not in g}
+                    if not catalog_runtime and route_selected:
+                        result['selected_gates'] = sorted(route_selected)
+                        result['reasons'] = list(result['reasons']) + [
+                            'Fail-open operatorauth seam retained native runtime '
+                            'lifecycle gates over catalog data-capabilities for: '
+                            + ', '.join(sorted(changed_seam))]
                 else:
                     result['selected_gates'] = sorted(covered)
                 if covered:
