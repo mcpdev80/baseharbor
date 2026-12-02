@@ -275,7 +275,7 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 			explained = true
 		}
 	}
-	for i, cause := range causes {
+	for _, cause := range causes {
 		// The human summary carries EVERY field of the acceptance, the safe
 		// next step included (0428-293 Codex r2): what the operator reads in
 		// plain and --verbose output is what the structured cause holds. A
@@ -289,21 +289,14 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 		if len(summary) > destroyDiagEntryBudget {
 			summary = summary[:destroyDiagEntryBudget-3] + "..."
 		}
-		if explained && i == 0 {
-			// Replace the generic label with the FIRST explanation; the raw
-			// provider error text stays out of the composed summary (redaction).
-			// Every later provider APPENDS its own entry, so a multi-provider
-			// failure never collapses to the last provider (0428-293 review).
-			replaced := false
+		if explained {
+			// Replace the generic label with the explanation; the raw provider
+			// error text stays out of the composed summary (redaction).
 			for j, entry := range failed {
 				if strings.HasPrefix(entry, "retained provider ownership") {
 					failed[j] = summary
-					replaced = true
 					break
 				}
-			}
-			if !replaced {
-				failed = append(failed, summary)
 			}
 		} else {
 			failed = append(failed, summary)
