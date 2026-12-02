@@ -197,7 +197,7 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	if !strings.Contains(seamErr.Error(), destroyDiagNextStepLabel) {
 		t.Fatalf("the composed destroy failure carries no next-step field at all: %v", seamErr)
 	}
-	if got := strings.Count(seamErr.Error(), "retained provider ownership: "); got < 1 {
+	if got := strings.Count(seamErr.Error(), destroyDiagEntryPrefix); got < 1 {
 		t.Fatalf("the ownership explanation vanished from the composed error: %v", seamErr)
 	}
 
@@ -219,7 +219,7 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	bare := applicationDestroyPreflightError([]preflight.Result{
 		{Name: "runtime", OK: false, Detail: "daemon unreachable"},
 	})
-	if strings.Contains(bare.Error(), destroyDiagNextStepLabel) || strings.Contains(bare.Error(), "retained provider ownership:") {
+	if strings.Contains(bare.Error(), destroyDiagNextStepLabel) || strings.Contains(bare.Error(), destroyDiagEntryPrefix+"instance ") {
 		t.Fatalf("an empty cause set gained provider diagnostics it never recorded: %v", bare)
 	}
 	if !strings.Contains(bare.Error(), "daemon unreachable") || !strings.Contains(bare.Error(), "nothing was deleted") {
@@ -665,7 +665,7 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 			t.Fatalf("composed destroy failure hides a retained provider cause (%s): %v", cause.InstanceID, err)
 		}
 	}
-	if count := strings.Count(message, "retained provider ownership:"); count != len(causes) {
+	if count := strings.Count(message, destroyDiagEntryPrefix); count != len(causes) {
 		t.Fatalf("expected one visible cause entry per provider, got %d in: %v", count, err)
 	}
 	// Both human surfaces (normal and --verbose) carry every cause with its
@@ -699,8 +699,8 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 		// The verbose renderer additionally reveals the wrapped summary under
 		// Details; count the distinct cause entries, not their textual repeats
 		// across surfaces (0428-293).
-		if !strings.Contains(out.String(), "retained provider ownership: instance "+causes[0].InstanceID) ||
-			!strings.Contains(out.String(), "retained provider ownership: instance "+causes[1].InstanceID) {
+		if !strings.Contains(out.String(), destroyDiagEntryPrefix+"instance "+causes[0].InstanceID) ||
+			!strings.Contains(out.String(), destroyDiagEntryPrefix+"instance "+causes[1].InstanceID) {
 			t.Fatalf("verbose=%v hides the FIRST or LAST provider cause entry:\n%s", verbose, out.String())
 		}
 		entries := map[string]int{}
