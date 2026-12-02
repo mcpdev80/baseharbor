@@ -184,7 +184,7 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 		if got := destroyDiagPairedCauseEntries(out, causes); got != len(causes) {
 			t.Fatalf("%s surface pairs %d of %d causes with their own next step:\n%s", surface, got, len(causes), out)
 		}
-		if got := strings.Count(out, "retained provider ownership: instance "); got < len(causes) {
+		if got := strings.Count(out, destroyDiagEntryPrefix+"instance "); got < len(causes) {
 			t.Fatalf("%s surface renders %d cause entries, want one per provider:\n%s", surface, got, out)
 		}
 		if !strings.Contains(out, destroyDiagNextStepLabel) {
