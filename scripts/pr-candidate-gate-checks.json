@@ -6,7 +6,8 @@
       "runtime": "go_test",
       "paths": [
         "cmd/baha/app_destroy_lifecycle.go",
-        "cmd/baha/runtime_destroy_report.go"
+        "cmd/baha/runtime_destroy_report.go",
+        "cmd/baha/runtime_destroy_cause.go"
       ],
       "checks": [
         {
@@ -36,7 +37,8 @@
       "runtime": "go_test",
       "paths": [
         "cmd/baha/app_destroy_lifecycle.go",
-        "cmd/baha/runtime_destroy_report.go"
+        "cmd/baha/runtime_destroy_report.go",
+        "cmd/baha/runtime_destroy_cause.go"
       ],
       "checks": [
         {
