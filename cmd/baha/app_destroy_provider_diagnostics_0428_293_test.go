@@ -564,6 +564,12 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 	if !strings.Contains(synthetic.Error(), "manifest is invalid") || !strings.Contains(synthetic.Error(), causes[0].InstanceID) {
 		t.Fatalf("the composed surface lost one of its mandatory parts (own check detail + recorded cause): %v", synthetic)
 	}
+	synthSurfaces := renderDestroyDiagSurfaces(synthetic)
+	for surface, out := range map[string]string{"normal": synthSurfaces.plain, "--verbose": synthSurfaces.verbose} {
+		if !strings.Contains(out, "manifest is invalid") || !strings.Contains(out, causes[0].InstanceID) || !strings.Contains(out, causes[0].Next) {
+			t.Fatalf("%s surface lost a mandatory part (own check detail, provider cause or next step):\n%s", surface, out)
+		}
+	}
 	message := err.Error()
 	for _, want := range []string{
 		causes[0].InstanceID,
