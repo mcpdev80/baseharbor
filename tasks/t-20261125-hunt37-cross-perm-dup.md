@@ -80,7 +80,7 @@ One or two sentences: the observable outcome.
 ## Handoff
 
 - **BLOCKER — root cause + fix identified (requires Maintainer/Owner merge, NOT a worker push):**
-  PR #1904 was merged into develop as a **merge commit** `d2791441e1` (parents `64a16557d2` + `40f26c702b`).
+  PR #1904 was MERGED into develop as a **merge commit** `d2791441e1` (parents `64a16557d2` + `40f26c702b`).
   The trusted pipeline is linear-only:
   - `pr_plan` runs `scripts/pr-diff-base.py` with `integration_sha = HEAD_SHA = github.sha = d2791441`.
     `pr-diff-base.py` line 184-189 only accepts a 2-parent integration commit when `head_sha` is one of its
@@ -92,6 +92,7 @@ One or two sentences: the observable outcome.
     (the merge commit). `trusted_package_fallback_paths` requires `trusted_plan.integration_sha == d2791441`,
     which never holds (plan carries `40f26c70`) → **"trusted planner artifact is stale or unresolved"**
     (Run 46784075647 "PR · Native gate plan" FAILURE, "PR · Selected Checks" SKIPPED).
+  - Earlier Run 46751458546 (head still merge commit `7f134b56`) failed at the same resolver check.
 - **Verified fix (local, as CI runs it):** With a **linear** head (`integration_sha == 40f26c70`, no merge
   commit) the full chain is green: `pr-diff-base.py` broad_required=False; `pr-gate-plan.py` coverage_status=
   resolved, native selected_gates=[]; `pr-native-gate-plan.py` → `{"include":[]}`.
@@ -100,12 +101,11 @@ One or two sentences: the observable outcome.
   - Go `TestRuntimeIdentityWorkloadOverride*` OK; `go vet`/`go build`/`gofmt -l` clean.
   - CI planner suite `scripts.test_pr_gate_plan` → 205 tests OK (incl.
     `test_runtime_permission_manifest_validation_uses_package_tests_only`).
-- **Action required (Maintainer/Owner):** Re-merge PR #1904 with **squash or rebase** so `github.sha` is a
-  single-parent commit (`40f26c70`), not the merge commit `d2791441`. Then the next PR-triggered run resolves
-  the native gate. Worker did not rewrite the PR head / did not force-push (AGENTS §1/§5.6). No rerun until the
-  merge strategy is changed.
+- **Action required (Maintainer/Owner — AGENTS §1/§5.6):** Re-merge PR #1904 with **SQUASH or REBASE** so
+  `github.sha` is a single-parent commit (`40f26c70`), not the merge commit `d2791441`. Then the next
+  PR-triggered run resolves the native gate. Worker did NOT rewrite the PR head / did NOT force-push.
 - Evidence: `/home/marcel/dev/baseharbor-ecosystem/workers/0428-308-plannercorr-fix/evidence-handoff.md`
-  (local); CI handoff for Run 46751458546 saved to Flash (`ci-watch.py handoff`, #1904 @ 7f134b56).
+  (local); CI handoff for Run 46784075647 saved to Flash (`ci-watch.py handoff`, #1904 @ 40f26c70).
 
 ## Task
 
