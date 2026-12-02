@@ -304,7 +304,7 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 		if accepted && engine == "podman" {
 			// The inventory is read at the loop start (like the refusal-path
 			// snapshots), so it precedes any activation and any Cleanup.
-			beforeUnits = remoteApplyUserUnits(t)
+			beforeUnits = remoteApplyUserUnits(t, quadletRoot)
 		}
 		runCtx := poolCtx
 		if accepted {
@@ -406,7 +406,7 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 			// unit must fail here with evidence instead of only expiring the
 			// Core readiness deadline. Without a unique terminal signal,
 			// readiness alone stays authoritative (Luna spec 3285).
-			created := remoteApplyNonceUnits(t, beforeUnits, runtimeNonce)
+			created := remoteApplyNonceUnits(t, beforeUnits, runtimeNonce, quadletRoot)
 			if evidence := remoteApplyTerminalActivationFailure(poolCtx, t, engine, created); evidence != "" {
 				t.Fatalf("accepted remote apply reached readiness while its Quadlet activation failed terminally:\n%s", evidence)
 			}
@@ -422,7 +422,12 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 // them, so a unit with neither a FragmentPath nor a DropInPath is a synthetic
 // systemd artifact (for example a cgroup-only scope) that cannot reference
 // this run's nonce-bearing project; it is excluded as environment noise.
-func remoteApplyUserUnits(t *testing.T) map[string]string {
+// Host-owned Podman/Quadlet units are excluded by exact fragment basename:
+// this test only ever writes under quadletRoot, so a unit whose fragment lives
+// anywhere else (for example the special-case podman-user-wait-network-online.service
+// that Podlet's rootless users install globally) cannot belong to this run and
+// must not be attributed to it.
+func remoteApplyUserUnits(t *testing.T, quadletRoot string) map[string]string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -439,9 +444,52 @@ func remoteApplyUserUnits(t *testing.T) map[string]string {
 		if !remoteApplyUnitReferenced(ctx, fields[0]) {
 			continue
 		}
+		if remoteApplyHostOwnedFragment(ctx, t, fields[0], quadletRoot) {
+			continue
+		}
 		units[fields[0]] = strings.Join(fields[1:4], " ")
 	}
 	return units
+}
+
+// remoteApplyHostOwnedFragment reports whether the unit's FragmentPath resolves
+// to a file outside this run's Quadlet root. Every unit this test creates is
+// written under quadletRoot by the node Connector, so a fragment whose path
+// does not live under quadletRoot is host-owned (for example a globally
+// installed Podman wait unit) and is never attributed to this invocation.
+// The fragment path is the exact attribute, so a host unit whose fragment sits
+// anywhere else stays excluded.
+func remoteApplyHostOwnedFragment(ctx context.Context, t *testing.T, unit, quadletRoot string) bool {
+	output, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=FragmentPath", unit).CombinedOutput()
+	if err != nil {
+		t.Fatalf("inspect unit fragment: %v\n%s", err, remoteApplyBoundedText(string(output), 1024))
+	}
+	fragmentPath := ""
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || key != "FragmentPath" || strings.TrimSpace(value) == "" {
+			continue
+		}
+		fragmentPath = strings.TrimSpace(value)
+		break
+	}
+	if fragmentPath == "" {
+		// A fragmentless unit was already excluded upstream; treat a probe
+		// miss conservatively as host-owned rather than dropping it here.
+		return true
+	}
+	abs, absErr := filepath.Abs(fragmentPath)
+	root, rootErr := filepath.Abs(quadletRoot)
+	if absErr != nil || rootErr != nil {
+		// Without a clean absolute comparison, keep the unit visible for
+		// diagnosis rather than silently excluding or claiming it.
+		return false
+	}
+	if abs == root || strings.HasPrefix(abs, root+string(os.PathSeparator)) {
+		// The fragment lives under this run's Quadlet root: test-owned.
+		return false
+	}
+	return true
 }
 
 // remoteApplyUnitReferenced reports whether a unit has any systemd file
@@ -467,13 +515,14 @@ func remoteApplyUnitReferenced(ctx context.Context, unit string) bool {
 // unit's own ExecStart source (Quadlet generates exactly one podman
 // run/create/start command per unit). A new unit that carries no nonce signal
 // cannot belong to this invocation and is a fixture defect: fail fast, because
-// no later diagnosis may claim an unattributable unit.
-func remoteApplyNonceUnits(t *testing.T, before map[string]string, nonce string) []string {
+// no later diagnosis may claim an unattributable unit. A unit with more than
+// one matching project path is ambiguous and is likewise not claimed (PO 3321).
+func remoteApplyNonceUnits(t *testing.T, before map[string]string, nonce, quadletRoot string) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	var created []string
-	for unit := range remoteApplyUserUnits(t) {
+	for unit := range remoteApplyUserUnits(t, quadletRoot) {
 		if _, existed := before[unit]; existed {
 			continue
 		}
@@ -484,8 +533,10 @@ func remoteApplyNonceUnits(t *testing.T, before map[string]string, nonce string)
 		// drop-in paths decide the attribution (Luna correction, plan
 		// d187788): a unique path match marks this-run, anything else is
 		// treated as unattributable and fails fast instead of being claimed.
-		if !strings.Contains(unit, nonce) && !strings.Contains(remoteApplyUnitExecStart(ctx, unit), "remote-consent-"+nonce) && !remoteApplyUnitRunPaths(ctx, unit, nonce) {
-			t.Fatalf("unit %s appeared during this run but names neither the per-run nonce %s nor any this-run name", unit, nonce)
+		if !strings.Contains(unit, nonce) && !strings.Contains(remoteApplyUnitExecStart(ctx, unit), "remote-consent-"+nonce) {
+			if unique := remoteApplyUnitRunPaths(ctx, unit, nonce); unique != 1 {
+				t.Fatalf("unit %s appeared during this run but names neither the per-run nonce %s nor any this-run name; nonce/project path matches=%d is ambiguous (want exactly 1)", unit, nonce, unique)
+			}
 		}
 		created = append(created, unit)
 	}
@@ -518,21 +569,23 @@ func remoteApplyUnitExecStart(ctx context.Context, unit string) string {
 	return string(output)
 }
 
-// remoteApplyUnitRunPaths reports whether a unit's FragmentPath or one of its
-// DropInPaths names this run: the nonce directly, or the deterministic
-// operator-visible project prefix bh-remote-remote-consent-<nonce>-<env>.
+// remoteApplyUnitRunPaths counts how many of a unit's systemd file references
+// (FragmentPath or any DropInPaths) name this run: the nonce directly, or the
+// deterministic operator-visible project prefix bh-remote-remote-consent-<nonce>-<env>.
 // The compacted bh-unit-<sha> unit names are one-way digests of that long
 // project-prefixed source name (internal/runtime/remoteprojection/
 // unit_names.go), so the file paths — the source file and the activation/
 // execution drop-ins under "<name>.d/" — are the attribution witness for
-// units whose names carry no readable nonce. A unit with no matching path is
-// never claimed for this run: it is reported as unattributable (ambiguous).
-func remoteApplyUnitRunPaths(ctx context.Context, unit, nonce string) bool {
+// units whose names carry no readable nonce. A count of exactly one marks this
+// run unambiguously; a count of zero or more than one is ambiguous and must not
+// be claimed (PO 3303/3321).
+func remoteApplyUnitRunPaths(ctx context.Context, unit, nonce string) int {
 	output, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=FragmentPath", "--property=DropInPaths", unit).CombinedOutput()
 	if err != nil {
-		return false
+		return 0
 	}
 	project := "bh-remote-remote-consent-" + nonce
+	count := 0
 	for _, line := range strings.Split(string(output), "\n") {
 		_, value, found := strings.Cut(strings.TrimSpace(line), "=")
 		if !found {
@@ -540,11 +593,11 @@ func remoteApplyUnitRunPaths(ctx context.Context, unit, nonce string) bool {
 		}
 		for _, path := range strings.Fields(value) {
 			if strings.Contains(path, nonce) || strings.Contains(path, project) {
-				return true
+				count++
 			}
 		}
 	}
-	return false
+	return count
 }
 
 func remoteApplyBoundedText(text string, limit int) string {
@@ -624,7 +677,7 @@ func remoteApplyQuadletDiagnosis(ctx context.Context, t *testing.T, run func(...
 	// Core-side test scope; recomputing a guessed variant here would be a
 	// false claim. A unit whose names and source carry no run signal is
 	// therefore reported (fail fast), not silently accepted or mapped.
-	units := remoteApplyNonceUnits(t, before, nonce)
+	units := remoteApplyNonceUnits(t, before, nonce, quadletRoot)
 	fmt.Fprintf(&report, "this-run Quadlet units: %d\n", len(units))
 	for _, unit := range units {
 		fmt.Fprintf(&report, "\nunit %s\n%s\nunit journal:\n%s\n%s", unit, remoteApplyUnitDetails(ctx, unit), remoteApplyUnitJournal(ctx, unit), remoteApplyContainerEvidence(ctx, engine, unit))
