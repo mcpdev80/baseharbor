@@ -170,6 +170,12 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	if !strings.Contains(seamOut.plain, cause.Next) {
 		t.Fatalf("normal surface omits the safe next step:\n%s", seamOut.plain)
 	}
+	if strings.Contains(seamOut.plain, "next step "+destroyDiagCauseNext+" next step ") {
+		t.Fatalf("the normal surface repeats the next step inside one entry:\n%s", seamOut.plain)
+	}
+	if strings.Contains(seamOut.verbose, "next step "+destroyDiagCauseNext+" next step ") {
+		t.Fatalf("the --verbose surface repeats the next step inside one entry:\n%s", seamOut.verbose)
+	}
 	if !strings.Contains(seamOut.verbose, cause.Next) {
 		t.Fatalf("--verbose surface omits the safe next step:\n%s", seamOut.verbose)
 	}
