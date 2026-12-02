@@ -178,6 +178,22 @@ func cliLocalWorkloadOperation(args []string) string {
 	if len(args) > 0 && args[0] == "init" && (len(args) == 1 || quickAdoptionOnlyArguments(args[1:])) {
 		return "app.adopt"
 	}
+	// `target create` is a mutating operation and reaches the shared
+	// managed-operator authorization boundary (createTargetDefinition →
+	// authorizeTargetCreation → authorizeMCPOperation with "target.create").
+	// Owner decision 2026-11-25 (card 0428-247) maps the invocation onto that
+	// registered operation id so the boundary authorizes the exact machine
+	// operation. The shared guard stays unchanged: an authenticated operator
+	// passes, and every unauthenticated caller keeps failing closed with
+	// operator_authentication_required. This route alone does not grant the
+	// local-runtime authority — target.create is deliberately not part of the
+	// operatorauth.LocalWorkloadOperation grant set. Reads (`target
+	// list/show/policy`) and sibling target commands stay unmapped, and the
+	// bare `target create` form is the guided wizard, which keeps its own
+	// operator-auth path untouched.
+	if len(args) > 2 && args[0] == "target" && args[1] == "create" {
+		return "target.create"
+	}
 	return ""
 }
 
