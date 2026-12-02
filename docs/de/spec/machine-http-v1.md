@@ -231,6 +231,21 @@ Runtime-Resource Discovery und konkrete Log/Exec-Implementierungen werden durch 
 
 Remote-Ausführung oder -Beobachtung erreicht ein Target nur über die von Core ausgewählte Target Access Provider-Grenze. Konsolen- und HTTP-Clients MÜSSEN sich NICHT direkt mit einer Target Access-Implementierung verbinden.
 
+## Quellenubertragung Routen
+
+`GET /api/v1/machine/source-transfers`, `POST /api/v1/machine/source-transfers`, `PUT /api/v1/machine/source-transfers/{id}` und `POST /api/v1/machine/source-transfers/{id}/commit` sind die maschinenseitigen Quellenubertragungs-Routen, die der Management-Listener des Core auf dem gleichen TLS-Ursprung wie die anderen Machine-Endpunkte bereitstellt (registriert in `internal/machinehttp/handler.go`). Sie verschieben einen Quellen-Schnappschuss aus dem Browser auf eine dauerhafte Core-Betriebs-speicherung in begrenzten, geordneten Chunk.
+
+Jede Route wird pro des unveränderlichen `application`/`target`/`environment`-Selektors autorisiert und wiederverwendet die gemeinsame Machine-Operator-Grenze. `ServeHTTP` erzwingt die Transport- und Identitatspruefungen vor jeder Route: Eine Klar-HTTP-Anfrage wird mit `426 Upgrade Required` (kein Downgrade) abgelehnt, und eine TLS-Anfrage ohne verifizierte Operator-Identitaet wird mit `401 Unauthorized` abgelehnt. Diese Codes werden fuer die Quellenubertragungs-Routen in `internal/machinehttp/source_transfer_test.go` gemessen; der Klar-Pfad liefert `426` und eine gueltige TLS-Anfrage ohne authentifizierte Operator-Laufzeit liefert `401`. Die Routen MUSSN eine zweite Lebenszyklus-Speicherung, einen Desired-State-Speicher, ein Autorisierungsmodell oder eine Laufzeitabstraktion einfuehren.
+
+| Methode | Pfad | Ergebnis |
+| --- | --- | --- |
+| `GET` | `/api/v1/machine/source-transfers` | Der aktuell committe Quellen-Schnappschuss `{ "digest": "…" }`. `404`, wenn kein Schnappschuss fuer den Selector committe ist. |
+| `POST` | `/api/v1/machine/source-transfers` | Beginnt eine Ubertragung von einem gueltigen `Manifest`; liefert `{ "id": "32-hex", "missing": [ "…" ] }` mit `201 Created`. |
+| `PUT` | `/api/v1/machine/source-transfers/{id}` | Akzeptiert ein begrenztes, geordnetes `{ "path", "offset", "data" }`-Chunk; liefert `{ "accepted": true }` mit `200`. |
+| `POST` | `/api/v1/machine/source-transfers/{id}/commit` | Committet die Ubertragung mit einem leeren Koeiper; liefert `{ "digest": "…" }` mit `200`. |
+
+Der `{id}`-Pfadwert ist die 32-hexfide Ubertragungsidentitaet. Eine `POST`-Begin verlangt ein Manifest, das `Manifest.Validate` besteht; die `missing`-Liste benannt Eintraege, die Core bereits haelt. Uploads muessen in Ordnung gesendet werden; eine veraenderte Sequenz liefert Konflikt. Commit lehnt koeperne nicht-leere Koiper ab, damit Clients kein unprueftes Inhalt substituieren koennen. Das Paging der Quellubertragungs-Pending-Delta-Liste lebt im Laufzeit-Listen-Pagination-v1-Vertrag (`docs/spec/runtime-list-pagination-v1.md`); der Endpunkt zur Entdeckung des aktuellen Schnappschusses halt die minimale `{ digest }`-Huille unveraendert.
+
 ## Interaktive Container-Terminal
 
 `POST /api/v1/machine/terminals` gibt ein begrenzter Terminal und liefert ein
