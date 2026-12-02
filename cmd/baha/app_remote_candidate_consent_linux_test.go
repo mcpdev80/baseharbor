@@ -414,10 +414,14 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 	}
 }
 
-// remoteApplyUserUnits maps every loaded user unit in the shared systemd
+// remoteApplyUserUnits maps every user unit known to the shared systemd
 // manager of the CI session to its state triple. Runner and Connector run as
 // the same user and XDG_RUNTIME_DIR, so comparing the inventory before/after
 // an apply isolates the units this invocation created; nothing mutates state.
+// A unit can transiently lack its generated drop-ins while systemd reloads
+// them, so a unit with neither a FragmentPath nor a DropInPath is a synthetic
+// systemd artifact (for example a cgroup-only scope) that cannot reference
+// this run's nonce-bearing project; it is excluded as environment noise.
 func remoteApplyUserUnits(t *testing.T) map[string]string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -432,9 +436,28 @@ func remoteApplyUserUnits(t *testing.T) map[string]string {
 		if len(fields) < 4 || !strings.HasSuffix(fields[0], ".service") {
 			continue
 		}
+		if !remoteApplyUnitReferenced(ctx, fields[0]) {
+			continue
+		}
 		units[fields[0]] = strings.Join(fields[1:4], " ")
 	}
 	return units
+}
+
+// remoteApplyUnitReferenced reports whether a unit has any systemd file
+// reference at all (fragment or drop-in). Purely synthetic units have none.
+func remoteApplyUnitReferenced(ctx context.Context, unit string) bool {
+	output, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=FragmentPath", "--property=DropInPaths", unit).CombinedOutput()
+	if err != nil {
+		return true // never silently drop a unit on a probe error
+	}
+	for _, line := range strings.Split(string(output), "\n") {
+		_, value, found := strings.Cut(strings.TrimSpace(line), "=")
+		if found && strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // remoteApplyNonceUnits is the unit inventory this run created: the units that
