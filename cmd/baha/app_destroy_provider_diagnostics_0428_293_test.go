@@ -168,7 +168,7 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	// so every visible cause entry pairs its own instance ID with its own
 	// next step (0428-293 Codex r2, Multi-Cause visibility).
 	seamErr := applicationDestroyPreflightError([]preflight.Result{
-		{Name: "retained provider ownership", OK: false, Err: failure},
+		destroyDiagOwnershipCheckResult(failure),
 	}, causes...)
 	seamOut := renderDestroyDiagSurfaces(seamErr)
 	if !strings.Contains(seamOut.plain, cause.Next) {
@@ -207,7 +207,7 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	emptyNext := causes[0]
 	emptyNext.Next = ""
 	negative := applicationDestroyPreflightError([]preflight.Result{
-		{Name: "retained provider ownership", OK: false},
+		destroyDiagOwnershipCheckResult(),
 	}, emptyNext)
 	if !strings.Contains(negative.Error(), "next step "+destroyDiagEmptyNextMarker) {
 		t.Fatalf("an empty next step collapsed into silent whitespace: %v", negative)
@@ -311,7 +311,7 @@ func TestDestroyDiagSummaryFormatMirrorsProduction(t *testing.T) {
 		t.Fatalf("the mirrored format does not render exactly one cause entry: %q", rendered)
 	}
 	out := applicationDestroyPreflightError([]preflight.Result{
-		{Name: "retained provider ownership", OK: false},
+		destroyDiagOwnershipCheckResult(),
 	}, destroyProviderOwnershipVisibleTestCause()).Error()
 	pair := func(entry string) string {
 		i := strings.Index(entry, "instance ")
@@ -435,6 +435,17 @@ func destroyDiagCauseJSON(t *testing.T, cause destroyProviderFailureCause) destr
 	return decoded.Causes[0]
 }
 
+// destroyDiagOwnershipCheckResult is the failing preflight result the
+// ownership regressions compose against — the SAME check label the destroy
+// route registers in app_destroy_lifecycle.go (0428-293 Codex r2).
+func destroyDiagOwnershipCheckResult(extra ...error) preflight.Result {
+	result := preflight.Result{Name: "retained provider ownership", OK: false}
+	if len(extra) > 0 && extra[0] != nil {
+		result.Err = extra[0]
+	}
+	return result
+}
+
 // destroyDiagSurfaces carries one error through BOTH human CLI renderings —
 // the normal run and `--verbose` — so every visibility assertion covers the
 // exact surfaces `baha app destroy` prints, plus the composed error string
@@ -474,7 +485,7 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 	}}
 	err := applicationDestroyPreflightError([]preflight.Result{
 		{Name: "manifest", OK: true},
-		{Name: "retained provider ownership", OK: false, Err: &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: causes[0].InstanceID}},
+		destroyDiagOwnershipCheckResult(&machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: causes[0].InstanceID}),
 	}, causes...)
 	if err == nil {
 		t.Fatal("ownership preflight failure produced no error")
@@ -577,7 +588,7 @@ func TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain(t *test
 		Next:           destroyDiagOwnershipNextStep,
 	}}
 	plain := applicationDestroyPreflightError([]preflight.Result{
-		{Name: "retained provider ownership", OK: false, Err: errors.New(leaky)},
+		destroyDiagOwnershipCheckResult(errors.New(leaky)),
 	}, causes...)
 	if strings.Contains(plain.Error(), "sa_Xy9") || strings.Contains(plain.Error(), "/home/operator") || strings.Contains(plain.Error(), leaky) {
 		t.Fatalf("raw provider error text leaked into the destroy failure: %v", plain)
@@ -643,7 +654,7 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 	}
 	results := []preflight.Result{
 		{Name: "manifest", OK: true},
-		{Name: "retained provider ownership", OK: false, Err: &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: causes[1].InstanceID}},
+		destroyDiagOwnershipCheckResult(&machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: causes[1].InstanceID}),
 	}
 	destroyDiagCauseVocabulary(t, causes)
 	err := applicationDestroyPreflightError(results, causes...)
@@ -808,7 +819,7 @@ func TestDestroyOwnershipCauseLifecycleIsPerExecution(t *testing.T) {
 	// stays far below the budget, so this shape is what the human surfaces
 	// actually render.
 	entry := destroyDiagEntries(applicationDestroyPreflightError([]preflight.Result{
-		{Name: "retained provider ownership", OK: false},
+		destroyDiagOwnershipCheckResult(),
 	}, destroyProviderOwnershipVisibleTestCause()).Error())[0]
 	for _, field := range []string{"instance ", "expected owner ", "observed ", "failed checks [", "renderer ", "next step "} {
 		at := strings.Index(entry, field)
@@ -848,7 +859,7 @@ func TestDestroyFailureBoundariesKeepHostileFieldsBounded(t *testing.T) {
 	hostile.Next = strings.Repeat("x", 5000)
 	hostile.InstanceID = strings.Repeat("i", 5000)
 	composed := applicationDestroyPreflightError([]preflight.Result{
-		{Name: "retained provider ownership", OK: false},
+		destroyDiagOwnershipCheckResult(),
 	}, hostile)
 	text := composed.Error()
 	if len(text) > destroyDiagComposedCeiling {
