@@ -8,8 +8,8 @@ release: v0.4.28
 version: ""
 parent: ""
 owner: w554-0428-308-plannercorr
-kanban_status: active
-kanban_lane: active
+kanban_status: blocked
+kanban_lane: blocked
 kanban_summary: "One or two sentences: the observable outcome."
 kanban_title: 0428-308 · reject cross-permission
 priority: ""
@@ -17,19 +17,20 @@ depends_on: []
 repos: [mcpdev80/baseharbor]
 prs: []
 sources: []
-blocker: ""
+blocker: PR #1904 remote head 7f134b56 is a merge commit; pr-diff-base.py rejects merge-commit heads -> trusted plan unresolved -> native gate 'stale or unresolved'. Linear candidate 16e3d7d8 verified locally; transport (force-push or fresh linear PR) needs Maintainer/Owner. No force-push by worker.
 wait_reason: ""
-resolution: ""
+resolution: blocked-by-transport (linear candidate verified; see Handoff)
 evidence: []
 ---
 
-- [ ] t-20261125-hunt37-cross-perm-dup · 0428 hunt H-V37: reject cross-permission service duplication #task #release/v0-4-28 #status/active #view/active #kind/task
+- [ ] t-20261125-hunt37-cross-perm-dup · 0428 hunt H-V37: reject cross-permission service duplication #task #release/v0-4-28 #status/blocked #view/blocked #kind/task
     <!-- generated:card -->
     **Owner:** w554-0428-308-plannercorr  
+    **Blocker:** PR \#1904 remote head 7f134b56 is a merge commit; pr-diff-base.py rejects merge-commit heads -\> trusted plan unresolved -\> native gate 'stale or unresolved'. Linear candidate 16e3d7d8 verified locally; transport (force-push or fresh linear…  
     <!-- /generated:card -->
 
 <!-- generated:links -->
-**State:** active  
+**State:** blocked  
 **Release:** [v0.4.28](../releases/v0.4.28.md)  
 **Depends on:** none  
 **Owner:** w554-0428-308-plannercorr  
@@ -75,6 +76,36 @@ One or two sentences: the observable outcome.
 ## Handoff
 
 - Current state, branch, PR and evidence links. Newest first.
+
+## Handoff
+
+- **BLOCKER — root cause + fix identified (requires Maintainer/Owner merge, NOT a worker push):**
+  PR #1904 was merged into develop as a **merge commit** `d2791441e1` (parents `64a16557d2` + `40f26c702b`).
+  The trusted pipeline is linear-only:
+  - `pr_plan` runs `scripts/pr-diff-base.py` with `integration_sha = HEAD_SHA = github.sha = d2791441`.
+    `pr-diff-base.py` line 184-189 only accepts a 2-parent integration commit when `head_sha` is one of its
+    two parents. Here `head_sha = 40f26c70` (the PR head) is a parent of `d2791441`, so the diff-base
+    **resolves** (`target_base = 64a16557d2`, `head_sha = 40f26c70`, `integration_sha = d2791441`,
+    `broad_required = False`).
+  - `pr-gate-plan.py` then normalizes `integration_sha` back to the PR head `40f26c70` (plan is `resolved`).
+  - BUT `pr_native_impact` runs `pr-native-gate-plan.py` with `--integration-sha $HEAD_SHA = d2791441`
+    (the merge commit). `trusted_package_fallback_paths` requires `trusted_plan.integration_sha == d2791441`,
+    which never holds (plan carries `40f26c70`) → **"trusted planner artifact is stale or unresolved"**
+    (Run 46784075647 "PR · Native gate plan" FAILURE, "PR · Selected Checks" SKIPPED).
+- **Verified fix (local, as CI runs it):** With a **linear** head (`integration_sha == 40f26c70`, no merge
+  commit) the full chain is green: `pr-diff-base.py` broad_required=False; `pr-gate-plan.py` coverage_status=
+  resolved, native selected_gates=[]; `pr-native-gate-plan.py` → `{"include":[]}`.
+- **The PR fix itself is correct and verified** — the linear candidate `40f26c702b` (single parent
+  `7f134b56`, identical tree `90f3c9c9` to the PR #1904 content) is on branch `lane-0428-308-xpermdup`:
+  - Go `TestRuntimeIdentityWorkloadOverride*` OK; `go vet`/`go build`/`gofmt -l` clean.
+  - CI planner suite `scripts.test_pr_gate_plan` → 205 tests OK (incl.
+    `test_runtime_permission_manifest_validation_uses_package_tests_only`).
+- **Action required (Maintainer/Owner):** Re-merge PR #1904 with **squash or rebase** so `github.sha` is a
+  single-parent commit (`40f26c70`), not the merge commit `d2791441`. Then the next PR-triggered run resolves
+  the native gate. Worker did not rewrite the PR head / did not force-push (AGENTS §1/§5.6). No rerun until the
+  merge strategy is changed.
+- Evidence: `/home/marcel/dev/baseharbor-ecosystem/workers/0428-308-plannercorr-fix/evidence-handoff.md`
+  (local); CI handoff for Run 46751458546 saved to Flash (`ci-watch.py handoff`, #1904 @ 7f134b56).
 
 ## Task
 
