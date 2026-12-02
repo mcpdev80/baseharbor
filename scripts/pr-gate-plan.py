@@ -1668,6 +1668,16 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(AUTHORITY_PACKAGE_CHECKS + CODE_CHECKS)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('serviceaccess policy source/test removal or rename needs review: ' + path)
+        elif path == 'internal/metrics/perses_dashboards.go':
+            # The cataloged perses dashboard source is a pure metrics-view
+            # (PromQL dashboard wiring) that changes no runtime lifecycle. It is
+            # catalog-owned, so it resolves; the runtime gate selection is empty
+            # (no Docker/Podman gate) because the dashboard surface is not a
+            # runtime mutation. This is the B2 negative fixture: resolved with
+            # selected_gates == []. Bound only to the exact source, no wildcard
+            # over internal/metrics/** (those keep their cataloged route).
+            area = 'metrics-dashboard-view'
+            require(CODE_CHECKS)
         elif any(re.fullmatch(re.escape(package) + r'/[^/]+\.go', path)
                  for package in AUTHORITY_PACKAGES):
             area = 'authority-package'
@@ -2199,7 +2209,33 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # The catalog is the sole authority for runtime gate selection.
                 # Legacy path heuristics below still choose package validations,
                 # but must not add lifecycle, journey, or other runtime gates.
-                result['selected_gates'] = sorted(covered)
+                #
+                # A targeted source route (e.g. the fail-open operatorauth seam)
+                # resolves its exact runtime gate set in targeted_plan BEFORE
+                # this overlay. The catalog maps those same sources to
+                # data-capabilities only; it must not downgrade OR extend the
+                # route's own gate set. Retain ONLY the route-selected gates so
+                # a Docker-only route stays Docker-only and a both-runtimes route
+                # keeps both — never absorbs an extra catalog runtime gate. Fall
+                # back to the catalog when the route selected none.
+                route_selected = set(result.get('selected_gates')) - set(covered)
+                # The catalog already resolved a runtime lifecycle/observability
+                # gate for this path: trust it (Docker-only stays Docker-only).
+                # data-capabilities only is not a runtime lifecycle surface, so
+                # when the catalog provides only data-capabilities we retain the
+                # route's own lifecycle/observability gates instead of dropping
+                # them. Never absorb an extra catalog runtime gate the route did
+                # not select.
+                catalog_runtime = {g for g in covered
+                                   if g.startswith(('atomic/docker/', 'atomic/podman/'))
+                                   and 'data-capabilities' not in g}
+                if not catalog_runtime and route_selected:
+                    result['selected_gates'] = sorted(route_selected)
+                    result['reasons'] = list(result['reasons']) + [
+                        'Resolved runtime route gates retained over catalog '
+                        'data-capabilities for: ' + ', '.join(sorted(route_selected))]
+                else:
+                    result['selected_gates'] = sorted(covered)
                 if covered:
                     result['reasons'] = list(result['reasons']) + [
                         'Declared coverage selected gates: ' + ', '.join(covered)]

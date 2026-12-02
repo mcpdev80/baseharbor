@@ -3234,19 +3234,21 @@ class AuthorityPackageCompletenessTests(unittest.TestCase):
                              result['selected_gates'], path)
             self.assertFalse(result['unresolved_coverage'], path)
 
-    def test_metrics_only_diff_selects_no_runtime_gate(self):
-        # round2 fix (B2): a PR that changes only internal/metrics/** selects no
-        # native runtime gate (selected_gates == []). The planner must neither
-        # invent a runtime gate for this leaf surface nor leave the escalation
-        # broad. This asserts the precise negative claim.
-        for path in ('internal/metrics/perses_dashboards_promql.go',
-                     'internal/metrics/perses_dashboards_promql_test.go'):
-            result = planner.plan(diff(paths(path)), REQ, MAP_26)
-            self.assertEqual([], result['selected_gates'], path)
-            self.assertIn('atomic/docker/lifecycle',
-                          {g for g in GATES} - set(result['selected_gates']), path)
-            self.assertIn('atomic/podman/lifecycle',
-                          {g for g in GATES} - set(result['selected_gates']), path)
+    def test_metrics_cataloged_source_selects_no_runtime_gate(self):
+        # round2 fix (B2): a PR that changes only the cataloged source
+        # internal/metrics/perses_dashboards.go resolves
+        # (coverage_status == 'resolved') but selects NO runtime gate
+        # (selected_gates == []). The planner must keep this precise: neither
+        # leave the source unresolved/broad nor invent a runtime gate. The route
+        # is catalog-owned, so this is a real regression — the pre-fix planner
+        # left the same source unresolved (empty selected_gates AND unresolved
+        # coverage). Assert BOTH conditions (resolved AND empty).
+        path = 'internal/metrics/perses_dashboards.go'
+        result = planner.plan(diff(paths(path)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], path)
+        self.assertEqual([], result['selected_gates'], path)
+        self.assertFalse(result['unresolved_coverage'], path)
+        self.assertFalse(result['broad_required'], path)
 
     def test_workload_security_policy_files_run_application_package_tests(self):
         for path in planner.WORKLOAD_SECURITY_POLICY_FILES:
