@@ -354,7 +354,8 @@
       "id": "source.cmd_baha_app_destroy_provider_diagnostics_0428_293_test_go",
       "path": "cmd/baha/app_destroy_provider_diagnostics_0428_293_test.go",
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities"
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
       ]
     },
     {
