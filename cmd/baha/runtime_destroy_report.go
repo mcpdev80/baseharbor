@@ -258,7 +258,17 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 	// the generic check label (0428-293). The redacted instance summary uses
 	// stable identifiers only and is identical in verbose and non-verbose
 	// output; the structured set rides in machine.Error.Details so the JSON,
-	// MCP and HTTP surfaces carry the same facts.
+	// MCP and HTTP surfaces carry the same facts. The projection path bounds
+	// every field; a hand-built or leaked cause gets the SAME bound here, at
+	// render time, so no hostile value ever widens a surfaced line (0428-293
+	// Codex r2, redaction by construction).
+	for n := range causes {
+		causes[n].InstanceID = boundCauseField(causes[n].InstanceID)
+		causes[n].ExpectedOwner = boundCauseField(causes[n].ExpectedOwner)
+		causes[n].ObservedState = boundCauseField(causes[n].ObservedState)
+		causes[n].NativeRenderer = boundCauseField(causes[n].NativeRenderer)
+		causes[n].Next = boundedCauseNext(causes[n].Next)
+	}
 	explained := false
 	for _, result := range results {
 		if !result.OK && result.Name == "retained provider ownership" {
@@ -273,7 +283,7 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 		// step alike — so a hostile field can never widen the line for the
 		// others (the boundCauseField rule, applied at render time).
 		summary := fmt.Sprintf("retained provider ownership: instance %s expected owner %s observed %s failed checks [%s] renderer %s next step %s",
-			cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, strings.Join(cause.FailedChecks, ","), cause.NativeRenderer, visibleCauseNext(cause.Next))
+			cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, strings.Join(sortedUnique(cause.FailedChecks), ","), cause.NativeRenderer, visibleCauseNext(cause.Next))
 		if len(summary) > destroyDiagEntryBudget {
 			summary = summary[:destroyDiagEntryBudget-3] + "..."
 		}

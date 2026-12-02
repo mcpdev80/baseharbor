@@ -717,3 +717,36 @@ func destroyProviderOwnershipVisibleTestCause() destroyProviderFailureCause {
 func destroyProviderOwnershipTestCause() destroyProviderFailureCause {
 	return destroyProviderFailureCause{InstanceID: "postgresql/app/sentinel/default", ObservedState: "unverifiable", FailedChecks: []string{"canonical deployment inspection"}}
 }
+
+// TestDestroyFailureBoundariesKeepHostileFieldsBounded proves the size rules
+// are size rules only: a hostile registry value can never crowd the retained-
+// data tail or the identifiers out of a rendered entry, and the whole composed
+// failure stays bounded (0428-293 Codex r2, redaction by construction).
+func TestDestroyFailureBoundariesKeepHostileFieldsBounded(t *testing.T) {
+	hostile := destroyProviderOwnershipVisibleTestCause()
+	hostile.Next = strings.Repeat("x", 5000)
+	hostile.InstanceID = strings.Repeat("i", 5000)
+	composed := applicationDestroyPreflightError([]preflight.Result{
+		{Name: "retained provider ownership", OK: false},
+	}, hostile)
+	text := composed.Error()
+	if len(text) > destroyDiagComposedCeiling {
+		t.Fatalf("hostile fields widened the composed failure unboundedly (%d)", len(text))
+	}
+	if !strings.Contains(text, "next step "+strings.Repeat("x", destroyDiagNextStepBound-3)+"...") {
+		t.Fatalf("the next-step field was not bounded to its size rule: %s", text)
+	}
+	if !strings.Contains(text, "instance "+strings.Repeat("i", destroyDiagFieldBound-3)+"...") {
+		t.Fatalf("the instance identifier was not bounded to its size rule: %s", text)
+	}
+}
+
+// destroyDiagFieldBound, destroyDiagNextStepBound and destroyDiagComposedCeiling
+// mirror the product bounds: identifiers boundedCauseField(200), next step
+// boundedCauseNext(200), per-entry budget 600 plus the fixed composition frame
+// (0428-293 Codex r2).
+const (
+	destroyDiagFieldBound      = 200
+	destroyDiagNextStepBound   = 200
+	destroyDiagComposedCeiling = 700
+)
