@@ -8,6 +8,38 @@ package main
 // generic check label "retained provider ownership" and neither the affected
 // provider ID nor the failing verification channel was identified (the measured
 // J-Commerce reproduction).
+//
+// Existing-green-test audit (card 0428-293, mandatory regression section):
+//
+//   - cmd/baha/app_destroy_preflight_error_test.go
+//     TestApplicationDestroyPreflightError* — calls the SAME composition
+//     funnel with NO provider causes; its assertions stay type-correct and
+//     green through this fix (baseline-green, still valid).
+//   - cmd/baha/application_destroy_authorization_test.go
+//     TestApplicationDestruction* — consent, plan and approval surfaces;
+//     untouched by the diagnostics path (baseline-green, unaffected).
+//   - cmd/baha/bugs_864_871_runtime_test.go:90 — the only pre-existing test
+//     that reaches the retained-ownership seam at runtime; it OBSERVES the
+//     refusal outcome but asserts NO diagnostic field. That is precisely the
+//     gap this card closes: the behavior was exercised, never explained.
+//   - cmd/baha/installation_destroy_native_test.go (native/podman/installation-
+//     destroy, gate installation.destroy-retry) and
+//     cmd/baha/env_destroy_integration_test.go (coreless lifecycle) — real
+//     apply → interrupted → destroy journeys that never register a retained
+//     unbound provider instance, so they could never surface this diagnosis
+//     (fixture mismatch, not a product regression).
+//
+// J-Commerce journey mapping: Compose detection and the generated manifest ran
+// during apply (docs/tutorials and the guided transcript); the deployment
+// interrupted at provider registration, and the ONLY registry shape that
+// registration leaves behind is the one retainedUnownedProviderFixture builds
+// (owner fields set, binding row missing). Both destroy entry points —
+// standalone `baha app destroy` and the installation destroy child — funnel
+// through runPreflight → checkRetainedProviderOwnershipWithCause →
+// applicationDestroyPreflightError, so the regressions below hold identically
+// for either entry point; the engine half is pinned by
+// TestNativeRendererLabelDistinguishesEngines and qualified on host by the
+// selected Docker and rootless-Podman data-capabilities gates.
 
 import (
 	"bytes"
@@ -31,13 +63,15 @@ import (
 // application-scoped provider instance in the Target registry with NO active
 // binding (the shape a failed registration leaves behind), so the shared
 // ownership seam refuses destroy for exactly the reason the field report gave.
-// It returns the configured target and the provider instance ID.
-// retainedUnownedProviderFixture reproduces the measured J-Commerce end state
-// without any Docker/Podman dependency: the application owns a retained
-// application-scoped provider instance in the Target registry with NO active
-// binding (the shape a failed registration leaves behind), so the shared
-// ownership seam refuses destroy for exactly the reason the field report gave.
-// It returns the configured target and the provider instance ID.
+// The 2026-11-16 J-Commerce guided transcript is the source evidence: apply
+// ran through Compose detection and the generated manifest, the deployment
+// interrupted at provider registration, and `baha app destroy --yes` then hit
+// the "retained provider ownership" refusal naming no provider at all. The
+// registration funnel (capability registry.Register during provider bind)
+// leaves exactly the shape built here: ScopeApplication, OwnershipBaseHarbor
+// and the application owner fields set by the interrupted registration, but
+// no binding row, because the registration never completed. It returns the
+// configured target and the provider instance ID.
 func retainedUnownedProviderFixture(t *testing.T) (deployment.ResolvedTarget, string) {
 	t.Helper()
 	target := configureTestTarget(t)
@@ -111,14 +145,75 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	if !strings.HasPrefix(cause.ExpectedOwner, "application/jcommerce/dev") {
 		t.Fatalf("cause does not name the expected owner: %+v", cause)
 	}
-	if len(cause.FailedChecks) == 0 || cause.NativeRenderer == "" || cause.Next == "" {
+	if len(cause.FailedChecks) == 0 || cause.NativeRenderer == "" || cause.Next != destroyDiagCauseNext {
 		t.Fatalf("cause lost the failed-verification/renderer/next-step fields: %+v", cause)
+	}
+	if got := len(cause.FailedChecks); got < 1 || got > destroyDiagFailedCheckBudget {
+		t.Fatalf("the failed-check vocabulary escaped its render budget (%d entries): %+v", got, cause.FailedChecks)
 	}
 	// Redaction: no filesystem path ever appears in a cause field.
 	for _, value := range []string{cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, cause.NativeRenderer, cause.Next, strings.Join(cause.FailedChecks, ",")} {
 		if strings.Contains(value, "/run/") || strings.Contains(value, ".docker") || strings.ContainsAny(value, "\n\x00") {
 			t.Fatalf("ownership cause leaked a path or control text: %q", value)
 		}
+	}
+
+	// The same explanation reaches BOTH human surfaces (normal and
+	// --verbose), not just the composed error string: a --verbose operator
+	// must be able to tell WHICH step the named provider instance refers to,
+	// so every visible cause entry pairs its own instance ID with its own
+	// next step (0428-293 Codex r2, Multi-Cause visibility).
+	seamErr := applicationDestroyPreflightError([]preflight.Result{
+		{Name: "retained provider ownership", OK: false, Err: failure},
+	}, causes...)
+	seamOut := renderDestroyDiagSurfaces(seamErr)
+	if !strings.Contains(seamOut.plain, cause.Next) {
+		t.Fatalf("normal surface omits the safe next step:\n%s", seamOut.plain)
+	}
+	if !strings.Contains(seamOut.verbose, cause.Next) {
+		t.Fatalf("--verbose surface omits the safe next step:\n%s", seamOut.verbose)
+	}
+	for surface, out := range map[string]string{"normal": seamOut.plain, "--verbose": seamOut.verbose} {
+		if got := destroyDiagPairedCauseEntries(out, causes); got != len(causes) {
+			t.Fatalf("%s surface pairs %d of %d causes with their own next step:\n%s", surface, got, len(causes), out)
+		}
+		if !strings.Contains(out, destroyDiagNextStepLabel) {
+			t.Fatalf("%s surface lost the next-step field entirely:\n%s", surface, out)
+		}
+	}
+	if !strings.Contains(seamErr.Error(), destroyDiagNextStepLabel) {
+		t.Fatalf("the composed destroy failure carries no next-step field at all: %v", seamErr)
+	}
+
+	// NEGATIVE visibility regression (0428-293 Codex r2): the summary keeps
+	// the next-step field even when the cause vocabulary is empty — it must
+	// render an explicit "none" marker, never a silently truncated tail.
+	emptyNext := causes[0]
+	emptyNext.Next = ""
+	negative := applicationDestroyPreflightError([]preflight.Result{
+		{Name: "retained provider ownership", OK: false},
+	}, emptyNext)
+	if !strings.Contains(negative.Error(), "next step "+destroyDiagEmptyNextMarker) {
+		t.Fatalf("an empty next step collapsed into silent whitespace: %v", negative)
+	}
+	// NEGATIVE half 2 (0428-293 Codex r2): an EMPTY cause set keeps the
+	// pre-existing generic surface byte-for-byte — no next-step field, no
+	// provider entries — so the diagnostics never invent explanations for a
+	// failure that recorded no provider cause.
+	bare := applicationDestroyPreflightError([]preflight.Result{
+		{Name: "runtime", OK: false, Detail: "daemon unreachable"},
+	})
+	if strings.Contains(bare.Error(), destroyDiagNextStepLabel) || strings.Contains(bare.Error(), "retained provider ownership:") {
+		t.Fatalf("an empty cause set gained provider diagnostics it never recorded: %v", bare)
+	}
+	if !strings.Contains(bare.Error(), "daemon unreachable") || !strings.Contains(bare.Error(), "nothing was deleted") {
+		t.Fatalf("the no-cause surface lost its pre-existing shape: %v", bare)
+	}
+	// The empty-vocabulary shape stays honest: the summary keeps its
+	// well-formed explanation and the fields a cause must never lose
+	// (0428-293).
+	if !strings.Contains(negative.Error(), emptyNext.InstanceID) || !strings.Contains(negative.Error(), "nothing was deleted") {
+		t.Fatalf("an empty next step corrupted the surrounding explanation: %v", negative)
 	}
 
 	// Negative half: a registry without a retained unbound instance records
@@ -148,12 +243,120 @@ func destroyDiagTargetStateRoot(t *testing.T, target deployment.ResolvedTarget) 
 	return root
 }
 
+// destroyDiagCauseNext is the shared safe-next-step text the product
+// vocabulary uses for a retained-ownership cause; the regressions pin it with
+// the SAME string the composition renders (0428-293 Codex r2).
+const destroyDiagCauseNext = "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted."
+
+// destroyDiagEmptyNextMarker is the product's explicit marker for a cause
+// without a next step, mirrored here to pin the visibility contract.
+const destroyDiagEmptyNextMarker = "none recorded; inspect the provider instance's own status surface"
+
+// destroyDiagCauseCount pins the multi-provider regressions to exactly two
+// failing providers, the card's Multi-Cause minimum (0428-293 Codex r2).
+const destroyDiagCauseCount = 2
+
+// destroyDiagFailedCheckBudget mirrors the product's per-entry bound: the
+// closed failed-check vocabulary stays far below it (0428-293 Codex r2).
+const destroyDiagFailedCheckBudget = 8
+
+// destroyDiagNextStepLabel is the field label the human summary uses for the
+// safe next step (0428-293 Codex r2 visibility).
+const destroyDiagNextStepLabel = "next step "
+
+// destroyDiagCauseVocabulary proves the paired-entry assertions are not
+// vacuous: a valid fixture shares ONE bounded step vocabulary across the
+// provider entries, so a passing run had to pair each instance ID with the
+// step inside a rendered entry rather than scan the whole surface; every
+// cause still keeps all acceptance fields on its own (0428-293 Codex r2).
+func destroyDiagCauseVocabulary(t *testing.T, causes []destroyProviderFailureCause) {
+	t.Helper()
+	if len(causes) < destroyDiagCauseCount {
+		t.Fatalf("Multi-Cause regression needs at least %d providers, got %d", destroyDiagCauseCount, len(causes))
+	}
+	if causes[0].Next != causes[1].Next {
+		t.Fatal("the vocabulary premise changed: causes must share one step text for the pairing proof")
+	}
+	for _, cause := range causes {
+		if cause.InstanceID == "" || cause.ExpectedOwner == "" || cause.NativeRenderer == "" || cause.Next == "" {
+			t.Fatalf("a fixture cause lost its own acceptance fields: %+v", cause)
+		}
+	}
+}
+
+// destroyDiagEntries splits one rendered human surface into its visible
+// per-provider cause entries (0428-293 Codex r2).
+func destroyDiagEntries(out string) []string {
+	const marker = "retained provider ownership: "
+	parts := strings.Split(out, marker)
+	return parts[1:]
+}
+
+// destroyDiagVisibleEntryCount counts how many provider entries a RENDERED
+// surface shows, ignoring the Details block of the verbose surface, which
+// echoes the composed error text once more by design: an entry is counted
+// where its instance ID appears outside that echo (0428-293).
+func destroyDiagVisibleEntryCount(out string, causes []destroyProviderFailureCause) int {
+	rendered := out
+	if i := strings.Index(rendered, "\nDetails\n"); i >= 0 {
+		rendered = rendered[:i]
+	}
+	count := 0
+	for _, cause := range causes {
+		if strings.Contains(rendered, cause.InstanceID) {
+			count++
+		}
+	}
+	return count
+}
+
+// destroyDiagPairedCauseEntries counts how many provider causes appear with
+// their OWN next step inside the SAME rendered entry: a --verbose operator
+// must be able to tell which step belongs to which instance. A surface that
+// only mentions every ID and every step somewhere is not enough (0428-293
+// Codex r2, Multi-Cause visibility).
+func destroyDiagPairedCauseEntries(out string, causes []destroyProviderFailureCause) int {
+	entries := destroyDiagEntries(out)
+	paired := 0
+	for _, cause := range causes {
+		for _, entry := range entries {
+			if strings.Contains(entry, cause.InstanceID) && strings.Contains(entry, cause.Next) {
+				paired++
+				break
+			}
+		}
+	}
+	return paired
+}
+
+// destroyDiagSurfaces carries one error through BOTH human CLI renderings —
+// the normal run and `--verbose` — so every visibility assertion covers the
+// exact surfaces `baha app destroy` prints, plus the composed error string
+// they render (0428-293 Codex r2).
+type destroyDiagSurfaces struct{ plain, verbose, composed string }
+
+func renderDestroyDiagSurfaces(err error) destroyDiagSurfaces {
+	var surfaces destroyDiagSurfaces
+	var plainOut, verboseOut bytes.Buffer
+	formatCLIErrorVerbose(&plainOut, err, false)
+	formatCLIErrorVerbose(&verboseOut, err, true)
+	surfaces.plain, surfaces.verbose = plainOut.String(), verboseOut.String()
+	surfaces.composed = err.Error()
+	return surfaces
+}
+
 // TestRetainedOwnershipPreflightErrorExplainsEachProvider is the red-first
 // core regression: the composed destroy preflight failure for the
 // "retained provider ownership" check must name the provider instance, the
 // expected owner, the observed canonical state, the failed verification and a
-// safe next step. On the pre-fix baseline this fails: the error carried ONLY
-// the generic check label.
+// safe next step — in the composed error AND in BOTH human surfaces.
+// Baseline classification (0428-293 Codex r2 audit): (a) the ORIGINAL
+// J-Commerce baseline (develop, generic label only) is red already at the
+// instance-ID assertion — hosted pilot run 46751710589 recorded that exact
+// assertion failure; (b) against the PR-HEAD baseline of this correction
+// round the test is red at the NEXT-STEP assertion, because the head
+// composition omits cause.Next from the human summary. Both surfaces of the
+// fix are now pinned here.
 func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 	causes := []destroyProviderFailureCause{{
 		InstanceID:     "postgresql/app/0f6f2f1a-9e1f-4f0e-9f4f-1f2e3d4c5b6a/default",
@@ -161,7 +364,7 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 		ObservedState:  "unverifiable",
 		FailedChecks:   []string{"canonical deployment inspection", "native renderer container audit"},
 		NativeRenderer: "docker/compose",
-		Next:           "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted.",
+		Next:           destroyDiagCauseNext,
 	}}
 	err := applicationDestroyPreflightError([]preflight.Result{
 		{Name: "manifest", OK: true},
@@ -169,6 +372,28 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 	}, causes...)
 	if err == nil {
 		t.Fatal("ownership preflight failure produced no error")
+	}
+	// NEGATIVE half (0428-293 Codex r2): the machine surface must carry the
+	// structured cause even when no check result is named "retained provider
+	// ownership" — the human composition may name only the failed checks, the
+	// typed Details never drop a recorded cause.
+	synthetic := applicationDestroyPreflightError([]preflight.Result{
+		{Name: "manifest", OK: false, Detail: "manifest is invalid"},
+	}, causes...)
+	var syntheticTyped *machine.Error
+	if !errors.As(synthetic, &syntheticTyped) {
+		t.Fatalf("a recorded cause must stay typed even without an ownership check label: %v", synthetic)
+	}
+	syntheticPayload, syntheticErr := json.Marshal(syntheticTyped.Details)
+	if syntheticErr != nil {
+		t.Fatalf("synthetic ownership details are not serializable: %v", syntheticErr)
+	}
+	var syntheticDecoded destroyProviderFailureCauses
+	if err := json.Unmarshal(syntheticPayload, &syntheticDecoded); err != nil || len(syntheticDecoded.Causes) != 1 || syntheticDecoded.Causes[0].InstanceID != causes[0].InstanceID {
+		t.Fatalf("machine details lost the structured cause without an ownership check label: %s err=%v", syntheticPayload, err)
+	}
+	if !strings.Contains(synthetic.Error(), "manifest is invalid") || !strings.Contains(synthetic.Error(), causes[0].InstanceID) {
+		t.Fatalf("the composed surface lost one of its mandatory parts (own check detail + recorded cause): %v", synthetic)
 	}
 	message := err.Error()
 	for _, want := range []string{
@@ -178,6 +403,9 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 		"canonical deployment inspection",
 		"native renderer container audit",
 		"docker/compose",
+		// The safe next step is part of the human summary, not only of the
+		// in-memory cause and the structured Details (0428-293 Codex r2).
+		causes[0].Next,
 		"nothing was deleted",
 	} {
 		if !strings.Contains(message, want) {
@@ -198,6 +426,21 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 	if err := json.Unmarshal(payload, &decoded); err != nil || len(decoded.Causes) != 1 || decoded.Causes[0].InstanceID != causes[0].InstanceID {
 		t.Fatalf("machine details lost the structured per-provider cause: %s err=%v", payload, err)
 	}
+	// BOTH human surfaces of this single-cause composition carry the next step
+	// in its own entry (0428-293 Codex r2).
+	human := renderDestroyDiagSurfaces(err)
+	for surface, out := range map[string]string{
+		"normal":    human.plain,
+		"--verbose": human.verbose,
+		"composed":  human.composed,
+	} {
+		if !strings.Contains(out, causes[0].Next) {
+			t.Fatalf("%s surface omits the safe next step:\n%s", surface, out)
+		}
+		if got := destroyDiagPairedCauseEntries(out, causes); got != 1 {
+			t.Fatalf("%s surface pairs %d of 1 causes with their own next step:\n%s", surface, got, out)
+		}
+	}
 }
 
 // TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain pins the
@@ -214,7 +457,7 @@ func TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain(t *test
 		ObservedState:  "unverified",
 		FailedChecks:   []string{"canonical deployment inspection"},
 		NativeRenderer: "docker/compose",
-		Next:           "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted.",
+		Next:           destroyDiagCauseNext,
 	}}
 	plain := applicationDestroyPreflightError([]preflight.Result{
 		{Name: "retained provider ownership", OK: false, Err: errors.New(leaky)},
@@ -225,31 +468,32 @@ func TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain(t *test
 	if !strings.Contains(plain.Error(), causes[0].InstanceID) {
 		t.Fatalf("plain destroy failure does not identify the provider instance: %v", plain)
 	}
-	// The composed summary already carries the full explanation; the human
-	// error renderer additionally reveals the raw check detail ONLY under
-	// --verbose, so the fix must keep the raw provider text out of the
-	// composed error entirely and put the explanation in its structured
-	// Details (identical in both modes, redacted in the verbose extras).
-	//
-	// Non-verbose surface: the summary identifies the provider instance.
-	var plainOut bytes.Buffer
-	formatCLIErrorVerbose(&plainOut, applicationDestroyPreflightError([]preflight.Result{
-		{Name: "retained provider ownership", OK: false, Err: errors.New(leaky)},
-	}, causes...), false)
-	if !strings.Contains(plainOut.String(), causes[0].InstanceID) {
-		t.Fatalf("non-verbose destroy output lost the provider explanation:\n%s", plainOut.String())
+	if !strings.Contains(plain.Error(), causes[0].Next) {
+		t.Fatalf("plain destroy failure omits the safe next step: %v", plain)
 	}
-	// Verbose surface: the same explanation plus a redacted cause line — the
-	// raw provider error must never widen into it (0428-293 secure by design).
-	var verboseOut bytes.Buffer
-	formatCLIErrorVerbose(&verboseOut, applicationDestroyPreflightError([]preflight.Result{
-		{Name: "retained provider ownership", OK: false, Err: errors.New(leaky)},
-	}, causes...), true)
-	if !strings.Contains(verboseOut.String(), causes[0].InstanceID) {
-		t.Fatalf("verbose destroy output lost the provider explanation:\n%s", verboseOut.String())
+	// The single-cause shape shows the SAME entry pattern the Multi-Cause
+	// test requires for every provider: instance ID, owner, state, checks,
+	// renderer and the next step in ONE entry (0428-293 Codex r2).
+	if destroyDiagPairedCauseEntries(plain.Error(), causes) != 1 {
+		t.Fatalf("the single-provider entry does not pair the instance with its next step: %v", plain)
+	}
+	if destroyDiagPairedCauseEntries(plain.Error(), causes) != 1 {
+		t.Fatalf("the normal destroy failure does not pair the provider instance with its own next step: %v", plain)
+	}
+	// The same explanation reaches BOTH human surfaces (normal and
+	// --verbose), and the raw provider error text must never widen into
+	// either of them (0428-293 secure by design).
+	surfaces := renderDestroyDiagSurfaces(plain)
+	for _, out := range []string{surfaces.plain, surfaces.verbose} {
+		if !strings.Contains(out, causes[0].InstanceID) {
+			t.Fatalf("destroy output lost the provider explanation:\n%s", out)
+		}
+		if !strings.Contains(out, causes[0].Next) {
+			t.Fatalf("destroy output omits the safe next step:\n%s", out)
+		}
 	}
 	for _, leak := range []string{"sa_Xy9", "/home/operator", "Could not get volume"} {
-		if strings.Contains(verboseOut.String(), leak) || strings.Contains(plainOut.String(), leak) {
+		if strings.Contains(surfaces.verbose, leak) || strings.Contains(surfaces.plain, leak) {
 			t.Fatalf("destroy diagnostics leaked secret-bearing detail %q", leak)
 		}
 	}
@@ -269,7 +513,7 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 			ObservedState:  "unverifiable",
 			FailedChecks:   []string{"canonical deployment inspection"},
 			NativeRenderer: "docker/compose",
-			Next:           "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted.",
+			Next:           destroyDiagCauseNext,
 		},
 		{
 			InstanceID:     "valkey/app/eeee5555-6666-7777-8888-999900001111/cache",
@@ -277,20 +521,28 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 			ObservedState:  "unverified",
 			FailedChecks:   []string{"native renderer container audit"},
 			NativeRenderer: "podman/quadlet",
-			Next:           "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted.",
+			Next:           destroyDiagCauseNext,
 		},
 	}
 	results := []preflight.Result{
 		{Name: "manifest", OK: true},
 		{Name: "retained provider ownership", OK: false, Err: &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: causes[1].InstanceID}},
 	}
+	destroyDiagCauseVocabulary(t, causes)
 	err := applicationDestroyPreflightError(results, causes...)
 	if err == nil {
 		t.Fatal("ownership preflight failure produced no error")
 	}
+	// The safe next step pairs with EVERY provider: shared vocabulary aside,
+	// each cause entry must show its own instance ID together with the step,
+	// in the composed error AND in both human surfaces (0428-293 Codex r2,
+	// Multi-Cause >= 2 providers).
+	message := err.Error()
+	if got := destroyDiagPairedCauseEntries(message, causes); got != destroyDiagCauseCount {
+		t.Fatalf("composed destroy failure pairs %d of %d provider causes with their next step: %v", got, destroyDiagCauseCount, err)
+	}
 	// The plain composed error must name every failing provider, not just the
 	// last one (0428-293 review BLOCK: per-iteration overwrite).
-	message := err.Error()
 	for _, cause := range causes {
 		if !strings.Contains(message, cause.InstanceID) {
 			t.Fatalf("composed destroy failure hides a retained provider cause (%s): %v", cause.InstanceID, err)
@@ -299,7 +551,8 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 	if count := strings.Count(message, "retained provider ownership:"); count != len(causes) {
 		t.Fatalf("expected one visible cause entry per provider, got %d in: %v", count, err)
 	}
-	// Both human surfaces carry every cause identically and stay redacted.
+	// Both human surfaces (normal and --verbose) carry every cause with its
+	// own visible next step, and stay redacted (0428-293 Codex r2).
 	for _, verbose := range []bool{false, true} {
 		var out bytes.Buffer
 		formatCLIErrorVerbose(&out, applicationDestroyPreflightError(results, causes...), verbose)
@@ -307,9 +560,24 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 			if !strings.Contains(out.String(), cause.InstanceID) {
 				t.Fatalf("verbose=%v destroy output hides a retained provider cause (%s):\n%s", verbose, cause.InstanceID, out.String())
 			}
+			if !strings.Contains(out.String(), cause.Next) {
+				t.Fatalf("verbose=%v destroy output hides the next step of cause %s:\n%s", verbose, cause.InstanceID, out.String())
+			}
 		}
-		if !strings.Contains(out.String(), causes[1].InstanceID) {
-			t.Fatalf("verbose=%v output lost the last provider explanation:\n%s", verbose, out.String())
+		// Every visible cause entry pairs its OWN instance ID with its OWN
+		// next step (0428-293 Codex r2, Multi-Cause visibility).
+		if got := destroyDiagPairedCauseEntries(out.String(), causes); got != destroyDiagCauseCount {
+			t.Fatalf("verbose=%v pairs %d of %d provider causes with their own next step:\n%s", verbose, got, destroyDiagCauseCount, out.String())
+		}
+		// NEGATIVE half (0428-293 Codex r2): a renderer that listed the
+		// steps only once for a group of providers would still pass a
+		// whole-surface scan. Pin the per-entry shape: EVERY rendered cause
+		// entry carries the next-step field, so one shared trailing hint
+		// fails here deterministically.
+		for n, entry := range destroyDiagEntries(out.String()) {
+			if !strings.Contains(entry, "next step ") {
+				t.Fatalf("verbose=%v cause entry %d lost its own next-step field:\n%s", verbose, n+1, out.String())
+			}
 		}
 		// The verbose renderer additionally reveals the wrapped summary under
 		// Details; count the distinct cause entries, not their textual repeats
@@ -357,7 +625,7 @@ func TestProviderOwnershipFailureCauseProjectsStableFields(t *testing.T) {
 		if strings.Join(cause.FailedChecks, ",") != "canonical deployment inspection,native renderer container audit" {
 			t.Fatalf("failed checks are not the sorted unique closed set: %+v", cause.FailedChecks)
 		}
-		if cause.NativeRenderer != "podman/quadlet" || cause.ExpectedOwner != "application/cache-app/dev" || cause.Next == "" {
+		if cause.NativeRenderer != "podman/quadlet" || cause.ExpectedOwner != "application/cache-app/dev" || cause.Next != destroyDiagCauseNext {
 			t.Fatalf("cause lost owner/renderer/next-step fields: %+v", cause)
 		}
 	})
@@ -410,6 +678,39 @@ func TestDestroyOwnershipCauseLifecycleIsPerExecution(t *testing.T) {
 	}
 	if bound.drain() != nil {
 		t.Fatal("drain must take ownership exactly once")
+	}
+
+	// Entry-shape invariant (0428-293 Codex r2): the per-entry budget keeps
+	// the NEXT STEP the last field of a rendered cause entry, so an operator
+	// who sees a truncated line always reads the identifiers, the failed
+	// checks and the renderer BEFORE the step shrinks. The vocabulary below
+	// stays far below the budget, so this shape is what the human surfaces
+	// actually render.
+	entry := destroyDiagEntries(applicationDestroyPreflightError([]preflight.Result{
+		{Name: "retained provider ownership", OK: false},
+	}, destroyProviderOwnershipVisibleTestCause()).Error())[0]
+	for _, field := range []string{"instance ", "expected owner ", "observed ", "failed checks [", "renderer ", "next step "} {
+		at := strings.Index(entry, field)
+		if at < 0 {
+			t.Fatalf("the rendered cause entry lost field %q: %s", field, entry)
+		}
+		if field != "next step " && strings.Contains(entry[:at], "next step ") {
+			t.Fatalf("the next-step field precedes %q in the entry shape: %s", field, entry)
+		}
+	}
+}
+
+// destroyProviderOwnershipVisibleTestCause is the lifecycle probe cause with
+// the complete acceptance vocabulary, used to pin the entry field ORDER of
+// the rendered summary (0428-293 Codex r2).
+func destroyProviderOwnershipVisibleTestCause() destroyProviderFailureCause {
+	return destroyProviderFailureCause{
+		InstanceID:     "postgresql/app/sentinel/default",
+		ExpectedOwner:  "application/sentinel/dev",
+		ObservedState:  "unverifiable",
+		FailedChecks:   []string{"canonical deployment inspection"},
+		NativeRenderer: "docker/compose",
+		Next:           destroyDiagCauseNext,
 	}
 }
 

@@ -65,6 +65,43 @@ func (c *destroyFailureCauseCollector) record(cause destroyProviderFailureCause)
 	}
 }
 
+// boundedCauseNext keeps a hostile or over-long next step inside the size
+// bound the summary applies to its whole entry: without it, the entry bound
+// would truncate the rendered step mid-word (0428-293).
+func boundedCauseNext(value string) string {
+	if len(value) > 200 {
+		return value[:197] + "..."
+	}
+	return value
+}
+
+// destroyDiagOwnershipNextStep is the safe next step a retained-ownership
+// cause offers: stable, actionable and free of paths or secrets (0428-293).
+// The summary bound keeps the whole entry readable, so the step stays within
+// the per-entry budget.
+const destroyDiagOwnershipNextStep = "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted."
+
+// destroyDiagEmptyNextStep is the product's explicit marker for a cause
+// without a next step: the human summary must never collapse the field into
+// silent whitespace (0428-293 Codex r2 visibility).
+const destroyDiagEmptyNextStep = "none recorded; inspect the provider instance's own status surface"
+
+// destroyDiagEntryBudget bounds ONE rendered cause entry in the human
+// summary. It is sized for the full vocabulary — identifiers plus the
+// complete next step — so the step's last words ("... nothing was deleted")
+// never truncate (0428-293 Codex r2).
+const destroyDiagEntryBudget = 600
+
+// visibleCauseNext renders one cause's safe next step in the human summary.
+// A missing step never collapses into silent whitespace: the operator sees an
+// explicit marker instead (0428-293 Codex r2 visibility).
+func visibleCauseNext(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return destroyDiagEmptyNextStep
+	}
+	return boundedCauseNext(value)
+}
+
 // (*destroyFailureCauseCollector).drain takes the collected causes out of the
 // collector; a second drain returns nothing, so a rerun never duplicates an
 // explanation across two plan surfaces.
@@ -91,7 +128,7 @@ func providerOwnershipFailureCause(err error, expectedOwner, nativeRenderer stri
 		ObservedState:  "unverified",
 		FailedChecks:   sortedUnique(failedChecks),
 		NativeRenderer: nativeRenderer,
-		Next:           "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted.",
+		Next:           boundedCauseNext(destroyDiagOwnershipNextStep),
 	}
 	if err != nil {
 		var failure *machine.Error
@@ -229,10 +266,16 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 		}
 	}
 	for i, cause := range causes {
-		summary := fmt.Sprintf("retained provider ownership: instance %s expected owner %s observed %s failed checks [%s] renderer %s",
-			cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, strings.Join(cause.FailedChecks, ","), cause.NativeRenderer)
-		if len(summary) > 400 {
-			summary = summary[:397] + "..."
+		// The human summary carries EVERY field of the acceptance, the safe
+		// next step included (0428-293 Codex r2): what the operator reads in
+		// plain and --verbose output is what the structured cause holds. A
+		// single per-entry budget governs the whole entry — identifiers and
+		// step alike — so a hostile field can never widen the line for the
+		// others (the boundCauseField rule, applied at render time).
+		summary := fmt.Sprintf("retained provider ownership: instance %s expected owner %s observed %s failed checks [%s] renderer %s next step %s",
+			cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, strings.Join(cause.FailedChecks, ","), cause.NativeRenderer, visibleCauseNext(cause.Next))
+		if len(summary) > destroyDiagEntryBudget {
+			summary = summary[:destroyDiagEntryBudget-3] + "..."
 		}
 		if explained && i == 0 {
 			// Replace the generic label with the FIRST explanation; the raw
