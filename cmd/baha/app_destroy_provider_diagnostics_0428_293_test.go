@@ -146,14 +146,17 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	if !strings.HasPrefix(cause.ExpectedOwner, "application/jcommerce/dev") {
 		t.Fatalf("cause does not name the expected owner: %+v", cause)
 	}
-	if len(cause.FailedChecks) == 0 || cause.NativeRenderer == "" || cause.Next != destroyDiagCauseNext {
+	if len(cause.FailedChecks) == 0 || cause.NativeRenderer == "" || cause.Next != destroyDiagOwnershipNextStep {
 		t.Fatalf("cause lost the failed-verification/renderer/next-step fields: %+v", cause)
 	}
 	if got := len(cause.FailedChecks); got < 1 || got > destroyDiagFailedCheckBudget {
 		t.Fatalf("the failed-check vocabulary escaped its render budget (%d entries): %+v", got, cause.FailedChecks)
 	}
-	// Redaction: no filesystem path ever appears in a cause field.
-	for _, value := range []string{cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, cause.NativeRenderer, cause.Next, strings.Join(cause.FailedChecks, ",")} {
+	// Redaction: no filesystem path ever appears in a cause field — checked on
+	// the JSON round-trip too, the surface --json and MCP actually print (0428-293).
+	roundTrip := destroyDiagCauseJSON(t, cause)
+	for _, value := range []string{cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, cause.NativeRenderer, cause.Next, strings.Join(cause.FailedChecks, ","),
+		roundTrip.InstanceID, roundTrip.ExpectedOwner, roundTrip.ObservedState, roundTrip.NativeRenderer, roundTrip.Next, strings.Join(roundTrip.FailedChecks, ",")} {
 		if strings.Contains(value, "/run/") || strings.Contains(value, ".docker") || strings.ContainsAny(value, "\n\x00") {
 			t.Fatalf("ownership cause leaked a path or control text: %q", value)
 		}
@@ -171,10 +174,10 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	if !strings.Contains(seamOut.plain, cause.Next) {
 		t.Fatalf("normal surface omits the safe next step:\n%s", seamOut.plain)
 	}
-	if strings.Contains(seamOut.plain, "next step "+destroyDiagCauseNext+" next step ") {
+	if strings.Contains(seamOut.plain, destroyDiagNextStepLabel+destroyDiagOwnershipNextStep+destroyDiagNextStepLabel) {
 		t.Fatalf("the normal surface repeats the next step inside one entry:\n%s", seamOut.plain)
 	}
-	if strings.Contains(seamOut.verbose, "next step "+destroyDiagCauseNext+" next step ") {
+	if strings.Contains(seamOut.verbose, destroyDiagNextStepLabel+destroyDiagOwnershipNextStep+destroyDiagNextStepLabel) {
 		t.Fatalf("the --verbose surface repeats the next step inside one entry:\n%s", seamOut.verbose)
 	}
 	if !strings.Contains(seamOut.verbose, cause.Next) {
@@ -256,11 +259,6 @@ func destroyDiagTargetStateRoot(t *testing.T, target deployment.ResolvedTarget) 
 	return root
 }
 
-// destroyDiagCauseNext is the shared safe-next-step text the product
-// vocabulary uses for a retained-ownership cause; the regressions pin it with
-// the SAME string the composition renders (0428-293 Codex r2).
-const destroyDiagCauseNext = "Inspect the named provider instance through its own status surface, then rerun this command; runtime and data ownership remain available and nothing was deleted."
-
 // destroyDiagEmptyNextMarker is the product's explicit marker for a cause
 // without a next step, mirrored here to pin the visibility contract.
 const destroyDiagEmptyNextMarker = "none recorded; inspect the provider instance's own status surface"
@@ -297,7 +295,7 @@ const destroyDiagRendererLabel = "renderer "
 // reordering in runtime_destroy_report.go fails here — visibility that is
 // only ever tested against a stale mirror proves nothing (0428-293 Codex r2).
 func TestDestroyDiagSummaryFormatMirrorsProduction(t *testing.T) {
-	if i := strings.Index(destroyDiagSummaryFormat, "next step "); i < 0 || destroyDiagSummaryFormat[i+10] != '%' {
+	if i := strings.Index(destroyDiagSummaryFormat, destroyDiagNextStepLabel); i < 0 || destroyDiagSummaryFormat[i+len(destroyDiagNextStepLabel)] != '%' {
 		t.Fatal("the mirrored format lost the dedicated next-step placeholder")
 	}
 	if !strings.Contains(destroyDiagOwnershipNextStep, "nothing was deleted") {
@@ -358,6 +356,12 @@ func TestDestroyDiagSummaryFormatMirrorsProduction(t *testing.T) {
 // cause still keeps all acceptance fields on its own (0428-293 Codex r2).
 func destroyDiagCauseVocabulary(t *testing.T, causes []destroyProviderFailureCause) {
 	t.Helper()
+	// The vocabulary premise holds on the structured surface as well: the
+	// step the human summary renders is the step machine.Error.Details
+	// serializes (0428-293 Codex r2).
+	if destroyDiagCauseJSON(t, causes[0]).Next != causes[0].Next || destroyDiagCauseJSON(t, causes[1]).Next != causes[1].Next {
+		t.Fatal("the structured surface lost the next step the human surfaces render")
+	}
 	if len(causes) < destroyDiagCauseCount {
 		t.Fatalf("Multi-Cause regression needs at least %d providers, got %d", destroyDiagCauseCount, len(causes))
 	}
@@ -415,6 +419,22 @@ func destroyDiagPairedCauseEntries(out string, causes []destroyProviderFailureCa
 	return paired
 }
 
+// destroyDiagCauseJSON round-trips one cause through the structured machine
+// surface; the human entry must mirror the SAME vocabulary, so serializing it
+// is the honest way to compare field text without copying constants (0428-293).
+func destroyDiagCauseJSON(t *testing.T, cause destroyProviderFailureCause) destroyProviderFailureCause {
+	t.Helper()
+	payload, err := json.Marshal(destroyProviderFailureCauses{Causes: []destroyProviderFailureCause{cause}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded destroyProviderFailureCauses
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	return decoded.Causes[0]
+}
+
 // destroyDiagSurfaces carries one error through BOTH human CLI renderings —
 // the normal run and `--verbose` — so every visibility assertion covers the
 // exact surfaces `baha app destroy` prints, plus the composed error string
@@ -450,7 +470,7 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 		ObservedState:  "unverifiable",
 		FailedChecks:   []string{"canonical deployment inspection", "native renderer container audit"},
 		NativeRenderer: "docker/compose",
-		Next:           destroyDiagCauseNext,
+		Next:           destroyDiagOwnershipNextStep,
 	}}
 	err := applicationDestroyPreflightError([]preflight.Result{
 		{Name: "manifest", OK: true},
@@ -491,7 +511,7 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 		"docker/compose",
 		// The safe next step is part of the human summary, not only of the
 		// in-memory cause and the structured Details (0428-293 Codex r2).
-		causes[0].Next,
+		destroyDiagCauseJSON(t, causes[0]).Next,
 		"nothing was deleted",
 	} {
 		if !strings.Contains(message, want) {
@@ -554,7 +574,7 @@ func TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain(t *test
 		ObservedState:  "unverified",
 		FailedChecks:   []string{"canonical deployment inspection"},
 		NativeRenderer: "docker/compose",
-		Next:           destroyDiagCauseNext,
+		Next:           destroyDiagOwnershipNextStep,
 	}}
 	plain := applicationDestroyPreflightError([]preflight.Result{
 		{Name: "retained provider ownership", OK: false, Err: errors.New(leaky)},
@@ -610,7 +630,7 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 			ObservedState:  "unverifiable",
 			FailedChecks:   []string{"canonical deployment inspection"},
 			NativeRenderer: "docker/compose",
-			Next:           destroyDiagCauseNext,
+			Next:           destroyDiagOwnershipNextStep,
 		},
 		{
 			InstanceID:     "valkey/app/eeee5555-6666-7777-8888-999900001111/cache",
@@ -618,7 +638,7 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 			ObservedState:  "unverified",
 			FailedChecks:   []string{"native renderer container audit"},
 			NativeRenderer: "podman/quadlet",
-			Next:           destroyDiagCauseNext,
+			Next:           destroyDiagOwnershipNextStep,
 		},
 	}
 	results := []preflight.Result{
@@ -726,7 +746,7 @@ func TestProviderOwnershipFailureCauseProjectsStableFields(t *testing.T) {
 		if strings.Join(cause.FailedChecks, ",") != "canonical deployment inspection,native renderer container audit" {
 			t.Fatalf("failed checks are not the sorted unique closed set: %+v", cause.FailedChecks)
 		}
-		if cause.NativeRenderer != "podman/quadlet" || cause.ExpectedOwner != "application/cache-app/dev" || cause.Next != destroyDiagCauseNext {
+		if cause.NativeRenderer != "podman/quadlet" || cause.ExpectedOwner != "application/cache-app/dev" || cause.Next != destroyDiagOwnershipNextStep {
 			t.Fatalf("cause lost owner/renderer/next-step fields: %+v", cause)
 		}
 	})
@@ -811,7 +831,7 @@ func destroyProviderOwnershipVisibleTestCause() destroyProviderFailureCause {
 		ObservedState:  "unverifiable",
 		FailedChecks:   []string{"canonical deployment inspection"},
 		NativeRenderer: "docker/compose",
-		Next:           destroyDiagCauseNext,
+		Next:           destroyDiagOwnershipNextStep,
 	}
 }
 
