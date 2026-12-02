@@ -85,6 +85,7 @@ SERVICEACCESS_POLICY_FILES = {
 OPERATORAUTH_POLICY_FILES = {
     'internal/operatorauth/config.go',
     'internal/operatorauth/config_explicit_policy_test.go',
+    'internal/operatorauth/authorization.go',
     'internal/operatorauth/authorization_test.go',
     'internal/operatorauth/operatorauth_test.go',
     'internal/operatorauth/local_runtime.go',

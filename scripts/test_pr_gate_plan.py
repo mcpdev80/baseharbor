@@ -3221,6 +3221,33 @@ class AuthorityPackageCompletenessTests(unittest.TestCase):
             self.assertEqual([], result['selected_gates'], path)
             self.assertFalse(result['unresolved_coverage'], path)
 
+    def test_operatorauth_authorization_source_selects_both_runtime_gates(self):
+        # round2 fix (B1): authorization.go is a real (non-test) source on the
+        # fail-open operatorauth seam, so the planner must route it to BOTH native
+        # runtime lifecycle gates (Docker and rootless Podman) — exactly like
+        # local_runtime.go and config.go. Before the fix authorization.go fell
+        # through to the catch-all 'unresolved' with no runtime gate.
+        for path in ('internal/operatorauth/authorization.go',):
+            result = planner.plan(diff(paths(path)), REQ, MAP_26)
+            self.assertEqual('resolved', result['coverage_status'], path)
+            self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                             result['selected_gates'], path)
+            self.assertFalse(result['unresolved_coverage'], path)
+
+    def test_metrics_only_diff_selects_no_runtime_gate(self):
+        # round2 fix (B2): a PR that changes only internal/metrics/** selects no
+        # native runtime gate (selected_gates == []). The planner must neither
+        # invent a runtime gate for this leaf surface nor leave the escalation
+        # broad. This asserts the precise negative claim.
+        for path in ('internal/metrics/perses_dashboards_promql.go',
+                     'internal/metrics/perses_dashboards_promql_test.go'):
+            result = planner.plan(diff(paths(path)), REQ, MAP_26)
+            self.assertEqual([], result['selected_gates'], path)
+            self.assertIn('atomic/docker/lifecycle',
+                          {g for g in GATES} - set(result['selected_gates']), path)
+            self.assertIn('atomic/podman/lifecycle',
+                          {g for g in GATES} - set(result['selected_gates']), path)
+
     def test_workload_security_policy_files_run_application_package_tests(self):
         for path in planner.WORKLOAD_SECURITY_POLICY_FILES:
             for status in ('added', 'modified'):
