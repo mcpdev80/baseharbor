@@ -508,6 +508,9 @@ func TestPersesReleaseFailClosedOnUnknownAuthClass(t *testing.T) {
 // MongoDB are exposed as "unavailable" with a reason naming the missing signal,
 // and are never silently omitted.
 func TestBahaStatusDatabaseDashboardsExposesUnavailableDatabases(t *testing.T) {
+	t.Setenv("BASEHARBOR_TARGET", "")
+	t.Setenv("BASEHARBOR_STATE_DIR", "")
+	configureTestTarget(t)
 	ctx := t.Context()
 	report := persesProbeAppReport(t, ctx, true)
 
@@ -548,6 +551,9 @@ func TestBahaStatusDatabaseDashboardsExposesUnavailableDatabases(t *testing.T) {
 // from the RESOLVED manifest signal, never a caller-supplied boolean and never
 // an empty-witness inference (0428-142 class).
 func TestBahaStatusDatabaseDashboardsUnverifiedTargetFailsClosed(t *testing.T) {
+	t.Setenv("BASEHARBOR_TARGET", "")
+	t.Setenv("BASEHARBOR_STATE_DIR", "")
+	configureTestTarget(t)
 	ctx := t.Context()
 	// Own the target resolution for this probe: the ambient process config is
 	// written by sibling cmd/baha tests that cfg.Save() without XDG isolation,

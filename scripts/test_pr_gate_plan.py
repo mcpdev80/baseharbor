@@ -1174,7 +1174,13 @@ class MappingTests(unittest.TestCase):
         if len(base_sha) != 40:
             self.skipTest('the #1789 base commit is not in this checkout')
         live = json.loads((ROOT / 'release-requirements.json').read_text())
-        result = planner.plan({**diff(changes), 'target_base_sha': base_sha},
+        candidate_sha = subprocess.run(
+            ['git', '-C', str(ROOT.parent), 'rev-parse', 'HEAD'],
+            capture_output=True, text=True).stdout.strip()
+        if len(candidate_sha) != 40:
+            self.skipTest('the candidate commit is not available in this checkout')
+        result = planner.plan({**diff(changes), 'target_base_sha': base_sha,
+                               'head_sha': candidate_sha},
                               live, MAP, repository=str(ROOT.parent),
                               context_repository='mcpdev80/baseharbor',
                               context_target_branch='develop',
@@ -2809,6 +2815,24 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                            active_requirements, MAP)
         self.assertEqual('resolved', cli['coverage_status'], cli)
         self.assertTrue(cli['package_validation_required'])
+        self.assertEqual(['cmd/baha/app_remote_lifecycle.go'],
+                         cli['trusted_package_fallback_sources'])
+
+    def test_m2_modified_cli_sources_are_exported_for_native_planner(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        changed = [
+            'cmd/baha/app_remote_lifecycle.go',
+            'cmd/baha/core_installation.go',
+            'cmd/baha/management_remote_apply_cli.go',
+        ]
+        result = planner.plan(
+            diff([{'status': 'modified', 'path': path} for path in changed]),
+            requirements, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertTrue(result['package_validation_required'])
+        self.assertEqual(changed, result['trusted_package_fallback_sources'])
+        self.assertEqual([], result['selected_gates'])
 
     def test_new_internal_package_needs_additive_trusted_gate_coverage(self):
         active_requirements = json.loads((ROOT / 'release-requirements.json').read_text())
