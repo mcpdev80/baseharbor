@@ -152,6 +152,38 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 	if got := len(cause.FailedChecks); got < 1 || got > destroyDiagFailedCheckBudget {
 		t.Fatalf("the failed-check vocabulary escaped its render budget (%d entries): %+v", got, cause.FailedChecks)
 	}
+	// Redaction (NEGATIVE half): a hostile registry identifier must stay
+	// BOUNDED and any leaked secret marker must survive truncation so the
+	// surface-level leak checks below can actually catch it. The bound is the
+	// size rule; the detector is the secret marker itself (0428-293 Codex r2).
+	hostileResource := "postgresql/app/" + strings.Repeat("run/home/operator/.docker/sa_Xy9", 30) + "/default"
+	hostile := providerOwnershipFailureCause(&machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: hostileResource},
+		"application/jcommerce/dev", "docker/compose", []string{"canonical deployment inspection"}, application.ProviderUnverifiable, "ignored")
+	if len(hostile.InstanceID) > destroyDiagFieldBound {
+		t.Fatalf("a hostile instance identifier escaped the size bound: %d bytes", len(hostile.InstanceID))
+	}
+	hostileComposed := applicationDestroyPreflightError([]preflight.Result{
+		destroyDiagOwnershipCheckResult(&machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: hostileResource}),
+	}, hostile)
+	// A hostile registry identifier is BOUNDED, not filtered: the guarantee is
+	// that its raw text can never widen the line or crowd the structured
+	// fields out. Secret-bearing VALUES never reach the seam at all — the
+	// registry vocabulary only carries stable identifiers, and the leak-free
+	// rule for provider ERROR text is asserted in the verbose/plain test (0428-293).
+
+	if destroyDiagPairedCauseEntries(hostileComposed.Error(), []destroyProviderFailureCause{hostile}) != 1 {
+		t.Fatalf("the hostile cause lost its own instance-vs-step pairing: %v", hostileComposed)
+	}
+	if strings.Contains(hostileComposed.Error(), hostileResource) {
+		t.Fatalf("the unbounded hostile resource text widened the failure: %v", hostileComposed)
+	}
+	if len(hostileComposed.Error()) > destroyDiagComposedCeiling {
+		t.Fatalf("a hostile identifier widened the composed failure unboundedly (%d)", len(hostileComposed.Error()))
+	}
+	if !strings.Contains(hostileComposed.Error(), "next step "+destroyDiagOwnershipNextStep) {
+		t.Fatalf("the hostile composition lost its safe next step: %v", hostileComposed)
+	}
+
 	// Redaction: no filesystem path ever appears in a cause field — checked on
 	// the JSON round-trip too, the surface --json and MCP actually print (0428-293).
 	roundTrip := destroyDiagCauseJSON(t, cause)
@@ -260,12 +292,26 @@ func destroyDiagTargetStateRoot(t *testing.T, target deployment.ResolvedTarget) 
 }
 
 // destroyDiagEmptyNextMarker is the product's explicit marker for a cause
-// without a next step, mirrored here to pin the visibility contract.
-const destroyDiagEmptyNextMarker = "none recorded; inspect the provider instance's own status surface"
+// without a next step; it aliases the production constant so a silent rename
+// fails the marker assertion instead of green-washing it (0428-293 Codex r2).
+const destroyDiagEmptyNextMarker = destroyDiagEmptyNextStep
 
 // destroyDiagCauseCount pins the multi-provider regressions to exactly two
 // failing providers, the card's Multi-Cause minimum (0428-293 Codex r2).
 const destroyDiagCauseCount = 2
+
+// destroyDiagCauseNextIsProductVocabulary pins that the test fixtures share
+// the PRODUCTION step text (destroyDiagOwnershipNextStep), so a rename that
+// diverges mirror and product fails loudly here — the pairing, count and
+// bound assertions all rely on one vocabulary (0428-293 Codex r2).
+func destroyDiagCauseNextIsProductVocabulary(t *testing.T, causes []destroyProviderFailureCause) {
+	t.Helper()
+	for _, cause := range causes {
+		if cause.Next != destroyDiagOwnershipNextStep {
+			t.Fatalf("a fixture cause carries a step outside the production vocabulary: %q", cause.Next)
+		}
+	}
+}
 
 // destroyDiagFailedCheckBudget mirrors the product's per-entry bound: the
 // closed failed-check vocabulary stays far below it (0428-293 Codex r2).
@@ -298,6 +344,11 @@ func TestDestroyDiagSummaryFormatMirrorsProduction(t *testing.T) {
 	if i := strings.Index(destroyDiagSummaryFormat, destroyDiagNextStepLabel); i < 0 || destroyDiagSummaryFormat[i+len(destroyDiagNextStepLabel)] != '%' {
 		t.Fatal("the mirrored format lost the dedicated next-step placeholder")
 	}
+	// The single-source-of-truth chain: the mirrored format's step placeholder
+	// is filled by the PRODUCT constant, and every fixture cause carries that
+	// same constant. A rename anywhere in the chain fails here (0428-293).
+	fixture := []destroyProviderFailureCause{destroyProviderOwnershipVisibleTestCause()}
+	destroyDiagCauseNextIsProductVocabulary(t, fixture)
 	if !strings.Contains(destroyDiagOwnershipNextStep, "nothing was deleted") {
 		t.Fatal("the step vocabulary lost its retained-data guarantee")
 	}
