@@ -2,12 +2,41 @@
   "schema": "baseharbor.pr-candidate-gate-checks/v1",
   "gates": [
     {
+      "id": "atomic/docker/data-capabilities",
+      "runtime": "go_test",
+      "paths": [
+        "cmd/baha/app_destroy_lifecycle.go",
+        "cmd/baha/runtime_destroy_report.go"
+      ],
+      "checks": [
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetainedOwnershipSeamExplainsEveryFailingProvider"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRetainedOwnershipPreflightErrorExplainsEachProvider"
+        }
+      ]
+    },
+    {
       "id": "atomic/podman/data-capabilities",
       "runtime": "go_test",
       "paths": [
         "cmd/baha/app_destroy_lifecycle.go",
-        "cmd/baha/runtime_destroy_report.go",
-        "cmd/baha/runtime_destroy_cause.go"
+        "cmd/baha/runtime_destroy_report.go"
       ],
       "checks": [
         {
