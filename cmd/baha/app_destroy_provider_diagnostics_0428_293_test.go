@@ -440,6 +440,17 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 	}
 	// BOTH human surfaces of this single-cause composition carry the next step
 	// in its own entry (0428-293 Codex r2).
+	// The NORMAL human path (main.go: formatCLIError -> verbose=false), i.e.
+	// exactly `baha app destroy --yes` without any diagnostic flag, carries
+	// the full structured explanation with its next step (0428-293 Codex r2).
+	var normalOut bytes.Buffer
+	formatCLIError(&normalOut, err)
+	if !strings.Contains(normalOut.String(), causes[0].Next) {
+		t.Fatalf("the normal human destroy path omits the safe next step:\n%s", normalOut.String())
+	}
+	if destroyDiagPairedCauseEntries(normalOut.String(), causes) != 1 {
+		t.Fatalf("the normal human destroy path does not pair the instance with its next step:\n%s", normalOut.String())
+	}
 	human := renderDestroyDiagSurfaces(err)
 	for surface, out := range map[string]string{
 		"normal":    human.plain,
