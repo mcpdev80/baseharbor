@@ -56,12 +56,10 @@ class V0427GateCatalogTests(unittest.TestCase):
                     self.assertIn('v0.4.27', gate.get('required_for', []))
 
     def test_full_v0427_catalog_selects_without_gap(self):
-        selection = load('pre-release-check-plan').select(self.inventory, 'v0.4.27')
-        expected = sum(
-            1 for gate in self.inventory['gates']
-            if 'v0.4.27' in gate.get('required_for', [])
-        )
-        self.assertEqual(expected, sum(len(values) for values in selection.values()))
+        expected = [gate['id'] for gate in self.inventory['gates']
+                    if 'v0.4.27' in gate.get('required_for', [])]
+        selection = load('pre-release-check-plan').select(self.inventory, 'v0.4.27', ','.join(expected))
+        self.assertEqual(len(expected), sum(len(values) for values in selection.values()))
         # The native runner families must exist for both supported runtimes.
         self.assertTrue(selection['light_docker'])
         self.assertTrue(selection['heavy_docker'])

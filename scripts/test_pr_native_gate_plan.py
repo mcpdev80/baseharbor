@@ -19,6 +19,8 @@ coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
 class NativeGatePlanTests(unittest.TestCase):
     def test_workflow_loads_trusted_catalog_and_requirements_with_the_planner(self):
         workflow = (ROOT.parent / '.github/workflows/ci.yml').read_text()
+        native_job = workflow.split('  pr_native_impact:', 1)[1].split(
+            '\n  pr_native_selected:', 1)[0]
         selector = workflow.split('      - name: Select exact PR native impact', 1)[1].split(
             '\n  pr_native_selected:', 1)[0]
         self.assertIn('git show "$BASE_SHA:scripts/pr-gate-coverage.json"', selector)
@@ -26,6 +28,8 @@ class NativeGatePlanTests(unittest.TestCase):
         self.assertIn('git show "$BASE_SHA:scripts/release-requirements.json"', selector)
         self.assertIn('--coverage "$RUNNER_TEMP/pr-gate-coverage.json"', selector)
         self.assertIn('--requirements "$RUNNER_TEMP/release-requirements.json"', selector)
+        self.assertIn('name: trusted-pr-plan', native_job)
+        self.assertIn('--trusted-plan pr-plan.json', selector)
 
     def test_container_identity_does_not_select_native_destroy_or_greenfield(self):
         matrix = planner.resolve_matrix(
@@ -81,6 +85,90 @@ class NativeGatePlanTests(unittest.TestCase):
         matrix = planner.resolve_matrix(
             ['cmd/baha/future_unclassified.go'], coverage)
         self.assertEqual(matrix, {'include': []})
+
+    def test_native_planner_reuses_exact_trusted_package_fallback(self):
+        paths = [
+            'cmd/baha/app_remote_lifecycle.go',
+            'cmd/baha/core_installation.go',
+            'cmd/baha/management_remote_apply_cli.go',
+        ]
+        trusted = {
+            'target_base_sha': 'a' * 40,
+            'head_sha': 'b' * 40,
+            'integration_sha': 'c' * 40,
+            'coverage_status': 'resolved',
+            'broad_required': False,
+            'package_validation_required': True,
+            'trusted_package_fallback_sources': paths,
+        }
+        fallback = planner.trusted_package_fallback_paths(
+            paths, trusted, target_base_sha='a' * 40,
+            head_sha='b' * 40, integration_sha='c' * 40)
+        self.assertEqual(set(paths), fallback)
+        self.assertEqual({'include': []}, planner.plan_native_impact(
+            paths, coverage, json.loads((ROOT / 'release-requirements.json').read_text()),
+            trusted_package_sources=fallback))
+
+    def test_candidate_coverage_cannot_restore_trusted_package_fallback_paths(self):
+        path = 'cmd/baha/app_remote_lifecycle.go'
+        candidate = {
+            'schema': coverage['schema'],
+            'release': coverage['release'],
+            'components': [{
+                'id': 'candidate.remote.lifecycle', 'path': path,
+                'surfaces': ['source.gate.atomic.docker.data.capabilities',
+                             'source.gate.atomic.podman.data.capabilities'],
+            }],
+            'native_checks': [{
+                'id': 'native/docker/data-capabilities',
+                'source_components': ['candidate.remote.lifecycle'],
+            }, {
+                'id': 'native/podman/data-capabilities',
+                'source_components': ['candidate.remote.lifecycle'],
+            }],
+        }
+        self.assertEqual({'include': []}, planner.plan_native_impact(
+            [path], coverage,
+            json.loads((ROOT / 'release-requirements.json').read_text()),
+            candidate=candidate, trusted_package_sources={path}))
+
+    def test_unresolved_or_stale_trusted_plan_cannot_suppress_native_failure(self):
+        path = 'cmd/baha/app_remote_lifecycle.go'
+        trusted = {
+            'target_base_sha': 'a' * 40,
+            'head_sha': 'b' * 40,
+            'integration_sha': 'c' * 40,
+            'coverage_status': 'unresolved',
+            'broad_required': True,
+            'package_validation_required': True,
+            'trusted_package_fallback_sources': [path],
+        }
+        with self.assertRaisesRegex(ValueError, 'stale or unresolved'):
+            planner.trusted_package_fallback_paths(
+                [path], trusted, target_base_sha='a' * 40,
+                head_sha='b' * 40, integration_sha='c' * 40)
+        trusted['coverage_status'] = 'resolved'
+        trusted['broad_required'] = False
+        with self.assertRaisesRegex(ValueError, 'stale or unresolved'):
+            planner.trusted_package_fallback_paths(
+                [path], trusted, target_base_sha='a' * 40,
+                head_sha='0' * 40, integration_sha='c' * 40)
+
+    def test_package_fallback_requires_the_trusted_package_check(self):
+        path = 'cmd/baha/app_remote_lifecycle.go'
+        trusted = {
+            'target_base_sha': 'a' * 40,
+            'head_sha': 'b' * 40,
+            'integration_sha': 'c' * 40,
+            'coverage_status': 'resolved',
+            'broad_required': False,
+            'package_validation_required': False,
+            'trusted_package_fallback_sources': [path],
+        }
+        with self.assertRaisesRegex(ValueError, 'lacks package validation'):
+            planner.trusted_package_fallback_paths(
+                [path], trusted, target_base_sha='a' * 40,
+                head_sha='b' * 40, integration_sha='c' * 40)
 
     def test_ci_native_pr_gate_script_selects_both_data_capabilities_gates(self):
         # Card 0428-242 follow-up: scripts/ci-native-pr-gate.sh is the CI runner
