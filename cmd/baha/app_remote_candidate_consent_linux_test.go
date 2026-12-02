@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,7 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 	if _, err := rand.Read(nonce[:]); err != nil {
 		t.Fatal(err)
 	}
+	applicationName := "remote-consent-" + hex.EncodeToString(nonce[:])
 	coreIdentity := "spiffe://baseharbor/platform/core/remote-apply-consent-" + hex.EncodeToString(nonce[:])
 	issuer := serviceissuer.New(t)
 	nodeURI, _ := url.Parse(connectorNode.Identity)
@@ -241,10 +243,10 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 	t.Setenv("BASEHARBOR_TARGET", "")
 	t.Setenv("BASEHARBOR_ENV", "")
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("compose.yaml", []byte("name: remote-consent-"+hex.EncodeToString(nonce[:])+"\nservices:\n  api:\n    image: "+image+"\n    user: '1000:1000'\n    healthcheck:\n      test: [CMD, /bin/sh, -ec, 'test -f /tmp/ready']\n      interval: 1s\n      timeout: 1s\n      retries: 10\n    command: [/bin/sh, -ec, 'printf ready >/tmp/ready; exec sleep 300']\n"), 0600); err != nil {
+	if err := os.WriteFile("compose.yaml", []byte("name: "+applicationName+"\nservices:\n  api:\n    image: "+image+"\n    user: '1000:1000'\n    healthcheck:\n      test: [CMD, /bin/sh, -ec, 'test -f /tmp/ready']\n      interval: 1s\n      timeout: 1s\n      retries: 10\n    command: [/bin/sh, -ec, 'printf ready >/tmp/ready; exec sleep 300']\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	manifest := application.WithWorkloadComponents(application.New("remote-consent-"+hex.EncodeToString(nonce[:]), "dev", false, false, false), "api")
+	manifest := application.WithWorkloadComponents(application.New(applicationName, "dev", false, false, false), "api")
 	mustWriteInitializedAuthoredManifest(t, application.RepositoryManifestName, manifest)
 	resolved, err := resolveApplication(poolCtx, application.DefaultStore(), nil, "apply")
 	if err != nil {
@@ -293,9 +295,15 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 		var persistedPending deployment.DeploymentRecord
 		var observerErr error
 		var beforeRuntime, beforeQuadlets string
+		var beforeUnits map[string]string
 		if !accepted {
 			beforeRuntime = remoteApplyRuntimeSnapshot(t, run)
 			beforeQuadlets = remoteApplyDirectorySnapshot(t, quadletRoot)
+		}
+		if accepted && engine == "podman" {
+			// The inventory is read at the loop start (like the refusal-path
+			// snapshots), so it precedes any activation and any Cleanup.
+			beforeUnits = remoteApplyUserUnits(t)
 		}
 		runCtx := poolCtx
 		if accepted {
@@ -330,6 +338,8 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 			continue
 		}
 		if cliErr != nil {
+			// Read the node activation state before the deferred application
+			// Cleanup can remove units; the diagnosis must describe reality.
 			var diagnostics strings.Builder
 			if observedRuntime, _, restoreErr := restoreRemoteApplication(poolCtx, resolved); restoreErr != nil {
 				fmt.Fprintf(&diagnostics, "restore published remote runtime for diagnostics: %v\n", restoreErr)
@@ -337,6 +347,9 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 				fmt.Fprintf(&diagnostics, "observe published remote runtime for diagnostics: %v\n", observeErr)
 			} else {
 				fmt.Fprintf(&diagnostics, "published remote service observations: %+v\n", observed)
+			}
+			if engine == "podman" {
+				diagnostics.WriteString(remoteApplyQuadletDiagnosis(poolCtx, t, run, beforeUnits, quadletRoot, hex.EncodeToString(nonce[:]), engine))
 			}
 			connectorLog, _ := os.ReadFile(log.Name())
 			t.Fatalf("remote apply with the client's accepted digest failed: %v\n%s\n%sconnector log:\n%s", cliErr, output.String(), diagnostics.String(), connectorLog)
@@ -381,7 +394,198 @@ func TestRemoteApplyCandidateConsentConnectorRuntime(t *testing.T) {
 			afterRetry.Observed.State != "ready" || !afterRetry.Observed.Ready {
 			t.Fatalf("refused retry changed the verified deployment record: before=%+v after=%+v", record, afterRetry)
 		}
+		if engine == "podman" {
+			// Node Runner and Connector share this host and user manager, so the
+			// test can read the activation state of exactly the units this run
+			// created. The Connector treats a quadlet restart failure as
+			// non-fatal, so a unique terminal activation failure of this run's
+			// unit must fail here with evidence instead of only expiring the
+			// Core readiness deadline. Without a unique terminal signal,
+			// readiness alone stays authoritative (Luna spec 3285).
+			created := remoteApplyNonceUnits(t, beforeUnits, hex.EncodeToString(nonce[:]))
+			if evidence := remoteApplyTerminalActivationFailure(poolCtx, t, engine, created); evidence != "" {
+				t.Fatalf("accepted remote apply reached readiness while its Quadlet activation failed terminally:\n%s", evidence)
+			}
+		}
 	}
+}
+
+// remoteApplyUserUnits maps every loaded user unit in the shared systemd
+// manager of the CI session to its state triple. Runner and Connector run as
+// the same user and XDG_RUNTIME_DIR, so comparing the inventory before/after
+// an apply isolates the units this invocation created; nothing mutates state.
+func remoteApplyUserUnits(t *testing.T) map[string]string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "systemctl", "--user", "list-units", "--all", "--no-legend", "--no-pager", "--plain", "--type=service").CombinedOutput()
+	if err != nil {
+		t.Fatalf("list user units: %v\n%s", err, output)
+	}
+	units := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || !strings.HasSuffix(fields[0], ".service") {
+			continue
+		}
+		units[fields[0]] = strings.Join(fields[1:4], " ")
+	}
+	return units
+}
+
+// remoteApplyNonceUnits is the unit inventory this run created: the units that
+// newly appeared compared to the given earlier inventory. The service unit of
+// this run embeds the nonce directly; a too-long resource-unit name is
+// irreversibly compacted to bh-unit-<hash>, so the nonce is recovered from the
+// unit's own ExecStart source (Quadlet generates exactly one podman
+// run/create/start command per unit). A new unit that carries no nonce signal
+// cannot belong to this invocation and is a fixture defect: fail fast, because
+// no later diagnosis may claim an unattributable unit.
+func remoteApplyNonceUnits(t *testing.T, before map[string]string, nonce string) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	var created []string
+	for unit := range remoteApplyUserUnits(t) {
+		if _, existed := before[unit]; existed {
+			continue
+		}
+		if !strings.Contains(unit, nonce) && !strings.Contains(remoteApplyUnitExecStart(ctx, unit), nonce) {
+			t.Fatalf("unit %s appeared during this run but names neither the per-run nonce %s nor any this-run name", unit, nonce)
+		}
+		created = append(created, unit)
+	}
+	sort.Strings(created)
+	return created
+}
+
+// remoteApplyUnitDetails shows the terminal-failure properties of one unit,
+// including its ExecStart command line (the Quadlet-generated
+// podman run/create/start command embeds the nonce-bearing container name,
+// which identifies units whose file name was compacted to bh-unit-<hash>).
+func remoteApplyUnitDetails(ctx context.Context, unit string) string {
+	output, err := exec.CommandContext(ctx, "systemctl", "--user", "show",
+		"--property=LoadState", "--property=ActiveState", "--property=SubState",
+		"--property=Result", "--property=ExecMainCode", "--property=ExecMainStatus", unit).CombinedOutput()
+	if err != nil {
+		return fmt.Sprintf("systemctl show failed: %v %s", err, remoteApplyBoundedText(string(output), 2048))
+	}
+	return strings.TrimSpace(string(output))
+}
+
+// remoteApplyUnitExecStart returns the unit's generated command line; it
+// embeds the nonce-bearing container name and identifies units whose file
+// name was compacted to bh-unit-<hash>.
+func remoteApplyUnitExecStart(ctx context.Context, unit string) string {
+	output, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=ExecStart", unit).CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	return string(output)
+}
+
+func remoteApplyBoundedText(text string, limit int) string {
+	text = strings.TrimSpace(text)
+	if len(text) > limit {
+		return text[:limit] + "... (truncated)"
+	}
+	return text
+}
+
+// remoteApplyUnitJournal renders the user-journal evidence for exactly one
+// unit name. A journal without any matching line is reported as "no evidence"
+// instead of being silently dropped.
+func remoteApplyUnitJournal(ctx context.Context, unit string) string {
+	output, err := exec.CommandContext(ctx, "journalctl", "--user", "--no-pager", "-o", "short-iso", "--lines=80", "--", "UNIT="+unit).CombinedOutput()
+	if err != nil {
+		return fmt.Sprintf("journalctl failed: %v %s", err, remoteApplyBoundedText(string(output), 1024))
+	}
+	var relevant []string
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "-- No entries") {
+			relevant = append(relevant, trimmed)
+		}
+	}
+	if len(relevant) == 0 {
+		return "no journal entries for this unit"
+	}
+	if len(relevant) > 60 {
+		relevant = relevant[len(relevant)-60:]
+	}
+	return strings.Join(relevant, "\n")
+}
+
+// remoteApplyContainerEvidence lists the containers the node's systemd created
+// for exactly one unit and reports their last state.
+func remoteApplyContainerEvidence(ctx context.Context, engine, unit string) string {
+	output, err := exec.CommandContext(ctx, engine, "ps", "-a", "--no-trunc", "--format", "{{.ID}} {{.Names}} {{.Status}}", "--filter", "label=PODMAN_SYSTEMD_UNIT="+unit).CombinedOutput()
+	if err != nil {
+		return fmt.Sprintf("container listing for the unit label failed: %v %s", err, remoteApplyBoundedText(string(output), 1024))
+	}
+	if trimmed := strings.TrimSpace(string(output)); trimmed != "" {
+		return "unit-labelled containers:\n" + trimmed
+	}
+	return "unit-labelled containers: none"
+}
+
+// remoteApplyTerminalActivationFailure fails fast only on exactly one unit of
+// this run whose node systemd reports a terminal activation failure
+// (ActiveState=failed). "inactive" and "activating" stay deliberately
+// inconclusive: only Core-side readiness qualifies the application, so zero or
+// multiple candidates keep the existing timeout path (Luna spec 3285).
+func remoteApplyTerminalActivationFailure(ctx context.Context, t *testing.T, engine string, units []string) string {
+	t.Helper()
+	var failed []string
+	for _, unit := range units {
+		if strings.Contains(remoteApplyUnitDetails(ctx, unit), "ActiveState=failed") {
+			failed = append(failed, unit)
+		}
+	}
+	if len(failed) != 1 {
+		return ""
+	}
+	unit := failed[0]
+	return fmt.Sprintf("unit %s\n%s\nunit journal:\n%s\n%s", unit, remoteApplyUnitDetails(ctx, unit), remoteApplyUnitJournal(ctx, unit), remoteApplyContainerEvidence(ctx, engine, unit))
+}
+
+// remoteApplyQuadletDiagnosis renders the bounded read-only node picture for
+// the units this run created, used when the Core-side readiness itself timed
+// out. It is diagnosis, not an additional failure signal, and it preserves the
+// timeout verdict with evidence instead of a bare deadline error.
+func remoteApplyQuadletDiagnosis(ctx context.Context, t *testing.T, run func(...string) string, before map[string]string, quadletRoot, nonce, engine string) string {
+	t.Helper()
+	var report strings.Builder
+	units := remoteApplyNonceUnits(t, before, nonce)
+	fmt.Fprintf(&report, "this-run Quadlet units: %d\n", len(units))
+	for _, unit := range units {
+		fmt.Fprintf(&report, "\nunit %s\n%s\nunit journal:\n%s\n%s", unit, remoteApplyUnitDetails(ctx, unit), remoteApplyUnitJournal(ctx, unit), remoteApplyContainerEvidence(ctx, engine, unit))
+	}
+	entries, err := os.ReadDir(quadletRoot)
+	if err != nil {
+		fmt.Fprintf(&report, "\nquadlet root %s unreadable: %v\n", quadletRoot, err)
+		return report.String()
+	}
+	report.WriteString("\nquadlet root inventory:\n")
+	for _, entry := range entries {
+		target := filepath.Join(quadletRoot, entry.Name())
+		info, statErr := os.Lstat(target)
+		switch {
+		case statErr != nil:
+			fmt.Fprintf(&report, "  %s: %v\n", entry.Name(), statErr)
+		case info.IsDir():
+			members, _ := os.ReadDir(target)
+			var names []string
+			for _, member := range members {
+				names = append(names, member.Name())
+			}
+			fmt.Fprintf(&report, "  %s/: %v\n", entry.Name(), names)
+		default:
+			data, _ := os.ReadFile(target)
+			fmt.Fprintf(&report, "  %s: %d bytes sha256=%x\n", entry.Name(), len(data), sha256.Sum256(data))
+		}
+	}
+	report.WriteString("\nbaha-side runtime snapshot:\n" + remoteApplyRuntimeSnapshot(t, run) + "\n")
+	return report.String()
 }
 
 func remoteApplyRuntimeSnapshot(t *testing.T, run func(...string) string) string {
