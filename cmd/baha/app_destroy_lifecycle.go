@@ -362,7 +362,11 @@ func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
 	results, ok := preflight.RunWithTimeout(ctx, checks, 30*time.Second)
 	renderPreflightUX(e.term, results)
 	if !ok {
-		return applicationDestroyPreflightError(results, e.drainOwnershipCauses()...)
+		causes := e.drainOwnershipCauses()
+		for _, cause := range causes {
+			recordProviderOwnershipFailure(ctx, cause)
+		}
+		return applicationDestroyPreflightError(results, causes...)
 	}
 	e.excludeManagedInfrastructureVolumes()
 	return nil
