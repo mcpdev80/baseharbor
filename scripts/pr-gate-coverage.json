@@ -133,6 +133,13 @@
         "source.package.atomic.docker.lifecycle",
         "source.package.atomic.podman.lifecycle"
       ]
+    },
+    {
+      "path": "internal/repositoryinspect",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ],
   "components": [
@@ -1244,7 +1251,9 @@
         "source.gate.atomic.podman.lifecycle"
       ],
       "runtime_specific": true,
-      "required_test_names": ["TestSelectedStopAcceptsPinnedContainerName"]
+      "required_test_names": [
+        "TestSelectedStopAcceptsPinnedContainerName"
+      ]
     },
     {
       "id": "runtime.podman-service-stop-tests",
@@ -1253,7 +1262,9 @@
         "source.gate.atomic.podman.lifecycle"
       ],
       "runtime_specific": true,
-      "required_test_names": ["TestSelectedStopAcceptsPinnedContainerName"]
+      "required_test_names": [
+        "TestSelectedStopAcceptsPinnedContainerName"
+      ]
     },
     {
       "id": "source.cmd.baha.app.backend.selective.runtime.test.go",
@@ -1263,7 +1274,9 @@
         "source.gate.integration.docker.coreless.lifecycle",
         "source.gate.integration.podman.coreless.lifecycle"
       ],
-      "required_test_names": ["TestSelectiveBackendCleanupPreservesRuntimeBaseline"]
+      "required_test_names": [
+        "TestSelectiveBackendCleanupPreservesRuntimeBaseline"
+      ]
     },
     {
       "id": "source.cmd.baha.app.backend.shared.runtime.test.go",
@@ -1282,24 +1295,35 @@
         "source.gate.integration.docker.coreless.lifecycle",
         "source.gate.integration.podman.coreless.lifecycle"
       ],
-      "required_test_names": ["TestSelectiveApplicationBackendRuntimeAddRemoveReAdd"]
+      "required_test_names": [
+        "TestSelectiveApplicationBackendRuntimeAddRemoveReAdd"
+      ]
     },
     {
       "id": "source.scripts.pre.release.integration",
       "path": "scripts/pre-release-integration.py",
-      "surfaces": ["source.gate.integration.docker.coreless.lifecycle", "source.gate.integration.podman.coreless.lifecycle"],
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
       "runtime_specific": true
     },
     {
       "id": "source.workflow.pre.release",
       "path": ".github/workflows/pre-release.yml",
-      "surfaces": ["source.gate.integration.docker.coreless.lifecycle", "source.gate.integration.podman.coreless.lifecycle"],
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
       "runtime_specific": true
     },
     {
       "id": "source.workflow.targeted.integration",
       "path": ".github/workflows/targeted-integration.yml",
-      "surfaces": ["source.gate.integration.docker.coreless.lifecycle", "source.gate.integration.podman.coreless.lifecycle"],
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
       "runtime_specific": true
     },
     {
@@ -1355,7 +1379,7 @@
         "source.gate.atomic.docker.guided",
         "source.gate.atomic.podman.guided"
       ]
-},
+    },
     {
       "id": "source.cmd.baha.app.capability.runtime.test.go",
       "path": "cmd/baha/app_capability_runtime_test.go",
@@ -1364,7 +1388,9 @@
         "source.gate.integration.docker.coreless.lifecycle",
         "source.gate.integration.podman.coreless.lifecycle"
       ],
-      "required_test_names": ["TestApplicationCapabilityLifecycleExistingCore"]
+      "required_test_names": [
+        "TestApplicationCapabilityLifecycleExistingCore"
+      ]
     },
     {
       "id": "source.cmd.baha.app.https.selective.runtime.test.go",
@@ -1374,7 +1400,9 @@
         "source.gate.integration.docker.coreless.lifecycle",
         "source.gate.integration.podman.coreless.lifecycle"
       ],
-      "required_test_names": ["TestSelectiveHTTPSRuntimeAddRemoveReAdd"]
+      "required_test_names": [
+        "TestSelectiveHTTPSRuntimeAddRemoveReAdd"
+      ]
     },
     {
       "id": "source.cmd.baha.application.otlp.handoff.runtime.test.go",
@@ -1384,7 +1412,41 @@
         "source.gate.integration.docker.coreless.lifecycle",
         "source.gate.integration.podman.coreless.lifecycle"
       ],
-      "required_test_names": ["TestManagedRegisteredOTLPNativeConsumerHandoff"]
+      "required_test_names": [
+        "TestManagedRegisteredOTLPNativeConsumerHandoff"
+      ]
+    },
+    {
+      "id": "source.internal_repositoryinspect_capability_detection_runtime_go",
+      "path": "internal/repositoryinspect/capability_detection_runtime.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_repositoryinspect_compose_analysis_go",
+      "path": "internal/repositoryinspect/compose_analysis.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_repositoryinspect_compose_detection_go",
+      "path": "internal/repositoryinspect/compose_detection.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_repositoryinspect_w399_provider_discovery_repro_test_go",
+      "path": "internal/repositoryinspect/w399_provider_discovery_repro_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ],
   "gates": [
