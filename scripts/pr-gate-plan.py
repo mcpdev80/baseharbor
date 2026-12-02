@@ -1674,6 +1674,17 @@ def targeted_plan(diff, requirements, mapping, repository='.',
         elif path in OPERATORAUTH_POLICY_FILES:
             area = 'operatorauth-explicit-policy'
             require(AUTHORITY_PACKAGE_CHECKS + CODE_CHECKS)
+            # The local-runtime / trusted-authority seam is a fail-open boundary:
+            # a regression here must be qualified by a native runtime acceptance
+            # (Docker and rootless Podman), not by unit coverage alone. The seam
+            # source (internal/operatorauth/local_runtime.go, config.go,
+            # authorization.go) affects BOTH runner backends; the policy files
+            # and their focused regression are pure policy-resolution and change
+            # no native behaviour, so the native lifecycle gates are bound only
+            # to a real source (non-test) mutation. This keeps the escalation
+            # precise instead of broadening every PR that touches the seam.
+            if not path.endswith('_test.go'):
+                selected.update(('atomic/docker/lifecycle', 'atomic/podman/lifecycle'))
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('operatorauth policy source/test removal or rename needs review: ' + path)
         elif path.startswith('contracts/') and path.endswith(('.go', '.json')):

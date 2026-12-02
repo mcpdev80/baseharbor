@@ -3187,7 +3187,39 @@ class AuthorityPackageCompletenessTests(unittest.TestCase):
                                     selected_checks)
                     self.assertFalse({'go-unit-tests', 'cli-package-tests', 'cli-build',
                                       'cli-guided-tests', 'cli-vet'} & selected_checks)
-                    self.assertEqual([], result['selected_gates'])
+                    # Only a real source (non-test) mutation on the local-runtime
+                    # / trusted-authority seam qualifies with a native runtime
+                    # gate; policy/test resolution changes no native behaviour.
+                    if path.endswith('_test.go'):
+                        self.assertEqual([], result['selected_gates'])
+                    else:
+                        self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                                         result['selected_gates'])
+
+    def test_operatorauth_local_runtime_source_selects_both_runtime_gates(self):
+        # round2 A: touching internal/operatorauth/local_runtime.go must resolve
+        # with BOTH native runtime lifecycle gates — the fail-open seam affects
+        # both runners (Docker and Podman/Quadlet), not unit coverage alone.
+        result = planner.plan(diff(paths('internal/operatorauth/local_runtime.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                         result['selected_gates'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertFalse(result['broad_required'])
+
+    def test_operatorauth_policy_files_select_no_runtime_gate(self):
+        # round2 B: pure policy-resolution TEST files change no native behaviour,
+        # so the escalation stays precise and selects no runtime gate. Real
+        # source files (config.go, local_runtime.go) qualify with both gates and
+        # are covered by the other test.
+        for path in ('internal/operatorauth/config_explicit_policy_test.go',
+                     'internal/operatorauth/authorization_test.go',
+                     'internal/operatorauth/operatorauth_test.go',
+                     'internal/operatorauth/local_runtime_test.go'):
+            result = planner.plan(diff(paths(path)), REQ, MAP_26)
+            self.assertEqual('resolved', result['coverage_status'], path)
+            self.assertEqual([], result['selected_gates'], path)
+            self.assertFalse(result['unresolved_coverage'], path)
 
     def test_workload_security_policy_files_run_application_package_tests(self):
         for path in planner.WORKLOAD_SECURITY_POLICY_FILES:
