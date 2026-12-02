@@ -3261,10 +3261,15 @@ class AuthorityPackageCompletenessTests(unittest.TestCase):
         # the no-widen constraint so a seam-widening regression is caught.
         path = 'cmd/baha/local_runtime.go'
         result = planner.plan(diff(paths(path)), REQ, MAP_26)
-        self.assertNotEqual(
-            {'atomic/docker/lifecycle', 'atomic/podman/lifecycle'},
-            set(result['selected_gates']),
-            f'{path} outside internal/operatorauth must not select both lifecycle gates')
+        # round-4 correction: an EMPTY INTERSECTION with both lifecycle gates,
+        # not merely "not exactly the pair". A single same-basename seam-lifecycle
+        # gate would still satisfy assertNotEqual and could hide a seam-widening
+        # regression, so require the path to acquire neither authority lifecycle
+        # gate. The route is catalog-owned, so this is a real regression.
+        self.assertEqual(
+            set(),
+            set(result['selected_gates']) & {'atomic/docker/lifecycle', 'atomic/podman/lifecycle'},
+            f'{path} outside internal/operatorauth must not select either authority lifecycle gate')
 
     def test_operatorauth_seam_selects_both_lifecycle_gates(self):
         # round4 positive counterpart: the qualified seam source
