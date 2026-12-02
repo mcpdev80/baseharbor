@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -273,17 +272,21 @@ func nonEmptyLines(out string) []string {
 	return values
 }
 
-func mergeProcessEnvironment(overrides map[string]string) ([]string, error) {
+func mergeProcessEnvironment(overrides map[string]string, composePath bool) ([]string, error) {
 	if len(overrides) == 0 {
-		return os.Environ(), nil
+		if composePath {
+			return composeRuntimeCommandEnv(""), nil
+		}
+		return runtimeCommandEnv(""), nil
 	}
 	for key, value := range overrides {
 		if key == "" || strings.ContainsRune(key, '=') || strings.ContainsRune(value, 0) {
 			return nil, errors.New("invalid compose process environment")
 		}
 	}
-	env := make([]string, 0, len(os.Environ())+len(overrides))
-	for _, entry := range os.Environ() {
+	base := composeRuntimeCommandEnv("")
+	env := make([]string, 0, len(base)+len(overrides))
+	for _, entry := range base {
 		key, _, ok := strings.Cut(entry, "=")
 		if ok {
 			if _, replaced := overrides[key]; replaced {
@@ -325,7 +328,7 @@ func (c Compose) outputProjectFilesEnvProgress(ctx context.Context, project, wor
 		cmd.Dir = workdir
 	}
 	var err error
-	cmd.Env, err = c.commandEnvironment(environment)
+	cmd.Env, err = c.composeChildEnvironment(environment)
 	if err != nil {
 		return "", err
 	}
@@ -373,7 +376,7 @@ func (c Compose) outputProjectFilesInputEnv(ctx context.Context, project, workdi
 		cmd.Dir = workdir
 	}
 	var err error
-	cmd.Env, err = c.commandEnvironment(environment)
+	cmd.Env, err = c.composeChildEnvironment(environment)
 	if err != nil {
 		return "", err
 	}
