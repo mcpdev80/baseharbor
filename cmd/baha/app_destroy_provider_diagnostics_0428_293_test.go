@@ -177,12 +177,18 @@ func TestRetainedOwnershipSeamExplainsEveryFailingProvider(t *testing.T) {
 		if got := destroyDiagPairedCauseEntries(out, causes); got != len(causes) {
 			t.Fatalf("%s surface pairs %d of %d causes with their own next step:\n%s", surface, got, len(causes), out)
 		}
+		if got := strings.Count(out, "retained provider ownership: instance "); got < len(causes) {
+			t.Fatalf("%s surface renders %d cause entries, want one per provider:\n%s", surface, got, out)
+		}
 		if !strings.Contains(out, destroyDiagNextStepLabel) {
 			t.Fatalf("%s surface lost the next-step field entirely:\n%s", surface, out)
 		}
 	}
 	if !strings.Contains(seamErr.Error(), destroyDiagNextStepLabel) {
 		t.Fatalf("the composed destroy failure carries no next-step field at all: %v", seamErr)
+	}
+	if got := strings.Count(seamErr.Error(), "retained provider ownership: "); got < 1 {
+		t.Fatalf("the ownership explanation vanished from the composed error: %v", seamErr)
 	}
 
 	// NEGATIVE visibility regression (0428-293 Codex r2): the summary keeps
@@ -582,6 +588,10 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 		// The verbose renderer additionally reveals the wrapped summary under
 		// Details; count the distinct cause entries, not their textual repeats
 		// across surfaces (0428-293).
+		if !strings.Contains(out.String(), "retained provider ownership: instance "+causes[0].InstanceID) ||
+			!strings.Contains(out.String(), "retained provider ownership: instance "+causes[1].InstanceID) {
+			t.Fatalf("verbose=%v hides the FIRST or LAST provider cause entry:\n%s", verbose, out.String())
+		}
 		entries := map[string]int{}
 		for _, cause := range causes {
 			if strings.Contains(out.String(), cause.InstanceID) {
