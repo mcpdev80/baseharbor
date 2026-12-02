@@ -17,6 +17,30 @@ import (
 // deployment inventory resolves its state root from the active installation.
 const activeTargetName = "default"
 
+// deploymentInventory lists the deployment identities present on one Target.
+// It is the seam the binding garbage collection depends on: a successful call
+// returning zero records proves no deployment exists on the Target (a binding
+// whose instance still exists is therefore dangling and must be collected),
+// while a lookup failure (an unavailable Target) must be distinguished from that
+// success-empty case so a live binding is never dropped on a mere lookup error.
+type deploymentInventory interface {
+	// targetDeploymentIDs returns the deployment records present on the target,
+	// and a nil error when the inventory was read. A zero-length slice with a
+	// nil error means the Target is reachable but empty.
+	targetDeploymentIDs(target string) ([]deployment.DeploymentRecord, error)
+}
+
+// recordDeploymentInventory is the production inventory backed by the
+// authoritative deployment registry.
+type recordDeploymentInventory struct{}
+
+func (recordDeploymentInventory) targetDeploymentIDs(target string) ([]deployment.DeploymentRecord, error) {
+	return deployment.ListDeployments(target)
+}
+
+// inventory resolves the deployment inventory, overridable in tests.
+var inventory deploymentInventory = recordDeploymentInventory{}
+
 const providerRegistryFile = "provider-registry.json"
 const runtimeMetricsRegistryResource = "@runtime-sources"
 
@@ -102,9 +126,16 @@ func collectDanglingBindings(registry *capability.Registry) {
 	for i := range registry.Instances {
 		referencedInstances[registry.Instances[i].ID] = struct{}{}
 	}
-	// A nil set means the Target could not be reached: keep the instance-referenced
-	// rule only and never drop a binding that still points at a live instance.
-	targetDeployments := targetDeploymentIDs()
+	// Distinguish a successful empty inventory from a lookup failure. An empty
+	// successful inventory proves the Target carries no deployment for this
+	// binding, so a binding that still names a live instance is dangling and
+	// must be collected. A lookup failure leaves the inventory nil, so only the
+	// instance-referenced rule applies and no binding whose instance still
+	// exists is dropped on the strength of an unreachable Target.
+	targetDeployments, err := targetDeploymentIDs()
+	if err != nil {
+		targetDeployments = nil
+	}
 	bindings := make([]capability.ProviderBinding, 0, len(registry.Bindings))
 	for i := range registry.Bindings {
 		binding := registry.Bindings[i]
@@ -136,20 +167,21 @@ func isDanglingBinding(binding capability.ProviderBinding, referencedInstances m
 }
 
 // targetDeploymentIDs returns the set of deployment identities present on the
-// active Target as (applicationID\x00environment) keys. It returns a nil map when
-// the Target cannot be reached; callers treat that as "no Target available" and
-// skip the identity GC path.
-func targetDeploymentIDs() map[string]struct{} {
-	records, err := deployment.ListDeployments(activeTargetName)
-	if err != nil || len(records) == 0 {
-		return nil
+// active Target as (applicationID\x00environment) keys. The returned map is nil
+// only on a lookup failure: a successful call returns an (possibly empty) map so
+// callers can distinguish "no deployment on this Target" from "the Target could
+// not be reached".
+func targetDeploymentIDs() (map[string]struct{}, error) {
+	records, err := inventory.targetDeploymentIDs(activeTargetName)
+	if err != nil {
+		return nil, err
 	}
-	ids := make(map[string]struct{}, len(records))
+	result := make(map[string]struct{}, len(records))
 	for i := range records {
 		key := targetDeploymentKey(records[i].Identity.ApplicationID, records[i].Identity.Environment)
-		ids[key] = struct{}{}
+		result[key] = struct{}{}
 	}
-	return ids
+	return result, nil
 }
 
 // targetDeploymentKey builds the (applicationID, environment) identity that
