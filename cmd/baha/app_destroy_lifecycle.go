@@ -366,6 +366,7 @@ func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
 		for _, cause := range causes {
 			recordProviderOwnershipFailure(ctx, cause)
 		}
+		// drained causes compose the typed preflight error below
 		return applicationDestroyPreflightError(results, causes...)
 	}
 	e.excludeManagedInfrastructureVolumes()
