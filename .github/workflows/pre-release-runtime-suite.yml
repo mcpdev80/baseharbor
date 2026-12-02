@@ -1,6 +1,7 @@
 name: Atomic Acceptance Gate
 permissions:
   contents: read
+  actions: read
 jobs:
   gate:
     name: ${{ inputs.reuse_from != '' && 'Reused' || 'Executed' }} ${{ inputs.runtime }} · ${{ inputs.gate }}
@@ -309,6 +310,7 @@ jobs:
       env:
         CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
         PR_BASE_SHA: ${{ inputs.trusted_base_sha }}
+        QUALIFICATION_BASE_SHA: ${{ inputs.qualification_base_sha }}
         EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GATE: ${{ inputs.gate }}
@@ -330,18 +332,39 @@ jobs:
           "$testonly" version | grep -F "$CANDIDATE_SHA"
           prebuilt=(BASEHARBOR_PREBUILT_BINARY="$testonly")
         fi
+        # Ordinary PRs test the synthetic integration commit. A promotion
+        # checks the immutable release head from the last published tag instead.
+        follow_up_base=
+        case "$GATE" in
+          backup-restore|lifecycle|observability)
+            if [[ -n "$QUALIFICATION_BASE_SHA" ]]; then
+              [[ -z "$PR_BASE_SHA" && "$GITHUB_EVENT_NAME" == pull_request &&
+                 ( "$GITHUB_BASE_REF" == main || "$GITHUB_BASE_REF" == maintenance/v* ) &&
+                 "$PR_HEAD_SHA" == "$CANDIDATE_SHA" ]]
+              follow_up_base="$QUALIFICATION_BASE_SHA"
+            elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+              [[ "$GITHUB_BASE_REF" != main && "$GITHUB_BASE_REF" != maintenance/v* ]]
+              follow_up_base="$PR_BASE_SHA"
+              [[ -n "$follow_up_base" ]]
+            fi
+            if [[ -n "$follow_up_base" ]]; then
+              [[ "$follow_up_base" =~ ^[0-9a-f]{40}$ ]]
+              test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+              git fetch --no-tags origin "$follow_up_base"
+            fi
+            if [[ -n "$PR_BASE_SHA" ]]; then
+              git show "$PR_BASE_SHA:scripts/pr-runtime-source.py" > "$RUNNER_TEMP/pr-runtime-source.py"
+              python3 "$RUNNER_TEMP/pr-runtime-source.py" --repository "$GITHUB_WORKSPACE" \
+                --event-base "$EVENT_BASE_SHA" --base "$PR_BASE_SHA" \
+                --head "$PR_HEAD_SHA" --candidate "$CANDIDATE_SHA"
+            fi
+            ;;
+        esac
         cd "$workdir"
         env             "${prebuilt[@]}"             BASEHARBOR_SOURCE_REF="$CANDIDATE_SHA"             BASEHARBOR_RUNTIME_IMAGE="$BASEHARBOR_RUNTIME_IMAGE"             BASEHARBOR_TEST_RUNTIME="${{ inputs.runtime }}"             BASEHARBOR_DEMO_OPERATOR_GATE="$GATE"             BASEHARBOR_DEMO_OPERATOR_TRACE=1             GATE="$GATE"             DEMO_ATOMIC_GATE=1             ARTIFACT_DIR="$ARTIFACT_DIR"             bash scripts/acceptance.sh "$GATE"
-        if [ "$GATE" = backup-restore ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+        if [ "$GATE" = backup-restore ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git fetch --no-tags origin "$PR_BASE_SHA"
-          git show "$PR_BASE_SHA:scripts/pr-runtime-source.py" > "$RUNNER_TEMP/pr-runtime-source.py"
-          python3 "$RUNNER_TEMP/pr-runtime-source.py" --repository "$GITHUB_WORKSPACE" \
-            --event-base "$EVENT_BASE_SHA" --base "$PR_BASE_SHA" \
-            --head "$PR_HEAD_SHA" --candidate "$CANDIDATE_SHA"
-          if git diff --no-renames --quiet "$PR_BASE_SHA" "$CANDIDATE_SHA" -- cmd/baha/app_backup_restore_integration_test.go; then
+          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- cmd/baha/app_backup_restore_integration_test.go; then
             backup_changed=false
           else
             diff_status=$?
@@ -362,17 +385,10 @@ jobs:
             grep -Eq '^--- PASS: TestAppBackupRestoreCLIRealDisasterRecovery([[:space:]]|$)' "$RUNNER_TEMP/backup-cli-follow-up.log"
           fi
         fi
-        if [ "$GATE" = lifecycle ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+        if [ "$GATE" = lifecycle ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git fetch --no-tags origin "$PR_BASE_SHA"
-          git show "$PR_BASE_SHA:scripts/pr-runtime-source.py" > "$RUNNER_TEMP/pr-runtime-source.py"
-          python3 "$RUNNER_TEMP/pr-runtime-source.py" --repository "$GITHUB_WORKSPACE" \
-            --event-base "$EVENT_BASE_SHA" --base "$PR_BASE_SHA" \
-            --head "$PR_HEAD_SHA" --candidate "$CANDIDATE_SHA"
           changed="$RUNNER_TEMP/native-integration-changed.txt"
-          git diff --no-renames --name-only "$PR_BASE_SHA" "$CANDIDATE_SHA" -- \
+          git diff --no-renames --name-only "$follow_up_base" "$CANDIDATE_SHA" -- \
             cmd/baha/app_repository_integration_test.go \
             cmd/baha/app_workload_integration_test.go \
             cmd/baha/app_identity_selective_runtime_test.go \
@@ -411,23 +427,16 @@ jobs:
                grep -Fxq 'internal/runtime/service_stop_test.go' "$changed"; then
               run_native_test ./internal/runtime TestSelectedStopAcceptsPinnedContainerName
             fi
-            if grep -Fxq 'cmd/baha/app_identity_selective_runtime_test.go' "$changed"; then
+            if [[ -z "$QUALIFICATION_BASE_SHA" ]] && grep -Fxq 'cmd/baha/app_identity_selective_runtime_test.go' "$changed"; then
               BASEHARBOR_IDENTITY_LIFECYCLE_ACCEPTANCE=1 \
               BASEHARBOR_TEST_RUNTIME="$RUNTIME" \
                 run_native_test ./cmd/baha TestSelectiveIdentityRuntimeAddRemoveReAdd
             fi
           fi
         fi
-        if [ "$GATE" = lifecycle ] && [ "$RUNTIME" = podman ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+        if [ "$GATE" = lifecycle ] && [ "$RUNTIME" = podman ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git fetch --no-tags origin "$PR_BASE_SHA"
-          git show "$PR_BASE_SHA:scripts/pr-runtime-source.py" > "$RUNNER_TEMP/pr-runtime-source.py"
-          python3 "$RUNNER_TEMP/pr-runtime-source.py" --repository "$GITHUB_WORKSPACE" \
-            --event-base "$EVENT_BASE_SHA" --base "$PR_BASE_SHA" \
-            --head "$PR_HEAD_SHA" --candidate "$CANDIDATE_SHA"
-          if git diff --no-renames --quiet "$PR_BASE_SHA" "$CANDIDATE_SHA" -- \
+          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- \
             ':(glob)internal/health/podman_*.go' \
             ':(glob)internal/providers/runtime/podman/*.go' \
             cmd/baha/podman_doctor_checks.go cmd/baha/podman_doctor_checks_test.go \
@@ -452,16 +461,9 @@ jobs:
             jq -e '(.checks | type == "array") and ([.checks[] | select(.name == "podman" and .ready == true)] | length == 1) and ([.checks[] | select(.name == "quadlet" and .ready == true)] | length == 1) and ([.checks[] | select(.name == "Docker engine")] | length == 0)' "$RUNNER_TEMP/podman-control-plane-doctor.json"
           fi
         fi
-        if [ "$GATE" = observability ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+        if [ "$GATE" = observability ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git fetch --no-tags origin "$PR_BASE_SHA"
-          git show "$PR_BASE_SHA:scripts/pr-runtime-source.py" > "$RUNNER_TEMP/pr-runtime-source.py"
-          python3 "$RUNNER_TEMP/pr-runtime-source.py" --repository "$GITHUB_WORKSPACE" \
-            --event-base "$EVENT_BASE_SHA" --base "$PR_BASE_SHA" \
-            --head "$PR_HEAD_SHA" --candidate "$CANDIDATE_SHA"
-          if git diff --no-renames --quiet "$PR_BASE_SHA" "$CANDIDATE_SHA" -- internal/logs/render.go; then
+          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- internal/logs/render.go; then
             logs_changed=false
           else
             diff_status=$?
@@ -683,6 +685,11 @@ jobs:
         type: string
       trusted_base_sha:
         description: Base SHA from the authenticated PR plan, for scoped provider-log qualification
+        required: false
+        default: ''
+        type: string
+      qualification_base_sha:
+        description: Previous published release commit for scoped release follow-ups
         required: false
         default: ''
         type: string

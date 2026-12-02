@@ -113,8 +113,10 @@ class RuntimeReuseTests(unittest.TestCase):
             {"event": "push", "head_branch": "release/v0.4.27-current"}, "v0.4.27"))
         self.assertFalse(reuse.run_event_eligible(
             {"event": "push", "head_branch": "release/v0.4.26-current"}, "v0.4.27"))
-        self.assertFalse(reuse.run_event_eligible(
+        self.assertTrue(reuse.run_event_eligible(
             {"event": "push", "head_branch": "release/v0.4.27"}, "v0.4.27"))
+        self.assertFalse(reuse.run_event_eligible(
+            {"event": "push", "head_branch": "release/v0.4.27"}, "v0.4.28"))
         self.assertFalse(reuse.run_event_eligible(
             {"event": "push", "head_branch": "release/develop-current"}, "develop"))
         self.assertTrue(reuse.run_event_eligible(
@@ -331,25 +333,32 @@ class RuntimeReuseTests(unittest.TestCase):
         self.assertIn(".github/workflows/pre-release.yml", impact["execution_inputs"])
         self.assertIn(".github/workflows/pre-release-runtime-suite.yml", impact["execution_inputs"])
         self.assertIn("scripts/pre-release-check-plan.py", impact["execution_inputs"])
-        self.assertEqual(["atomic/static/ci-fast-check"], impact["core"]["scripts/ci-fast-check.sh"])
-        self.assertEqual(["atomic/static/ci-fast-check"], impact["core"]["scripts/test_pre_release_check_plan.py"])
-        self.assertEqual(["atomic/static/ci-fast-check"], impact["core"]["scripts/test_ci_v0427_gate_catalog.py"])
+        self.assertIn("scripts/release-requirements.json", impact["execution_inputs"])
+        for path in ("scripts/ci-fast-check.sh", "scripts/test_pre_release_check_plan.py",
+                     "scripts/test_ci_v0427_gate_catalog.py"):
+            with self.subTest(path=path):
+                self.assertNotIn(path, impact["execution_inputs"])
+                self.assertNotIn(path, impact["core"])
         self.assertNotIn(".github/workflows/ci.yml", impact["execution_inputs"])
         self.assertNotIn("scripts/pre-release-runtime-impact.json", impact["execution_inputs"])
         self.assertNotIn("scripts/pre-release-runtime-reuse.py", impact["execution_inputs"])
         self.assertNotIn("workflow_inputs", impact)
 
-    def test_main_target_release_ci_uses_its_own_lane_and_requires_full_push_run(self):
+    def test_production_targets_require_exact_head_pre_release_qualification(self):
         root = Path(__file__).resolve().parent.parent
         ci = (root / ".github/workflows/ci.yml").read_text()
         prerelease = (root / ".github/workflows/pre-release.yml").read_text()
-        self.assertIn("name: PR · Main release source", ci)
-        self.assertIn("name: PR · Main release Go · ${{ matrix.shard }}", ci)
-        self.assertIn("github.base_ref == 'main'", ci)
-        self.assertIn("github.base_ref == 'develop'", ci)
-        self.assertIn(".event == \"push\" and .head_sha == $sha", ci)
-        self.assertIn("Greenfield · Docker + Podman · All built-in stacks", ci)
-        self.assertIn("- release/v*", prerelease)
+        qualification, _, final = ci.partition("  main_release_selected:")
+        qualification = qualification.split("  main_release_prerelease:", 1)[1]
+        final = final.split("  pr_plan:", 1)[0]
+        for target in ("github.base_ref == 'main'", "startsWith(github.base_ref, 'maintenance/v')"):
+            self.assertIn(target, qualification)
+            self.assertIn(target, final)
+        self.assertIn("uses: ./.github/workflows/pre-release.yml", qualification)
+        self.assertIn("qualify: true", qualification)
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", qualification)
+        self.assertIn("QUALIFIED: ${{ needs.main_release_prerelease.result }}", final)
+        self.assertIn('test "$QUALIFIED" = success', final)
         self.assertIn("ref: ${{ inputs.ref || github.sha }}", prerelease)
         self.assertIn("ONLY_GATES: ${{ inputs.only_gates }}", prerelease)
 
