@@ -526,22 +526,30 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 			explained = true
 		}
 	}
-	for _, cause := range causes {
+	for i, cause := range causes {
 		summary := fmt.Sprintf("retained provider ownership: instance %s expected owner %s observed %s failed checks [%s] renderer %s",
 			cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, strings.Join(cause.FailedChecks, ","), cause.NativeRenderer)
 		if len(summary) > 400 {
 			summary = summary[:397] + "..."
 		}
-		if explained {
-			// Replace the generic label with the explanation; the raw provider
-			// error text stays out of the composed summary (redaction).
-			for i, entry := range failed {
-				if strings.HasPrefix(entry, "retained provider ownership") {
-					failed[i] = summary
-					break
-				}
+		if !explained || i > 0 {
+			// Keep every provider's explanation visible: after the first
+			// replacement, additional causes are APPENDED, never overwritten
+			// (0428-293 multi-provider regression).
+			failed = append(failed, summary)
+			continue
+		}
+		// Replace the generic label with the first explanation; the raw
+		// provider error text stays out of the composed summary (redaction).
+		replaced := false
+		for j, entry := range failed {
+			if strings.HasPrefix(entry, "retained provider ownership") {
+				failed[j] = summary
+				replaced = true
+				break
 			}
-		} else {
+		}
+		if !replaced {
 			failed = append(failed, summary)
 		}
 	}
