@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -156,11 +157,14 @@ func (c *Command) Execute(ctx context.Context, args []string, out, errOut io.Wri
 	// The UsageError (not a raw error) keeps the exit-2 + suggestion contract
 	// the runnable-parent fix guarantees for unknown subcommands.
 	if args[0] != "" && !strings.HasPrefix(args[0], "-") && len(c.Children) > 0 && c.Run != nil {
-		hint := buildUnknownCommandHint(c, args[0])
-		return &UsageError{
+		usage := &UsageError{
 			Message: fmt.Sprintf("unknown command %q for %s", args[0], c.Name),
-			Hint:    hint,
+			Hint:    strings.TrimSpace(buildUnknownCommandHint(c, args[0])),
 		}
+		if usage.Hint == "" {
+			usage.NoSuggestions = true
+		}
+		return usage
 	}
 	if len(c.Children) > 0 && c.Run == nil {
 		hint := buildUnknownCommandHint(c, args[0])
@@ -187,14 +191,16 @@ func (c *Command) helpPath(path []string, out io.Writer) error {
 	for _, part := range path {
 		next := current.find(part)
 		if next == nil {
-			hint := fmt.Sprintf("Run '%s --help' to see available commands.", current.Name)
-			if suggestion := current.suggest(part); suggestion != "" {
-				hint = fmt.Sprintf("Did you mean '%s'?\n  Run '%s %s --help' for details.", suggestion, current.Name, suggestion)
-			}
-			return &UsageError{
+			hint := strings.TrimSpace(buildUnknownCommandHint(current, part))
+			usage := &UsageError{
 				Message: fmt.Sprintf("unknown command %q for %s", part, current.Name),
-				Hint:    hint,
 			}
+			if hint == "" {
+				usage.NoSuggestions = true
+			} else {
+				usage.Hint = hint
+			}
+			return usage
 		}
 		current = next
 	}
@@ -262,6 +268,13 @@ func (c *Command) knownFlags() []string {
 }
 
 func nearest(input string, candidates []string, maxDistance int) string {
+	if maxDistance < 0 {
+		return ""
+	}
+	candidates = append([]string(nil), candidates...)
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return candidates[i] < candidates[j]
+	})
 	best := ""
 	bestDistance := maxDistance + 1
 	for _, candidate := range candidates {
@@ -489,31 +502,8 @@ func (c *Command) suggestionNames() []string {
 	return names
 }
 
-func (c *Command) suggest(input string) string {
-	best := ""
-	bestDistance := 3
-	for _, child := range c.Children {
-		if child.Hidden {
-			continue
-		}
-		distance := levenshtein(strings.ToLower(input), strings.ToLower(child.Name))
-		if distance < bestDistance {
-			bestDistance = distance
-			best = child.Name
-		}
-		for _, alias := range child.Aliases {
-			distance = levenshtein(strings.ToLower(input), strings.ToLower(alias))
-			if distance < bestDistance {
-				bestDistance = distance
-				best = child.Name
-			}
-		}
-	}
-	if bestDistance <= 2 {
-		return best
-	}
-	return ""
-}
+// suggest is intentionally removed: its distance/ordering logic now lives in the
+// shared SuggestClosest helper used by every hint site.
 
 func levenshtein(a, b string) int {
 	ar := []rune(a)

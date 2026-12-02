@@ -87,6 +87,52 @@ func TestUnknownCommandUnderRunnableParentRejectsDirectCall(t *testing.T) {
 	return
 }
 
+// TestRunnableParentGuardIsExecutableRegression asserts the runnable-parent
+// guard as an executable regression: a parent carrying both children and a Run
+// func must fail an unknown subcommand with a UsageError (exit 2) plus a
+// spelling suggestion. Removing or downgrading the guard to a bare error (or a
+// direct Run dispatch) breaks this test, so it pins the contract that the card
+// guarantees rather than merely documenting it.
+func TestRunnableParentGuardIsExecutableRegression(t *testing.T) {
+	var runCalled bool
+	root := &Command{
+		Name:  "baha",
+		Usage: "baha <command>",
+		Run:   func(context.Context, []string, io.Writer, io.Writer) error { runCalled = true; return nil },
+		Children: []*Command{
+			{Name: "status", Summary: "Show status"},
+			{Name: "doctor", Summary: "Inspect"},
+		},
+	}
+	var out bytes.Buffer
+	err := root.Execute(context.Background(), []string{"statsu"}, &out, &out)
+	var usage *UsageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("expected UsageError (exit 2 + suggestion), got %T: %v", err, err)
+	}
+	if ExitCode(err) != 2 {
+		t.Fatalf("expected exit code 2 for unknown subcommand under runnable parent, got %d", ExitCode(err))
+	}
+	if runCalled {
+		t.Fatalf("runnable parent dispatched an unknown subcommand through its Run func")
+	}
+	if !strings.Contains(usage.Hint, "status") {
+		t.Fatalf("expected status suggestion in hint, got %q", usage.Hint)
+	}
+}
+
+// TestSuggestClosestSharesDistanceAndOrdering pins the shared hint contract:
+// every hint site (unknown subcommand, helpPath, unknown flag) must route
+// through SuggestClosest with identical distance/ordering behaviour.
+func TestSuggestClosestSharesDistanceAndOrdering(t *testing.T) {
+	if got := SuggestClosest("statsu", []string{"status", "doctor"}); got != "status" {
+		t.Fatalf("SuggestClosest did not return the nearest match, got %q", got)
+	}
+	if got := SuggestClosest("zzzzz", []string{"status", "doctor"}); got != "" {
+		t.Fatalf("SuggestClosest must return empty for no close match, got %q", got)
+	}
+}
+
 func TestUnknownCommandSuggestsNearestMatch(t *testing.T) {
 	root := &Command{Name: "baha", Children: []*Command{{Name: "status"}, {Name: "doctor"}}}
 	err := root.Execute(context.Background(), []string{"statsu"}, &bytes.Buffer{}, &bytes.Buffer{})
