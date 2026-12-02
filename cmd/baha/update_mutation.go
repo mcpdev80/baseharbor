@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -287,17 +288,53 @@ func extractBahaCandidate(archive []byte, dir string) (string, error) {
 }
 
 func verifyCandidateVersion(ctx context.Context, path, target string) error {
-	cmd := exec.CommandContext(ctx, path, "version")
-	output, err := cmd.CombinedOutput()
+	// The candidate binary always renders the human banner first; the
+	// machine-readable document is the last JSON line on stdout. stderr stays
+	// out of the decode so diagnostics cannot corrupt it.
+	cmd := exec.CommandContext(ctx, path, "version", "--json")
+	output, err := cmd.Output()
 	if err != nil {
+		if detail, ok := err.(*exec.ExitError); ok {
+			return fmt.Errorf("run candidate version command: %w: %s", err, strings.TrimSpace(string(detail.Stderr)))
+		}
 		return fmt.Errorf("run candidate version command: %w", err)
 	}
-	line := strings.TrimSpace(string(output))
-	prefix := "baha " + normalizeReleaseVersion(target) + " "
-	if !strings.HasPrefix(line, prefix) {
-		return fmt.Errorf("candidate reports unexpected version %q; expected %s", line, normalizeReleaseVersion(target))
+	report, err := decodeCandidateVersionReport(output)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(report.Version) == "" {
+		return errors.New(`candidate version JSON output has no non-empty "version" field`)
+	}
+	candidateVersion := normalizeReleaseVersion(report.Version)
+	expected := normalizeReleaseVersion(target)
+	if candidateVersion != expected {
+		return fmt.Errorf("candidate reports version %q; expected %s", report.Version, expected)
 	}
 	return nil
+}
+
+// decodeCandidateVersionReport returns the version report from the last
+// non-empty JSON-object line of the candidate output. It never inspects
+// human-readable text and fails closed when no valid JSON object is present.
+func decodeCandidateVersionReport(output []byte) (candidateVersionReport, error) {
+	lines := strings.Split(string(output), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var report candidateVersionReport
+		if err := json.Unmarshal([]byte(line), &report); err != nil {
+			return candidateVersionReport{}, fmt.Errorf("decode candidate version JSON output: %w", err)
+		}
+		return report, nil
+	}
+	return candidateVersionReport{}, errors.New("candidate version output contains no machine-readable JSON document")
+}
+
+type candidateVersionReport struct {
+	Version string `json:"version"`
 }
 
 func replaceExecutableWithRecovery(executable, candidate, installed string) (string, error) {
