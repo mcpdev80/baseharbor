@@ -2,6 +2,7 @@
 import copy
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 
 spec = importlib.util.spec_from_file_location('final', Path(__file__).with_name('pr-required-final.py'))
@@ -26,6 +27,39 @@ class FinalChecks(unittest.TestCase):
 
     def test_validation_only(self):
         self.assertEqual([], final.verify(self.plan, self.needs, head='a'*40, integration='b'*40))
+
+    def test_ci_policy_validation_is_covered_by_required_workflow_policy(self):
+        workflow = (Path(__file__).resolve().parent.parent /
+                    '.github' / 'workflows' / 'ci.yml').read_text()
+        split = re.search(
+            r"remaining = \[row for row in rows\s+"
+            r"if row\['check'\] not in \(([^)]*)\)\]", workflow)
+        self.assertIsNotNone(split, 'validation matrix selection must remain explicit')
+        self.assertIn("'ci-policy'", split.group(1))
+        self.assertIn('workflow_policy', final.BASE_JOBS)
+
+        policy = re.search(r'^  workflow_policy:.*?(?=^  [a-z_]+:)', workflow, re.M | re.S)
+        self.assertIsNotNone(policy)
+        self.assertIn('github.event.pull_request.draft == false', policy.group(0))
+        self.assertIn('run: bash scripts/ci-workflow-policy.sh', policy.group(0))
+
+        selected = re.search(r'pr_selected_final:\s.*?(?=\n  [a-z_]+:)', workflow, re.S)
+        self.assertIsNotNone(selected, 'the PR finalizer must remain present')
+        self.assertIn('workflow_policy', selected.group(0))
+        self.assertIn('pr_validations', selected.group(0))
+
+        validations = re.search(
+            r'^  pr_validations:.*?(?=^  [a-z_]+:)', workflow, re.M | re.S)
+        self.assertIsNotNone(validations)
+        self.assertRegex(validations.group(0), re.compile(r'^    needs: pr_plan$', re.M))
+        self.assertIn('fail-fast: false', validations.group(0))
+
+        # Draft PRs use their separate CI-route check; main and maintenance
+        # PRs retain their release-qualification aggregate.
+        draft = re.search(r'^  pr_draft_focused:.*\Z', workflow, re.M | re.S)
+        self.assertIsNotNone(draft)
+        self.assertIn('bash scripts/ci-workflow-policy.sh', draft.group(0))
+        self.assertIn('needs: [workflow_policy, main_release_prerelease]', workflow)
 
     def test_required_missing_failed_cancelled_skipped(self):
         for name in final.BASE_JOBS:

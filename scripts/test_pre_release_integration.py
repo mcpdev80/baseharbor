@@ -261,8 +261,12 @@ class ContractCheckTests(unittest.TestCase):
             shard = workflow.split(f'  {shard_id}:\n', 1)[1].split('\n  integration_coreless_', 1)[0]
             aggregate = workflow.split(f'  {aggregate_id}:\n', 1)[1].split('\n  integration_coreless_', 1)[0]
             self.assertIn('fail-fast: false', shard)
-            self.assertIn('shard: [foundation, identity-backend, application, core-capability]', shard)
-            self.assertIn('--shard "${{ matrix.shard }}"', shard)
+            matrix = 'include: $' + '{{ fromJSON(needs.source.outputs.coreless_' + runtime + ') }}'
+            self.assertIn(matrix, shard)
+            self.assertIn('PROFILE_SHARD: $' + '{{ matrix.scope }}', shard)
+            self.assertIn('PROFILE_TESTS: $' + '{{ matrix.tests }}', shard)
+            self.assertNotIn('shard: [foundation, identity-backend, application, core-capability]', shard)
+            self.assertIn('--shard "$PROFILE_SHARD" --tests "$PROFILE_TESTS"', shard)
             self.assertIn(f'needs: [source, {shard_id}]', aggregate)
             self.assertIn(f'needs.{shard_id}.result', aggregate)
             requirement = next(row for row in requirements['gates'] if row['id'] == gate)

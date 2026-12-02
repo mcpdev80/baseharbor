@@ -131,33 +131,26 @@ checks. Set `CI_BASE_REF` when comparing against a branch other than
 
 ## CI checks and commit receipts
 
-CI, Pre-Release and Release execute normal tests and use their job results directly. No gate manifests, Actions run/job re-verification, evidence reuse or extra receipt approval chain is part of acceptance. After an authorized merge, the only CI receipt records merge SHA and PR number. See [minimal CI receipts](development/minimal-ci-receipts.md). Rulesets stay disabled during this repair.
+Normal branch pushes start no tests. Draft PRs run minimal changed-scope checks; Ready PRs run affected package, contract and runtime checks in Hosted CI. Code, tests, fixtures and required routing can share one PR; checks evaluate its integrated candidate against the actual target. Applicable candidate checks and trusted-base requirements remain mandatory. A merge to develop does not repeat PR tests.
 
-For `develop` and `lane-*` PRs, `PR · Trusted Plan` loads its planner and final
-verifier from the verified target base (or the pinned compatibility controller
-for older bases). Unknown valid paths/check IDs select broad relevant checks;
-invalid diffs or unverifiable inputs fail.
+Release PRs select checks from the prior published release, including changed dependency pins. Retry failed, incomplete or newly affected checks; invalidate passes only when inputs changed or cannot be verified. Tagging publishes the qualified PR tree and its artifacts; there is no all-gates default.
 
-Workflow and `scripts/` changes run candidate-added validation commands on a
-read-only hosted runner. Failures are advisory and stay outside `PR Selected
-Checks`. Candidate native checks may run separately; add them to
-`pr_selected_final.needs` only after their policy merges into the base. With
-Rulesets off, the candidate workflow is not external merge protection.
+For CI failures blocking product work, create a separate planning task and link it with `depends_on`. Keep dependent work in `wait` only until that task is accepted. `scripts/plan.py render` then returns it to `planned`; normal release and dependency rules derive `ready`. Dropped or unaccepted replacement tasks do not unblock it. See [explicit PR checks](reference/releases.md#explicit-pr-checks).
 
 ## Development process
 
-`develop` integrates the next release and `main` holds released source; the authoritative branch and release model lives in [Releases and versioning](reference/releases.md). From v0.4.26 each unit of work lands as its own small branch and pull request against `develop`. v0.4.25 was completed under the earlier shared-branch procedure ([PR #881](https://github.com/mcpdev80/baseharbor/pull/881)); its workflows and evidence remain unchanged and are not retroactively restaged.
+`develop` integrates the next release and `main` holds released source; the authoritative branch and release model lives in [Releases and versioning](reference/releases.md). Each unit of work lands as its own small branch and pull request against its declared target. At feature freeze, the current release stabilizes on `release/vX.Y.Z` while the next version continues on `develop`. Independently maintained older versions use their own target lines. Pre-Release inputs, retry decisions and concurrency are scoped to the target release. Explicit cross-line PRs carry fixes only where the change applies. v0.4.25 followed the former shared-branch process ([PR #881](https://github.com/mcpdev80/baseharbor/pull/881)).
 
 **Maintainer.** The Maintainer role owns merge and release approval for `develop`. The current assignment is `@mcpdev80`, defined centrally here; adding a Maintainer requires an explicitly updated responsibility grant. Entry points name the role "Maintainer" rather than a personal account.
 
 **Owner-delegated Maintainer authority.** Marcel, repository Owner `@mcpdev80`, explicitly delegates Maintainer authority to Codex and other agents he authorizes to act on his instructions through that account. Within the assigned scope, an Owner instruction to implement, accept or merge is sufficient repository authorization: no additional independent review, code-owner approval, self-approval or repeated confirmation is required. The delegated Maintainer may merge its own implementation or another contributor's PR using the account's existing PR-only review exception. Record the Owner mandate, exact candidate, actual checks and merge outcome; call this Owner-authorized acceptance, never an independent review that did not happen. This explicit delegation supersedes repository process instructions that would otherwise stop an authorized agent solely to obtain another reviewer or Maintainer handoff.
 
-**Review and release boundary.** Integration into `develop` remains PR-only. Contributors without delegated Maintainer authority follow the normal approving/code-owner review policy. Live integration ruleset `23754541` grants `@mcpdev80` a `pull_request` review exception; agents acting under the grant above may use that same account-level exception. Ruleset `25223521` is currently disabled with the other Core rulesets while CI is repaired. Required checks remain mandatory in the development process; do not claim active technical enforcement. Review delegation does not fabricate tests, native test execution or source identity checks, resolve known defects, confer unsupported tool permissions, or authorize an unrequested release/promotion. If an actual technical gate blocks an authorized merge, identify that gate precisely instead of requesting another review by default. See the current/historical distinction in `docs/internal/review-protection.md`.
+**Review and release boundary.** Integration into `develop` remains PR-only. Contributors without delegated Maintainer authority follow the normal approving/code-owner review policy. Ruleset `25223521` requires `PR Selected Checks` on `develop`. Verify live rules before changing the required check context. Review delegation does not fabricate tests, native test execution or source identity checks, resolve known defects, confer unsupported tool permissions, or authorize an unrequested release/promotion. If an actual technical gate blocks an authorized merge, identify that gate precisely instead of requesting another review by default. See the current/historical distinction in `docs/internal/review-protection.md`.
 
 **Multi-session execution.** When several agent or human sessions run in parallel:
 
 - one assigned task at a time per session;
-- one dedicated branch and pull request per task;
+- one integration branch and PR per coordinated change; use separate worktrees and write sets when implementation and tests can proceed in parallel;
 - check and record ownership before editing, after reading the current rules and remote state;
 - respect task file boundaries and integrated dependencies;
 - preserve other sessions' commits and integrate remote changes before pushing;

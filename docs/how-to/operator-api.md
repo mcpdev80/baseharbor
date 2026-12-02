@@ -119,6 +119,15 @@ with `BASEHARBOR_API_LISTEN_ADDR`), and serves:
 | `POST /api/v1/connectors/authorizations`, `/owner-context` (GET), `/renewal-authorizations`, `/status`, `/disconnect-plan`, `/disconnect` | connector enrollment on | Node Connector grants and lifecycle behind operator authentication |
 | `POST /api/v1/workstations/enroll` | `BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true` | redeems one already-minted invitation, once |
 | `POST /api/v1/workstations/bootstrap`, `POST /api/v1/workstations/renew` | workstation enrollment on | grant creation and mTLS device renewal |
+| `GET /metrics` | runtime executor | OpenMetrics scrape endpoint for the executor's runtime resource manager |
+
+The runtime executor exposes its own operator HTTP surface on `0.0.0.0:9443`
+(override with `BASEHARBOR_EXECUTOR_LISTEN_ADDR`), not on the Core operator
+`127.0.0.1:8443` listener. Its `GET /metrics` serves OpenMetrics from the executor
+observer behind the same TLS 1.2+ and client-certificate authentication as the
+executor's `/internal/` and `/healthz` routes; a scrape must present a verified
+executor leaf identity. This is a provider-internal operator endpoint, separate
+from the Core operator API route table above.
 
 Every `/api/` request passes TLS, bearer-OIDC verification, membership
 resolution, tenant context, RBAC and ownership checks; plaintext HTTP never
@@ -188,6 +197,146 @@ The runbook, workstation enrollment, and Core-side invocation are therefore
 checked together on the exact CI source revision; this flow does not require a
 separate physical-VM smoke test. Node Connector outbound sessions and the
 Console browser flow are separate surfaces and remain outside this acceptance.
+
+## POST /api/v1/workstations/bootstrap
+
+`POST /api/v1/workstations/bootstrap` grants one set of short-lived workstation
+bootstrap credentials behind operator authentication and workstation
+enrollment. It is a discrete contract: one request produces exactly one
+one-use bootstrap, and that bootstrap is consumed once at enroll.
+
+### Endpoint and activation
+
+The route is served by the production workstation-enrollment handler behind the
+operator authentication and tenant middleware, together with every other
+`/api/` route:
+
+- Method: `POST` only. Any other method returns `405 Method Not Allowed`.
+- Activation: `BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true`, which the
+  managed-Core start sets (see [Routes](#routes)). Without workstation
+  enrollment on, the route is not registered.
+- Authentication: an authenticated operator bearer token. The endpoint is never
+  anonymous; no request reaches the handler without passing TLS, bearer-OIDC
+  verification, membership, tenant context, RBAC and ownership first.
+
+Every `/api/` request therefore passes the operator authentication layer before
+routing; the bootstrap endpoint itself is behind that layer (see
+[Routes](#routes)).
+
+### Authenticated operator boundary and the tenant selector
+
+The handler binds the workstation scope from the authenticated installation,
+never from the request body:
+
+- The installation tenant comes from the authenticated operator's
+  `tenancy` context (`scopeResolverFromContext`), which reads the verified
+  operator realm and rejects a missing or unscoped caller (`ws.ErrDenied`).
+- The `station` label in the request is a requested, neutral label validated
+  only for syntax against that tenant's scope; an invalid or malformed label
+  fails closed. The validation is a syntactic check against the tenant, not an
+  ownership check: it neither requires nor asserts that a matching station or
+  installation already exists.
+
+The installation tenant comes from the authenticated operator context and the
+supplied station label is validated syntactically against it. A caller cannot
+choose or change the installation by setting the field.
+
+### Request body
+
+```json
+{
+  "installation_id": "<tenant-uuid>",
+  "station": "<station-label>",
+  "certificate_ttl_seconds": 86400
+}
+```
+
+| Field | Purpose |
+| --- | --- |
+| `installation_id` | Tenant label the workstation reports; it is **not** a selector. The installation is bound from the authenticated operator (see above). |
+| `station` | Requested, neutral label. Syntactically validated against the authenticated tenant scope; an invalid label fails closed. The check is a syntactic validation against the tenant, not an ownership check — it neither requires nor asserts that a matching station or installation already exists. |
+| `certificate_ttl_seconds` | Requested certificate lifetime in seconds. Positive and capped at five years (`MaxCertificateTTL`); anything outside the window fails closed. |
+
+### Response
+
+```json
+{
+  "bootstrap_id": "<token>|<nonce>",
+  "token": "<one-use-token>",
+  "nonce": "<one-use-nonce>",
+  "expires_at": "2026-11-30T09:30:00Z",
+  "certificate_ttl_seconds": 86400
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `bootstrap_id` | Composite of `token|nonce`, unique per grant. |
+| `token` | One-use bootstrap credential, presented at enroll. |
+| `nonce` | One-use bootstrap credential, presented at enroll. |
+| `expires_at` | When the one-use bootstrap expires (30 seconds after the grant). |
+| `certificate_ttl_seconds` | The granted certificate lifetime, clamped to the five-year cap. |
+
+The response carries only short-lived bootstrap credentials. It does **not**
+return a device certificate or a private key; the signed leaf is produced only at
+`POST /api/v1/workstations/enroll`, after the one-use bootstrap is consumed.
+
+### One-use grant lifetime
+
+The one-use bootstrap grant expires **30 seconds** after it is granted. A second
+use of the same bootstrap, or a presentation after expiry, fails closed. The
+enrollment store persists consumption before returning success, so concurrent
+enrollments of the same bootstrap cannot both succeed.
+
+### Status and error behavior
+
+| Condition | Result |
+| --- | --- |
+| Non-`POST` method | `405 Method Not Allowed` |
+| Malformed or undecodable JSON body | `400 Bad Request` |
+| Scope resolution fails (missing/unscoped operator, or station fails syntactic validation) | `403 Forbidden` |
+| Grant creation fails (authority persistence, invalid scope, out-of-window TTL) | `403 Forbidden` |
+
+The error body is the stable JSON error envelope:
+
+```json
+{ "code": "<error-code>", "message": "<client-safe message>" }
+```
+
+Client-safe messages only; internal causes (database errors, secret material,
+provider details) are never serialized. A malformed body or unknown method
+reports the generic `invalid workstation enrollment request`. A scope or grant
+failure reports the authorization error. This is distinct from the
+middleware/authentication layer: an unauthenticated request is rejected at the
+bearer-OIDC, membership and RBAC checks with the operator authentication
+`401` envelope before any enrollment handler runs, not with the endpoint's
+`403`.
+
+### Source grounding
+
+All statements above are grounded in the production workstation-enrollment
+handler on `develop` at `939dc6a9c`:
+
+- Bootstrap request/response fields and `bootstrap_id` = `token|nonce`:
+  `internal/workstationenrollment/http/http.go:25-41` and
+  `internal/workstationenrollment/http/production_handler.go:123-129`.
+- `POST`-only (405) and malformed body (400):
+  `internal/workstationenrollment/http/production_handler.go:102-110`.
+- Scope bound from authenticated context, `installation_id` not a selector:
+  `internal/workstationenrollment/http/production_handler.go:111`,
+  `:379-399`; `ws.ErrDenied` at `internal/workstationenrollment/scope.go:50`.
+- 30s one-use grant lifetime:
+  `internal/workstationenrollment/http/production_handler.go:116`,
+  `internal/workstationenrollment/authority.go:86`; one-use store consume at
+  `internal/workstationenrollment/store.go:62-92`.
+- Five-year certificate TTL cap (`MaxCertificateTTL`):
+  `internal/serviceaccess/csr.go:21`, enforced at
+  `internal/workstationenrollment/authority.go:86`.
+- Response carries only short-lived credentials, no device cert/private key:
+  `internal/workstationenrollment/http/http.go:31-34`,
+  `internal/workstationenrollment/http/production_handler.go:118-129`.
+- JSON error envelope, no internal cause: `internal/apierror` (see
+  [Authentication and API errors](../reference/authentication-and-api-errors.md)).
 
 ## See also
 

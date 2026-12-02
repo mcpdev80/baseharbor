@@ -30,7 +30,7 @@ werden gar nicht bedient.
 
 ## Voraussetzungen
 
-Der Server schließt fehl, bevor er lauscht, wenn eine Anforderung fehlt. Alle
+Der Server lehnt den Start ab, bevor er lauscht, wenn eine Anforderung fehlt. Alle
 Schritte laufen auf dem Core-Rechner.
 
 1. `baha up` ist fertig und `baha status` meldet einen READY-Core (PostgreSQL,
@@ -81,7 +81,7 @@ BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true baha serve
 Issuer und Audience aus dem geprüften Realm, schaltet die
 Workstation-Registrierung ein, setzt den Lauscher auf die LAN-Adresse des
 Rechners Port `18443` und das Maschinen-Operationsverzeichnis unter dem
-Target-Zustandsroot. Ein explizites `BASEHARBOR_API_LISTEN_ADDR` behält seine
+Target-Zustandsroot. Ein explizites `BASEHARBOR_API_LISTEN_ADDR` behält ihre
 Autorität. `BASEHARBOR_MANAGED_CORE_TLS=false` deaktiviert nur diese
 Standardsetzung.
 
@@ -124,6 +124,17 @@ Der Server bindet TLS 1.2 oder neuer, lauscht standardmäßig auf
 | `POST /api/v1/connectors/authorizations`, `/owner-context` (GET), `/renewal-authorizations`, `/status`, `/disconnect-plan`, `/disconnect` | Connector-Registrierung an | Node-Connector-Gewährung und Lifecycle hinter Operator-Authentifizierung |
 | `POST /api/v1/workstations/enroll` | `BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true` | löst eine bereits erzeugte Einladung genau einmal ein |
 | `POST /api/v1/workstations/bootstrap`, `POST /api/v1/workstations/renew` | Workstation-Registrierung an | Gewährungserzeugung und mTLS-Gerneuerung |
+| `GET /metrics` | Runtime-Executor | OpenMetrics-Scrape-Endpunkt für den Ressourcen-Manager des Executors |
+
+Der Runtime-Executor bietet seine eigene Operator-HTTP-Oberfläche auf
+`0.0.0.0:9443` (überschreibbar über `BASEHARBOR_EXECUTOR_LISTEN_ADDR`),
+nicht auf dem Operator-Listener `127.0.0.1:8443` von Core. Sein `GET /metrics`
+gibt OpenMetrics vom Executor-Observer hinter derselben TLS-1.2-oder-neuer- und
+Client-Zertifikat-Authentifizierung wie die `/internal/`- und `/healthz`-Routen
+des Executors zurück; ein Scrape muss einen verifizierten Executor-Clientzertifikat
+präsentieren. Dies ist ein provider-interner Operator-Endpunkt, getrennt
+von der obigen Operator-API-Routentabelle.
+
 
 Jede `/api`-Anfrage durchläuft TLS, Bearer-OIDC-Prüfung, Mitgliedschaft,
 Tenant-Kontext, RBAC und Eigentumsprüfung; Klartext-HTTP erreicht keinen
@@ -194,6 +205,144 @@ CA, OpenBao-Ausstellung), Connector-Ausgeh-Sitzungen auf einem echten
 Knoten und der Console-Browserfluss. Ein Rechner mit voller Core-Installation
 und einer Workstation-Registrierung muss einmal gegen diese Seite geprüft
 werden; die Smoke-Karten 0427-168 und 0427-023 bleiben die Tracker.
+
+## POST /api/v1/workstations/bootstrap
+
+`POST /api/v1/workstations/bootstrap` gewährt hinter Operator-Authentifizierung
+und Workstation-Registrierung einen Satz kurzlebiger Workstation-Bootstrap-
+Anmeldeinformationen. Es ist ein separater Vertrag: Eine Anfrage erzeugt genau
+einen einmaligen Bootstrap, und dieser wird beim Enroll genau einmal eingelöst.
+
+### Endpunkt und Aktivierung
+
+Die Route bedient der Production-Workstation-Registrierungs-Handler hinter der
+Operator-Authentifizierungs- und Tenant-Middleware:
+
+- Methode: Nur `POST`. Jede andere Methode liefert `405 Method Not Allowed`.
+- Aktivierung: `BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true`. Der Start des
+  Managed Cores setzt diese Aktivierungsvariable; ohne aktive Workstation-
+  Registrierung ist die Route nicht registriert.
+- Authentifizierung: ein authentifizierter Operator-Bearer-Token. Der Endpunkt
+  ist nie anonym; TLS-, Bearer-OIDC-, Mitgliedschafts-, Tenant-Kontext-, RBAC-
+  und Eigentumsprüfungen laufen durch, bevor die Anfrage den Handler erreicht.
+
+Jede `/api/`-Anfrage durchläuft daher die Operator-Authentifizierungs-Ebene,
+bevor das Routing läuft; der Bootstrap-Endpunkt selbst liegt hinter dieser
+Ebene (siehe [Routen](#routen)).
+
+### Operator-Grenzraum und Tenant-Selector
+
+Der Handler leitet den Workstation-Scope aus dem authentifizierten Operator-
+Tenant-Kontext ab, niemals aus dem Request-Body:
+
+- Der Tenant stammt vom authentifizierten Operator-`tenancy`-Kontext
+  (`scopeResolverFromContext`); dieser liest den geprüften Operator-Realm und
+  lehnt eine fehlende oder nicht gebundene Anfrage ab (`ws.ErrDenied`).
+- Das im Request übergebene `station`-Label ist ein angefragtes, neutrales Label, das syntaktisch gegen den Tenant-Scope validiert wird; ein nicht syntaktisch gültiges Label wird abgewiesen. Die Prüfung ist eine syntaktische Validierung gegen den Tenant, keine Eigentumsprüfung; sie setzt weder eine bestehende Station noch eine Installation voraus und behauptet sie auch nicht.
+
+`installation_id` ist **KEIN** Tenant-Selector: Tenant/Scope werden aus dem
+authentifizierten Operator-Kontext abgeleitet, und das übergebene `station`-Label
+wird nur syntaktisch gegen diesen Tenant-Scope geprüft. Ein Aufrufer kann die
+Installation durch Setzen des Feldes nicht wählen oder ändern.
+
+### Request-Felder
+
+```json
+{
+  "installation_id": "<tenant-uuid>",
+  "station": "<station-label>",
+  "certificate_ttl_seconds": 86400
+}
+```
+
+| Feld | Zweck |
+| --- | --- |
+| `installation_id` | Vom Workstation-Client übergebenes Installations-Label; **kein** Selector. Die Installation wird aus dem authentifizierten Operator abgeleitet (siehe oben). |
+| `station` | Angefragtes, neutrales Label. Syntaktisch gegen den Tenant-Scope validiert; ein nicht syntaktisch gültiges Label wird abgewiesen. Die Prüfung ist eine syntaktische Validierung gegen den Tenant, keine Eigentumsprüfung; sie setzt weder eine bestehende Station noch eine Installation voraus und behauptet sie auch nicht. |
+| `certificate_ttl_seconds` | Angefragte Zertifikats-Lebensdauer in Sekunden. Positiv und auf fünf Jahre (`MaxCertificateTTL`) begrenzt; alles außerhalb des Fensters schlägt fehl. |
+
+### Response
+
+```json
+{
+  "bootstrap_id": "<token>|<nonce>",
+  "token": "<one-use-token>",
+  "nonce": "<one-use-nonce>",
+  "expires_at": "2026-11-30T09:30:00Z",
+  "certificate_ttl_seconds": 86400
+}
+```
+
+| Feld | Bedeutung |
+| --- | --- |
+| `bootstrap_id` | Kompositum aus `token|nonce`, je Gewährung einzigartig. |
+| `token` | Einmalige Bootstrap-Anmeldeinformation, beim Enroll vorzulegen. |
+| `nonce` | Einmalige Bootstrap-Anmeldeinformation, beim Enroll vorzulegen. |
+| `expires_at` | Wenn der einmalige Bootstrap abläuft (30 Sekunden nach der Gewährung). |
+| `certificate_ttl_seconds` | Die gewährte Zertifikats-Lebensdauer, auf die fünfjährige Obergrenze begrenzt. |
+
+Die Response enthält nur kurzlebige Bootstrap-Anmeldeinformationen. Sie liefert
+kein Gerät-Zertifikat und keinen privaten Schlüssel; das signierte Blatt wird
+erst beim `POST /api/v1/workstations/enroll` erzeugt, nach der Einlösung des
+einmaligen Bootstrap.
+
+### Einmal-Grant-Lebensdauer
+
+Der einmalige Bootstrap-Grant läuft **30 Sekunden** nach der Gewährung ab. Eine
+zweite Nutzung des einmaligen Bootstrap oder eine erneute Einlösung des Grants
+nach dessen Ablauf schlägt fehl. Der Registrierungs-Speicher speichert die
+Einlösung vor dem Erfolg, sodass parallele Enrollments desselben Bootstrap nicht
+beide gelingen können.
+
+### Status- und Fehlerverhalten
+
+| Bedingung | Ergebnis |
+| --- | --- |
+| Nicht-`POST`-Methode | `405 Method Not Allowed` |
+| Ungültiger oder nicht dekodierbarer JSON-Body | `400 Bad Request` |
+| Scope-Auflösung schlägt fehl (fehlender/nicht gebundener Operator oder `station` nicht syntaktisch gültig) | `403 Forbidden` |
+| Erzeugung des Grants schlägt fehl (Datenpersistenz der Instanz, ungültiger Scope, Außerfenster-TTL) | `403 Forbidden` |
+
+Die Fehlerhülle ist die stabile JSON-Struktur:
+
+```json
+{ "code": "<error-code>", "message": "<client-safe message>" }
+```
+
+Nur client-sichere Meldungen; innere Ursachen (Datenbankfehler, geheimes Material,
+Anbieterdetails) werden niemals serialisiert. Eine ungültige Anfrage oder
+unbekannte Methode meldet die generische `invalid workstation enrollment request`.
+Eine fehlgeschlagene einmalige Scope-Auflösung oder fehlgeschlagene Grant-Einlösung meldet den
+Autorisierungsfehler. Dies unterscheidet sich von der Middleware-Authentifizierungs-
+Ebene: Eine nicht authentifizierte Anfrage wird bei Bearer-OIDC-, Mitgliedschafts- und
+RBAC-Prüfung mit der Operator-Authentifizierungs-`401`-Hülle abgewiesen, bevor
+irgendein Registrierungs-Handler läuft, und nicht mit dem `403` des Endpunkts.
+
+### Quellenbelegung
+
+Alle oben stehenden Aussagen sind belegt gegen den Production-Workstation-
+Registrierungs-Handler auf `develop` beim Commit `939dc6a9c`:
+
+- Request-/Response-Felder und `bootstrap_id` = `token|nonce`:
+  `internal/workstationenrollment/http/http.go:25-41` und
+  `internal/workstationenrollment/http/production_handler.go:123-129`.
+- Nur `POST` (405) und ungültiger Body (400):
+  `internal/workstationenrollment/http/production_handler.go:102-110`.
+- Scope aus authentifizierten Kontext abgeleitet, `installation_id` kein Selector:
+  `internal/workstationenrollment/http/production_handler.go:111`,
+  `:379-399`; `ws.ErrDenied` bei `internal/workstationenrollment/scope.go:50`.
+- 30-Sekunden-Einmal-Grant-Lebensdauer:
+  `internal/workstationenrollment/http/production_handler.go:116`,
+  `internal/workstationenrollment/authority.go:86`; Einlösung im Speicher bei
+  `internal/workstationenrollment/store.go:62-92`.
+- Fünfjährige Zertifikats-Obergrenze (`MaxCertificateTTL`):
+  `internal/serviceaccess/csr.go:21`, erzwungen bei
+  `internal/workstationenrollment/authority.go:86`.
+- Response enthält nur kurzlebige Anmeldeinformationen, kein Gerät-Zertifikat/privater Schlüssel:
+  `internal/workstationenrollment/http/http.go:31-34`,
+  `internal/workstationenrollment/http/production_handler.go:118-129`.
+- JSON-Fehlerhülle, keine innere Ursache: `internal/apierror` (siehe
+  [Authentifizierung und API-Fehler](../reference/authentication-and-api-errors.md)).
 
 ## Siehe auch
 
