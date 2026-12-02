@@ -3,6 +3,7 @@ package machinehttp
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -75,7 +76,56 @@ func TestSourceTransferAuthenticatedHTTPSDeltaAndHashGate(t *testing.T) {
 	}
 }
 
-// TestSourceTransferRoutesContracted declares the four machine-side source-transfer
+// TestSourceTransferTransportAndIdentityCodes records the two machine-http-v1
+// transport gates the source-transfer routes enforce through Handler.ServeHTTP:
+// plaintext HTTP is rejected with 426 Upgrade Required and a TLS request without
+// a verified operator identity is rejected with 401 Unauthorized. The spec
+// documents both codes (docs/spec/machine-http-v1.md); this pins them so a
+// regression in the shared gate or the source-transfer routes cannot silently
+// relax the boundary. Runs under go test ./internal/machinehttp in CI.
+func TestSourceTransferTransportAndIdentityCodes(t *testing.T) {
+	h, err := New(executorFunc(nil), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, url string, data []byte, tlsConnected bool) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, url, bytes.NewReader(data))
+		if tlsConnected {
+			req.TLS = &tls.ConnectionState{}
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	raw := []byte("name: hello\n")
+	sum := sha256.Sum256(raw)
+	m, err := sourcetransfer.CreateManifest("remote-docker", "hello", "dev", "", []sourcetransfer.Entry{{Path: "baseharbor.yaml", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(raw)), Mode: 0644}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, _ := json.Marshal(m)
+
+	// Plaintext is rejected with 426 Upgrade Required before any route runs.
+	if code := send(http.MethodPost, "/api/v1/machine/source-transfers", manifest, false).Code; code != http.StatusUpgradeRequired {
+		t.Fatalf("plaintext source-transfer POST status = %d, want 426", code)
+	}
+	if code := send(http.MethodGet, "/api/v1/machine/source-transfers", nil, false).Code; code != http.StatusUpgradeRequired {
+		t.Fatalf("plaintext source-transfer GET status = %d, want 426", code)
+	}
+
+	// A TLS request without a verified operator identity is rejected with 401
+	// Unauthorized on both the begin and current endpoints, matching the shared
+	// operator boundary and the Luna binding (401 without identity).
+	if code := send(http.MethodPost, "/api/v1/machine/source-transfers", manifest, true).Code; code != http.StatusUnauthorized {
+		t.Fatalf("TLS-no-identity source-transfer POST status = %d, want 401", code)
+	}
+	currentURL := "/api/v1/machine/source-transfers?target=" + m.Target + "&application=" + m.Application + "&environment=" + m.Environment
+	if code := send(http.MethodGet, currentURL, nil, true).Code; code != http.StatusUnauthorized {
+		t.Fatalf("TLS-no-identity source-transfer GET status = %d, want 401", code)
+	}
+}
+
 // routes in the machine-http-v1 contract and asserts the spec documents every
 // route the Core management listener registers (internal/machinehttp/handler.go).
 // This keeps the documentation in lock-step with the registration so a route is
