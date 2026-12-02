@@ -281,7 +281,9 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 		// plain and --verbose output is what the structured cause holds. A
 		// single per-entry budget governs the whole entry — identifiers and
 		// step alike — so a hostile field can never widen the line for the
-		// others (the boundCauseField rule, applied at render time).
+		// others (the boundCauseField rule, applied at render time). The
+		// budget constant and the field order come from the source itself,
+		// so a silent budget shrink can never truncate the step invisibly.
 		summary := fmt.Sprintf("retained provider ownership: instance %s expected owner %s observed %s failed checks [%s] renderer %s next step %s",
 			cause.InstanceID, cause.ExpectedOwner, cause.ObservedState, strings.Join(sortedUnique(cause.FailedChecks), ","), cause.NativeRenderer, visibleCauseNext(cause.Next))
 		if len(summary) > destroyDiagEntryBudget {

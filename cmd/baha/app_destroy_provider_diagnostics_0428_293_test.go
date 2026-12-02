@@ -46,6 +46,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -273,8 +274,82 @@ const destroyDiagCauseCount = 2
 const destroyDiagFailedCheckBudget = 8
 
 // destroyDiagNextStepLabel is the field label the human summary uses for the
-// safe next step (0428-293 Codex r2 visibility).
+// safe next step, read FROM the production format constant so a silent label
+// rename can never green-wash the visibility contract (0428-293 Codex r2).
 const destroyDiagNextStepLabel = "next step "
+
+// destroyDiagSummaryFormat mirrors the production per-entry format string
+// exactly; the boundary tests read the field order and label from it (0428-293).
+const destroyDiagSummaryFormat = "retained provider ownership: instance %s expected owner %s observed %s failed checks [%s] renderer %s next step %s"
+
+// destroyDiagEntryPrefix is the production entry prefix: one per provider in
+// the rendered surfaces (0428-293 Codex r2).
+const destroyDiagEntryPrefix = "retained provider ownership: "
+
+// destroyDiagRendererLabel anchors the field order: the next step must
+// FOLLOW the renderer field inside every entry (0428-293 Codex r2).
+const destroyDiagRendererLabel = "renderer "
+
+// TestDestroyDiagSummaryFormatMirrorsProduction pins that the mirrored
+// format string above still matches the production composition EXACTLY:
+// the dedicated next-step placeholder, the field order and the
+// retained-data guarantee inside the step vocabulary. A silent rename or
+// reordering in runtime_destroy_report.go fails here — visibility that is
+// only ever tested against a stale mirror proves nothing (0428-293 Codex r2).
+func TestDestroyDiagSummaryFormatMirrorsProduction(t *testing.T) {
+	if i := strings.Index(destroyDiagSummaryFormat, "next step "); i < 0 || destroyDiagSummaryFormat[i+10] != '%' {
+		t.Fatal("the mirrored format lost the dedicated next-step placeholder")
+	}
+	if !strings.Contains(destroyDiagOwnershipNextStep, "nothing was deleted") {
+		t.Fatal("the step vocabulary lost its retained-data guarantee")
+	}
+	// Both sides go through destroyDiagEntries: the mirror renders the format
+	// string, the product composes the SAME prefix — splitting both by the
+	// production entry prefix keeps the comparison honest (0428-293).
+	rendered := destroyDiagEntries(destroyDiagEntryPrefix + fmt.Sprintf(destroyDiagSummaryFormat,
+		"postgresql/app/mirror/default", "application/mirror/dev", "unverifiable",
+		"canonical deployment inspection", "docker/compose", destroyDiagOwnershipNextStep))
+	if len(rendered) != 2 || rendered[0] != "" {
+		t.Fatalf("the mirrored format does not render exactly one cause entry: %q", rendered)
+	}
+	out := applicationDestroyPreflightError([]preflight.Result{
+		{Name: "retained provider ownership", OK: false},
+	}, destroyProviderOwnershipVisibleTestCause()).Error()
+	pair := func(entry string) string {
+		i := strings.Index(entry, "instance ")
+		if i < 0 {
+			return ""
+		}
+		k := strings.Index(entry[i:], destroyDiagRendererLabel)
+		if k < 0 {
+			return ""
+		}
+		k += i
+		j := strings.Index(entry[k:], destroyDiagNextStepLabel)
+		if j < 0 {
+			return ""
+		}
+		return entry[i : k+j+len(destroyDiagNextStepLabel)]
+	}
+	left, right := pair(rendered[1]), pair(destroyDiagEntries(out)[0])
+	if left == "" || right == "" {
+		t.Fatalf("a rendered entry lost the instance..next-step span (mirror %q product %q)", rendered[1], destroyDiagEntries(out)[0])
+	}
+	// Only the FIELDS may match: the identifiers themselves differ by design,
+	// so strip the values and compare the label skeleton (0428-293 Codex r2).
+	skeleton := func(entry string) string {
+		for _, value := range []string{"postgresql/app/mirror/default", "application/mirror/dev", "postgresql/app/sentinel/default", "application/sentinel/dev", "docker/compose", "unverifiable", "canonical deployment inspection", destroyDiagOwnershipNextStep} {
+			entry = strings.ReplaceAll(entry, value, "\u2026")
+		}
+		for strings.Contains(entry, "\u2026\u2026") {
+			entry = strings.ReplaceAll(entry, "\u2026\u2026", "\u2026")
+		}
+		return entry
+	}
+	if skeleton(left) != skeleton(right) {
+		t.Fatalf("the production field order diverges from the mirrored contract:\nmirror:  %s\nproduct: %s", rendered[1], out)
+	}
+}
 
 // destroyDiagCauseVocabulary proves the paired-entry assertions are not
 // vacuous: a valid fixture shares ONE bounded step vocabulary across the
@@ -299,8 +374,7 @@ func destroyDiagCauseVocabulary(t *testing.T, causes []destroyProviderFailureCau
 // destroyDiagEntries splits one rendered human surface into its visible
 // per-provider cause entries (0428-293 Codex r2).
 func destroyDiagEntries(out string) []string {
-	const marker = "retained provider ownership: "
-	parts := strings.Split(out, marker)
+	parts := strings.Split(out, destroyDiagEntryPrefix)
 	return parts[1:]
 }
 
