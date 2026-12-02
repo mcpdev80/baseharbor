@@ -534,6 +534,7 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 		NativeRenderer: "docker/compose",
 		Next:           destroyDiagOwnershipNextStep,
 	}}
+	destroyDiagCauseNextIsProductVocabulary(t, causes)
 	err := applicationDestroyPreflightError([]preflight.Result{
 		{Name: "manifest", OK: true},
 		destroyDiagOwnershipCheckResult(&machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: causes[0].InstanceID}),
@@ -638,6 +639,7 @@ func TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain(t *test
 		NativeRenderer: "docker/compose",
 		Next:           destroyDiagOwnershipNextStep,
 	}}
+	destroyDiagCauseNextIsProductVocabulary(t, causes)
 	plain := applicationDestroyPreflightError([]preflight.Result{
 		destroyDiagOwnershipCheckResult(errors.New(leaky)),
 	}, causes...)
@@ -708,6 +710,7 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 		destroyDiagOwnershipCheckResult(&machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: causes[1].InstanceID}),
 	}
 	destroyDiagCauseVocabulary(t, causes)
+	destroyDiagCauseNextIsProductVocabulary(t, causes)
 	err := applicationDestroyPreflightError(results, causes...)
 	if err == nil {
 		t.Fatal("ownership preflight failure produced no error")
