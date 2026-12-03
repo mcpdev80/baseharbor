@@ -189,8 +189,8 @@ func TestResolveProcessExitCodeRoutesContextCanceled(t *testing.T) {
 	}
 	// Sanity: ExitCode itself really would map it to 1, so the bypass is real,
 	// not vacuously satisfied by ExitCode already returning 130.
-	if got := ExitCode(canceled); got == 130 {
-		t.Fatalf("test invariant broken: ExitCode(context.Canceled) must not already be 130 (got %d)", got)
+	if got := ExitCode(canceled); got != 1 {
+		t.Fatalf("ExitCode(context.Canceled) must remain runtime failure 1 (got %d)", got)
 	}
 
 	// os.Interrupt / SIGTERM stay 130/143 via the same internal/cli source.
@@ -249,6 +249,14 @@ func TestExitCodeTaxonomyLocked(t *testing.T) {
 	}
 	if got := ExitCode(WithExitCode(-5, errors.New("negative status"))); got != 1 {
 		t.Fatalf("WithExitCode(-5,...) must unwrap to runtime failure 1, got %d", got)
+	}
+
+	// ExitCode must also fail closed for malformed ExitCodeError values that
+	// bypass WithExitCode's constructor validation.
+	for _, code := range []int{0, -5, 256} {
+		if got := ExitCode(&ExitCodeError{Code: code, Err: errors.New("malformed child status")}); got != 1 {
+			t.Fatalf("malformed ExitCodeError status %d must map to runtime failure 1, got %d", code, got)
+		}
 	}
 }
 
