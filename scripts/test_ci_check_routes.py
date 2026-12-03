@@ -3,9 +3,12 @@ import ast
 import fnmatch
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -181,6 +184,55 @@ class CheckRoutingTests(unittest.TestCase):
         self.assertIn('git show "$controller:scripts/$policy_file"', plan_job)
         self.assertIn('controller="$effective_base"', workflow)
         self.assertIn('controller="$MIGRATION_CONTROLLER"', workflow)
+
+    def test_actionlint_matrix_uses_policy_event_base_even_after_target_advances(self):
+        route = next(step for step in self.ci['jobs']['pr_plan']['steps']
+                     if step.get('name') == 'Route only required Go tests into mandatory parallel shards')
+        policy_steps = self.ci['jobs']['workflow_policy']['steps']
+        detector = next(step for step in policy_steps if step.get('id') == 'lint')
+        actionlint = next(step for step in policy_steps if step.get('name') == 'Validate workflow syntax')
+        self.assertIn('workflow_policy', self.ci['jobs']['pr_selected_final']['needs'])
+        self.assertEqual("steps.lint.outputs.required == 'true'", actionlint['if'])
+        self.assertEqual(detector['env']['PR_BASE'], route['env']['PR_BASE'])
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+
+            def commit():
+                subprocess.run(['git', 'add', '.'], cwd=root, check=True)
+                subprocess.run(['git', '-c', 'user.name=CI Test', '-c', 'user.email=ci@example.invalid',
+                                '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture'], cwd=root, check=True)
+                return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+
+            workflow = root / '.github/workflows/test.yml'
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text('original policy\n')
+            base = commit()
+            workflow.write_text('changed by newer base\n')
+            newer_base = commit()
+            workflow.write_text('original policy\n')
+            (root / 'script.py').write_text('# candidate also changes a script\n')
+            candidate = commit()
+
+            (root / 'pr-plan.json').write_text(json.dumps({
+                'required_validation_checks': [{'id': 'ci-actionlint'}]}))
+
+            def check_pair(event_base, expected):
+                output = root / 'github-output'
+                env = {**os.environ, 'PR_BASE': event_base, 'GITHUB_SHA': candidate,
+                       'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_OUTPUT': str(output),
+                       'RUNNER_TEMP': temp, 'SELECTED_MATRIX': json.dumps({'include': [{'check': 'ci-actionlint'}]})}
+                output.write_text('')
+                subprocess.run(['bash', '-c', detector['run']], cwd=root, env=env, check=True)
+                self.assertEqual(expected != 'ci-actionlint', output.read_text() == 'required=true\n')
+                subprocess.run(['bash', '-c', route['run']], cwd=root, env=env, check=True)
+                line = next(line for line in output.read_text().splitlines()
+                            if line.startswith('validation_matrix='))
+                self.assertEqual([{'check': expected}], json.loads(line.split('=', 1)[1])['include'])
+
+            check_pair(base, 'ci-actionlint')
+            check_pair(newer_base, 'not-required')
 
     def test_versionless_release_qualification_job_names(self):
         workflow = (ROOT / '.github/workflows/pre-release.yml').read_text()

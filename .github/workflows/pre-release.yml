@@ -772,7 +772,8 @@ jobs:
   static_gates:
     name: Static · ${{ matrix.gate }}
     needs: source
-    if: ${{ needs.source.result == 'success' && needs.source.outputs.static_count != '0' }}
+    # Source can pass after the optional release snapshot was skipped.
+    if: ${{ !cancelled() && needs.source.result == 'success' && fromJSON(needs.source.outputs.static_count) > 0 }}
     strategy:
       fail-fast: false
       max-parallel: 5
