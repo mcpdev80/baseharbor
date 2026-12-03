@@ -372,11 +372,19 @@ func removedApplicationProviderBindings(resolved resolvedApplication) ([]capabil
 }
 
 func checkRetainedApplicationProviderOwnership(ctx context.Context, resolved resolvedApplication) error {
+	return reconcileRetainedApplicationProviderOwnership(ctx, resolved, false)
+}
+
+// reconcileRetainedApplicationProviderOwnership performs the same ownership
+// proof for preflight and for the authorized destroy mutation. Preflight only
+// validates; the authorized path may reclaim proven never-realized owners.
+func reconcileRetainedApplicationProviderOwnership(ctx context.Context, resolved resolvedApplication, reclaim bool) error {
 	registry, err := (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
 	if err != nil {
 		return err
 	}
 	facts := observeApplicationProviderFacts(ctx, resolved)
+	var reclaimIDs []string
 	for _, instance := range registry.Instances {
 		if instance.Scope != capability.ScopeApplication || instance.OwnerApplicationID != resolved.Manifest.ApplicationID || (instance.OwnerEnvironment != "" && instance.OwnerEnvironment != resolved.Manifest.Environment) {
 			continue
@@ -392,20 +400,11 @@ func checkRetainedApplicationProviderOwnership(ctx context.Context, resolved res
 					return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: instance.ID, Message: "Retained provider ownership could not be verified through its canonical deployment and native renderer.", Next: "Inspect the existing owner and retry; runtime and data ownership remain available.", Cause: err}
 				}
 				if absent {
-					// Verified never-realized owner of an interrupted first
-					// apply (0428-286): the application runtime projection was
-					// never materialized and the retained intent names no
-					// canonical realization resource for this owner, so the
-					// registry entry is a retained intention, not
-					// infrastructure. This application's unbound,
-					// BaseHarbor-owned owner is reclaimed; bound, shared,
-					// foreign or realizable resources keep the refusal below.
-					if err := reclaimUnboundRetainedProviderOwner(resolved, instance.ID); err != nil {
-						return err
-					}
-					registry, err = (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
-					if err != nil {
-						return err
+					// A successful absence proof is read-only during plan and
+					// preflight. The authorized destroy path repeats the proof
+					// under the target lifecycle lock before reclaiming it.
+					if reclaim {
+						reclaimIDs = append(reclaimIDs, instance.ID)
 					}
 					continue
 				}
@@ -414,6 +413,11 @@ func checkRetainedApplicationProviderOwnership(ctx context.Context, resolved res
 			if !verified || (fact.State != application.ProviderRunning && fact.State != application.ProviderStoppedOwned) || fact.Containers.Value == nil {
 				return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: instance.ID, Message: "Retained provider ownership could not be verified through its canonical deployment and native renderer.", Next: "Inspect the existing owner and retry; runtime and data ownership remain available."}
 			}
+		}
+	}
+	for _, instanceID := range reclaimIDs {
+		if err := reclaimUnboundRetainedProviderOwner(resolved, instanceID); err != nil {
+			return err
 		}
 	}
 	return nil

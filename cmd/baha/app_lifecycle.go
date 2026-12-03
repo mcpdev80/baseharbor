@@ -477,6 +477,15 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	if err := execution.assertSelectionResolvedIdentity(); err != nil {
 		return err
 	}
+	if !execution.incompleteInventory {
+		// Plan and preflight are read-only. Repeat the ownership proof only
+		// after exact destruction consent, while the target lifecycle lock is
+		// held, then reclaim verified never-realized owners under the registry
+		// store lock before any runtime or provider cleanup begins.
+		if err := reconcileRetainedApplicationProviderOwnership(ctx, execution.resolved, true); err != nil {
+			return err
+		}
+	}
 	if err := execution.cleanupDevelopmentCanonicalRoutes(ctx); err != nil {
 		return err
 	}

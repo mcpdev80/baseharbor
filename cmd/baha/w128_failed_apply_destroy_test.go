@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,29 +163,67 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 		t.Fatalf("failed inventory changed provider owners: before=%d after=%d", len(registry.Instances), len(stillRetained.Instances))
 	}
 
-	// (4) Successful inventory of the exact app project proves it is empty;
-	// only then may the interrupted first-apply owner be reclaimed.
+	// (4) Successful inventory of the exact app project proves it is empty.
+	// Planning and preflight must remain read-only even with that proof; the
+	// owner is reclaimed only after the authorized destroy mutation rechecks it.
 	var inventoriedProject string
 	retainedProviderRuntimeForApplication = func(context.Context, resolvedApplication) (bhruntime.RuntimeProvider, error) {
 		return &retainedOwnerInventoryRuntime{project: &inventoriedProject}, nil
 	}
 	if err := checkRetainedApplicationProviderOwnership(context.Background(), resolved); err != nil {
-		t.Fatalf("retained provider ownership should reconcile after successful empty inventory, got: %v", err)
+		t.Fatalf("retained provider ownership should verify after successful empty inventory, got: %v", err)
 	}
 	wantProject := application.RuntimeFilesFor(resolved.Store, resolved.Manifest).Project
 	if inventoriedProject != wantProject {
 		t.Fatalf("absence inventory project=%q, want exact app project %q", inventoriedProject, wantProject)
 	}
-	reconciled, err := (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
+	registryPath := filepath.Join(resolved.TargetStateRoot, "provider-registry.json")
+	registryBefore, err := os.ReadFile(registryPath)
 	if err != nil {
-		t.Fatalf("reload provider registry after reconciliation: %v", err)
+		t.Fatalf("read provider registry after read-only ownership proof: %v", err)
 	}
-	for _, instance := range reconciled.Instances {
-		if instance.Scope == capability.ScopeApplication && instance.OwnerApplicationID == resolved.Manifest.ApplicationID &&
-			len(instance.Provider.Capabilities) == 0 {
-			t.Fatalf("ownership reconciliation left %s unbindable", instance.ID)
+	assertRegistryUnchanged := func(stage string) {
+		t.Helper()
+		after, readErr := os.ReadFile(registryPath)
+		if readErr != nil || string(after) != string(registryBefore) {
+			t.Fatalf("%s changed retained provider ownership before authorized mutation: read=%v", stage, readErr)
 		}
 	}
+	if _, err := buildApplicationDestructionPlan(destroyOperatorContext(), resolved, true); err != nil {
+		t.Fatalf("build read-only destruction plan: %v", err)
+	}
+	assertRegistryUnchanged("destruction plan")
+
+	// A later preflight failure must not retain side effects from the earlier
+	// successful ownership check. An unsafe repository-manifest mode gives a
+	// deterministic failure after the retained-owner check has run.
+	execution, err := newApplicationDestroyExecution(destroyOperatorContext(), application.DefaultStore(), []string{"--yes"}, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatalf("construct destroy execution for preflight regression: %v", err)
+	}
+	manifestInfo, err := os.Stat(resolved.ManifestPath)
+	if err != nil {
+		t.Fatalf("stat manifest before preflight regression: %v", err)
+	}
+	if err := os.Chmod(resolved.ManifestPath, manifestInfo.Mode().Perm()|0o002); err != nil {
+		t.Fatalf("make manifest fail the permissions preflight: %v", err)
+	}
+	preflightErr := execution.runPreflight(destroyOperatorContext())
+	if err := os.Chmod(resolved.ManifestPath, manifestInfo.Mode().Perm()); err != nil {
+		t.Fatalf("restore manifest permissions: %v", err)
+	}
+	if preflightErr == nil || !strings.Contains(preflightErr.Error(), "manifest permissions") {
+		t.Fatalf("expected the later manifest-permissions preflight failure, got %v", preflightErr)
+	}
+	assertRegistryUnchanged("failed preflight")
+
+	// The real CLI route must also leave the registry untouched when the
+	// operator has not supplied --yes, even though absence is established.
+	var noConsentOut, noConsentErr bytes.Buffer
+	if err := executeApplicationDestroyLifecycle(destroyOperatorContext(), application.DefaultStore(), nil, &noConsentOut, &noConsentErr); err != nil {
+		t.Fatalf("unconfirmed destroy should stop cleanly after read-only preflight: %v\n%s%s", err, noConsentOut.String(), noConsentErr.String())
+	}
+	assertRegistryUnchanged("unconfirmed destroy")
 
 	// (5) The interrupted FIRST apply left no last-applied reference, so the
 	// stale-applied guard must not refuse the recovery destroy (a record that
@@ -201,7 +240,7 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 		t.Fatalf("the interrupted first-apply record must not block recovery destroy: %v", err)
 	}
 
-	// (6) The real CLI destroy must succeed. On baseline this is the exact
+	// (6) The real, explicitly consented CLI destroy must succeed. On baseline this is the exact
 	// reported failure: "nothing was deleted (retained provider ownership:
 	// Retained provider ownership could not be verified...)" with rc!=0.
 	var out, errOut bytes.Buffer

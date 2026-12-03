@@ -36,6 +36,17 @@ func RetainPendingProviderOwnersAt(dataDir string, m Manifest, additional ...cap
 		if err := projection.Validate(); err != nil {
 			return err
 		}
+		canonical := capability.NewRegistry()
+		if err := registerReferenceProvidersAt(dataDir, &canonical, m); err != nil {
+			return err
+		}
+		if err := registerAdditionalProviderResources(&canonical, m, additional); err != nil {
+			return err
+		}
+		canonicalByID := make(map[string]capability.ProviderInstance, len(canonical.Instances))
+		for _, instance := range canonical.Instances {
+			canonicalByID[instance.ID] = instance
+		}
 		for _, instance := range projection.Instances {
 			if err := registry.Register(instance); err != nil {
 				return err
@@ -50,19 +61,11 @@ func RetainPendingProviderOwnersAt(dataDir string, m Manifest, additional ...cap
 			// Reconcile it against the canonical projection so an interrupted
 			// first apply cannot strand an unbindable (or placement-changed)
 			// provider instance that later destroy must refuse to verify.
-			canonical, err := referenceProviderInstance(m, capability.Resource{
-				Application: m.Name,
-				Kind:        instance.Provider.Capabilities[0],
-				Name:        "default",
-				Provider:    instance.Provider.Kind,
-			})
-			if err != nil {
-				return fmt.Errorf("reconcile pending provider owner %q: %w", instance.ID, err)
+			canonicalInstance, ok := canonicalByID[instance.ID]
+			if !ok {
+				return fmt.Errorf("pending provider owner %q has no canonical resource in the application intent", instance.ID)
 			}
-			if canonical.ID != instance.ID {
-				return fmt.Errorf("pending provider owner %q differs from its canonical realization %q", instance.ID, canonical.ID)
-			}
-			if err := registry.Register(canonical); err != nil {
+			if err := registry.Register(canonicalInstance); err != nil {
 				return err
 			}
 		}
