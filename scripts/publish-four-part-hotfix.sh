@@ -1,32 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-tag="${1:-}"
-notes="${2:-}"
-
-if [[ ! "${tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-  echo "error: four-part hotfix tag must use vMAJOR.MINOR.PATCH.HOTFIX" >&2
-  exit 1
+if [[ "${1:-}" != --prepare || $# -ne 2 ]]; then
+  echo 'Usage: publish-four-part-hotfix.sh --prepare <tag>. Publish through Release · Publish.' >&2
+  exit 2
 fi
+tag="$2"
+[[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+|-[0-9A-Za-z.-]+)?$ ]]
 
-if [ -z "${notes}" ] || [ ! -s "${notes}" ]; then
-  echo "error: release notes file is required" >&2
-  exit 1
-fi
-
-for tool in go git gh tar sha256sum; do
+for tool in go git tar sha256sum; do
   command -v "${tool}" >/dev/null 2>&1 || {
     echo "error: ${tool} is required" >&2
     exit 1
   }
 done
 
-tag_sha="$(git rev-list -n 1 "${tag}^{commit}")"
 head_sha="$(git rev-parse HEAD)"
-if [ -z "${tag_sha}" ] || [ "${tag_sha}" != "${head_sha}" ]; then
-  echo "error: checked-out commit does not match ${tag}" >&2
-  exit 1
-fi
 
 version="${tag#v}"
 commit="${head_sha}"
@@ -51,6 +40,4 @@ done
   sha256sum baseharbor_linux_amd64.tar.gz baseharbor_linux_arm64.tar.gz > checksums.txt
 )
 
-gh release create "${tag}"   dist/baseharbor_linux_amd64.tar.gz   dist/baseharbor_linux_arm64.tar.gz   dist/checksums.txt   --verify-tag   --latest   --title "BaseHarbor ${tag}"   --notes-file "${notes}"
-
-gh release view "${tag}" >/dev/null
+(cd dist && sha256sum --strict -c checksums.txt)
