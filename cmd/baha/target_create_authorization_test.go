@@ -133,6 +133,35 @@ func TestTargetCreateUnauthenticatedCallerDeniedFailClosed(t *testing.T) {
 	}
 }
 
+// TestTargetCreateEntrypointAuthorizesOperatorCreation proves the positive
+// command-entrypoint direction of the card's approved route: the exact
+// #1746 canonical invocation through runWithIO with a verified operator
+// principal (the same authenticated session a real managed-environment
+// invocation presents), against a configured managed Target, must complete
+// actual Target creation and persist the definition. This exercises the whole
+// command boundary (createTarget -> createTargetDefinition ->
+// authorizeTargetCreation -> authorizeMCPOperation("target.create")) rather
+// than the seam alone, so it cannot pass on a silent no-creation path.
+func TestTargetCreateEntrypointAuthorizesOperatorCreation(t *testing.T) {
+	clearTargetCreateOperatorAuthEnvironment(t)
+	_ = configureTestTarget(t)
+	args := []string{"target", "create", "w608-authored", "--provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}
+	var out bytes.Buffer
+	err := runWithIO(testOperatorContext(machineNoninteractiveContext(t.Context())), args, &out, &out)
+	if err != nil {
+		t.Fatalf("authorized operator target create failed at the command entrypoint: %v\n%s", err, out.String())
+	}
+	if cfg, loadErr := deployment.LoadConfig(); loadErr == nil {
+		def, exists := cfg.Targets["w608-authored"]
+		if !exists {
+			t.Fatalf("authorized operator target create did not persist a Target definition\n%s", out.String())
+		}
+		if def.TargetUID == "" || def.Runtime.Provider == "" {
+			t.Fatalf("authorized operator target create persisted an incomplete Target definition: %+v", def)
+		}
+	}
+}
+
 func TestTargetCreateCommandEntrypointDeniesUnauthenticatedCaller(t *testing.T) {
 	// Full command-entrypoint proof of the fail-closed boundary: the exact
 	// #1746 canonical invocation through runWithIO, against a configured
