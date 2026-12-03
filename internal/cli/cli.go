@@ -242,7 +242,7 @@ func (c *Command) decorateUsageError(args []string, err error) error {
 		if containsString(known, flag) {
 			continue
 		}
-		if suggestion := SuggestClosest(flag, known); suggestion != "" {
+		if suggestion := nearest(flag, known, 3); suggestion != "" {
 			copy := *usage
 			base := strings.TrimSpace(copy.Hint)
 			if base != "" {
@@ -465,7 +465,7 @@ func FormatSuggestionHint(suggestion, command, helpPurpose string) string {
 // buildUnknownCommandHint produces the "Did you mean ... / Run --help" hint for
 // an unknown subcommand under a namespace, using one shared distance/ordering path.
 func buildUnknownCommandHint(c *Command, input string) string {
-	if suggestion := SuggestClosest(input, c.suggestionNames()); suggestion != "" {
+	if suggestion := c.suggest(input); suggestion != "" {
 		return FormatSuggestionHint(suggestion, c.Name+" "+suggestion, "for details")
 	}
 	return fmt.Sprintf("Run '%s --help' to see available commands.", c.Name)
@@ -495,8 +495,24 @@ func (c *Command) suggestionNames() []string {
 	return names
 }
 
-// suggest is intentionally removed: its distance/ordering logic now lives in the
-// shared SuggestClosest helper used by every hint site.
+// suggest scores visible command names and aliases, then returns the canonical
+// child name so the hint uses a command path accepted by the CLI.
+func (c *Command) suggest(input string) string {
+	candidates := c.suggestionNames()
+	match := nearest(input, candidates, 2)
+	if match == "" {
+		return ""
+	}
+	for _, child := range c.Children {
+		if child.Hidden {
+			continue
+		}
+		if child.Name == match || containsString(child.Aliases, match) {
+			return child.Name
+		}
+	}
+	return ""
+}
 
 func levenshtein(a, b string) int {
 	ar := []rune(a)

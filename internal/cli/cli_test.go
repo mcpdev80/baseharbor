@@ -132,6 +132,42 @@ func TestSuggestClosestSharesDistanceAndOrdering(t *testing.T) {
 	}
 }
 
+func TestUnknownCommandAliasSuggestionUsesCanonicalChild(t *testing.T) {
+	root := &Command{Name: "baha", Children: []*Command{{Name: "application", Aliases: []string{"app"}}}}
+	err := root.Execute(context.Background(), []string{"apx"}, &bytes.Buffer{}, &bytes.Buffer{})
+	var usage *UsageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("expected UsageError, got %T: %v", err, err)
+	}
+	if !strings.Contains(usage.Hint, "Did you mean 'application'?") {
+		t.Fatalf("alias match should suggest the canonical child name, got %q", usage.Hint)
+	}
+	if strings.Contains(usage.Hint, "Did you mean 'app'?") {
+		t.Fatalf("alias should not be emitted as the canonical command, got %q", usage.Hint)
+	}
+}
+
+func TestDecorateUsageErrorKeepsThreeEditFlagSuggestions(t *testing.T) {
+	command := &Command{
+		Name:  "baha",
+		Usage: "baha --abcdefgh",
+		Run: func(context.Context, []string, io.Writer, io.Writer) error {
+			return &UsageError{Message: "unknown flag"}
+		},
+	}
+	err := command.Execute(context.Background(), []string{"--xyzdefgh"}, &bytes.Buffer{}, &bytes.Buffer{})
+	var usage *UsageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("expected UsageError, got %T: %v", err, err)
+	}
+	if !strings.Contains(usage.Hint, "Did you mean '--abcdefgh'?") {
+		t.Fatalf("three-edit flag typo should retain a suggestion, got %q", usage.Hint)
+	}
+	if !strings.Contains(usage.Hint, "Run 'baha --help' for usage.") {
+		t.Fatalf("flag suggestion should use the shared help formatter, got %q", usage.Hint)
+	}
+}
+
 func TestUnknownCommandSuggestsNearestMatch(t *testing.T) {
 	root := &Command{Name: "baha", Children: []*Command{{Name: "status"}, {Name: "doctor"}}}
 	err := root.Execute(context.Background(), []string{"statsu"}, &bytes.Buffer{}, &bytes.Buffer{})
