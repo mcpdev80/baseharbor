@@ -94,44 +94,15 @@ func TestCLITargetCreateUsesManagedOperatorBoundary(t *testing.T) {
 	}
 }
 
-// TestTargetCreateEntrypointAuthorizesOperatorCreation proves the positive
-// command-entrypoint direction of the card's approved route: the exact
-// #1746 canonical invocation through runWithIO with a verified operator
-// principal (the same authenticated session a real managed-environment
-// invocation presents), against a configured managed Target, must complete
-// actual Target creation and persist the definition. This exercises the whole
-// command boundary (createTarget -> createTargetDefinition ->
-// authorizeTargetCreation -> authorizeMCPOperation("target.create")) rather
-// than the seam alone, so it cannot pass on a silent no-creation path.
-func TestTargetCreateEntrypointAuthorizesOperatorCreation(t *testing.T) {
-	clearTargetCreateOperatorAuthEnvironment(t)
-	_ = configureTestTarget(t)
-	args := []string{"target", "create", "w608-authored", "--provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}
-	var out bytes.Buffer
-	err := runWithIO(testOperatorContext(machineNoninteractiveContext(t.Context())), args, &out, &out)
-	if err != nil {
-		t.Fatalf("authorized operator target create failed at the command entrypoint: %v\n%s", err, out.String())
-	}
-	cfg, loadErr := deployment.LoadConfig()
-	if loadErr != nil {
-		t.Fatalf("load configuration after authorized operator target create: %v\n%s", loadErr, out.String())
-	}
-	def, exists := cfg.Targets["w608-authored"]
-	if !exists {
-		t.Fatalf("authorized operator target create did not persist a Target definition\n%s", out.String())
-	}
-	if def.TargetUID == "" || def.Runtime.Provider == "" {
-		t.Fatalf("authorized operator target create persisted an incomplete Target definition: %+v", def)
-	}
-}
-
 func TestTargetCreateCommandEntrypointDeniesUnauthenticatedCaller(t *testing.T) {
 	// Full command-entrypoint proof of the fail-closed boundary: the exact
 	// #1746 canonical invocation through runWithIO, against a configured
 	// managed boundary without any verified session or local grant, must be
 	// denied before a Target definition is persisted.
 	clearTargetCreateOperatorAuthEnvironment(t)
-	target := configureTestTarget(t)
+	target := configureIsolatedTestTarget(t)
+	t.Setenv("BASEHARBOR_TARGET", target.Name)
+	t.Setenv("BASEHARBOR_ENV", "dev")
 	if err := persistOperatorAuthBoundary(target.Name, "dev", operatorauth.Config{Provider: "external-oidc", Issuer: "https://issuer.invalid.test", ClientID: "w608-missing"}); err != nil {
 		t.Fatal(err)
 	}
@@ -197,11 +168,11 @@ func targetCreateSessionContext(t *testing.T, provider operatorauth.MembershipPr
 // resolver is the Core database.
 func TestTargetCreateEntrypointAuthorizesOperatorThroughVerifiedSession(t *testing.T) {
 	clearTargetCreateOperatorAuthEnvironment(t)
-	t.Setenv("BASEHARBOR_STATE_DIR", "")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	target := configureTestTarget(t)
+	target := configureIsolatedTestTarget(t)
 	t.Setenv("BASEHARBOR_TARGET", target.Name)
-	issuer := startManagedOperatorOIDCServer(t)
+	t.Setenv("BASEHARBOR_ENV", "dev")
+	issuer := startManagedOperatorOIDCServer(t, "editor")
 	if err := persistOperatorAuthBoundary(target.Name, "dev", operatorauth.Config{
 		Provider: "external-oidc", Issuer: issuer, ClientID: "baseharbor-cli",
 		Scopes: []string{"openid", "profile", "email"},
@@ -255,11 +226,11 @@ func (unboundOperatorMembershipProvider) ResolveClaimMembership(_ context.Contex
 // the claim-membership policy denial and persist nothing.
 func TestTargetCreateEntrypointDeniesAuthenticatedOperatorWithoutMembership(t *testing.T) {
 	clearTargetCreateOperatorAuthEnvironment(t)
-	t.Setenv("BASEHARBOR_STATE_DIR", "")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	target := configureTestTarget(t)
+	target := configureIsolatedTestTarget(t)
 	t.Setenv("BASEHARBOR_TARGET", target.Name)
-	issuer := startManagedOperatorOIDCServer(t)
+	t.Setenv("BASEHARBOR_ENV", "dev")
+	issuer := startManagedOperatorOIDCServer(t, "editor")
 	if err := persistOperatorAuthBoundary(target.Name, "dev", operatorauth.Config{
 		Provider: "external-oidc", Issuer: issuer, ClientID: "baseharbor-cli",
 		Scopes: []string{"openid", "profile", "email"},
