@@ -1152,7 +1152,13 @@ class MappingTests(unittest.TestCase):
         if len(base_sha) != 40:
             self.skipTest('the #1789 base commit is not in this checkout')
         live = json.loads((ROOT / 'release-requirements.json').read_text())
-        result = planner.plan({**diff(changes), 'target_base_sha': base_sha},
+        candidate_sha = subprocess.run(
+            ['git', '-C', str(ROOT.parent), 'rev-parse', 'HEAD'],
+            capture_output=True, text=True).stdout.strip()
+        if len(candidate_sha) != 40:
+            self.skipTest('the candidate commit is not available in this checkout')
+        result = planner.plan({**diff(changes), 'target_base_sha': base_sha,
+                               'head_sha': candidate_sha},
                               live, MAP, repository=str(ROOT.parent),
                               context_repository='mcpdev80/baseharbor',
                               context_target_branch='develop',
@@ -2201,6 +2207,21 @@ class OpenBaoValidationTests(unittest.TestCase):
                 self.assertEqual('unresolved', result['coverage_status'])
                 self.assertTrue(result['unresolved_coverage'])
 
+class ApprovedCIMigrationTests(unittest.TestCase):
+    def test_preserves_affected_ci_and_docs_without_runtime_fallback(self):
+        checks = [{'id': name} for name in
+                  ('ci-policy', 'pr-planner-tests', 'documentation-audit', 'go-unit-tests')]
+        selected = {'coverage_status': 'resolved', 'required_validation_checks': checks,
+                    'selected_gates': ['atomic/docker/lifecycle'], 'reasons': []}
+        actual = planner.ci_only_migration(
+            diff(paths('.github/workflows/ci.yml', 'scripts/pr-gate-plan.py')), selected)
+        self.assertEqual([], actual['selected_gates'])
+        self.assertEqual([checks[0], checks[1], checks[2]], actual['required_validation_checks'])
+        for path in ('cmd/baha/main.go', 'go.mod', 'scripts/product.go'):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'CI migration'):
+                planner.ci_only_migration(diff(paths('.github/workflows/ci.yml', path)), selected)
+
+
 # main() entrypoint must source the authenticated evaluation context from the
 # runner environment, never from the candidate PR, and must fail closed when
 # either value is absent. These tests drive planner.main() with monkeypatched
@@ -2257,36 +2278,20 @@ class MainRunnerContextEntrypointTests(unittest.TestCase):
         self.assertIsNone(code)
         self.assertIn('"coverage_status": "resolved"', out)
 
-    def test_stacked_lane_runner_context_resolves_and_keeps_unknown_paths_broad(self):
-        # card 0428-242: the fail-loud guard rejects uncataloged sources, so the
-        # entrypoint context test uses a cataloged CLI source (app_broker.go)
-        # that reaches the broad Go fallback under the lane-old-base context.
+    def test_stack_and_release_contexts_keep_classified_go_checks_focused(self):
         self._actual = diff(paths('cmd/baha/app_broker.go'))
-        code, out, msg = self._run_main({
-            'GITHUB_REPOSITORY': 'mcpdev80/baseharbor',
-            'GITHUB_BASE_REF': 'lane-old-base',
-        })
-        self.assertIsNone(code, msg or out)
-        result = json.loads(out)
-        self.assertEqual('resolved', result['coverage_status'])
-        self.assertTrue(result['fallback_used'])
-        self.assertTrue({'go-unit-tests', 'go-vet', 'go-build'} <=
-                        {row['id'] for row in result['required_validation_checks']})
-
-    def test_stacked_cli_runner_context_resolves(self):
-        # Cataloged CLI source reaches the broad Go fallback under the
-        # cli2-env-policy-head context (fail-loud guard rejects uncataloged).
-        self._actual = diff(paths('cmd/baha/app_broker.go'))
-        code, out, msg = self._run_main({
-            'GITHUB_REPOSITORY': 'mcpdev80/baseharbor',
-            'GITHUB_BASE_REF': 'cli2-env-policy-head',
-        })
-        self.assertIsNone(code, msg or out)
-        result = json.loads(out)
-        self.assertEqual('resolved', result['coverage_status'])
-        self.assertTrue(result['fallback_used'])
-        self.assertTrue({'go-unit-tests', 'go-vet', 'go-build'} <=
-                        {row['id'] for row in result['required_validation_checks']})
+        for target in ('lane-old-base', 'cli2-env-policy-head', 'w091-release-fix', 'release/v0.4.28'):
+            with self.subTest(target=target):
+                code, out, msg = self._run_main({
+                    'GITHUB_REPOSITORY': 'mcpdev80/baseharbor',
+                    'GITHUB_BASE_REF': target,
+                })
+                self.assertIsNone(code, msg or out)
+                result = json.loads(out)
+                self.assertEqual('resolved', result['coverage_status'])
+                self.assertFalse(result.get('fallback_used', False))
+                self.assertTrue(result['package_validation_required'])
+                self.assertNotIn('go-unit-tests', {row['id'] for row in result['required_validation_checks']})
 
     def test_empty_context_fails_closed(self):
         # Missing runner context must be rejected before plan() runs: the
@@ -2741,11 +2746,230 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
         self.assertTrue(self.check_ids(result) <= set(runner_validations()))
 
     def test_unknown_product_path_stays_unresolved(self):
-        for path in ('internal/unmapped/publisher.go', 'spec/unmapped.json'):
+        for path in ('spec/unmapped.json',):
             with self.subTest(path=path):
                 result = planner.plan(diff([{'status': 'added', 'path': path}]), REQ, MAP_26)
                 self.assertEqual('unresolved', result['coverage_status'])
                 self.assertIn(path, ' '.join(result['unresolved_coverage']))
+
+    def test_unowned_ordinary_go_product_source_uses_affected_package_checks(self):
+        active_requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git_init(root)
+            package = root / 'internal' / 'knownpkg'
+            package.mkdir(parents=True)
+            (package / 'existing.go').write_text('package knownpkg\nfunc Existing() {}\n')
+            (package / 'existing_test.go').write_text(
+                'package knownpkg\nimport "testing"\n'
+                'func TestExisting(t *testing.T) { Existing() }\n')
+            subprocess.run(['git', '-C', str(root), 'add', '-A'], check=True,
+                           capture_output=True)
+            subprocess.run(['git', '-C', str(root), 'commit', '-q', '-m', 'trusted package'],
+                           check=True, capture_output=True)
+            base = git_rev_parse(root, 'HEAD')
+            added = package / 'new_feature.go'
+            added.write_text('package knownpkg\nfunc NewFeature() {}\n')
+            subprocess.run(['git', '-C', str(root), 'add', '-A'], check=True,
+                           capture_output=True)
+            subprocess.run(['git', '-C', str(root), 'commit', '-q', '-m', 'add source'],
+                           check=True, capture_output=True)
+            head = git_rev_parse(root, 'HEAD')
+            plan_diff = diff([{'status': 'added', 'path': 'internal/knownpkg/new_feature.go'}])
+            plan_diff.update(target_base_sha=base, head_sha=head,
+                             merge_base_sha=base, integration_sha=head)
+            result = planner.plan(plan_diff, active_requirements, MAP,
+                                  repository=str(root))
+            self.assertEqual('resolved', result['coverage_status'], result)
+            self.assertEqual([], result['unresolved_coverage'])
+            self.assertFalse(result['broad_required'])
+            self.assertTrue(result['package_validation_required'])
+            self.assertEqual([], result['selected_gates'])
+
+        # Existing, ordinary CLI sources keep their package fallback, while
+        # new CLI entry points remain fail-closed.
+        cli = planner.plan(diff([{'status': 'modified',
+                                  'path': 'cmd/baha/app_remote_lifecycle.go'}]),
+                           active_requirements, MAP)
+        self.assertEqual('resolved', cli['coverage_status'], cli)
+        self.assertTrue(cli['package_validation_required'])
+        self.assertEqual(['cmd/baha/app_remote_lifecycle.go'],
+                         cli['trusted_package_fallback_sources'])
+
+    def test_m2_modified_cli_sources_are_exported_for_native_planner(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        changed = [
+            'cmd/baha/app_remote_lifecycle.go',
+            'cmd/baha/core_installation.go',
+            'cmd/baha/management_remote_apply_cli.go',
+        ]
+        result = planner.plan(
+            diff([{'status': 'modified', 'path': path} for path in changed]),
+            requirements, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertTrue(result['package_validation_required'])
+        self.assertEqual(changed, result['trusted_package_fallback_sources'])
+        self.assertEqual([], result['selected_gates'])
+
+    def test_new_internal_package_needs_additive_trusted_gate_coverage(self):
+        active_requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git_init(root)
+            base = git_rev_parse(root, 'HEAD')
+            package = root / 'internal' / 'unmapped'
+            package.mkdir(parents=True)
+            source = package / 'publisher.go'
+            source.write_text('package publisher\nfunc Publish() {}\n')
+            subprocess.run(['git', '-C', str(root), 'add', '-A'], check=True,
+                           capture_output=True)
+            subprocess.run(['git', '-C', str(root), 'commit', '-q', '-m', 'add new package'],
+                           check=True, capture_output=True)
+            head = git_rev_parse(root, 'HEAD')
+            plan_diff = diff([{'status': 'added', 'path': 'internal/unmapped/publisher.go'}])
+            plan_diff.update(target_base_sha=base, head_sha=head,
+                             merge_base_sha=base, integration_sha=head)
+
+            with self.assertRaisesRegex(ValueError, 'uncataloged source change'):
+                planner.plan(plan_diff, active_requirements, MAP,
+                             repository=str(root))
+
+            candidate = {
+                'schema': trusted['schema'],
+                'release': trusted['release'],
+                'components': [{
+                    'id': 'candidate.internal.unmapped.publisher',
+                    'path': 'internal/unmapped/publisher.go',
+                    'surfaces': ['source.gate.atomic.docker.lifecycle',
+                                 'source.gate.atomic.podman.lifecycle'],
+                }],
+                'native_checks': [],
+            }
+            result = planner.plan(plan_diff, active_requirements, MAP,
+                                  repository=str(root), candidate_coverage=candidate)
+            self.assertEqual('resolved', result['coverage_status'], result)
+            self.assertTrue(result['package_validation_required'])
+            self.assertEqual(['atomic/docker/lifecycle'], result['selected_gates'])
+            self.assertEqual([], result['unresolved_coverage'])
+
+            untrusted_surface = copy.deepcopy(candidate)
+            untrusted_surface['components'][0]['surfaces'] = ['candidate.new.gate']
+            with self.assertRaisesRegex(ValueError, 'invalid additive candidate coverage'):
+                planner.plan(plan_diff, active_requirements, MAP,
+                             repository=str(root), candidate_coverage=untrusted_surface)
+
+    def test_new_cmd_entrypoint_and_sensitive_runtime_api_stay_fail_closed(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        for path, status in (
+                ('cmd/baha/brand_new_command.go', 'added'),
+                ('internal/runtimeresourceapi/handler.go', 'modified')):
+            with self.subTest(path=path):
+                with self.assertRaises(ValueError):
+                    planner.plan(diff([{'status': status, 'path': path}]),
+                                 requirements, MAP)
+
+    def test_candidate_coverage_cannot_change_trusted_catalog_mapping(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        candidate = {
+            'schema': trusted['schema'],
+            'release': trusted['release'],
+            'components': [{
+                'id': 'candidate.app.apply',
+                'path': 'cmd/baha/app_apply.go',
+                'surfaces': ['source.gate.atomic.podman.lifecycle'],
+            }],
+            'native_checks': [],
+        }
+        result = planner.plan(
+            diff([{'status': 'modified', 'path': 'cmd/baha/app_apply.go'}]),
+            requirements, MAP, candidate_coverage=candidate)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertTrue(result['package_validation_required'])
+        self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
+        self.assertEqual([], result['unresolved_coverage'])
+
+    def test_deployment_record_keeps_trusted_lifecycle_coverage(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        result = planner.plan(
+            diff([{'status': 'modified', 'path': 'cmd/baha/deployment_record.go'}]),
+            requirements, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual(['atomic/docker/lifecycle'], result['selected_gates'])
+        self.assertIn('deployment-package-tests', self.check_ids(result))
+        self.assertTrue(result['package_validation_required'])
+
+    def test_security_runtime_and_ci_policy_sources_do_not_use_package_fallback(self):
+        for path in ('cmd/baha/dev_access.go',
+                     'cmd/baha/brand_new_command.go',
+                     'internal/apierror/scrub.go',
+                     'internal/runtimeresourceapi/handler.go',
+                     'internal/targetsession/project.go',
+                     'internal/runtime/compose_command.go',
+                     'internal/application/unknown_impl.go',
+                     'scripts/pr-gate-plan.py'):
+            with self.subTest(path=path):
+                self.assertFalse(planner.auto_package_source(path))
+        self.assertTrue(planner.auto_package_source(
+            'cmd/baha/app_remote_lifecycle.go', status='modified'))
+        self.assertFalse(planner.auto_package_source(
+            'cmd/baha/brand_new_command.go', status='added'))
+        self.assertFalse(planner.auto_package_source(
+            'internal/unmapped/publisher.go', status='added'))
+
+    def test_gate_policy_inputs_keep_their_trusted_policy_checks(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        for path in ('scripts/pr-gate-coverage.json', 'scripts/pr-gate-plan.py',
+                     '.github/workflows/ci.yml'):
+            with self.subTest(path=path):
+                result = planner.plan(
+                    diff([{'status': 'modified', 'path': path}]), requirements, MAP)
+                ids = self.check_ids(result)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertFalse(result.get('package_validation_required', False))
+                self.assertIn('ci-policy', ids)
+                self.assertIn('ci-executor-tests', ids)
+                self.assertIn('pr-planner-tests', ids)
+
+    def test_mixed_consent_and_ci_metadata_plan_uses_only_trusted_routes(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        changes = [
+            {'status': 'modified', 'path': 'cmd/baha/app_apply.go'},
+            {'status': 'modified', 'path': 'cmd/baha/app_candidate_consent.go'},
+            {'status': 'added', 'path': 'cmd/baha/app_candidate_consent_test.go'},
+            {'status': 'modified', 'path': 'cmd/baha/app_edit_apply_result.go'},
+            {'status': 'modified', 'path': 'cmd/baha/deployment_record.go'},
+            {'status': 'modified', 'path': 'scripts/pr-candidate-gate-checks.json'},
+            {'status': 'modified', 'path': 'scripts/pr-gate-coverage.json'},
+            {'status': 'modified', 'path': 'scripts/test_pr_gate_plan.py'},
+        ]
+        trusted_coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        # A candidate-added source mapping must not restore runtime authority
+        # for a path that the trusted planner routed to affected-package CI.
+        candidate_coverage = {
+            'schema': trusted_coverage['schema'],
+            'release': trusted_coverage['release'],
+            'components': [{
+                'id': 'untrusted.apply', 'path': 'cmd/baha/app_apply.go',
+                'surfaces': ['source.gate.atomic.podman.lifecycle'],
+            }],
+            'native_checks': [],
+        }
+        result = planner.plan(
+            diff(changes), requirements, MAP, candidate_coverage=candidate_coverage)
+        ids = self.check_ids(result)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertTrue(result['package_validation_required'])
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/docker/guided',
+                          'atomic/docker/lifecycle'],
+                         result['selected_gates'])
+        self.assertIn('ci-policy', ids)
+        self.assertIn('ci-executor-tests', ids)
+        self.assertIn('pr-planner-tests', ids)
+        self.assertFalse(planner.auto_package_source(
+            'cmd/baha/app_remote_candidate_consent_native_test.go'))
 
     def test_native_workflow_changes_select_normal_ci_checks(self):
         for path in ('.github/workflows/runtime-s3-acceptance.yml',
@@ -2801,8 +3025,8 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
 
 class PodmanDoctorRuntimeImpactMappingTests(unittest.TestCase):
     """gatemap-r5: the three PR #1267 podman-doctor files bind to the existing
-    atomic lifecycle gates; a genuinely unrelated new cmd/baha file stays
-    unresolved (the catch-all is unchanged)."""
+    atomic lifecycle gates; current-release ordinary-source fallback is covered
+    separately while sensitive paths retain explicit routing."""
 
     def test_three_podman_doctor_files_resolve_on_both_lifecycle_gates(self):
         reviewed = [
@@ -2820,7 +3044,7 @@ class PodmanDoctorRuntimeImpactMappingTests(unittest.TestCase):
         self.assertEqual({c['id'] for c in result['required_validation_checks']},
                          {c['id'] for c in required})
 
-    def test_unrelated_new_cmd_baha_file_stays_unresolved(self):
+    def test_unrelated_new_cmd_baha_file_stays_unresolved_on_legacy_fixture(self):
         result = planner.plan(
             diff([{'status': 'added', 'path': 'cmd/baha/brand_new_command.go'}]),
             REQ, MAP_26)
@@ -2963,7 +3187,105 @@ class AuthorityPackageCompletenessTests(unittest.TestCase):
                                     selected_checks)
                     self.assertFalse({'go-unit-tests', 'cli-package-tests', 'cli-build',
                                       'cli-guided-tests', 'cli-vet'} & selected_checks)
-                    self.assertEqual([], result['selected_gates'])
+                    # Only a real source (non-test) mutation on the local-runtime
+                    # / trusted-authority seam qualifies with a native runtime
+                    # gate; policy/test resolution changes no native behaviour.
+                    if path.endswith('_test.go'):
+                        self.assertEqual([], result['selected_gates'])
+                    else:
+                        self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                                         result['selected_gates'])
+
+    def test_operatorauth_local_runtime_source_selects_both_runtime_gates(self):
+        # round2 A: touching internal/operatorauth/local_runtime.go must resolve
+        # with BOTH native runtime lifecycle gates — the fail-open seam affects
+        # both runners (Docker and Podman/Quadlet), not unit coverage alone.
+        result = planner.plan(diff(paths('internal/operatorauth/local_runtime.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                         result['selected_gates'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertFalse(result['broad_required'])
+
+    def test_operatorauth_policy_files_select_no_runtime_gate(self):
+        # round2 B: pure policy-resolution TEST files change no native behaviour,
+        # so the escalation stays precise and selects no runtime gate. Real
+        # source files (config.go, local_runtime.go) qualify with both gates and
+        # are covered by the other test.
+        for path in ('internal/operatorauth/config_explicit_policy_test.go',
+                     'internal/operatorauth/authorization_test.go',
+                     'internal/operatorauth/operatorauth_test.go',
+                     'internal/operatorauth/local_runtime_test.go'):
+            result = planner.plan(diff(paths(path)), REQ, MAP_26)
+            self.assertEqual('resolved', result['coverage_status'], path)
+            self.assertEqual([], result['selected_gates'], path)
+            self.assertFalse(result['unresolved_coverage'], path)
+
+    def test_operatorauth_authorization_source_selects_both_runtime_gates(self):
+        # round2 fix (B1): authorization.go is a real (non-test) source on the
+        # fail-open operatorauth seam, so the planner must route it to BOTH native
+        # runtime lifecycle gates (Docker and rootless Podman) — exactly like
+        # local_runtime.go and config.go. Before the fix authorization.go fell
+        # through to the catch-all 'unresolved' with no runtime gate.
+        for path in ('internal/operatorauth/authorization.go',):
+            result = planner.plan(diff(paths(path)), REQ, MAP_26)
+            self.assertEqual('resolved', result['coverage_status'], path)
+            self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                             result['selected_gates'], path)
+            self.assertFalse(result['unresolved_coverage'], path)
+
+    def test_metrics_cataloged_source_selects_no_runtime_gate(self):
+        # round2 fix (B2): a PR that changes only the cataloged source
+        # internal/metrics/perses_dashboards.go resolves
+        # (coverage_status == 'resolved') but selects NO runtime gate
+        # (selected_gates == []). The planner must keep this precise: neither
+        # leave the source unresolved/broad nor invent a runtime gate. The route
+        # is catalog-owned, so this is a real regression — the pre-fix planner
+        # left the same source unresolved (empty selected_gates AND unresolved
+        # coverage). Assert BOTH conditions (resolved AND empty).
+        path = 'internal/metrics/perses_dashboards.go'
+        result = planner.plan(diff(paths(path)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], path)
+        self.assertEqual([], result['selected_gates'], path)
+        self.assertFalse(result['unresolved_coverage'], path)
+        self.assertFalse(result['broad_required'], path)
+
+    def test_same_basename_outside_operatorauth_is_not_the_seam(self):
+        # round4 regression: a same-basename seam source OUTSIDE
+        # internal/operatorauth (e.g. cmd/baha/local_runtime.go) must NOT be
+        # classified as the fail-open operatorauth seam and must keep its
+        # catalog-owned route — never both lifecycle gates. This source is an
+        # ordinary CLI file that the planner leaves fail-closed, so assert it is
+        # NOT widened to both runtime lifecycle gates and NOT resolved via a
+        # seam classification. Mirrors the positive operatorauth assertions on
+        # the no-widen constraint so a seam-widening regression is caught.
+        path = 'cmd/baha/local_runtime.go'
+        result = planner.plan(diff(paths(path)), REQ, MAP_26)
+        # round-4 correction: an EMPTY INTERSECTION with both lifecycle gates,
+        # not merely "not exactly the pair". A single same-basename seam-lifecycle
+        # gate would still satisfy assertNotEqual and could hide a seam-widening
+        # regression, so require the path to acquire neither authority lifecycle
+        # gate. The route is catalog-owned, so this is a real regression.
+        self.assertEqual(
+            set(),
+            set(result['selected_gates']) & {'atomic/docker/lifecycle', 'atomic/podman/lifecycle'},
+            f'{path} outside internal/operatorauth must not select either authority lifecycle gate')
+
+    def test_operatorauth_seam_selects_both_lifecycle_gates(self):
+        # round4 positive counterpart: the qualified seam source
+        # internal/operatorauth/authorization.go selects BOTH runtime lifecycle
+        # gates after the catalog overlay, confirming the scoped guard still
+        # resolves the positive case. Assert both conditions (resolved AND both
+        # lifecycle gates).
+        for path in ('internal/operatorauth/authorization.go',
+                     'internal/operatorauth/local_runtime.go'):
+            result = planner.plan(diff(paths(path)), REQ, MAP_26)
+            self.assertEqual('resolved', result['coverage_status'], path)
+            self.assertEqual(
+                ['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                result['selected_gates'], path)
+            self.assertFalse(result['unresolved_coverage'], path)
+            self.assertFalse(result['broad_required'], path)
 
     def test_workload_security_policy_files_run_application_package_tests(self):
         for path in planner.WORKLOAD_SECURITY_POLICY_FILES:
@@ -3174,13 +3496,11 @@ class IdentityProviderPackageRoutingTests(unittest.TestCase):
         self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
                          result['selected_gates'])
 
-    def test_unrelated_unknown_code_remains_conservative_fallback(self):
+    def test_unrelated_unknown_code_remains_unresolved(self):
         result = planner.plan(diff(paths('internal/newly_unknown/feature.go')), REQ, MAP_26,
                               conservative_fallback=True)
-        self.assertTrue(result['fallback_used'])
-        checks = {row['id'] for row in result['required_validation_checks']}
-        self.assertTrue({'go-unit-tests', 'go-build', 'go-vet'} <= checks)
-        self.assertNotIn('identity-provider-package-tests', checks)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertFalse(result['selected_gates'])
 
 
 class EnvironmentDestroyNativeGateRoutingTests(unittest.TestCase):
