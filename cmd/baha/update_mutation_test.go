@@ -322,8 +322,7 @@ func TestSelfUpdateUpToDateVerifiesUnchangedCore(t *testing.T) {
 }
 
 // candidateVersionScript writes a shell candidate whose `version --json`
-// rendering prints the human banner plus the given machine-readable document,
-// as the real CLI does.
+// rendering can include a human banner before the machine-readable document.
 func candidateVersionScript(t *testing.T, path, humanLine, jsonBody string) {
 	t.Helper()
 	script := "#!/bin/sh\n" +
@@ -399,6 +398,24 @@ func TestVerifyCandidateVersionNeverParsesHumanOutput(t *testing.T) {
 		candidateVersionScript(t, path, human, `{"version":"0.3.0"}`)
 		if err := verifyCandidateVersion(context.Background(), path, "0.3.0"); err != nil {
 			t.Fatalf("human output variation %q must not affect JSON verification, got %v", human, err)
+		}
+	}
+}
+
+func TestVerifyCandidateVersionRejectsMalformedOrMultipleReports(t *testing.T) {
+	for _, test := range []struct {
+		output string
+		want   string
+	}{
+		{`{malformed` + "\n" + `{"version":"0.3.0"}`, "decode candidate version JSON output"},
+		{`{"version":"0.3.0"}` + "\n" + `{"version":"9.9.9"}`, "multiple JSON documents"},
+		{`{"version":"0.3.0"}` + "\n" + `{"version":"0.3.0"}`, "multiple JSON documents"},
+	} {
+		path := filepath.Join(t.TempDir(), "baha")
+		candidateVersionScript(t, path, "BaseHarbor update candidate", test.output)
+		err := verifyCandidateVersion(context.Background(), path, "0.3.0")
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("verify version output %q: got %v, want %q", test.output, err, test.want)
 		}
 	}
 }

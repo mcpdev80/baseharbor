@@ -313,23 +313,28 @@ func verifyCandidateVersion(ctx context.Context, path, target string) error {
 	return nil
 }
 
-// decodeCandidateVersionReport returns the version report from the last
-// non-empty JSON-object line of the candidate output. It never inspects
-// human-readable text and fails closed when no valid JSON object is present.
+// decodeCandidateVersionReport accepts exactly one JSON-object line and
+// ignores surrounding human-readable output.
 func decodeCandidateVersionReport(output []byte) (candidateVersionReport, error) {
-	lines := strings.Split(string(output), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
-		if line == "" || !strings.HasPrefix(line, "{") {
+	var report candidateVersionReport
+	found := false
+	for _, line := range bytes.Split(output, []byte{'\n'}) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] != '{' {
 			continue
 		}
-		var report candidateVersionReport
-		if err := json.Unmarshal([]byte(line), &report); err != nil {
+		if found {
+			return candidateVersionReport{}, errors.New("candidate version output contains multiple JSON documents")
+		}
+		if err := json.Unmarshal(line, &report); err != nil {
 			return candidateVersionReport{}, fmt.Errorf("decode candidate version JSON output: %w", err)
 		}
-		return report, nil
+		found = true
 	}
-	return candidateVersionReport{}, errors.New("candidate version output contains no machine-readable JSON document")
+	if !found {
+		return candidateVersionReport{}, errors.New("candidate version output contains no machine-readable JSON document")
+	}
+	return report, nil
 }
 
 type candidateVersionReport struct {
