@@ -8,6 +8,8 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+
+	"github.com/mcpdev80/baseharbor/internal/apierror"
 )
 
 func (c Compose) directOutput(ctx context.Context, args ...string) (string, error) {
@@ -17,7 +19,7 @@ func (c Compose) directOutput(ctx context.Context, args ...string) (string, erro
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		message := strings.TrimSpace(stderr.String())
+		message := strings.TrimSpace(apierror.ScrubSecret(stderr.String()))
 		if message == "" {
 			message = err.Error()
 		}
@@ -59,7 +61,7 @@ func (c Compose) outputProjectInputProgress(ctx context.Context, project, compos
 	err := cmd.Run()
 	progress.Flush()
 	if err != nil {
-		message := strings.TrimSpace(progress.String())
+		message := strings.TrimSpace(apierror.ScrubSecret(progress.String()))
 		if message == "" {
 			message = err.Error()
 		}
@@ -89,7 +91,7 @@ func (c Compose) outputProjectInput(ctx context.Context, project, composeFile, e
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		message := strings.TrimSpace(stderr.String())
+		message := strings.TrimSpace(apierror.ScrubSecret(stderr.String()))
 		if message == "" {
 			message = err.Error()
 		}
