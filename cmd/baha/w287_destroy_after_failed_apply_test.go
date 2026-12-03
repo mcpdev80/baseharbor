@@ -222,16 +222,19 @@ func TestW287DestroyStoppedAppRetiresNotRecovery(t *testing.T) {
 		t.Fatalf("runtime dir unexpectedly present at %s; the stop scenario requires it absent", rtDir)
 	}
 
-	// The converged "stopped" state is NOT an unfinished-apply state, and the
-	// state-oriented predicate must therefore NOT classify it as a stuck apply —
-	// this is the exact over-broad routing the card forbids.
-	if isStuckUnmaterializedApply(resolved, stopped) {
-		t.Fatal("predicate misclassified a converged STOPPED deployment as a stuck/failed apply; the predicate must require an unfinished-apply state")
+	// The converged "stopped" state is NOT an unfinished-apply state. The buggy
+	// over-broad predicate classified this converged-but-unready deployment as a
+	// stuck apply and took the reset branch (setting IncompleteInventory); the fix
+	// requires an unfinished-apply observation, so the deployment retires through
+	// the shared/foreign retirement plan instead.
+	plan, perr := buildApplicationDestructionPlanForOperation(testOperatorContext(context.Background()), resolved, true, "destroy")
+	if perr != nil {
+		t.Fatalf("destruction plan: %v", perr)
 	}
-	if unfinishedApplyState("stopped") {
-		t.Fatal("unfinishedApplyState must classify the converged \"stopped\" lifecycle state as converged, not unfinished-apply")
+	if plan.IncompleteInventory {
+		t.Fatal("predicate misrouted a converged STOPPED deployment through the incomplete-inventory recovery; the predicate must require an unfinished-apply state")
 	}
-	t.Log("stopped deployment correctly classified as converged (not a stuck apply) by the state-oriented predicate")
+	t.Log("stopped deployment retired through the union plan, not the incomplete-inventory recovery")
 }
 
 // TestW287DestroyPartiallyMaterializedAppRetiresNotRecovery is the permanent
@@ -291,11 +294,23 @@ func TestW287DestroyPartiallyMaterializedAppRetiresNotRecovery(t *testing.T) {
 		t.Fatalf("runtime.env unexpectedly present at %s; partial scenario requires it absent", filepath.Join(rtDir, "runtime.env"))
 	}
 
-	// The record carries an unfinished-apply label ("applying") but one runtime file
-	// is already materialized, so the predicate — which requires NEITHER file to be
-	// present — must NOT classify it as a never-materialized stuck apply.
-	if isStuckUnmaterializedApply(resolved, partial) {
-		t.Fatal("predicate misclassified a PARTIALLY materialized runtime as a stuck/failed apply; a present compose/env file proves the runtime was materialized")
+	// Persist the partial deployment record so the internal LoadDeploymentRecord
+	// in buildApplicationDestructionPlanForOperation observes it.
+	if err := deployment.SaveDeploymentRecord(partial); err != nil {
+		t.Fatalf("save partial record: %v", err)
 	}
-	t.Log("partially materialized deployment correctly NOT classified as a stuck apply by the runtime-absence predicate")
+
+	// The reset plan must NOT route the partially materialized deployment through
+	// the incomplete-inventory recovery. The buggy over-broad predicate took the
+	// reset branch (setting IncompleteInventory) because only one runtime file was
+	// present; the fix requires NEITHER file present, so IncompleteInventory stays
+	// false and the deployment retires through the shared/foreign retirement plan.
+	plan, perr := buildApplicationDestructionPlanForOperation(testOperatorContext(context.Background()), resolved, true, "destroy")
+	if perr != nil {
+		t.Fatalf("destruction plan: %v", perr)
+	}
+	if plan.IncompleteInventory {
+		t.Fatal("predicate misrouted a PARTIALLY materialized runtime through the incomplete-inventory recovery; a present runtime file proves the runtime was materialized")
+	}
+	t.Log("partially materialized deployment retired through the union plan, not the incomplete-inventory recovery")
 }
