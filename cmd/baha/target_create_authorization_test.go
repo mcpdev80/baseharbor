@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identity"
@@ -136,9 +138,15 @@ func TestTargetCreateCommandEntrypointDeniesUnauthenticatedCaller(t *testing.T) 
 // principal or fixture context is installed anywhere on this path.
 func loginTargetCreateOperator(t *testing.T) {
 	t.Helper()
+	authCodePath := os.Getenv("BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE")
+	if authCodePath == "" {
+		t.Fatal("OIDC fixture did not provide an authorization code file")
+	}
+	ctx, cancel := context.WithTimeout(machineNoninteractiveContext(t.Context()), 15*time.Second)
+	defer cancel()
 	var loginOut bytes.Buffer
-	args := []string{"login", "-e", "dev", "--no-browser"}
-	if err := runWithIO(machineNoninteractiveContext(t.Context()), args, &loginOut, &loginOut); err != nil {
+	args := []string{"login", "-e", "dev", "--no-browser", "--auth-code-file", authCodePath}
+	if err := runWithIO(ctx, args, &loginOut, &loginOut); err != nil {
 		t.Fatalf("headless operator login failed at the CLI boundary: %v\n%s", err, loginOut.String())
 	}
 	if !strings.Contains(loginOut.String(), "Authenticated operator: managed-headless-operator") {
