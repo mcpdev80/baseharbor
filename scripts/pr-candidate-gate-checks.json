@@ -67,6 +67,61 @@
           "name": "CandidateGateTests.test_remote_consent_setup_executes_with_pinned_inputs"
         }
       ]
+    },
+    {
+      "id": "consent/remote-apply-docker",
+      "runtime": "workflow_job",
+      "paths": [
+        "cmd/baha/app_candidate_consent.go",
+        "cmd/baha/app_apply.go",
+        "cmd/baha/app_remote_candidate_consent_linux_test.go",
+        "cmd/baha/app_remote_lifecycle.go",
+        "cmd/baha/core_installation.go",
+        "cmd/baha/deployment_record.go",
+        "cmd/baha/management_remote_apply_cli.go",
+        "cmd/baha/management_remote_journey_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_remote_consent_docker"
+        }
+      ]
+    },
+    {
+      "id": "consent/remote-apply-podman",
+      "runtime": "workflow_job",
+      "paths": [
+        "cmd/baha/app_candidate_consent.go",
+        "cmd/baha/app_apply.go",
+        "cmd/baha/app_remote_candidate_consent_linux_test.go",
+        "cmd/baha/app_remote_lifecycle.go",
+        "cmd/baha/core_installation.go",
+        "cmd/baha/deployment_record.go",
+        "cmd/baha/management_remote_apply_cli.go",
+        "cmd/baha/management_remote_journey_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_remote_consent_podman"
+        }
+      ]
+    },
+    {
+      "id": "cli/remote-apply-consent-challenge",
+      "runtime": "go_test",
+      "paths": [
+        "cmd/baha/management_remote_apply_cli.go",
+        "cmd/baha/management_remote_journey_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRemoteApplyAcknowledgesExactCandidateDigestOnCurrentInvocation"
+        }
+      ]
     }
   ]
 }

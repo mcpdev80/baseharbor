@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -141,7 +143,7 @@ func TestPromptDigestEqualsBindDigest(t *testing.T) {
 	bound := delivery.CandidateConsentDigest(submission)
 
 	var prompt strings.Builder
-	promptConfirmCandidateSubmission(context.Background(), r, &prompt)
+	promptConfirmCandidateSubmissionInput(context.Background(), r, nil, &prompt)
 	if !strings.Contains(prompt.String(), bound) {
 		t.Fatalf("prompt does not contain the bound digest %q; prompt=%q", bound, prompt.String())
 	}
@@ -323,5 +325,477 @@ func TestCandidateConsentUsesActiveSourceNotPreviousCoreRegistration(t *testing.
 	}
 	if _, err := recordDeploymentBeforeMutation(withCandidateConsentDigest(context.Background(), confirmed), resolved, "applying", confirmed); err != nil {
 		t.Fatalf("Core prompt and actual source binding disagree: %v", err)
+	}
+}
+
+// interactiveBindReader serves queued operator answers on a pipe reader, the
+// same shape the real bind prompt reads on a terminal stdin.
+func interactiveBindReader(t *testing.T, answers string) *bufio.Reader {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+	if _, err := writer.Write([]byte(answers)); err != nil {
+		t.Fatal(err)
+	}
+	return bufio.NewReader(reader)
+}
+
+// TestInteractiveCandidateConsentCarriesToWriteWithoutSecondFlag is the
+// 0428-292 positive regression: on an interactive terminal the apply prints the
+// exact confirm-hash, the operator answers the inline bind prompt with "y", and
+// the SAME invocation binds the deployment with a consent whose digest is
+// exactly the hash that was shown — no second command run with
+// --confirm-candidate. The test drives the same two production leaves the CLI
+// apply path runs in order: promptConfirmCandidateSubmission (local lifecycle
+// call shape: applicationInput(ctx, runtimeInput) falls back to a *os.File
+// stdin, i.e. interactive) and recordDeploymentBeforeMutation.
+func TestInteractiveCandidateConsentCarriesToWriteWithoutSecondFlag(t *testing.T) {
+	withInteractiveCandidateStdin(t)
+	r := repoCandidateFixture(t)
+	var out strings.Builder
+	stdin, feed := withTerminalStdinFake(t)
+	feed("y\n")
+	bound := promptConfirmCandidateSubmissionInput(context.Background(), r, stdin, &out)
+	if bound == "" {
+		t.Fatalf("interactive 'y' did not return candidate consent: output=%q", out.String())
+	}
+	if err := r.DeploymentIdentity.Validate(); err != nil {
+		t.Fatalf("fixture deployment identity: %v", err)
+	}
+	ctx := context.Background()
+	submission, _ := candidateSubmissionForResolvedApp(context.Background(), r)
+	digest := delivery.CandidateConsentDigest(submission)
+	if !strings.Contains(out.String(), digest) {
+		t.Fatalf("prompt does not show the bound digest %q; output=%q", digest, out.String())
+	}
+	record, err := recordDeploymentBeforeMutation(ctx, r, "applying", bound)
+	if err != nil {
+		t.Fatalf("interactive consent rejected at the write boundary: %v", err)
+	}
+	if record.Consent == nil {
+		t.Fatal("interactive consent produced no persisted consent")
+	}
+	if record.Consent.Digest != digest {
+		t.Fatalf("bound digest %q != shown digest %q", record.Consent.Digest, digest)
+	}
+	if record.Consent.By != "operator" {
+		t.Fatalf("consent by=%q, want operator", record.Consent.By)
+	}
+	if strings.Contains(out.String(), "Re-run with --confirm-candidate") {
+		t.Fatalf("interactive confirmation still instructs a second flag run: %q", out.String())
+	}
+	// The returned digest is local to this write and is not retained for a
+	// later invocation.
+}
+
+// TestInteractiveCandidateConsentRefusalKeepsFailClosed is the 0428-292
+// negative regression: an interactive operator who refuses the inline bind
+// prompt (explicit "n") changes nothing — no consent is carried, the same
+// invocation fails closed with the existing consent-required usage error, and
+// nothing is persisted. The gate is never weakened.
+func TestInteractiveCandidateConsentRefusalKeepsFailClosed(t *testing.T) {
+	withInteractiveCandidateStdin(t)
+	r := repoCandidateFixture(t)
+	var out strings.Builder
+	ctx := context.Background()
+	stdin, feed := withTerminalStdinFake(t)
+	feed("n\n")
+	if got := promptConfirmCandidateSubmissionInput(ctx, r, stdin, &out); got != "" {
+		t.Fatalf("refusal returned consent: %q", got)
+	}
+	_, err := recordDeploymentBeforeMutation(ctx, r, "applying", candidateConsentOverride(ctx))
+	if !errors.Is(err, errConsentRequiredForCandidateSubmission) {
+		t.Fatalf("refused interactive bind must fail closed: %v", err)
+	}
+	record, loadErr := deployment.LoadDeploymentRecord(r.DeploymentIdentity)
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if record.Consent != nil {
+		t.Fatalf("a refused interactive bind persisted a consent: %+v", record.Consent)
+	}
+}
+
+// TestNonInteractiveCandidateConsentKeepsFlagContract is the 0428-292
+// non-interactive delta guard: with a piped (non-terminal) reader, with
+// --no-input, and with no prompt consumed at all, the prompt path must not read
+// or bind anything and must keep printing the exact re-run-with-flag
+// instruction, and the write boundary must fail closed exactly as before.
+func TestNonInteractiveCandidateConsentKeepsFlagContract(t *testing.T) {
+	withNonInteractiveCandidateStdin(t)
+	r := repoCandidateFixture(t)
+	submission, _ := candidateSubmissionForResolvedApp(context.Background(), r)
+	digest := delivery.CandidateConsentDigest(submission)
+
+	// Non-interactive stdin (the `baha app apply | ...` / CI shape): the exact
+	// flag instruction must print and nothing may bind, even when a "y" answer
+	// is queued on the prompt seam (an installed seam must not turn a
+	// non-interactive invocation interactive).
+	var pipedOut strings.Builder
+	ctxPiped := context.Background()
+	if got := promptConfirmCandidateSubmissionInput(ctxPiped, r, strings.NewReader("y\n"), &pipedOut); got != "" {
+		t.Fatalf("piped stdin returned consent: %q", got)
+	}
+	if pipedOut.String() == "" {
+		t.Fatal("piped stdin lost the candidate review block")
+	}
+	if !strings.Contains(pipedOut.String(), "Re-run with --confirm-candidate "+digest) {
+		t.Fatalf("piped stdin lost the exact flag instruction: %q", pipedOut.String())
+	}
+	if _, err := recordDeploymentBeforeMutation(ctxPiped, r, "applying", candidateConsentOverride(ctxPiped)); !errors.Is(err, errConsentRequiredForCandidateSubmission) {
+		t.Fatalf("piped stdin must fail closed: %v", err)
+	}
+
+	// Machine/non-interactive context must never reach the prompt at all or
+	// receive a digest.
+	ctxNoInput := machineNoninteractiveContext(context.Background())
+	var discarded strings.Builder
+	stdin, feed := withTerminalStdinFake(t)
+	feed("y\n")
+	if got := promptConfirmCandidateSubmissionInput(ctxNoInput, r, stdin, &discarded); got != "" {
+		t.Fatalf("--no-input returned consent: %q", got)
+	}
+	if got := candidateConsentOverride(ctxNoInput); got != "" {
+		t.Fatal("--no-input carried interactive candidate consent")
+	}
+	if strings.Contains(discarded.String(), "[y/N]") {
+		t.Fatalf("--no-input reached the interactive bind prompt: %q", discarded.String())
+	}
+}
+
+// TestPrepareApplicationApplyArgsCarriesConfirmCandidateFlag is the 0428-292
+// internal-caller regression: the shared lifecycle argument preparer keeps the
+// documented --confirm-candidate option functional for internal callers (it is
+// stripped from the args and carried on the context), an absent flag stays a
+// fail-closed no-op, and memory-preflight args are preserved.
+func TestPrepareApplicationApplyArgsCarriesConfirmCandidateFlag(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	ctx, rest := prepareApplicationApplyArgs(context.Background(), []string{"--skip-memory-preflight", "--confirm-candidate", digest})
+	if candidateConsentOverride(ctx) != digest {
+		t.Fatalf("flag digest not carried: %q", candidateConsentOverride(ctx))
+	}
+	if len(rest) != 1 || rest[0] != "--skip-memory-preflight" {
+		t.Fatalf("args after strip = %v", rest)
+	}
+	ctx, rest = prepareApplicationApplyArgs(context.Background(), []string{"myapp"})
+	if candidateConsentOverride(ctx) != "" {
+		t.Fatal("absent flag must stay a no-op")
+	}
+	if len(rest) != 1 || rest[0] != "myapp" {
+		t.Fatalf("args changed without a flag: %v", rest)
+	}
+}
+
+// TestCandidateConsentBindsCurrentDesiredStateNotStoredRecord is the 0428-292
+// freshness regression at the choke point itself. The confirmation (CLI flag or
+// interactive "y" in the same invocation) binds the EXACT desired state the
+// operator reviewed at the prompt, which promptConfirmCandidateSubmission
+// derives from repositoryDesiredStateFingerprint — never the persisted
+// record's stored digest. The test proves both sides of that equality: with an
+// unchanged source the record-digest equals the fingerprint, so a
+// fingerprint-derived confirmation binds; after the source content changes
+// between review and write, the earlier confirmation must fail closed with the
+// CURRENT digest surfaced, and only a fresh confirmation of that current
+// fingerprint binds the changed submission.
+func TestCandidateConsentBindsCurrentDesiredStateNotStoredRecord(t *testing.T) {
+	withNonInteractiveCandidateStdin(t)
+	// Every confirmation here is the explicit --confirm-candidate form; the
+	// test never answers a prompt.
+	r := repoCandidateFixture(t)
+	fingerprint, err := repositoryDesiredStateFingerprint(context.Background(), r)
+	if err != nil || fingerprint == "" {
+		t.Fatalf("fixture repository fingerprint: %v", err)
+	}
+	if r.DeploymentRecord == nil || r.DeploymentRecord.Source.Digest != fingerprint {
+		t.Fatalf("fixture record digest %v != fingerprint %q", r.DeploymentRecord, fingerprint)
+	}
+	reviewedSubmission, _ := candidateSubmissionForResolvedApp(context.Background(), r)
+	reviewedDigest := delivery.CandidateConsentDigest(reviewedSubmission)
+
+	// Unchanged source: a fingerprint-derived confirmation binds the submission.
+	ctxOK := withCandidateConsentDigest(context.Background(), reviewedDigest)
+	record, err := recordDeploymentBeforeMutation(ctxOK, r, "applying", reviewedDigest)
+	if err != nil {
+		t.Fatalf("unchanged-source confirmation rejected: %v", err)
+	}
+	if record.Consent == nil || record.Consent.Digest != reviewedDigest {
+		t.Fatalf("bound consent %v != reviewed digest %q", record.Consent, reviewedDigest)
+	}
+
+	// The source changes AFTER the operator reviewed the candidate (a new
+	// commit in the working tree). The earlier confirmation must never bind it.
+	// An untracked change is fingerprinted exactly like a commit:
+	// repositoryTrackedAndUntrackedFiles feeds it into
+	// repositoryDesiredStateFingerprint, the one helper both the prompt and the
+	// write boundary run.
+	scratch := filepath.Join(r.repositoryRoot(), "candidate-consent-after-review.txt")
+	if err := os.WriteFile(scratch, []byte("changed after review\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(scratch) })
+	updated, loadErr := deployment.LoadDeploymentRecord(r.DeploymentIdentity)
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	r.DeploymentRecord = &updated
+	changedFingerprint, err := repositoryDesiredStateFingerprint(context.Background(), r)
+	if err != nil || changedFingerprint == "" || changedFingerprint == fingerprint {
+		t.Fatalf("source change did not move the fingerprint: %q vs %q (%v)", changedFingerprint, fingerprint, err)
+	}
+	changedSubmission := reviewedSubmission
+	changedSubmission.SourceRevision = changedFingerprint
+	currentDigest := delivery.CandidateConsentDigest(changedSubmission)
+	if currentDigest == "" || currentDigest == reviewedDigest {
+		t.Fatal("counter-probe digest collides with the reviewed digest")
+	}
+	// counterexample: the candidate submission digest binds the submission
+	// STRUCT, so two different SourceRevision values must never collide.
+	if delivery.CandidateConsentDigest(delivery.CandidateSubmission{
+		ContractVersion: delivery.CandidateContractVersion, SourceRevision: strings.Repeat("b", 64),
+	}) == delivery.CandidateConsentDigest(delivery.CandidateSubmission{
+		ContractVersion: delivery.CandidateContractVersion, SourceRevision: strings.Repeat("c", 64),
+	}) {
+		t.Fatal("counter-probe digest collides")
+	}
+	// A confirmation of the STALE reviewed digest must not bind the changed source.
+	ctxStale := withCandidateConsentDigest(context.Background(), reviewedDigest)
+	if _, err := recordDeploymentBeforeMutation(ctxStale, r, "applying", reviewedDigest); !errors.Is(err, errCandidateConsentDigestMismatch) {
+		t.Fatalf("stale confirmation bound a changed submission: %v", err)
+	} else if got := candidateConsentDigestFromError(err); got != currentDigest {
+		t.Fatalf("mismatch error must surface the current digest %q, got %q", currentDigest, got)
+	}
+	// The confirmation of the CURRENT fingerprint binds the changed submission.
+	ctxCurrent := withCandidateConsentDigest(context.Background(), currentDigest)
+	record, err = recordDeploymentBeforeMutation(ctxCurrent, r, "applying", currentDigest)
+	if err != nil {
+		t.Fatalf("current fingerprint digest rejected: %v", err)
+	}
+	if record.Consent == nil || record.Consent.Digest != currentDigest {
+		t.Fatalf("bound consent %v != current digest %q", record.Consent, currentDigest)
+	}
+}
+
+// withInteractiveCandidateStdin makes this test's process look interactive to
+// the bind gate (production pins this to a terminal os.Stdin).
+func withInteractiveCandidateStdin(t *testing.T) {
+	t.Helper()
+	previous := interactiveCandidateStdin
+	interactiveCandidateStdin = func() bool { return true }
+	t.Cleanup(func() { interactiveCandidateStdin = previous })
+}
+
+// withTerminalStdinFake makes a fresh pipe the process os.Stdin and returns the
+// production-shaped CLI-boundary reader over it (terminalStdinReader: the typed
+// wrapper withApplicationInput threads through the lifecycle) plus a feed func.
+// Together with withInteractiveCandidateStdin this reproduces the real terminal
+// shape: the interactivity seam says "terminal stdin" AND the threaded reader
+// IS that stdin file, so the bind question is reachable exactly as on a
+// keyboard.
+func withTerminalStdinFake(t *testing.T) (*terminalStdinReader, func(string)) {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stdin
+	os.Stdin = reader
+	t.Cleanup(func() {
+		os.Stdin = previous
+		_ = reader.Close()
+		_ = writer.Close()
+	})
+	return &terminalStdinReader{Reader: bufio.NewReader(reader), File: reader}, func(answer string) {
+		t.Helper()
+		if _, err := writer.Write([]byte(answer)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// withNonInteractiveCandidateStdin pins the production shape: the bind prompt is
+// only ever reachable through a terminal os.Stdin, so a *bytes.Buffer that
+// happens to satisfy readerIsTerminal (the internal-input-resolver seam) must
+// never receive an interactive question.
+func withNonInteractiveCandidateStdin(t *testing.T) {
+	t.Helper()
+	previous := interactiveCandidateStdin
+	interactiveCandidateStdin = func() bool { return false }
+	t.Cleanup(func() { interactiveCandidateStdin = previous })
+}
+
+// TestQueuedNonTerminalReaderNeverGrantsBindConsent is the negative regression:
+// the process stdin is a terminal (the
+// seam reports interactive), while the reader threaded through the lifecycle
+// context is a DIFFERENT buffered stream whose queue already holds "y" — the
+// shape of an internal input-resolver seam or a pre-seeded pipe. That queued
+// answer is not operator consent: the bind question must not be answered from
+// it, no digest may be returned, and the write boundary must fail closed.
+func TestQueuedNonTerminalReaderNeverGrantsBindConsent(t *testing.T) {
+	withInteractiveCandidateStdin(t)
+	r := repoCandidateFixture(t)
+	var out strings.Builder
+	// in: the production threaded shape (withApplicationInput yields a
+	// bufio.Reader) over a foreign pipe that already contains "y" — the stream
+	// is NOT the typed terminal wrapper, so the prompt must refuse it and return
+	// no consent.
+	queued := bufio.NewReader(interactiveBindReader(t, "y\n"))
+	if got := promptConfirmCandidateSubmissionInput(context.Background(), r, queued, &out); got != "" {
+		t.Fatalf("a queued non-terminal 'y' returned consent, got digest %q", got)
+	}
+	if _, err := recordDeploymentBeforeMutation(context.Background(), r, "applying", ""); err == nil {
+		t.Fatal("write without consent must fail closed after a refused non-terminal reader")
+	}
+	// The fail-closed re-run-with-flag contract is intact (no silent bind).
+	if !strings.Contains(out.String(), "--confirm-candidate") {
+		t.Fatalf("refused route must keep the --confirm-candidate contract; output=%q", out.String())
+	}
+}
+
+// TestWithApplicationInputPreservesTerminalIdentity locks the reader-identity
+// contract the bind prompt depends on: withApplicationInput preserves an
+// already-buffered terminal wrapper, while a non-terminal reader never enters
+// the context at all.
+func TestWithApplicationInputPreservesTerminalIdentity(t *testing.T) {
+	withInteractiveCandidateStdin(t)
+	previous := os.Stdin
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		os.Stdin = previous
+		_ = reader.Close()
+		_ = writer.Close()
+	})
+	// (a) terminal-shaped stdin file threaded twice: the SAME bufio.Reader must
+	// come back, and it must remain the same terminal stream.
+	os.Stdin = reader
+	buffered := &terminalStdinReader{Reader: bufio.NewReader(os.Stdin), File: os.Stdin}
+	ctx := withApplicationInput(context.Background(), buffered)
+	got, ok := ctx.Value(applicationInputKey{}).(*terminalStdinReader)
+	if !ok || got != buffered {
+		t.Fatal("withApplicationInput must thread the typed terminal wrapper as-is (identity + no forked buffering)")
+	}
+	if got.File != os.Stdin || got.Reader == nil || !interactiveCandidatePromptAllowed(context.Background(), got) {
+		t.Fatal("the threaded prompt must retain the terminal stdin identity")
+	}
+	if !interactiveCandidatePromptAllowed(context.Background(), os.Stdin) {
+		t.Fatal("the canonical terminal stdin must satisfy the prompt check")
+	}
+	// (b) a foreign pipe stream: withApplicationInput must never thread it (the
+	// *os.File arm requires the exact os.Stdin file; a pipe is foreign). The
+	// readerIsTerminal heuristic still calls it interactive, so only the typed
+	// terminal wrapper may carry input into the consent prompt.
+	foreign := strings.NewReader("y\n")
+	if !readerIsTerminal(foreign) {
+		t.Fatal("fixture: the heuristic reports any non-*os.File reader as terminal")
+	}
+	ctx2 := withApplicationInput(context.Background(), foreign)
+	if _, leaked := ctx2.Value(applicationInputKey{}).(io.Reader); leaked {
+		t.Fatal("a non-file stream must never become the application input")
+	}
+
+	_ = writer
+}
+
+// TestRemoteApplyRouteKeepsExplicitDigestHandoff locks the remote 'app up'
+// route contract: Core displays the exact candidate hash and accepts consent
+// only when the management client supplies that digest on the accepted retry.
+// Core never consumes its own terminal input. Missing consent remains fail-closed.
+func TestRemoteApplyRouteKeepsExplicitDigestHandoff(t *testing.T) {
+	r := repoCandidateFixture(t)
+	t.Chdir(r.repositoryRoot())
+	ctx, core, _ := remoteApplicationCoreFixture(t)
+	remote := r
+	remote.Target = core
+	remote.TargetStateRoot = r.TargetStateRoot
+	if remote.DeploymentRecord == nil {
+		t.Fatal("fixture has no baseline deployment record")
+	}
+	if err := deployment.SaveDeploymentRecord(*remote.DeploymentRecord); err != nil {
+		t.Fatalf("save baseline deployment record: %v", err)
+	}
+
+	// (a) absent a client-accepted digest, the remote challenge stays display-only
+	// and the write boundary fails closed for this candidate.
+	var discarded strings.Builder
+	promptConfirmCandidateSubmissionDisplayOnly(ctx, remote, &discarded)
+	if !strings.Contains(discarded.String(), "--confirm-candidate") {
+		t.Fatalf("non-interactive remote route lost the --confirm-candidate contract: %q", discarded.String())
+	}
+	if _, err := recordDeploymentBeforeMutation(ctx, remote, "applying", ""); err == nil {
+		t.Fatal("remote apply without consent must fail closed")
+	}
+	if strings.Contains(discarded.String(), "Bind this exact candidate") {
+		t.Fatal("the bind question must not be asked on a non-terminal stdin")
+	}
+
+	// The management CLI's accepted challenge retry supplies the exact digest.
+	// Reproduce that explicit handoff at the Core route and verify persistence.
+	record, err := deployment.LoadDeploymentRecord(remote.DeploymentIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Consent = nil
+	record.Observed = deployment.ObservedDeployment{State: "pending"}
+	if err := deployment.SaveDeploymentRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	routed := remote
+	reloaded, err := deployment.LoadDeploymentRecord(remote.DeploymentIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routed.DeploymentRecord = &reloaded
+	submission, _ := candidateSubmissionForResolvedApp(ctx, routed)
+	want := delivery.CandidateConsentDigest(submission)
+	accepted := withCandidateConsentDigest(ctx, want)
+	var routeOut strings.Builder
+	promptConfirmCandidateSubmissionDisplayOnly(accepted, routed, &routeOut)
+	if strings.Contains(routeOut.String(), "[y/N]") {
+		t.Fatalf("Core unexpectedly consumed interactive terminal consent: %q", routeOut.String())
+	}
+	if !strings.Contains(routeOut.String(), want) {
+		t.Fatalf("remote challenge did not display the accepted candidate digest: %q", routeOut.String())
+	}
+	if _, err := recordDeploymentBeforeMutation(accepted, routed, "applying", candidateConsentOverride(accepted)); err != nil {
+		t.Fatalf("Core rejected the exact digest accepted by the management client: %v", err)
+	}
+	applied, err := deployment.LoadDeploymentRecord(routed.DeploymentIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied.Consent == nil || applied.Consent.By != "operator" || applied.Consent.Digest != want {
+		t.Fatalf("remote write did not persist the explicit accepted digest: %+v", applied.Consent)
+	}
+}
+
+// TestInlineConsentIsInvocationScoped proves the prompt returns consent only
+// to the call that asked for it; no package-global value can survive or leak
+// into another application invocation.
+func TestInlineConsentIsInvocationScoped(t *testing.T) {
+	withInteractiveCandidateStdin(t)
+	r := repoCandidateFixture(t)
+	stdin, feed := withTerminalStdinFake(t)
+	feed("y\nn\n")
+	first := promptConfirmCandidateSubmissionInput(context.Background(), r, stdin, &strings.Builder{})
+	if first == "" {
+		t.Fatal("first invocation did not receive its affirmative digest")
+	}
+	second := promptConfirmCandidateSubmissionInput(context.Background(), r, stdin, &strings.Builder{})
+	if second != "" {
+		t.Fatalf("second invocation unexpectedly inherited the earlier confirmation: %q", second)
+	}
+	if _, err := recordDeploymentBeforeMutation(context.Background(), r, "applying", second); !errors.Is(err, errConsentRequiredForCandidateSubmission) {
+		t.Fatalf("a refused second invocation did not fail closed: %v", err)
+	}
+
+	explicit := strings.Repeat("a", 64)
+	ctx := withCandidateConsentDigest(context.Background(), explicit)
+	if got := promptConfirmCandidateSubmissionInput(ctx, r, stdin, &strings.Builder{}); got != explicit {
+		t.Fatalf("explicit confirmation was not carried to the write call: %q", got)
 	}
 }

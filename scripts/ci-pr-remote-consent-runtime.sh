@@ -25,7 +25,14 @@ binary="$RUNNER_TEMP/baseharbor-node-connector"
 echo "BASEHARBOR_TEST_CONNECTOR_BIN=$binary" >> "$GITHUB_ENV"
 
 "$runtime" pull docker.io/library/alpine:3.23
-image="$("$runtime" image inspect docker.io/library/alpine:3.23 --format '{{index .RepoDigests 0}}')"
-[[ "$image" =~ ^docker\.io/library/alpine@sha256:[0-9a-f]{64}$ ]]
+raw_image="$("$runtime" image inspect docker.io/library/alpine:3.23 --format '{{index .RepoDigests 0}}')"
+if [[ "$raw_image" =~ ^alpine@sha256:[0-9a-f]{64}$ ]]; then
+  image="docker.io/library/$raw_image"
+elif [[ "$raw_image" =~ ^docker\.io/library/alpine@sha256:[0-9a-f]{64}$ ]]; then
+  image="$raw_image"
+else
+  echo "unexpected Alpine repository digest from $runtime: $raw_image" >&2
+  exit 1
+fi
 echo "BASEHARBOR_CONNECTOR_RUNTIME_IMAGE=$image" >> "$GITHUB_ENV"
 echo "Remote consent runtime image: $image" >> "$GITHUB_STEP_SUMMARY"

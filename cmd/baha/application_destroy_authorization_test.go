@@ -134,7 +134,7 @@ func TestApplicationDestructionRequiresCurrentOuterScopeAndSeparateDataConsent(t
 func TestApplicationDestroyUsesShortPlanAndSingleInteractiveApproval(t *testing.T) {
 	r := retainedNativeBackendFixture(t)
 	var out bytes.Buffer
-	ctx := withApplicationInput(testOperatorContext(t.Context()), strings.NewReader("y\n"))
+	ctx := withInteractiveApplicationInput(testOperatorContext(t.Context()), strings.NewReader("y\n"))
 	if _, err := authorizeApplicationDestruction(ctx, r, true, &out); err != nil {
 		t.Fatalf("interactive approval did not authorize the current plan: %v\n%s", err, out.String())
 	}

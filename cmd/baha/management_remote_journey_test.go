@@ -459,6 +459,31 @@ func TestRemoteRepositorySourceChangeCannotReuseCombinedConfirmation(t *testing.
 	}
 }
 
+func TestRemoteApplyAcknowledgesExactCandidateDigestOnCurrentInvocation(t *testing.T) {
+	ctx, _, f := remoteJourneyFixture(t)
+	ctx = cli.WithOutputOptions(ctx, cli.OutputOptions{Plain: true})
+	previousInput := runtimeInput
+	runtimeInput = strings.NewReader("y\n")
+	t.Cleanup(func() { runtimeInput = previousInput })
+	var output, errorsOut bytes.Buffer
+	if err := appApplyCommand(application.DefaultStore()).Run(ctx, nil, &output, &errorsOut); err != nil {
+		t.Fatalf("remote app apply did not finish after candidate consent: %v\n%s\n%s", err, output.String(), errorsOut.String())
+	}
+	text := output.String() + errorsOut.String()
+	wantDigest := strings.Repeat("a", 64)
+	digestIndex := strings.Index(text, "Source SHA-256: "+wantDigest)
+	confirmationIndex := strings.Index(text, "[y/N]")
+	if digestIndex < 0 || confirmationIndex < 0 || digestIndex >= confirmationIndex ||
+		!strings.Contains(text, "Set up postgres") || strings.Count(text, "[y/N]") != 1 {
+		t.Fatalf("remote CLI did not show and accept one exact candidate challenge: %s", text)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.applyCalls != 2 || f.applied != 1 {
+		t.Fatalf("candidate consent did not authorize exactly the challenged retry: applyCalls=%d applied=%d operations=%v", f.applyCalls, f.applied, f.operations)
+	}
+}
+
 func TestRemoteRepositoryResumeShowsServicesBeforeSingleSourceConfirmation(t *testing.T) {
 	ctx, _, f := remoteJourneyFixture(t)
 	f.noProviderChanges = true
