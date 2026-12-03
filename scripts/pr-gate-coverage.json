@@ -1864,6 +1864,15 @@
       "runtime_specific": true
     },
     {
+      "id": "source.cmd_baha_ux_go",
+      "path": "cmd/baha/ux.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd.baha.mcp.go",
       "path": "cmd/baha/mcp.go",
       "surfaces": [
@@ -4258,6 +4267,7 @@
         "source.cmd.baha.local.workload.authority.go",
         "source.cmd.baha.local.workload.authority.test.go",
         "source.cmd.baha.main.go",
+        "source.cmd_baha_ux_go",
         "source.cmd.baha.app.broker.diagnostics.test.go",
         "source.cmd.baha.app.workload.ports.go",
         "source.cmd.baha.workload.port.local.regression.test.go",
@@ -4288,6 +4298,7 @@
         "source.cmd.baha.local.workload.authority.go",
         "source.cmd.baha.local.workload.authority.test.go",
         "source.cmd.baha.main.go",
+        "source.cmd_baha_ux_go",
         "source.cmd.baha.app.broker.diagnostics.test.go",
         "source.cmd.baha.app.workload.ports.go",
         "source.cmd.baha.workload.port.local.regression.test.go",
