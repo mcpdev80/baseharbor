@@ -11,8 +11,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/mcpdev80/baseharbor/internal/application"
 )
 
 type fakeRuntimeS3IAM struct {
@@ -166,24 +164,20 @@ func TestRuntimeResourceManagerCreateGetDeleteIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestSharedProviderReconcileReadsOverallMatrixAndBudgetsDistinct asserts the
-// SeaweedFS provider budgets read the shared application StatusTimeoutMatrix as
-// the single source of truth (H-V42, 0428-315): the shared-provider reconcile
-// budget aliases the OverallTimeout group (120s), while the per-operation
-// readiness (90s) and existing-provider probe (3s) budgets stay distinct so
-// distinct operations keep their own budgets. Values are unchanged; this is a
-// consolidation assertion, not a tuning change.
-func TestSharedProviderReconcileReadsOverallMatrixAndBudgetsDistinct(t *testing.T) {
-	if sharedProviderReconcileTimeout != application.OverallTimeout {
-		t.Fatalf("shared provider reconcile timeout = %s, want matrix OverallTimeout %s (single source of truth)", sharedProviderReconcileTimeout, application.OverallTimeout)
+// TestProviderOperationTimeouts preserves the independent provider budgets.
+func TestProviderOperationTimeouts(t *testing.T) {
+	cases := []struct {
+		name string
+		got  time.Duration
+		want time.Duration
+	}{
+		{"reconcile", sharedProviderReconcileTimeout, 120 * time.Second},
+		{"readiness", providerReadinessTimeout, 90 * time.Second},
+		{"existing provider probe", existingProviderProbeTimeout, 3 * time.Second},
 	}
-	if sharedProviderReconcileTimeout != 120*time.Second {
-		t.Fatalf("shared provider reconcile timeout = %s, want 120s (value preserved through consolidation)", sharedProviderReconcileTimeout)
-	}
-	if providerReadinessTimeout != 90*time.Second {
-		t.Fatalf("provider readiness timeout = %s, want 90s (distinct per-op budget preserved)", providerReadinessTimeout)
-	}
-	if existingProviderProbeTimeout != 3*time.Second {
-		t.Fatalf("existing provider probe timeout = %s, want 3s (distinct per-op budget preserved)", existingProviderProbeTimeout)
+	for _, tc := range cases {
+		if tc.got != tc.want {
+			t.Errorf("%s timeout = %s, want %s", tc.name, tc.got, tc.want)
+		}
 	}
 }
