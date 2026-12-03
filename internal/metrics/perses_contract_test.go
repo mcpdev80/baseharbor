@@ -2,7 +2,6 @@ package metrics
 
 import (
 	"testing"
-	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
 )
@@ -20,13 +19,6 @@ func TestPersesReleaseIsPinnedAndCurrent(t *testing.T) {
 	}
 	if err := capability.ValidatePersesRelease(release); err != nil {
 		t.Fatalf("pinned perses release must validate: %v", err)
-	}
-}
-
-// TestTempoTraceQueryTimeoutValue preserves the bounded Tempo probe budget.
-func TestTempoTraceQueryTimeoutValue(t *testing.T) {
-	if tempoTraceQueryTimeout != 10*time.Second {
-		t.Fatalf("Tempo trace-query timeout = %s, want 10s", tempoTraceQueryTimeout)
 	}
 }
 

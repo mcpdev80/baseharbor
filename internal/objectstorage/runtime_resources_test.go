@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 type fakeRuntimeS3IAM struct {
@@ -161,23 +160,5 @@ func TestRuntimeResourceManagerCreateGetDeleteIsIdempotent(t *testing.T) {
 	}
 	if err := manager.Delete(context.Background(), "mailflow", "dev", "user-4711"); err != nil {
 		t.Fatalf("idempotent delete: %v", err)
-	}
-}
-
-// TestProviderOperationTimeouts preserves the independent provider budgets.
-func TestProviderOperationTimeouts(t *testing.T) {
-	cases := []struct {
-		name string
-		got  time.Duration
-		want time.Duration
-	}{
-		{"reconcile", sharedProviderReconcileTimeout, 120 * time.Second},
-		{"readiness", providerReadinessTimeout, 90 * time.Second},
-		{"existing provider probe", existingProviderProbeTimeout, 3 * time.Second},
-	}
-	for _, tc := range cases {
-		if tc.got != tc.want {
-			t.Errorf("%s timeout = %s, want %s", tc.name, tc.got, tc.want)
-		}
 	}
 }

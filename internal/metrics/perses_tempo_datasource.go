@@ -62,8 +62,7 @@ const (
 	PersesTempoTraceQueryPath = "/api/search"
 )
 
-// tempoTraceQueryTimeout bounds Tempo trace-query probes used by the datasource
-// and its verification path. It is independent of application-status budgets.
+// tempoTraceQueryTimeout bounds one real trace-query probe.
 const tempoTraceQueryTimeout = 10 * time.Second
 
 // PersesTempoResource is the native Perses Datasource resource BaseHarbor

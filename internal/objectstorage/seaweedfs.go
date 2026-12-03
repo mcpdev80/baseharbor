@@ -29,8 +29,6 @@ const (
 	ProviderNetwork = "baseharbor-object-storage"
 	ProviderImage   = "docker.io/chrislusf/seaweedfs:4.47"
 
-	// These are provider-operation budgets, independent from application
-	// status collection even where their current durations match.
 	sharedProviderReconcileTimeout = 120 * time.Second
 	providerReadinessTimeout       = 90 * time.Second
 	existingProviderProbeTimeout   = 3 * time.Second
