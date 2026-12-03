@@ -381,6 +381,13 @@ func TestGuidedExecExit2Passthrough(t *testing.T) {
 	if !strings.Contains(marker.Err.Error(), "2") {
 		t.Fatalf("the child status must survive in the message: %s", marker.Err.Error())
 	}
+	usageFailure := usageError("unknown option", "Run 'baha app exec --help' for usage.")
+	if got := cli.ExitCode(usageFailure); got != 2 {
+		t.Fatalf("a BaseHarbor usage error keeps exit code 2: got %d want 2", got)
+	}
+	if cli.IsPresented(usageFailure) {
+		t.Fatal("a BaseHarbor usage error must remain distinguishable from the presented child failure")
+	}
 }
 
 func TestGuidedExecNonInteractiveAmbiguityFailsClosed(t *testing.T) {
