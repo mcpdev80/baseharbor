@@ -454,19 +454,7 @@ func writeWrapped(w io.Writer, text string, width int, prefix string) {
 }
 
 func SuggestClosest(input string, candidates []string) string {
-	best := ""
-	bestDistance := 3
-	for _, candidate := range candidates {
-		distance := levenshtein(strings.ToLower(input), strings.ToLower(candidate))
-		if distance < bestDistance {
-			bestDistance = distance
-			best = candidate
-		}
-	}
-	if bestDistance <= 2 {
-		return best
-	}
-	return ""
+	return nearest(input, candidates, 2)
 }
 
 // buildUnknownCommandHint produces the "Did you mean ... / Run --help" hint for

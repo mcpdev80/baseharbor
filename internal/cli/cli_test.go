@@ -77,16 +77,6 @@ func TestUnknownCommandUnderRunnableParentFailsExit2(t *testing.T) {
 	}
 }
 
-func TestUnknownCommandUnderRunnableParentRejectsDirectCall(t *testing.T) {
-	// The guard that turns a children+Run dispatch into a UsageError must be a
-	// hard registration contract: a Command with both children and a Run func is
-	// rejected the moment it is treated as a leaf.
-	_ = &Command{Name: "baha", Run: func(context.Context, []string, io.Writer, io.Writer) error { return nil }, Children: []*Command{{Name: "app"}}}
-
-	_ = SuggestClosest("statsu", []string{"status", "doctor"})
-	return
-}
-
 // TestRunnableParentGuardIsExecutableRegression asserts the runnable-parent
 // guard as an executable regression: a parent carrying both children and a Run
 // func must fail an unknown subcommand with a UsageError (exit 2) plus a
@@ -127,6 +117,12 @@ func TestRunnableParentGuardIsExecutableRegression(t *testing.T) {
 func TestSuggestClosestSharesDistanceAndOrdering(t *testing.T) {
 	if got := SuggestClosest("statsu", []string{"status", "doctor"}); got != "status" {
 		t.Fatalf("SuggestClosest did not return the nearest match, got %q", got)
+	}
+	if got := SuggestClosest("cat", []string{"bat", "hat"}); got != "bat" {
+		t.Fatalf("SuggestClosest should resolve equal-distance matches deterministically, got %q", got)
+	}
+	if got := SuggestClosest("cat", []string{"hat", "bat"}); got != "bat" {
+		t.Fatalf("SuggestClosest changed its equal-distance choice with candidate order, got %q", got)
 	}
 	if got := SuggestClosest("zzzzz", []string{"status", "doctor"}); got != "" {
 		t.Fatalf("SuggestClosest must return empty for no close match, got %q", got)
