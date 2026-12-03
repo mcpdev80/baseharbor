@@ -15,6 +15,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 // TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners is the
@@ -137,18 +138,42 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 		t.Fatal("precondition: the interrupted apply retained no provider owner")
 	}
 
-	// (3) The ownership preflight seam that failed in the transcript must
-	// reconcile the never-realized, unbound owners instead of refusing, and it
-	// must persist that reconciliation so EVERY later surface — app list, app
-	// status, the destroy mutation seam's consumer revalidation — sees the
-	// same canonical registry. On baseline this step fails with the exact
-	// reported ownership error (red proof).
-	if err := checkRetainedApplicationProviderOwnership(context.Background(), resolved); err != nil {
+	// (3) An unavailable runtime inventory must not be mistaken for absence.
+	// The failed apply's unbound registry owner is preserved until the exact
+	// application project can be inventoried successfully.
+	previousRuntime := retainedProviderRuntimeForApplication
+	t.Cleanup(func() { retainedProviderRuntimeForApplication = previousRuntime })
+	retainedProviderRuntimeForApplication = func(context.Context, resolvedApplication) (bhruntime.RuntimeProvider, error) {
+		return nil, errors.New("runtime inventory unavailable")
+	}
+	if err := checkRetainedApplicationProviderOwnership(context.Background(), resolved); err == nil {
+		t.Fatal("runtime detection failure must not verify an absent retained owner")
+	} else {
 		var structured *machine.Error
-		if errors.As(err, &structured) && structured.CauseCode == "retained_provider_ownership_unverified" {
-			t.Fatalf("baseline reproduction of the reported ownership refusal: %v", err)
+		if !errors.As(err, &structured) || structured.CauseCode != "retained_provider_ownership_unverified" {
+			t.Fatalf("runtime detection failure lost the ownership refusal: %v", err)
 		}
-		t.Fatalf("retained provider ownership must reconcile the never-realized owners, got: %v", err)
+	}
+	stillRetained, err := (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
+	if err != nil {
+		t.Fatalf("reload registry after failed inventory: %v", err)
+	}
+	if len(stillRetained.Instances) != len(registry.Instances) {
+		t.Fatalf("failed inventory changed provider owners: before=%d after=%d", len(registry.Instances), len(stillRetained.Instances))
+	}
+
+	// (4) Successful inventory of the exact app project proves it is empty;
+	// only then may the interrupted first-apply owner be reclaimed.
+	var inventoriedProject string
+	retainedProviderRuntimeForApplication = func(context.Context, resolvedApplication) (bhruntime.RuntimeProvider, error) {
+		return &retainedOwnerInventoryRuntime{project: &inventoriedProject}, nil
+	}
+	if err := checkRetainedApplicationProviderOwnership(context.Background(), resolved); err != nil {
+		t.Fatalf("retained provider ownership should reconcile after successful empty inventory, got: %v", err)
+	}
+	wantProject := application.RuntimeFilesFor(resolved.Store, resolved.Manifest).Project
+	if inventoriedProject != wantProject {
+		t.Fatalf("absence inventory project=%q, want exact app project %q", inventoriedProject, wantProject)
 	}
 	reconciled, err := (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
 	if err != nil {
@@ -161,7 +186,7 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 		}
 	}
 
-	// (4) The interrupted FIRST apply left no last-applied reference, so the
+	// (5) The interrupted FIRST apply left no last-applied reference, so the
 	// stale-applied guard must not refuse the recovery destroy (a record that
 	// never applied cannot be "stale").
 	record, err = deployment.LoadDeploymentRecord(resolved.DeploymentIdentity)
@@ -176,7 +201,7 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 		t.Fatalf("the interrupted first-apply record must not block recovery destroy: %v", err)
 	}
 
-	// (4) The real CLI destroy must succeed. On baseline this is the exact
+	// (6) The real CLI destroy must succeed. On baseline this is the exact
 	// reported failure: "nothing was deleted (retained provider ownership:
 	// Retained provider ownership could not be verified...)" with rc!=0.
 	var out, errOut bytes.Buffer
@@ -269,6 +294,32 @@ func TestW128SharedOnlyFailedApplyDestroyNeedsNoRuntime(t *testing.T) {
 	if !shared {
 		t.Fatal("ownership reconciliation removed the shared provider infrastructure owner")
 	}
+}
+
+type retainedOwnerInventoryRuntime struct {
+	bhruntime.RuntimeProvider
+	project *string
+}
+
+func (r *retainedOwnerInventoryRuntime) Kind() bhruntime.ProviderKind {
+	return bhruntime.ProviderDocker
+}
+
+func (r *retainedOwnerInventoryRuntime) Descriptor() bhruntime.ProviderDescriptor {
+	return bhruntime.ProviderDescriptor{
+		Kind:            bhruntime.ProviderDocker,
+		ContractVersion: bhruntime.RuntimeProviderContractVersion,
+		Capabilities:    bhruntime.ProviderCapabilities{ResourceOwnership: true},
+	}
+}
+
+func (r *retainedOwnerInventoryRuntime) Capabilities() bhruntime.ProviderCapabilities {
+	return r.Descriptor().Capabilities
+}
+
+func (r *retainedOwnerInventoryRuntime) ListOwnedProjectResources(_ context.Context, project string) ([]bhruntime.ProjectResource, error) {
+	*r.project = project
+	return []bhruntime.ProjectResource{}, nil
 }
 
 func isMissingDeploymentRecord(err error) bool {

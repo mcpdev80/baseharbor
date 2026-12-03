@@ -389,7 +389,7 @@ func checkRetainedApplicationProviderOwnership(ctx context.Context, resolved res
 					if errors.As(err, &ambiguous) && ambiguous.CauseCode == "retained_provider_ownership_unverified" {
 						return err
 					}
-					continue
+					return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: instance.ID, Message: "Retained provider ownership could not be verified through its canonical deployment and native renderer.", Next: "Inspect the existing owner and retry; runtime and data ownership remain available.", Cause: err}
 				}
 				if absent {
 					// Verified never-realized owner of an interrupted first
@@ -428,65 +428,55 @@ func resolvedRuntimeProjectionAbsent(resolved resolvedApplication) bool {
 	return errors.Is(err, application.ErrRuntimeNotApplied)
 }
 
-// retainedProviderOwnershipVerifiedAbsent decides whether one retained,
-// unbound application owner is a VERIFIED never-realized intention. A
-// provider whose realization would be detectable through the native renderer
-// is never absent here: detection failure is ambiguous and the caller keeps
-// the fail-closed refusal, so an owner that ever ran can never be reclaimed
-// by this seam.
+var retainedProviderRuntimeForApplication = func(ctx context.Context, resolved resolvedApplication) (bhruntime.RuntimeProvider, error) {
+	return detectRuntimeForApplication(ctx, resolved, bhruntime.CapabilityResourceOwnership)
+}
+
+// retainedProviderOwnershipVerifiedAbsent proves absence through a successful
+// runtime inventory scoped to the canonical application project or selected
+// provider resources.
 func retainedProviderOwnershipVerifiedAbsent(ctx context.Context, resolved resolvedApplication, instance capability.ProviderInstance) (bool, error) {
-	switch {
-	case instance.Provider.Kind == capability.ProviderRuntimeBroker:
-		// The Target-wide secure broker runtime lives inside the application
-		// runtime projection; its absence was proven above.
-		return true, nil
-	case applicationNativeBackendInstance(instance, resolved.Manifest):
-		resources, err := application.NativeBackendResources(resolved.Manifest, application.RuntimeFilesFor(resolved.Store, resolved.Manifest))
-		if err != nil {
-			return false, err
-		}
-		for _, resource := range resources {
-			if resource.Kind == "container" && strings.Contains(resource.Name, string(instance.Provider.Kind)) {
-				return false, nil
-			}
-		}
-		return true, nil
-	default:
-		provider, err := detectRuntimeForApplication(ctx, resolved, bhruntime.CapabilityResourceOwnership)
-		if err != nil {
-			// The native renderer is unavailable (no engine on this Target).
-			// A never-realized owner whose runtime projection is absent can
-			// never be present here, so the absence proof still holds; the
-			// caller keeps the fail-closed refusal only when a live
-			// detection proves an existing realization.
-			if resolvedRuntimeProjectionAbsent(resolved) {
-				return true, nil
-			}
-			return false, err
-		}
-		registry, err := (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
-		if err != nil {
-			return false, err
-		}
-		inventory, err := existingStandaloneProviderInventory(resolved, provider, instance, registry)
-		if err != nil {
-			if resolvedRuntimeProjectionAbsent(resolved) {
-				return true, nil
-			}
-			return false, err
-		}
-		found, err := provider.InspectProjectResources(ctx, inventory.project, inventory.resources)
-		if err != nil {
-			if resolvedRuntimeProjectionAbsent(resolved) {
-				return true, nil
-			}
-			return false, err
-		}
-		if len(found) != 0 {
-			return false, nil
-		}
-		return true, nil
+	provider, err := retainedProviderRuntimeForApplication(ctx, resolved)
+	if err != nil {
+		return false, err
 	}
+	registry, err := (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
+	if err != nil {
+		return false, err
+	}
+	var project string
+	var resources []bhruntime.ProjectResource
+	switch {
+	case instance.Provider.Kind == capability.ProviderRuntimeBroker || instance.Provider.Kind == capability.ProviderCaddy:
+		files := application.RuntimeFilesFor(resolved.Store, resolved.Manifest)
+		project = files.Project
+		resources, err = provider.ListOwnedProjectResources(ctx, project)
+		if err != nil {
+			return false, err
+		}
+		return len(resources) == 0, nil
+	case applicationNativeBackendInstance(instance, resolved.Manifest):
+		files := application.RuntimeFilesFor(resolved.Store, resolved.Manifest)
+		project = files.Project
+		resources, err = application.NativeBackendInstanceResources(resolved.Manifest, files, instance)
+	default:
+		inventory, inventoryErr := existingStandaloneProviderInventory(resolved, provider, instance, registry)
+		if inventoryErr != nil {
+			return false, inventoryErr
+		}
+		project, resources = inventory.project, inventory.resources
+	}
+	if err != nil {
+		return false, err
+	}
+	if len(resources) == 0 {
+		return false, nil
+	}
+	found, err := provider.InspectProjectResources(ctx, project, resources)
+	if err != nil {
+		return false, err
+	}
+	return len(found) == 0, nil
 }
 
 // reclaimUnboundRetainedProviderOwner removes one verified never-realized,
