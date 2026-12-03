@@ -242,13 +242,13 @@ func (c *Command) decorateUsageError(args []string, err error) error {
 		if containsString(known, flag) {
 			continue
 		}
-		if suggestion := nearest(flag, known, 3); suggestion != "" {
+		if suggestion := SuggestClosest(flag, known); suggestion != "" {
 			copy := *usage
 			base := strings.TrimSpace(copy.Hint)
 			if base != "" {
 				base += "\n  "
 			}
-			copy.Hint = base + "Did you mean '" + suggestion + "'?"
+			copy.Hint = base + FormatSuggestionHint(suggestion, c.Name, "for usage")
 			return &copy
 		}
 	}
@@ -457,11 +457,16 @@ func SuggestClosest(input string, candidates []string) string {
 	return nearest(input, candidates, 2)
 }
 
+// FormatSuggestionHint builds the shared spelling-suggestion and help hint.
+func FormatSuggestionHint(suggestion, command, helpPurpose string) string {
+	return fmt.Sprintf("Did you mean '%s'?\n  Run '%s --help' %s.", suggestion, command, helpPurpose)
+}
+
 // buildUnknownCommandHint produces the "Did you mean ... / Run --help" hint for
 // an unknown subcommand under a namespace, using one shared distance/ordering path.
 func buildUnknownCommandHint(c *Command, input string) string {
 	if suggestion := SuggestClosest(input, c.suggestionNames()); suggestion != "" {
-		return fmt.Sprintf("Did you mean '%s'?\n  Run '%s %s --help' for details.", suggestion, c.Name, suggestion)
+		return FormatSuggestionHint(suggestion, c.Name+" "+suggestion, "for details")
 	}
 	return fmt.Sprintf("Run '%s --help' to see available commands.", c.Name)
 }

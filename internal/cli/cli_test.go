@@ -127,6 +127,9 @@ func TestSuggestClosestSharesDistanceAndOrdering(t *testing.T) {
 	if got := SuggestClosest("zzzzz", []string{"status", "doctor"}); got != "" {
 		t.Fatalf("SuggestClosest must return empty for no close match, got %q", got)
 	}
+	if got := FormatSuggestionHint("status", "baha status", "for details"); got != "Did you mean 'status'?\n  Run 'baha status --help' for details." {
+		t.Fatalf("unexpected shared suggestion hint: %q", got)
+	}
 }
 
 func TestUnknownCommandSuggestsNearestMatch(t *testing.T) {
