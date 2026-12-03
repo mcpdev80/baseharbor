@@ -3,24 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/pem"
 	"errors"
-	"math/big"
-	"net"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identity"
@@ -50,25 +35,16 @@ import (
 // backend stays on the package's documented provider seam because the
 // production resolver is the Core database, which a unit process cannot host.
 
-// targetCreateAuthProbe runs the target.create authorization decision at the
-// command boundary and reports the shared guard's decision. The decision
-// record (reason code) is the authoritative boundary signal; the machine
-// error code carries the authentication class.
-func targetCreateAuthProbe(t *testing.T, ctx context.Context, targetName string) (allowed bool, denial *machine.Error) {
-	t.Helper()
-	err := authorizeTargetCreation(ctx, targetName)
-	if err == nil {
-		return true, nil
-	}
-	if !errors.As(err, &denial) {
-		t.Fatalf("target.create authorization returned a non-machine error: %v", err)
-	}
-	return false, denial
-}
-
 func clearTargetCreateOperatorAuthEnvironment(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{operatorauth.EnvIssuer, operatorauth.EnvClientID, operatorauth.EnvScopes, operatorauth.EnvCallbackPort} {
+	for _, name := range []string{
+		operatorauth.EnvIssuer,
+		operatorauth.EnvClientID,
+		operatorauth.EnvScopes,
+		operatorauth.EnvCallbackPort,
+		operatorauth.EnvTrustFile,
+		"BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE",
+	} {
 		t.Setenv(name, "")
 	}
 }
@@ -115,39 +91,6 @@ func TestCLITargetCreateUsesManagedOperatorBoundary(t *testing.T) {
 	scoped := localWorkloadScope(t.Context(), "apply")
 	if got, _ := scoped.Value(localWorkloadOperationKey{}).(string); got != "apply" {
 		t.Fatalf("localWorkloadScope round-trip = %q, want apply", got)
-	}
-}
-
-func TestTargetCreateAuthorizedOperatorPassesCommandBoundary(t *testing.T) {
-	// Positive boundary: with a verified operator principal installed the way
-	// a real authenticated session presents one (the package's test-operator
-	// fixture) on a configured managed Target, the target.create authorization
-	// seam admits the mutation. The assertion observes the decision record, so
-	// it cannot pass on a silent no-decision path.
-	clearTargetCreateOperatorAuthEnvironment(t)
-	target := configureTestTarget(t)
-	ctx := testOperatorContext(withLocalInvocation(t.Context(), "cli"))
-	ctx = machineNoninteractiveContext(withTargetOverride(ctx, target.Name))
-	allowed, denial := targetCreateAuthProbe(t, ctx, target.Name)
-	if !allowed {
-		t.Fatalf("authorized operator target.create was denied at the command boundary: code=%q cause=%q", denial.Code, denial.CauseCode)
-	}
-}
-
-func TestTargetCreateUnauthenticatedCallerDeniedFailClosed(t *testing.T) {
-	// Negative boundary: an unauthenticated caller on the same configured
-	// managed Target, without any verified session or local grant, must be
-	// denied fail-closed with the exact operator-authentication decision and
-	// machine error class.
-	clearTargetCreateOperatorAuthEnvironment(t)
-	target := configureTestTarget(t)
-	ctx := machineNoninteractiveContext(withTargetOverride(t.Context(), target.Name))
-	allowed, denial := targetCreateAuthProbe(t, ctx, target.Name)
-	if allowed {
-		t.Fatal("unauthenticated target.create passed the managed-operator boundary")
-	}
-	if denial == nil || denial.Code != machine.ErrorAuthenticationFailed {
-		t.Fatalf("denial = %+v, want the authentication_failed machine error class", denial)
 	}
 }
 
@@ -214,126 +157,20 @@ func TestTargetCreateCommandEntrypointDeniesUnauthenticatedCaller(t *testing.T) 
 	}
 }
 
-// startTargetCreateSessionOIDC serves an in-process HTTPS OIDC provider on the
-// production operator trust path: the leaf is signed by a fresh managed test CA
-// trusted exclusively through BASEHARBOR_OPERATOR_OIDC_CA_FILE (the same
-// state-wide alias the CLI resolves in trust.go), the authorization code is
-// completed headlessly from a file, and the issued ID token carries the
-// verified issuer, subject and an "editor" group claim. It returns the issuer
-// URL and the authorization-code file path so a test can authenticate through
-// the real login command and later through session verification.
-func startTargetCreateSessionOIDC(t *testing.T, subject, clientID, code string) (string, string) {
-	t.Helper()
-	idKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("generate OIDC signing key: %v", err)
-	}
-	dir := t.TempDir()
-	caPath := filepath.Join(dir, "session-operator-ca.pem")
-	caCert, caKey := writeTestCA(t, caPath)
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate leaf key: %v", err)
-	}
-	leafTmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(0x247),
-		DNSNames:              []string{"127.0.0.1"},
-		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1)},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().AddDate(1, 0, 0),
-		BasicConstraintsValid: true,
-	}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
-	if err != nil {
-		t.Fatalf("generate leaf certificate: %v", err)
-	}
-	leafKeyPEM, err := x509.MarshalPKCS8PrivateKey(leafKey)
-	if err != nil {
-		t.Fatalf("marshal leaf key: %v", err)
-	}
-	leaf, err := tls.X509KeyPair(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: leafKeyPEM}))
-	if err != nil {
-		t.Fatalf("build leaf tls pair: %v", err)
-	}
-	issuer := ""
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/.well-known/openid-configuration":
-			writeOIDCResponse(w, map[string]any{
-				"issuer":                 issuer,
-				"authorization_endpoint": issuer + "/authorize",
-				"token_endpoint":         issuer + "/token",
-				"jwks_uri":               issuer + "/keys",
-			})
-		case "/keys":
-			writeOIDCResponse(w, map[string]any{
-				"keys": []map[string]any{{
-					"kty": "RSA",
-					"kid": "target-create-session",
-					"use": "sig",
-					"alg": "RS256",
-					"n":   base64.RawURLEncoding.EncodeToString(idKey.PublicKey.N.Bytes()),
-					"e":   "AQAB",
-				}},
-			})
-		case "/token":
-			if err := r.ParseForm(); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			if r.Form.Get("grant_type") != "authorization_code" || r.Form.Get("code") != code {
-				http.Error(w, "unexpected authorization code exchange", http.StatusBadRequest)
-				return
-			}
-			if r.Form.Get("code_verifier") == "" {
-				http.Error(w, "missing PKCE verifier", http.StatusBadRequest)
-				return
-			}
-			now := time.Now()
-			idToken := signTestIDToken(t, idKey, map[string]any{
-				"iss":    issuer,
-				"sub":    subject,
-				"aud":    clientID,
-				"groups": []string{"editor"},
-				"exp":    now.Add(10 * time.Minute).Unix(),
-				"iat":    now.Add(-time.Minute).Unix(),
-			})
-			writeOIDCResponse(w, map[string]any{
-				"access_token": "opaque-access-token",
-				"token_type":   "Bearer",
-				"expires_in":   600,
-				"id_token":     idToken,
-			})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{leaf}}
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	issuer = server.URL
-	authCodePath := filepath.Join(dir, "auth-code.txt")
-	if err := os.WriteFile(authCodePath, []byte(code+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(operatorauth.EnvTrustFile, caPath)
-	return issuer, authCodePath
-}
-
 // loginTargetCreateOperator authenticates the operator through the REAL CLI
 // entrypoint and the documented headless PKCE completion: runWithIO composes
 // the production context, the login command resolves the stored managed
 // boundary, and operatorauth.Login exchanges the code against the live issuer
 // and persists the session through the production store. No synthetic
 // principal or fixture context is installed anywhere on this path.
-func loginTargetCreateOperator(t *testing.T, authCodePath string) {
+func loginTargetCreateOperator(t *testing.T) {
 	t.Helper()
 	var loginOut bytes.Buffer
-	args := []string{"login", "-e", "dev", "--no-browser", "--auth-code-file", authCodePath}
+	args := []string{"login", "-e", "dev", "--no-browser"}
 	if err := runWithIO(machineNoninteractiveContext(t.Context()), args, &loginOut, &loginOut); err != nil {
 		t.Fatalf("headless operator login failed at the CLI boundary: %v\n%s", err, loginOut.String())
 	}
-	if !strings.Contains(loginOut.String(), "Authenticated operator: w608-session-operator") {
+	if !strings.Contains(loginOut.String(), "Authenticated operator: managed-headless-operator") {
 		t.Fatalf("login did not authenticate the session operator: %s", loginOut.String())
 	}
 }
@@ -364,14 +201,14 @@ func TestTargetCreateEntrypointAuthorizesOperatorThroughVerifiedSession(t *testi
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	target := configureTestTarget(t)
 	t.Setenv("BASEHARBOR_TARGET", target.Name)
-	issuer, authCodePath := startTargetCreateSessionOIDC(t, "w608-session-operator", "w608-operator-cli", "w608-session-code")
+	issuer := startManagedOperatorOIDCServer(t)
 	if err := persistOperatorAuthBoundary(target.Name, "dev", operatorauth.Config{
-		Provider: "external-oidc", Issuer: issuer, ClientID: "w608-operator-cli",
+		Provider: "external-oidc", Issuer: issuer, ClientID: "baseharbor-cli",
 		Scopes: []string{"openid", "profile", "email"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	loginTargetCreateOperator(t, authCodePath)
+	loginTargetCreateOperator(t)
 
 	ctx := targetCreateSessionContext(t, operatorauth.ReadGrantingMembershipProvider{})
 	args := []string{"target", "create", "w608-session-authored", "--provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default"}
@@ -394,8 +231,8 @@ func TestTargetCreateEntrypointAuthorizesOperatorThroughVerifiedSession(t *testi
 	if !decision.Allowed || decision.Operation != "target.create" {
 		t.Fatalf("decision = %+v, want allowed target.create", decision)
 	}
-	if decision.Actor.Mode != "authenticated" || decision.Actor.Issuer != issuer || decision.Actor.Subject != "w608-session-operator" {
-		t.Fatalf("actor = %+v, want the verified session identity %q/%q", decision.Actor, issuer, "w608-session-operator")
+	if decision.Actor.Mode != "authenticated" || decision.Actor.Issuer != issuer || decision.Actor.Subject != "managed-headless-operator" {
+		t.Fatalf("actor = %+v, want the verified session identity %q/%q", decision.Actor, issuer, "managed-headless-operator")
 	}
 }
 
@@ -422,14 +259,14 @@ func TestTargetCreateEntrypointDeniesAuthenticatedOperatorWithoutMembership(t *t
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	target := configureTestTarget(t)
 	t.Setenv("BASEHARBOR_TARGET", target.Name)
-	issuer, authCodePath := startTargetCreateSessionOIDC(t, "w608-session-operator", "w608-operator-cli", "w608-session-code")
+	issuer := startManagedOperatorOIDCServer(t)
 	if err := persistOperatorAuthBoundary(target.Name, "dev", operatorauth.Config{
-		Provider: "external-oidc", Issuer: issuer, ClientID: "w608-operator-cli",
+		Provider: "external-oidc", Issuer: issuer, ClientID: "baseharbor-cli",
 		Scopes: []string{"openid", "profile", "email"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	loginTargetCreateOperator(t, authCodePath)
+	loginTargetCreateOperator(t)
 
 	ctx := targetCreateSessionContext(t, unboundOperatorMembershipProvider{})
 	args := []string{"target", "create", "w608-unbound-denied", "--provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default"}
