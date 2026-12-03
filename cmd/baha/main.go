@@ -58,13 +58,16 @@ func main() {
 	if err == nil {
 		return
 	}
-	os.Exit(cli.ResolveProcessExitCode(err))
+	if errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, "Interrupted.")
+		os.Exit(cli.ResolveProcessExitCode(err))
+	}
 	if requestsJSONOutput(os.Args[1:]) && !cli.IsPresented(err) {
 		_ = writeJSON(os.Stderr, machine.ResultError(classifyMachineCLIError(err)))
-		os.Exit(cli.ExitCode(err))
+		os.Exit(cli.ResolveProcessExitCode(err))
 	}
 	formatCLIErrorVerbose(os.Stderr, err, hasVerboseArgument(os.Args[1:]))
-	os.Exit(cli.ExitCode(err))
+	os.Exit(cli.ResolveProcessExitCode(err))
 }
 
 // interruptibleProcessContext routes every registered signal (os.Interrupt,
@@ -276,7 +279,7 @@ func formatCLIErrorVerbose(w io.Writer, err error, verbose bool) {
 	if errors.As(err, &usage) {
 		if strings.TrimSpace(usage.Hint) != "" {
 			fmt.Fprintln(w, "\nNext:")
-			fmt.Fprintf(w, "  %s\n", usage.Hint)
+			fmt.Fprintf(w, "  %s\n", strings.TrimSpace(usage.Hint))
 		}
 		return
 	}

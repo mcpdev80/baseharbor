@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -191,11 +192,26 @@ func (c *Command) Execute(ctx context.Context, args []string, out, errOut io.Wri
 	if child := c.find(args[0]); child != nil {
 		return child.Execute(ctx, args[1:], out, errOut)
 	}
-	if len(c.Children) > 0 && c.Run == nil {
-		hint := fmt.Sprintf("Run '%s --help' to see available commands.", c.Name)
-		if suggestion := c.suggest(args[0]); suggestion != "" {
-			hint = fmt.Sprintf("Did you mean '%s'?\n  Run '%s %s --help' for details.", suggestion, c.Name, suggestion)
+	// A parent with both children and a Run must never dispatch an unknown
+	// subcommand through its Run: the first arg is a command token, not a flag.
+	// Keep `baha <garbage>` failing with a UsageError (exit 2 + suggestion) under
+	// a runnable parent. A bare flag to a namespace with a default Run (e.g.
+	// `baha target --json`) still flows through the Run and is not treated as a
+	// subcommand, so the guard only fires for a command token, never a flag.
+	// The UsageError (not a raw error) keeps the exit-2 + suggestion contract
+	// the runnable-parent fix guarantees for unknown subcommands.
+	if args[0] != "" && !strings.HasPrefix(args[0], "-") && len(c.Children) > 0 && c.Run != nil {
+		usage := &UsageError{
+			Message: fmt.Sprintf("unknown command %q for %s", args[0], c.Name),
+			Hint:    strings.TrimSpace(buildUnknownCommandHint(c, args[0])),
 		}
+		if usage.Hint == "" {
+			usage.NoSuggestions = true
+		}
+		return usage
+	}
+	if len(c.Children) > 0 && c.Run == nil {
+		hint := buildUnknownCommandHint(c, args[0])
 		return &UsageError{
 			Message: fmt.Sprintf("unknown command %q for %s", args[0], c.Name),
 			Hint:    hint,
@@ -219,14 +235,16 @@ func (c *Command) helpPath(path []string, out io.Writer) error {
 	for _, part := range path {
 		next := current.find(part)
 		if next == nil {
-			hint := fmt.Sprintf("Run '%s --help' to see available commands.", current.Name)
-			if suggestion := current.suggest(part); suggestion != "" {
-				hint = fmt.Sprintf("Did you mean '%s'?\n  Run '%s %s --help' for details.", suggestion, current.Name, suggestion)
-			}
-			return &UsageError{
+			hint := strings.TrimSpace(buildUnknownCommandHint(current, part))
+			usage := &UsageError{
 				Message: fmt.Sprintf("unknown command %q for %s", part, current.Name),
-				Hint:    hint,
 			}
+			if hint == "" {
+				usage.NoSuggestions = true
+			} else {
+				usage.Hint = hint
+			}
+			return usage
 		}
 		current = next
 	}
@@ -274,7 +292,7 @@ func (c *Command) decorateUsageError(args []string, err error) error {
 			if base != "" {
 				base += "\n  "
 			}
-			copy.Hint = base + "Did you mean '" + suggestion + "'?"
+			copy.Hint = base + FormatSuggestionHint(suggestion, c.Name, "for usage")
 			return &copy
 		}
 	}
@@ -294,6 +312,13 @@ func (c *Command) knownFlags() []string {
 }
 
 func nearest(input string, candidates []string, maxDistance int) string {
+	if maxDistance < 0 {
+		return ""
+	}
+	candidates = append([]string(nil), candidates...)
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return candidates[i] < candidates[j]
+	})
 	best := ""
 	bestDistance := maxDistance + 1
 	for _, candidate := range candidates {
@@ -473,43 +498,62 @@ func writeWrapped(w io.Writer, text string, width int, prefix string) {
 }
 
 func SuggestClosest(input string, candidates []string) string {
-	best := ""
-	bestDistance := 3
-	for _, candidate := range candidates {
-		distance := levenshtein(strings.ToLower(input), strings.ToLower(candidate))
-		if distance < bestDistance {
-			bestDistance = distance
-			best = candidate
-		}
-	}
-	if bestDistance <= 2 {
-		return best
-	}
-	return ""
+	return nearest(input, candidates, 2)
 }
 
-func (c *Command) suggest(input string) string {
-	best := ""
-	bestDistance := 3
+// FormatSuggestionHint builds the shared spelling-suggestion and help hint.
+func FormatSuggestionHint(suggestion, command, helpPurpose string) string {
+	return fmt.Sprintf("Did you mean '%s'?\n  Run '%s --help' %s.", suggestion, command, helpPurpose)
+}
+
+// buildUnknownCommandHint produces the "Did you mean ... / Run --help" hint for
+// an unknown subcommand under a namespace, using one shared distance/ordering path.
+func buildUnknownCommandHint(c *Command, input string) string {
+	if suggestion := c.suggest(input); suggestion != "" {
+		return FormatSuggestionHint(suggestion, c.Name+" "+suggestion, "for details")
+	}
+	return fmt.Sprintf("Run '%s --help' to see available commands.", c.Name)
+}
+
+// suggestionNames returns every visible child name plus its aliases for spelling
+// suggestions. The set is de-duplicated in caller order.
+func (c *Command) suggestionNames() []string {
+	seen := make(map[string]bool)
+	var names []string
+	add := func(value string) {
+		if value == "" || seen[value] {
+			return
+		}
+		seen[value] = true
+		names = append(names, value)
+	}
 	for _, child := range c.Children {
 		if child.Hidden {
 			continue
 		}
-		distance := levenshtein(strings.ToLower(input), strings.ToLower(child.Name))
-		if distance < bestDistance {
-			bestDistance = distance
-			best = child.Name
-		}
+		add(child.Name)
 		for _, alias := range child.Aliases {
-			distance = levenshtein(strings.ToLower(input), strings.ToLower(alias))
-			if distance < bestDistance {
-				bestDistance = distance
-				best = child.Name
-			}
+			add(alias)
 		}
 	}
-	if bestDistance <= 2 {
-		return best
+	return names
+}
+
+// suggest scores visible command names and aliases, then returns the canonical
+// child name so the hint uses a command path accepted by the CLI.
+func (c *Command) suggest(input string) string {
+	candidates := c.suggestionNames()
+	match := nearest(input, candidates, 2)
+	if match == "" {
+		return ""
+	}
+	for _, child := range c.Children {
+		if child.Hidden {
+			continue
+		}
+		if child.Name == match || containsString(child.Aliases, match) {
+			return child.Name
+		}
 	}
 	return ""
 }

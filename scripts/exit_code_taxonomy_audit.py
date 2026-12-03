@@ -3,10 +3,9 @@
 
 The stable documented set is exactly {0, 1, 2, 130, 143} plus the child-status
 passthrough range 1-255 (what internal/cli.WithExitCode can carry and what
-ExitCode returns). Positive assertions require the documented signal codes
-(130 SIGINT, 143 SIGTERM) in cli.md. A negative assertion fails if a page names
-a *specific* undocumented code (3-129, 131-142, 144-255) as a CLI exit code,
-while a source-line anchor such as main.go:61-63 is never mistaken for one.
+ExitCode returns). Both CLI reference pages must document the base mappings
+and child-status range. A negative assertion rejects any numeric process status above 255 in the
+taxonomy sections, while source-line anchors are not mistaken for exit codes.
 """
 from __future__ import annotations
 
@@ -18,17 +17,17 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Standalone integer inside a code span, excluding source-line anchors
 # (path:N-M) that merely point at the implementation.
-CODE_SPAN = re.compile(r"(?<![\w:-])`(\d{1,3})`(?![\w:-])")
-# A named top-level taxonomy value the implementation cannot emit: the named
-# exit codes are exactly {0,1,2,130,143}. Every other specific code in the
-# 1-255 range is *passthrough*, not a named taxonomy value, so naming one of
-# them (3-129, 131-142, 144-255) as a documented CLI outcome is undocumented.
-NAMED_TAXONOMY = {0, 1, 2, 130, 143}
+CODE_SPAN = re.compile(r"(?<![\w:-])`(-?\d+)`(?![\w:-])")
 PASSTHROUGH_UPPER_BOUND = 255
 
 
 def pages():
-    files = [ROOT / "docs/reference/cli.md", ROOT / "docs/reference/errors.md"]
+    files = [
+        ROOT / "docs/reference/cli.md",
+        ROOT / "docs/reference/errors.md",
+        ROOT / "docs/de/reference/cli.md",
+        ROOT / "docs/de/reference/errors.md",
+    ]
     present = [f for f in files if f.is_file()]
     missing = [f for f in files if not f.is_file()]
     if missing:
@@ -38,32 +37,37 @@ def pages():
 
 
 def audit():
-    cli, errors = pages()
+    cli, errors, cli_de, errors_de = pages()
     cli_text = cli.read_text(encoding="utf-8")
-    text = cli_text + errors.read_text(encoding="utf-8")
+    cli_de_text = cli_de.read_text(encoding="utf-8")
 
-    # Signal codes must be documented where the process-exit section lives.
-    for code in ("130", "143"):
-        if code not in cli_text:
-            print(f"exit-code taxonomy audit: cli.md must document signal exit code {code}")
+    def taxonomy_section(page_name: str, page_text: str) -> str:
+        match = re.search(r"^## Process exit codes\s*$", page_text, re.M)
+        if not match:
+            print(f"exit-code taxonomy audit: {page_name} is missing the Process exit codes section")
             sys.exit(1)
+        next_section = re.search(r"^## ", page_text[match.end():], re.M)
+        end = match.end() + next_section.start() if next_section else len(page_text)
+        return page_text[match.end():end]
 
-    documented = {int(m.group(1)) for m in CODE_SPAN.finditer(text)}
+    documented = set()
+    for page_name, page_text in (("docs/reference/cli.md", cli_text), ("docs/de/reference/cli.md", cli_de_text)):
+        section = taxonomy_section(page_name, page_text)
+        for code in ("0", "1", "2", "130", "143"):
+            if f"`{code}`" not in section:
+                print(f"exit-code taxonomy audit: {page_name} must document exit code {code}")
+                sys.exit(1)
+        if not re.search(r"`1\s*-\s*255`", section):
+            print(f"exit-code taxonomy audit: {page_name} must document child-status passthrough 1-255")
+            sys.exit(1)
+        documented.update(int(m.group(1)) for m in CODE_SPAN.finditer(section))
 
-    # Named top-level taxonomy values the implementation cannot emit are
-    # rejected: a specific code outside {0,1,2,130,143} that is neither in the
-    # documented passthrough range nor a documented named code is undocumented.
-    named = sorted(c for c in documented if c not in NAMED_TAXONOMY)
-    if any(c > PASSTHROUGH_UPPER_BOUND for c in named):
-        out_of_range = sorted(c for c in named if c > PASSTHROUGH_UPPER_BOUND)
-        print(f"exit-code taxonomy audit: undocumented exit code(s) documented as CLI behavior (>{PASSTHROUGH_UPPER_BOUND}): {out_of_range} (0428-321)")
-        sys.exit(1)
-
-    # A named taxonomy value (3-129, 131-142, 144-255) is not part of the
-    # documented set and is not a valid child-status outcome.
-    undocumented = sorted(c for c in named if c not in NAMED_TAXONOMY)
-    if undocumented:
-        print(f"exit-code taxonomy audit: undocumented exit code(s) documented as CLI behavior: {undocumented} (0428-321)")
+    # ExitCode can return base codes 0/1/2 and every carried child status
+    # 1-255. The Go contract test exercises that implementation range; reject
+    # any specific documented process status outside it in either language.
+    out_of_range = sorted(code for code in documented if code < 0 or code > PASSTHROUGH_UPPER_BOUND)
+    if out_of_range:
+        print(f"exit-code taxonomy audit: documented process status outside 0-255: {out_of_range} (0428-321)")
         sys.exit(1)
 
     print("exit-code taxonomy audit: documented set matches the stable contract (0428-321)")

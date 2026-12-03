@@ -255,10 +255,8 @@ if ! grep -Fq "130" docs/reference/cli.md || ! grep -Fq "143" docs/reference/cli
 fi
 
 # Exit-code taxonomy contract (0428-321): the documented set must match what
-# the implementation can produce. The stable documented set is exactly
-# 0/1/2/130/143 plus the documented child-status passthrough range 1-255. Any
-# page listing a specific undocumented code (3-129, 131-142, 144-255) as a
-# named CLI exit code is a contract breach.
+# the implementation can produce. Both reference languages must document
+# 0/1/2/130/143 and child-status passthrough 1-255; out-of-range statuses fail.
 python3 scripts/exit_code_taxonomy_audit.py || exit 1
 
 echo "Exit-code taxonomy  PASS"

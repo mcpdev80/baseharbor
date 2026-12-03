@@ -23,12 +23,14 @@ The `baha` process exits with a single integer status that encodes the outcome f
 
 | Code | Meaning | Origin |
 | --- | --- | --- |
-| `0` | Success | `ExitCode(nil)` returns `0` (`internal/cli/cli.go:114-117`) |
-| `1` | Runtime failure | Unclassified command error falls through to `1` (`internal/cli/cli.go:126`) |
-| `2` | Usage error | `*UsageError` maps to `2` (`internal/cli/cli.go:118-121`) |
-| `130` | Interrupted (`SIGINT`) | `context.Canceled` from the interrupt resolves to 130 (`internal/cli/cli.go: ResolveProcessExitCode`); `os.Interrupt` handler resolves via `internal/cli/cli.go: SignalExitCode` |
-| `143` | Terminated (`SIGTERM`) | `syscall.SIGTERM` handler (`internal/cli/cli.go: SignalExitCode`) |
+| `0` | Success | `ExitCode(nil)` returns `0` (`internal/cli/cli.go:116-119`) |
+| `1` | Runtime failure or `baha app exec` child exit `1` | Unclassified command error falls through to `1` (`internal/cli/cli.go:128`); app exec child status passes through |
+| `2` | Usage error or `baha app exec` child exit `2` | `*UsageError` maps to `2` (`internal/cli/cli.go:120-123`); app exec child status passes through |
+| `130` | Interrupted (`SIGINT`) or `baha app exec` child status `130` | `context.Canceled` resolves to 130 (`internal/cli/cli.go:167-172`); `os.Interrupt` handler resolves via `internal/cli/cli.go:140-154`; app exec child status passes through |
+| `143` | Terminated (`SIGTERM`) or `baha app exec` child status `143` | `syscall.SIGTERM` handler (`internal/cli/cli.go:140-154`); app exec child status passes through |
 
 Child status passthrough: `baha app exec` passes a child process status through unchanged. `internal/cli.WithExitCode` carries an explicit OS status in the `1-255` range through the command tree as an `*ExitCodeError`, and `ExitCode` returns that status (`internal/cli/cli.go:102-127`). Statuses outside `1-255` (including `0` and `>255`) are rejected by `WithExitCode` and fall back to the runtime-failure code `1`.
 
-How the code is chosen: `main` runs the command tree and, on error, calls `cli.ResolveProcessExitCode(err)`. A `context.Canceled` error from an interrupt becomes `130` (this bypasses `cli.ExitCode`, which would map a bare `context.Canceled` to the runtime-failure code `1`); a `*UsageError` becomes `2`; a `WithExitCode`-tagged error becomes its carried status; everything else falls through to `cli.ExitCode(err)`, which returns `1`. The two signals the running handler registers (`os.Interrupt`, `syscall.SIGTERM`) resolve to `130`/`143` via `cli.SignalExitCode`. See the [outcome classes](errors.md) for how the semantic result maps onto these codes.
+When a child status overlaps a BaseHarbor status, the numeric code alone does not distinguish the source; command context and diagnostics do.
+
+How the code is chosen: `main` runs the command tree and, on error, calls `cli.ResolveProcessExitCode(err)`. A `context.Canceled` error from an interrupt becomes `130` (this bypasses `cli.ExitCode`, which would map a bare `context.Canceled` to the runtime-failure code `1`); a `*UsageError` becomes `2`; a `WithExitCode`-tagged error becomes its carried status; everything else falls through to `cli.ExitCode(err)`, which returns `1`. The two signals the running handler registers (`os.Interrupt`, `syscall.SIGTERM`) resolve to `130`/`143` via `cli.SignalExitCode`. Child exits with those numeric values are passthrough statuses, not signal mappings. See the [outcome classes](errors.md) for how the semantic result maps onto these codes.
