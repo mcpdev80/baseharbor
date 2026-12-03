@@ -243,7 +243,7 @@ Each route is authorized per the immutable `application`/`target`/`environment` 
 | `PUT` | `/api/v1/machine/source-transfers/{id}` | Accept one bounded, ordered `{ "path", "offset", "data" }` chunk; returns `{ "accepted": true }` with `200`. |
 | `POST` | `/api/v1/machine/source-transfers/{id}/commit` | Commit the transfer with an empty body; returns `{ "digest": "…" }` with `200`. |
 
-The `{id}` path value is the 32-hex transfer identifier. A `POST` begin requires a manifest that passes `Manifest.Validate`; the `missing` list names entries that Core already holds. Uploads must be sent in order; a changed sequence returns conflict. Commit rejects any non-empty body so clients cannot substitute unverified content. Pagination of the source-transfer pending-delta list lives in the Runtime List Pagination v1 contract (`docs/spec/runtime-list-pagination-v1.md`); the current-snapshot discovery endpoint keeps the minimal `{ digest }` envelope unchanged.
+The `{id}` path value is the 32-hex transfer identifier. A `POST` begin requires a manifest that passes `Manifest.Validate`; the `missing` list names entries that Core still needs. Uploads must be sent in order; a changed sequence returns conflict. Commit rejects any non-empty body so clients cannot substitute unverified content. Pagination of the source-transfer pending-delta list lives in the Runtime List Pagination v1 contract (`docs/spec/runtime-list-pagination-v1.md`); the current-snapshot discovery endpoint keeps the minimal `{ digest }` envelope unchanged.
 
 ## Interactive container terminal
 
