@@ -1242,6 +1242,38 @@ jobs:
       - name: Run candidate gate
         run: python3 scripts/test_pr_candidate_advisory.py
 
+  candidate_docker_data_capabilities:
+    name: Candidate gate · candidate_docker_data_capabilities
+    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_consumer_pins, pr_runner_interface, pr_candidate_advisory]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_runner_interface.result == 'success' && (needs.pr_demo_pin.result == 'success' || needs.pr_consumer_pins.result == 'success') && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_docker_data_capabilities')
+    uses: ./.github/workflows/pre-release-runtime-suite.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      ref: ${{ github.sha }}
+      demo_ref: ${{ needs.pr_demo_pin.outputs.demo_ref || needs.pr_consumer_pins.outputs.demo_ref }}
+      runtime: docker
+      gate: data-capabilities
+      trusted_base_sha: ${{ needs.pr_plan.outputs.trusted_base_sha }}
+      candidate_artifact: pr-exact-candidate-${{ github.event.pull_request.head.sha }}
+
+  candidate_podman_lifecycle_gate:
+    name: Candidate gate · candidate_podman_lifecycle_gate
+    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_consumer_pins, pr_runner_interface, pr_candidate_advisory]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_runner_interface.result == 'success' && (needs.pr_demo_pin.result == 'success' || needs.pr_consumer_pins.result == 'success') && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_podman_lifecycle_gate')
+    uses: ./.github/workflows/pre-release-runtime-suite.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      ref: ${{ github.sha }}
+      demo_ref: ${{ needs.pr_demo_pin.outputs.demo_ref || needs.pr_consumer_pins.outputs.demo_ref }}
+      runtime: podman
+      gate: lifecycle
+      trusted_base_sha: ${{ needs.pr_plan.outputs.trusted_base_sha }}
+      candidate_artifact: pr-exact-candidate-${{ github.event.pull_request.head.sha }}
+
   candidate_remote_consent_docker:
     name: Candidate gate · candidate_remote_consent_docker
     needs: pr_candidate_advisory
@@ -1376,7 +1408,7 @@ jobs:
     needs: pr_candidate_advisory
     if: needs.pr_candidate_advisory.outputs.workflow_jobs != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 65
     permissions:
       actions: read
     steps:
@@ -1389,18 +1421,20 @@ jobs:
           set -euo pipefail
           jobs_url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100"
           jq -e 'type == "array" and length > 0 and all(test("^candidate_[a-z0-9_]{1,60}$"))' <<< "$REQUIRED_JOBS" >/dev/null
-          for _ in $(seq 1 150); do
+          for _ in $(seq 1 360); do
             data="$(gh api --paginate "$jobs_url" | jq -cs '
               map(.jobs[]) | group_by(.name) | map(
                 (map(.run_attempt // 1) | max) as $attempt |
                 map(select((.run_attempt // 1) == $attempt))) | add // []')"
             status="$(jq -er --argjson names "$REQUIRED_JOBS" --arg head "$EXPECTED_HEAD" '
               . as $jobs | [$names[] | . as $id |
-                [$jobs[] | select(.name == ("Candidate gate · " + $id))] |
+                [$jobs[] | select(.name == ("Candidate gate · " + $id) or
+                                  (.name | startswith("Candidate gate · " + $id + " / ")))] |
                 if length > 1 then "failure"
                 elif length == 0 or .[0].status != "completed" then "pending"
                 elif .[0].head_sha == $head and .[0].conclusion == "success"
-                  and ([.[0].steps[]? | select(.name == "Run candidate gate")] |
+                  and ([.[0].steps[]? | select(.name == "Run candidate gate" or
+                                                    .name == "Run runtime gate")] |
                        length == 1 and .[0].conclusion == "success") then "success"
                 else "failure" end] |
               if any(. == "failure") then "failure"

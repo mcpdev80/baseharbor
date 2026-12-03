@@ -590,6 +590,35 @@ class CandidateGateTests(unittest.TestCase):
             self.assertEqual(4, calls.count("docker.io/library/alpine:3.23"))
             self.assertEqual(2, calls.count("image inspect docker.io/library/alpine:3.23"))
 
+    def test_native_candidate_sources_route_to_existing_runtime_gate(self):
+        root = Path(__file__).resolve().parent.parent
+        manifest = dispatch.load_manifest(
+            (root / "scripts/pr-candidate-gate-checks.json").read_text())
+        cases = [
+            ("atomic/docker/data-capabilities", "cmd/baha/app_workload.go",
+             "candidate_docker_data_capabilities", "docker", "data-capabilities"),
+            ("atomic/podman/lifecycle", "internal/runtimeresourceapi/handler.go",
+             "candidate_podman_lifecycle_gate", "podman", "lifecycle"),
+        ]
+        workflow = (root / ".github/workflows/ci.yml").read_text()
+        for gate, path, target, runtime, native_gate in cases:
+            with self.subTest(gate=gate):
+                routed = dispatch.required_gates({}, manifest, [path], [gate])
+                self.assertEqual([target], [check["target"] for row in routed
+                                             for check in row["checks"]])
+                with self.assertRaisesRegex(ValueError, "missing executable"):
+                    dispatch.required_gates({}, {}, [path], [gate])
+                match = re.search(
+                    rf"(?ms)^  {re.escape(target)}:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
+                    workflow)
+                self.assertIsNotNone(match, target)
+                job = match.group(1)
+                self.assertIn("uses: ./.github/workflows/pre-release-runtime-suite.yml", job)
+                self.assertIn("ref: ${{ github.sha }}", job)
+                self.assertIn(f"runtime: {runtime}", job)
+                self.assertIn(f"gate: {native_gate}", job)
+                self.assertIn("candidate_artifact: pr-exact-candidate-", job)
+
     def test_candidate_workflow_finalizer_is_fail_closed_for_exact_head(self):
         workflow = (Path(__file__).resolve().parent.parent /
                     ".github/workflows/ci.yml").read_text()
@@ -598,11 +627,13 @@ class CandidateGateTests(unittest.TestCase):
             workflow)
         self.assertIsNotNone(match)
         finalizer = match.group(1)
-        self.assertIn("timeout-minutes: 30", finalizer)
+        self.assertIn("timeout-minutes: 65", finalizer)
         self.assertIn("EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}", finalizer)
-        self.assertIn('select(.name == ("Candidate gate · " + $id))', finalizer)
-        self.assertIn('select(.name == "Run candidate gate")', finalizer)
-        self.assertIn("for _ in $(seq 1 150)", finalizer)
+        self.assertIn('select(.name == ("Candidate gate · " + $id)', finalizer)
+        self.assertIn('startswith("Candidate gate · " + $id + " / ")', finalizer)
+        self.assertIn('select(.name == "Run candidate gate" or', finalizer)
+        self.assertIn('.name == "Run runtime gate")', finalizer)
+        self.assertIn("for _ in $(seq 1 360)", finalizer)
         self.assertIn("exit 1", finalizer)
         self.assertIn("if: needs.pr_candidate_advisory.outputs.workflow_jobs != '[]'", finalizer)
         self.assertIn('if [[ "$CANDIDATE_WORKFLOWS" == \'[]\' ]]; then', workflow)
