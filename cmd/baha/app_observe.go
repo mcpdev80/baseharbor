@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
@@ -16,20 +17,22 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/preflight"
 )
 
-// Application status-probe timeouts are bound to the shared application
-// StatusTimeoutMatrix (internal/application/timeouts.go); the per-service
-// literals here are now aliases to the semantic groups so callers keep their
-// exact symbol names and behaviour.
+// Application status-probe budgets are grouped here by operation semantics.
+// Provider reconcile and Tempo trace-query budgets remain in their own packages.
 const (
-	applicationStatusTimeout         = application.OverallTimeout
-	applicationOpenBaoStatusTimeout  = application.ManagementServiceTimeout
-	applicationRequiredSecretTimeout = application.RequiredSecretTimeout
-	applicationBrokerStatusTimeout   = application.FastServiceTimeout
-	applicationPostgresStatusTimeout = application.PostgresStatusTimeout
-	applicationValkeyStatusTimeout   = application.FastServiceTimeout
-	applicationRabbitMQStatusTimeout = application.ManagementServiceTimeout
-	applicationMongoDBStatusTimeout  = application.ManagementServiceTimeout
-	applicationLogsStatusTimeout     = application.FastServiceTimeout
+	applicationStatusTimeout                  = 120 * time.Second
+	applicationRequiredSecretTimeout          = 40 * time.Second
+	applicationManagementServiceStatusTimeout = 30 * time.Second
+	applicationPostgresProbeTimeout           = 15 * time.Second
+	applicationFastServiceStatusTimeout       = 10 * time.Second
+
+	applicationOpenBaoStatusTimeout  = applicationManagementServiceStatusTimeout
+	applicationBrokerStatusTimeout   = applicationFastServiceStatusTimeout
+	applicationPostgresStatusTimeout = applicationPostgresProbeTimeout
+	applicationValkeyStatusTimeout   = applicationFastServiceStatusTimeout
+	applicationRabbitMQStatusTimeout = applicationManagementServiceStatusTimeout
+	applicationMongoDBStatusTimeout  = applicationManagementServiceStatusTimeout
+	applicationLogsStatusTimeout     = applicationFastServiceStatusTimeout
 )
 
 func collectApplicationStatus(ctx context.Context, store application.Store, args []string) (application.StatusResult, error) {
