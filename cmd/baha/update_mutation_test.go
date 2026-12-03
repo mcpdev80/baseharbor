@@ -327,7 +327,7 @@ func TestSelfUpdateUpToDateVerifiesUnchangedCore(t *testing.T) {
 func candidateVersionScript(t *testing.T, path, humanLine, jsonBody string) {
 	t.Helper()
 	script := "#!/bin/sh\n" +
-		"if [ \"$1\" = version ]; then echo '" + humanLine + "'; printf '%s\\n' '" + jsonBody + "'; exit 0; fi\n" +
+		"if [ \"$#\" -eq 3 ] && [ \"$1\" = version ] && [ \"$2\" = -o ] && [ \"$3\" = json ]; then echo '" + humanLine + "'; printf '%s\\n' '" + jsonBody + "'; exit 0; fi\n" +
 		"exit 3\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)

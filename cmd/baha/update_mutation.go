@@ -288,10 +288,9 @@ func extractBahaCandidate(archive []byte, dir string) (string, error) {
 }
 
 func verifyCandidateVersion(ctx context.Context, path, target string) error {
-	// The candidate binary always renders the human banner first; the
-	// machine-readable document is the last JSON line on stdout. stderr stays
-	// out of the decode so diagnostics cannot corrupt it.
-	cmd := exec.CommandContext(ctx, path, "version", "--json")
+	// Read the structured version so changes to the human banner do not affect
+	// verification. Keep stderr separate from the version report.
+	cmd := exec.CommandContext(ctx, path, "version", "-o", "json")
 	output, err := cmd.Output()
 	if err != nil {
 		if detail, ok := err.(*exec.ExitError); ok {
