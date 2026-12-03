@@ -346,8 +346,8 @@ func TestFrozenMarkerContentVerification(t *testing.T) {
 		if frozenMarkerComplete(marker) {
 			t.Fatalf("%s residue must NOT be a completion claim", residue.name)
 		}
-		if canonicalMigrationFrozen(filepath.Join(dir, "active.json")) {
-			t.Fatalf("%s residue must not freeze the migration path", residue.name)
+		if frozen, err := canonicalMigrationFrozen(filepath.Join(dir, "active.json")); err != nil || frozen {
+			t.Fatalf("%s residue must not freeze the migration path: frozen=%v err=%v", residue.name, frozen, err)
 		}
 		if err := verifyFrozenMarkerContent(marker); err == nil {
 			t.Fatalf("%s residue must fail content verification", residue.name)
@@ -554,5 +554,180 @@ func TestSyncDirFailureRecoversByRetainingCanonicalSelection(t *testing.T) {
 	content, rerr := os.ReadFile(marker)
 	if rerr != nil || string(content) != canonicalMarkerContent {
 		t.Fatalf("marker must hold exact canonical content after a clean retry: %q err=%v", content, rerr)
+	}
+}
+
+// TestFinalMarkerDirectorySyncFailureIsRetriedBeforeTrust proves that a fully
+// readable marker is not accepted after its final directory fsync failed. The
+// next normal marker check must retry the directory sync before it can return
+// success.
+func TestFinalMarkerDirectorySyncFailureIsRetriedBeforeTrust(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "canon")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "legacy-active.json")
+	dst := filepath.Join(dir, "active.json")
+	data := []byte(`{"resolution":{},"config":{}}`)
+	if err := os.WriteFile(src, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	previousSync := orgconfigSyncDir
+	syncCalls := 0
+	orgconfigSyncDir = func(path string) error {
+		syncCalls++
+		if syncCalls == 3 {
+			return &syncDurabilityError{err: errSyncDirFailure}
+		}
+		return previousSync(path)
+	}
+	defer func() { orgconfigSyncDir = previousSync }()
+
+	if err := migrateToCanonical(src, dst, data); !errors.Is(err, errSyncDirFailure) {
+		t.Fatalf("migration error = %v, want final marker-directory sync fault", err)
+	}
+	marker := filepath.Join(dir, canonicalFrozenMarker)
+	if !frozenMarkerComplete(marker) {
+		t.Fatal("the injected final directory-sync failure should leave the exact marker bytes visible")
+	}
+	if err := ensureFrozenMarker(dir); err != nil {
+		t.Fatalf("retry marker directory sync = %v", err)
+	}
+	if syncCalls != 4 {
+		t.Fatalf("sync calls = %d, want the failed final sync plus one retry", syncCalls)
+	}
+}
+
+// TestMarkerFileSyncFailureIsRetriedBeforeTrust proves a readable marker whose
+// file sync failed is synced again before a later call can trust it.
+func TestMarkerFileSyncFailureIsRetriedBeforeTrust(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "canon")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, canonicalFrozenMarker)
+	if err := os.WriteFile(marker, []byte(canonicalMarkerContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	previousSync := orgconfigMarkerSync
+	syncCalls := 0
+	orgconfigMarkerSync = func(path string) error {
+		syncCalls++
+		if syncCalls == 1 {
+			return errSyncDirFailure
+		}
+		return previousSync(path)
+	}
+	defer func() { orgconfigMarkerSync = previousSync }()
+
+	if err := ensureFrozenMarker(dir); !errors.Is(err, errSyncDirFailure) {
+		t.Fatalf("first marker file-sync attempt = %v, want injected fault", err)
+	}
+	if err := ensureFrozenMarker(dir); err != nil {
+		t.Fatalf("marker file-sync retry = %v", err)
+	}
+	if syncCalls != 2 {
+		t.Fatalf("marker file-sync calls = %d, want failed attempt plus retry", syncCalls)
+	}
+}
+
+// TestMarkerDirectorySyncFailureBlocksLoadAndSave proves a readable marker is
+// not trusted when confirming its directory durability fails. Loads preserve a
+// valid canonical selection alongside the error; saves stop before mutation.
+func TestMarkerDirectorySyncFailureBlocksLoadAndSave(t *testing.T) {
+	privateHome := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(filepath.Join(privateHome, ".config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setPrivateHome(t, privateHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(privateHome, ".config"))
+	canonical, err := privateCanonicalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(canonical), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`{"resolution":{"resolved_revision":"mig-1","source":{"kind":"local","location":"x"}},"config":` + testConfigJSON(t) + `}`)
+	if err := os.WriteFile(canonical, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(filepath.Dir(canonical), canonicalFrozenMarker)
+	if err := os.WriteFile(marker, []byte(canonicalMarkerContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var loaded ActiveState
+	withSyncDirFault(t, func() {
+		var ok bool
+		var loadErr error
+		loaded, ok, loadErr = LoadActiveOptional()
+		if loadErr == nil || !ok || loaded.Resolution.ResolvedRevision != "mig-1" {
+			t.Fatalf("load with failed marker-directory sync = state:%+v ok:%v err:%v", loaded.Resolution, ok, loadErr)
+		}
+		if err := SaveActive(loaded); err == nil {
+			t.Fatal("save must propagate a failed marker-directory sync before writing")
+		}
+	})
+	after, err := os.ReadFile(canonical)
+	if err != nil || string(after) != string(data) {
+		t.Fatalf("failed save changed canonical data: bytes-match=%v err=%v", string(after) == string(data), err)
+	}
+	state, ok, err := LoadActiveOptional()
+	if err != nil || !ok || state.Resolution.ResolvedRevision != "mig-1" {
+		t.Fatalf("load after marker-directory sync recovers = state:%+v ok:%v err:%v", state.Resolution, ok, err)
+	}
+}
+
+// TestMissingCanonicalMarkerSyncFailureDoesNotReadoptLegacy proves a marker
+// still prevents stale legacy re-adoption, and that a failed durability
+// confirmation is reported before that marker can be trusted.
+func TestMissingCanonicalMarkerSyncFailureDoesNotReadoptLegacy(t *testing.T) {
+	privateHome := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(filepath.Join(privateHome, ".config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setPrivateHome(t, privateHome)
+	cfgDir := t.TempDir()
+	if err := os.Chmod(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	legacy := seedWorldWritableLegacy(t)
+	legacyBefore, err := os.ReadFile(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := privateCanonicalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(canonical), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(filepath.Dir(canonical), canonicalFrozenMarker)
+	if err := os.WriteFile(marker, []byte(canonicalMarkerContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	withSyncDirFault(t, func() {
+		if _, ok, loadErr := LoadActiveOptional(); loadErr == nil || ok {
+			t.Fatalf("load with failed marker-directory sync = ok:%v err:%v", ok, loadErr)
+		}
+	})
+	if _, err := os.Lstat(canonical); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed confirmation must not re-adopt into canonical path: stat err=%v", err)
+	}
+	legacyAfter, err := os.ReadFile(legacy)
+	if err != nil || string(legacyAfter) != string(legacyBefore) {
+		t.Fatalf("legacy source changed during failed confirmation: bytes-match=%v err=%v", string(legacyAfter) == string(legacyBefore), err)
+	}
+	if _, ok, err := LoadActiveOptional(); err != nil || ok {
+		t.Fatalf("load after successful marker-directory confirmation = ok:%v err:%v", ok, err)
+	}
+	if _, err := os.Lstat(canonical); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("confirmed marker must keep legacy selection frozen: stat err=%v", err)
 	}
 }

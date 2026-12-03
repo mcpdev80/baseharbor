@@ -56,6 +56,7 @@ var (
 	orgconfigRename      = func(from, to string) error { return os.Rename(from, to) }
 	orgconfigMarkerEvent = func(string) {}
 	orgconfigSyncDir     = func(dir string) error { return syncDir(dir) }
+	orgconfigMarkerSync  = syncFrozenMarkerFile
 	// orgconfigSyncDirFault, when non-nil, is the deterministic fault injected
 	// through the REAL syncDir node in the regression test. syncDir wraps it
 	// into a *syncDurabilityError so the seam returns the same contract the
@@ -93,8 +94,8 @@ func verifyFrozenMarkerContent(path string) error {
 	if err != nil {
 		return fmt.Errorf("verify frozen migration marker: %w", err)
 	}
-	if info.IsDir() {
-		return fmt.Errorf("verify frozen migration marker: %q is a directory residue", path)
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("verify frozen migration marker: %q is not a regular file", path)
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -114,7 +115,7 @@ func verifyFrozenMarkerContent(path string) error {
 // honours as a completion claim.
 func frozenMarkerComplete(path string) bool {
 	info, err := os.Lstat(path)
-	if err != nil || info.IsDir() {
+	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
 	content, err := os.ReadFile(path)
@@ -264,6 +265,33 @@ func syncDir(dir string) error {
 	return nil
 }
 
+// syncFrozenMarkerFile confirms the marker bytes are durable without
+// truncating or rewriting an already complete marker.
+func syncFrozenMarkerFile(path string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("open frozen migration marker for sync: %w", err)
+	}
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if syncErr != nil {
+		return fmt.Errorf("sync frozen migration marker: %w", syncErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close frozen migration marker: %w", closeErr)
+	}
+	return nil
+}
+
+// confirmFrozenMarkerDurable retries both file and directory durability before
+// callers trust a marker whose exact contents are readable.
+func confirmFrozenMarkerDurable(path string) error {
+	if err := orgconfigMarkerSync(path); err != nil {
+		return err
+	}
+	return orgconfigSyncDir(filepath.Dir(path))
+}
+
 // ensureFrozenMarker writes the durable once-only completion marker for the
 // directory dir, fsyncing both the marker file and its directory so the claim
 // itself is durable. A marker that already reads back COMPLETE is left
@@ -272,16 +300,15 @@ func syncDir(dir string) error {
 func ensureFrozenMarker(dir string) error {
 	markerPath := filepath.Join(dir, canonicalFrozenMarker)
 	residue, residueErr := os.Lstat(markerPath)
-	if residueErr == nil && residue.IsDir() {
-		// A directory at the marker path is foreign residue: never delete it,
-		// never honour it; report so no completion claim is fabricated.
-		return fmt.Errorf("frozen migration marker path %q is a directory residue", markerPath)
+	if residueErr == nil && !residue.Mode().IsRegular() {
+		// Foreign or non-regular residue is never deleted, followed or honoured.
+		return fmt.Errorf("frozen migration marker path %q is not a regular file", markerPath)
 	}
 	if frozenMarkerComplete(markerPath) {
-		return nil
+		return confirmFrozenMarkerDurable(markerPath)
 	}
 	if err := writeFrozenMarker(markerPath); err != nil {
 		return err
 	}
-	return orgconfigSyncDir(dir)
+	return confirmFrozenMarkerDurable(markerPath)
 }

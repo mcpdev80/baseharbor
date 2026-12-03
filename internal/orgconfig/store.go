@@ -329,7 +329,11 @@ func LoadActiveOptional() (ActiveState, bool, error) {
 		//     would surface a JSON EOF error instead of ErrNotConfigured);
 		//   - otherwise a one-time migration may still apply if the legacy file
 		//     still exists.
-		if canonicalMigrationFrozen(canonical) {
+		frozen, markerErr := canonicalMigrationFrozen(canonical)
+		if markerErr != nil {
+			return ActiveState{}, false, fmt.Errorf("confirm frozen migration marker: %w", markerErr)
+		}
+		if frozen {
 			return ActiveState{}, false, nil
 		}
 		adopted, adoptErr := adoptLegacySelection(legacy, canonical)
@@ -371,28 +375,21 @@ func LoadActiveOptional() (ActiveState, bool, error) {
 		if err != nil {
 			return ActiveState{}, false, fmt.Errorf("read active organization configuration after migration: %w", err)
 		}
-	} else if !frozenMarkerComplete(filepath.Join(filepath.Dir(canonical), canonicalFrozenMarker)) {
-		// Direct canonical read succeeded while the completion claim is
-		// missing or damaged: the migration REALLY happened (data before
-		// marker), so the load repairs the marker before anything else and
-		// NEVER discards the canonical selection for a repair fault — the
-		// value rides along with the joined error; only an undecodable
-		// selection without a claim fails closed.
-		markerErr := ensureFrozenMarker(filepath.Dir(canonical))
-		state, ok, decodeErr := decodeActive(data)
+	} else {
+		// A complete marker is trusted only after its directory entry is
+		// confirmed durable. If the preceding migration's final directory
+		// sync failed, a later read must retry that sync before honouring it.
+		_, markerErr := canonicalMigrationFrozen(canonical)
+		if markerErr == nil && !frozenMarkerComplete(filepath.Join(filepath.Dir(canonical), canonicalFrozenMarker)) {
+			markerErr = ensureFrozenMarker(filepath.Dir(canonical))
+		}
 		if markerErr != nil {
+			state, ok, decodeErr := decodeActive(data)
 			if decodeErr == nil && ok {
 				return state, true, markerErr
 			}
 			return ActiveState{}, false, errors.Join(markerErr, decodeErr)
 		}
-		if decodeErr != nil || !ok {
-			return state, ok, decodeErr
-		}
-		if StateRootSelected() && !state.Resolution.selectsWithin(stateRootOverride()) {
-			return ActiveState{}, false, nil
-		}
-		return state, true, nil
 	}
 	state, ok, err := decodeActive(data)
 	if err != nil || !ok {
@@ -489,7 +486,11 @@ func SaveActive(state ActiveState) error {
 	// canonical file cannot restore the stale legacy selection or force another
 	// freeze.
 	adopted := false
-	if !canonicalMigrationFrozen(canonical) {
+	frozen, markerErr := canonicalMigrationFrozen(canonical)
+	if markerErr != nil {
+		return fmt.Errorf("confirm frozen migration marker before save: %w", markerErr)
+	}
+	if !frozen {
 		var adoptErr error
 		adopted, adoptErr = adoptLegacySelection(legacy, canonical)
 		if adoptErr != nil {
@@ -540,17 +541,18 @@ func isWorldFrozenTombstone(dir string) bool {
 }
 
 // canonicalMigrationFrozen reports whether the private canonical organization
-// directory already carries the durable once-only migration marker. When it
-// does, the legacy /tmp selection has already been adopted and the loader must
-// never consult a legacy path again — even if the canonical active.json was
-// deleted in the meantime. This is consulted before any legacy-path access so
-// a deleted canonical file cannot restore the stale legacy selection.
-func canonicalMigrationFrozen(canonical string) bool {
-	// The completion claim is the CONTENT of the marker, not mere existence:
-	// an empty or wrong-content residue must not freeze the migration path
-	// (the next migration/re-load pass repairs it through ensureFrozenMarker).
+// directory carries a complete once-only marker. Before trusting the claim, it
+// confirms the marker directory is durable so a failed final sync is retried
+// before any load or save relies on it.
+func canonicalMigrationFrozen(canonical string) (bool, error) {
 	marker := filepath.Join(filepath.Dir(canonical), canonicalFrozenMarker)
-	return frozenMarkerComplete(marker)
+	if !frozenMarkerComplete(marker) {
+		return false, nil
+	}
+	if err := confirmFrozenMarkerDurable(marker); err != nil {
+		return true, fmt.Errorf("confirm frozen migration marker durability: %w", err)
+	}
+	return true, nil
 }
 
 // isWorldWritableDir reports whether dir is a directory that any local user may

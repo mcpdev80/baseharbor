@@ -113,6 +113,31 @@ def cli(shard):
                            " required-not-passed=" + str(sorted(required-passed)))
     print(f"PASS {shard}: {len(passed)} passed / {len(skipped)} intentionally skipped "
           f"/ {len(selected)} discovered; CLI inventory total={len(names)}")
+    _emit_per_test_out(selected, executed, passed, skipped)
+
+
+def _emit_per_test_out(selected, executed, passed, skipped):
+    """Publish a per-test executed/pass/skip ledger on stdout for the shard job.
+
+    The fail-closed selection, execution and pass/skip semantics above are the
+    contract; this block only makes that contract visible per test in the job
+    log so one test (e.g. TestGuidedExecExit2Passthrough) is directly
+    verifiable without a fail-closed indirection. The block is delimited and
+    token-free so CI log scraping is trivial and no secret can leak through.
+    """
+    ordered = sorted(set(selected) | set(executed) | set(passed) | set(skipped))
+    if not ordered:
+        return
+    print("shard-test-out:BEGIN", flush=True)
+    for name in ordered:
+        if name in passed:
+            verdict = "pass"
+        elif name in skipped:
+            verdict = "skip"
+        else:
+            verdict = "missing"
+        print(f"shard-test-out {name} {verdict}")
+    print("shard-test-out:END", flush=True)
 
 
 def packages():

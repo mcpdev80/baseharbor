@@ -135,6 +135,7 @@ des Executors zurück; ein Scrape muss einen verifizierten Executor-Clientzertif
 präsentieren. Dies ist ein provider-interner Operator-Endpunkt, getrennt
 von der obigen Operator-API-Routentabelle.
 
+
 Jede `/api`-Anfrage durchläuft TLS, Bearer-OIDC-Prüfung, Mitgliedschaft,
 Tenant-Kontext, RBAC und Eigentumsprüfung; Klartext-HTTP erreicht keinen
 Handler und es gibt keinen Downgrade. Registrierte Workstations authentisieren
