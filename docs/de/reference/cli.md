@@ -28,7 +28,6 @@ Ausführungspfad und folgt demselben Vertrag.
 | `0` | Erfolg |
 | `1` | BaseHarbor-Laufzeitfehler oder Child-Exit `1` |
 | `2` | BaseHarbor-Nutzungsfehler oder Child-Exit `2` |
-| `130` / `143` | Child durch SIGINT / SIGTERM beendet |
 
 Der numerische Status allein unterscheidet einen BaseHarbor-Aufruffehler nicht
 von einem Child-Fehler, wenn sich ihre Codes überschneiden. BaseHarbor-Fehler

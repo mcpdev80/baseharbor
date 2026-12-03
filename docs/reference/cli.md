@@ -28,7 +28,6 @@ follows the same contract.
 | `0` | Success |
 | `1` | BaseHarbor runtime failure or child exit `1` |
 | `2` | BaseHarbor usage error or child exit `2` |
-| `130` / `143` | Child terminated by SIGINT / SIGTERM |
 
 The numeric status alone cannot distinguish a BaseHarbor invocation failure
 from a child failure when their codes overlap. BaseHarbor invocation failures

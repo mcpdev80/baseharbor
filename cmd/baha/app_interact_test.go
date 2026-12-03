@@ -363,6 +363,14 @@ func TestGuidedExecExitStatusIsPreserved(t *testing.T) {
 // passed through unchanged, and must stay a presented runtime failure rather
 // than mapping to a BaseHarbor usage failure.
 func TestGuidedExecExit2Passthrough(t *testing.T) {
+	childOne := preserveWorkloadExitStatus(&exec.ExitError{ProcessState: exitedProcessStateForTest(t, 1)})
+	if got := cli.ExitCode(childOne); got != 1 || !cli.IsPresented(childOne) {
+		t.Fatalf("the child exit 1 must pass through as a presented runtime failure: got code %d, error %T", got, childOne)
+	}
+	var childOneUsage *cli.UsageError
+	if errors.As(childOne, &childOneUsage) {
+		t.Fatalf("the child exit 1 must not become a BaseHarbor usage failure: %T", childOneUsage)
+	}
 	failure := preserveWorkloadExitStatus(&exec.ExitError{ProcessState: exitedProcessStateForTest(t, 2)})
 	if failure == nil {
 		t.Fatal("a command exiting 2 must fail the invocation")
