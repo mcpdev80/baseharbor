@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mcpdev80/baseharbor/internal/objectstorage"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
@@ -22,13 +23,33 @@ const (
 	DefaultImage       = "ghcr.io/mcpdev80/baseharbor-runtime:edge"
 )
 
-// runtimeImageRegex is the allow-list for BASEHARBOR_RUNTIME_IMAGE. It accepts a
-// single image reference (registry/repo:tag) whose host and repo contain only
-// alphanumerics and the usual Docker reference separators, and whose tag is an
-// alphanumeric dotted-decimal label. It deliberately rejects '=', path
-// separators and any control/injection characters so the value cannot inject a
-// second key into the rendered executor compose.yaml.
-var runtimeImageRegex = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*:[A-Za-z0-9][A-Za-z0-9._-]*$`)
+// runtimeImageRegex accepts a conventional OCI/Docker image name, optional
+// registry port, tag, or sha256 digest. Repository components are lowercase;
+// tags follow Docker's reference syntax.
+var runtimeImageRegex = regexp.MustCompile(`^(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]+)?/)?[a-z0-9]+(?:[._]|__|[-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._]|__|[-]+[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
+
+func runtimeImageFromEnvironment(value string) (string, error) {
+	if strings.ContainsAny(value, "\r\n\x00") {
+		return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
+	}
+	image := strings.TrimSpace(value)
+	if image == "" {
+		return DefaultImage, nil
+	}
+	if !runtimeImageRegex.MatchString(image) {
+		return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
+	}
+	if slash := strings.IndexByte(image, '/'); slash >= 0 {
+		registry := image[:slash]
+		if colon := strings.LastIndexByte(registry, ':'); colon >= 0 {
+			port, err := strconv.ParseUint(registry[colon+1:], 10, 16)
+			if err != nil || port == 0 {
+				return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
+			}
+		}
+	}
+	return image, nil
+}
 
 type Files struct {
 	Dir            string
@@ -58,6 +79,13 @@ func EnsureFilesAt(dataDir, namespace string, identity openbao.RuntimeExecutorMT
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
 		return Files{}, errors.New("BaseHarbor data directory is required for runtime executor")
+	}
+	image, err := runtimeImageFromEnvironment(os.Getenv("BASEHARBOR_RUNTIME_IMAGE"))
+	if err != nil {
+		return Files{}, err
+	}
+	if _, err := objectstorage.LoadAdminCredentials(adminCredentialsPath); err != nil {
+		return Files{}, fmt.Errorf("validate S3 admin credentials: %w", err)
 	}
 	dir := filepath.Join(dataDir, "runtime-executor")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -102,17 +130,6 @@ func EnsureFilesAt(dataDir, namespace string, identity openbao.RuntimeExecutorMT
 	if err != nil {
 		return Files{}, err
 	}
-	// FUND-D (H-V43): the runtime.executor image references this projected file at
-	// BASEHARBOR_EXECUTOR_S3_ADMIN_CREDENTIALS_FILE. The compose.yaml is rendered
-	// after this projection, so assert the projected S3 admin file exists and is
-	// non-empty here — before any image/compose write — so a corrupt/empty
-	// credential cannot be referenced by a runnable executor image.
-	s3AdminProjection := filepath.Join(dir, "s3-admin.env")
-	if fi, err := os.Stat(s3AdminProjection); err != nil {
-		return Files{}, fmt.Errorf("inspect projected S3 admin credentials: %w", err)
-	} else if fi.Size() == 0 {
-		return Files{}, errors.New("projected S3 admin credentials file is empty")
-	}
 	executorKeyProjection, err := projectContainerReadableSecret(dir, identity.Key, "executor-key.pem", "runtime executor private key")
 	if err != nil {
 		return Files{}, err
@@ -138,18 +155,6 @@ func EnsureFilesAt(dataDir, namespace string, identity openbao.RuntimeExecutorMT
 	s3TrustProjection, err := projectContainerReadablePublicFile(dir, s3TrustPath, "s3-ca.pem", "S3 trust bundle")
 	if err != nil {
 		return Files{}, err
-	}
-
-	// FUND-C (H-V43): the executor image flows verbatim into the rendered
-	// compose.yaml (composeYAMLForNetworks). The previous newline/NUL-only guard
-	// let a value such as "tag\n  inject: x" add a second key. Validate against an
-	// allow-list instead: empty is fine (use DefaultImage), otherwise the image
-	// must be a single registry/repo:tag reference.
-	image := strings.TrimSpace(os.Getenv("BASEHARBOR_RUNTIME_IMAGE"))
-	if image == "" {
-		image = DefaultImage
-	} else if !runtimeImageRegex.MatchString(image) {
-		return Files{}, errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
 	}
 
 	composePath := filepath.Join(dir, "compose.yaml")

@@ -31,7 +31,7 @@ func TestEnsureFilesRejectsInjectableRuntimeImage(t *testing.T) {
 		ClientCert: write("observer-client-cert.pem", "cc"),
 		ClientKey:  write("observer-client-key.pem", "ck"),
 	}
-	admin := write("s3-admin.env", "key=value")
+	admin := write("s3-admin.env", "ACCESS_KEY_ID=id\nSECRET_ACCESS_KEY=secret\n")
 	trust := write("s3-ca.pem", "trust")
 	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "baseharbor-runtime:test\n  inject: \"x\"\n")
 
@@ -55,7 +55,7 @@ func TestEnsureFilesAcceptsCanonicalRuntimeImage(t *testing.T) {
 		ClientCert: write("observer-client-cert.pem", "cc"),
 		ClientKey:  write("observer-client-key.pem", "ck"),
 	}
-	admin := write("s3-admin.env", "key=value")
+	admin := write("s3-admin.env", "ACCESS_KEY_ID=id\nSECRET_ACCESS_KEY=secret\n")
 	trust := write("s3-ca.pem", "trust")
 	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "ghcr.io/mcpdev80/baseharbor-runtime:0.4.28")
 
@@ -89,6 +89,71 @@ func TestEnsureFilesRejectsEmptyProject3AdminCredentials(t *testing.T) {
 
 	if _, err := EnsureFiles(filepath.Join(root, "data"), identity, admin, "https://seaweedfs-access:8443", trust); err == nil {
 		t.Fatalf("EnsureFiles: empty projected S3 admin credentials accepted, want error")
+	}
+}
+
+func TestRuntimeImageFromEnvironment(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    string
+		wantErr bool
+	}{
+		{name: "empty uses default", value: "", want: DefaultImage},
+		{name: "canonical tagged registry", value: "ghcr.io/mcpdev80/baseharbor-runtime:0.4.28", want: "ghcr.io/mcpdev80/baseharbor-runtime:0.4.28"},
+		{name: "local registry port", value: "localhost:5000/baseharbor-runtime:test", want: "localhost:5000/baseharbor-runtime:test"},
+		{name: "digest", value: "baseharbor-runtime@sha256:" + strings.Repeat("a", 64), want: "baseharbor-runtime@sha256:" + strings.Repeat("a", 64)},
+		{name: "embedded newline", value: "baseharbor-runtime:test\n  inject: x", wantErr: true},
+		{name: "trailing newline", value: "baseharbor-runtime:test\n", wantErr: true},
+		{name: "carriage return", value: "baseharbor-runtime:test\r", wantErr: true},
+		{name: "NUL", value: "baseharbor-runtime:test\x00", wantErr: true},
+		{name: "empty repository component", value: "registry.example/repo//image:tag", wantErr: true},
+		{name: "invalid repository component", value: "registry.example/repo/:tag", wantErr: true},
+		{name: "invalid registry port", value: "localhost:99999/repo:tag", wantErr: true},
+		{name: "zero registry port", value: "localhost:0/repo:tag", wantErr: true},
+		{name: "invalid tag", value: "baseharbor-runtime:", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := runtimeImageFromEnvironment(tt.value)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("runtimeImageFromEnvironment(%q) accepted invalid value", tt.value)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("runtimeImageFromEnvironment(%q): %v", tt.value, err)
+			}
+			if got != tt.want {
+				t.Fatalf("image = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEnsureFilesRejectsMalformedS3AdminCredentialsBeforeProjection(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, contents string) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		writeNonEmpty(t, path, contents)
+		return path
+	}
+	identity := openbao.RuntimeExecutorMTLSFiles{
+		CA: write("ca.pem", "ca"), Cert: write("executor-cert.pem", "cert"),
+		Key: write("executor-key.pem", "key"), ClientCert: write("observer-client-cert.pem", "cc"),
+		ClientKey: write("observer-client-key.pem", "ck"),
+	}
+	admin := write("s3-admin.env", "ACCESS_KEY_ID=id\nSECRET_ACCESS_KEY=\n")
+	trust := write("s3-ca.pem", "trust")
+	dataDir := filepath.Join(root, "data")
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "baseharbor-runtime:test")
+	if _, err := EnsureFiles(dataDir, identity, admin, "https://seaweedfs-access:8443", trust); err == nil {
+		t.Fatal("EnsureFiles accepted incomplete S3 admin credentials")
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "runtime-executor", "s3-admin.env")); !os.IsNotExist(err) {
+		t.Fatalf("invalid credentials were projected, stat err = %v", err)
 	}
 }
 
