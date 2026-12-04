@@ -275,6 +275,13 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	if appDirExists(resolved) {
 		t.Fatal("destroy left the application state directory behind")
 	}
+	auditEvents, err := evidence.Load(resolved.TargetStateRoot)
+	if err != nil {
+		t.Fatalf("load destroy audit after first cleanup: %v", err)
+	}
+	if !latestSuccessfulApplicationDestroyAudit(auditEvents, resolved) {
+		t.Fatal("first destroy did not record the exact app-scoped cleanup receipt needed for a safe retry")
+	}
 
 	// (6) A second real CLI destroy is a read-only no-op, backed by the exact
 	// latest successful destroy audit event. It must not rewrite registry state.
@@ -289,6 +296,14 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	if retryExecution.resolved.DeploymentIdentity.DeploymentID == resolved.DeploymentIdentity.DeploymentID {
 		t.Fatal("resolving after record removal must demonstrate the fresh deployment ID")
 	}
+	previousRuntimeForRetry := retainedProviderRuntimeForApplication
+	retainedProviderRuntimeForApplication = func(context.Context, resolvedApplication) (bhruntime.RuntimeProvider, error) {
+		return &retainedOwnerInventoryRuntime{resources: []bhruntime.ProjectResource{{Kind: "container", Name: "late-owner"}}}, nil
+	}
+	if done, verifyErr := applicationDestroyAuditCompletesNoRecord(context.Background(), retryExecution); verifyErr != nil || done {
+		t.Fatalf("current exact-project runtime resource must supersede a cleanup receipt: done=%t err=%v", done, verifyErr)
+	}
+	retainedProviderRuntimeForApplication = previousRuntimeForRetry
 	var unconfirmedOut, unconfirmedErr bytes.Buffer
 	if err := runWithIOAsTestOperator(destroyOperatorContext(), []string{"app", "destroy"}, &unconfirmedOut, &unconfirmedErr); err == nil {
 		t.Fatalf("unconfirmed second destroy must not use the success receipt: %s%s", unconfirmedOut.String(), unconfirmedErr.String())
@@ -336,6 +351,8 @@ func TestApplicationDestroyAuditNoOpRequiresLatestExactSuccessfulEvent(t *testin
 	// when resolving the now recordless application.
 	destroy := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", "99999999-9999-4999-8999-999999999999",
 		"destroy", "success", "full cleanup verified", "all selected application runtime and provider resources removed; application state and deployment registration removed")
+	appCleanup := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", "99999999-9999-4999-8999-999999999999",
+		"destroy", "success", applicationDestroyReceiptVerification, applicationDestroyReceiptDetail)
 	apply := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", "88888888-8888-4888-8888-888888888888",
 		"apply", "success", "verified", "desired application state converged and verified")
 	validate := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", "77777777-7777-4777-8777-777777777777",
@@ -346,17 +363,21 @@ func TestApplicationDestroyAuditNoOpRequiresLatestExactSuccessfulEvent(t *testin
 		"destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
 	wrongApp := newEvent("docker-dev", "33333333-3333-4333-8333-333333333333", "dev", resolved.DeploymentIdentity.DeploymentID,
 		"destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
+	newApplication := newEvent("docker-dev", "33333333-3333-4333-8333-333333333333", "dev", "66666666-6666-4666-8666-666666666666",
+		"apply", "success", "verified", "desired application state converged and verified")
 	tests := []struct {
 		name   string
 		events []evidence.AuditEvent
 		want   bool
 	}{
 		{name: "same target/application/environment accepts full cleanup despite fresh deployment ID", events: []evidence.AuditEvent{destroy}, want: true},
+		{name: "exact app-scoped cleanup receipt accepts only current absence", events: []evidence.AuditEvent{appCleanup}, want: true},
 		{name: "foreign target does not prove selected destroy", events: []evidence.AuditEvent{foreign}, want: false},
 		{name: "foreign application ID does not prove selected destroy", events: []evidence.AuditEvent{wrongApp}, want: false},
 		{name: "historical generic ownership event is not full cleanup proof", events: []evidence.AuditEvent{genericDestroy}, want: false},
 		{name: "new apply activity supersedes older destroy", events: []evidence.AuditEvent{destroy, apply}, want: false},
 		{name: "new validation activity cannot be pardoned by old destroy", events: []evidence.AuditEvent{destroy, validate}, want: false},
+		{name: "new application identity activity supersedes older destroy", events: []evidence.AuditEvent{destroy, newApplication}, want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -420,7 +441,8 @@ func TestW128SharedOnlyFailedApplyDestroyNeedsNoRuntime(t *testing.T) {
 
 type retainedOwnerInventoryRuntime struct {
 	bhruntime.RuntimeProvider
-	project *string
+	project   *string
+	resources []bhruntime.ProjectResource
 }
 
 func (r *retainedOwnerInventoryRuntime) Kind() bhruntime.ProviderKind {
@@ -440,8 +462,10 @@ func (r *retainedOwnerInventoryRuntime) Capabilities() bhruntime.ProviderCapabil
 }
 
 func (r *retainedOwnerInventoryRuntime) ListOwnedProjectResources(_ context.Context, project string) ([]bhruntime.ProjectResource, error) {
-	*r.project = project
-	return []bhruntime.ProjectResource{}, nil
+	if r.project != nil {
+		*r.project = project
+	}
+	return r.resources, nil
 }
 
 func isMissingDeploymentRecord(err error) bool {

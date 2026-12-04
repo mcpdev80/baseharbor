@@ -414,7 +414,7 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	}
 	defer unlock()
 	if execution.fullReset {
-		completed, err := applicationDestroyAuditCompletesNoRecord(execution)
+		completed, err := applicationDestroyAuditCompletesNoRecord(ctx, execution)
 		if err != nil {
 			return err
 		}
@@ -517,6 +517,15 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	}
 	if !execution.incompleteInventory && retireProviders {
 		return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "full cleanup verified", "all selected application runtime and provider resources removed; application state and deployment registration removed")
+	}
+	if !execution.incompleteInventory {
+		absent, verifyErr := applicationDestroyCurrentOwnersAbsent(ctx, execution.resolved)
+		if verifyErr != nil {
+			return fmt.Errorf("verify application cleanup receipt: %w", verifyErr)
+		}
+		if absent {
+			return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", applicationDestroyReceiptVerification, applicationDestroyReceiptDetail)
+		}
 	}
 	return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
 }

@@ -2906,6 +2906,17 @@
         "source.gate.atomic.podman.guided"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_app_destroy_retry_go",
+      "path": "cmd/baha/app_destroy_retry.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
     }
   ],
   "gates": [
