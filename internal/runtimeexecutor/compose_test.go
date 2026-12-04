@@ -277,7 +277,10 @@ func TestEnsureFilesProjectsExecutorPrivateKeyForNonRootRuntime(t *testing.T) {
 		ClientCert: write("observer-client-cert.pem", 0o644),
 		ClientKey:  write("observer-client-key.pem", 0o600),
 	}
-	admin := write("s3-admin.env", 0o600)
+	admin := filepath.Join(root, "s3-admin.env")
+	if err := os.WriteFile(admin, []byte("ACCESS_KEY_ID=test-access\nSECRET_ACCESS_KEY=test-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	trust := write("s3-ca.pem", 0o644)
 	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "baseharbor-runtime:test")
 
