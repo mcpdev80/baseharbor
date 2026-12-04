@@ -1,15 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
@@ -17,6 +21,51 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/development"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 )
+
+func TestFirstSIGTERMUsesCancellationExit130(t *testing.T) {
+	const helperEnv = "BASEHARBOR_TEST_FIRST_SIGTERM_HELPER"
+	if os.Getenv(helperEnv) == "1" {
+		ctx, stop := interruptibleProcessContext()
+		_, _ = io.WriteString(os.Stdout, "signal handler ready\n")
+		<-ctx.Done()
+		err := ctx.Err()
+		stop()
+		if !errors.Is(err, context.Canceled) {
+			os.Exit(1)
+		}
+		os.Exit(cli.ResolveProcessExitCode(err))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestFirstSIGTERMUsesCancellationExit130$")
+	cmd.Env = append(os.Environ(), helperEnv+"=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || line != "signal handler ready\n" {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("helper did not become ready: line=%q err=%v stderr=%s", line, err, stderr.String())
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatal(err)
+	}
+	err = cmd.Wait()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 130 {
+		t.Fatalf("first SIGTERM exit = %v, want 130; stderr=%s", err, stderr.String())
+	}
+}
 
 func TestCanonicalInitHelpUsesApplicationInitialization(t *testing.T) {
 	var out bytes.Buffer
