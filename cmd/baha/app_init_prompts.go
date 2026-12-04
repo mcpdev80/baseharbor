@@ -265,22 +265,27 @@ func promptAmbiguousComposeServices(reader *bufio.Reader, out io.Writer, service
 }
 
 func promptServiceInstances(reader *bufio.Reader, out io.Writer, label string, detected []string) ([]string, error) {
-	// Purpose-bound (0428-291 r3): for exactly ONE detected instance (for
-	// example a single RabbitMQ) the detected name is the preselected default
-	// so the developer confirms the preselect with Enter. Multiple detected
-	// instances fall back to the generic multi-select default; none stays
-	// optional (Enter = none).
+	detected = uniqueSorted(detected)
+	defaultValue := "default"
 	if len(detected) == 1 {
-		return promptServiceInstancesDefault(reader, out, label, detected, detected[0])
+		defaultValue = detected[0]
+	} else if len(detected) > 1 {
+		defaultValue = strings.Join(detected, ",")
 	}
-	return promptServiceInstancesDefault(reader, out, label, detected, "default")
+	return promptServiceInstancesDefault(reader, out, label, detected, defaultValue)
+}
+
+func promptMessagingQueueInstances(reader *bufio.Reader, out io.Writer, detected []string) ([]string, error) {
+	detected = uniqueSorted(detected)
+	defaultValue := "default"
+	if len(detected) == 1 {
+		defaultValue = detected[0]
+	}
+	return promptServiceInstancesDefault(reader, out, "Messaging queue", detected, defaultValue)
 }
 
 func promptServiceInstancesDefault(reader *bufio.Reader, out io.Writer, label string, detected []string, defaultValue string) ([]string, error) {
 	detected = uniqueSorted(detected)
-	if len(detected) > 1 {
-		defaultValue = strings.Join(detected, ",")
-	}
 	line, err := promptLine(reader, out, label+" instances (comma-separated)", defaultValue)
 	if err != nil {
 		return nil, err

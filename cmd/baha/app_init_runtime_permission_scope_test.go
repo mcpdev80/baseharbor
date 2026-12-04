@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -73,12 +75,9 @@ func provision(client *S3Client) { client.CreateBucket("tokens") }
 	}
 }
 
-// TestGuidedRuntimePermissionDoesNotGrantAllWorkloads asserts the same
-// least-privilege bound on the interactive guided path: with multiple workload
-// services and runtime.create detected, the grant must NOT default to ALL of
-// them — the guided path fails closed and asks for the authorized consumer
-// instead of broadcasting runtime.create.
-func TestGuidedRuntimePermissionDoesNotGrantAllWorkloads(t *testing.T) {
+// TestGuidedRuntimePermissionRequiresAffirmativeSingleServiceSelection keeps
+// runtime.create fail-closed until the user explicitly names one workload.
+func TestGuidedRuntimePermissionRequiresAffirmativeSingleServiceSelection(t *testing.T) {
 	root := t.TempDir()
 	mustWriteWizardTestFile(t, filepath.Join(root, "compose.yaml"), `services:
   api:
@@ -103,34 +102,64 @@ func provision(client *S3Client) { client.CreateBucket("tokens") }
 		t.Fatalf("expected runtime.create inference for object-storage.s3/v1")
 	}
 
-	// Drive the interactive guided selection with a shared reader (mirrors
-	// runAppInitWizard) that confirms every default prompt.
+	if len(d.WorkloadServices) < 2 {
+		t.Fatalf("fixture needs multiple workload services, got %v", d.WorkloadServices)
+	}
+	// The default-only quick path cannot attribute runtime.create across
+	// multiple workloads.
+	if _, err := manifestFromDetectedProject(d, true); err == nil || !strings.Contains(err.Error(), "workload service scope is ambiguous") {
+		t.Fatalf("quick init must remain fail-closed for multiple workloads, got %v", err)
+	}
+
+	// Guided selection confirms all ordinary defaults, but leaves the required
+	// runtime.create consumer unanswered. It must not create a grant.
 	reader := bufio.NewReader(strings.NewReader(strings.Repeat("\n", 80)))
 	selection, err := collectGuidedInitSelection(reader, &noopWriter{}, d)
 	if err != nil {
 		t.Fatalf("collectGuidedInitSelection: %v", err)
 	}
-	m, err := buildGuidedInitManifest(reader, &noopWriter{}, d, selection)
-	if err == nil {
-		t.Fatalf("runtime.create must NOT be granted when multiple workload services observed the runtime API:\n%s", marshalManifest(m))
-	}
-	if !strings.Contains(err.Error(), "runtime.create was detected but more than one workload service is selected") {
-		t.Fatalf("expected usage error when runtime.create scope is ambiguous across multiple workloads, got: %v", err)
+	var prompt bytes.Buffer
+	noAuthorization := bufio.NewReader(strings.NewReader("\n")) // blank required service
+	if m, err := buildGuidedInitManifest(noAuthorization, &prompt, d, selection); err == nil {
+		t.Fatalf("guided init granted runtime.create without an affirmative service choice:\n%s", marshalManifest(m))
+	} else if !strings.Contains(err.Error(), "explicit selection of exactly one workload service") {
+		t.Fatalf("expected an explicit single-service authorization error, got: %v", err)
 	}
 
-	// Negative guard: even if some manifest were produced, no non-consuming
-	// service may hold runtime.create.
-	if m.Runtime.Permissions != nil {
-		for _, p := range m.Runtime.Permissions {
-			if p.Capability != "object-storage.s3/v1" {
-				continue
-			}
-			for _, svc := range p.Services {
-				if svc == "worker" || svc == "db" {
-					t.Fatalf("runtime.create leaked to non-consuming service %q:\n%s", svc, marshalManifest(m))
+	// An affirmative one-service choice creates exactly that grant and no
+	// permission for the other workload.
+	chosen := "worker"
+	choice := 0
+	for i, service := range uniqueSorted(d.WorkloadServices) {
+		if service == chosen {
+			choice = i + 1
+			break
+		}
+	}
+	if choice == 0 {
+		t.Fatalf("fixture does not contain workload service %q: %v", chosen, d.WorkloadServices)
+	}
+	prompt.Reset()
+	authorization := bufio.NewReader(strings.NewReader(strconv.Itoa(choice) + "\n"))
+	m, err := buildGuidedInitManifest(authorization, &prompt, d, selection)
+	if err != nil {
+		t.Fatalf("guided init with explicit service authorization: %v", err)
+	}
+	var granted []string
+	for _, permission := range m.Runtime.Permissions {
+		if permission.Capability == "object-storage.s3/v1" {
+			for _, operation := range permission.Operations {
+				if operation == "runtime.create" {
+					granted = append(granted, permission.Services...)
 				}
 			}
 		}
+	}
+	if strings.Join(uniqueSorted(granted), ",") != chosen {
+		t.Fatalf("runtime.create must be granted only to the explicitly selected %q service, got %v:\n%s", chosen, granted, marshalManifest(m))
+	}
+	if !strings.Contains(prompt.String(), "explicit single-service authorization") || !strings.Contains(prompt.String(), "Authorized workload service number (required; no default)") {
+		t.Fatalf("guided prompt did not request an affirmative service choice: %s", prompt.String())
 	}
 }
 
@@ -178,8 +207,8 @@ func TestMessagingQueuePreselectedWhenPositiveDetection(t *testing.T) {
 		t.Fatalf("detectAppProject: %v", err)
 	}
 
-	if len(d.MessagingQueueInstances) == 0 {
-		t.Fatalf("expected a detected messaging queue instance name, got none: %#v", d.MessagingQueueInstances)
+	if len(d.MessagingQueueInstances) != 1 {
+		t.Fatalf("positive preselection counterprobe requires exactly one detected queue, got %#v", d.MessagingQueueInstances)
 	}
 
 	// The guided prompt shows the detected name as its default; typing it
@@ -322,6 +351,47 @@ func TestMessagingQueuePreselectsOnDefaultNoManualEntry(t *testing.T) {
 	if strings.Join(selection.messagingQueueInstances, ",") != strings.Join(uniqueSorted(d.MessagingQueueInstances), ",") {
 		t.Fatalf("messaging queue must bind the detected instance on default input:\n got %v\nwant %v",
 			selection.messagingQueueInstances, d.MessagingQueueInstances)
+	}
+}
+
+func TestMessagingQueueMultipleDetectionsStayUnselected(t *testing.T) {
+	root := t.TempDir()
+	mustWriteWizardTestFile(t, filepath.Join(root, "compose.yaml"), `services:
+  api:
+    image: example/api
+  rabbitmq-primary:
+    image: rabbitmq:3
+  rabbitmq-replica:
+    image: rabbitmq:3
+`)
+	withWizardTestDir(t, root)
+
+	d, err := detectAppProject(root)
+	if err != nil {
+		t.Fatalf("detectAppProject: %v", err)
+	}
+	if len(d.MessagingQueueInstances) != 2 {
+		t.Fatalf("fixture needs two positively detected RabbitMQ instances, got %v", d.MessagingQueueInstances)
+	}
+
+	defaults := bufio.NewReader(strings.NewReader("\n\n\n"))
+	selection, err := collectGuidedInitSelection(defaults, &noopWriter{}, d)
+	if err != nil {
+		t.Fatalf("collectGuidedInitSelection with ambiguous queue detections: %v", err)
+	}
+	if selection.selected[guidedCapabilityMessagingQueue] || len(selection.messagingQueueInstances) != 0 {
+		t.Fatalf("multiple RabbitMQ detections must remain unselected on defaults: selected=%t instances=%v", selection.selected[guidedCapabilityMessagingQueue], selection.messagingQueueInstances)
+	}
+
+	// Even after the user affirmatively enables the queue capability, the
+	// ambiguous set of detected names itself has no implicit instance choices.
+	explicitCapability := bufio.NewReader(strings.NewReader("\n\n5\n\n"))
+	selection, err = collectGuidedInitSelection(explicitCapability, &noopWriter{}, d)
+	if err != nil {
+		t.Fatalf("collectGuidedInitSelection with explicit queue capability: %v", err)
+	}
+	if !selection.selected[guidedCapabilityMessagingQueue] || len(selection.messagingQueueInstances) != 0 {
+		t.Fatalf("multiple RabbitMQ instances must not be implicitly selected: selected=%t instances=%v", selection.selected[guidedCapabilityMessagingQueue], selection.messagingQueueInstances)
 	}
 }
 

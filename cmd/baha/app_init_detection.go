@@ -494,17 +494,26 @@ func runtimePermissionServices(reader *bufio.Reader, out io.Writer, workloadServ
 	if len(workloadServices) == 1 {
 		return append([]string(nil), workloadServices...), nil
 	}
-	// runtime.create is a least-privilege, attribution-bound operation: it must
-	// land ONLY on the workload service(s) that actually observed the runtime
-	// API. When more than one workload service exists, defaulting the prompt to
-	// all of them would grant runtime.create to every service by accident. Fail
-	// closed and ask the developer to confirm the authorized consumer instead of
-	// broadcasting the grant across the workload (see 0428-291).
+	// runtime.create is a least-privilege, attribution-bound operation. A single
+	// detected workload can be scoped directly; when several workload services
+	// are possible, require an affirmative choice of exactly one instead of
+	// granting every service by default (0428-291).
 	if runtimePermissionRequiresAttribution(operations) {
-		return nil, usageError(
-			"runtime.create was detected but more than one workload service is selected",
-			"Confirm which workload service observed the S3 Runtime API, or run 'baha app init' and select it interactively.",
-		)
+		services := uniqueSorted(workloadServices)
+		fmt.Fprintln(out, "Detected S3 runtime.create needs an explicit single-service authorization.")
+		fmt.Fprintln(out, "Choose exactly one workload service to receive runtime.create:")
+		for i, service := range services {
+			fmt.Fprintf(out, "  %d. %s\n", i+1, service)
+		}
+		value, err := promptLine(reader, out, "Authorized workload service number (required; no default)", "")
+		if err != nil {
+			return nil, err
+		}
+		choice, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || choice < 1 || choice > len(services) {
+			return nil, errors.New("runtime.create requires an explicit selection of exactly one workload service")
+		}
+		return []string{services[choice-1]}, nil
 	}
 	value, err := promptLine(reader, out, "Workload services allowed to use detected Runtime API operations (comma-separated)", strings.Join(workloadServices, ","))
 	if err != nil {
