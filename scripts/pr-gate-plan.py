@@ -149,6 +149,32 @@ CLI_CHECKS = [
     {'id': 'cli-build', 'owner': 'cmd/baha package', 'command': 'go build ./cmd/baha'},
 ]
 
+CONTROL_PLANE_DOCKERFILE = 'deploy/control-plane/Dockerfile'
+
+
+def control_plane_builder_digest_change(repository, base_sha, integration_sha):
+    """Recognize a digest-only pin for the existing Go builder stage."""
+    if not base_sha or not integration_sha:
+        return False
+    layers = []
+    for revision in (base_sha, integration_sha):
+        try:
+            recipe = subprocess.check_output(
+                ['git', '-C', str(repository), 'show',
+                 f'{revision}:{CONTROL_PLANE_DOCKERFILE}'],
+                stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            return False
+        match = re.fullmatch(
+            rb'(FROM golang:[^\s@]+)(@sha256:[0-9a-f]{64})?( AS build\n.*)',
+            recipe, re.DOTALL)
+        if match is None:
+            return False
+        layers.append(match.groups())
+    before, after = layers
+    return (after[1] is not None and before[1] != after[1]
+            and before[0] == after[0] and before[2] == after[2])
+
 WIZARD_BASE_CHECKS = [
     {'id': 'cli-gofmt', 'owner': 'cmd/baha formatting',
      'command': 'test -z "$(gofmt -l cmd/baha)"'},
@@ -451,6 +477,21 @@ GATEMAP_R4_MANIFEST_FILES = frozenset({
     'internal/application/manifest.go',
     'internal/application/manifest_parse.go',
     'internal/application/v0425_contract_test.go',
+})
+# 0428-286 changes these exact CLI lifecycle sources. Their package/build checks
+# run alongside the existing native routes declared by source coverage. Keep
+# this exact list narrow; other cmd/baha runtime changes remain fail-closed.
+APPLICATION_CLI_LIFECYCLE_RUNTIME_FILES = frozenset({
+    'cmd/baha/app_core_requirement.go',
+    'cmd/baha/app_lifecycle.go',
+    'cmd/baha/app_runtime_retirement.go',
+})
+# 0428-286's pending-owner reconciliation is limited to this production source
+# and its paired package regression. The application package check executes
+# both; the trusted source catalog supplies the existing native data gate.
+APPLICATION_PENDING_OWNER_REVIEWED = frozenset({
+    'internal/application/provider_registry_pending.go',
+    'internal/application/provider_registry_pending_test.go',
 })
 PROJECTION_CHECKS = CODE_CHECKS
 OPENBAO_CHECKS = [
@@ -1348,6 +1389,12 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             selected.update(native_gates)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('wizard component rename/delete/type change needs explicit review: ' + path)
+        elif path in APPLICATION_CLI_LIFECYCLE_RUNTIME_FILES:
+            area = 'cli-application-lifecycle-runtime'
+            require(CODE_CHECKS)
+            require(CLI_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append('application lifecycle source status needs exact review: ' + path)
         elif path.startswith('cmd/baha/') and path.endswith('_engine.go'):
             # CLI-side docker_engine.go and similar *_engine.go files that call the
             # runtime and bind Docker/Podman engine observations to the Compose backend.
@@ -1588,6 +1635,21 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.add('atomic/docker/lifecycle')
             selected.add('atomic/podman/lifecycle')
+        elif path in APPLICATION_PENDING_OWNER_REVIEWED:
+            area = 'application-pending-provider-owner-reconciliation'
+            require(CODE_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append('pending provider-owner source/test status needs exact review: ' + path)
+        elif path in {'internal/application/manifest_validation.go',
+                      'internal/application/runtime_identity_workload_test.go'}:
+            # Runtime permission manifest validation is a pure application
+            # policy check (0428-308). The application package tests execute
+            # this exact path; it does not change runtime lifecycle behavior,
+            # so keep coverage on source-contracts without selecting native
+            # Docker/Podman lifecycle gates. Unknown application paths remain
+            # fail-closed in the branch below.
+            area = 'application-runtime-permission-manifest-validation'
+            require(CODE_CHECKS)
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
@@ -1720,6 +1782,13 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'contract'
             require(CODE_CHECKS)
             selected.add('integration/static/public-contracts')
+        elif path == CONTROL_PLANE_DOCKERFILE:
+            area = 'control-plane-builder-digest'
+            require(CLI_PACKAGE_CHECKS + WIZARD_BASE_CHECKS)
+            if (path_status.get(path) != 'modified'
+                    or not control_plane_builder_digest_change(
+                        repository, identifiers['target_base_sha'], identifiers['integration_sha'])):
+                unresolved.append('control-plane image change needs targeted build review: ' + path)
         elif path.startswith('deploy/docker/'):
             area = 'docker-deployment-unresolved'
             require(CODE_CHECKS)

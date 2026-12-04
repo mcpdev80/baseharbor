@@ -1098,6 +1098,28 @@ class MappingTests(unittest.TestCase):
                 self.assertTrue(result['unresolved_coverage'])
                 self.assertNotEqual(['atomic/docker/lifecycle'], result['selected_gates'])
 
+    def test_control_plane_go_digest_pin_requires_existing_cli_checks(self):
+        recipe = planner.CONTROL_PLANE_DOCKERFILE
+        before = b'FROM golang:1.27-alpine AS build\nRUN go build\nFROM alpine:3.24\n'
+        after = before.replace(b' AS build', b'@sha256:' + b'a' * 64 + b' AS build')
+        with patch.object(planner.subprocess, 'check_output', side_effect=[before, after]) as read:
+            result = planner.targeted_plan(diff(paths(recipe)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({'cli-build', 'cli-gofmt', 'cli-package-tests', 'cli-vet'},
+                         {check['id'] for check in result['required_validation_checks']})
+        self.assertEqual(['a' * 40 + ':' + recipe, 'd' * 40 + ':' + recipe],
+                         [call.args[0][-1] for call in read.call_args_list])
+
+        for broader in (after.replace(b'1.27', b'1.28'),
+                        after.replace(b'go build', b'go build ./cmd/baha'),
+                        after.replace(b'FROM alpine:3.24', b'FROM alpine:3.25'),
+                        after.replace(b'a' * 64, b'x' * 64), before):
+            with self.subTest(recipe=broader), patch.object(
+                    planner.subprocess, 'check_output', side_effect=[before, broader]):
+                result = planner.targeted_plan(diff(paths(recipe)), REQ, MAP_26)
+            self.assertEqual('unresolved', result['coverage_status'])
+
     def test_ci_evidence_selects_policy_planner_executor_verifier(self):
         for name in ['scripts/pr-gate-plan.py', 'scripts/test_pr_gate_plan.py',
                      'scripts/pre-release-runtime-reuse.py',
@@ -3021,6 +3043,44 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
         self.assertEqual('unresolved', result['coverage_status'])
         self.assertIn('application lifecycle/provider resolution impact needs targeted qualification',
                       ' '.join(result['unresolved_coverage']))
+
+    def test_runtime_permission_manifest_validation_uses_package_tests_only(self):
+        result = planner.plan(diff(paths(
+            'internal/application/manifest_validation.go',
+            'internal/application/runtime_identity_workload_test.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'], result)
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({'source-contracts'},
+                         {check['id'] for check in result['required_validation_checks']})
+
+    def test_exact_0428_286_provider_owner_paths_use_application_package_check(self):
+        result = planner.targeted_plan(
+            diff(paths('internal/application/provider_registry_pending.go',
+                       'internal/application/provider_registry_pending_test.go')),
+            REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertIn('source-contracts', {c['id'] for c in result['required_validation_checks']})
+
+    def test_exact_0428_286_cli_lifecycle_sources_use_existing_cli_checks(self):
+        sources = ('cmd/baha/app_core_requirement.go',
+                   'cmd/baha/app_lifecycle.go',
+                   'cmd/baha/app_runtime_retirement.go')
+        result = planner.targeted_plan(diff(paths(*sources)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertTrue({'cli-guided-tests', 'cli-vet', 'cli-build'} <=
+                        {c['id'] for c in result['required_validation_checks']})
+
+    def test_neighboring_lifecycle_paths_stay_unresolved(self):
+        for path in ('cmd/baha/app_destroy_lifecycle.go',
+                     'internal/application/provider_registry.go'):
+            with self.subTest(path=path):
+                result = planner.targeted_plan(diff(paths(path)), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(result['unresolved_coverage'])
 
 
 class PodmanDoctorRuntimeImpactMappingTests(unittest.TestCase):
