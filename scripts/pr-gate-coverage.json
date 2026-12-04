@@ -2946,6 +2946,51 @@
         "TestCLIHelpSurfaceIsStableUnderRepeatedWalks"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtimeexecutor_compose_go",
+      "path": "internal/runtimeexecutor/compose.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_control_plane_destroy_go",
+      "path": "cmd/baha/control_plane_destroy.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_impact_go",
+      "path": "cmd/baha/runtime_destroy_impact.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_control_plane_destroy_test_go",
+      "path": "cmd/baha/control_plane_destroy_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_impact_test_go",
+      "path": "cmd/baha/runtime_destroy_impact_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
     }
   ],
   "gates": [
@@ -4342,7 +4387,8 @@
         "source.cmd.baha.app.workload.ports.go",
         "source.cmd.baha.workload.port.local.regression.test.go",
         "source.cmd.baha.core.installation.runtime.test.go",
-        "source.cmd_baha_app_init_runtime_permission_scope_test_go"
+        "source.cmd_baha_app_init_runtime_permission_scope_test_go",
+        "source.internal_runtimeexecutor_compose_go"
       ],
       "selection_scope": "focused"
     },
@@ -4374,7 +4420,8 @@
         "source.cmd.baha.app.workload.ports.go",
         "source.cmd.baha.workload.port.local.regression.test.go",
         "source.cmd.baha.core.installation.runtime.test.go",
-        "source.cmd_baha_app_init_runtime_permission_scope_test_go"
+        "source.cmd_baha_app_init_runtime_permission_scope_test_go",
+        "source.internal_runtimeexecutor_compose_go"
       ],
       "selection_scope": "focused"
     },

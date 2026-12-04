@@ -17,16 +17,22 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/preflight"
 )
 
+// Application status-probe budgets are grouped here by operation semantics.
+// Provider reconcile and Tempo trace-query budgets remain in their own packages.
 const (
-	applicationStatusTimeout         = 120 * time.Second
-	applicationOpenBaoStatusTimeout  = 30 * time.Second
-	applicationRequiredSecretTimeout = 40 * time.Second
-	applicationBrokerStatusTimeout   = 10 * time.Second
-	applicationPostgresStatusTimeout = 15 * time.Second
-	applicationValkeyStatusTimeout   = 10 * time.Second
-	applicationRabbitMQStatusTimeout = 30 * time.Second
-	applicationMongoDBStatusTimeout  = 30 * time.Second
-	applicationLogsStatusTimeout     = 10 * time.Second
+	applicationStatusTimeout                  = 120 * time.Second
+	applicationRequiredSecretTimeout          = 40 * time.Second
+	applicationManagementServiceStatusTimeout = 30 * time.Second
+	applicationPostgresProbeTimeout           = 15 * time.Second
+	applicationFastServiceStatusTimeout       = 10 * time.Second
+
+	applicationOpenBaoStatusTimeout  = applicationManagementServiceStatusTimeout
+	applicationBrokerStatusTimeout   = applicationFastServiceStatusTimeout
+	applicationPostgresStatusTimeout = applicationPostgresProbeTimeout
+	applicationValkeyStatusTimeout   = applicationFastServiceStatusTimeout
+	applicationRabbitMQStatusTimeout = applicationManagementServiceStatusTimeout
+	applicationMongoDBStatusTimeout  = applicationManagementServiceStatusTimeout
+	applicationLogsStatusTimeout     = applicationFastServiceStatusTimeout
 )
 
 func collectApplicationStatus(ctx context.Context, store application.Store, args []string) (application.StatusResult, error) {
