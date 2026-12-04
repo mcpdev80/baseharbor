@@ -3143,6 +3143,15 @@
       "runtime_specific": true
     },
     {
+      "id": "source.cmd_baha_w341_never_delivered_retire_proof_test_go",
+      "path": "cmd/baha/w341_never_delivered_retire_proof_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd_baha_app_lifecycle_go",
       "path": "cmd/baha/app_lifecycle.go",
       "surfaces": [
@@ -3239,6 +3248,33 @@
     {
       "id": "source.internal.runtime.compose_files_go",
       "path": "internal/runtime/compose_files.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_coreupdate_plan_go",
+      "path": "internal/coreupdate/plan.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_coreupdate_ha_spilo_compose_go",
+      "path": "internal/coreupdate/ha_spilo_compose.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_coreupdate_plan_test_go",
+      "path": "internal/coreupdate/plan_test.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
