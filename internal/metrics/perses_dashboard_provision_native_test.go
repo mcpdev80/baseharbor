@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -73,6 +74,26 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	files, err := application.EnsureRuntime(ctx, serviceissuer.New(t), store, m)
 	if err != nil {
 		t.Fatalf("ensure production Perses runtime and dashboard projection: %v", err)
+	}
+	projectedDashboardPath := filepath.Join(application.PersesDashboardRuntimeRoot(files.Dir), "provisioning", "dashboards", "keycloak-identity.json")
+	projectedDashboard, err := os.ReadFile(projectedDashboardPath)
+	if err != nil {
+		t.Fatalf("read lifecycle-projected Dashboard resource: %v", err)
+	}
+	var expectedDashboard struct {
+		Kind     string `json:"kind"`
+		Metadata struct {
+			Name    string `json:"name"`
+			Project string `json:"project"`
+			Version int    `json:"version"`
+		} `json:"metadata"`
+		Spec json.RawMessage `json:"spec"`
+	}
+	if err := json.Unmarshal(projectedDashboard, &expectedDashboard); err != nil {
+		t.Fatalf("decode lifecycle-projected Dashboard resource: %v", err)
+	}
+	if expectedDashboard.Kind != "Dashboard" || expectedDashboard.Metadata.Name != "keycloak-identity" || expectedDashboard.Metadata.Project != PersesInfraProject || len(expectedDashboard.Spec) == 0 {
+		t.Fatalf("lifecycle projected an unexpected Dashboard resource: %s", projectedDashboard)
 	}
 	runtime, err := runtimeprovider.Resolve(ctx)
 	if err != nil {
@@ -147,16 +168,22 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	if err := json.Unmarshal(pluginsBody, &plugins); err != nil {
 		t.Fatalf("decode Perses plugin registry response: %v\n%s", err, pluginsBody)
 	}
-	statChartLoaded := false
+	statChartLoaded, prometheusQueryLoaded, prometheusDatasourceLoaded := false, false, false
 	for _, module := range plugins {
 		for _, plugin := range module.Spec.Plugins {
-			if plugin.Kind == "Panel" && plugin.Spec.Name == PersesPanelPluginStatChart {
+			switch {
+			case plugin.Kind == "Panel" && plugin.Spec.Name == PersesPanelPluginStatChart:
 				statChartLoaded = true
+			case plugin.Kind == "Query" && plugin.Spec.Name == PersesQueryPrometheus:
+				prometheusQueryLoaded = true
+			case plugin.Kind == "Datasource" && plugin.Spec.Name == PersesDatasourcePrometheus:
+				prometheusDatasourceLoaded = true
 			}
 		}
 	}
-	if !statChartLoaded {
-		t.Fatalf("Perses plugin API did not load Panel/%s: %s", PersesPanelPluginStatChart, pluginsBody)
+	if !statChartLoaded || !prometheusQueryLoaded || !prometheusDatasourceLoaded {
+		t.Fatalf("Perses plugin API bindings are incomplete (StatChart=%t PrometheusQuery=%t PrometheusDatasource=%t): %s",
+			statChartLoaded, prometheusQueryLoaded, prometheusDatasourceLoaded, pluginsBody)
 	}
 
 	dashboardBody := persesDashboardImportGET(t, ctx, client, port,
@@ -166,35 +193,52 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 		Metadata struct {
 			Name    string `json:"name"`
 			Project string `json:"project"`
+			Version int    `json:"version"`
 		} `json:"metadata"`
-		Spec struct {
-			Panels map[string]struct {
-				Kind string `json:"kind"`
-				Spec struct {
-					Plugin struct {
-						Kind string `json:"kind"`
-					} `json:"plugin"`
-					Queries []struct {
-						Spec struct {
-							Plugin struct {
-								Spec struct {
-									Query string `json:"query"`
-								} `json:"spec"`
-							} `json:"plugin"`
-						} `json:"spec"`
-					} `json:"queries"`
-				} `json:"spec"`
-			} `json:"panels"`
-		} `json:"spec"`
+		Spec json.RawMessage `json:"spec"`
 	}
 	if err := json.Unmarshal(dashboardBody, &dashboard); err != nil {
 		t.Fatalf("decode Perses Dashboard API response: %v\n%s", err, dashboardBody)
 	}
-	if dashboard.Kind != "Dashboard" || dashboard.Metadata.Name != "keycloak-identity" || dashboard.Metadata.Project != PersesInfraProject {
-		t.Fatalf("Perses Dashboard API returned wrong imported resource: %s", dashboardBody)
+	if dashboard.Kind != expectedDashboard.Kind || dashboard.Metadata.Name != expectedDashboard.Metadata.Name || dashboard.Metadata.Project != expectedDashboard.Metadata.Project || dashboard.Metadata.Version != expectedDashboard.Metadata.Version {
+		t.Fatalf("Perses Dashboard API metadata differs from projected resource: got %s want %s", dashboardBody, projectedDashboard)
 	}
-	panel, ok := dashboard.Spec.Panels["keycloak-request-rate"]
-	if !ok || panel.Kind != "Panel" || panel.Spec.Plugin.Kind != PersesPanelPluginStatChart || len(panel.Spec.Queries) != 1 {
+	actualSpec, err := canonicalPersesDashboardJSON(dashboard.Spec)
+	if err != nil {
+		t.Fatalf("normalize Perses-imported Dashboard spec: %v", err)
+	}
+	expectedSpec, err := canonicalPersesDashboardJSON(expectedDashboard.Spec)
+	if err != nil {
+		t.Fatalf("normalize lifecycle-projected Dashboard spec: %v", err)
+	}
+	if !bytes.Equal(actualSpec, expectedSpec) {
+		t.Fatalf("Perses-imported Dashboard spec differs from lifecycle projection:\nimported: %s\nprojected: %s", actualSpec, expectedSpec)
+	}
+	var dashboardSpec struct {
+		Panels map[string]struct {
+			Kind string `json:"kind"`
+			Spec struct {
+				Plugin struct {
+					Kind string `json:"kind"`
+				} `json:"plugin"`
+				Queries []struct {
+					Spec struct {
+						Plugin struct {
+							Kind string `json:"kind"`
+							Spec struct {
+								Query string `json:"query"`
+							} `json:"spec"`
+						} `json:"plugin"`
+					} `json:"spec"`
+				} `json:"queries"`
+			} `json:"spec"`
+		} `json:"panels"`
+	}
+	if err := json.Unmarshal(dashboard.Spec, &dashboardSpec); err != nil {
+		t.Fatalf("decode imported Perses Dashboard spec: %v", err)
+	}
+	panel, ok := dashboardSpec.Panels["keycloak-request-rate"]
+	if !ok || panel.Kind != "Panel" || panel.Spec.Plugin.Kind != PersesPanelPluginStatChart || len(panel.Spec.Queries) != 1 || panel.Spec.Queries[0].Spec.Plugin.Kind != PersesQueryPrometheus {
 		t.Fatalf("imported dashboard is missing its StatChart panel/query binding: %s", dashboardBody)
 	}
 	query := panel.Spec.Queries[0].Spec.Plugin.Spec.Query
@@ -203,6 +247,14 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	if query != wantQuery || query == keycloakIdentityRequestRateQuery(foreign) || strings.Contains(query, foreignSourceID) {
 		t.Fatalf("imported query is not bound to target %q (foreign source %q): got %q want %q", m.Name, foreignSourceID, query, wantQuery)
 	}
+}
+
+func canonicalPersesDashboardJSON(raw json.RawMessage) ([]byte, error) {
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
 }
 
 func persesDashboardImportGET(t *testing.T, ctx context.Context, client *http.Client, port int, path string) []byte {
