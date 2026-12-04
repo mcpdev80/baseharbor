@@ -2934,22 +2934,6 @@
       ]
     },
     {
-      "id": "source.docs_de_reference_errors_md",
-      "path": "docs/de/reference/errors.md",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.docs_reference_errors_md",
-      "path": "docs/reference/errors.md",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "id": "source.internal_applicationlifecycle_result_go",
       "path": "internal/applicationlifecycle/result.go",
       "surfaces": [
