@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/mcpdev80/baseharbor/internal/apierror"
 	"github.com/mcpdev80/baseharbor/internal/runtimeoperation"
 )
 
@@ -58,7 +59,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if idempotencyKey == "" {
-		writeProblem(w, http.StatusBadRequest, "missing idempotency key", "Idempotency-Key is required")
+		writeError(w, apierror.New(apierror.CodeBadRequest, "missing idempotency key", http.StatusBadRequest))
 		return
 	}
 
@@ -72,17 +73,17 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		Parameters map[string]any `json:"parameters,omitempty"`
 	}
 	if err := decoder.Decode(&request); err != nil || ensureEOF(decoder) != nil {
-		writeProblem(w, http.StatusBadRequest, "invalid resource request", "request body is invalid")
+		writeError(w, apierror.New(apierror.CodeBadRequest, "invalid resource request", http.StatusBadRequest))
 		return
 	}
 	request.Capability = strings.TrimSpace(request.Capability)
 	request.Name = strings.TrimSpace(request.Name)
 	if request.Capability == "" || request.Name == "" {
-		writeProblem(w, http.StatusBadRequest, "invalid resource request", "capability and name are required")
+		writeError(w, apierror.New(apierror.CodeBadRequest, "invalid resource request", http.StatusBadRequest))
 		return
 	}
 	if err := h.authorizer.AuthorizeRuntimeOperation(h.app, RuntimeService(r.Context()), request.Capability, "runtime.create"); err != nil {
-		writeProblem(w, http.StatusForbidden, "runtime operation not allowed", "the application is not authorized for this capability operation")
+		writeError(w, apierror.New(apierror.CodeForbidden, "runtime operation not allowed", http.StatusForbidden))
 		return
 	}
 
@@ -97,10 +98,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), "unsupported capability operation") {
-			writeProblem(w, http.StatusUnprocessableEntity, "unsupported capability operation", err.Error())
+			writeError(w, apierror.New(apierror.CodeUnprocessableEntity, "unsupported capability operation", http.StatusUnprocessableEntity))
 			return
 		}
-		writeProblem(w, http.StatusInternalServerError, "runtime operation failed", "the runtime operation could not be accepted")
+		writeError(w, apierror.New(apierror.CodeInternal, "runtime operation failed", http.StatusInternalServerError))
 		return
 	}
 	status := http.StatusAccepted
@@ -124,7 +125,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		Parameters:    request.Parameters,
 	})
 	if err != nil {
-		writeProblem(w, http.StatusNotFound, "runtime resource not found", "resource does not exist or is not ready")
+		writeError(w, apierror.New(apierror.CodeNotFound, "runtime resource not found", http.StatusNotFound))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -148,7 +149,7 @@ func (h *Handler) binding(w http.ResponseWriter, r *http.Request) {
 		ResourceName:  request.ResourceName,
 	})
 	if err != nil || result.Binding == nil {
-		writeProblem(w, http.StatusNotFound, "runtime resource binding not found", "binding does not exist or is not ready")
+		writeError(w, apierror.New(apierror.CodeNotFound, "runtime resource binding not found", http.StatusNotFound))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -165,7 +166,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if idempotencyKey == "" {
-		writeProblem(w, http.StatusBadRequest, "missing idempotency key", "Idempotency-Key is required")
+		writeError(w, apierror.New(apierror.CodeBadRequest, "missing idempotency key", http.StatusBadRequest))
 		return
 	}
 	op, replay, err := h.operations.Submit(r.Context(), runtimeoperation.Request{
@@ -179,10 +180,10 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), "unsupported capability operation") {
-			writeProblem(w, http.StatusUnprocessableEntity, "unsupported capability operation", err.Error())
+			writeError(w, apierror.New(apierror.CodeUnprocessableEntity, "unsupported capability operation", http.StatusUnprocessableEntity))
 			return
 		}
-		writeProblem(w, http.StatusInternalServerError, "runtime operation failed", "the delete operation could not be accepted")
+		writeError(w, apierror.New(apierror.CodeInternal, "runtime operation failed", http.StatusInternalServerError))
 		return
 	}
 	status := http.StatusAccepted
@@ -195,24 +196,24 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) resourceRequest(w http.ResponseWriter, r *http.Request, operation string) (runtimeoperation.Request, bool) {
 	id := strings.TrimSpace(r.PathValue("resourceId"))
 	if id == "" {
-		writeProblem(w, http.StatusBadRequest, "invalid resource id", "resource id is required")
+		writeError(w, apierror.New(apierror.CodeBadRequest, "invalid resource id", http.StatusBadRequest))
 		return runtimeoperation.Request{}, false
 	}
 	request, err := h.operations.FindResource(id)
 	if errors.Is(err, runtimeoperation.ErrNotFound) || request.Application != h.app {
-		writeProblem(w, http.StatusNotFound, "runtime resource not found", "resource does not exist")
+		writeError(w, apierror.New(apierror.CodeNotFound, "runtime resource not found", http.StatusNotFound))
 		return runtimeoperation.Request{}, false
 	}
 	if err != nil {
-		writeProblem(w, http.StatusInternalServerError, "runtime resource lookup failed", "resource state could not be loaded")
+		writeError(w, apierror.New(apierror.CodeInternal, "runtime resource lookup failed", http.StatusInternalServerError))
 		return runtimeoperation.Request{}, false
 	}
 	if request.Capability == "metrics/v1" && strings.TrimSpace(request.CallerService) != RuntimeService(r.Context()) {
-		writeProblem(w, http.StatusNotFound, "runtime resource not found", "resource does not exist")
+		writeError(w, apierror.New(apierror.CodeNotFound, "runtime resource not found", http.StatusNotFound))
 		return runtimeoperation.Request{}, false
 	}
 	if err := h.authorizer.AuthorizeRuntimeOperation(h.app, RuntimeService(r.Context()), request.Capability, operation); err != nil {
-		writeProblem(w, http.StatusForbidden, "runtime operation not allowed", "the application is not authorized for this capability operation")
+		writeError(w, apierror.New(apierror.CodeForbidden, "runtime operation not allowed", http.StatusForbidden))
 		return runtimeoperation.Request{}, false
 	}
 	return request, true
@@ -221,16 +222,16 @@ func (h *Handler) resourceRequest(w http.ResponseWriter, r *http.Request, operat
 func (h *Handler) operation(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("operationId"))
 	if id == "" {
-		writeProblem(w, http.StatusBadRequest, "invalid operation id", "operation id is required")
+		writeError(w, apierror.New(apierror.CodeBadRequest, "invalid operation id", http.StatusBadRequest))
 		return
 	}
 	op, err := h.operations.Get(id)
 	if errors.Is(err, runtimeoperation.ErrNotFound) || op.Request.Application != h.app {
-		writeProblem(w, http.StatusNotFound, "operation not found", "operation does not exist")
+		writeError(w, apierror.New(apierror.CodeNotFound, "operation not found", http.StatusNotFound))
 		return
 	}
 	if err != nil {
-		writeProblem(w, http.StatusInternalServerError, "runtime operation failed", "operation state could not be loaded")
+		writeError(w, apierror.New(apierror.CodeInternal, "runtime operation failed", http.StatusInternalServerError))
 		return
 	}
 	writeJSON(w, http.StatusOK, operationResponse(op))
@@ -263,10 +264,8 @@ func ensureEOF(decoder *json.Decoder) error {
 	return errors.New("multiple JSON values")
 }
 
-func writeProblem(w http.ResponseWriter, status int, title, detail string) {
-	writeJSON(w, status, map[string]any{
-		"type": "about:blank", "title": title, "status": status, "detail": detail,
-	})
+func writeError(w http.ResponseWriter, err *apierror.Error) {
+	writeJSON(w, err.Status, err)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
