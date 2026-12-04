@@ -66,24 +66,15 @@ func TestProbeEnvDropsInheritedPATH(t *testing.T) {
 	}
 }
 
-// TestToolchainProbeReportsGoPrerequisiteWhenGoAbsent proves the fail-closed
-// contract card 0428-299 hunt33-go-runtime-prereq closes: a Go toolchain absent
-// from PATH must not surface a raw "executable file not found in $PATH"; the
-// caller must instead learn that the Go toolchain is the missing prerequisite.
-// The build step seam is injected with the exact *exec.Error the OS returns when
-// `go` cannot be located, so the detection maps it to errGoToolchainMissing.
 func TestToolchainProbeReportsGoPrerequisiteWhenGoAbsent(t *testing.T) {
 	orig := runToolchainBuildFunc
 	t.Cleanup(func() { runToolchainBuildFunc = orig })
-	runToolchainBuildFunc = func(build *exec.Cmd) error {
-		return &exec.Error{Err: exec.ErrNotFound}
+	runToolchainBuildFunc = func(*exec.Cmd) ([]byte, error) {
+		return nil, &exec.Error{Name: "go", Err: exec.ErrNotFound}
 	}
-	_, err := runToolchainProbe("/unused")
-	if err == nil {
-		t.Fatal("expected a fail-closed error when the Go toolchain is absent")
-	}
-	if !strings.Contains(err.Error(), "Go toolchain") {
-		t.Fatalf("error does not document the Go toolchain prerequisite: %v", err)
+	free, err := runToolchainProbe("/unused")
+	if free || !errors.Is(err, errGoToolchainMissing) {
+		t.Fatalf("missing toolchain returned free=%t, err=%v", free, err)
 	}
 }
 
@@ -95,9 +86,11 @@ func TestToolchainProbePreservesNonMissingBuildFailure(t *testing.T) {
 	orig := runToolchainBuildFunc
 	t.Cleanup(func() { runToolchainBuildFunc = orig })
 	boom := errors.New("compiler exploded")
-	runToolchainBuildFunc = func(build *exec.Cmd) error { return boom }
-	_, err := runToolchainProbe("/unused")
-	if !errors.Is(err, boom) {
-		t.Fatalf("expected the original build failure to pass through, got %v", err)
+	runToolchainBuildFunc = func(*exec.Cmd) ([]byte, error) {
+		return []byte("compile diagnostic\n"), boom
+	}
+	free, err := runToolchainProbe("/unused")
+	if free || !errors.Is(err, boom) || !strings.Contains(err.Error(), "compile diagnostic") {
+		t.Fatalf("build failure returned free=%t, err=%v", free, err)
 	}
 }
