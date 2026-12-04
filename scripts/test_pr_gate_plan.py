@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -932,22 +933,35 @@ class MappingTests(unittest.TestCase):
     def test_unrelated_or_single_coreupdate_source_remains_package_only(self):
         repository = ROOT.parent
         base = git_rev_parse(repository, 'HEAD')
-        for path in ('internal/coreupdate/compose_transaction.go',
-                     'internal/coreupdate/plan.go',
-                     'internal/coreupdate/ha_spilo_compose.go'):
-            with self.subTest(path=path):
-                plan_diff = diff(paths(path))
-                plan_diff.update(target_base_sha=base, head_sha=base,
-                                 merge_base_sha=base, integration_sha=base)
-                result = planner.plan(
-                    plan_diff, REQ_CURRENT, MAP, repository=str(repository),
-                    context_repository='mcpdev80/baseharbor',
-                    context_target_branch='develop')
-                self.assertEqual('resolved', result['coverage_status'], result)
-                self.assertFalse(result['broad_required'], result)
-                self.assertEqual([], result['selected_gates'])
-                self.assertEqual([path], result['trusted_package_fallback_sources'])
-                self.assertTrue(result['package_validation_required'])
+        paths_to_check = ('internal/coreupdate/compose_transaction.go',
+                          'internal/coreupdate/plan.go',
+                          'internal/coreupdate/ha_spilo_compose.go')
+        # These are deliberately unowned/singleton cases. The checked-out
+        # candidate catalog can include #1891's exact two-file route; use an
+        # isolated fixture with only those rows removed so candidate catalog
+        # additions cannot change the premise of this test.
+        catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        catalog['components'] = [row for row in catalog['components']
+                                 if row.get('path') not in paths_to_check]
+        with tempfile.TemporaryDirectory() as directory:
+            fixture_root = Path(directory)
+            (fixture_root / 'pr-gate-coverage.json').write_text(json.dumps(catalog))
+            shutil.copy2(ROOT / 'validate-pr-gate-coverage.py', fixture_root)
+            with patch.object(planner, 'ROOT', fixture_root):
+                for path in paths_to_check:
+                    with self.subTest(path=path):
+                        plan_diff = diff(paths(path))
+                        plan_diff.update(target_base_sha=base, head_sha=base,
+                                         merge_base_sha=base, integration_sha=base)
+                        result = planner.plan(
+                            plan_diff, REQ_CURRENT, MAP, repository=str(repository),
+                            context_repository='mcpdev80/baseharbor',
+                            context_target_branch='develop')
+                        self.assertEqual('resolved', result['coverage_status'], result)
+                        self.assertFalse(result['broad_required'], result)
+                        self.assertEqual([], result['selected_gates'])
+                        self.assertEqual([path], result['trusted_package_fallback_sources'])
+                        self.assertTrue(result['package_validation_required'])
 
     def test_0428_351_routes_do_not_widen_application_or_capability(self):
         reviewed = [
@@ -1720,6 +1734,109 @@ class RestartIntegrationMappingTests(unittest.TestCase):
                                           'cmd/baha/main.go')), REQ, MAP_26)
         self.assertEqual('unresolved', result['coverage_status'])
         self.assertTrue(result['unresolved_coverage'])
+
+
+class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
+    PATH = 'cmd/baha/application_destroy_authorization.go'
+
+    def trusted_base_sha(self):
+        # Hosted PR checks expose the authoritative base SHA. Local runs may
+        # set the same value to exercise both pre- and post-merge catalog trees.
+        base = os.environ.get('BASE_SHA', '').strip()
+        if re.fullmatch(r'[0-9a-f]{40}', base):
+            try:
+                subprocess.run(['git', '-C', str(ROOT), 'cat-file', '-e', base + '^{commit}'],
+                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return base
+            except (OSError, subprocess.CalledProcessError):
+                pass
+        return git_rev_parse(ROOT, 'HEAD')
+
+    def trusted_diff(self, path):
+        head = git_rev_parse(ROOT, 'HEAD')
+        base = self.trusted_base_sha()
+        value = diff(paths(path))
+        value.update(target_base_sha=base, head_sha=head,
+                     merge_base_sha=base, integration_sha=head)
+        return value
+
+    def candidate(self, *, runtime_specific=True, path=None, component_id=None,
+                  surfaces=None):
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        return {
+            'schema': trusted['schema'],
+            'release': trusted['release'],
+            'components': [{
+                'id': component_id or planner._PR1927_DESTROY_AUTHORIZATION_ID,
+                'path': path or self.PATH,
+                'surfaces': surfaces or list(planner._PR1927_DESTROY_AUTHORIZATION_SURFACES),
+                'runtime_specific': runtime_specific,
+            }],
+            'native_checks': [],
+        }
+
+    def plan(self, candidate=None, path=None):
+        # These tests model the historical single-engine trusted contract.
+        # Load the real base catalog into a temporary root and normalize only
+        # this exact source row: either side of the #1927 merge can be the
+        # input, but its candidate-only runtime_specific flag must never become
+        # trusted evidence here. The product catalog remains byte-for-byte
+        # untouched.
+        base = self.trusted_base_sha()
+        trusted = json.loads(subprocess.check_output(
+            ['git', '-C', str(ROOT), 'show', base + ':scripts/pr-gate-coverage.json'],
+            text=True))
+        trusted_rows = [row for row in trusted.get('components', [])
+                        if isinstance(row, dict) and
+                        (row.get('path') == self.PATH or
+                         row.get('id') == planner._PR1927_DESTROY_AUTHORIZATION_ID)]
+        if (len(trusted_rows) != 1 or
+                trusted_rows[0].get('id') != planner._PR1927_DESTROY_AUTHORIZATION_ID or
+                trusted_rows[0].get('path') != self.PATH or
+                trusted_rows[0].get('surfaces') != planner._PR1927_DESTROY_AUTHORIZATION_SURFACES):
+            raise AssertionError('trusted fixture requires the exact existing Docker/Podman source row')
+        trusted_rows[0]['runtime_specific'] = False
+        validator = subprocess.check_output(
+            ['git', '-C', str(ROOT), 'show', base + ':scripts/validate-pr-gate-coverage.py'])
+        with tempfile.TemporaryDirectory() as directory:
+            fixture_root = Path(directory)
+            (fixture_root / 'pr-gate-coverage.json').write_text(json.dumps(trusted))
+            (fixture_root / 'validate-pr-gate-coverage.py').write_bytes(validator)
+            with patch.object(planner, 'ROOT', fixture_root):
+                return planner.plan(
+                    self.trusted_diff(path or self.PATH), REQ_CURRENT, MAP,
+                    repository=ROOT, candidate_coverage=candidate)
+
+    def test_trusted_replay_without_candidate_keeps_existing_docker_route(self):
+        result = self.plan()
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
+        self.assertTrue(result['package_validation_required'])
+
+    def test_exact_same_pr_runtime_specific_row_selects_both_existing_engines(self):
+        result = self.plan(self.candidate())
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'], result['selected_gates'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertTrue(result['package_validation_required'])
+
+    def test_candidate_without_runtime_specific_cannot_change_existing_routes(self):
+        result = self.plan(self.candidate(runtime_specific=False))
+        self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
+
+    def test_malformed_same_pr_row_cannot_change_or_extend_trusted_route(self):
+        candidate = self.candidate(
+            surfaces=planner._PR1927_DESTROY_AUTHORIZATION_SURFACES + ['source.gate.new'])
+        with self.assertRaisesRegex(ValueError, 'exact existing Docker/Podman surfaces'):
+            self.plan(candidate)
+
+    def test_different_candidate_path_cannot_widen_trusted_route(self):
+        candidate = self.candidate(path='cmd/baha/app_apply.go',
+                                   component_id='source.cmd_baha_app_apply_go',
+                                   surfaces=['source.gate.atomic.podman.lifecycle'])
+        result = self.plan(candidate)
+        self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
 
 
 class SharedBackendResolutionMappingTests(unittest.TestCase):
