@@ -409,7 +409,7 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	}
 	// destroy takes priority over concurrent up/apply so it cannot be starved
 	// by a continuous stream of writers on the same target.
-	unlock, err := lockApplicationTargetLifecycle(execution.resolved, true)
+	unlock, err := lockApplicationDestroyLifecycle(execution.resolved, execution.fullReset)
 	if err != nil {
 		return err
 	}
