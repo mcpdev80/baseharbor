@@ -3037,6 +3037,24 @@
       "runtime_specific": false
     },
     {
+      "id": "source.internal_application_provider_registry_go",
+      "path": "internal/application/provider_registry.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_application_provider_registry_gc_test_go",
+      "path": "internal/application/provider_registry_gc_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
       "id": "source.cmd_baha_config_version_two_status_test_go",
       "path": "cmd/baha/config_version_two_status_test.go",
       "surfaces": [
