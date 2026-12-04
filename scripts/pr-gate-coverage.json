@@ -3253,6 +3253,33 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.internal_coreupdate_plan_go",
+      "path": "internal/coreupdate/plan.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_coreupdate_ha_spilo_compose_go",
+      "path": "internal/coreupdate/ha_spilo_compose.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_coreupdate_plan_test_go",
+      "path": "internal/coreupdate/plan_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
     }
   ],
   "gates": [
