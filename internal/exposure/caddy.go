@@ -19,6 +19,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/devaccess"
 	"github.com/mcpdev80/baseharbor/internal/endpoint"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 const (
@@ -328,7 +329,7 @@ func Load(runtime application.RuntimeFiles) (State, Files, error) {
 		return State{}, files, fmt.Errorf("decode Caddy exposure state: %w", err)
 	}
 	if state.Version != stateVersion {
-		return State{}, files, fmt.Errorf("unsupported Caddy exposure state version %d", state.Version)
+		return State{}, files, shared.NewVersionMismatch("Caddy exposure state", state.Version, stateVersion)
 	}
 	return state, files, nil
 }

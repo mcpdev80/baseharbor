@@ -70,7 +70,7 @@ func TestCheckReferenceProviderRegistryRejectsCorruptStateBeforeReconcile(t *tes
 	}
 
 	err := CheckReferenceProviderRegistry(New("demo", "dev", true, false, false))
-	if err == nil || !strings.Contains(err.Error(), "unsupported provider registry version 99") {
+	if err == nil || !strings.Contains(err.Error(), "provider registry version 99 was written by a newer BaseHarbor") {
 		t.Fatalf("expected corrupt registry rejection, got %v", err)
 	}
 }
