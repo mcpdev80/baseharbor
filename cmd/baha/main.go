@@ -380,7 +380,8 @@ func classifyMachineCLIError(err error) error {
 	classified := machine.Classify(err)
 	// Canonicalize operator-auth denials at the CLI/JSON/MCP boundary. Keeping
 	// this here preserves transport-specific guidance on machine HTTP routes.
-	if classified != nil && classified.Code == machine.ErrorAuthenticationFailed {
+	if classified != nil && classified.Code == machine.ErrorAuthenticationFailed &&
+		classified.CauseCode == "operator_authentication_required" {
 		classified.Next = machine.CanonicalAuthenticationNext()
 	}
 	return classified

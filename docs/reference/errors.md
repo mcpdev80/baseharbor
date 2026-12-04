@@ -29,4 +29,4 @@ The machine error field `remediation_class` is restricted to this declared enum.
 | `requires_runtime_provider_work` | The selected runtime provider has not implemented this capability; no operator action makes it succeed. |
 | `operator_review` | The result is partial, ambiguous or damaged state; an operator must review the concrete evidence before retrying. |
 
-Every `authentication_failed` denial carries the one canonical `next` vocabulary naming the concrete command `baha login -e ENV` for the selected Target/environment.
+CLI and MCP operator-session denials carry the canonical `next` vocabulary naming `baha login -e ENV` for the selected Target/environment. Provider credential errors keep their provider-specific guidance.

@@ -31,4 +31,4 @@ Das Maschinenfehler-Feld `remediation_class` ist auf diese deklarierte Enum besc
 | `requires_runtime_provider_work` | Der gewählte Runtime-Provider hat diese Fähigkeit nicht implementiert; keine Operator-Aktion macht sie erfolgreich. |
 | `operator_review` | Das Ergebnis ist teilweiser, mehrdeutiger oder beschädigter Zustand; ein Operator muss die konkreten Nachweise vor einem erneuten Versuch prüfen. |
 
-Jede `authentication_failed`-Ablehnung trägt die eine kanonische `next`-Vokabel mit dem konkreten Kommando `baha login -e ENV` für den gewählten Target/Environment.
+CLI- und MCP-Ablehnungen einer fehlenden Operator-Session tragen die kanonische `next`-Vokabel mit `baha login -e ENV` für den gewählten Target/Environment. Provider-Zugangsdatenfehler behalten ihre providerspezifische Anleitung.

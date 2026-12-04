@@ -219,6 +219,16 @@ func TestErrorSurfaceCanonicalizesMCPAuthenticationAtBoundary(t *testing.T) {
 	if !ok || classified.Next != machine.CanonicalAuthenticationNext() {
 		t.Fatalf("MCP boundary did not canonicalize authentication guidance: %#v", classified)
 	}
+	providerDenial := &machine.Error{
+		Code:      machine.ErrorAuthenticationFailed,
+		CauseCode: "authentication_failed",
+		Message:   "Provider credentials were rejected.",
+		Next:      "Verify the configured provider credentials and retry.",
+	}
+	providerClassified, ok := classifyMachineCLIError(providerDenial).(*machine.Error)
+	if !ok || providerClassified.Next != providerDenial.Next {
+		t.Fatalf("provider authentication guidance was rewritten as operator login: %#v", providerClassified)
+	}
 }
 
 func TestErrorSurfacePartialCompletionSitesCarryConcreteNext(t *testing.T) {
