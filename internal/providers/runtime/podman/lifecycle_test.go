@@ -87,11 +87,12 @@ if [ "$1" = container ] && [ "$2" = inspect ]; then
 	fi
 fi
 if [ "$1" = exec ]; then
-	printf '%s\n' "$*" >> "$EXEC_TEST_LOG"
 	if [ "$2" = --user ]; then
+		printf 'exec %s %s %s %s %s\n' "$2" "$3" "$4" "$5" "$6" >> "$EXEC_TEST_LOG"
 		printf '%s\n' '{"initialized":true,"sealed":false,"version":"test"}'
 		exit 0
 	fi
+	printf 'exec %s\n' "$2" >> "$EXEC_TEST_LOG"
 	printf '%s\n' 'Error: unable to find user openbao: no matching entries in passwd file' >&2
 	exit 125
 fi
