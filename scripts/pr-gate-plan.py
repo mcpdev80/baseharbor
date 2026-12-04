@@ -1680,14 +1680,18 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.update(('atomic/docker/data-capabilities',
                              'atomic/podman/data-capabilities'))
-        elif path in ('internal/application/provider_registry.go',
-                      'internal/application/provider_registry_gc_test.go'):
+        elif (path in ('internal/application/provider_registry.go',
+                       'internal/application/provider_registry_gc_test.go') and
+              {'internal/application/provider_registry.go',
+               'internal/application/provider_registry_gc_test.go'} <= set(paths)):
             # 0428-350: Target-scoped dangling-binding GC and its focused
-            # regression use the application package tests plus existing
-            # Docker/Podman data-capabilities gates. Keep this exact pair
-            # narrow; all other application paths remain fail-closed below.
+            # regression are qualified only when both exact paths are changed
+            # together. A solo provider_registry.go edit remains unresolved.
             area = 'application-provider-registry-gc'
             require(CODE_CHECKS)
+            if (path_status.get('internal/application/provider_registry.go') != 'modified' or
+                    path_status.get('internal/application/provider_registry_gc_test.go') not in ('added', 'modified')):
+                unresolved.append('provider registry GC requires its exact modified-source and added-or-modified regression pair')
             selected.update(('atomic/docker/data-capabilities',
                              'atomic/podman/data-capabilities'))
         elif path in APPLICATION_PENDING_OWNER_REVIEWED:

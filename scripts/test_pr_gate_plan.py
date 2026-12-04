@@ -1741,6 +1741,10 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
         self.assertFalse(result['broad_required'])
         self.assertIn('source-contracts',
                       {c['id'] for c in result['required_validation_checks']})
+        test_only = planner.targeted_plan(diff(paths(
+            'internal/application/provider_registry_gc_test.go')), REQ, MAP_26)
+        self.assertEqual('unresolved', test_only['coverage_status'])
+        self.assertTrue(test_only['broad_required'])
 
     def test_provider_registry_gc_does_not_resolve_neighbor_application_paths(self):
         result = planner.targeted_plan(diff(paths(
