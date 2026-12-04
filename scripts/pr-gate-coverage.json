@@ -2763,7 +2763,8 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
-      ]
+      ],
+      "runtime_specific": true
     },
     {
       "id": "source.contracts.navigation_pagination_contract_test_go",
@@ -4340,7 +4341,8 @@
         "source.cmd.baha.app.broker.diagnostics.test.go",
         "source.cmd.baha.app.workload.ports.go",
         "source.cmd.baha.workload.port.local.regression.test.go",
-        "source.cmd.baha.core.installation.runtime.test.go"
+        "source.cmd.baha.core.installation.runtime.test.go",
+        "source.cmd_baha_app_init_runtime_permission_scope_test_go"
       ],
       "selection_scope": "focused"
     },
@@ -4371,7 +4373,8 @@
         "source.cmd.baha.app.broker.diagnostics.test.go",
         "source.cmd.baha.app.workload.ports.go",
         "source.cmd.baha.workload.port.local.regression.test.go",
-        "source.cmd.baha.core.installation.runtime.test.go"
+        "source.cmd.baha.core.installation.runtime.test.go",
+        "source.cmd_baha_app_init_runtime_permission_scope_test_go"
       ],
       "selection_scope": "focused"
     },
