@@ -46,13 +46,10 @@ func PersesBackendAnswersStatusNow(ctx context.Context, m application.Manifest) 
 	if capability.ValidatePersesRelease(capability.PersesDefaultRelease) != nil {
 		return persesStatusNotConfigured()
 	}
-	// The one verifier for this surface is VerifyPersesInfraDashboard
-	// (internal/metrics/perses_infra_dashboards.go): it drives the per-panel
-	// live build BuildPersesInfraDashboardWithProbe over the materialized
-	// Prometheus endpoint and fails closed on any missing datasource, endpoint
-	// or authorization — the same contract app_status_result.go names
-	// (cmd/baha/app_status_result.go:307). There is no separate "real probe"
-	// definition for the three-state status: this is the one.
+	// The one live per-panel verifier for this status is
+	// BuildPersesInfraDashboardWithProbe over the materialized Prometheus
+	// endpoint. It fails closed on any missing datasource, endpoint or
+	// authorization; VerifyPersesInfraDashboard uses this same builder.
 	files, _, err := persesPrometheusDatasourceEndpoint(m)
 	if err != nil {
 		return persesStatusConfiguredUnverified()
@@ -76,13 +73,11 @@ func persesBackendAnswersStatusWithProbe(ctx context.Context, m application.Mani
 	if capability.ValidatePersesRelease(capability.PersesDefaultRelease) != nil {
 		return persesStatusNotConfigured()
 	}
-	// The one verifier for this surface is VerifyPersesInfraDashboard: it
-	// answers every panel's own series query over the materialized Prometheus
-	// endpoint and fails closed on any missing datasource, endpoint or
-	// authorization — the same contract named in
-	// cmd/baha/app_status_result.go. This drives the per-panel live build
-	// BuildPersesInfraDashboardWithProbe; no third "real probe" definition
-	// stays in the codebase for this surface.
+	// BuildPersesInfraDashboardWithProbe is the one live per-panel verifier
+	// for this status. It answers every panel's own series query over the
+	// materialized Prometheus endpoint and fails closed on any missing
+	// datasource, endpoint or authorization; VerifyPersesInfraDashboard uses
+	// this same builder.
 	result, err := BuildPersesInfraDashboardWithProbe(m, probe)
 	if err != nil {
 		return persesStatusConfiguredUnverified()

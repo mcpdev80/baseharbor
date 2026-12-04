@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
@@ -13,6 +14,7 @@ import (
 // query per panel for THIS manifest, not against a single global endpoint.
 type scriptedSeriesProbe struct {
 	answersAll bool
+	statusCode int
 	err        error
 	asked      []string
 }
@@ -21,6 +23,9 @@ func (p *scriptedSeriesProbe) querySeries(_ context.Context, _ string, query str
 	p.asked = append(p.asked, query)
 	if p.err != nil {
 		return false, p.err
+	}
+	if p.statusCode != 0 {
+		return false, fmt.Errorf("scripted Prometheus HTTP status %d", p.statusCode)
 	}
 	if p.answersAll {
 		return true, nil
@@ -142,19 +147,25 @@ func TestPersesBackendAnswersStatusProductionSelectedEndpointErrorFailsClosed(t 
 // maps to verified.
 func TestPersesBackendAnswersStatusVerifierFailsClosedOnDeniedPerSeriesQuery(t *testing.T) {
 	m := persesPrometheusDatasourceManifest()
-	// Deny every panel's own series query with a real transport error
-	// (a denied/HTTP-401 backend surfaces as a query error): the real verifier
-	// answers each panel's query over the materialized endpoint, so a denied
-	// series keeps the panel as a visible gap and the state fails closed.
-	probe := &scriptedSeriesProbe{answersAll: false, err: context.DeadlineExceeded}
+	source := persesProviderSource("tempo:runtime", capability.ProviderTempo)
+	persesMaterializeProvider(t, m, source)
+	// Script an explicit HTTP 401 for every panel's own query. The same live
+	// probe seam maps a denied response to a visible panel gap and fails closed.
+	probe := &scriptedSeriesProbe{statusCode: 401}
 	got := persesBackendAnswersStatusWithProbe(t.Context(), m, probe)
 	if got == nil || *got != capability.PersesStatusConfiguredUnverified {
 		t.Fatalf("a denied per-target Perses backend must fail closed to %q via the real verifier, got %+v", capability.PersesStatusConfiguredUnverified, got)
 	}
 	// The real verifier must have asked each panel's own query before failing
 	// closed — the verdict travels per-panel, never a global endpoint.
-	if len(probe.asked) == 0 {
-		t.Fatal("the real verifier must ask each panel's own series query before failing closed")
+	want := expectedPersesStatusQueries()
+	if len(probe.asked) != len(want) {
+		t.Fatalf("the real verifier must ask each panel's query before failing closed, got %d: %v", len(probe.asked), probe.asked)
+	}
+	for i, key := range infraPanelKeys() {
+		if probe.asked[i] != want[key.Key] {
+			t.Fatalf("denied panel %q query = %q, want %q", key.Key, probe.asked[i], want[key.Key])
+		}
 	}
 }
 
@@ -168,6 +179,8 @@ func TestPersesBackendAnswersStatusVerifierFailsClosedOnDeniedPerSeriesQuery(t *
 // over the wire, never a static true.
 func TestPersesBackendAnswersStatusVerifierVerifiedOverPerSeriesProbe(t *testing.T) {
 	m := persesPrometheusDatasourceManifest()
+	source := persesProviderSource("tempo:runtime", capability.ProviderTempo)
+	persesMaterializeProvider(t, m, source)
 	// Answer every panel's own scoped series query over the wire.
 	probe := &scriptedSeriesProbe{answersAll: true}
 	got := persesBackendAnswersStatusWithProbe(t.Context(), m, probe)
@@ -180,9 +193,20 @@ func TestPersesBackendAnswersStatusVerifierVerifiedOverPerSeriesProbe(t *testing
 	if len(probe.asked) != len(infraPanelKeys()) {
 		t.Fatalf("the real verifier must ask one scoped series query per panel, got %d: %v", len(probe.asked), probe.asked)
 	}
-	for _, q := range probe.asked {
-		if q == "" {
-			t.Fatal("a panel series query must be non-empty for a selected+pinned surface")
+	want := expectedPersesStatusQueries()
+	for i, key := range infraPanelKeys() {
+		if probe.asked[i] != want[key.Key] {
+			t.Fatalf("verified panel %q query = %q, want %q", key.Key, probe.asked[i], want[key.Key])
 		}
+	}
+}
+
+func expectedPersesStatusQueries() map[string]string {
+	const scope = `job="baseharbor-providers",baseharbor_provider="tempo",baseharbor_source="tempo:runtime"`
+	return map[string]string{
+		"cpu":     `max(up{` + scope + `})`,
+		"memory":  `scrape_samples_post_metric_relabeling{` + scope + `}`,
+		"disk":    `scrape_samples_scraped{` + scope + `}`,
+		"network": `scrape_duration_seconds{` + scope + `}`,
 	}
 }
