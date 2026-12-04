@@ -34,3 +34,11 @@ Child status passthrough: `baha app exec` passes a child process status through 
 When a child status overlaps a BaseHarbor status, the numeric code alone does not distinguish the source; command context and diagnostics do.
 
 How the code is chosen: `main` runs the command tree and, on error, calls `cli.ResolveProcessExitCode(err)` (`cmd/baha/main.go:61-70`). A `context.Canceled` error from an interrupt becomes `130` (this bypasses `cli.ExitCode`, which maps a bare `context.Canceled` to the runtime-failure code `1`); a `*UsageError` becomes `2`; a `WithExitCode`-tagged error becomes its carried status; everything else falls through to `cli.ExitCode(err)`, which returns `1`. The two signals the running handler registers (`os.Interrupt`, `syscall.SIGTERM`) resolve to `130`/`143` via `cli.ResolveSignalExitCode` (`cmd/baha/main.go:85-107`), which delegates to `cli.SignalExitCode`. Child exits with those numeric values are passthrough statuses, not signal mappings. See the [outcome classes](errors.md) for how the semantic result maps onto these codes.
+
+### `baha app exec` and `baha app shell`
+
+`baha app exec` passes the workload command's status through unchanged, including `1` and `2`. `baha app shell` uses the same guided execution path and follows the same contract. The numeric status alone cannot distinguish a BaseHarbor invocation failure from a child failure when their codes overlap. BaseHarbor invocation failures retain their command context and diagnostics; child failures are presented with the workload exit status. For example, this returns `2` as a child status rather than classifying it as a BaseHarbor usage error (0428-322, Hunt H-V45 F3):
+
+```text
+baha app exec COMPONENT --cmd "exit 2"
+```

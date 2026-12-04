@@ -24,5 +24,10 @@ identity and input references. New architectures and hosts become supported
 only after their own lifecycle, security, ownership, recovery and cleanup
 evidence passes. Browser versions require separate UI/authentication coverage.
 
+Lifecycle commands use an embedded cross-process lock probe on Linux amd64.
+On other platforms, the probe is built on demand and requires Go on `PATH`
+in the environment running `baha`. Lifecycle commands that need the probe
+stop if it cannot be built or run.
+
 
 Companion repositories are public, but they remain optional implementations behind Core-owned contracts. The Console never talks directly to a runtime or Node Connector. The Node Connector transports bounded operations selected and authorized by Core; it does not own desired state, authorization, placement or reconciliation. Their own CI is necessary but not sufficient for BaseHarbor release support: v0.4.23 requires exact-ref cross-repository evidence through the release requirements.

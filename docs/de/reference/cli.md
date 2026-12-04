@@ -34,3 +34,11 @@ Child-Status-Passthrough: `baha app exec` gibt den Status eines Child-Prozesses 
 Wenn sich ein Kind-Status mit einem BaseHarbor-Status überschneidet, unterscheidet der numerische Code allein nicht die Quelle; Command-Kontext und Diagnose tun es.
 
 Wie der Code gewählt wird: `main` führt den Befehlsbaum aus und ruft beim Fehler `cli.ResolveProcessExitCode(err)` auf (`cmd/baha/main.go:61-70`). Ein `context.Canceled` aus einer Unterbrechung wird `130` (dies umgeht `cli.ExitCode`, das einen reinen `context.Canceled` auf den Laufzeitfehler-Code `1` bildet); ein `*UsageError` wird `2`; ein mit `WithExitCode` markierter Fehler wird sein getragener Status; alles andere läuft über `cli.ExitCode(err)` auf `1` zurück. Die zwei Signale, die der laufende Handler registriert (`os.Interrupt`, `syscall.SIGTERM`), löst `cli.ResolveSignalExitCode` zu `130`/`143` auf (`cmd/baha/main.go:85-107`); der Helper delegiert an `cli.SignalExitCode`. Kind-Exits mit diesen Zahlen sind durchgereichte Statuswerte, keine Signalzuordnungen. Siehe die [outcome classes](errors.md), wie das semantische Ergebnis auf diese Codes abbildet.
+
+### `baha app exec` und `baha app shell`
+
+`baha app exec` gibt den Exit-Status des Workload-Befehls unverändert weiter, auch `1` und `2`. `baha app shell` verwendet denselben geführten Ausführungspfad und folgt demselben Vertrag. Der numerische Status allein unterscheidet einen BaseHarbor-Aufruffehler nicht von einem Child-Fehler, wenn sich ihre Codes überschneiden. BaseHarbor-Aufruffehler behalten Command-Kontext und Diagnose; Child-Fehler werden mit dem Workload-Exit-Status präsentiert. Dieses Beispiel gibt `2` als Child-Status zurück, statt ihn als BaseHarbor-Nutzungsfehler einzustufen (0428-322, Hunt H-V45 F3):
+
+```text
+baha app exec COMPONENT --cmd "exit 2"
+```
