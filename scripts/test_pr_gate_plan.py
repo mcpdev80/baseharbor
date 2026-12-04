@@ -929,22 +929,25 @@ class MappingTests(unittest.TestCase):
         self.assertEqual([], result['trusted_package_fallback_sources'])
         self.assertTrue(result['package_validation_required'])
 
-    def test_coreupdate_neighbor_remains_package_only(self):
+    def test_unrelated_or_single_coreupdate_source_remains_package_only(self):
         repository = ROOT.parent
         base = git_rev_parse(repository, 'HEAD')
-        neighbor = 'internal/coreupdate/compose_transaction.go'
-        plan_diff = diff(paths(neighbor))
-        plan_diff.update(target_base_sha=base, head_sha=base,
-                         merge_base_sha=base, integration_sha=base)
-        result = planner.plan(
-            plan_diff, REQ_CURRENT, MAP, repository=str(repository),
-            context_repository='mcpdev80/baseharbor',
-            context_target_branch='develop')
-        self.assertEqual('resolved', result['coverage_status'], result)
-        self.assertFalse(result['broad_required'], result)
-        self.assertEqual([], result['selected_gates'])
-        self.assertEqual([neighbor], result['trusted_package_fallback_sources'])
-        self.assertTrue(result['package_validation_required'])
+        for path in ('internal/coreupdate/compose_transaction.go',
+                     'internal/coreupdate/plan.go',
+                     'internal/coreupdate/ha_spilo_compose.go'):
+            with self.subTest(path=path):
+                plan_diff = diff(paths(path))
+                plan_diff.update(target_base_sha=base, head_sha=base,
+                                 merge_base_sha=base, integration_sha=base)
+                result = planner.plan(
+                    plan_diff, REQ_CURRENT, MAP, repository=str(repository),
+                    context_repository='mcpdev80/baseharbor',
+                    context_target_branch='develop')
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertFalse(result['broad_required'], result)
+                self.assertEqual([], result['selected_gates'])
+                self.assertEqual([path], result['trusted_package_fallback_sources'])
+                self.assertTrue(result['package_validation_required'])
 
     def test_0428_351_routes_do_not_widen_application_or_capability(self):
         reviewed = [

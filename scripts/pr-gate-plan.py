@@ -2030,47 +2030,37 @@ def auto_package_source(path, status=None, *, target_base_sha=None, repository='
     return True
 
 
-# These two provider-plan implementation files have a card-reviewed,
-# runtime-specific Docker+Podman Data-Capabilities impact. Keep this policy
-# path-exact: neighboring coreupdate sources continue through the ordinary
-# package fallback or their own explicit classification.
-TRUSTED_COREUPDATE_RUNTIME_SOURCE_ROWS = (
-    {
-        'id': 'source.internal_coreupdate_plan_go',
-        'path': 'internal/coreupdate/plan.go',
-        'surfaces': ['source.gate.atomic.docker.data.capabilities',
-                     'source.gate.atomic.podman.data.capabilities'],
-        'runtime_specific': True,
-    },
-    {
-        'id': 'source.internal_coreupdate_ha_spilo_compose_go',
-        'path': 'internal/coreupdate/ha_spilo_compose.go',
-        'surfaces': ['source.gate.atomic.docker.data.capabilities',
-                     'source.gate.atomic.podman.data.capabilities'],
-        'runtime_specific': True,
-    },
-)
+# The reviewed version-plan change spans these two existing source files.
+COREUPDATE_VERSION_SOURCES = {
+    'internal/coreupdate/plan.go': 'source.internal_coreupdate_plan_go',
+    'internal/coreupdate/ha_spilo_compose.go': 'source.internal_coreupdate_ha_spilo_compose_go',
+}
 
 
 def add_trusted_coreupdate_runtime_sources(coverage, changed_statuses):
-    """Apply exact trusted runtime classifications for the version-plan files."""
-    rows = [dict(row) for row in coverage.get('components', [])]
-    by_path = {row.get('path'): row for row in rows if isinstance(row, dict)}
-    by_id = {row.get('id'): row for row in rows if isinstance(row, dict)}
+    """Qualify the reviewed Core update source pair on both runtimes."""
+    if any(changed_statuses.get(path) != 'modified' for path in COREUPDATE_VERSION_SOURCES):
+        return coverage
+    rows = coverage.get('components', [])
+    mapped_paths = {row.get('path') for row in rows if isinstance(row, dict)}
+    mapped_ids = {row.get('id') for row in rows if isinstance(row, dict)}
     additions = []
-    for row in TRUSTED_COREUPDATE_RUNTIME_SOURCE_ROWS:
-        if changed_statuses.get(row['path']) != 'modified' or row['path'] in by_path:
+    for path, source_id in COREUPDATE_VERSION_SOURCES.items():
+        if path in mapped_paths:
             continue
-        existing = by_id.get(row['id'])
-        if existing is not None:
+        if source_id in mapped_ids:
             raise ValueError('trusted Core update source ID collides with another catalog path: '
-                             + row['id'])
-        additions.append(dict(row))
+                             + source_id)
+        additions.append({
+            'id': source_id,
+            'path': path,
+            'surfaces': ['source.gate.atomic.docker.data.capabilities',
+                         'source.gate.atomic.podman.data.capabilities'],
+            'runtime_specific': True,
+        })
     if not additions:
         return coverage
-    updated = dict(coverage)
-    updated['components'] = rows + additions
-    return updated
+    return {**coverage, 'components': rows + additions}
 
 
 def has_generic_planner_route(path, reasons):
