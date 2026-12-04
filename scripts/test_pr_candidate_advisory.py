@@ -343,7 +343,7 @@ class CandidateGateTests(unittest.TestCase):
         # pr_native_selected, so it never exercised a *diverted* candidate route.
         # Pre-fix this is red (the diverted target wins); the isolated repro
         # .evidence/w503/scripts/r5-bug-repro.py proves exactly that.
-        gate = "atomic/docker/data-capabilities"
+        gate = "atomic/docker/retained-capability"
         diverted = {"id": gate, "runtime": "workflow_job", "paths": ["internal/data/"],
                     "checks": [{"kind": "workflow_job",
                                 "target": "candidate_atomic_docker_data_cap"}]}
@@ -364,7 +364,7 @@ class CandidateGateTests(unittest.TestCase):
         # the r5 undeclared case still names it native-routed.
         self.assertEqual(set(), dispatch.required_gates.native_retained)
         # And a native_path obligation copies its own pr_native_selected witness.
-        native_gate = "atomic/docker/data-capabilities"
+        native_gate = "atomic/docker/retained-native-capability"
         native_row = {"id": native_gate, "runtime": "workflow_job", "paths": [
             "internal/data/"], "checks": [{"kind": "workflow_job",
             "target": "candidate_native_diverted"}]}
@@ -377,11 +377,11 @@ class CandidateGateTests(unittest.TestCase):
         self.assertEqual("pr_native_selected", routed2[0]["checks"][0]["target"])
 
     def test_real_candidate_only_gate_still_selects_from_valid_declaration(self):
-        row = {"id": "atomic/podman/data-capabilities", "runtime": "workflow_job",
+        row = {"id": "atomic/podman/new-capability", "runtime": "workflow_job",
                "paths": ["internal/data/"],
                "checks": [{"kind": "workflow_job", "target": "candidate_atomic_podman_data_cap"}]}
         candidate = self.load(row)
-        selected = dispatch.required_gates({}, candidate, ["internal/data/x.go"], ["atomic/podman/data-capabilities"])
+        selected = dispatch.required_gates({}, candidate, ["internal/data/x.go"], ["atomic/podman/new-capability"])
         self.assertEqual([row], selected)
 
     def test_new_gate_declaration_is_executed_on_manifest_change(self):
@@ -594,13 +594,26 @@ class CandidateGateTests(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         manifest_text = (root / "scripts/pr-candidate-gate-checks.json").read_text()
         manifest_rows = json.loads(manifest_text)["gates"]
-        manifest = dispatch.load_manifest(manifest_text)
-        candidate_route_ids = {
-            "atomic/docker/data-capabilities", "atomic/podman/lifecycle",
-            "atomic/podman/data-capabilities"}
-        # Model the trusted manifest before this PR added its two candidate routes.
-        base_manifest = self.load(
-            *(row for row in manifest_rows if row["id"] not in candidate_route_ids))
+        base_manifest = dispatch.load_manifest(manifest_text)
+        route_rows = [
+            {"id": "atomic/docker/data-capabilities", "runtime": "workflow_job",
+             "paths": ["cmd/baha/app_workload.go",
+                       "cmd/baha/app_workload_runtime_identity_fallback_test.go",
+                       "internal/machinehttp/source_transfer_test.go"],
+             "checks": [{"kind": "workflow_job",
+                         "target": "candidate_docker_data_capabilities"}]},
+            {"id": "atomic/podman/data-capabilities", "runtime": "workflow_job",
+             "paths": ["internal/cli/cli.go", "internal/cli/help_surface_test.go",
+                       "internal/machinehttp/source_transfer_test.go"],
+             "checks": [{"kind": "workflow_job",
+                         "target": "candidate_podman_data_capabilities"}]},
+            {"id": "atomic/podman/lifecycle", "runtime": "workflow_job",
+             "paths": ["internal/runtimeresourceapi/handler.go"],
+             "checks": [{"kind": "workflow_job",
+                         "target": "candidate_podman_lifecycle_gate"}]},
+        ]
+        manifest = self.load(*manifest_rows, *route_rows)
+        trusted_coverage = [{"id": row["id"], "scope": "pr"} for row in route_rows]
         cases = [
             ("#1874", "atomic/podman/data-capabilities",
              ["internal/cli/cli.go", "internal/cli/help_surface_test.go"],
@@ -617,53 +630,116 @@ class CandidateGateTests(unittest.TestCase):
              ["internal/machinehttp/source_transfer_test.go"],
              ["candidate_docker_data_capabilities",
               "candidate_podman_data_capabilities"], "podman", "data-capabilities"),
-            # #1901's product paths remain unclassified here. This checks only
-            # that an already-selected lifecycle gate has its existing executor.
-            ("#1901", "atomic/podman/lifecycle", [],
-             ["candidate_podman_lifecycle_gate"], "podman", "lifecycle"),
         ]
         workflow = (root / ".github/workflows/ci.yml").read_text()
+        base_sha = "a" * 40
+        target_gates = {
+            "candidate_docker_data_capabilities": "atomic/docker/data-capabilities",
+            "candidate_podman_data_capabilities": "atomic/podman/data-capabilities",
+            "candidate_podman_lifecycle_gate": "atomic/podman/lifecycle",
+        }
+        with patch.object(dispatch, "load_base_coverage", return_value=trusted_coverage), \
+                patch.object(dispatch, "load_base_workflow", return_value=workflow):
+            # Phase one: the workflow/dispatcher revision does not change the
+            # manifest, so the trusted old dispatcher can only select the existing
+            # same-PR contract job through the changed CI paths.
+            first_phase = dispatch.required_gates(
+                base_manifest, base_manifest,
+                [".github/workflows/ci.yml", "scripts/pr-candidate-gate-dispatch.py",
+                 "scripts/test_pr_candidate_advisory.py"], [],
+                base_sha=base_sha, root=root)
+            self.assertEqual({"ci/same-pr-gate-contract"},
+                             {row["id"] for row in first_phase})
+
+            # Phase two: adding only the three executor declarations performs the
+            # same-PR contract/bootstrap, never all three native runtime jobs.
+            manifest_bootstrap = dispatch.required_gates(
+                base_manifest, manifest, [dispatch.MANIFEST], [],
+                base_sha=base_sha, root=root)
+            self.assertEqual({"ci/same-pr-gate-contract"},
+                             {row["id"] for row in manifest_bootstrap})
+            verified_route = dispatch.required_gates(
+                base_manifest, manifest,
+                [dispatch.MANIFEST, "internal/cli/cli.go"],
+                ["atomic/podman/data-capabilities"], base_sha=base_sha,
+                base_selected=[], root=root)
+            self.assertEqual({"ci/same-pr-gate-contract",
+                              "atomic/podman/data-capabilities"},
+                             {row["id"] for row in verified_route})
+            self.assertIn("candidate_podman_data_capabilities",
+                          {check["target"] for row in verified_route
+                           for check in row["checks"]})
+
+            # Candidate-authored paths, targets, or job changes cannot redefine
+            # these three trusted wrappers during activation.
+            wrong_paths = [dict(route_rows[0], paths=["README.md"]), *route_rows[1:]]
+            with self.assertRaisesRegex(ValueError, "does not match trusted executor"):
+                dispatch.required_gates(
+                    base_manifest, self.load(*manifest_rows, *wrong_paths),
+                    [dispatch.MANIFEST], [], base_sha=base_sha, root=root)
+            missing_job = workflow.replace(
+                dispatch.workflow_job_block(
+                    workflow, "candidate_podman_data_capabilities"), "")
+            with patch.object(dispatch, "load_base_workflow", return_value=missing_job):
+                with self.assertRaisesRegex(ValueError, "absent or differs from trusted Base"):
+                    dispatch.required_gates(
+                        base_manifest, manifest, [dispatch.MANIFEST], [],
+                        base_sha=base_sha, root=root)
+            with tempfile.TemporaryDirectory(prefix="candidate-workflow-drift-") as temporary:
+                candidate_root = Path(temporary)
+                workflow_path = candidate_root / ".github/workflows/ci.yml"
+                workflow_path.parent.mkdir(parents=True)
+                workflow_path.write_text(missing_job)
+                with patch.object(dispatch, "load_base_workflow", return_value=workflow):
+                    with self.assertRaisesRegex(ValueError, "absent or differs from trusted Base"):
+                        dispatch.required_gates(
+                            base_manifest, manifest, [dispatch.MANIFEST], [],
+                            base_sha=base_sha, root=candidate_root)
+
         for pr, gate, paths, targets, runtime, native_gate in cases:
             with self.subTest(pr=pr, gate=gate):
-                routed = dispatch.required_gates(
-                    base_manifest, manifest, paths, [gate])
-                self.assertEqual(set(targets), {check["target"] for row in routed
-                                                  for check in row["checks"]})
-                if paths:
-                    path_selected = dispatch.required_gates(
-                        base_manifest, manifest, paths, [])
-                    self.assertIn(gate, {row["id"] for row in path_selected})
-                with self.assertRaisesRegex(ValueError, "missing executable"):
-                    dispatch.required_gates({}, {}, paths, [gate])
-                target = ("candidate_docker_data_capabilities" if runtime == "docker"
-                          else "candidate_podman_lifecycle_gate" if native_gate == "lifecycle"
-                          else "candidate_podman_data_capabilities")
-                match = re.search(
-                    rf"(?ms)^  {re.escape(target)}:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
-                    workflow)
-                self.assertIsNotNone(match, target)
-                job = match.group(1)
-                self.assertIn("uses: ./.github/workflows/pre-release-runtime-suite.yml", job)
-                self.assertIn("ref: ${{ github.sha }}", job)
-                self.assertIn(f"runtime: {runtime}", job)
-                self.assertIn(f"gate: {native_gate}", job)
-                self.assertIn("candidate_artifact: pr-exact-candidate-", job)
+                with patch.object(dispatch, "load_base_coverage", return_value=trusted_coverage), \
+                        patch.object(dispatch, "load_base_workflow", return_value=workflow):
+                    # Once the mappings are in trusted Base, only the matching real
+                    # source paths select their existing executable wrapper.
+                    routed = dispatch.required_gates(
+                        manifest, manifest, paths, [], base_sha=base_sha, root=root)
+                    self.assertEqual(set(targets), {row["checks"][0]["target"] for row in routed})
+                    # A verified normal runtime-plan selection retains the existing
+                    # native executor route; it cannot be diverted through candidate.
+                    selected = dispatch.required_gates(
+                        manifest, manifest, paths,
+                        [target_gates[target] for target in targets], base_sha=base_sha,
+                        base_selected=[target_gates[target] for target in targets], root=root)
+                    self.assertEqual({"pr_runtime_selected"},
+                                     {row["checks"][0]["target"] for row in selected})
+        for target, runtime, native_gate in (
+                ("candidate_docker_data_capabilities", "docker", "data-capabilities"),
+                ("candidate_podman_data_capabilities", "podman", "data-capabilities"),
+                ("candidate_podman_lifecycle_gate", "podman", "lifecycle")):
+            match = re.search(
+                rf"(?ms)^  {re.escape(target)}:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
+                workflow)
+            self.assertIsNotNone(match, target)
+            job = match.group(1)
+            self.assertIn("uses: ./.github/workflows/pre-release-runtime-suite.yml", job)
+            self.assertIn("ref: ${{ github.sha }}", job)
+            self.assertIn(f"runtime: {runtime}", job)
+            self.assertIn(f"gate: {native_gate}", job)
+            self.assertIn("candidate_artifact: pr-exact-candidate-", job)
 
-        # A workflow PR that adds these route declarations must bootstrap both
-        # candidate jobs even when the trusted base plan selected no runtime gate.
-        bootstrapped = dispatch.required_gates(
-            base_manifest, manifest, [dispatch.MANIFEST], [])
-        self.assertEqual(
-            {"ci/same-pr-gate-contract", "atomic/docker/data-capabilities",
-             "atomic/podman/lifecycle", "atomic/podman/data-capabilities"},
-            {row["id"] for row in bootstrapped})
+        # #1901's known product paths remain unclassified and cannot activate any
+        # runtime wrapper by themselves.
+        with patch.object(dispatch, "load_base_coverage", return_value=trusted_coverage), \
+                patch.object(dispatch, "load_base_workflow", return_value=workflow):
+            self.assertEqual([], dispatch.required_gates(
+                manifest, manifest,
+                ["internal/application/backup_metadata.go",
+                 "internal/application/recovery_metadata.go",
+                 "internal/capability/registry.go"], [],
+                base_sha=base_sha, root=root))
         self.assertEqual([], dispatch.required_gates(
-            base_manifest, manifest, ["README.md"], []))
-        self.assertEqual([], dispatch.required_gates(
-            base_manifest, manifest,
-            ["internal/application/backup_metadata.go",
-             "internal/application/recovery_metadata.go",
-             "internal/capability/registry.go"], []))
+            base_manifest, base_manifest, ["README.md"], []))
 
     def test_native_candidate_route_bootstraps_only_bound_prerequisites(self):
         workflow = (Path(__file__).resolve().parent.parent /
@@ -744,7 +820,67 @@ class CandidateGateTests(unittest.TestCase):
         self.assertIn("exit 1", finalizer)
         self.assertIn("if: needs.pr_candidate_advisory.outputs.workflow_jobs != '[]'", finalizer)
         self.assertIn('if [[ "$CANDIDATE_WORKFLOWS" == \'[]\' ]]; then', workflow)
+        self.assertIn("transient_fetch_retried=false", finalizer)
+        self.assertIn("grep -Eq 'HTTP 50[234]'", finalizer)
+        self.assertIn("Candidate-job result response is unavailable or malformed; failing closed.",
+                      finalizer)
         self.assertIn('test "$CANDIDATE_WORKFLOW_RESULT" = skipped', workflow)
+
+    def test_candidate_workflow_finalizer_retries_one_transient_fetch(self):
+        workflow = (Path(__file__).resolve().parent.parent /
+                    ".github/workflows/ci.yml").read_text()
+        match = re.search(
+            r"(?ms)^  pr_candidate_workflows:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
+            workflow)
+        self.assertIsNotNone(match)
+        finalizer = match.group(1)
+        self.assertIn("        run: |\n", finalizer)
+        script = finalizer.split("        run: |\n", 1)[1]
+        script = "\n".join(
+            line[10:] if line.startswith(" " * 10) else line
+            for line in script.splitlines())
+        script = script.replace("sleep 10", ":")
+
+        with tempfile.TemporaryDirectory(prefix="candidate-results-retry-") as temporary:
+            root = Path(temporary)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            fake_gh = fake_bin / "gh"
+            fake_gh.write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                "count=0\n"
+                "[[ ! -f \"$GH_CALL_COUNT\" ]] || count=\"$(cat \"$GH_CALL_COUNT\")\"\n"
+                "count=$((count + 1))\n"
+                "printf '%s' \"$count\" > \"$GH_CALL_COUNT\"\n"
+                "case \"$GH_MODE\" in\n"
+                "  once) if [[ \"$count\" -eq 1 ]]; then echo 'gh: Server Error (HTTP 502)' >&2; exit 1; fi ;;\n"
+                "  always) echo 'gh: Server Error (HTTP 502)' >&2; exit 1 ;;\n"
+                "  malformed) echo null; exit 0 ;;\n"
+                "esac\n"
+                "printf '%s\\n' '{\"jobs\":[{\"name\":\"Candidate gate · candidate_one\",\"run_attempt\":1,\"status\":\"completed\",\"head_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"conclusion\":\"success\",\"steps\":[{\"name\":\"Run runtime gate\",\"conclusion\":\"success\"}]}]}'\n")
+            fake_gh.chmod(0o700)
+            for mode, expected_code, expected_calls in (
+                    ("once", 0, "2"), ("always", 1, "2"),
+                    ("malformed", 1, "1")):
+                with self.subTest(fetch_mode=mode):
+                    count_file = root / f"calls-{mode}"
+                    env = os.environ | {
+                        "PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", ""),
+                        "GH_MODE": mode,
+                        "GH_CALL_COUNT": str(count_file),
+                        "GITHUB_REPOSITORY": "mcpdev80/baseharbor",
+                        "GITHUB_RUN_ID": "123",
+                        "RUNNER_TEMP": str(root),
+                        "EXPECTED_HEAD": "a" * 40,
+                        "REQUIRED_JOBS": '["candidate_one"]',
+                    }
+                    result = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", script],
+                        env=env, text=True, stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, check=False)
+                    self.assertEqual(expected_code, result.returncode, result.stdout)
+                    self.assertEqual(expected_calls, count_file.read_text())
 
     def test_duplicate_or_shell_expression_is_rejected(self):
         row = descriptor()

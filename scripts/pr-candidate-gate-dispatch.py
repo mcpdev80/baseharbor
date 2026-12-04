@@ -15,6 +15,41 @@ TARGET = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
 KINDS = {"go_test", "python_unittest", "workflow_job"}
 MANIFEST = "scripts/pr-candidate-gate-checks.json"
 
+# These candidate executors are wrappers around native gates already defined by
+# the trusted PR-gate catalog. Keep their first declaration out of the workflow
+# bootstrap: the workflow jobs must first land in trusted Base. A later manifest
+# row is eligible only when it names the fixed trusted executor and the base
+# catalog/workflow already contains that executor. Product paths then select it
+# from the trusted manifest on subsequent PRs.
+TRUSTED_RUNTIME_CANDIDATE_ROUTES = {
+    "atomic/docker/data-capabilities": {
+        "target": "candidate_docker_data_capabilities",
+        "runtime": "docker",
+        "gate": "data-capabilities",
+        "paths": [
+            "cmd/baha/app_workload.go",
+            "cmd/baha/app_workload_runtime_identity_fallback_test.go",
+            "internal/machinehttp/source_transfer_test.go",
+        ],
+    },
+    "atomic/podman/data-capabilities": {
+        "target": "candidate_podman_data_capabilities",
+        "runtime": "podman",
+        "gate": "data-capabilities",
+        "paths": [
+            "internal/cli/cli.go",
+            "internal/cli/help_surface_test.go",
+            "internal/machinehttp/source_transfer_test.go",
+        ],
+    },
+    "atomic/podman/lifecycle": {
+        "target": "candidate_podman_lifecycle_gate",
+        "runtime": "podman",
+        "gate": "lifecycle",
+        "paths": ["internal/runtimeresourceapi/handler.go"],
+    },
+}
+
 
 def safe_path(value):
     return (isinstance(value, str) and len(value) <= 240
@@ -162,6 +197,70 @@ def load_base_coverage(base_sha, root=None):
     return rows
 
 
+def load_base_workflow(base_sha, root=None):
+    """Read the trusted CI workflow from the verified target-base commit."""
+    if not base_sha or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base_sha):
+        return ""
+    repo_root = Path(root) if root is not None else Path.cwd()
+    try:
+        result = subprocess.run(
+            ["git", "show", f"{base_sha}:.github/workflows/ci.yml"],
+            cwd=repo_root, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, check=False)
+    except (OSError, ValueError):
+        return ""
+    return result.stdout if result.returncode == 0 else ""
+
+
+def workflow_job_block(workflow, target):
+    match = re.search(
+        rf"(?ms)^  {re.escape(target)}:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
+        workflow)
+    return match.group(0) if match else ""
+
+
+def validate_trusted_runtime_candidate_routes(base, candidate, base_sha, root=None):
+    """Bind the three candidate wrappers to executable definitions in trusted Base."""
+    active = set(candidate) & set(TRUSTED_RUNTIME_CANDIDATE_ROUTES)
+    if not active:
+        return
+    coverage = load_base_coverage(base_sha, root=root)
+    coverage_ids = {row.get("id") for row in coverage if isinstance(row, dict)}
+    trusted_workflow = load_base_workflow(base_sha, root=root)
+    candidate_workflow_path = (Path(root) if root is not None else Path.cwd()) / ".github/workflows/ci.yml"
+    try:
+        candidate_workflow = candidate_workflow_path.read_text()
+    except OSError:
+        candidate_workflow = ""
+    for gate in sorted(active):
+        expected = TRUSTED_RUNTIME_CANDIDATE_ROUTES[gate]
+        row = candidate[gate]
+        checks = row.get("checks", [])
+        expected_check = {"kind": "workflow_job", "target": expected["target"]}
+        # A legacy trusted declaration remains governed by its existing
+        # executor. The new candidate wrapper is recognized only by its exact
+        # typed target; a first-time declaration with any other target fails.
+        if gate in base and row == base[gate] and checks != [expected_check]:
+            continue
+        if (row.get("runtime") != "workflow_job"
+                or row.get("paths") != expected["paths"] or len(checks) != 1
+                or checks[0] != expected_check):
+            raise ValueError("candidate runtime route does not match trusted executor: " + gate)
+        if gate not in coverage_ids:
+            raise ValueError("candidate runtime route has no trusted base gate definitions: " + gate)
+        base_job = workflow_job_block(trusted_workflow, expected["target"])
+        candidate_job = workflow_job_block(candidate_workflow, expected["target"])
+        required = (
+            f"    name: Candidate gate · {expected['target']}",
+            "    uses: ./.github/workflows/pre-release-runtime-suite.yml",
+            f"      runtime: {expected['runtime']}",
+            f"      gate: {expected['gate']}",
+        )
+        if (not base_job or candidate_job != base_job
+                or any(item not in base_job for item in required)):
+            raise ValueError("candidate runtime executor is absent or differs from trusted Base: " + gate)
+
+
 def required_gates(base, candidate, changed, selected, base_sha="", base_selected=(),
                    root=None):
     for gate, row in base.items():
@@ -169,8 +268,18 @@ def required_gates(base, candidate, changed, selected, base_sha="", base_selecte
             raise ValueError("candidate removed or changed a required gate definition: " + gate)
     must_run = set(selected)
     if MANIFEST in changed:
-        must_run.update(candidate.keys() - base.keys())
+        # Preserve the historical bootstrap for ordinary candidate declarations.
+        # These three wrappers are staged separately: their workflow executors
+        # first land in trusted Base; manifest-only addition runs the existing
+        # same-PR contract, while verified gate selection or later trusted source
+        # paths select the wrapper.
+        must_run.update((candidate.keys() - base.keys())
+                        - set(TRUSTED_RUNTIME_CANDIDATE_ROUTES))
+    validate_trusted_runtime_candidate_routes(base, candidate, base_sha, root=root)
     for gate, row in candidate.items():
+        if (gate in TRUSTED_RUNTIME_CANDIDATE_ROUTES and gate not in base
+                and gate not in selected):
+            continue
         if any(matches_path(pattern, path) for pattern in row.get("paths", []) for path in changed):
             must_run.add(gate)
     # The candidate-only executor input is the selected candidate gate set minus the

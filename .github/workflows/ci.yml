@@ -1438,11 +1438,30 @@ jobs:
           set -euo pipefail
           jobs_url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100"
           jq -e 'type == "array" and length > 0 and all(test("^candidate_[a-z0-9_]{1,60}$"))' <<< "$REQUIRED_JOBS" >/dev/null
+          transient_fetch_retried=false
           for _ in $(seq 1 360); do
-            data="$(gh api --paginate "$jobs_url" | jq -cs '
+            fetch_error="$RUNNER_TEMP/candidate-workflow-results-error"
+            if ! raw_data="$(gh api --paginate "$jobs_url" 2>"$fetch_error")"; then
+              cat "$fetch_error" >&2
+              if [[ "$transient_fetch_retried" == false ]] &&
+                 grep -Eq 'HTTP 50[234]' "$fetch_error"; then
+                transient_fetch_retried=true
+                echo "::warning::Transient candidate-job result fetch failure; retrying once."
+                sleep 10
+                continue
+              fi
+              echo "Could not retrieve candidate-job results; failing closed." >&2
+              exit 1
+            fi
+            if ! jq -s -e 'length > 0 and all(.[]; type == "object" and (.jobs | type == "array"))' \
+              <<< "$raw_data" >/dev/null; then
+              echo "Candidate-job result response is unavailable or malformed; failing closed." >&2
+              exit 1
+            fi
+            data="$(jq -cs '
               map(.jobs[]) | group_by(.name) | map(
                 (map(.run_attempt // 1) | max) as $attempt |
-                map(select((.run_attempt // 1) == $attempt))) | add // []')"
+                map(select((.run_attempt // 1) == $attempt))) | add // []' <<< "$raw_data")"
             status="$(jq -er --argjson names "$REQUIRED_JOBS" --arg head "$EXPECTED_HEAD" '
               . as $jobs | [$names[] | . as $id |
                 [$jobs[] | select(.name == ("Candidate gate · " + $id) or
