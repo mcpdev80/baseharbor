@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -87,9 +88,45 @@ func TestSelectiveSQLDecisionNonTTYYesDoesNotBootstrap(t *testing.T) {
 
 func TestCapabilityRemovalPreservesSharedProviderOwnerAndOtherApp(t *testing.T) {
 	resolved := corelessResolvedFixture(t)
+	if err := registerInstallationForTarget(t, resolved.Target.Name); err != nil {
+		t.Fatal(err)
+	}
 	first := resolved.Manifest
 	first.Services.SQL = true
 	second := application.New("other", "dev", true, false, false)
+	for _, owner := range []struct {
+		manifest application.Manifest
+		repo     string
+	}{{first, resolved.RepositoryRoot}, {second, t.TempDir()}} {
+		identity, err := deployment.NewDeploymentIdentity(resolved.Target.Name, owner.manifest.ApplicationID, owner.manifest.Name, owner.manifest.Environment)
+		if err != nil {
+			t.Fatal(err)
+		}
+		intent, err := json.Marshal(owner.manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := deployment.DeploymentRecord{
+			Version:  deployment.DeploymentRecordVersion,
+			Identity: identity,
+			Source: deployment.DeploymentSource{
+				Kind:       "repository",
+				Repository: owner.repo,
+				Manifest:   filepath.Join(owner.repo, application.RepositoryManifestName),
+			},
+			Applied: deployment.AppliedDeployment{
+				Intent:          intent,
+				RuntimeProvider: resolved.Target.RuntimeProvider,
+			},
+		}
+		if err := deployment.SaveDeploymentRecord(record); err != nil {
+			t.Fatalf("save authoritative deployment for %s: %v", owner.manifest.Name, err)
+		}
+	}
+	owners, err := deployment.ListDeployments(resolved.Target.Name)
+	if err != nil || len(owners) != 2 {
+		t.Fatalf("fixture must have both authoritative Target deployment records: %d %v", len(owners), err)
+	}
 	if err := application.ReconcileReferenceProviderRegistryAt(resolved.TargetStateRoot, first); err != nil {
 		t.Fatal(err)
 	}
@@ -107,13 +144,14 @@ func TestCapabilityRemovalPreservesSharedProviderOwnerAndOtherApp(t *testing.T) 
 	if len(registry.Instances) != 1 || len(registry.Bindings) != 1 || registry.Bindings[0].ApplicationID != second.ApplicationID {
 		t.Fatalf("shared ownership/consumer lost: %+v", registry)
 	}
+	sharedInstanceID := registry.Instances[0].ID
 	second.Services.SQL = false
 	second = application.WithWorkloadComponents(second, "api")
 	if err := application.ReconcileReferenceProviderRegistryAt(resolved.TargetStateRoot, second); err != nil {
 		t.Fatal(err)
 	}
 	registry, err = store.Load()
-	if err != nil || len(registry.Instances) != 1 || len(registry.Bindings) != 0 {
+	if err != nil || len(registry.Instances) != 1 || registry.Instances[0].ID != sharedInstanceID || registry.Instances[0].Scope != capability.ScopeShared || len(registry.Bindings) != 0 {
 		t.Fatalf("last capability removal reclaimed provider ownership: %+v %v", registry, err)
 	}
 }
