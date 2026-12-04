@@ -16,6 +16,43 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/localhosts"
 )
 
+func TestEnsureUnprivilegedSudoAvailableSkipsWhenRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root skips the sudo prerequisite")
+	}
+	if err := ensureUnprivilegedSudoAvailable(); err != nil {
+		t.Fatalf("root should skip the sudo prerequisite, got: %v", err)
+	}
+}
+
+func TestEnsureUnprivilegedSudoAvailableFailsWithoutSudo(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root skips the sudo prerequisite; require a non-root user")
+	}
+	t.Setenv("PATH", "")
+	err := ensureUnprivilegedSudoAvailable()
+	if err == nil {
+		t.Fatal("expected a prerequisite error when sudo is not on PATH")
+	}
+	if !strings.Contains(err.Error(), "sudo not found") {
+		t.Fatalf("expected the stable sudo-missing error, got: %v", err)
+	}
+}
+
+func TestWriteSystemHostsFailsBeforeRunWhenSudoMissing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root skips the sudo prerequisite; require a non-root user")
+	}
+	// An empty PATH hides sudo. os.Executable still resolves the current test
+	// binary, so the production helper must return its prerequisite error before
+	// it attempts to start the privileged command.
+	t.Setenv("PATH", "")
+	err := writeSystemHosts(context.Background(), localhosts.Change{})
+	if err == nil || !strings.Contains(err.Error(), "required tool sudo not found") {
+		t.Fatalf("expected the production sudo prerequisite error before command start, got: %v", err)
+	}
+}
+
 func TestWorkstationHostsOwnershipAndRollback(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("BASEHARBOR_STATE_DIR", "")
