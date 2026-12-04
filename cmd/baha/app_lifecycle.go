@@ -13,6 +13,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	"github.com/mcpdev80/baseharbor/internal/preflight"
@@ -443,7 +444,18 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 		if err := execution.removeApplicationState(); err != nil {
 			return err
 		}
-		return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "never delivered; local state removed", "never-deployed application and its BaseHarbor registration were permanently removed")
+		if err := recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "never delivered; local state removed", "never-deployed application and its BaseHarbor registration were permanently removed"); err != nil {
+			return err
+		}
+		// The never-delivered proof is an ownership witness until both the
+		// full-reset cleanup and its durable success audit have completed. This
+		// branch holds the Target-wide lifecycle lock because no deployment
+		// record exists, so another registration cannot race this exact proof.
+		if err := deployment.ConsumeNeverDeliveredProof(execution.resolved.DeploymentIdentity); err != nil {
+			return fmt.Errorf("application was fully reset but never-delivered proof cleanup failed: %w", err)
+		}
+		removeEmptyNeverDeliveredDir(execution.resolved.DeploymentIdentity)
+		return nil
 	}
 	initialPlan, err := buildApplicationDestructionPlan(ctx, execution.resolved, true)
 	if err != nil {
@@ -569,6 +581,22 @@ func parseDestroyArgs(args []string) (string, bool, bool, error) {
 		}
 	}
 	return name, confirmed, fullReset, nil
+}
+
+func removeEmptyNeverDeliveredDir(id deployment.DeploymentIdentity) {
+	dir, err := deployment.NeverDeliveredProofDir(id.Target, id.ApplicationID)
+	if err != nil {
+		return
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		return
+	}
+	_ = os.Remove(dir)
 }
 
 func openBaoDestroyScopeRequired(state openbao.State) (bool, error) {
