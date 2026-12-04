@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/preflight"
@@ -54,7 +55,7 @@ func noInput(ctx context.Context) bool {
 func unknownOptionUsage(command, value string, candidates ...string) error {
 	hint := "Run '" + command + " --help' for usage."
 	if suggestion := cli.SuggestClosest(value, candidates); suggestion != "" {
-		hint = "Did you mean '" + suggestion + "'?\n  Run '" + command + " --help' for usage."
+		hint = cli.FormatSuggestionHint(suggestion, command, "for usage")
 	}
-	return usageError("unknown option "+value, hint)
+	return usageError("unknown option "+value, strings.TrimSpace(hint))
 }
