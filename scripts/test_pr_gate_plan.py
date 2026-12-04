@@ -1739,11 +1739,31 @@ class RestartIntegrationMappingTests(unittest.TestCase):
 class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
     PATH = 'cmd/baha/application_destroy_authorization.go'
 
+    def trusted_base_sha(self):
+        # Hosted PR checks expose the authoritative base SHA. For local runs,
+        # use the merge base with origin/develop when available, falling back
+        # to HEAD for a normal single-branch checkout.
+        base = os.environ.get('BASE_SHA', '').strip()
+        if re.fullmatch(r'[0-9a-f]{40}', base):
+            try:
+                subprocess.run(['git', '-C', str(ROOT), 'cat-file', '-e', base + '^{commit}'],
+                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return base
+            except (OSError, subprocess.CalledProcessError):
+                pass
+        head = git_rev_parse(ROOT, 'HEAD')
+        try:
+            develop = git_rev_parse(ROOT, 'origin/develop')
+            return git_merge_base(ROOT, head, develop)
+        except RuntimeError:
+            return head
+
     def trusted_diff(self, path):
         head = git_rev_parse(ROOT, 'HEAD')
+        base = self.trusted_base_sha()
         value = diff(paths(path))
-        value.update(target_base_sha=head, head_sha=head,
-                     merge_base_sha=head, integration_sha=head)
+        value.update(target_base_sha=base, head_sha=head,
+                     merge_base_sha=base, integration_sha=head)
         return value
 
     def candidate(self, *, runtime_specific=True, path=None, component_id=None,
@@ -1762,9 +1782,24 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
         }
 
     def plan(self, candidate=None, path=None):
-        return planner.plan(
-            self.trusted_diff(path or self.PATH), REQ_CURRENT, MAP,
-            repository=ROOT, candidate_coverage=candidate)
+        # These are trusted-replay cases. Load the catalog from the verified
+        # target base, then snapshot it into a temporary root so an integration
+        # checkout's candidate catalog cannot become the planner's trusted
+        # input. The product catalog remains byte-for-byte untouched.
+        base = self.trusted_base_sha()
+        trusted = json.loads(subprocess.check_output(
+            ['git', '-C', str(ROOT), 'show', base + ':scripts/pr-gate-coverage.json'],
+            text=True))
+        validator = subprocess.check_output(
+            ['git', '-C', str(ROOT), 'show', base + ':scripts/validate-pr-gate-coverage.py'])
+        with tempfile.TemporaryDirectory() as directory:
+            fixture_root = Path(directory)
+            (fixture_root / 'pr-gate-coverage.json').write_text(json.dumps(trusted))
+            (fixture_root / 'validate-pr-gate-coverage.py').write_bytes(validator)
+            with patch.object(planner, 'ROOT', fixture_root):
+                return planner.plan(
+                    self.trusted_diff(path or self.PATH), REQ_CURRENT, MAP,
+                    repository=ROOT, candidate_coverage=candidate)
 
     def test_trusted_replay_without_candidate_keeps_existing_docker_route(self):
         result = self.plan()
@@ -1780,7 +1815,7 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
         self.assertFalse(result['unresolved_coverage'])
         self.assertTrue(result['package_validation_required'])
 
-    def test_candidate_without_runtime_specific_keeps_existing_docker_route(self):
+    def test_candidate_without_runtime_specific_cannot_change_existing_routes(self):
         result = self.plan(self.candidate(runtime_specific=False))
         self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
 
