@@ -140,6 +140,10 @@ func assertPersesConfiguredUnverified(t *testing.T, report persesStatusReport) {
 // fail-closed not_configured default).
 func persesProbeAppReport(t *testing.T, ctx context.Context, perses bool) persesStatusReport {
 	t.Helper()
+	// Own the target resolution for this probe. Seed a valid target in the same
+	// isolated XDG root the command will read; replacing XDG after configuring
+	// the target hides that config and can inherit an ambient company-dev value.
+	configureIsolatedTestTarget(t)
 	root := t.TempDir()
 	m := application.New("perses-cli", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
@@ -467,7 +471,6 @@ func TestBahaStatusPersesNotConfiguredWhenUnselected(t *testing.T) {
 	t.Setenv("BASEHARBOR_TARGET", "")
 	t.Setenv("BASEHARBOR_STATE_DIR", "")
 	ctx := t.Context()
-	configureTestTarget(t)
 	report := persesProbeAppReport(t, ctx, false)
 	if report.Perses == nil {
 		t.Fatalf("the status JSON must expose a machine-readable perses field even for the not-configured default")
@@ -504,7 +507,6 @@ func TestPersesReleaseFailClosedOnUnknownAuthClass(t *testing.T) {
 func TestBahaStatusDatabaseDashboardsExposesUnavailableDatabases(t *testing.T) {
 	t.Setenv("BASEHARBOR_TARGET", "")
 	t.Setenv("BASEHARBOR_STATE_DIR", "")
-	configureTestTarget(t)
 	ctx := t.Context()
 	report := persesProbeAppReport(t, ctx, true)
 
@@ -547,7 +549,24 @@ func TestBahaStatusDatabaseDashboardsExposesUnavailableDatabases(t *testing.T) {
 func TestBahaStatusDatabaseDashboardsUnverifiedTargetFailsClosed(t *testing.T) {
 	t.Setenv("BASEHARBOR_TARGET", "")
 	t.Setenv("BASEHARBOR_STATE_DIR", "")
-	configureTestTarget(t)
+	ambientRoot := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", ambientRoot)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	poisonedConfig := filepath.Join(ambientRoot, "baseharbor", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(poisonedConfig), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(poisonedConfig, []byte("version: 1\ndefault_target: company-dev\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ambientPath, err := deployment.ConfigPath()
+	if err != nil {
+		t.Fatalf("resolve ambient config path: %v", err)
+	}
+	if ambientPath != poisonedConfig {
+		t.Fatalf("expected test poison at the effective config path %q, got %q", poisonedConfig, ambientPath)
+	}
+	configureIsolatedTestTarget(t)
 	ctx := t.Context()
 	root := t.TempDir()
 	m := application.New("perses-cli", "dev", false, false, false)
@@ -564,7 +583,7 @@ func TestBahaStatusDatabaseDashboardsUnverifiedTargetFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
-	_, err := resolveApplication(ctx, application.DefaultStore(), nil, "status")
+	_, err = resolveApplication(ctx, application.DefaultStore(), nil, "status")
 	if err != nil {
 		t.Fatalf("resolve probe application: %v", err)
 	}
