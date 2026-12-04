@@ -60,16 +60,21 @@ func main() {
 	}
 	if errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "Interrupted.")
-		os.Exit(130)
+		os.Exit(cli.ResolveProcessExitCode(err))
 	}
 	if requestsJSONOutput(os.Args[1:]) && !cli.IsPresented(err) {
 		_ = writeJSON(os.Stderr, machine.ResultError(classifyMachineCLIError(err)))
-		os.Exit(cli.ExitCode(err))
+		os.Exit(cli.ResolveProcessExitCode(err))
 	}
 	formatCLIErrorVerbose(os.Stderr, err, hasVerboseArgument(os.Args[1:]))
-	os.Exit(cli.ExitCode(err))
+	os.Exit(cli.ResolveProcessExitCode(err))
 }
 
+// interruptibleProcessContext cancels the command on the first registered
+// signal. If the command returns from that cancellation, main maps
+// context.Canceled through cli.ResolveProcessExitCode to 130. If the command
+// does not return before the grace timer or another signal arrives, the handler
+// uses cli.ResolveSignalExitCode for that escalation path.
 func interruptibleProcessContext() (context.Context, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 2)
@@ -80,10 +85,7 @@ func interruptibleProcessContext() (context.Context, func()) {
 	go func() {
 		seen := false
 		for sig := range signals {
-			exitCode := 130
-			if sig == syscall.SIGTERM {
-				exitCode = 143
-			}
+			exitCode := cli.ResolveSignalExitCode(sig)
 			if !seen {
 				seen = true
 				cancel()
