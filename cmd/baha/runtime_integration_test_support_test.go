@@ -108,7 +108,12 @@ func runRuntimeIntegrationTestMain(m *testing.M) (code int) {
 	// Establish the package-owned data root before claiming its cleanup marker;
 	// the shared bootstrap helper must not move that root after TestMain starts.
 	if os.Getenv("BASEHARBOR_SINGLE_DEFAULT_NATIVE_ACCEPTANCE") == "1" {
-		defer os.Setenv("BASEHARBOR_CI_RUNTIME_INTEGRATION", os.Getenv("BASEHARBOR_CI_RUNTIME_INTEGRATION"))
+		integrationValue, hadIntegrationValue := os.LookupEnv("BASEHARBOR_CI_RUNTIME_INTEGRATION")
+		if hadIntegrationValue {
+			defer os.Setenv("BASEHARBOR_CI_RUNTIME_INTEGRATION", integrationValue)
+		} else {
+			defer os.Unsetenv("BASEHARBOR_CI_RUNTIME_INTEGRATION")
+		}
 		if err := os.Setenv("BASEHARBOR_CI_RUNTIME_INTEGRATION", "1"); err != nil {
 			fmt.Fprintf(os.Stderr, "native integration environment: %v\n", err)
 			return 1
@@ -125,9 +130,24 @@ func runRuntimeIntegrationTestMain(m *testing.M) (code int) {
 	// run behind one private data/config root so no test observes state written
 	// by another test in this package. The marker/teardown below then owns
 	// exactly that root.
-	defer os.Setenv("HOME", os.Getenv("HOME"))
-	defer os.Setenv("XDG_CONFIG_HOME", os.Getenv("XDG_CONFIG_HOME"))
-	defer os.Setenv("XDG_DATA_HOME", os.Getenv("XDG_DATA_HOME"))
+	homeValue, hadHome := os.LookupEnv("HOME")
+	if hadHome {
+		defer os.Setenv("HOME", homeValue)
+	} else {
+		defer os.Unsetenv("HOME")
+	}
+	configValue, hadConfig := os.LookupEnv("XDG_CONFIG_HOME")
+	if hadConfig {
+		defer os.Setenv("XDG_CONFIG_HOME", configValue)
+	} else {
+		defer os.Unsetenv("XDG_CONFIG_HOME")
+	}
+	dataValue, hadData := os.LookupEnv("XDG_DATA_HOME")
+	if hadData {
+		defer os.Setenv("XDG_DATA_HOME", dataValue)
+	} else {
+		defer os.Unsetenv("XDG_DATA_HOME")
+	}
 	if err := ensurePackageConfigIsolation(); err != nil {
 		fmt.Fprintf(os.Stderr, "cmd/baha package config isolation: %v\n", err)
 		return 1
