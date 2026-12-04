@@ -148,7 +148,7 @@ func TestRuntimeBrokerBuildIdentityMismatchReportsTrueRuntimeVersion(t *testing.
 	commit = "abc123"
 
 	const observedRuntimeVersion = "0.4.14"
-	err := verifyRuntimeBrokerBuildIdentity(observedRuntimeVersion, "different-commit")
+	_, err := verifyRuntimeBrokerBuildIdentity(observedRuntimeVersion, "different-commit")
 	if err == nil {
 		t.Fatal("mismatched runtime version must be rejected")
 	}

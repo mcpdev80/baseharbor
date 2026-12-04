@@ -454,7 +454,6 @@ func renderRuntimeReady(term *cli.Terminal, m application.Manifest) {
 	}
 	if m.Services.Secrets {
 		term.Result("VERIFIED", "secrets", "isolated OpenBao application scope")
-		term.Result("READY", "runtime-broker", "mTLS identity verified")
 		if len(m.Secrets.Required) > 0 {
 			term.Result("VERIFIED", "required-secrets", fmt.Sprintf("%d declared secret(s) present", len(m.Secrets.Required)))
 		}
