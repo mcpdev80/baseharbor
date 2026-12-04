@@ -30,6 +30,10 @@ DOC_CHECKS = [
     {'id': 'pages-candidate-build', 'owner': '.github/workflows/pages.yml:build',
      'command': 'build candidate documentation without deploying Pages'},
 ]
+CLI_ERROR_REFERENCE_DOCS = frozenset({
+    'docs/reference/errors.md',
+    'docs/de/reference/errors.md',
+})
 
 
 def validated_diff(diff):
@@ -1618,10 +1622,15 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                     path_status.get(path) not in ('added', 'modified')):
                 unresolved.append('journal provider regression removal requires review: ' + path)
         elif path in ('internal/application/perses_runtime.go',
-                      'internal/application/perses_runtime_test.go'):
-            # The Perses implementation and its opt-in smoke test are bound to
-            # the existing Docker observability gate and exact native smoke
-            # trigger declared in pr-gate-coverage.json.
+                      'internal/application/perses_runtime_test.go',
+                      'internal/application/runtime_postgres.go'):
+            # The Perses implementation, its opt-in smoke test, and the exact
+            # EnsureRuntime lifecycle call site are bound to the existing
+            # Docker observability gate and native Perses smoke. The trusted
+            # #1822 source row independently retains runtime_postgres.go's
+            # Docker/Podman data-capabilities surfaces; this exact path rule
+            # only resolves the Perses lifecycle impact and grants no general
+            # internal/application classification.
             area = 'application-perses-runtime-smoke'
             require(CODE_CHECKS)
             selected.add('atomic/docker/observability')
@@ -2391,7 +2400,17 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         for reason in result['reasons']
                         if reason.endswith((': ci-executor', ': ci-planner'))
                     }
-                    runtime_unowned = [path for path in unowned if path not in ci_routed]
+                    doc_check_ids = {check['id'] for check in result['required_validation_checks']}
+                    error_docs_with_existing_checks = {
+                        path for path in unowned
+                        if path in CLI_ERROR_REFERENCE_DOCS
+                        and changed_statuses.get(path) == 'modified'
+                        and {'documentation-audit', 'mkdocs-en-strict',
+                             'mkdocs-de-strict', 'pages-candidate-build'} <= doc_check_ids
+                    }
+                    runtime_unowned = [path for path in unowned
+                                       if path not in ci_routed
+                                       and path not in error_docs_with_existing_checks]
                     if legacy_selected and runtime_unowned:
                         result['coverage_status'] = 'unresolved'
                         result['broad_required'] = True
