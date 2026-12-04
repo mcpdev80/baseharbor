@@ -30,6 +30,10 @@ DOC_CHECKS = [
     {'id': 'pages-candidate-build', 'owner': '.github/workflows/pages.yml:build',
      'command': 'build candidate documentation without deploying Pages'},
 ]
+CLI_ERROR_REFERENCE_DOCS = frozenset({
+    'docs/reference/errors.md',
+    'docs/de/reference/errors.md',
+})
 
 
 def validated_diff(diff):
@@ -2346,7 +2350,17 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         for reason in result['reasons']
                         if reason.endswith((': ci-executor', ': ci-planner'))
                     }
-                    runtime_unowned = [path for path in unowned if path not in ci_routed]
+                    doc_check_ids = {check['id'] for check in result['required_validation_checks']}
+                    error_docs_with_existing_checks = {
+                        path for path in unowned
+                        if path in CLI_ERROR_REFERENCE_DOCS
+                        and changed_statuses.get(path) == 'modified'
+                        and {'documentation-audit', 'mkdocs-en-strict',
+                             'mkdocs-de-strict', 'pages-candidate-build'} <= doc_check_ids
+                    }
+                    runtime_unowned = [path for path in unowned
+                                       if path not in ci_routed
+                                       and path not in error_docs_with_existing_checks]
                     if legacy_selected and runtime_unowned:
                         result['coverage_status'] = 'unresolved'
                         result['broad_required'] = True
