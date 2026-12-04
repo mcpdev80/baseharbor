@@ -49,7 +49,7 @@ func TestOpenBaoMemberInspectTemplateUsesNativePodmanFields(t *testing.T) {
 			data, err := json.Marshal(value)
 			return string(data), err
 		},
-	}).Parse(podmanOpenBaoMemberInspectTemplate)
+	}).Parse(podmanOpenBaoInspectTemplate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,6 +71,9 @@ func TestExecProjectOpenBaoUserLookupFallbackIsExactAndOwnerBound(t *testing.T) 
 		ownerProject  string
 		ownerService  string
 		swapContainer bool
+		admin         bool
+		canonical     bool
+		commandFailed bool
 		wantFallback  bool
 	}{
 		{name: "owned image and exact TLS status call", wantFallback: true},
@@ -78,6 +81,9 @@ func TestExecProjectOpenBaoUserLookupFallbackIsExactAndOwnerBound(t *testing.T) 
 		{name: "different image preserves named-user error", imageDigest: "sha256:wrong"},
 		{name: "foreign owner preserves named-user error", ownerProject: "foreign"},
 		{name: "replacement container ID preserves named-user error", swapContainer: true},
+		{name: "canonical admin forwards the same stdin", admin: true, canonical: true, wantFallback: true},
+		{name: "noncanonical admin preserves named-user error", admin: true},
+		{name: "admin command failure is not retried", admin: true, canonical: true, commandFailed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -85,7 +91,27 @@ func TestExecProjectOpenBaoUserLookupFallbackIsExactAndOwnerBound(t *testing.T) 
 			compose := filepath.Join(dir, "compose.yaml")
 			log := filepath.Join(dir, "calls")
 			counter := filepath.Join(dir, "list-count")
-			if err := os.WriteFile(compose, []byte("services:\n  openbao-member-1:\n    image: docker.io/openbao/openbao:2.7.1\n"), 0600); err != nil {
+			service, envFile := "openbao-member-1", ""
+			var input []byte
+			args := tc.args
+			if args == nil {
+				args = []string{"sh", "-c", openBaoMemberStatusScript}
+			}
+			if tc.admin {
+				service = openBaoAdminService
+				input = []byte("synthetic-manager-input")
+				args = []string{"bao", "write", "-format=json", "auth/approle/login", "-"}
+			}
+			if tc.canonical {
+				files, err := bhruntime.EnsureFiles(filepath.Join(dir, "runtime"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				compose, envFile = files.Compose, files.Env
+				if !hasCanonicalOpenBaoAdminOwner("baseharbor", compose, envFile) {
+					t.Fatal("canonical fixture does not establish admin ownership")
+				}
+			} else if err := os.WriteFile(compose, []byte("services:\n  "+service+":\n    image: docker.io/openbao/openbao:2.7.1\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			script := `#!/bin/sh
@@ -100,12 +126,12 @@ if [ "$1" = container ] && [ "$2" = ls ]; then
 fi
 if [ "$1" = container ] && [ "$2" = inspect ]; then
 	if [ "$4" = "$LIST_FORMAT" ]; then
-		printf '%s|/%s|%s|<no value>|%s|<no value>|{"Running":true,"Status":"running"}\n' "$5" baseharbor-openbao-member-1 "$OWNER_PROJECT" "$OWNER_SERVICE"
+		printf '%s|/%s|%s|<no value>|%s|<no value>|{"Running":true,"Status":"running"}\n' "$5" "$CONTAINER_NAME" "$OWNER_PROJECT" "$OWNER_SERVICE"
 		exit 0
 	fi
 	if [ "$4" = "$IDENTITY_FORMAT" ]; then
 		printf '"%s"\n' "$5"
-		printf '"%s"\n' /baseharbor-openbao-member-1
+		printf '"%s"\n' "/$CONTAINER_NAME"
 		printf '"%s"\n' docker.io/openbao/openbao:2.7.1
 		printf '"%s"\n' docker.io/openbao/openbao:2.7.1
 		printf '"%s"\n' sha256:8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5
@@ -116,14 +142,23 @@ if [ "$1" = container ] && [ "$2" = inspect ]; then
 	fi
 fi
 if [ "$1" = exec ]; then
-	if [ "$2" = --user ]; then
-		printf 'exec %s %s %s %s %s\n' "$2" "$3" "$4" "$5" "$6" >> "$EXEC_TEST_LOG"
+	shift
+	if [ "$1" = -i ]; then
+		shift
+		test "$(cat)" = synthetic-manager-input
+	fi
+	if [ "$1" = --user ]; then
+		printf 'exec %s %s %s %s %s\n' "$1" "$2" "$3" "$4" "$5" >> "$EXEC_TEST_LOG"
+		if [ "$4" = bao ]; then
+			test "$TEST_SERVICE" = openbao-admin
+			test "$7" = auth/approle/login
+		fi
 		printf '%s\n' '{"initialized":true,"sealed":false,"version":"test"}'
 		exit 0
 	fi
-	printf 'exec %s\n' "$2" >> "$EXEC_TEST_LOG"
+	printf 'exec %s\n' "$1" >> "$EXEC_TEST_LOG"
 	printf '%s\n' 'Error: unable to find user openbao: no matching entries in passwd file' >&2
-	exit 125
+	exit "$EXIT_CODE"
 fi
 printf 'unexpected runtime arguments: %s\n' "$*" >&2
 exit 2
@@ -145,21 +180,29 @@ exit 2
 			if tc.ownerProject != "" {
 				project = tc.ownerProject
 			}
-			service := "openbao-member-1"
+			ownerService := service
 			if tc.ownerService != "" {
-				service = tc.ownerService
+				ownerService = tc.ownerService
 			}
+			t.Setenv("EXIT_CODE", "125")
+			if tc.commandFailed {
+				t.Setenv("EXIT_CODE", "1")
+			}
+			t.Setenv("TEST_SERVICE", service)
+			t.Setenv("CONTAINER_NAME", "baseharbor-"+service)
 			t.Setenv("IMAGE_DIGEST", digest)
 			t.Setenv("OWNER_PROJECT", project)
-			t.Setenv("OWNER_SERVICE", service)
+			t.Setenv("OWNER_SERVICE", ownerService)
 			t.Setenv("LIST_FORMAT", `{{.Id}}|{{.Name}}|{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "io.podman.compose.project" }}|{{ index .Config.Labels "com.docker.compose.service" }}|{{ index .Config.Labels "io.podman.compose.service" }}|{{json .State}}`)
-			t.Setenv("IDENTITY_FORMAT", podmanOpenBaoMemberInspectTemplate)
+			t.Setenv("IDENTITY_FORMAT", podmanOpenBaoInspectTemplate)
 			provider := Provider{Compose: bhruntime.NewCLIBackend(command)}
-			args := tc.args
-			if args == nil {
-				args = []string{"sh", "-c", openBaoMemberStatusScript}
+			var output string
+			var err error
+			if tc.admin {
+				output, err = provider.ExecProjectInput(context.Background(), "baseharbor", compose, envFile, input, service, args...)
+			} else {
+				output, err = provider.ExecProject(context.Background(), "baseharbor", compose, envFile, service, args...)
 			}
-			output, err := provider.ExecProject(context.Background(), "baseharbor", compose, "", "openbao-member-1", args...)
 			if tc.wantFallback {
 				if err != nil || !strings.Contains(output, `"initialized":true`) {
 					t.Fatalf("fallback output=%q err=%v", output, err)
@@ -174,7 +217,7 @@ exit 2
 			wantExecs := 1
 			if tc.wantFallback {
 				wantExecs = 2
-				if !strings.Contains(string(raw), "exec --user 100:1000 owned-container-id sh -c") {
+				if !strings.Contains(string(raw), "exec --user 100:1000 owned-container-id "+strings.Join(args[:2], " ")) {
 					t.Fatalf("fallback did not use verified ID/non-root user: %q", raw)
 				}
 			}

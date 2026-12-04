@@ -182,23 +182,7 @@ func (p PodmanProvider) ConfigProject(ctx context.Context, project, composeFile,
 }
 
 func (p PodmanProvider) ExecProject(ctx context.Context, project, composeFile, envFile, service string, args ...string) (string, error) {
-	q, err := quadletRenderProject(composeFile, envFile, project)
-	if err != nil {
-		return "", err
-	}
-	container, ok := q.Containers[service]
-	if !ok {
-		return "", fmt.Errorf("Quadlet service %q is not part of project %s", service, project)
-	}
-	output, execErr := quadletExec(ctx, p.CommandPath(), container, nil, args...)
-	if !isPodmanOpenBaoUserLookupError(execErr) || !openBaoMemberStatusArgs(service, args) {
-		return output, execErr
-	}
-	fallbackOutput, attempted, fallbackErr := p.execOpenBaoMemberStatusFallback(ctx, project, composeFile, envFile, service)
-	if !attempted {
-		return output, execErr
-	}
-	return fallbackOutput, fallbackErr
+	return p.execQuadletProject(ctx, project, composeFile, envFile, service, nil, args...)
 }
 
 // ExecProjectAs runs a command in the generated container as a named user.
@@ -219,15 +203,7 @@ func (p PodmanProvider) ExecProjectAs(ctx context.Context, project, composeFile,
 }
 
 func (p PodmanProvider) ExecProjectInput(ctx context.Context, project, composeFile, envFile string, input []byte, service string, args ...string) (string, error) {
-	q, err := quadletRenderProject(composeFile, envFile, project)
-	if err != nil {
-		return "", err
-	}
-	container, ok := q.Containers[service]
-	if !ok {
-		return "", fmt.Errorf("Quadlet service %q is not part of project %s", service, project)
-	}
-	return quadletExec(ctx, p.CommandPath(), container, input, args...)
+	return p.execQuadletProject(ctx, project, composeFile, envFile, service, input, args...)
 }
 
 func (p PodmanProvider) ConfigProjectFiles(ctx context.Context, project, workdir string, composeFiles ...string) error {
