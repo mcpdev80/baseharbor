@@ -256,6 +256,28 @@ class CoverageCatalogTests(unittest.TestCase):
                       "-timeout", "20m"]],
                     integration.coreless_anchor_checks(gate, temporary))
 
+    def test_core1888_destroy_sources_select_only_existing_full_destroy_gates(self):
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        expected = ["atomic/docker/full-destroy", "atomic/podman/full-destroy"]
+        paths = (
+            "cmd/baha/control_plane_destroy.go",
+            "cmd/baha/runtime_destroy_impact.go",
+            "cmd/baha/control_plane_destroy_test.go",
+            "cmd/baha/runtime_destroy_impact_test.go",
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                component = next(row for row in current["components"]
+                                 if row["path"] == path)
+                self.assertTrue(component["runtime_specific"])
+                selected, unresolved = coverage_module.resolve_covered_gates([path], current)
+                self.assertEqual(expected, selected)
+                self.assertEqual([], unresolved)
+        self.assertEqual([], coverage_module.resolve_native_checks(list(paths), current))
+        native_ids = {row["id"] for row in current["native_checks"]}
+        self.assertNotIn("native/docker/full-destroy-consent", native_ids)
+        self.assertNotIn("native/podman/full-destroy-consent", native_ids)
+
     def test_environment_destroy_native_test_selects_both_coreless_gates(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         path = "cmd/baha/env_destroy_integration_test.go"

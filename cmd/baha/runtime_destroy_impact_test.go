@@ -211,7 +211,7 @@ func TestFullDestroyJSONContractCarriesSharedDataLossTag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "provider_change_plan") || !strings.Contains(string(raw), application.DestructiveDataLossTag) {
+	if !strings.Contains(string(raw), "provider_change_plan") || !strings.Contains(string(raw), destructiveDataLossTag) {
 		t.Fatalf("provider_change_plan contract missing shared data-loss tag: %s", raw)
 	}
 	var decoded struct {

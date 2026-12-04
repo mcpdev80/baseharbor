@@ -221,7 +221,7 @@ func TestDestructiveDataLossTagSharedAcrossBothScopes(t *testing.T) {
 			selectedAfter = e.After
 		}
 	}
-	if !strings.HasPrefix(selectedAfter, application.DestructiveDataLossTag) {
+	if !strings.HasPrefix(selectedAfter, destructiveDataLossTag) {
 		t.Fatalf("selected-core --delete-data missing shared data-loss tag: %q", selectedAfter)
 	}
 
@@ -235,7 +235,7 @@ func TestDestructiveDataLossTagSharedAcrossBothScopes(t *testing.T) {
 			fullAfter = e.After
 		}
 	}
-	if !strings.HasPrefix(fullAfter, application.DestructiveDataLossTag) {
+	if !strings.HasPrefix(fullAfter, destructiveDataLossTag) {
 		t.Fatalf("full destroy missing shared data-loss tag: %q", fullAfter)
 	}
 

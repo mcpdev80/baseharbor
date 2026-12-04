@@ -14,6 +14,11 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 )
 
+// destructiveDataLossTag is a CLI presentation prefix shared by the two
+// destructive destroy previews. Each caller supplies its own scope details;
+// this wording changes neither authorization nor the resources selected.
+const destructiveDataLossTag = "DESTRUCTIVE DATA LOSS: this scope deletes owned volumes and their contents are permanently lost. "
+
 // Destruction uses the existing impact-scope authority. This projection is
 // deliberately incomplete until actual provider/consumer transitions are wired;
 // it cannot report delivery, authentication or renewal continuity.
@@ -157,7 +162,7 @@ func buildRuntimeDestroyImpact(ctx context.Context, plans []targetDestroyInvento
 			return p, runtimeMutationOwnerError()
 		}
 	}
-	p.Effects = []application.OperationalConsequence{{Aspect: "permanent-destruction", Before: "Existing owned resources, registered consumers and retained protected state.", After: application.DestructiveDataLossTag + "Permanently delete the displayed owned resources and selected local runtime state; --all also selects application deployments and installation configuration. Displayed OpenBao recovery files, source repositories and external application-owned data are preserved. No working secret delivery, login, leases, certificates, renewal or consumer reconfiguration is guaranteed.", Evidence: "existing native ownership inventory; complete consumer transitions remain unverified"}}
+	p.Effects = []application.OperationalConsequence{{Aspect: "permanent-destruction", Before: "Existing owned resources, registered consumers and retained protected state.", After: destructiveDataLossTag + "Permanently delete the displayed owned resources and selected local runtime state; --all also selects application deployments and installation configuration. Displayed OpenBao recovery files, source repositories and external application-owned data are preserved. No working secret delivery, login, leases, certificates, renewal or consumer reconfiguration is guaranteed.", Evidence: "existing native ownership inventory; complete consumer transitions remain unverified"}}
 	p.Scope, err = application.ComposeProviderImpactScope(application.ProviderScopeOwner{Owner: operation, Reference: config, Subject: operation, Destructive: true, Revision: runtimeDestroyImpactRevision(p, owners, destroyImpactTargets(plans))}, nil, false)
 	return p, err
 }
