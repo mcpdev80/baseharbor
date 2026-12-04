@@ -527,10 +527,12 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 		// but it cannot authorize a later no-op receipt either.
 		return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
 	}
-	if !execution.incompleteInventory {
+	if !execution.incompleteInventory || destructionPlan.unmaterializedApplyFallback {
 		absent, verifyErr := applicationDestroyCurrentOwnersAbsent(ctx, execution.resolved)
 		if verifyErr != nil && !errors.Is(verifyErr, os.ErrNotExist) {
-			return fmt.Errorf("verify application cleanup receipt: %w", verifyErr)
+			if !execution.incompleteInventory {
+				return fmt.Errorf("verify application cleanup receipt: %w", verifyErr)
+			}
 		}
 		if verifyErr == nil && absent {
 			return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", applicationDestroyReceiptVerification, applicationDestroyReceiptDetail)
