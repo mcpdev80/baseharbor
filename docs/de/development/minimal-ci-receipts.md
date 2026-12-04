@@ -1,12 +1,12 @@
 # Minimale CI-Receipts
 
-Die normale CI, Pre-Release und Release führen ihre erforderlichen Tests direkt aus. Fehlgeschlagene, abgebrochene oder fehlende Pflichtjobs blockieren den Workflow über normale Abhängigkeiten und die abschließende Ergebnisprüfung. Die CI lädt keine Gate-Manifeste herunter, bewertet abgeschlossene Actions-Läufe nicht erneut und verwendet keine zusätzliche Evidence- oder Receipt-Freigabekette.
+Prüfbereite PRs führen die betroffenen Pflichtprüfungen gegen ihren Zielbranch aus. Der Pre-Release qualifiziert einen Release-Kandidaten und kann erfolgreiche Gates desselben Release-PRs übernehmen, sofern deren Eingaben weiterhin übereinstimmen. Release prüft die Qualifikation und veröffentlicht deren Artefakte.
 
 ## Wann Prüfungen laufen
 
-Normale Branch-Pushes starten keine CI. Draft-PRs prüfen nur Workflow-Regeln, Quellformatierung und Lesbarkeit. Beim Markieren als prüfbereit laufen die ausgewählten Checks; weitere Pushes auf einen prüfbereiten PR wiederholen die betroffenen Prüfungen. Lokale Commits vor dem Push bündeln. Ein Merge nach `develop` schreibt die Receipt ohne doppelten Source-&-Quality-Lauf. Explizite Validierungsbranches und manuelle Validierung bleiben verfügbar.
+Normale Branch-Pushes starten keine CI. Draft-PRs prüfen die Formatierung geänderter Go-Dateien, Modulmetadaten und geänderte CI-Zuordnungen je nach Änderung. Beim Markieren als prüfbereit laufen die ausgewählten Checks; weitere Pushes auf einen prüfbereiten PR wiederholen die betroffenen Prüfungen. Lokale Commits vor dem Push bündeln. Ein Merge nach `develop` schreibt die Receipt ohne doppelten Source-&-Quality-Lauf. Explizite Validierungsbranches und manuelle Validierung bleiben verfügbar.
 
-Ein gültiger geänderter Pfad ohne enge Zuordnung wählt vollständige Go-Unit-Tests, Vet und Build aus; Änderungen in Produkt-/Runtime-Bereichen zusätzlich Docker-/Podman-Lifecycle-Prüfungen. Ungültige Quellidentität, Diffs, Pfade oder Katalogkonfiguration bleiben Fehler. Der Fallback startet niemals automatisch die vollständige Release-Matrix.
+Hosted CI findet gewöhnliche Go-Tests anhand der betroffenen Pakete. Änderungen, die ein natives Gate benötigen, erhalten die genaue Zuordnung im selben PR. Ungültige Quellidentitäten, Diffs, Pfade oder Katalogkonfigurationen blockieren die Prüfung.
 
 ## Commit-Vermerk
 
@@ -28,6 +28,6 @@ Identische Wiederholungen sind unschädlich. Ein widersprüchlicher Vermerk oder
 
 Normale Prüfungen bleiben im Entwicklungsprozess verpflichtend. Das abschließende CI-Ergebnis verwendet die Jobergebnisse des aktuellen Workflows; fehlgeschlagene oder fehlende Pflichtarbeit muss blockieren und ein übersprungener Pflichtcheck darf nicht als Erfolg gelten. Quellidentität, unveränderliche Consumer-Pins, Runtime-Isolation, tatsächliche Testausführung und Bereinigung bleiben erforderlich.
 
-Während der CI-Korrektur bleiben die Rulesets deaktiviert. Eine spätere Aktivierung ist ein eigener Vorgang. Pre-Release-Ausführung, Promotion, Tagging und Veröffentlichung benötigen weiterhin den autorisierten Release-Auftrag; ein Commit-Vermerk genehmigt keinen dieser Schritte.
+Die Pflichtprüfungen folgen den Regeln des Zielbranches. Pre-Release-Qualifikation, Promotion, Tagging und Veröffentlichung folgen dem autorisierten Release-Auftrag.
 
-Ältere Pilot-Receipts bleiben historische Daten. Der frühere Live-/Approve-/Retained-Verifier, Shadow-Consumer, automatische Evidence-Verknüpfungen und die Wiederverwendung von Gate-Manifesten sind abgelöst.
+Ältere Pilot-Receipts bleiben historische Daten.

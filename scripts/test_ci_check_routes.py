@@ -3,9 +3,12 @@ import ast
 import fnmatch
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -60,7 +63,7 @@ class CheckRoutingTests(unittest.TestCase):
     def test_stacked_lane_prs_trigger_the_full_pr_check_graph(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
         self.assertIn("      - 'lane-*'", workflow)
-        self.assertIn("startsWith(github.base_ref, 'lane-')", workflow)
+        self.assertIn("github.base_ref != 'main'", workflow)
         self.assertIn('BASE_REF: ${{ github.base_ref }}', workflow)
         self.assertIn('target_tip="$BASE_SHA"', workflow)
 
@@ -73,13 +76,29 @@ class CheckRoutingTests(unittest.TestCase):
             with self.subTest(base=base):
                 self.assertTrue(any(fnmatch.fnmatchcase(base, pattern) for pattern in patterns),
                                 f'pull_request.branches does not match {base}: {patterns}')
-        base_conditions = [line for line in workflow.splitlines()
-                           if 'github.base_ref' in line and 'startsWith(github.base_ref, \'lane-\')' in line]
-        self.assertGreater(len(base_conditions), 10)
-        for line in base_conditions:
-            with self.subTest(condition=line[:100]):
-                self.assertIn("startsWith(github.base_ref, 'cli2-')", line)
-                self.assertIn("startsWith(github.base_ref, 'w0')", line)
+        for job_id in ('pr_plan', 'pr_native_impact', 'pr_selected_final'):
+            self.assertIn("github.base_ref != 'main'", self.ci['jobs'][job_id]['if'])
+        self.assertEqual("github.event_name == 'pull_request' && github.event.pull_request.draft == true",
+                         self.ci['jobs']['pr_draft_focused']['if'])
+
+    def test_release_corrections_and_promotion_have_separate_routes(self):
+        on = self.ci.get('on') or self.ci[True]
+        self.assertIn('release/v*', on['pull_request']['branches'])
+        self.assertIn('maintenance/v*', on['pull_request']['branches'])
+        self.assertIn("startsWith(github.base_ref, 'maintenance/v')",
+                      self.ci['jobs']['main_release_prerelease']['if'])
+        self.assertEqual(".github/workflows/pre-release.yml",
+                         self.ci['jobs']['main_release_prerelease']['uses'].removeprefix('./'))
+        self.assertIn("github.base_ref == 'main'", self.ci['jobs']['main_release_prerelease']['if'])
+        self.assertFalse(any(fnmatch.fnmatchcase('release/v0.4.28', p)
+                             for p in on['push']['branches']))
+
+    def test_publication_queues_only_the_shared_write_job(self):
+        release = yaml.safe_load((ROOT / '.github/workflows/release.yml').read_text())
+        self.assertNotIn('concurrency', release)
+        self.assertEqual({'group': 'baseharbor-release-publication', 'queue': 'max'},
+                         release['jobs']['release']['concurrency'])
+        self.assertNotIn('uses', release['jobs']['release'])
 
     def test_verified_oras_precedes_runtime_bootstrap_tests(self):
         docker_runtime = yaml.safe_load(
@@ -138,15 +157,17 @@ class CheckRoutingTests(unittest.TestCase):
         self.assertNotIn('default:', podman_dispatch)
         self.assertIn('ref: ${{ inputs.ref || github.sha }}', podman)
 
-    def test_candidate_checks_are_advisory_and_final_uses_only_trusted_base_plan(self):
+    def test_candidate_checks_are_required_and_keep_the_trusted_base_plan(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
         advisory = self.ci['jobs']['pr_candidate_advisory']
         final = self.ci['jobs']['pr_selected_final']
         required_final = load('pr-required-final')
-        self.assertTrue(advisory['continue-on-error'])
+        self.assertFalse(advisory.get('continue-on-error', False))
         self.assertEqual({'contents': 'read'}, advisory['permissions'])
-        self.assertEqual(list(required_final.BASE_WORKFLOW_JOBS), final['needs'])
-        self.assertNotIn('pr_candidate_advisory', final['needs'])
+        self.assertTrue(set(required_final.BASE_WORKFLOW_JOBS) <= set(final['needs']))
+        self.assertIn('pr_candidate_advisory', final['needs'])
+        self.assertIn('pr_candidate_workflows', final['needs'])
+        self.assertIn('pr_affected_go', final['needs'])
         advisory_run = next(step['run'] for step in advisory['steps']
                             if 'pr-candidate-advisory.py' in step.get('run', ''))
         self.assertIn('--base-plan pr-plan.json', advisory_run)
@@ -164,9 +185,58 @@ class CheckRoutingTests(unittest.TestCase):
         self.assertIn('controller="$effective_base"', workflow)
         self.assertIn('controller="$MIGRATION_CONTROLLER"', workflow)
 
+    def test_actionlint_matrix_uses_policy_event_base_even_after_target_advances(self):
+        route = next(step for step in self.ci['jobs']['pr_plan']['steps']
+                     if step.get('name') == 'Route only required Go tests into mandatory parallel shards')
+        policy_steps = self.ci['jobs']['workflow_policy']['steps']
+        detector = next(step for step in policy_steps if step.get('id') == 'lint')
+        actionlint = next(step for step in policy_steps if step.get('name') == 'Validate workflow syntax')
+        self.assertIn('workflow_policy', self.ci['jobs']['pr_selected_final']['needs'])
+        self.assertEqual("steps.lint.outputs.required == 'true'", actionlint['if'])
+        self.assertEqual(detector['env']['PR_BASE'], route['env']['PR_BASE'])
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+
+            def commit():
+                subprocess.run(['git', 'add', '.'], cwd=root, check=True)
+                subprocess.run(['git', '-c', 'user.name=CI Test', '-c', 'user.email=ci@example.invalid',
+                                '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture'], cwd=root, check=True)
+                return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+
+            workflow = root / '.github/workflows/test.yml'
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text('original policy\n')
+            base = commit()
+            workflow.write_text('changed by newer base\n')
+            newer_base = commit()
+            workflow.write_text('original policy\n')
+            (root / 'script.py').write_text('# candidate also changes a script\n')
+            candidate = commit()
+
+            (root / 'pr-plan.json').write_text(json.dumps({
+                'required_validation_checks': [{'id': 'ci-actionlint'}]}))
+
+            def check_pair(event_base, expected):
+                output = root / 'github-output'
+                env = {**os.environ, 'PR_BASE': event_base, 'GITHUB_SHA': candidate,
+                       'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_OUTPUT': str(output),
+                       'RUNNER_TEMP': temp, 'SELECTED_MATRIX': json.dumps({'include': [{'check': 'ci-actionlint'}]})}
+                output.write_text('')
+                subprocess.run(['bash', '-c', detector['run']], cwd=root, env=env, check=True)
+                self.assertEqual(expected != 'ci-actionlint', output.read_text() == 'required=true\n')
+                subprocess.run(['bash', '-c', route['run']], cwd=root, env=env, check=True)
+                line = next(line for line in output.read_text().splitlines()
+                            if line.startswith('validation_matrix='))
+                self.assertEqual([{'check': expected}], json.loads(line.split('=', 1)[1])['include'])
+
+            check_pair(base, 'ci-actionlint')
+            check_pair(newer_base, 'not-required')
+
     def test_versionless_release_qualification_job_names(self):
         workflow = (ROOT / '.github/workflows/pre-release.yml').read_text()
-        self.assertIn('name: Validate release readiness', workflow)
+        self.assertIn('name: Select release impact', workflow)
         self.assertIn('name: HA groups · All runtime results', workflow)
         self.assertNotIn('v0421_ha_groups', workflow)
         self.assertNotIn('v0.4.21 HA ·', workflow)
@@ -294,7 +364,7 @@ class CheckRoutingTests(unittest.TestCase):
         inventory = json.loads((ROOT / 'scripts/release-requirements.json').read_text())
         catalog = [gate['id'] for gate in inventory['gates'] if 'v0.4.26' in gate['required_for']]
         self.assertEqual(len(catalog), len(set(catalog)))
-        selection = load('pre-release-check-plan').select(inventory, 'v0.4.26')
+        selection = load('pre-release-check-plan').select(inventory, 'v0.4.26', ','.join(catalog))
         self.assertEqual(len(catalog), sum(len(values) for values in selection.values()))
         dependency = load('pr-gate-dependencies').dependency_mode({'selected_gates': catalog}, inventory)
         self.assertEqual('ecosystem', dependency['mode'])
