@@ -17,11 +17,12 @@ import (
 )
 
 type applicationDestructionPlan struct {
-	Scope               application.ProviderImpactScope      `json:"scope"`
-	Providers           application.ProviderPlan             `json:"providers"`
-	Materials           []application.ProviderMaterial       `json:"materials"`
-	Effects             []application.OperationalConsequence `json:"effects"`
-	IncompleteInventory bool                                 `json:"incomplete_inventory,omitempty"`
+	Scope                       application.ProviderImpactScope      `json:"scope"`
+	Providers                   application.ProviderPlan             `json:"providers"`
+	Materials                   []application.ProviderMaterial       `json:"materials"`
+	Effects                     []application.OperationalConsequence `json:"effects"`
+	IncompleteInventory         bool                                 `json:"incomplete_inventory,omitempty"`
+	unmaterializedApplyFallback bool
 }
 
 // Full reset and remote teardown use the same consequence authority as local
@@ -64,7 +65,9 @@ func buildApplicationDestructionPlanForOperation(ctx context.Context, resolved r
 	// never misrouted through this recovery, even when their runtime is temporarily
 	// absent.
 	if reset && isStuckUnmaterializedApply(resolved, record) {
-		return buildIncompleteInventoryDestructionPlan(resolved, record, operation)
+		plan, err := buildIncompleteInventoryDestructionPlan(resolved, record, operation)
+		plan.unmaterializedApplyFallback = err == nil
+		return plan, err
 	}
 	_, p.Providers, err = buildApplicationRuntimeRetirementPlan(ctx, resolved)
 	if err != nil {
@@ -178,6 +181,21 @@ func isStuckUnmaterializedApply(resolved resolvedApplication, record deployment.
 	// plan and must NOT be misrouted through the incomplete-inventory recovery.
 	if !unfinishedApplyState(record.Observed.State) {
 		return false
+	}
+	// An explicitly present canonical applied dimension is authoritative over
+	// the legacy mirror. In particular, an empty applied release means that an
+	// intent-only apply (W128) must continue through normal owner reconciliation.
+	if applied, present := record.References[deployment.ReferenceApplied]; present {
+		if applied == nil || strings.TrimSpace(applied.Release) == "" {
+			return false
+		}
+	} else {
+		// Modern records may contain other canonical dimensions (intended and
+		// observed) without an applied dimension. In that case the missing
+		// canonical applied value also overrides any stale legacy mirror.
+		if len(record.References) != 0 || strings.TrimSpace(record.Applied.LastAppliedRef) == "" {
+			return false
+		}
 	}
 	rtFiles := application.RuntimeFilesFor(resolved.Store, resolved.Manifest)
 	_, composeErr := os.Stat(rtFiles.Compose)
