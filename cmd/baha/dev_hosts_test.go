@@ -17,12 +17,11 @@ import (
 )
 
 func TestEnsureUnprivilegedSudoAvailableSkipsWhenRoot(t *testing.T) {
-	if os.Geteuid() == 0 {
-		// Root never needs a sudo prerequisite; verify the guard passes and
-		// that writeSystemHosts never invokes sudo for the root process.
-		if err := ensureUnprivilegedSudoAvailable(); err != nil {
-			t.Fatalf("root should skip the sudo prerequisite, got: %v", err)
-		}
+	if os.Geteuid() != 0 {
+		t.Skip("root skips the sudo prerequisite")
+	}
+	if err := ensureUnprivilegedSudoAvailable(); err != nil {
+		t.Fatalf("root should skip the sudo prerequisite, got: %v", err)
 	}
 }
 
@@ -44,29 +43,13 @@ func TestWriteSystemHostsFailsBeforeRunWhenSudoMissing(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root skips the sudo prerequisite; require a non-root user")
 	}
-	// An empty PATH hides sudo; the guard must fail before any process runs.
+	// An empty PATH hides sudo. os.Executable still resolves the current test
+	// binary, so the production helper must return its prerequisite error before
+	// it attempts to start the privileged command.
 	t.Setenv("PATH", "")
-	// A stub that would run the system process records whether it was ever called.
-	calls := 0
-	original := writeSystemHosts
-	writeSystemHosts = func(ctx context.Context, change localhosts.Change) error {
-		if err := ensureUnprivilegedSudoAvailable(); err != nil {
-			return err
-		}
-		calls++
-		return nil
-	}
-	t.Cleanup(func() { writeSystemHosts = original })
-	block, _ := localhosts.Block(workstationHostsID("dev-docker-1"), "192.0.2.1", []string{"demo.example.test"})
-	state, path, err := loadWorkstationHosts("dev-docker-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := changeWorkstationHosts(context.Background(), state, block, path, true); err == nil {
-		t.Fatal("expected the sudo prerequisite error from changeWorkstationHosts")
-	}
-	if calls != 0 {
-		t.Fatalf("writeSystemHosts ran before the sudo guard (calls=%d); system write must not happen", calls)
+	err := writeSystemHosts(context.Background(), localhosts.Change{})
+	if err == nil || !strings.Contains(err.Error(), "required tool sudo not found") {
+		t.Fatalf("expected the production sudo prerequisite error before command start, got: %v", err)
 	}
 }
 
