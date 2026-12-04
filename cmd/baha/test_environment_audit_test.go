@@ -379,6 +379,14 @@ func TestRuntimeIntegrationTrustPlaneOncePreservesOnlyTestMainRestoreProof(t *te
 			t.Fatalf("TestMain lifecycle no longer proves restore for %s", key)
 		}
 	}
+	asynchronousSources := make(map[string]string, len(sources))
+	for path, source := range sources {
+		asynchronousSources[path] = strings.ReplaceAll(
+			source, "ensureRuntimeIntegrationTrustPlane(t, ", "go ensureRuntimeIntegrationTrustPlane(t, ")
+	}
+	if proof := packageLifecycleRestoreKeys(files, asynchronousSources)["ensureRuntimeIntegrationTrustPlane"]; len(proof) != 0 {
+		t.Fatalf("TestMain restore was inherited by asynchronous helper calls: %v", proof)
+	}
 	var path string
 	for candidate := range sources {
 		if strings.HasSuffix(candidate, "runtime_integration_test_support_test.go") {
@@ -416,6 +424,42 @@ func TestRuntimeIntegrationTrustPlaneOncePreservesOnlyTestMainRestoreProof(t *te
 	assertRawSetenvCallsInSourceHaveRestores(recorder, path, source)
 	if recorder.errorCount == 0 {
 		t.Fatal("the audit accepted the callback without a package-lifecycle proof")
+	}
+
+	const inheritedGoMutation = `package main
+import "os"
+func ensureRuntimeIntegrationTrustPlane() {
+	runtimeIntegrationTrustPlaneOnce.Do(func() {
+		go os.Setenv("XDG_CONFIG_HOME", "async")
+	})
+}`
+	const inheritedGoClosureMutation = `package main
+import "os"
+func ensureRuntimeIntegrationTrustPlane() {
+	runtimeIntegrationTrustPlaneOnce.Do(func() {
+		go func() { os.Setenv("XDG_DATA_HOME", "async") }()
+	})
+}`
+	proven := map[string]map[string]bool{
+		"ensureRuntimeIntegrationTrustPlane": {
+			"XDG_CONFIG_HOME": true,
+			"XDG_DATA_HOME":   true,
+		},
+	}
+	for _, fixture := range []struct {
+		name   string
+		source string
+	}{
+		{name: "go os.Setenv", source: inheritedGoMutation},
+		{name: "go func Setenv", source: inheritedGoClosureMutation},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			recorder := &recordingT{}
+			assertRawSetenvCallsInSourceHaveRestoresWithInherited(recorder, fixture.name, fixture.source, proven)
+			if recorder.errorCount == 0 {
+				t.Errorf("the audit inherited TestMain restore proof in asynchronous mutation %q", fixture.name)
+			}
+		})
 	}
 }
 
@@ -636,6 +680,7 @@ func functionCalls(decl *ast.FuncDecl, name string) bool {
 }
 
 func calledFromTestFunction(files []string, sources map[string]string, name string) bool {
+	calledSynchronously := false
 	for _, path := range files {
 		parsed, err := parser.ParseFile(token.NewFileSet(), path, sources[path], 0)
 		if err != nil {
@@ -643,12 +688,54 @@ func calledFromTestFunction(files []string, sources map[string]string, name stri
 		}
 		for _, node := range parsed.Decls {
 			decl, ok := node.(*ast.FuncDecl)
-			if ok && decl.Recv == nil && strings.HasPrefix(decl.Name.Name, "Test") && functionCalls(decl, name) {
-				return true
+			if !ok || decl.Recv != nil || decl.Body == nil || decl.Name.Name == name {
+				continue
+			}
+			called, synchronous := synchronousFunctionCall(decl, name)
+			if called && (!strings.HasPrefix(decl.Name.Name, "Test") || !synchronous) {
+				return false
+			}
+			if called {
+				calledSynchronously = true
 			}
 		}
 	}
-	return false
+	return calledSynchronously
+}
+
+func synchronousFunctionCall(decl *ast.FuncDecl, name string) (bool, bool) {
+	synchronousCalls := map[*ast.CallExpr]bool{}
+	inspectLexicalScope(decl.Body, func(node ast.Node) bool {
+		statement, ok := node.(*ast.ExprStmt)
+		if !ok {
+			return true
+		}
+		call, ok := statement.X.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		function, ok := call.Fun.(*ast.Ident)
+		if ok && function.Name == name {
+			synchronousCalls[call] = true
+		}
+		return true
+	})
+	found, synchronous := false, true
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		function, ok := call.Fun.(*ast.Ident)
+		if ok && function.Name == name {
+			found = true
+			if !synchronousCalls[call] {
+				synchronous = false
+			}
+		}
+		return true
+	})
+	return found, synchronous
 }
 
 // inspectLexicalScope visits nodes in one function body but never enters a
@@ -754,9 +841,24 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 		}
 	case *ast.GoStmt:
 		// A goroutine body mutates the shared process environment concurrently:
-		// every raw os.Setenv inside it is a mutation needing its own pair,
-		// never a deferred restore.
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, false, nil, decl, fileCaptured)
+		// it cannot inherit a package-lifecycle restore that runs when the
+		// enclosing test process returns. A function literal gets only its own
+		// lexical restore proof.
+		if literal, ok := value.Call.Fun.(*ast.FuncLit); ok {
+			scope := &ast.FuncDecl{Body: literal.Body}
+			scopeRestores := restoreKeysInFunction(scope, localCapturedKeys(scope), localLookupPresenceKeys(scope))
+			checkRawSetenvCallsInBlock(t, fileSet, path, literal.Body, scopeRestores, false, literal, decl, fileCaptured)
+			return
+		}
+		goRestores := maps.Clone(restores)
+		for key := range restores {
+			if strings.HasPrefix(key, packageLifecycleRestoreSentinel) {
+				inheritedKey := strings.TrimPrefix(key, packageLifecycleRestoreSentinel)
+				delete(goRestores, key)
+				delete(goRestores, inheritedKey)
+			}
+		}
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, goRestores, false, nil, decl, fileCaptured)
 	case *ast.DeferStmt:
 		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, true, closure, decl, fileCaptured)
 	case *ast.ReturnStmt:
