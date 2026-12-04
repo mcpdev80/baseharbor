@@ -13,6 +13,12 @@ type devCredentialRenderWriter struct {
 	fail     bool
 }
 
+type devCredentialWriteFailure struct{}
+
+func (devCredentialWriteFailure) Write([]byte) (int, error) {
+	return 0, errors.New("synthetic JSON writer failure")
+}
+
 func (w *devCredentialRenderWriter) Write(p []byte) (int, error) {
 	if bytes.Equal(p, w.password) {
 		w.password = p
@@ -57,6 +63,16 @@ func TestDevAccessJSONOmitsPasswordAndClearsOwnedRenderBuffer(t *testing.T) {
 	}
 	if strings.Contains(output.String(), secret) || strings.Contains(output.String(), `"password"`) {
 		t.Fatalf("JSON exposed the password: %s", output.String())
+	}
+	requireClearedDevCredentialBuffer(t, password)
+}
+
+func TestDevAccessJSONWriterErrorClearsOwnedRenderBuffer(t *testing.T) {
+	const secret = "synthetic-dev-password-0428-324"
+	password := []byte(secret)
+	err := writeDeveloperCredentials(devCredentialWriteFailure{}, outputJSON, "admin", "test-target", password, false, false, false)
+	if err == nil || !strings.Contains(err.Error(), "synthetic JSON writer failure") {
+		t.Fatalf("JSON write error = %v, want synthetic writer failure", err)
 	}
 	requireClearedDevCredentialBuffer(t, password)
 }
