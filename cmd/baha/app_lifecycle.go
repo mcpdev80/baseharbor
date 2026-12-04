@@ -454,7 +454,7 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 		if err := deployment.ConsumeNeverDeliveredProof(execution.resolved.DeploymentIdentity); err != nil {
 			return fmt.Errorf("application was fully reset but never-delivered proof cleanup failed: %w", err)
 		}
-		removeEmptyNeverDeliveredDir(execution.resolved.DeploymentIdentity)
+		removeEmptyNeverDeliveredDir(execution.resolved.TargetStateRoot, execution.resolved.DeploymentIdentity.ApplicationID)
 		return nil
 	}
 	initialPlan, err := buildApplicationDestructionPlan(ctx, execution.resolved, true)
@@ -583,11 +583,14 @@ func parseDestroyArgs(args []string) (string, bool, bool, error) {
 	return name, confirmed, fullReset, nil
 }
 
-func removeEmptyNeverDeliveredDir(id deployment.DeploymentIdentity) {
-	dir, err := deployment.NeverDeliveredProofDir(id.Target, id.ApplicationID)
-	if err != nil {
+// removeEmptyNeverDeliveredDir uses the already resolved, proof-validated
+// owner path. It removes only the directory after ConsumeNeverDeliveredProof
+// has removed that owner's proof file.
+func removeEmptyNeverDeliveredDir(targetStateRoot, applicationID string) {
+	if targetStateRoot == "" || applicationID == "" {
 		return
 	}
+	dir := filepath.Join(targetStateRoot, "never-delivered", applicationID)
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return

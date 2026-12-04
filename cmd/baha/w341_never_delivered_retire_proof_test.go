@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,11 +17,11 @@ import (
 // for an identity via the deployment API.
 func neverDeliveredProofDirFor(t *testing.T, id deployment.DeploymentIdentity) string {
 	t.Helper()
-	dir, err := deployment.NeverDeliveredProofDir(id.Target, id.ApplicationID)
+	root, err := deployment.TargetStateRoot(id.Target)
 	if err != nil {
-		t.Fatalf("never-delivered proof dir for %s: %v", id.ApplicationID, err)
+		t.Fatalf("target state root for %s: %v", id.Target, err)
 	}
-	return dir
+	return filepath.Join(root, "never-delivered", id.ApplicationID)
 }
 
 // neverDeliveredRetireFixture builds an application that is initialized (identity
@@ -68,10 +69,10 @@ func neverDeliveredRetireFixture(t *testing.T) (resolvedApplication, string, str
 	return resolved, neverDeliveredProofDirFor(t, resolved.DeploymentIdentity), proofFile
 }
 
-// TestW341NeverDeliveredStopRetainsProof protects the stop/down contract:
-// retiring a never-delivered runtime does not permanently destroy its
-// ownership witness. Only a confirmed full reset may consume that proof.
-func TestW341NeverDeliveredStopRetainsProof(t *testing.T) {
+// TestW341NeverDeliveredStopThenFullReset protects the down-to-full-reset
+// contract: stop retains the ownership witness, and only the later confirmed
+// full reset consumes that same proof after its cleanup succeeds.
+func TestW341NeverDeliveredStopThenFullReset(t *testing.T) {
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, applicationStopModeKey{}, true)
 	resolved, proofDir, proofFile := neverDeliveredRetireFixture(t)
@@ -90,6 +91,20 @@ func TestW341NeverDeliveredStopRetainsProof(t *testing.T) {
 	}
 	if _, statErr := os.Stat(proofDir); statErr != nil {
 		t.Fatalf("successful never-delivered stop must leave its proof directory in place: %v", statErr)
+	}
+
+	out.Reset()
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "destroy", "--full-reset", "--yes"}, &out, &out); err != nil {
+		t.Fatalf("confirmed full reset after never-delivered app down must succeed: %v\noutput:\n%s", err, out.String())
+	}
+	if err := deployment.VerifyNeverDeliveredProof(resolved.DeploymentIdentity); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("successful full reset must consume the same proof retained by app down: %v", err)
+	}
+	if _, statErr := os.Lstat(proofFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("successful full reset must remove the proof file: %v", statErr)
+	}
+	if _, statErr := os.Lstat(proofDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("successful full reset must remove only the now-empty proof directory: %v", statErr)
 	}
 }
 

@@ -100,10 +100,7 @@ func TestW138DestroyAfterRefusedApplyReturnsZero(t *testing.T) {
 	if err := deployment.VerifyNeverDeliveredProof(resolved.DeploymentIdentity); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("successful full-reset plus durable audit must consume the exact proof, got: %v", err)
 	}
-	proofDir, err := deployment.NeverDeliveredProofDir(resolved.DeploymentIdentity.Target, resolved.DeploymentIdentity.ApplicationID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	proofDir := neverDeliveredProofDirFor(t, resolved.DeploymentIdentity)
 	if _, err := os.Lstat(proofDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("successful full-reset must remove only its now-empty proof directory: %v", err)
 	}
@@ -226,10 +223,7 @@ func TestW138NeverDeliveredForeignProofIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proofDir, err := deployment.NeverDeliveredProofDir(resolved.DeploymentIdentity.Target, resolved.DeploymentIdentity.ApplicationID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	proofDir := neverDeliveredProofDirFor(t, resolved.DeploymentIdentity)
 	proofFile := filepath.Join(proofDir, resolved.DeploymentIdentity.Environment+".json")
 	foreign, err := deployment.NewDeploymentIdentity(resolved.DeploymentIdentity.Target, "00000000-0000-4000-8000-000000000000", "foreign-app", resolved.DeploymentIdentity.Environment)
 	if err != nil {
