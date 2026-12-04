@@ -30,10 +30,13 @@ DOC_CHECKS = [
     {'id': 'pages-candidate-build', 'owner': '.github/workflows/pages.yml:build',
      'command': 'build candidate documentation without deploying Pages'},
 ]
-CLI_ERROR_REFERENCE_DOCS = frozenset({
+PRODUCT_REFERENCE_DOCS = frozenset({
     'docs/reference/errors.md',
     'docs/de/reference/errors.md',
+    'docs/reference/runtime-resource-api.md',
+    'docs/de/reference/runtime-resource-api.md',
 })
+RUNTIME_RESOURCE_OPENAPI = 'spec/runtime-api/v1/openapi.yaml'
 
 
 def validated_diff(diff):
@@ -1837,7 +1840,8 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                 selected.update(('atomic/docker/lifecycle', 'atomic/podman/lifecycle'))
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('operatorauth policy source/test removal or rename needs review: ' + path)
-        elif path.startswith('contracts/') and path.endswith(('.go', '.json')):
+        elif ((path.startswith('contracts/') and path.endswith(('.go', '.json')))
+              or path == RUNTIME_RESOURCE_OPENAPI):
             area = 'contract'
             require(CODE_CHECKS)
             selected.add('integration/static/public-contracts')
@@ -2363,15 +2367,72 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             if candidate_coverage is not None:
                 # Candidate additions may offer routes only for sources that
                 # have no trusted-base owner; they cannot extend or replace
-                # surfaces already assigned by the trusted catalog.
+                # surfaces already assigned by the trusted catalog. Ordinary
+                # package-discovered tests may opt into a native route when a
+                # new exact candidate row maps that changed test in this PR.
                 candidate_sources = [path for path in source_unowned
                                      if path in catalog_paths]
+                # Preserve the existing additive validation path for every
+                # source component. The extra eligibility/tree checks below
+                # apply only to newly registered ordinary Go test mappings.
                 coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements,
                     candidate_sources)
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
+                trusted_component_paths = {
+                    row['path'] for row in coverage.get('components', [])
+                    if isinstance(row, dict) and isinstance(row.get('path'), str)
+                }
+                candidate_added_paths = {
+                    row['path'] for row in candidate_coverage['components']
+                    if isinstance(row, dict) and isinstance(row.get('path'), str)
+                    and row['path'] not in trusted_component_paths
+                }
+                ordinary_test_sources = {
+                    path for path in unowned
+                    if (path in catalog_paths
+                        and path.startswith(('cmd/', 'internal/'))
+                        and path.endswith('_test.go')
+                        and not path.endswith(('_native_test.go',
+                                               '_integration_test.go',
+                                               '_acceptance_test.go'))
+                        and path not in source_unowned
+                        and changed_statuses.get(path) in ('added', 'modified'))
+                }
+                candidate_test_paths = {
+                    path for path in candidate_added_paths
+                    if path.startswith(('cmd/', 'internal/'))
+                    and path.endswith('_test.go')
+                    and not path.endswith(('_native_test.go',
+                                           '_integration_test.go',
+                                           '_acceptance_test.go'))
+                }
+                unmatched_test_paths = sorted(
+                    candidate_test_paths - ordinary_test_sources)
+                if unmatched_test_paths:
+                    raise ValueError(
+                        'invalid additive candidate coverage: source mappings must '
+                        'match an added or modified unowned source in this candidate: '
+                        + ', '.join(unmatched_test_paths))
+                candidate_test_sources = sorted(candidate_test_paths)
+                if candidate_test_sources:
+                    candidate_present = _candidate_tree_paths(
+                        repository, diff.get('head_sha'), candidate_test_sources)
+                    missing_candidate_sources = sorted(
+                        set(candidate_test_sources) - candidate_present)
+                    if missing_candidate_sources:
+                        raise ValueError(
+                            'invalid additive candidate coverage: mapped test is '
+                            'absent from the exact candidate tree: '
+                            + ', '.join(missing_candidate_sources))
+                    coverage = candidate_source_additions(
+                        coverage, candidate_coverage, [], requirements,
+                        candidate_test_sources)
+                    covered, unowned = _coverage_module().resolve_covered_gates(
+                        catalog_paths, coverage, statuses)
+                    source_unowned = _coverage_module().runtime_unowned(unowned)
             mapped = set(paths) - set(unowned)
             package_tests = {p for p in unowned if p.startswith(('cmd/', 'internal/'))
                              and p.endswith('_test.go') and p not in source_unowned}
@@ -2512,17 +2573,22 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         for reason in result['reasons']
                         if reason.endswith((': ci-executor', ': ci-planner'))
                     }
-                    doc_check_ids = {check['id'] for check in result['required_validation_checks']}
-                    error_docs_with_existing_checks = {
+                    validation_ids = {check['id'] for check in result['required_validation_checks']}
+                    doc_check_ids = {check['id'] for check in DOC_CHECKS}
+                    docs_with_existing_checks = {
                         path for path in unowned
-                        if path in CLI_ERROR_REFERENCE_DOCS
+                        if path in PRODUCT_REFERENCE_DOCS
                         and changed_statuses.get(path) == 'modified'
-                        and {'documentation-audit', 'mkdocs-en-strict',
-                             'mkdocs-de-strict', 'pages-candidate-build'} <= doc_check_ids
+                        and doc_check_ids <= validation_ids
                     }
+                    if (RUNTIME_RESOURCE_OPENAPI in unowned
+                            and changed_statuses.get(RUNTIME_RESOURCE_OPENAPI) == 'modified'
+                            and 'source-contracts' in validation_ids
+                            and 'integration/static/public-contracts' in result['selected_gates']):
+                        docs_with_existing_checks.add(RUNTIME_RESOURCE_OPENAPI)
                     runtime_unowned = [path for path in unowned
                                        if path not in ci_routed
-                                       and path not in error_docs_with_existing_checks]
+                                       and path not in docs_with_existing_checks]
                     if legacy_selected and runtime_unowned:
                         result['coverage_status'] = 'unresolved'
                         result['broad_required'] = True
