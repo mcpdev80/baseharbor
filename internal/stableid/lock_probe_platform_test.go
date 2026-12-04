@@ -3,6 +3,7 @@ package stableid
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
@@ -62,5 +63,34 @@ func TestProbeEnvDropsInheritedPATH(t *testing.T) {
 	}
 	if !strings.HasSuffix(finalPATH, "/usr/local/bin") {
 		t.Fatalf("probeEnv PATH does not end at the anchored prefix /usr/local/bin\n%s", got)
+	}
+}
+
+func TestToolchainProbeReportsGoPrerequisiteWhenGoAbsent(t *testing.T) {
+	orig := runToolchainBuildFunc
+	t.Cleanup(func() { runToolchainBuildFunc = orig })
+	runToolchainBuildFunc = func(*exec.Cmd) ([]byte, error) {
+		return nil, &exec.Error{Name: "go", Err: exec.ErrNotFound}
+	}
+	free, err := runToolchainProbe("/unused")
+	if free || !errors.Is(err, errGoToolchainMissing) {
+		t.Fatalf("missing toolchain returned free=%t, err=%v", free, err)
+	}
+}
+
+// TestToolchainProbePreservesNonMissingBuildFailure proves the detection only
+// rewrites the not-found case: any other build failure keeps its original
+// message so unrelated failures (a broken toolchain, a probe-source compile
+// error) are not masked as a missing-toolchain prerequisite.
+func TestToolchainProbePreservesNonMissingBuildFailure(t *testing.T) {
+	orig := runToolchainBuildFunc
+	t.Cleanup(func() { runToolchainBuildFunc = orig })
+	boom := errors.New("compiler exploded")
+	runToolchainBuildFunc = func(*exec.Cmd) ([]byte, error) {
+		return []byte("compile diagnostic\n"), boom
+	}
+	free, err := runToolchainProbe("/unused")
+	if free || !errors.Is(err, boom) || !strings.Contains(err.Error(), "compile diagnostic") {
+		t.Fatalf("build failure returned free=%t, err=%v", free, err)
 	}
 }
