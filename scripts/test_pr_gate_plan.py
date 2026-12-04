@@ -3044,6 +3044,16 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
         self.assertIn('application lifecycle/provider resolution impact needs targeted qualification',
                       ' '.join(result['unresolved_coverage']))
 
+    def test_runtime_permission_manifest_validation_uses_package_tests_only(self):
+        result = planner.plan(diff(paths(
+            'internal/application/manifest_validation.go',
+            'internal/application/runtime_identity_workload_test.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'], result)
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({'source-contracts'},
+                         {check['id'] for check in result['required_validation_checks']})
+
     def test_exact_0428_286_provider_owner_paths_use_application_package_check(self):
         result = planner.targeted_plan(
             diff(paths('internal/application/provider_registry_pending.go',

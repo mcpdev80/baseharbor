@@ -1640,6 +1640,16 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('pending provider-owner source/test status needs exact review: ' + path)
+        elif path in {'internal/application/manifest_validation.go',
+                      'internal/application/runtime_identity_workload_test.go'}:
+            # Runtime permission manifest validation is a pure application
+            # policy check (0428-308). The application package tests execute
+            # this exact path; it does not change runtime lifecycle behavior,
+            # so keep coverage on source-contracts without selecting native
+            # Docker/Podman lifecycle gates. Unknown application paths remain
+            # fail-closed in the branch below.
+            area = 'application-runtime-permission-manifest-validation'
+            require(CODE_CHECKS)
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
