@@ -1680,6 +1680,16 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.update(('atomic/docker/data-capabilities',
                              'atomic/podman/data-capabilities'))
+        elif path in ('internal/application/provider_registry.go',
+                      'internal/application/provider_registry_gc_test.go'):
+            # 0428-350: Target-scoped dangling-binding GC and its focused
+            # regression use the application package tests plus existing
+            # Docker/Podman data-capabilities gates. Keep this exact pair
+            # narrow; all other application paths remain fail-closed below.
+            area = 'application-provider-registry-gc'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
         elif path in APPLICATION_PENDING_OWNER_REVIEWED:
             area = 'application-pending-provider-owner-reconciliation'
             require(CODE_CHECKS)

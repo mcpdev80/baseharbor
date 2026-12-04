@@ -1730,6 +1730,28 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
         self.assertNotIn('atomic/podman/lifecycle', result['selected_gates'])
         self.assertNotIn('atomic/docker/lifecycle', result['selected_gates'])
 
+    def test_provider_registry_gc_exact_pair_maps_to_data_capabilities(self):
+        result = planner.targeted_plan(diff(paths(
+            'internal/application/provider_registry.go',
+            'internal/application/provider_registry_gc_test.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'], result['selected_gates'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertFalse(result['broad_required'])
+        self.assertIn('source-contracts',
+                      {c['id'] for c in result['required_validation_checks']})
+
+    def test_provider_registry_gc_does_not_resolve_neighbor_application_paths(self):
+        result = planner.targeted_plan(diff(paths(
+            'internal/application/provider_registry.go',
+            'internal/application/provider_registry_gc_test.go',
+            'internal/application/footprint.go')), REQ, MAP_26)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertTrue(result['broad_required'])
+        self.assertTrue(any('internal/application/footprint.go' in reason
+                            for reason in result['unresolved_coverage']))
+
     def test_gatemap_r4_manifest_paths_bind_lifecycle_gates(self):
         # gatemap-r4: the three reviewed manifest-parser paths bind to the two
         # EXISTING native lifecycle gates (atomic/docker/lifecycle,
