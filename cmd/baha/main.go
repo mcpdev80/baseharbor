@@ -275,7 +275,7 @@ func formatCLIErrorVerbose(w io.Writer, err error, verbose bool) {
 	if errors.As(err, &usage) {
 		if strings.TrimSpace(usage.Hint) != "" {
 			fmt.Fprintln(w, "\nNext:")
-			fmt.Fprintf(w, "  %s\n", usage.Hint)
+			fmt.Fprintf(w, "  %s\n", strings.TrimSpace(usage.Hint))
 		}
 		return
 	}
