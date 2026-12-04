@@ -203,7 +203,7 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 			decision.ReasonCode = "operator_authentication_required"
 			decision.Reason = "Tenant-scoped machine operations require an authenticated operator."
 			setAuthorizationDecision(ctx, decision)
-			return decision, machine.NewError(machine.ErrorAuthenticationFailed, decision.Reason, "Authenticate with the configured OIDC provider.", false)
+			return decision, machine.NewAuthenticationDenied(decision.Reason)
 		}
 		decision.Actor = MachineActorRef{
 			Mode: "authenticated", Issuer: strings.TrimSpace(principal.Issuer),
@@ -286,12 +286,7 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 		decision.ReasonCode = "operator_authentication_required"
 		decision.Reason = "Managed-environment machine operations require an authenticated BaseHarbor operator."
 		setAuthorizationDecision(ctx, decision)
-		return decision, machine.NewError(
-			machine.ErrorAuthenticationFailed,
-			decision.Reason,
-			"Authenticate the operator for the selected Target and environment, then retry the same operation.",
-			false,
-		)
+		return decision, machine.NewAuthenticationDenied(decision.Reason)
 	}
 
 	decision.Allowed = true
@@ -342,7 +337,7 @@ func RequireHumanOperator(ctx context.Context) error {
 		return machine.NewError(
 			machine.ErrorAuthenticationFailed,
 			decision.Reason,
-			"Authenticate the operator for the selected Target and environment, then repeat the reveal.",
+			machine.CanonicalAuthenticationNext()+" A human reveal is never satisfied by a runtime or workload identity.",
 			false,
 		)
 	}

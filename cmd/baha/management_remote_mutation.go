@@ -252,7 +252,7 @@ func remoteApplicationMutation(ctx context.Context, target deployment.ResolvedTa
 	core, err := dialVerifiedRemoteCore(ctx, target.Name, target.RuntimeProvider, target.TenantID)
 	if err != nil {
 		return machine.Wrap(machine.ErrorAuthenticationFailed, err,
-			"Configure and authenticate the pinned remote Core connection for this Target.", false)
+			"Configure the pinned remote Core connection profile for this Target, then "+machine.CanonicalAuthenticationNext(), false)
 	}
 	if operation == "apply" || operation == "app.configure" {
 		reportRemoteProgress(ctx, "Transferring the selected application source to the Core.")
