@@ -741,6 +741,20 @@ class Core921ProductionRegistrationCoverageTests(unittest.TestCase):
 
 
 class MappingTests(unittest.TestCase):
+    def test_exact_runtime_openapi_contract_selects_existing_public_contract_gate(self):
+        result = planner.plan(diff(paths('spec/runtime-api/v1/openapi.yaml')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['unresolved_coverage'], result)
+        self.assertEqual(['integration/static/public-contracts'], result['selected_gates'])
+        self.assertIn('source-contracts',
+                      {check['id'] for check in result['required_validation_checks']})
+
+    def test_neighboring_spec_path_remains_unresolved(self):
+        result = planner.plan(diff(paths('spec/runtime-api/v1/other.yaml')), REQ, MAP_26)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertTrue(result['unresolved_coverage'])
+        self.assertEqual([], result['selected_gates'])
+
     def test_internal_json_selects_documentation_checks(self):
         result = planner.plan(diff(paths('docs/internal/release-audit.json')), REQ, MAP_26)
         self.assertEqual('resolved', result['coverage_status'])
