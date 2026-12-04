@@ -372,23 +372,150 @@ func removedApplicationProviderBindings(resolved resolvedApplication) ([]capabil
 }
 
 func checkRetainedApplicationProviderOwnership(ctx context.Context, resolved resolvedApplication) error {
+	return reconcileRetainedApplicationProviderOwnership(ctx, resolved, false)
+}
+
+// reconcileRetainedApplicationProviderOwnership performs the same ownership
+// proof for preflight and for the authorized destroy mutation. Preflight only
+// validates; the authorized path may reclaim proven never-realized owners.
+func reconcileRetainedApplicationProviderOwnership(ctx context.Context, resolved resolvedApplication, reclaim bool) error {
 	registry, err := (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
 	if err != nil {
 		return err
 	}
 	facts := observeApplicationProviderFacts(ctx, resolved)
+	var reclaimIDs []string
 	for _, instance := range registry.Instances {
 		if instance.Scope != capability.ScopeApplication || instance.OwnerApplicationID != resolved.Manifest.ApplicationID || (instance.OwnerEnvironment != "" && instance.OwnerEnvironment != resolved.Manifest.Environment) {
 			continue
 		}
 		if len(registry.BindingsForProviderInstance(instance.ID)) == 0 {
+			if resolvedRuntimeProjectionAbsent(resolved) {
+				absent, err := retainedProviderOwnershipVerifiedAbsent(ctx, resolved, instance)
+				if err != nil {
+					var ambiguous *machine.Error
+					if errors.As(err, &ambiguous) && ambiguous.CauseCode == "retained_provider_ownership_unverified" {
+						return err
+					}
+					return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: instance.ID, Message: "Retained provider ownership could not be verified through its canonical deployment and native renderer.", Next: "Inspect the existing owner and retry; runtime and data ownership remain available.", Cause: err}
+				}
+				if absent {
+					// A successful absence proof is read-only during plan and
+					// preflight. The authorized destroy path repeats the proof
+					// under the target lifecycle lock before reclaiming it.
+					if reclaim {
+						reclaimIDs = append(reclaimIDs, instance.ID)
+					}
+					continue
+				}
+			}
 			fact, verified := facts[instance.ID]
 			if !verified || (fact.State != application.ProviderRunning && fact.State != application.ProviderStoppedOwned) || fact.Containers.Value == nil {
 				return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: instance.ID, Message: "Retained provider ownership could not be verified through its canonical deployment and native renderer.", Next: "Inspect the existing owner and retry; runtime and data ownership remain available."}
 			}
 		}
 	}
+	for _, instanceID := range reclaimIDs {
+		if err := reclaimUnboundRetainedProviderOwner(resolved, instanceID); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// resolvedRuntimeProjectionAbsent reports that the application runtime
+// projection was never materialized (the distinct ErrRuntimeNotApplied state,
+// not a damaged projection). It is the deployment-side half of the
+// never-realized proof in checkRetainedApplicationProviderOwnership.
+func resolvedRuntimeProjectionAbsent(resolved resolvedApplication) bool {
+	_, err := application.ExistingRuntimeFiles(resolved.Store, resolved.Manifest)
+	return errors.Is(err, application.ErrRuntimeNotApplied)
+}
+
+var retainedProviderRuntimeForApplication = func(ctx context.Context, resolved resolvedApplication) (bhruntime.RuntimeProvider, error) {
+	return detectRuntimeForApplication(ctx, resolved, bhruntime.CapabilityResourceOwnership)
+}
+
+// retainedProviderOwnershipVerifiedAbsent proves absence through a successful
+// runtime inventory scoped to the canonical application project or selected
+// provider resources.
+func retainedProviderOwnershipVerifiedAbsent(ctx context.Context, resolved resolvedApplication, instance capability.ProviderInstance) (bool, error) {
+	provider, err := retainedProviderRuntimeForApplication(ctx, resolved)
+	if err != nil {
+		return false, err
+	}
+	registry, err := (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
+	if err != nil {
+		return false, err
+	}
+	var project string
+	var resources []bhruntime.ProjectResource
+	switch {
+	case instance.Provider.Kind == capability.ProviderRuntimeBroker || instance.Provider.Kind == capability.ProviderCaddy:
+		files := application.RuntimeFilesFor(resolved.Store, resolved.Manifest)
+		project = files.Project
+		resources, err = provider.ListOwnedProjectResources(ctx, project)
+		if err != nil {
+			return false, err
+		}
+		return len(resources) == 0, nil
+	case applicationNativeBackendInstance(instance, resolved.Manifest):
+		files := application.RuntimeFilesFor(resolved.Store, resolved.Manifest)
+		project = files.Project
+		resources, err = application.NativeBackendInstanceResources(resolved.Manifest, files, instance)
+	default:
+		inventory, inventoryErr := existingStandaloneProviderInventory(resolved, provider, instance, registry)
+		if inventoryErr != nil {
+			return false, inventoryErr
+		}
+		project, resources = inventory.project, inventory.resources
+	}
+	if err != nil {
+		return false, err
+	}
+	if len(resources) == 0 {
+		return false, nil
+	}
+	found, err := provider.InspectProjectResources(ctx, project, resources)
+	if err != nil {
+		return false, err
+	}
+	return len(found) == 0, nil
+}
+
+// reclaimUnboundRetainedProviderOwner removes one verified never-realized,
+// unbound, BaseHarbor-owned application provider instance under the registry
+// lock. The live entry is re-verified inside the mutation: any drift (a
+// binding appeared, ownership or scope changed) refuses instead of deleting.
+func reclaimUnboundRetainedProviderOwner(resolved resolvedApplication, instanceID string) error {
+	store := capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}
+	return store.Update(func(current *capability.Registry) error {
+		found := false
+		for _, live := range current.Instances {
+			if live.ID != instanceID {
+				continue
+			}
+			found = true
+			if live.Scope != capability.ScopeApplication || live.Ownership != capability.OwnershipBaseHarbor ||
+				live.OwnerApplicationID != resolved.Manifest.ApplicationID || (live.OwnerEnvironment != "" && live.OwnerEnvironment != resolved.Manifest.Environment) ||
+				len(current.BindingsForProviderInstance(live.ID)) != 0 {
+				return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Resource: live.ID, Message: "Retained provider ownership changed during verification.", Next: "Inspect the existing owner and retry; runtime and data ownership remain available."}
+			}
+			break
+		}
+		if !found {
+			return nil
+		}
+		kept := make([]capability.ProviderInstance, 0, len(current.Instances))
+		for _, live := range current.Instances {
+			if live.ID == instanceID {
+				continue
+			}
+			kept = append(kept, live)
+		}
+		current.Instances = kept
+		return nil
+	})
 }
 
 // Observe existing native owners even after their capability leaves desired
