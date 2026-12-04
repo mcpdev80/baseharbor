@@ -2729,7 +2729,8 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
-      ]
+      ],
+      "runtime_specific": true
     },
     {
       "id": "source.cmd_baha_w287_destroy_after_failed_apply_test_go",
