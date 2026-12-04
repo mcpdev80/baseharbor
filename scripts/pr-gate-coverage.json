@@ -2894,6 +2894,42 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_control_plane_destroy_go",
+      "path": "cmd/baha/control_plane_destroy.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_impact_go",
+      "path": "cmd/baha/runtime_destroy_impact.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_control_plane_destroy_test_go",
+      "path": "cmd/baha/control_plane_destroy_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_impact_test_go",
+      "path": "cmd/baha/runtime_destroy_impact_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
     }
   ],
   "gates": [
