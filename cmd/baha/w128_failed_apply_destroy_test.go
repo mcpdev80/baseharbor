@@ -296,6 +296,9 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	if retryExecution.resolved.DeploymentIdentity.DeploymentID == resolved.DeploymentIdentity.DeploymentID {
 		t.Fatal("resolving after record removal must demonstrate the fresh deployment ID")
 	}
+	if retryExecution.resolved.DeploymentRecord != nil || retryExecution.resolved.IncompleteDeployment {
+		t.Fatalf("retry precondition: repository resolver must show an unregistered, complete Target selection: record=%v incomplete=%t", retryExecution.resolved.DeploymentRecord != nil, retryExecution.resolved.IncompleteDeployment)
+	}
 	if err := os.Remove(registryPath); err != nil {
 		t.Fatalf("remove registry for missing-current-registry retry negative: %v", err)
 	}

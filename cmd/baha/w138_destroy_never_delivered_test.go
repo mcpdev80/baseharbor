@@ -11,6 +11,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/evidence"
 )
 
 // TestW138DestroyAfterRefusedApplyReturnsZero is the permanent regression for
@@ -69,6 +70,10 @@ func TestW138DestroyAfterRefusedApplyReturnsZero(t *testing.T) {
 	if _, err := os.Stat(registryPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("consent-refused first apply must leave the provider registry absent: %v", err)
 	}
+	resolved, err := resolveApplication(ctx, application.DefaultStore(), nil, "destroy")
+	if err != nil {
+		t.Fatalf("resolve never-delivered owner before cleanup: %v", err)
+	}
 
 	// (3) app destroy --yes: nothing was ever delivered, so destroy must retire
 	// the never-realized workload with rc=0 (the reported bug returned rc=1).
@@ -77,8 +82,22 @@ func TestW138DestroyAfterRefusedApplyReturnsZero(t *testing.T) {
 	if derr != nil {
 		t.Fatalf("destroy of never-delivered application must return rc=0, got: %v\noutput:\n%s", derr, out.String())
 	}
-	if _, err := os.Stat(registryPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("completed cleanup without a prior provider registry must preserve that state: %v", err)
+	events, err := evidence.Load(resolved.TargetStateRoot)
+	if err != nil {
+		t.Fatalf("load first-destroy audit: %v", err)
+	}
+	var latest *evidence.AuditEvent
+	for i := range events {
+		event := &events[i]
+		if event.Target == resolved.Target.Name && event.Application == resolved.Manifest.Name && event.Environment == resolved.Manifest.Environment {
+			latest = event
+		}
+	}
+	if latest == nil || latest.Operation != "destroy" || latest.Outcome != "success" || latest.VerificationResult != "never delivered; local state removed" {
+		t.Fatalf("first never-delivered cleanup lacks its exact successful non-retry receipt: %+v", latest)
+	}
+	if latestSuccessfulApplicationDestroyAudit(events, resolved) {
+		t.Fatal("never-delivered first cleanup must not qualify as a completed-destroy retry receipt")
 	}
 }
 

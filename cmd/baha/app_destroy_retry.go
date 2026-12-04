@@ -28,11 +28,12 @@ func applicationDestroyAuditCompletesNoRecord(ctx context.Context, execution *ap
 		return false, nil
 	}
 	resolved := execution.resolved
-	if _, err := deployment.LoadDeploymentRecord(resolved.DeploymentIdentity); err == nil {
-		return false, nil
-	} else if state, ok := deployment.DeploymentRecordState(err); !ok || state.Kind != "missing" {
-		// Incomplete, corrupt, foreign, or otherwise unreadable records are not
-		// absence and must never be pardoned by an older successful destroy.
+	if resolved.DeploymentRecord != nil || resolved.IncompleteDeployment {
+		// The repository resolver supplies a fresh UUID when no registration
+		// exists. LoadDeploymentRecord on that UUID sees a missing deployment.json
+		// as an incomplete file, so resolver state plus the complete Target
+		// inventory below is the authoritative distinction between unregistered
+		// and damaged deployment state.
 		return false, nil
 	}
 	if err := deployment.VerifyNeverDeliveredProof(resolved.DeploymentIdentity); err == nil || !errors.Is(err, os.ErrNotExist) {
