@@ -2,9 +2,13 @@ package metrics
 
 import (
 	"context"
-	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 )
 
@@ -14,7 +18,6 @@ import (
 // query per panel for THIS manifest, not against a single global endpoint.
 type scriptedSeriesProbe struct {
 	answersAll bool
-	statusCode int
 	err        error
 	asked      []string
 }
@@ -23,9 +26,6 @@ func (p *scriptedSeriesProbe) querySeries(_ context.Context, _ string, query str
 	p.asked = append(p.asked, query)
 	if p.err != nil {
 		return false, p.err
-	}
-	if p.statusCode != 0 {
-		return false, fmt.Errorf("scripted Prometheus HTTP status %d", p.statusCode)
 	}
 	if p.answersAll {
 		return true, nil
@@ -138,33 +138,42 @@ func TestPersesBackendAnswersStatusProductionSelectedEndpointErrorFailsClosed(t 
 // the 0428-263 fail-closed regression for the ONE verifier behind the
 // three-state status: persesBackendAnswersStatusWithProbe routes exactly
 // through BuildPersesInfraDashboardWithProbe, so a denied per-target Prometheus
-// backend (the panel's own series query is answered HTTP 401 on the wire)
-// fails closed to configured_unverified, never verified. The scripted
-// per-series probe asks each panel's own scoped query and denies it, so the
-// fail-closed verdict travels the panel's own query path — pin validation
-// alone cannot promote a denied backend to verified. This is the executable
-// RED proof for the accept-263 fail-closed contract: a denied backend never
-// maps to verified.
+// backend fails closed to configured_unverified after it returns HTTP 401
+// to each panel's scoped query over TLS.
 func TestPersesBackendAnswersStatusVerifierFailsClosedOnDeniedPerSeriesQuery(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(application.MetricsEnabledEnv, "true")
 	m := persesPrometheusDatasourceManifest()
 	source := persesProviderSource("tempo:runtime", capability.ProviderTempo)
-	persesMaterializeProvider(t, m, source)
-	// Script an explicit HTTP 401 for every panel's own query. The same live
-	// probe seam maps a denied response to a visible panel gap and fails closed.
-	probe := &scriptedSeriesProbe{statusCode: 401}
-	got := persesBackendAnswersStatusWithProbe(t.Context(), m, probe)
+	files := persesMaterializeProvider(t, m, source)
+	var mu sync.Mutex
+	var asked []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/query" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		asked = append(asked, r.URL.Query().Get("query"))
+		mu.Unlock()
+		w.Header().Set("WWW-Authenticate", `Basic realm="Prometheus"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	writeProviderEnv(t, files, "BASEHARBOR_PROMETHEUS_PORT="+strconv.Itoa(endpointPort(t, server.URL))+"\n")
+	got := persesBackendAnswersStatusWithProbe(t.Context(), m, httpClientSeriesProbe{client: server.Client()})
 	if got == nil || *got != capability.PersesStatusConfiguredUnverified {
 		t.Fatalf("a denied per-target Perses backend must fail closed to %q via the real verifier, got %+v", capability.PersesStatusConfiguredUnverified, got)
 	}
-	// The real verifier must have asked each panel's own query before failing
-	// closed — the verdict travels per-panel, never a global endpoint.
+	mu.Lock()
+	defer mu.Unlock()
 	want := expectedPersesStatusQueries()
-	if len(probe.asked) != len(want) {
-		t.Fatalf("the real verifier must ask each panel's query before failing closed, got %d: %v", len(probe.asked), probe.asked)
+	if len(asked) != len(want) {
+		t.Fatalf("the real verifier must ask each panel's query before failing closed, got %d: %v", len(asked), asked)
 	}
 	for i, key := range infraPanelKeys() {
-		if probe.asked[i] != want[key.Key] {
-			t.Fatalf("denied panel %q query = %q, want %q", key.Key, probe.asked[i], want[key.Key])
+		if asked[i] != want[key.Key] {
+			t.Fatalf("denied panel %q query = %q, want %q", key.Key, asked[i], want[key.Key])
 		}
 	}
 }
@@ -174,22 +183,17 @@ func TestPersesBackendAnswersStatusVerifierFailsClosedOnDeniedPerSeriesQuery(t *
 // routes through BuildPersesInfraDashboardWithProbe, so an answering
 // per-target backend (every panel's own series query returns rows over the
 // materialized endpoint) promotes the three-state contract to verified. The
-// scripted per-series probe answers each panel's own scoped query and records
-// the wire query, so the verified verdict travels the panel's own query path
-// over the wire, never a static true.
+// scripted per-series probe answers and records each panel's scoped query.
 func TestPersesBackendAnswersStatusVerifierVerifiedOverPerSeriesProbe(t *testing.T) {
 	m := persesPrometheusDatasourceManifest()
 	source := persesProviderSource("tempo:runtime", capability.ProviderTempo)
 	persesMaterializeProvider(t, m, source)
-	// Answer every panel's own scoped series query over the wire.
 	probe := &scriptedSeriesProbe{answersAll: true}
 	got := persesBackendAnswersStatusWithProbe(t.Context(), m, probe)
 	if got == nil || *got != capability.PersesStatusVerified {
 		t.Fatalf("an answering per-target Perses backend must report %q via the real verifier, got %+v", capability.PersesStatusVerified, got)
 	}
-	// Every panel's own scoped query must have reached the wire with the exact
-	// per-panel PromQL — the verdict travels per-panel, never a single global
-	// endpoint.
+	// Each panel must supply its own scoped PromQL query to the probe.
 	if len(probe.asked) != len(infraPanelKeys()) {
 		t.Fatalf("the real verifier must ask one scoped series query per panel, got %d: %v", len(probe.asked), probe.asked)
 	}
