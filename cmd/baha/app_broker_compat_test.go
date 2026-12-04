@@ -154,12 +154,15 @@ func TestVerifyRuntimeBrokerRunningMarksPodmanIdentityUnchecked(t *testing.T) {
 func TestRuntimeBrokerUncheckedIdentityRemainsVisibleAndNonBlocking(t *testing.T) {
 	verification := runtimeBrokerVerification{buildIdentity: runtimeBrokerBuildIdentityUnchecked}
 	const podmanDetail = "runtime healthcheck passed; broker version and build commit were not checked by the Podman path"
+	containsDetail := func(output string) bool {
+		return strings.Contains(strings.Join(strings.Fields(output), " "), podmanDetail)
+	}
 
 	// Apply and up share this result path; WARN is informational and does not
 	// turn the successful broker readiness result into a command error.
 	var lifecycleOutput bytes.Buffer
 	reportRuntimeBrokerVerification(cli.NewTerminal(context.Background(), &lifecycleOutput, &lifecycleOutput), verification)
-	if got := lifecycleOutput.String(); !strings.Contains(got, "WARN") || !strings.Contains(got, podmanDetail) {
+	if got := lifecycleOutput.String(); !strings.Contains(got, "WARN") || !containsDetail(got) {
 		t.Fatalf("apply/up did not show the non-blocking Podman identity warning: %q", got)
 	}
 
@@ -171,7 +174,7 @@ func TestRuntimeBrokerUncheckedIdentityRemainsVisibleAndNonBlocking(t *testing.T
 	}
 	var statusOutput bytes.Buffer
 	renderApplicationStatus(context.Background(), &statusOutput, &statusOutput, status)
-	if got := statusOutput.String(); !strings.Contains(got, "READY") || !strings.Contains(got, podmanDetail) {
+	if got := statusOutput.String(); !strings.Contains(got, "READY") || !containsDetail(got) {
 		t.Fatalf("status hid the unchecked identity warning or blocked readiness: %q", got)
 	}
 
@@ -183,7 +186,7 @@ func TestRuntimeBrokerUncheckedIdentityRemainsVisibleAndNonBlocking(t *testing.T
 	renderApplicationDoctor(context.Background(), &doctorOutput, &doctorOutput,
 		application.Manifest{Name: "demo", Environment: "dev"}, []preflight.Result{doctorCheck},
 		repositoryWorkloadStatus{}, nil, application.WorkloadSecurityReport{}, true, nil, nil, nil, nil)
-	if got := doctorOutput.String(); !strings.Contains(got, "OK") || !strings.Contains(got, podmanDetail) {
+	if got := doctorOutput.String(); !strings.Contains(got, "OK") || !containsDetail(got) {
 		t.Fatalf("doctor hid the unchecked identity warning or marked healthy broker failed: %q", got)
 	}
 }
