@@ -583,7 +583,7 @@ func TestBahaStatusDatabaseDashboardsUnverifiedTargetFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
-	_, err := resolveApplication(ctx, application.DefaultStore(), nil, "status")
+	_, err = resolveApplication(ctx, application.DefaultStore(), nil, "status")
 	if err != nil {
 		t.Fatalf("resolve probe application: %v", err)
 	}
