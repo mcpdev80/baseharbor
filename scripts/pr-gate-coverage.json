@@ -1856,6 +1856,15 @@
       "runtime_specific": true
     },
     {
+      "id": "source.cmd_baha_ux_go",
+      "path": "cmd/baha/ux.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd.baha.mcp.go",
       "path": "cmd/baha/mcp.go",
       "surfaces": [
@@ -2533,6 +2542,22 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal_stableid_lock_probe_go",
+      "path": "internal/stableid/lock_probe.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_stableid_lock_probe_platform_test_go",
+      "path": "internal/stableid/lock_probe_platform_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.cmd_baha_app_candidate_consent_go",
       "path": "cmd/baha/app_candidate_consent.go",
       "surfaces": [
@@ -2738,7 +2763,8 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
-      ]
+      ],
+      "runtime_specific": true
     },
     {
       "id": "source.contracts.navigation_pagination_contract_test_go",
@@ -3036,14 +3062,6 @@
     {
       "id": "source.scripts.pr.planner.coverage",
       "path": "scripts/pr-gate-coverage.json",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.cmd_baha_app_perses_cli_dashboard_isolation_test_go",
-      "path": "cmd/baha/app_perses_cli_dashboard_isolation_test.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -4455,10 +4473,12 @@
         "source.cmd.baha.local.workload.authority.go",
         "source.cmd.baha.local.workload.authority.test.go",
         "source.cmd.baha.main.go",
+        "source.cmd_baha_ux_go",
         "source.cmd.baha.app.broker.diagnostics.test.go",
         "source.cmd.baha.app.workload.ports.go",
         "source.cmd.baha.workload.port.local.regression.test.go",
-        "source.cmd.baha.core.installation.runtime.test.go"
+        "source.cmd.baha.core.installation.runtime.test.go",
+        "source.cmd_baha_app_init_runtime_permission_scope_test_go"
       ],
       "selection_scope": "focused"
     },
@@ -4485,10 +4505,12 @@
         "source.cmd.baha.local.workload.authority.go",
         "source.cmd.baha.local.workload.authority.test.go",
         "source.cmd.baha.main.go",
+        "source.cmd_baha_ux_go",
         "source.cmd.baha.app.broker.diagnostics.test.go",
         "source.cmd.baha.app.workload.ports.go",
         "source.cmd.baha.workload.port.local.regression.test.go",
-        "source.cmd.baha.core.installation.runtime.test.go"
+        "source.cmd.baha.core.installation.runtime.test.go",
+        "source.cmd_baha_app_init_runtime_permission_scope_test_go"
       ],
       "selection_scope": "focused"
     },

@@ -1120,6 +1120,28 @@ class MappingTests(unittest.TestCase):
                 self.assertTrue(result['unresolved_coverage'])
                 self.assertNotEqual(['atomic/docker/lifecycle'], result['selected_gates'])
 
+    def test_control_plane_go_digest_pin_requires_existing_cli_checks(self):
+        recipe = planner.CONTROL_PLANE_DOCKERFILE
+        before = b'FROM golang:1.27-alpine AS build\nRUN go build\nFROM alpine:3.24\n'
+        after = before.replace(b' AS build', b'@sha256:' + b'a' * 64 + b' AS build')
+        with patch.object(planner.subprocess, 'check_output', side_effect=[before, after]) as read:
+            result = planner.targeted_plan(diff(paths(recipe)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({'cli-build', 'cli-gofmt', 'cli-package-tests', 'cli-vet'},
+                         {check['id'] for check in result['required_validation_checks']})
+        self.assertEqual(['a' * 40 + ':' + recipe, 'd' * 40 + ':' + recipe],
+                         [call.args[0][-1] for call in read.call_args_list])
+
+        for broader in (after.replace(b'1.27', b'1.28'),
+                        after.replace(b'go build', b'go build ./cmd/baha'),
+                        after.replace(b'FROM alpine:3.24', b'FROM alpine:3.25'),
+                        after.replace(b'a' * 64, b'x' * 64), before):
+            with self.subTest(recipe=broader), patch.object(
+                    planner.subprocess, 'check_output', side_effect=[before, broader]):
+                result = planner.targeted_plan(diff(paths(recipe)), REQ, MAP_26)
+            self.assertEqual('unresolved', result['coverage_status'])
+
     def test_ci_evidence_selects_policy_planner_executor_verifier(self):
         for name in ['scripts/pr-gate-plan.py', 'scripts/test_pr_gate_plan.py',
                      'scripts/pre-release-runtime-reuse.py',
@@ -3065,6 +3087,44 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
         self.assertIn('application lifecycle/provider resolution impact needs targeted qualification',
                       ' '.join(result['unresolved_coverage']))
 
+    def test_runtime_permission_manifest_validation_uses_package_tests_only(self):
+        result = planner.plan(diff(paths(
+            'internal/application/manifest_validation.go',
+            'internal/application/runtime_identity_workload_test.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'], result)
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({'source-contracts'},
+                         {check['id'] for check in result['required_validation_checks']})
+
+    def test_exact_0428_286_provider_owner_paths_use_application_package_check(self):
+        result = planner.targeted_plan(
+            diff(paths('internal/application/provider_registry_pending.go',
+                       'internal/application/provider_registry_pending_test.go')),
+            REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertIn('source-contracts', {c['id'] for c in result['required_validation_checks']})
+
+    def test_exact_0428_286_cli_lifecycle_sources_use_existing_cli_checks(self):
+        sources = ('cmd/baha/app_core_requirement.go',
+                   'cmd/baha/app_lifecycle.go',
+                   'cmd/baha/app_runtime_retirement.go')
+        result = planner.targeted_plan(diff(paths(*sources)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertTrue({'cli-guided-tests', 'cli-vet', 'cli-build'} <=
+                        {c['id'] for c in result['required_validation_checks']})
+
+    def test_neighboring_lifecycle_paths_stay_unresolved(self):
+        for path in ('cmd/baha/app_destroy_lifecycle.go',
+                     'internal/application/provider_registry.go'):
+            with self.subTest(path=path):
+                result = planner.targeted_plan(diff(paths(path)), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(result['unresolved_coverage'])
+
 
 class PodmanDoctorRuntimeImpactMappingTests(unittest.TestCase):
     """gatemap-r5: the three PR #1267 podman-doctor files bind to the existing
@@ -3230,7 +3290,105 @@ class AuthorityPackageCompletenessTests(unittest.TestCase):
                                     selected_checks)
                     self.assertFalse({'go-unit-tests', 'cli-package-tests', 'cli-build',
                                       'cli-guided-tests', 'cli-vet'} & selected_checks)
-                    self.assertEqual([], result['selected_gates'])
+                    # Only a real source (non-test) mutation on the local-runtime
+                    # / trusted-authority seam qualifies with a native runtime
+                    # gate; policy/test resolution changes no native behaviour.
+                    if path.endswith('_test.go'):
+                        self.assertEqual([], result['selected_gates'])
+                    else:
+                        self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                                         result['selected_gates'])
+
+    def test_operatorauth_local_runtime_source_selects_both_runtime_gates(self):
+        # round2 A: touching internal/operatorauth/local_runtime.go must resolve
+        # with BOTH native runtime lifecycle gates — the fail-open seam affects
+        # both runners (Docker and Podman/Quadlet), not unit coverage alone.
+        result = planner.plan(diff(paths('internal/operatorauth/local_runtime.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                         result['selected_gates'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertFalse(result['broad_required'])
+
+    def test_operatorauth_policy_files_select_no_runtime_gate(self):
+        # round2 B: pure policy-resolution TEST files change no native behaviour,
+        # so the escalation stays precise and selects no runtime gate. Real
+        # source files (config.go, local_runtime.go) qualify with both gates and
+        # are covered by the other test.
+        for path in ('internal/operatorauth/config_explicit_policy_test.go',
+                     'internal/operatorauth/authorization_test.go',
+                     'internal/operatorauth/operatorauth_test.go',
+                     'internal/operatorauth/local_runtime_test.go'):
+            result = planner.plan(diff(paths(path)), REQ, MAP_26)
+            self.assertEqual('resolved', result['coverage_status'], path)
+            self.assertEqual([], result['selected_gates'], path)
+            self.assertFalse(result['unresolved_coverage'], path)
+
+    def test_operatorauth_authorization_source_selects_both_runtime_gates(self):
+        # round2 fix (B1): authorization.go is a real (non-test) source on the
+        # fail-open operatorauth seam, so the planner must route it to BOTH native
+        # runtime lifecycle gates (Docker and rootless Podman) — exactly like
+        # local_runtime.go and config.go. Before the fix authorization.go fell
+        # through to the catch-all 'unresolved' with no runtime gate.
+        for path in ('internal/operatorauth/authorization.go',):
+            result = planner.plan(diff(paths(path)), REQ, MAP_26)
+            self.assertEqual('resolved', result['coverage_status'], path)
+            self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                             result['selected_gates'], path)
+            self.assertFalse(result['unresolved_coverage'], path)
+
+    def test_metrics_cataloged_source_selects_no_runtime_gate(self):
+        # round2 fix (B2): a PR that changes only the cataloged source
+        # internal/metrics/perses_dashboards.go resolves
+        # (coverage_status == 'resolved') but selects NO runtime gate
+        # (selected_gates == []). The planner must keep this precise: neither
+        # leave the source unresolved/broad nor invent a runtime gate. The route
+        # is catalog-owned, so this is a real regression — the pre-fix planner
+        # left the same source unresolved (empty selected_gates AND unresolved
+        # coverage). Assert BOTH conditions (resolved AND empty).
+        path = 'internal/metrics/perses_dashboards.go'
+        result = planner.plan(diff(paths(path)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], path)
+        self.assertEqual([], result['selected_gates'], path)
+        self.assertFalse(result['unresolved_coverage'], path)
+        self.assertFalse(result['broad_required'], path)
+
+    def test_same_basename_outside_operatorauth_is_not_the_seam(self):
+        # round4 regression: a same-basename seam source OUTSIDE
+        # internal/operatorauth (e.g. cmd/baha/local_runtime.go) must NOT be
+        # classified as the fail-open operatorauth seam and must keep its
+        # catalog-owned route — never both lifecycle gates. This source is an
+        # ordinary CLI file that the planner leaves fail-closed, so assert it is
+        # NOT widened to both runtime lifecycle gates and NOT resolved via a
+        # seam classification. Mirrors the positive operatorauth assertions on
+        # the no-widen constraint so a seam-widening regression is caught.
+        path = 'cmd/baha/local_runtime.go'
+        result = planner.plan(diff(paths(path)), REQ, MAP_26)
+        # round-4 correction: an EMPTY INTERSECTION with both lifecycle gates,
+        # not merely "not exactly the pair". A single same-basename seam-lifecycle
+        # gate would still satisfy assertNotEqual and could hide a seam-widening
+        # regression, so require the path to acquire neither authority lifecycle
+        # gate. The route is catalog-owned, so this is a real regression.
+        self.assertEqual(
+            set(),
+            set(result['selected_gates']) & {'atomic/docker/lifecycle', 'atomic/podman/lifecycle'},
+            f'{path} outside internal/operatorauth must not select either authority lifecycle gate')
+
+    def test_operatorauth_seam_selects_both_lifecycle_gates(self):
+        # round4 positive counterpart: the qualified seam source
+        # internal/operatorauth/authorization.go selects BOTH runtime lifecycle
+        # gates after the catalog overlay, confirming the scoped guard still
+        # resolves the positive case. Assert both conditions (resolved AND both
+        # lifecycle gates).
+        for path in ('internal/operatorauth/authorization.go',
+                     'internal/operatorauth/local_runtime.go'):
+            result = planner.plan(diff(paths(path)), REQ, MAP_26)
+            self.assertEqual('resolved', result['coverage_status'], path)
+            self.assertEqual(
+                ['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                result['selected_gates'], path)
+            self.assertFalse(result['unresolved_coverage'], path)
+            self.assertFalse(result['broad_required'], path)
 
     def test_workload_security_policy_files_run_application_package_tests(self):
         for path in planner.WORKLOAD_SECURITY_POLICY_FILES:

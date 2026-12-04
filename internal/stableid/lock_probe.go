@@ -28,6 +28,7 @@ var lockProbeFunc = lockProbeRunDefault
 
 var runEmbeddedBinaryProbeFunc = runEmbeddedBinaryProbe
 var runToolchainProbeFunc = runToolchainProbe
+var runToolchainBuildFunc = (*exec.Cmd).CombinedOutput
 
 // LockProbeFunc is the exported boundary seam for the cross-process probe so
 // that callers in other packages (notably the cmd/baha command-path regression
@@ -43,6 +44,8 @@ var LockProbeFunc = lockProbeRunDefault
 // the other lifecycle acquirers) fail closed rather than trust an unverifiable
 // advisory lock.
 var errProbeUnavailable = errors.New("cross-process lock probe cannot run on this platform")
+
+var errGoToolchainMissing = errors.New("the cross-process lock probe requires Go on PATH on this platform. Install the Go toolchain or use a Linux/AMD64 Target with the embedded probe")
 
 // lockProbeRun invokes the embedded cross-process lock probe as a short-lived
 // separate OS process and reports whether the lock file at lockPath was found
@@ -145,7 +148,10 @@ func runToolchainProbe(lockPath string) (free bool, err error) {
 	bin := filepath.Join(dir, "probe")
 	build := exec.Command("go", "build", "-o", bin, helper)
 	build.Env = probeEnv()
-	if out, err := build.CombinedOutput(); err != nil {
+	if out, err := runToolchainBuildFunc(build); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return false, errGoToolchainMissing
+		}
 		return false, fmt.Errorf("build lock probe: %w: %s", err, bytes.TrimSpace(out))
 	}
 	out, runErr := exec.Command(bin, lockPath).CombinedOutput()
