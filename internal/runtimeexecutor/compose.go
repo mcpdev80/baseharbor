@@ -27,7 +27,7 @@ const (
 // runtimeImageRegex accepts conventional OCI/Docker image references, including
 // DNS or bracketed IPv6 registries and optional ports, tags, or sha256 digests.
 // Repository components are lowercase; tags follow Docker's reference syntax.
-var runtimeImageRegex = regexp.MustCompile(`^(?:(?:[a-z0-9]+(?:[.-][a-z0-9]+)*|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?/)?[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
+var runtimeImageRegex = regexp.MustCompile(`^(?:(?:[a-z0-9]+(?:[.-][a-z0-9]+)*|\[[a-fA-F0-9:]+\])(?::[0-9]+)?/)?[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
 
 func runtimeImageFromEnvironment(value string) (string, error) {
 	if strings.ContainsAny(value, "\r\n\x00") {
@@ -49,7 +49,7 @@ func runtimeImageFromEnvironment(value string) (string, error) {
 				return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
 			}
 			addr, err := netip.ParseAddr(registry[1:end])
-			if err != nil || !addr.Is6() {
+			if err != nil || !addr.Is6() || addr.Is4In6() {
 				return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
 			}
 			if end+1 < len(registry) {

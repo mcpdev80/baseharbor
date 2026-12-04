@@ -116,6 +116,7 @@ func TestRuntimeImageFromEnvironment(t *testing.T) {
 		{name: "zero registry port", value: "localhost:0/repo:tag", wantErr: true},
 		{name: "invalid IPv6 registry", value: "[2001:db8::zz]/repo:tag", wantErr: true},
 		{name: "bracketed IPv4 is not an IPv6 registry", value: "[192.0.2.1]/repo:tag", wantErr: true},
+		{name: "IPv4-mapped IPv6 registry", value: "[::ffff:c000:201]/repo:tag", wantErr: true},
 		{name: "invalid tag", value: "baseharbor-runtime:", wantErr: true},
 	}
 	for _, tt := range tests {
