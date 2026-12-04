@@ -394,6 +394,19 @@ func TestRuntimeResourceErrorEnvelopePerClass(t *testing.T) {
 	}
 }
 
+func TestUnprocessableEntityDefaultTaxonomy(t *testing.T) {
+	err := apierror.New(apierror.CodeUnprocessableEntity, "", 0)
+	if err.Code != apierror.CodeUnprocessableEntity {
+		t.Fatalf("default code = %q want %q", err.Code, apierror.CodeUnprocessableEntity)
+	}
+	if err.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("default status = %d want %d", err.Status, http.StatusUnprocessableEntity)
+	}
+	if err.Message != "unprocessable request" {
+		t.Fatalf("default message = %q want %q", err.Message, "unprocessable request")
+	}
+}
+
 // TestRuntimeResourceUnsupportedCapabilityDoesNotLeakCause proves the unsupported
 // capability operation response carries the canonical unprocessable envelope and
 // never serializes the wrapped cause text.
