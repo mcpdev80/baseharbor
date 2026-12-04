@@ -70,13 +70,11 @@ func main() {
 	os.Exit(cli.ResolveProcessExitCode(err))
 }
 
-// interruptibleProcessContext routes every registered signal (os.Interrupt,
-// syscall.SIGTERM) through cli.ResolveSignalExitCode on its exit path; a
-// context.Canceled from the interrupt handler's first cancel resolves via
-// cli.ResolveProcessExitCode, which maps it to 130 and otherwise delegates to
-// cli.ExitCode. The 130/143 signal mapping and the process-exit mapping both
-// live in internal/cli (already catalogued); this goroutine calls the helpers
-// rather than inlining the literals, so the documented mapping has one source.
+// interruptibleProcessContext cancels the command on the first registered
+// signal. If the command returns from that cancellation, main maps
+// context.Canceled through cli.ResolveProcessExitCode to 130. If the command
+// does not return before the grace timer or another signal arrives, the handler
+// uses cli.ResolveSignalExitCode for that escalation path.
 func interruptibleProcessContext() (context.Context, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 2)

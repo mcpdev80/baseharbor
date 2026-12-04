@@ -26,10 +26,10 @@ The `baha` process status is a public contract, checked against `internal/cli` b
 | `0` | Success | `ExitCode(nil)` (`internal/cli/cli.go:116-119`) |
 | `1` | Runtime failure; a child may also return `1` | Fallback (`internal/cli/cli.go:128`) |
 | `2` | Usage error; a child may also return `2` | `*UsageError` (`internal/cli/cli.go:120-123`) |
-| `130` | Interrupted (`SIGINT`) | Cancellation: `internal/cli/cli.go:167-172`; main: `cmd/baha/main.go:61-63`; signal handler: `cmd/baha/main.go:85-107` |
-| `143` | Terminated (`SIGTERM`) | `internal/cli/cli.go:140-154`; signal handler: `cmd/baha/main.go:85-107` |
+| `130` | Interrupted (`SIGINT`), or ordinary cancellation after a first signal | Cancellation: `internal/cli/cli.go:149-164`; main: `cmd/baha/main.go:61-63`; signal handler: `cmd/baha/main.go:85-107` |
+| `143` | `SIGTERM` escalation | Signal mapping: `internal/cli/cli.go:140-154`; grace timer and second-signal path: `cmd/baha/main.go:85-107` |
 
-`WithExitCode` carries child statuses `1-255` unchanged; values outside that range are rejected and map to `1` (`internal/cli/cli.go:104-128`). `main` uses `ResolveProcessExitCode`: cancellation maps to `130`, while usage and runtime errors use `ExitCode` (`cmd/baha/main.go:61-70`). Child statuses can overlap BaseHarbor codes; diagnostics distinguish their source. See [outcome classes](errors.md).
+The first `SIGINT` or `SIGTERM` cancels the command. If the command returns with `context.Canceled`, `main` maps that result to `130`; a first `SIGTERM` therefore normally exits `130`. `143` is used when a `SIGTERM` escalation fires because the command did not return within two seconds, or when a second `SIGTERM` arrives first. A second `SIGINT` uses its own `130` mapping. `WithExitCode` carries child statuses `1-255` unchanged; values outside that range are rejected and map to `1` (`internal/cli/cli.go:104-128`). Usage and runtime errors use `ExitCode` (`cmd/baha/main.go:61-70`). Child statuses can overlap BaseHarbor codes; diagnostics distinguish their source. See [outcome classes](errors.md).
 
 ### `baha app exec` and `baha app shell`
 

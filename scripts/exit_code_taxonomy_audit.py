@@ -3,9 +3,10 @@
 
 The stable documented set is exactly {0, 1, 2, 130, 143} plus the child-status
 passthrough range 1-255 (what internal/cli.WithExitCode can carry and what
-ExitCode returns). Both CLI reference pages must document the base mappings
-and child-status range. A negative assertion rejects any numeric process status above 255 in the
-taxonomy sections, while source-line anchors are not mistaken for exit codes.
+ExitCode returns). Both CLI reference pages and both errors overviews must
+document the base mappings and child-status range. A negative assertion rejects
+any numeric process status above 255 while source-line anchors are not mistaken
+for exit codes.
 """
 from __future__ import annotations
 
@@ -40,6 +41,8 @@ def audit():
     cli, errors, cli_de, errors_de = pages()
     cli_text = cli.read_text(encoding="utf-8")
     cli_de_text = cli_de.read_text(encoding="utf-8")
+    errors_text = errors.read_text(encoding="utf-8")
+    errors_de_text = errors_de.read_text(encoding="utf-8")
 
     def taxonomy_section(page_name: str, page_text: str) -> str:
         match = re.search(r"^## Process exit codes\s*$", page_text, re.M)
@@ -61,6 +64,18 @@ def audit():
             print(f"exit-code taxonomy audit: {page_name} must document child-status passthrough 1-255")
             sys.exit(1)
         documented.update(int(m.group(1)) for m in CODE_SPAN.finditer(section))
+
+    # The errors overviews repeat the stable taxonomy as a short summary. Keep
+    # both localized copies within the same supported process-status range.
+    for page_name, page_text in (("docs/reference/errors.md", errors_text), ("docs/de/reference/errors.md", errors_de_text)):
+        for code in ("0", "1", "2", "130", "143"):
+            if f"`{code}`" not in page_text:
+                print(f"exit-code taxonomy audit: {page_name} must reference exit code {code}")
+                sys.exit(1)
+        if not re.search(r"`1\s*-\s*255`", page_text):
+            print(f"exit-code taxonomy audit: {page_name} must reference child-status passthrough 1-255")
+            sys.exit(1)
+        documented.update(int(m.group(1)) for m in CODE_SPAN.finditer(page_text))
 
     # ExitCode can return base codes 0/1/2 and every carried child status
     # 1-255. The Go contract test exercises that implementation range; reject

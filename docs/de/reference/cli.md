@@ -26,10 +26,10 @@ Der Prozessstatus von `baha` ist ein öffentlicher Vertrag, der gegen `internal/
 | `0` | Erfolg | `ExitCode(nil)` (`internal/cli/cli.go:116-119`) |
 | `1` | Laufzeitfehler; ein Kind kann auch `1` zurückgeben | Fallback (`internal/cli/cli.go:128`) |
 | `2` | Nutzungsfehler; ein Kind kann auch `2` zurückgeben | `*UsageError` (`internal/cli/cli.go:120-123`) |
-| `130` | Unterbrochen (`SIGINT`) | Abbruch: `internal/cli/cli.go:167-172`; main: `cmd/baha/main.go:61-63`; Signalhandler: `cmd/baha/main.go:85-107` |
-| `143` | Beendet (`SIGTERM`) | `internal/cli/cli.go:140-154`; Signalhandler: `cmd/baha/main.go:85-107` |
+| `130` | Unterbrochen (`SIGINT`) oder normale Abbruchantwort nach dem ersten Signal | Abbruch: `internal/cli/cli.go:149-164`; main: `cmd/baha/main.go:61-63`; Signalhandler: `cmd/baha/main.go:85-107` |
+| `143` | `SIGTERM`-Eskalation | Signalzuordnung: `internal/cli/cli.go:140-154`; Karenzzeit und zweites Signal: `cmd/baha/main.go:85-107` |
 
-`WithExitCode` gibt Kind-Status `1-255` unverändert weiter; Werte außerhalb dieses Bereichs werden abgelehnt und auf `1` abgebildet (`internal/cli/cli.go:104-128`). `main` verwendet `ResolveProcessExitCode`: Abbruch wird zu `130`, Nutzungs- und Laufzeitfehler verwenden `ExitCode` (`cmd/baha/main.go:61-70`). Kind-Status und BaseHarbor-Code können sich überschneiden; Diagnose und Ausgabe unterscheiden sie. Siehe [Fehlerklassen](errors.md).
+Das erste `SIGINT` oder `SIGTERM` bricht den Befehl über den Context ab. Gibt der Befehl daraufhin `context.Canceled` zurück, ordnet `main` das Ergebnis dem Code `130` zu; ein erstes `SIGTERM` endet daher normalerweise mit `130`. `143` gilt für eine `SIGTERM`-Eskalation: wenn der Befehl nach zwei Sekunden noch läuft oder vorher ein zweites `SIGTERM` eintrifft. Ein zweites `SIGINT` verwendet seine eigene Zuordnung `130`. `WithExitCode` gibt Kind-Status `1-255` unverändert weiter; Werte außerhalb dieses Bereichs werden abgelehnt und auf `1` abgebildet (`internal/cli/cli.go:104-128`). Nutzungs- und Laufzeitfehler verwenden `ExitCode` (`cmd/baha/main.go:61-70`). Kind-Status und BaseHarbor-Code können sich überschneiden; Diagnose und Ausgabe unterscheiden sie. Siehe [Fehlerklassen](errors.md).
 
 ### `baha app exec` und `baha app shell`
 

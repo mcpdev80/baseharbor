@@ -260,33 +260,9 @@ func TestExitCodeTaxonomyLocked(t *testing.T) {
 	}
 }
 
-// TestSignalExitCodeMapsToDocumentedContracts drives the exact helper
-// cmd/baha/main.go's interruptibleProcessContext goroutine calls on its signal
-// exit path (cli.SignalExitCode / cli.ResolveSignalExitCode, moved here into the
-// already-catalogued package per w267 route (a)) and asserts the documented
-// mapping docs/reference/cli.md names: os.Interrupt -> 130, syscall.SIGTERM ->
-// 143. It exercises the real code path main uses, not a local key lookup, so a
-// hypothetical swap of the mapping (e.g. SIGTERM -> 130) FAILS this test.
-//
-// Note (w267 finding): main.go maps context.Canceled -> 130 directly on the
-// interrupt's first cancel; the 143 SIGTERM contract is the documented mapping
-// for the handler's own exit path, which this test verifies through the helper
-// main wires. Covering 143 truthfully requires NO change to main.go's
-// context.Canceled shortcut, so this stays within the zero-behavior boundary.
-
-// TestSignalExitCodeMapsToDocumentedContracts drives the exact helper
-// cmd/baha/main.go's interruptibleProcessContext goroutine calls on its signal
-// exit path (cli.SignalExitCode / cli.ResolveSignalExitCode, moved here into the
-// already-catalogued package per w267 route (a)) and asserts the documented
-// mapping docs/reference/cli.md names: os.Interrupt -> 130, syscall.SIGTERM ->
-// 143. It exercises the real code path main uses, not a local key lookup, so a
-// hypothetical swap of the mapping (e.g. SIGTERM -> 130) FAILS this test.
-//
-// Note (w267 finding): main.go maps context.Canceled -> 130 directly on the
-// interrupt's first cancel; the 143 SIGTERM contract is the documented mapping
-// for the handler's own exit path, which this test verifies through the helper
-// main wires. Covering 143 truthfully requires NO change to main.go's
-// context.Canceled shortcut, so this stays within the zero-behavior boundary.
+// TestSignalExitCodeMapsToDocumentedContracts locks the handler's escalation
+// mapping. A first signal's cancellation result is covered separately through
+// ResolveProcessExitCode and the process-routing regression in cmd/baha.
 func TestSignalExitCodeMapsToDocumentedContracts(t *testing.T) {
 	tests := []struct {
 		sig  os.Signal
