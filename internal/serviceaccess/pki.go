@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 // DefaultObservationMaxAge is the single, authoritative freshness bound for an
@@ -523,7 +525,7 @@ func readManagedPKIState(path string) (managedPKIState, error) {
 		return managedPKIState{}, err
 	}
 	if state.Version != 2 {
-		return managedPKIState{}, fmt.Errorf("unsupported managed PKI state version %d", state.Version)
+		return managedPKIState{}, shared.NewVersionMismatch("managed PKI state", state.Version, 2)
 	}
 	return state, nil
 }
