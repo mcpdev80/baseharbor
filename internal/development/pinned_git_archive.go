@@ -18,6 +18,16 @@ const (
 	maxPinnedGitArchiveFiles = 10000
 )
 
+// ensureGitAvailable fails loudly before the archive command runs when the
+// host Git executable is missing or not runnable. It produces a single stable,
+// actionable prerequisite error so callers can surface a clear fix hint.
+func ensureGitAvailable() error {
+	if _, err := exec.LookPath("git"); err != nil {
+		return fmt.Errorf("required tool git not found: install Git and ensure it is on PATH before restoring from a pinned source commit")
+	}
+	return nil
+}
+
 // StagePinnedGitTree creates an isolated Core-side source tree from one Git
 // commit in a previously registered checkout. The caller owns the returned
 // directory and must remove it if it is not adopted into an authorized
@@ -45,6 +55,9 @@ func StagePinnedGitTree(ctx context.Context, checkout, revision, parent string) 
 	}()
 	executionCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	if err := ensureGitAvailable(); err != nil {
+		return "", err
+	}
 	cmd := exec.CommandContext(executionCtx, "git", "-C", checkout, "archive", "--format=tar", revision)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	reader, err := cmd.StdoutPipe()
