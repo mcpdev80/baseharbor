@@ -30,10 +30,13 @@ DOC_CHECKS = [
     {'id': 'pages-candidate-build', 'owner': '.github/workflows/pages.yml:build',
      'command': 'build candidate documentation without deploying Pages'},
 ]
-CLI_ERROR_REFERENCE_DOCS = frozenset({
+PRODUCT_REFERENCE_DOCS = frozenset({
     'docs/reference/errors.md',
     'docs/de/reference/errors.md',
+    'docs/reference/runtime-resource-api.md',
+    'docs/de/reference/runtime-resource-api.md',
 })
+RUNTIME_RESOURCE_OPENAPI = 'spec/runtime-api/v1/openapi.yaml'
 
 
 def validated_diff(diff):
@@ -1837,7 +1840,8 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                 selected.update(('atomic/docker/lifecycle', 'atomic/podman/lifecycle'))
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('operatorauth policy source/test removal or rename needs review: ' + path)
-        elif path.startswith('contracts/') and path.endswith(('.go', '.json')):
+        elif ((path.startswith('contracts/') and path.endswith(('.go', '.json')))
+              or path == RUNTIME_RESOURCE_OPENAPI):
             area = 'contract'
             require(CODE_CHECKS)
             selected.add('integration/static/public-contracts')
@@ -2569,17 +2573,22 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         for reason in result['reasons']
                         if reason.endswith((': ci-executor', ': ci-planner'))
                     }
-                    doc_check_ids = {check['id'] for check in result['required_validation_checks']}
-                    error_docs_with_existing_checks = {
+                    validation_ids = {check['id'] for check in result['required_validation_checks']}
+                    doc_check_ids = {check['id'] for check in DOC_CHECKS}
+                    docs_with_existing_checks = {
                         path for path in unowned
-                        if path in CLI_ERROR_REFERENCE_DOCS
+                        if path in PRODUCT_REFERENCE_DOCS
                         and changed_statuses.get(path) == 'modified'
-                        and {'documentation-audit', 'mkdocs-en-strict',
-                             'mkdocs-de-strict', 'pages-candidate-build'} <= doc_check_ids
+                        and doc_check_ids <= validation_ids
                     }
+                    if (RUNTIME_RESOURCE_OPENAPI in unowned
+                            and changed_statuses.get(RUNTIME_RESOURCE_OPENAPI) == 'modified'
+                            and 'source-contracts' in validation_ids
+                            and 'integration/static/public-contracts' in result['selected_gates']):
+                        docs_with_existing_checks.add(RUNTIME_RESOURCE_OPENAPI)
                     runtime_unowned = [path for path in unowned
                                        if path not in ci_routed
-                                       and path not in error_docs_with_existing_checks]
+                                       and path not in docs_with_existing_checks]
                     if legacy_selected and runtime_unowned:
                         result['coverage_status'] = 'unresolved'
                         result['broad_required'] = True
