@@ -73,7 +73,8 @@
       "runtime": "workflow_job",
       "paths": [
         "cmd/baha/app_workload.go",
-        "cmd/baha/app_workload_runtime_identity_fallback_test.go"
+        "cmd/baha/app_workload_runtime_identity_fallback_test.go",
+        "internal/machinehttp/source_transfer_test.go"
       ],
       "checks": [
         {
@@ -92,6 +93,21 @@
         {
           "kind": "workflow_job",
           "target": "candidate_podman_lifecycle_gate"
+        }
+      ]
+    },
+    {
+      "id": "atomic/podman/data-capabilities",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/cli/cli.go",
+        "internal/cli/help_surface_test.go",
+        "internal/machinehttp/source_transfer_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_podman_data_capabilities"
         }
       ]
     }

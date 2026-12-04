@@ -1195,7 +1195,7 @@ jobs:
       contents: read
     outputs:
       workflow_jobs: ${{ steps.candidate.outputs.workflow_jobs }}
-      native_route_required: ${{ contains(fromJSON(steps.candidate.outputs.workflow_jobs || '[]'), 'candidate_docker_data_capabilities') || contains(fromJSON(steps.candidate.outputs.workflow_jobs || '[]'), 'candidate_podman_lifecycle_gate') }}
+      native_route_required: ${{ contains(fromJSON(steps.candidate.outputs.workflow_jobs || '[]'), 'candidate_docker_data_capabilities') || contains(fromJSON(steps.candidate.outputs.workflow_jobs || '[]'), 'candidate_podman_data_capabilities') || contains(fromJSON(steps.candidate.outputs.workflow_jobs || '[]'), 'candidate_podman_lifecycle_gate') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1272,6 +1272,22 @@ jobs:
       demo_ref: ${{ needs.pr_demo_pin.outputs.demo_ref }}
       runtime: podman
       gate: lifecycle
+      trusted_base_sha: ${{ needs.pr_plan.outputs.trusted_base_sha }}
+      candidate_artifact: pr-exact-candidate-${{ github.event.pull_request.head.sha }}
+
+  candidate_podman_data_capabilities:
+    name: Candidate gate · candidate_podman_data_capabilities
+    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_runner_interface, pr_candidate_advisory]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_demo_pin.result == 'success' && needs.pr_runner_interface.result == 'success' && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_podman_data_capabilities')
+    uses: ./.github/workflows/pre-release-runtime-suite.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      ref: ${{ github.sha }}
+      demo_ref: ${{ needs.pr_demo_pin.outputs.demo_ref }}
+      runtime: podman
+      gate: data-capabilities
       trusted_base_sha: ${{ needs.pr_plan.outputs.trusted_base_sha }}
       candidate_artifact: pr-exact-candidate-${{ github.event.pull_request.head.sha }}
 

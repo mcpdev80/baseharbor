@@ -596,24 +596,48 @@ class CandidateGateTests(unittest.TestCase):
         manifest_rows = json.loads(manifest_text)["gates"]
         manifest = dispatch.load_manifest(manifest_text)
         candidate_route_ids = {
-            "atomic/docker/data-capabilities", "atomic/podman/lifecycle"}
+            "atomic/docker/data-capabilities", "atomic/podman/lifecycle",
+            "atomic/podman/data-capabilities"}
         # Model the trusted manifest before this PR added its two candidate routes.
         base_manifest = self.load(
             *(row for row in manifest_rows if row["id"] not in candidate_route_ids))
         cases = [
-            ("atomic/docker/data-capabilities", "cmd/baha/app_workload.go",
-             "candidate_docker_data_capabilities", "docker", "data-capabilities"),
-            ("atomic/podman/lifecycle", "internal/runtimeresourceapi/handler.go",
-             "candidate_podman_lifecycle_gate", "podman", "lifecycle"),
+            ("#1874", "atomic/podman/data-capabilities",
+             ["internal/cli/cli.go", "internal/cli/help_surface_test.go"],
+             ["candidate_podman_data_capabilities"], "podman", "data-capabilities"),
+            ("#1877", "atomic/docker/data-capabilities",
+             ["cmd/baha/app_workload.go",
+              "cmd/baha/app_workload_runtime_identity_fallback_test.go"],
+             ["candidate_docker_data_capabilities"], "docker", "data-capabilities"),
+            ("#1879", "atomic/docker/data-capabilities",
+             ["internal/machinehttp/source_transfer_test.go"],
+             ["candidate_docker_data_capabilities",
+              "candidate_podman_data_capabilities"], "docker", "data-capabilities"),
+            ("#1879", "atomic/podman/data-capabilities",
+             ["internal/machinehttp/source_transfer_test.go"],
+             ["candidate_docker_data_capabilities",
+              "candidate_podman_data_capabilities"], "podman", "data-capabilities"),
+            # #1901's product paths remain unclassified here. This checks only
+            # that an already-selected lifecycle gate has its existing executor.
+            ("#1901", "atomic/podman/lifecycle", [],
+             ["candidate_podman_lifecycle_gate"], "podman", "lifecycle"),
         ]
         workflow = (root / ".github/workflows/ci.yml").read_text()
-        for gate, path, target, runtime, native_gate in cases:
-            with self.subTest(gate=gate):
-                routed = dispatch.required_gates({}, manifest, [path], [gate])
-                self.assertEqual([target], [check["target"] for row in routed
-                                             for check in row["checks"]])
+        for pr, gate, paths, targets, runtime, native_gate in cases:
+            with self.subTest(pr=pr, gate=gate):
+                routed = dispatch.required_gates(
+                    base_manifest, manifest, paths, [gate])
+                self.assertEqual(set(targets), {check["target"] for row in routed
+                                                  for check in row["checks"]})
+                if paths:
+                    path_selected = dispatch.required_gates(
+                        base_manifest, manifest, paths, [])
+                    self.assertIn(gate, {row["id"] for row in path_selected})
                 with self.assertRaisesRegex(ValueError, "missing executable"):
-                    dispatch.required_gates({}, {}, [path], [gate])
+                    dispatch.required_gates({}, {}, paths, [gate])
+                target = ("candidate_docker_data_capabilities" if runtime == "docker"
+                          else "candidate_podman_lifecycle_gate" if native_gate == "lifecycle"
+                          else "candidate_podman_data_capabilities")
                 match = re.search(
                     rf"(?ms)^  {re.escape(target)}:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
                     workflow)
@@ -631,10 +655,15 @@ class CandidateGateTests(unittest.TestCase):
             base_manifest, manifest, [dispatch.MANIFEST], [])
         self.assertEqual(
             {"ci/same-pr-gate-contract", "atomic/docker/data-capabilities",
-             "atomic/podman/lifecycle"},
+             "atomic/podman/lifecycle", "atomic/podman/data-capabilities"},
             {row["id"] for row in bootstrapped})
         self.assertEqual([], dispatch.required_gates(
             base_manifest, manifest, ["README.md"], []))
+        self.assertEqual([], dispatch.required_gates(
+            base_manifest, manifest,
+            ["internal/application/backup_metadata.go",
+             "internal/application/recovery_metadata.go",
+             "internal/capability/registry.go"], []))
 
     def test_native_candidate_route_bootstraps_only_bound_prerequisites(self):
         workflow = (Path(__file__).resolve().parent.parent /
@@ -652,6 +681,7 @@ class CandidateGateTests(unittest.TestCase):
         native_route_output = next(
             line for line in advisory.splitlines() if "native_route_required:" in line)
         self.assertIn("candidate_docker_data_capabilities", native_route_output)
+        self.assertIn("candidate_podman_data_capabilities", native_route_output)
         self.assertIn("candidate_podman_lifecycle_gate", native_route_output)
         self.assertNotIn("candidate_same_pr_gate_contract", native_route_output)
 
@@ -678,7 +708,9 @@ class CandidateGateTests(unittest.TestCase):
                 ("candidate_docker_data_capabilities",
                  "candidate_docker_data_capabilities"),
                 ("candidate_podman_lifecycle_gate",
-                 "candidate_podman_lifecycle_gate")):
+                 "candidate_podman_lifecycle_gate"),
+                ("candidate_podman_data_capabilities",
+                 "candidate_podman_data_capabilities")):
             with self.subTest(candidate_gate=name):
                 job = job_block(name)
                 for prerequisite in ("pr_plan", "pr_candidate", "pr_demo_pin",
