@@ -2963,6 +2963,109 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 planner.plan(plan_diff, active_requirements, MAP,
                              repository=str(root), candidate_coverage=untrusted_surface)
 
+    def test_1860_forward_registered_workload_recovery_test_keeps_trusted_routes(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        mapping = json.loads((ROOT / 'pr-gate-map-v1.json').read_text())
+        source_path = 'internal/applicationbackup/recovery_manifest_workload_test.go'
+        source_id = 'source.internal_applicationbackup_recovery_manifest_workload_test_go'
+        new_row = {
+            'id': source_id,
+            'path': source_path,
+            'surfaces': [
+                'source.gate.atomic.docker.data.capabilities',
+                'source.gate.atomic.podman.data.capabilities',
+            ],
+            'runtime_specific': True,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / 'repository'
+            source_repo = ROOT.parent
+            base = git_rev_parse(source_repo, 'HEAD')
+            subprocess.run(['git', 'clone', '--shared', '--no-checkout',
+                            str(source_repo), str(root)], check=True,
+                           capture_output=True)
+
+            def git(*args):
+                result = subprocess.run(['git', '-C', str(root), *args],
+                                        text=True, capture_output=True)
+                self.assertEqual(0, result.returncode, result.stderr)
+                return result.stdout.strip()
+
+            git('checkout', '--detach', base)
+            git('config', 'user.name', 'candidate fixture')
+            git('config', 'user.email', 'candidate@example.invalid')
+            trusted = json.loads(git('show', f'{base}:scripts/pr-gate-coverage.json'))
+            self.assertFalse(any(row.get('path') == source_path
+                                 for row in trusted['components']))
+            self.assertNotEqual(0, subprocess.run(
+                ['git', '-C', str(root), 'cat-file', '-e', f'{base}:{source_path}'],
+                capture_output=True).returncode)
+
+            diff_spec = importlib.util.spec_from_file_location(
+                'pr_diff_base_1860', ROOT / 'pr-diff-base.py')
+            resolver = importlib.util.module_from_spec(diff_spec)
+            diff_spec.loader.exec_module(resolver)
+
+            def exact_diff(head):
+                integration = git_commit_tree(root, base, head)
+                return resolver.resolve_pr_diff(root, base, head, integration)
+
+            trusted_source = 'cmd/baha/deployment_record.go'
+            trusted_file = root / trusted_source
+            original = trusted_file.read_text()
+            git('checkout', '-qb', 'trusted-binding-only', base)
+            trusted_file.write_text(original + '\n// candidate fixture retains this trusted route.\n')
+            git('add', trusted_source)
+            git('commit', '-qm', 'change existing trusted source')
+            trusted_head = git_rev_parse(root, 'HEAD')
+            trusted_plan = planner.plan(
+                exact_diff(trusted_head), requirements, mapping,
+                repository=str(root), context_repository='mcpdev80/baseharbor',
+                context_target_branch='develop', candidate_coverage=trusted)
+            self.assertEqual('resolved', trusted_plan['coverage_status'], trusted_plan)
+            self.assertEqual(['atomic/docker/lifecycle'], trusted_plan['selected_gates'])
+
+            git('checkout', '-qb', '1860-forward-registration', base)
+            trusted_file.write_text(original + '\n// candidate fixture retains this trusted route.\n')
+            source = root / source_path
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(
+                'package applicationbackup\n\n'
+                'import "testing"\n\n'
+                'func TestWorkloadVolumesAssertedInRecoveryManifest(t *testing.T) { t.Helper() }\n')
+            candidate = copy.deepcopy(trusted)
+            candidate['components'].append(new_row)
+            catalog = root / 'scripts/pr-gate-coverage.json'
+            catalog.write_text(json.dumps(candidate, indent=2) + '\n')
+            git('add', trusted_source, source_path, 'scripts/pr-gate-coverage.json')
+            git('commit', '-qm', 'register exact 1860 candidate source')
+            candidate_sha = git_rev_parse(root, 'HEAD')
+            self.assertEqual(0, subprocess.run(
+                ['git', '-C', str(root), 'cat-file', '-e',
+                 f'{candidate_sha}:{source_path}'], capture_output=True).returncode)
+            candidate_catalog = json.loads(
+                git('show', f'{candidate_sha}:scripts/pr-gate-coverage.json'))
+            self.assertEqual(new_row, next(
+                row for row in candidate_catalog['components']
+                if row.get('id') == source_id))
+
+            candidate_plan = planner.plan(
+                exact_diff(candidate_sha), requirements, mapping,
+                repository=str(root), context_repository='mcpdev80/baseharbor',
+                context_target_branch='develop', candidate_coverage=candidate_catalog)
+            self.assertEqual(candidate_sha, candidate_plan['head_sha'])
+            self.assertEqual('resolved', candidate_plan['coverage_status'], candidate_plan)
+            self.assertEqual([], candidate_plan['unresolved_coverage'])
+            self.assertFalse(candidate_plan['broad_required'])
+            self.assertTrue(candidate_plan['package_validation_required'])
+            self.assertTrue(set(trusted_plan['selected_gates']).issubset(
+                candidate_plan['selected_gates']), candidate_plan)
+            self.assertEqual({
+                'atomic/docker/lifecycle',
+                'atomic/docker/data-capabilities',
+                'atomic/podman/data-capabilities',
+            }, set(candidate_plan['selected_gates']))
+
     def test_new_cmd_entrypoint_and_sensitive_runtime_api_stay_fail_closed(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
         for path, status in (
