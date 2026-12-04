@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 const (
@@ -33,7 +35,7 @@ type UpdateMetadata struct {
 
 func (m UpdateMetadata) Validate() error {
 	if m.Version != LastUpdateMetadataVersion {
-		return fmt.Errorf("unsupported update metadata version %d", m.Version)
+		return shared.NewVersionMismatch("update metadata", m.Version, LastUpdateMetadataVersion)
 	}
 	if err := validateSlug("application name", m.Application); err != nil {
 		return err
