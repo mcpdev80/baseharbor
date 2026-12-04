@@ -196,6 +196,7 @@ jobs:
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
       candidate_artifact: ""
+      targeted_local_candidate: ${{ needs.resolve.outputs.runtime != 'static' }}
 
   consumer_integration:
     name: Develop · Native Console and Connector (Docker + Podman)

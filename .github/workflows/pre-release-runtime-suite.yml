@@ -255,6 +255,42 @@ jobs:
         echo "class=$declared_class" >> "$GITHUB_OUTPUT"
         echo "profile=$profile" >> "$GITHUB_OUTPUT"
         echo "capabilities=$capabilities" >> "$GITHUB_OUTPUT"
+    - name: Build and publish exact Targeted runtime candidate
+      id: targeted_candidate
+      if: inputs.reuse_from == '' && inputs.targeted_local_candidate && github.workflow == 'Targeted Atomic Gate' && inputs.candidate_artifact == '' && (inputs.runtime == 'docker' || inputs.runtime == 'podman') && steps.resource_profile.outputs.class == 'runtime' && inputs.gate != 'rabbitmq-runtime' && inputs.gate != 'mongodb-runtime' && inputs.gate != 'durable-key-value' && inputs.gate != 'control-plane-recovery' && inputs.gate != 'loki-runtime' && inputs.gate != 'tempo-runtime'
+      shell: bash
+      env:
+        CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
+      run: |
+        set -euo pipefail
+        [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        version="$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?\]/{line=$0; sub(/^## \[/, "", line); sub(/\].*$/, "", line); print line; exit}' CHANGELOG.md)"
+        test -n "$version"
+        out="$RUNNER_TEMP/targeted-candidate"
+        mkdir -p "$out"
+        ldflags="-s -w -X main.version=v$version -X main.commit=$CANDIDATE_SHA -X main.date=unknown"
+        CGO_ENABLED=0 go build -trimpath -ldflags="$ldflags" -o "$out/baha" ./cmd/baha
+        "$out/baha" version | grep -F "$CANDIDATE_SHA"
+        CGO_ENABLED=0 go build -trimpath -tags=baseharbor_ci_operator_testonly -ldflags="$ldflags" -o "$out/baha-ci-operator-testonly" ./cmd/baha
+        chmod 0755 "$out/baha-ci-operator-testonly"
+        "$out/baha-ci-operator-testonly" version | grep -F "$CANDIDATE_SHA"
+        go version -m "$out/baha-ci-operator-testonly" > "$RUNNER_TEMP/targeted-testonly-buildinfo.txt"
+        grep -E '^[[:space:]]*build[[:space:]]' "$RUNNER_TEMP/targeted-testonly-buildinfo.txt" | grep -q -- '-tags=baseharbor_ci_operator_testonly'
+        cp deploy/control-plane/Dockerfile.binary "$out/Dockerfile"
+        runtime_cmd() {
+          if [ "$BASEHARBOR_TEST_RUNTIME" = podman ]; then
+            env -u XDG_CONFIG_HOME -u XDG_DATA_HOME "$BASEHARBOR_TEST_RUNTIME" "$@"
+          else
+            "$BASEHARBOR_TEST_RUNTIME" "$@"
+          fi
+        }
+        runtime_cmd build --pull -t "$BASEHARBOR_RUNTIME_IMAGE" "$out"
+        runtime_cmd image inspect "$BASEHARBOR_RUNTIME_IMAGE" >/dev/null
+        runtime_cmd run --rm --network none "$BASEHARBOR_RUNTIME_IMAGE" version -o json \
+          | python3 -c 'import json,sys; v=json.load(sys.stdin); expected=sys.argv[1]; sys.exit(0 if isinstance(v,dict) and v.get("commit")==expected else "runtime image binary commit mismatch")' "$CANDIDATE_SHA"
+        bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:pre-release
+        echo "cli_path=$out/baha-ci-operator-testonly" >> "$GITHUB_OUTPUT"
     - name: Run static gate
       id: static_gate
       if: inputs.reuse_from == '' && (inputs.runtime == 'static')
@@ -315,6 +351,7 @@ jobs:
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GATE: ${{ inputs.gate }}
         RUNTIME: ${{ inputs.runtime }}
+        TARGETED_CLI: ${{ steps.targeted_candidate.outputs.cli_path }}
         GOFLAGS: -tags=baseharbor_ci_operator_testonly
       run: |
         set -euo pipefail
@@ -331,6 +368,10 @@ jobs:
           chmod 0755 "$testonly"
           "$testonly" version | grep -F "$CANDIDATE_SHA"
           prebuilt=(BASEHARBOR_PREBUILT_BINARY="$testonly")
+        elif [ -n "$TARGETED_CLI" ]; then
+          test -x "$TARGETED_CLI"
+          "$TARGETED_CLI" version | grep -F "$CANDIDATE_SHA"
+          prebuilt=(BASEHARBOR_PREBUILT_BINARY="$TARGETED_CLI")
         fi
         # Ordinary PRs test the synthetic integration commit. A promotion
         # checks the immutable release head from the last published tag instead.
@@ -683,6 +724,11 @@ jobs:
         required: false
         default: ''
         type: string
+      targeted_local_candidate:
+        description: Build the checked-out exact source only for the Targeted runtime caller when no artifact is provided
+        required: false
+        default: false
+        type: boolean
       trusted_base_sha:
         description: Base SHA from the authenticated PR plan, for scoped provider-log qualification
         required: false
