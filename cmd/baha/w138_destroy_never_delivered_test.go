@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -96,8 +97,161 @@ func TestW138DestroyAfterRefusedApplyReturnsZero(t *testing.T) {
 	if latest == nil || latest.Operation != "destroy" || latest.Outcome != "success" || latest.VerificationResult != "never delivered; local state removed" {
 		t.Fatalf("first never-delivered cleanup lacks its exact successful non-retry receipt: %+v", latest)
 	}
+	if err := deployment.VerifyNeverDeliveredProof(resolved.DeploymentIdentity); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("successful full-reset plus durable audit must consume the exact proof, got: %v", err)
+	}
+	proofDir := neverDeliveredProofDirFor(t, resolved.DeploymentIdentity)
+	if _, err := os.Lstat(proofDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("successful full-reset must remove only its now-empty proof directory: %v", err)
+	}
 	if latestSuccessfulApplicationDestroyAudit(events, resolved) {
 		t.Fatal("never-delivered first cleanup must not qualify as a completed-destroy retry receipt")
+	}
+}
+
+func TestW138NeverDeliveredCleanupFailureRetainsProof(t *testing.T) {
+	root := t.TempDir()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	target := configureTestTarget(t)
+	targetStateRoot, err := deployment.TargetStateRoot(target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRepositorySQLApp(t, root)
+	gitInitRepo(t, root)
+	ctx := context.Background()
+	var out bytes.Buffer
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "demo-db", "--sql", "--workload-component", "demo-app"}, &out, &out); err != nil {
+		t.Fatalf("app init: %v", err)
+	}
+	resolved, err := resolveApplication(ctx, application.DefaultStore(), nil, "destroy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A malformed registry makes the existing provider-registry cleanup fail
+	// after application-state removal but before the success audit. It is an
+	// isolated fixture and must not consume the verified ownership witness.
+	registryPath := filepath.Join(targetStateRoot, "provider-registry.json")
+	if err := os.WriteFile(registryPath, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "destroy", "--yes"}, &out, &out); err == nil {
+		t.Fatal("destroy must report the provider-registry cleanup error")
+	}
+	if err := deployment.VerifyNeverDeliveredProof(resolved.DeploymentIdentity); err != nil {
+		t.Fatalf("failed full-reset cleanup must retain the exact proof: %v", err)
+	}
+}
+
+func TestW138NeverDeliveredAuditFailureRetainsProof(t *testing.T) {
+	root := t.TempDir()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	target := configureTestTarget(t)
+	targetStateRoot, err := deployment.TargetStateRoot(target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRepositorySQLApp(t, root)
+	gitInitRepo(t, root)
+	ctx := context.Background()
+	var out bytes.Buffer
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "demo-db", "--sql", "--workload-component", "demo-app"}, &out, &out); err != nil {
+		t.Fatalf("app init: %v", err)
+	}
+	resolved, err := resolveApplication(ctx, application.DefaultStore(), nil, "destroy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// evidence.Load still reads the existing audit file; Append then fails
+	// because its temporary-file path is occupied by a directory.
+	auditDir := filepath.Join(targetStateRoot, "evidence")
+	if err := os.MkdirAll(auditDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(auditDir, "audit.jsonl.tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "destroy", "--yes"}, &out, &out); err == nil {
+		t.Fatal("destroy must report the audit append error")
+	}
+	if err := deployment.VerifyNeverDeliveredProof(resolved.DeploymentIdentity); err != nil {
+		t.Fatalf("failed success audit must retain the exact proof: %v", err)
+	}
+}
+
+func TestW138NeverDeliveredForeignProofIsUnchanged(t *testing.T) {
+	root := t.TempDir()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	writeRepositorySQLApp(t, root)
+	gitInitRepo(t, root)
+	ctx := context.Background()
+	var out bytes.Buffer
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "demo-db", "--sql", "--workload-component", "demo-app"}, &out, &out); err != nil {
+		t.Fatalf("app init: %v", err)
+	}
+	resolved, err := resolveApplication(ctx, application.DefaultStore(), nil, "destroy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proofDir := neverDeliveredProofDirFor(t, resolved.DeploymentIdentity)
+	proofFile := filepath.Join(proofDir, resolved.DeploymentIdentity.Environment+".json")
+	foreign, err := deployment.NewDeploymentIdentity(resolved.DeploymentIdentity.Target, "00000000-0000-4000-8000-000000000000", "foreign-app", resolved.DeploymentIdentity.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignProof, err := json.Marshal(deployment.NeverDeliveredProof{
+		Version: 1, ApplicationID: foreign.ApplicationID, Application: foreign.Application,
+		Environment: foreign.Environment, Target: foreign.Target,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(proofFile, append(foreignProof, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(proofFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "destroy", "--yes"}, &out, &out); err == nil {
+		t.Fatal("destroy must fail closed on a foreign proof")
+	}
+	after, err := os.ReadFile(proofFile)
+	if err != nil {
+		t.Fatalf("foreign proof must remain in place after refusal: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatal("foreign proof bytes changed during refusal")
 	}
 }
 
