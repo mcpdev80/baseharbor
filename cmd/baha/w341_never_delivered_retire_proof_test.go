@@ -73,12 +73,10 @@ func neverDeliveredRetireFixture(t *testing.T) (resolvedApplication, string, str
 // contract: stop retains the ownership witness, and only the later confirmed
 // full reset consumes that same proof after its cleanup succeeds.
 func TestW341NeverDeliveredStopThenFullReset(t *testing.T) {
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, applicationStopModeKey{}, true)
 	resolved, proofDir, proofFile := neverDeliveredRetireFixture(t)
 
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "down", "--yes"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(t.Context(), []string{"app", "down", "--yes"}, &out, &out); err != nil {
 		t.Fatalf("never-delivered app down must return rc=0, got: %v\noutput:\n%s", err, out.String())
 	}
 
@@ -94,7 +92,7 @@ func TestW341NeverDeliveredStopThenFullReset(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "destroy", "--full-reset", "--yes"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(t.Context(), []string{"app", "destroy", "--full-reset", "--yes"}, &out, &out); err != nil {
 		t.Fatalf("confirmed full reset after never-delivered app down must succeed: %v\noutput:\n%s", err, out.String())
 	}
 	if err := deployment.VerifyNeverDeliveredProof(resolved.DeploymentIdentity); !errors.Is(err, os.ErrNotExist) {
