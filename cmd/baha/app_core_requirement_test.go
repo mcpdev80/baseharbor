@@ -134,9 +134,6 @@ func TestCapabilityRemovalPreservesSharedProviderOwnerAndOtherApp(t *testing.T) 
 	if err := application.ReconcileReferenceProviderRegistryAt(resolved.TargetStateRoot, second); err != nil {
 		t.Fatal(err)
 	}
-	if err := application.ReconcileReferenceProviderRegistryAt(resolved.TargetStateRoot, resolved.Manifest); err != nil {
-		t.Fatal(err)
-	}
 	store := capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}
 	registry, err := store.Load()
 	if err != nil {
@@ -153,9 +150,7 @@ func TestCapabilityRemovalPreservesSharedProviderOwnerAndOtherApp(t *testing.T) 
 	if initialBindings[first.ApplicationID] != sharedInstanceID || initialBindings[second.ApplicationID] != sharedInstanceID {
 		t.Fatalf("both consumers must share the same provider instance %q: %+v", sharedInstanceID, registry.Bindings)
 	}
-	first.Services.SQL = false
-	first = application.WithWorkloadComponents(first, "api")
-	if err := application.ReconcileReferenceProviderRegistryAt(resolved.TargetStateRoot, first); err != nil {
+	if err := application.ReconcileReferenceProviderRegistryAt(resolved.TargetStateRoot, resolved.Manifest); err != nil {
 		t.Fatal(err)
 	}
 	registry, err = store.Load()
