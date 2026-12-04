@@ -180,6 +180,24 @@ func TestUnpairedRestoreFromOtherFunction(t *testing.T) {
 	os.Setenv("BASEHARBOR_UNRELATED_FUNC", "value")
 }
 `
+	returnedClosureRestore := filepath.Join(root, "returned_closure_restore_test.go")
+	const returnedClosureRestoreSource = `package fixture
+
+import "os"
+
+func TestReturnedClosureRestoreDoesNotCoverLaterMutation() {
+	restoreBeforeReturn := func() {
+		previous, present := os.LookupEnv("BASEHARBOR_RETURNED_CLOSURE")
+		if present {
+			defer os.Setenv("BASEHARBOR_RETURNED_CLOSURE", previous)
+		} else {
+			defer os.Unsetenv("BASEHARBOR_RETURNED_CLOSURE")
+		}
+	}
+	restoreBeforeReturn()
+	os.Setenv("BASEHARBOR_RETURNED_CLOSURE", "changed after the closure returned")
+}
+`
 	helper := filepath.Join(root, "helper_test.go")
 	const helperSource = `package fixture
 
@@ -257,6 +275,7 @@ func TestTSetenv(t *testing.T) {
 		{lookupEnvUnconditionalRestore, lookupEnvUnconditionalRestoreSource, false},
 		{lookupEnvAfterMutation, lookupEnvAfterMutationSource, false},
 		{unrelatedFuncRestore, unrelatedFuncRestoreSource, false},
+		{returnedClosureRestore, returnedClosureRestoreSource, false},
 		{pairedDeferClosure, pairedDeferClosureSource, true},
 		{pairedCleanup, pairedCleanupSource, true},
 		{pairedTSetenv, pairedTSetenvSource, true},
@@ -583,7 +602,7 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 		// never a deferred restore.
 		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, false, nil, decl, fileCaptured)
 	case *ast.DeferStmt:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, true, nil, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, true, closure, decl, fileCaptured)
 	case *ast.ReturnStmt:
 		for _, expr := range value.Results {
 			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, fileCaptured)
@@ -600,7 +619,12 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 	case *ast.Ident, *ast.BasicLit:
 		return
 	case *ast.FuncLit:
-		checkRawSetenvCallsInBlock(t, fileSet, path, value.Body, restores, inRestore, value, decl, fileCaptured)
+		scopeRestores := restores
+		if !inRestore {
+			scope := &ast.FuncDecl{Body: value.Body}
+			scopeRestores = restoreKeysInFunction(scope, localCapturedKeys(scope), localLookupPresenceKeys(scope))
+		}
+		checkRawSetenvCallsInBlock(t, fileSet, path, value.Body, scopeRestores, inRestore, value, decl, fileCaptured)
 	case *ast.CallExpr:
 		if isRawSetenvCall(value) {
 			position := fileSet.Position(value.Pos())
@@ -640,6 +664,12 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 			}
 			for _, arg := range value.Args[1:] {
 				checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, false, closure, decl, fileCaptured)
+			}
+			return
+		}
+		if isCleanupCall(value) {
+			for _, arg := range value.Args {
+				checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, true, closure, decl, fileCaptured)
 			}
 			return
 		}
@@ -799,6 +829,13 @@ func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCapture
 			for _, body := range value.Body {
 				inspect(body)
 			}
+			return false
+		case *ast.FuncLit:
+			// A restore deferred inside a returned or completed closure belongs
+			// to that closure's execution scope. It cannot restore a later
+			// mutation in this enclosing function. Deferred and t.Cleanup
+			// callback literals are handled explicitly at their registration
+			// sites above; the checker builds their own scope when it visits them.
 			return false
 		case *ast.AssignStmt:
 			for _, expr := range value.Rhs {
