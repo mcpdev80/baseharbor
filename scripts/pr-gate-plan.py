@@ -1526,6 +1526,24 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
             selected.add('integration/static/public-contracts')
+        elif path == 'internal/capability/registry.go':
+            # 0428-351: the provider registry version loader is qualified by
+            # the application package regression and the existing Docker and
+            # Podman data-capabilities gates. Keep a standalone registry-only
+            # edit unresolved; the exact source is accepted only as part of
+            # the reviewed version-gate change set, with no directory fallback.
+            if len(paths) == 1 and path_status.get(path) == 'modified':
+                area = 'capability-implementation-unresolved'
+                require(CODE_CHECKS)
+                require(CAPABILITY_CHECKS)
+                unresolved.append(
+                    'provider/capability registry or lifecycle impact needs targeted qualification: '
+                    + path)
+            else:
+                area = 'capability-version-gate'
+                require(CODE_CHECKS)
+                selected.update(('atomic/docker/data-capabilities',
+                                 'atomic/podman/data-capabilities'))
         elif path.startswith('internal/capability/'):
             area = 'capability-implementation-unresolved'
             require(CODE_CHECKS)
@@ -1635,6 +1653,24 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.add('atomic/docker/lifecycle')
             selected.add('atomic/podman/lifecycle')
+        elif path in ('internal/application/backup_metadata.go',
+                      'internal/application/recovery_metadata.go',
+                      'internal/application/update_metadata.go'):
+            # 0428-351: these exact metadata loaders raise the shared typed
+            # version mismatch; package tests and the existing two data-
+            # capabilities release gates cover their loadability semantics.
+            area = 'application-state-version-gate'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
+        elif path == 'internal/application/provider_registry_test.go':
+            # This exact application regression exercises the provider-registry
+            # loader. Keep package tests and the existing data-capabilities
+            # gates; every other application path remains fail-closed below.
+            area = 'application-provider-registry-test'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
         elif path in APPLICATION_PENDING_OWNER_REVIEWED:
             area = 'application-pending-provider-owner-reconciliation'
             require(CODE_CHECKS)
@@ -1789,6 +1825,15 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                     or not control_plane_builder_digest_change(
                         repository, identifiers['target_base_sha'], identifiers['integration_sha'])):
                 unresolved.append('control-plane image change needs targeted build review: ' + path)
+        elif path in ('internal/devgateway/gateway.go',
+                      'internal/exposure/caddy.go'):
+            # #351's exact source declarations bind these two existing lifecycle
+            # implementations to Docker and Podman lifecycle. Keep the explicit
+            # route visible to the trusted planner so ordinary package fallback
+            # cannot consume the Candidate-added lifecycle declaration first.
+            # This is exact-path only; other package files remain unresolved.
+            area = 'candidate-lifecycle-source'
+            require(CODE_CHECKS)
         elif path.startswith('deploy/docker/'):
             area = 'docker-deployment-unresolved'
             require(CODE_CHECKS)
