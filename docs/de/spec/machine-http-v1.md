@@ -231,6 +231,23 @@ Runtime-Resource Discovery und konkrete Log/Exec-Implementierungen werden durch 
 
 Remote-Ausführung oder -Beobachtung erreicht ein Target nur über die von Core ausgewählte Target Access Provider-Grenze. Konsolen- und HTTP-Clients MÜSSEN sich NICHT direkt mit einer Target Access-Implementierung verbinden.
 
+## Routen zur Quellenübertragung
+
+Der Core stellt die folgenden Routen am Management-Listener bereit. Sie übertragen einen Quell-Snapshot in begrenzten, geordneten Datenblöcken in den dauerhaften Core-Speicher für Operationen.
+
+Alle Routen verwenden die gemeinsame Machine-Operator-Autorisierung für den unveränderlichen Selektor aus `application`, `target` und `environment`. Der Handler lehnt Klartext-HTTP vor der Routenausführung mit `426 Upgrade Required` ab. TLS-Anfragen ohne verifizierte Operator-Identität erhalten `401 Unauthorized`. Ein verifizierter Operator, dessen wirksame Richtlinie den angeforderten Selektor oder Vorgang ablehnt, erhält `403 Forbidden`; das ist von einer fehlenden verifizierten Identität zu unterscheiden.
+
+Die registrierten Routen sind `GET /api/v1/machine/source-transfers`, `POST /api/v1/machine/source-transfers`, `PUT /api/v1/machine/source-transfers/{id}` und `POST /api/v1/machine/source-transfers/{id}/commit`. `ServeHTTP` setzt die gemeinsamen Transport- und Identitätsprüfungen um. Die Registrierung steht in `internal/machinehttp/handler.go`; gezielte Statusprüfungen stehen in `internal/machinehttp/source_transfer_test.go`.
+
+| Methode | Pfad | Ergebnis |
+| --- | --- | --- |
+| `GET` | `/api/v1/machine/source-transfers` | Der aktuell gespeicherte Quell-Snapshot `{ "digest": "…" }`. `404`, wenn für den Selektor kein Snapshot gespeichert ist. |
+| `POST` | `/api/v1/machine/source-transfers` | Beginnt die Übertragung eines gültigen Manifests; liefert `{ "id": "32-hex", "missing": [ "…" ] }` mit `201 Created`. |
+| `PUT` | `/api/v1/machine/source-transfers/{id}` | Nimmt einen begrenzten, geordneten `{ "path", "offset", "data" }`-Datenblock an; liefert `{ "accepted": true }` mit `200 OK`. |
+| `POST` | `/api/v1/machine/source-transfers/{id}/commit` | Schließt die Übertragung mit leerem Request-Body ab; liefert `{ "digest": "…" }` mit `200 OK`. |
+
+Die GET-Route benötigt `target`, `application` und `environment` als Query-Parameter. Der `{id}`-Wert ist eine 32-stellige hexadezimale Transfer-ID. Beim Start muss `Manifest.Validate` erfolgreich sein; `missing` enthält die Einträge, die Core noch benötigt. Datenblöcke müssen in der erwarteten Reihenfolge eintreffen. Eine abweichende Reihenfolge führt zu einem Konflikt. Der Commit-Endpunkt lehnt einen nicht leeren Request-Body ab, damit der Client den geprüften Inhalt nicht ersetzen kann. Die Pagination der Liste ausstehender Transfer-Deltas ist im Vertrag Runtime List Pagination v1 (`docs/spec/runtime-list-pagination-v1.md`) beschrieben; die aktuelle Snapshot-Abfrage behält `{ digest }` bei.
+
 ## Interaktive Container-Terminal
 
 `POST /api/v1/machine/terminals` gibt ein begrenzter Terminal und liefert ein

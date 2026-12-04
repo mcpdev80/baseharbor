@@ -116,15 +116,28 @@ class ConservativeFallbackTests(unittest.TestCase):
                       result['unresolved_coverage'])
 
     def test_same_pr_coverage_adds_a_precise_source_route(self):
-        catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        trusted_catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
         source = 'internal/coreupdate/ha_spilo_compose.go'
-        catalog['components'].append({
+        # This test models a source with no trusted-base owner. The integrated
+        # catalog may already contain the route (for example after #1891), so
+        # remove only this exact row from the planner's trusted input too.
+        trusted_catalog['components'] = [row for row in trusted_catalog['components']
+                                         if row.get('path') != source]
+        candidate_catalog = copy.deepcopy(trusted_catalog)
+        candidate_catalog['components'].append({
             'id': 'source.internal_coreupdate_ha_spilo_compose_go',
             'path': source,
             'surfaces': ['source.gate.atomic.docker.data.capabilities'],
         })
-        result = planner.plan(changes(source), CATALOG, GATE_MAPPING, candidate_coverage=catalog)
-        self.assertEqual('resolved', result['coverage_status'])
+        with tempfile.TemporaryDirectory() as directory:
+            fixture_root = Path(directory)
+            (fixture_root / 'pr-gate-coverage.json').write_text(
+                json.dumps(trusted_catalog))
+            shutil.copy2(ROOT / 'validate-pr-gate-coverage.py', fixture_root)
+            with patch.object(planner, 'ROOT', fixture_root):
+                result = planner.plan(changes(source), CATALOG, GATE_MAPPING,
+                                      candidate_coverage=candidate_catalog)
+        self.assertEqual('resolved', result['coverage_status'], result)
         self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
 
     def test_unknown_product_is_rejected_not_falled_back(self):
