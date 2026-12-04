@@ -681,6 +681,66 @@ func TestMarkerDirectorySyncFailureBlocksLoadAndSave(t *testing.T) {
 	}
 }
 
+func TestSaveRepairsMissingMarkerBeforeReplacingExistingCanonical(t *testing.T) {
+	privateHome := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(filepath.Join(privateHome, ".config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setPrivateHome(t, privateHome)
+	cfgDir := t.TempDir()
+	if err := os.Chmod(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	legacy := seedWorldWritableLegacy(t)
+	legacyBefore, err := os.ReadFile(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := privateCanonicalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(canonical), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	original := []byte(`{"resolution":{"resolved_revision":"mig-1","source":{"kind":"local","location":"x"}},"config":` + testConfigJSON(t) + `}`)
+	if err := os.WriteFile(canonical, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(filepath.Dir(canonical), canonicalFrozenMarker)
+	state := ActiveState{
+		Resolution: Resolution{ResolvedRevision: "mig-2", Source: Source{Kind: "local", Location: "y"}},
+		Config:     parseConfigForTest(t),
+	}
+
+	withSyncDirFault(t, func() {
+		if err := SaveActive(state); err == nil {
+			t.Fatal("save must fail if the repaired marker is not durably synced")
+		}
+	})
+	afterFailure, err := os.ReadFile(canonical)
+	if err != nil || string(afterFailure) != string(original) {
+		t.Fatalf("failed marker durability changed canonical data: bytes-match=%v err=%v", string(afterFailure) == string(original), err)
+	}
+	if err := SaveActive(state); err != nil {
+		t.Fatalf("save after marker durability retry = %v", err)
+	}
+	if !frozenMarkerComplete(marker) {
+		t.Fatal("successful save must leave the once-only marker complete")
+	}
+	legacyAfter, err := os.ReadFile(legacy)
+	if err != nil || string(legacyAfter) != string(legacyBefore) {
+		t.Fatalf("save changed legacy source: bytes-match=%v err=%v", string(legacyAfter) == string(legacyBefore), err)
+	}
+	if err := os.Remove(canonical); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := LoadActiveOptional(); err != nil || ok {
+		t.Fatalf("load after canonical deletion = ok:%v err:%v, want not configured without legacy re-adoption", ok, err)
+	}
+}
+
 // TestMissingCanonicalMarkerSyncFailureDoesNotReadoptLegacy proves a marker
 // still prevents stale legacy re-adoption, and that a failed durability
 // confirmation is reported before that marker can be trusted.

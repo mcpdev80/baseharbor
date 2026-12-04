@@ -511,6 +511,19 @@ func SaveActive(state ActiveState) error {
 	if err := os.MkdirAll(filepath.Dir(canonical), 0o700); err != nil {
 		return fmt.Errorf("create organization config directory: %w", err)
 	}
+	// An existing canonical selection can be the data half of a migration
+	// whose marker write or final directory sync failed. Repair and durably
+	// confirm that once-only claim before replacing the selection; otherwise a
+	// later deletion could allow the stale world-writable source to be adopted.
+	if !adopted && !frozen {
+		if _, statErr := os.Lstat(canonical); statErr == nil {
+			if err := ensureFrozenMarker(filepath.Dir(canonical)); err != nil {
+				return fmt.Errorf("confirm frozen migration marker before save: %w", err)
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("inspect canonical organization selection %q before save: %w", canonical, statErr)
+		}
+	}
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode active organization configuration: %w", err)
