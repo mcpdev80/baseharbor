@@ -3049,17 +3049,6 @@
       "runtime_specific": false
     },
     {
-      "id": "source.internal_runtimeresourceapi_handler_go",
-      "path": "internal/runtimeresourceapi/handler.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities",
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "source.scripts.pr.planner.coverage",
       "path": "scripts/pr-gate-coverage.json",
       "surfaces": [
