@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 const StoreVersion = 1
@@ -44,7 +46,7 @@ func (s Store) Load() (Document, error) {
 		return Document{}, errors.New("external provider registry contains trailing data")
 	}
 	if doc.Version != StoreVersion {
-		return Document{}, fmt.Errorf("unsupported external provider registry version %d", doc.Version)
+		return Document{}, shared.NewVersionMismatch("external provider registry", doc.Version, StoreVersion)
 	}
 	if err := validateStoreRegistrations(doc.Registrations); err != nil {
 		return Document{}, err
