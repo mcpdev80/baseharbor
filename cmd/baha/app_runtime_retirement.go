@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"path/filepath"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
-	"io"
 )
 
 // verifyOwnershipWhenNoDeploymentRecord reports whether the current destroy is
@@ -51,11 +51,11 @@ func (e *applicationDestroyExecution) verifyOwnershipWhenNoDeploymentRecord(_ co
 	if stored.ApplicationID != e.resolved.DeploymentIdentity.ApplicationID || stored.ApplicationID != e.resolved.Manifest.ApplicationID {
 		return false, fmt.Errorf("cannot verify application ownership for destroy: application identity mismatch")
 	}
-	// The identity alone does not prove an absence of previously created runtime.
-	// A persisted deployment consumes this one-shot proof before it is written.
-	// Missing record without the proof may be a lost/corrupt deployment record.
-	if err := deployment.VerifyNeverDeliveredProof(e.resolved.DeploymentIdentity); err != nil {
-		return false, fmt.Errorf("cannot establish never-delivered state (existing runtime may require recovery): %w", err)
+	// The repository identity does not prove that the selected Target never
+	// received a runtime. Require the exact one-shot witness; missing, corrupt
+	// and mismatched proofs all keep destroy fail-closed.
+	if proofErr := deployment.VerifyNeverDeliveredProof(e.resolved.DeploymentIdentity); proofErr != nil {
+		return false, fmt.Errorf("cannot establish never-delivered state (existing runtime may require recovery): %w", proofErr)
 	}
 	return true, nil
 }

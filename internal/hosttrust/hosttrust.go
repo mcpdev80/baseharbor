@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 const stateVersion = 1
@@ -402,7 +404,7 @@ func loadState(stateDir string) (State, error) {
 		return State{}, fmt.Errorf("decode host trust ownership state: %w", err)
 	}
 	if state.Version != stateVersion {
-		return State{}, fmt.Errorf("unsupported host trust state version %d", state.Version)
+		return State{}, shared.NewVersionMismatch("host trust state", state.Version, stateVersion)
 	}
 	return state, nil
 }

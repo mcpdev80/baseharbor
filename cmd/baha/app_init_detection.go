@@ -74,6 +74,11 @@ func detectAppProject(root string) (appProjectDetection, error) {
 			return appProjectDetection{}, err
 		}
 		d.WorkloadProtocols = analysis.WorkloadProtocols
+		// A positive (detected) compose messaging service such as RabbitMQ is
+		// preselected with its detected name, mirroring SQL/cache. Only the
+		// compose-classified messaging services are carried here, so an
+		// ambiguous or unrouted service never becomes a guessed default.
+		d.MessagingQueueInstances = append(d.MessagingQueueInstances, analysis.MessagingServices...)
 		policies, err := repositoryinspect.ReadComposeSecretSourcePolicies(root, d.Compose)
 		if err != nil {
 			return appProjectDetection{}, err
@@ -174,6 +179,15 @@ func detectAppProject(root string) (appProjectDetection, error) {
 			}
 		case "logs":
 			d.LogsSuggested = d.LogsSuggested || detected || suggested
+		case "messaging.queue":
+			// A detected messaging queue (for example RabbitMQ) declared via an
+			// AMQP/RABBITMQ binding carries its intent name. Only a positively
+			// identified (ConfidenceDetected) finding with a concrete name is
+			// carried: a nameless or suggested message leaves the selection
+			// optional and un-guessed (see 0428-291).
+			if detected && finding.Name != "" {
+				d.MessagingQueueInstances = append(d.MessagingQueueInstances, finding.Name)
+			}
 		case "runtime-api":
 			d.RuntimeAPI = d.RuntimeAPI || detected
 		}
@@ -181,6 +195,7 @@ func detectAppProject(root string) (appProjectDetection, error) {
 	d.EnvFiles = uniqueSorted(d.EnvFiles)
 	d.SQLInstances = uniqueSorted(d.SQLInstances)
 	d.CacheInstances = uniqueSorted(d.CacheInstances)
+	d.MessagingQueueInstances = uniqueSorted(d.MessagingQueueInstances)
 	d.OTLPSignals = uniqueSorted(d.OTLPSignals)
 	for capabilityID, operations := range d.RuntimePermissions {
 		d.RuntimePermissions[capabilityID] = uniqueSorted(operations)
@@ -472,12 +487,33 @@ func composeTargetPort(value string) (int, bool) {
 	return port, true
 }
 
-func runtimePermissionServices(reader *bufio.Reader, out io.Writer, workloadServices []string) ([]string, error) {
+func runtimePermissionServices(reader *bufio.Reader, out io.Writer, workloadServices []string, operations []string) ([]string, error) {
 	if len(workloadServices) == 0 {
 		return nil, errors.New("runtime capability permissions require an application workload service")
 	}
 	if len(workloadServices) == 1 {
 		return append([]string(nil), workloadServices...), nil
+	}
+	// runtime.create is a least-privilege, attribution-bound operation. A single
+	// detected workload can be scoped directly; when several workload services
+	// are possible, require an affirmative choice of exactly one instead of
+	// granting every service by default (0428-291).
+	if runtimePermissionRequiresAttribution(operations) {
+		services := uniqueSorted(workloadServices)
+		fmt.Fprintln(out, "Detected S3 runtime.create needs an explicit single-service authorization.")
+		fmt.Fprintln(out, "Choose exactly one workload service to receive runtime.create:")
+		for i, service := range services {
+			fmt.Fprintf(out, "  %d. %s\n", i+1, service)
+		}
+		value, err := promptLine(reader, out, "Authorized workload service number (required; no default)", "")
+		if err != nil {
+			return nil, err
+		}
+		choice, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || choice < 1 || choice > len(services) {
+			return nil, errors.New("runtime.create requires an explicit selection of exactly one workload service")
+		}
+		return []string{services[choice-1]}, nil
 	}
 	value, err := promptLine(reader, out, "Workload services allowed to use detected Runtime API operations (comma-separated)", strings.Join(workloadServices, ","))
 	if err != nil {
@@ -494,6 +530,20 @@ func runtimePermissionServices(reader *bufio.Reader, out io.Writer, workloadServ
 		}
 	}
 	return selected, nil
+}
+
+// runtimePermissionRequiresAttribution reports whether any of the runtime
+// operations requires least-privilege, observed-consumer attribution. Only
+// runtime.create is attribution-bound today: it must land on the single
+// workload service that actually observed the runtime API, never default to all
+// selected workload services.
+func runtimePermissionRequiresAttribution(operations []string) bool {
+	for _, operation := range operations {
+		if operation == "runtime.create" {
+			return true
+		}
+	}
+	return false
 }
 
 func quickNamedInstances(detected []string) []string {

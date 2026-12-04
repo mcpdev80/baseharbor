@@ -18,4 +18,10 @@ Die Linux-amd64/-arm64-Artefakte sind in `.goreleaser.yaml` definiert. Die [Ver�
 
 Für eine neue Plattform müssen Lifecycle, Security, Ownership, Recovery und Cleanup auf der konkreten Host-/Runner-Kombination nachgewiesen werden. Browser-Versionen benötigen eigene UI- und Authentifizierungsnachweise.
 
+Lifecycle-Befehle verwenden unter Linux amd64 einen eingebetteten Test für
+prozessübergreifende Sperren. Auf anderen Plattformen wird der Test bei Bedarf
+gebaut. Dazu muss Go in der Laufzeitumgebung von `baha` über `PATH` erreichbar
+sein. Befehle, die den Test benötigen, brechen ab, wenn er sich nicht bauen oder
+ausführen lässt.
+
 Die Companion-Repositories sind optionale Implementierungen hinter den Core-eigenen Verträgen: Die Console greift niemals direkt auf eine Runtime oder den Node-Connector zu. Der Connector führt ausschließlich begrenzte, durch den Core ausgewählte und autorisierte Operationen aus. Gewünschter Zustand, Autorisierung, Platzierung und Reconciliation verbleiben im Core. Eigene Repository-CI genügt daher nicht als Freigabe für BaseHarbor.

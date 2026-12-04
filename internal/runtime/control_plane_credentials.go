@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 type ControlPlaneCredentials struct {
@@ -130,7 +132,7 @@ func LoadControlPlaneCredentialRotation(files Files) (ControlPlaneCredentialRota
 		return ControlPlaneCredentialRotationState{}, false, fmt.Errorf("decode control-plane credential rotation state: %w", err)
 	}
 	if state.Version != 1 {
-		return ControlPlaneCredentialRotationState{}, false, fmt.Errorf("unsupported control-plane credential rotation state version %d", state.Version)
+		return ControlPlaneCredentialRotationState{}, false, shared.NewVersionMismatch("control-plane credential rotation state", state.Version, 1)
 	}
 	switch state.Phase {
 	case ControlPlaneRotationPrepared, ControlPlaneRotationProjected, ControlPlaneRotationVerified, ControlPlaneRotationRetired:
@@ -151,7 +153,7 @@ func SaveControlPlaneCredentialRotation(files Files, state ControlPlaneCredentia
 		state.Version = 1
 	}
 	if state.Version != 1 {
-		return fmt.Errorf("unsupported control-plane credential rotation state version %d", state.Version)
+		return shared.NewVersionMismatch("control-plane credential rotation state", state.Version, 1)
 	}
 	switch state.Phase {
 	case ControlPlaneRotationPrepared, ControlPlaneRotationProjected, ControlPlaneRotationVerified, ControlPlaneRotationRetired:
