@@ -12,6 +12,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/apierror"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 	"github.com/mcpdev80/baseharbor/internal/targetaccess"
 	"go.yaml.in/yaml/v3"
 )
@@ -329,7 +330,7 @@ func decodeConfig(data []byte) (Config, error) {
 		return Config{}, fmt.Errorf("parse BaseHarbor config: %w", err)
 	}
 	if cfg.Version != ConfigVersion {
-		return Config{}, fmt.Errorf("unsupported BaseHarbor config version %d", cfg.Version)
+		return Config{}, shared.NewVersionMismatch("BaseHarbor config", cfg.Version, ConfigVersion)
 	}
 	if cfg.Access == nil {
 		cfg.Access = map[string]AccessDefinition{}
@@ -395,7 +396,7 @@ func (c Config) saveAt(path string, revalidate func() error) error {
 
 func (c Config) Validate() error {
 	if c.Version != ConfigVersion {
-		return fmt.Errorf("unsupported BaseHarbor config version %d", c.Version)
+		return shared.NewVersionMismatch("BaseHarbor config", c.Version, ConfigVersion)
 	}
 	for name, access := range c.Access {
 		if err := ValidateTargetName(name); err != nil {
