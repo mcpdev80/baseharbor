@@ -2303,15 +2303,72 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             if candidate_coverage is not None:
                 # Candidate additions may offer routes only for sources that
                 # have no trusted-base owner; they cannot extend or replace
-                # surfaces already assigned by the trusted catalog.
+                # surfaces already assigned by the trusted catalog. Ordinary
+                # package-discovered tests may opt into a native route when a
+                # new exact candidate row maps that changed test in this PR.
                 candidate_sources = [path for path in source_unowned
                                      if path in catalog_paths]
+                # Preserve the existing additive validation path for every
+                # source component. The extra eligibility/tree checks below
+                # apply only to newly registered ordinary Go test mappings.
                 coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements,
                     candidate_sources)
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
+                trusted_component_paths = {
+                    row['path'] for row in coverage.get('components', [])
+                    if isinstance(row, dict) and isinstance(row.get('path'), str)
+                }
+                candidate_added_paths = {
+                    row['path'] for row in candidate_coverage['components']
+                    if isinstance(row, dict) and isinstance(row.get('path'), str)
+                    and row['path'] not in trusted_component_paths
+                }
+                ordinary_test_sources = {
+                    path for path in unowned
+                    if (path in catalog_paths
+                        and path.startswith(('cmd/', 'internal/'))
+                        and path.endswith('_test.go')
+                        and not path.endswith(('_native_test.go',
+                                               '_integration_test.go',
+                                               '_acceptance_test.go'))
+                        and path not in source_unowned
+                        and changed_statuses.get(path) in ('added', 'modified'))
+                }
+                candidate_test_paths = {
+                    path for path in candidate_added_paths
+                    if path.startswith(('cmd/', 'internal/'))
+                    and path.endswith('_test.go')
+                    and not path.endswith(('_native_test.go',
+                                           '_integration_test.go',
+                                           '_acceptance_test.go'))
+                }
+                unmatched_test_paths = sorted(
+                    candidate_test_paths - ordinary_test_sources)
+                if unmatched_test_paths:
+                    raise ValueError(
+                        'invalid additive candidate coverage: source mappings must '
+                        'match an added or modified unowned source in this candidate: '
+                        + ', '.join(unmatched_test_paths))
+                candidate_test_sources = sorted(candidate_test_paths)
+                if candidate_test_sources:
+                    candidate_present = _candidate_tree_paths(
+                        repository, diff.get('head_sha'), candidate_test_sources)
+                    missing_candidate_sources = sorted(
+                        set(candidate_test_sources) - candidate_present)
+                    if missing_candidate_sources:
+                        raise ValueError(
+                            'invalid additive candidate coverage: mapped test is '
+                            'absent from the exact candidate tree: '
+                            + ', '.join(missing_candidate_sources))
+                    coverage = candidate_source_additions(
+                        coverage, candidate_coverage, [], requirements,
+                        candidate_test_sources)
+                    covered, unowned = _coverage_module().resolve_covered_gates(
+                        catalog_paths, coverage, statuses)
+                    source_unowned = _coverage_module().runtime_unowned(unowned)
             mapped = set(paths) - set(unowned)
             package_tests = {p for p in unowned if p.startswith(('cmd/', 'internal/'))
                              and p.endswith('_test.go') and p not in source_unowned}
