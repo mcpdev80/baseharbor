@@ -2030,6 +2030,49 @@ def auto_package_source(path, status=None, *, target_base_sha=None, repository='
     return True
 
 
+# These two provider-plan implementation files have a card-reviewed,
+# runtime-specific Docker+Podman Data-Capabilities impact. Keep this policy
+# path-exact: neighboring coreupdate sources continue through the ordinary
+# package fallback or their own explicit classification.
+TRUSTED_COREUPDATE_RUNTIME_SOURCE_ROWS = (
+    {
+        'id': 'source.internal_coreupdate_plan_go',
+        'path': 'internal/coreupdate/plan.go',
+        'surfaces': ['source.gate.atomic.docker.data.capabilities',
+                     'source.gate.atomic.podman.data.capabilities'],
+        'runtime_specific': True,
+    },
+    {
+        'id': 'source.internal_coreupdate_ha_spilo_compose_go',
+        'path': 'internal/coreupdate/ha_spilo_compose.go',
+        'surfaces': ['source.gate.atomic.docker.data.capabilities',
+                     'source.gate.atomic.podman.data.capabilities'],
+        'runtime_specific': True,
+    },
+)
+
+
+def add_trusted_coreupdate_runtime_sources(coverage, changed_statuses):
+    """Apply exact trusted runtime classifications for the version-plan files."""
+    rows = [dict(row) for row in coverage.get('components', [])]
+    by_path = {row.get('path'): row for row in rows if isinstance(row, dict)}
+    by_id = {row.get('id'): row for row in rows if isinstance(row, dict)}
+    additions = []
+    for row in TRUSTED_COREUPDATE_RUNTIME_SOURCE_ROWS:
+        if changed_statuses.get(row['path']) != 'modified' or row['path'] in by_path:
+            continue
+        existing = by_id.get(row['id'])
+        if existing is not None:
+            raise ValueError('trusted Core update source ID collides with another catalog path: '
+                             + row['id'])
+        additions.append(dict(row))
+    if not additions:
+        return coverage
+    updated = dict(coverage)
+    updated['components'] = rows + additions
+    return updated
+
+
 def has_generic_planner_route(path, reasons):
     """Permit package fallback only for the planner's generic catch-alls."""
     labels = [reason[len(path) + 2:] for reason in reasons
@@ -2216,13 +2259,6 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         _base_catalog_document(target_base, repository))
                     statuses.update((p, 'deleted') for p in pending
                                     if _covered_by_catalog(p, base_roots))
-            # Start with exact trusted ownership. The package fallback applies
-            # only to otherwise-unowned product sources that reached one of
-            # the planner's generic catch-alls; it never overrides a catalog
-            # row or a path-specific impact rule.
-            _, initially_unowned = _coverage_module().resolve_covered_gates(
-                paths, coverage, statuses)
-            initial_source_unowned = _coverage_module().runtime_unowned(initially_unowned)
             changed_statuses = {
                 change.get(key): change.get('status')
                 for change in diff.get('changes', [])
@@ -2230,6 +2266,18 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 for key in ('path', 'new_path')
                 if isinstance(change.get(key), str)
             }
+            # The exact Core update sources below are owned by this trusted
+            # policy, so the ordinary package fallback cannot absorb them
+            # before their two-runtime gate mapping is selected.
+            coverage = add_trusted_coreupdate_runtime_sources(
+                coverage, changed_statuses)
+            # Start with exact trusted ownership. The package fallback applies
+            # only to otherwise-unowned product sources that reached one of
+            # the planner's generic catch-alls; it never overrides a catalog
+            # row or a path-specific impact rule.
+            _, initially_unowned = _coverage_module().resolve_covered_gates(
+                paths, coverage, statuses)
+            initial_source_unowned = _coverage_module().runtime_unowned(initially_unowned)
             auto_sources = {
                 path for path in initial_source_unowned
                 if auto_package_source(
