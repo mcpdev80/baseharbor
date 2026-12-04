@@ -3177,13 +3177,7 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 return result.stdout.strip()
 
-            if subprocess.run(['git', '-C', str(root), 'cat-file', '-e',
-                               f'{base}^{{commit}}'], capture_output=True).returncode:
-                origin = subprocess.run(
-                    ['git', '-C', str(source_repo), 'remote', 'get-url', 'origin'],
-                    text=True, capture_output=True, check=True).stdout.strip()
-                git('remote', 'set-url', 'origin', origin)
-                git('fetch', '--no-tags', 'origin', base)
+            git('cat-file', '-e', f'{base}^{{commit}}')
             git('checkout', '--detach', base)
             git('config', 'user.name', 'candidate fixture')
             git('config', 'user.email', 'candidate@example.invalid')
