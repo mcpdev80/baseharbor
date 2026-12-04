@@ -129,12 +129,42 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 }
 
 func seedPersesKeycloakSignal(t *testing.T, m application.Manifest, id string) {
+	seedPersesKeycloakSignalAt(t, m, id, "keycloak:9000", "/metrics")
+}
+
+func seedPersesKeycloakSignalAt(t *testing.T, m application.Manifest, id, target, path string) {
 	t.Helper()
 	if err := observability.Update(observability.MetricsSource{
 		ID: id, Provider: capability.ProviderKeycloak, Class: observability.SourcePlatformProvider,
-		Scope: capability.ScopeShared, OwnerApplication: m.Name, Target: "keycloak:9000", Path: "/metrics",
+		Scope: capability.ScopeShared, OwnerApplication: m.Name, Target: target, Path: path,
 	}); err != nil {
 		t.Fatalf("seed target-owned Keycloak signal: %v", err)
+	}
+}
+
+func TestPersesDashboardSourceReducerFailsClosed(t *testing.T) {
+	cases := []struct {
+		name    string
+		sources []struct{ id, target, path string }
+	}{
+		{name: "missing"},
+		{name: "wrong target", sources: []struct{ id, target, path string }{{"keycloak:wrong-target", "foreign-keycloak:9000", "/metrics"}}},
+		{name: "multiple owner sources", sources: []struct{ id, target, path string }{
+			{"keycloak:own-target", "keycloak:9000", "/metrics"},
+			{"keycloak:second-target", "foreign-keycloak:9000", "/metrics"},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+			m := application.New("perses-reducer-"+strings.ReplaceAll(tc.name, " ", "-"), "dev", true, false, false)
+			for _, source := range tc.sources {
+				seedPersesKeycloakSignalAt(t, m, source.id, source.target, source.path)
+			}
+			if got := keycloakMetricsSourceID(m); got != "" {
+				t.Fatalf("source reducer = %q, want fail-closed empty result for %s", got, tc.name)
+			}
+		})
 	}
 }
 

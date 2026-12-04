@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -182,19 +183,21 @@ func keycloakMetricsSourceID(m application.Manifest) string {
 	if err != nil {
 		return ""
 	}
-	var id string
+	var match *observability.MetricsSource
 	for _, source := range sources {
-		if source.Provider != capability.ProviderKeycloak ||
-			source.OwnerApplication != m.Name ||
-			source.Target != "keycloak:9000" || source.Path != "/metrics" {
+		if source.Provider != capability.ProviderKeycloak || source.OwnerApplication != m.Name {
 			continue
 		}
-		if id != "" {
+		if match != nil {
 			return ""
 		}
-		id = source.ID
+		candidate := source
+		match = &candidate
 	}
-	return id
+	if match == nil || match.Target != "keycloak:9000" || match.Path != "/metrics" {
+		return ""
+	}
+	return match.ID
 }
 
 // keycloakTargetAuthorized reports whether a real Keycloak provider placement
