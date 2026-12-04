@@ -68,6 +68,54 @@ class GoUnitShardTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "required-not-passed"):
                 shards.cli("cli-1")
 
+    def test_cli_shard_emits_per_test_executed_pass_skip_ledger(self):
+        names = sorted(shards.REQUIRED_CLIENT_TESTS | {f"TestExtra{i}" for i in range(40)})
+        with patch.object(shards, "owner_loan_cohort", return_value=set()):
+            chosen = shards.selected_tests(names, "cli-2")
+        # At least one required client test must be in this shard to prove a
+        # directly verifiable per-test pass line for one concrete test.
+        self.assertTrue(shards.REQUIRED_CLIENT_TESTS & set(chosen))
+        # Skip one non-required test so the ledger shows both a pass and a skip
+        # while the fail-closed required-not-passed guard stays satisfied.
+        extra = [n for n in chosen if n not in shards.REQUIRED_CLIENT_TESTS]
+        self.assertTrue(extra)
+        skip_name = sorted(extra)[0]
+        events = []
+        for name in chosen:
+            events.extend((
+                {"Action": "run", "Test": name},
+                {"Action": "pass" if name != skip_name else "skip", "Test": name},
+            ))
+        listed = subprocess.CompletedProcess(["go"], 0, stdout="\n".join(names))
+        execution = subprocess.CompletedProcess(["go"], 0, stdout="\n".join(map(json.dumps, events)))
+        with patch.object(shards, "owner_loan_cohort", return_value=set()), patch.object(shards, "run", side_effect=[listed, execution]):
+            with patch("builtins.print") as printed:
+                shards.cli("cli-2")
+        ledger = "\n".join(call.args[0] for call in printed.call_args_list)
+        self.assertIn("shard-test-out:BEGIN", ledger)
+        self.assertIn("shard-test-out:END", ledger)
+        self.assertIn(f"shard-test-out {skip_name} skip", ledger)
+        self.assertIn(f"shard-test-out {chosen[0]} pass", ledger)
+        self.assertEqual(ledger.count("shard-test-out "), len(chosen))
+
+    def test_cli_shard_ledger_lists_pass_for_executed_test(self):
+        names = sorted(shards.REQUIRED_CLIENT_TESTS | {"TestOnlySelected"})
+        with patch.object(shards, "owner_loan_cohort", return_value=set()):
+            chosen = shards.selected_tests(names, "cli-3")
+        events = []
+        for name in chosen:
+            events.extend((
+                {"Action": "run", "Test": name},
+                {"Action": "pass", "Test": name},
+            ))
+        listed = subprocess.CompletedProcess(["go"], 0, stdout="\n".join(names))
+        execution = subprocess.CompletedProcess(["go"], 0, stdout="\n".join(map(json.dumps, events)))
+        with patch.object(shards, "owner_loan_cohort", return_value=set()), patch.object(shards, "run", side_effect=[listed, execution]):
+            with patch("builtins.print") as printed:
+                shards.cli("cli-3")
+        ledger = "\n".join(call.args[0] for call in printed.call_args_list)
+        self.assertIn("shard-test-out TestOnlySelected pass", ledger)
+
     def test_non_cli_inventory_excludes_cli_but_keeps_all_other_packages(self):
         listed = subprocess.CompletedProcess(["go"], 0, stdout="\n".join((
             "github.com/mcpdev80/baseharbor/cmd/baha",
