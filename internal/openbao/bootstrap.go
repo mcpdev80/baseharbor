@@ -21,6 +21,16 @@ const (
 	adminFileName   = "openbao-admin.env"
 	recoveryVersion = 1
 
+	// This narrowly-scoped Podman exec workaround is bound to the exact
+	// immutable OpenBao 2.7.1 image verified in the failing hosted run. Its OCI
+	// passwd entry is openbao:100:1000; other image identities keep the normal
+	// named-user path and fail closed if Podman's host-side lookup fails.
+	podmanOpenBaoImageReference = "docker.io/openbao/openbao:2.7.1"
+	podmanOpenBaoImageID        = "8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5"
+	podmanOpenBaoImageDigest    = "docker.io/openbao/openbao@sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf"
+	podmanOpenBaoConfiguredUser = "openbao"
+	podmanOpenBaoExecUser       = "100:1000"
+
 	// memberRestartAttempts bounds how often the Unseal path re-probes an HA
 	// member that answers its in-container seal-status probe with a transport
 	// error during the control-plane restart race window. The per-attempt
@@ -110,6 +120,12 @@ type Executor interface {
 	ExecProjectInput(ctx context.Context, project, composeFile, envFile string, input []byte, service string, args ...string) (string, error)
 }
 
+type podmanOpenBaoExecExecutor interface {
+	Kind() bhruntime.ProviderKind
+	ProjectServiceImageIdentity(context.Context, string, string) (bhruntime.ImageIdentity, error)
+	ExecVerifiedContainerAs(context.Context, string, string, bhruntime.ImageIdentity, string, ...string) (string, error)
+}
+
 func projectNameForFiles(files bhruntime.Files) string {
 	if strings.TrimSpace(files.Project) != "" {
 		return files.Project
@@ -191,7 +207,13 @@ func probeMemberState(ctx context.Context, executor Executor, files bhruntime.Fi
 		"exit \"$code\""
 	for attempt := 1; ; attempt++ {
 		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		out, err := executor.ExecProject(probeCtx, projectNameForFiles(files), files.Compose, files.Env, member, "sh", "-c", script)
+		project := projectNameForFiles(files)
+		out, err := executor.ExecProject(probeCtx, project, files.Compose, files.Env, member, "sh", "-c", script)
+		if err != nil && isPodmanOpenBaoUserLookupError(err) {
+			if override, identity, ok := verifiedPodmanOpenBaoExecUser(probeCtx, executor, files, member); ok {
+				out, err = override.ExecVerifiedContainerAs(probeCtx, project, member, identity, podmanOpenBaoExecUser, "sh", "-c", script)
+			}
+		}
 		cancel()
 		var state State
 		if err != nil {
@@ -216,6 +238,38 @@ func probeMemberState(ctx context.Context, executor Executor, files bhruntime.Fi
 		}
 		return state, nil
 	}
+}
+
+func isPodmanOpenBaoUserLookupError(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unable to find user openbao")
+}
+
+func verifiedPodmanOpenBaoExecUser(ctx context.Context, executor Executor, files bhruntime.Files, member string) (podmanOpenBaoExecExecutor, bhruntime.ImageIdentity, bool) {
+	provider, ok := executor.(podmanOpenBaoExecExecutor)
+	if !ok || provider.Kind() != bhruntime.ProviderPodman {
+		return nil, bhruntime.ImageIdentity{}, false
+	}
+	ownedMember := false
+	for _, candidate := range files.OpenBaoMembers() {
+		if candidate == member {
+			ownedMember = true
+			break
+		}
+	}
+	if !ownedMember {
+		return nil, bhruntime.ImageIdentity{}, false
+	}
+	identity, err := provider.ProjectServiceImageIdentity(ctx, projectNameForFiles(files), member)
+	if err != nil {
+		return nil, bhruntime.ImageIdentity{}, false
+	}
+	if identity.ContainerID == "" || !identity.Running || identity.Reference != podmanOpenBaoImageReference ||
+		strings.TrimPrefix(identity.ImageID, "sha256:") != podmanOpenBaoImageID ||
+		identity.Digest != podmanOpenBaoImageDigest || identity.ConfiguredUser != podmanOpenBaoConfiguredUser ||
+		identity.MasksEtc || identity.MasksPasswd {
+		return nil, bhruntime.ImageIdentity{}, false
+	}
+	return provider, identity, true
 }
 
 func AdminCredentialsPath(files bhruntime.Files) string {

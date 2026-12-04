@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 )
@@ -452,6 +453,8 @@ type runtimeContainerState struct {
 
 const runtimeContainerInspectTemplate = `{{.Id}}|{{.Name}}|{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "io.podman.compose.project" }}|{{ index .Config.Labels "com.docker.compose.service" }}|{{ index .Config.Labels "io.podman.compose.service" }}|{{json .State}}`
 
+const projectServiceImageIdentityInspectTemplate = `{{json .Id}}{{"\n"}}{{json .Config.Image}}{{"\n"}}{{json .Image}}{{"\n"}}{{json .Config.User}}{{"\n"}}{{range .Mounts}}{{json .Destination}}{{"\n"}}{{end}}`
+
 func (c Compose) ListRuntimeContainers(ctx context.Context) ([]RuntimeContainer, error) {
 	out, err := c.directOutput(ctx, "container", "ls", "-aq")
 	if err != nil {
@@ -524,26 +527,57 @@ func (c Compose) ProjectServiceImageIdentity(ctx context.Context, project, servi
 	if err != nil {
 		return ImageIdentity{}, err
 	}
-	containerName := ""
+	var selected RuntimeContainer
+	matchCount := 0
 	for _, container := range containers {
 		if container.Project == project && container.Service == service {
-			containerName = container.Name
-			break
+			selected = container
+			matchCount++
 		}
 	}
-	if containerName == "" {
+	if matchCount == 0 || selected.ID == "" {
 		return ImageIdentity{}, fmt.Errorf("service %s is not realized in project %s", service, project)
 	}
-	out, err := c.directOutput(ctx, "container", "inspect", "--format", `{{.Config.Image}}|{{.Image}}`, containerName)
+	if matchCount != 1 {
+		return ImageIdentity{}, fmt.Errorf("service %s has multiple runtime containers in project %s", service, project)
+	}
+	out, err := c.directOutput(ctx, "container", "inspect", "--format", projectServiceImageIdentityInspectTemplate, selected.ID)
 	if err != nil {
 		return ImageIdentity{}, fmt.Errorf("inspect image identity for %s/%s: %w", project, service, err)
 	}
-	parts := strings.SplitN(strings.TrimSpace(out), "|", 2)
-	if len(parts) != 2 {
+	parts := strings.Split(strings.TrimSpace(out), "\n")
+	if len(parts) < 4 {
 		return ImageIdentity{}, errors.New("runtime returned invalid container image identity")
 	}
-	identity := ImageIdentity{Reference: strings.TrimSpace(parts[0]), ImageID: strings.TrimSpace(parts[1])}
-	if identity.ImageID == "" {
+	identity := ImageIdentity{
+		ContainerID: selected.ID,
+		Running:     selected.Running,
+	}
+	if err := json.Unmarshal([]byte(parts[0]), &identity.ContainerID); err != nil || identity.ContainerID != selected.ID {
+		return ImageIdentity{}, errors.New("runtime returned invalid container image identity")
+	}
+	if err := json.Unmarshal([]byte(parts[1]), &identity.Reference); err != nil {
+		return ImageIdentity{}, errors.New("runtime returned invalid container image reference")
+	}
+	if err := json.Unmarshal([]byte(parts[2]), &identity.ImageID); err != nil {
+		return ImageIdentity{}, errors.New("runtime returned invalid container image ID")
+	}
+	if err := json.Unmarshal([]byte(parts[3]), &identity.ConfiguredUser); err != nil {
+		return ImageIdentity{}, errors.New("runtime returned invalid configured container user")
+	}
+	for _, encodedDestination := range parts[4:] {
+		var destination string
+		if err := json.Unmarshal([]byte(encodedDestination), &destination); err != nil {
+			return ImageIdentity{}, errors.New("runtime returned invalid container mount destination")
+		}
+		switch path.Clean(destination) {
+		case "/etc":
+			identity.MasksEtc = true
+		case "/etc/passwd":
+			identity.MasksPasswd = true
+		}
+	}
+	if identity.Reference == "" || identity.ImageID == "" {
 		return ImageIdentity{}, errors.New("runtime returned empty container image identity")
 	}
 	digests, err := c.directOutput(ctx, "image", "inspect", "--format", `{{range .RepoDigests}}{{.}}{{"\n"}}{{end}}`, identity.ImageID)

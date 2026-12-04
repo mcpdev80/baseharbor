@@ -99,9 +99,14 @@ type RuntimeContainer struct {
 }
 
 type ImageIdentity struct {
-	Reference string
-	ImageID   string
-	Digest    string
+	ContainerID    string
+	Reference      string
+	ImageID        string
+	Digest         string
+	ConfiguredUser string
+	MasksEtc       bool
+	MasksPasswd    bool
+	Running        bool
 }
 
 type PublishedPort struct {

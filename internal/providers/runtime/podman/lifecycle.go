@@ -10,6 +10,12 @@ import (
 	"strings"
 )
 
+const (
+	verifiedOpenBaoImageReference = "docker.io/openbao/openbao:2.7.1"
+	verifiedOpenBaoImageID        = "8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5"
+	verifiedOpenBaoImageDigest    = "docker.io/openbao/openbao@sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf"
+)
+
 // PodmanProvider is the first-party Podman Runtime Provider. Repository Compose
 // remains an input/source format, while realization is owned by Quadlet and the
 // user systemd manager. No portable Core code needs to know that distinction.
@@ -208,6 +214,47 @@ func (p PodmanProvider) ExecProjectAs(ctx context.Context, project, composeFile,
 		return "", fmt.Errorf("Quadlet service %q is not part of project %s", service, project)
 	}
 	return quadletExecAs(ctx, p.CommandPath(), container, user, nil, args...)
+}
+
+// ExecVerifiedContainerAs repeats a command against the exact runtime
+// container inspected by the caller. It rechecks unique project/service
+// ownership and the complete container/image identity, then addresses Podman
+// by immutable container ID so a replacement with the same name cannot be
+// selected between inspection and exec. This seam accepts only the verified
+// non-root OpenBao image identity and its image-defined UID:GID.
+func (p PodmanProvider) ExecVerifiedContainerAs(ctx context.Context, project, service string, expected ImageIdentity, user string, args ...string) (string, error) {
+	if strings.TrimSpace(project) == "" || strings.TrimSpace(service) == "" || expected.ContainerID == "" {
+		return "", errors.New("project, service, and verified container ID are required")
+	}
+	if !isOpenBaoMemberService(service) {
+		return "", errors.New("verified OpenBao exec target is outside the owned Core member set")
+	}
+	if user != "100:1000" {
+		return "", errors.New("verified OpenBao exec user must remain 100:1000")
+	}
+	if !expected.Running || expected.Reference != verifiedOpenBaoImageReference ||
+		strings.TrimPrefix(expected.ImageID, "sha256:") != verifiedOpenBaoImageID ||
+		expected.Digest != verifiedOpenBaoImageDigest || expected.ConfiguredUser != "openbao" ||
+		expected.MasksEtc || expected.MasksPasswd {
+		return "", errors.New("container identity is outside the verified OpenBao image and mount set")
+	}
+	current, err := p.ProjectServiceImageIdentity(ctx, project, service)
+	if err != nil {
+		return "", err
+	}
+	if !current.Running || current != expected {
+		return "", errors.New("verified OpenBao runtime identity changed before exec")
+	}
+	return quadletExecAs(ctx, p.CommandPath(), expected.ContainerID, user, nil, args...)
+}
+
+func isOpenBaoMemberService(service string) bool {
+	switch service {
+	case "openbao-member-1", "openbao-member-2", "openbao-member-3":
+		return true
+	default:
+		return false
+	}
 }
 
 func (p PodmanProvider) ExecProjectInput(ctx context.Context, project, composeFile, envFile string, input []byte, service string, args ...string) (string, error) {
