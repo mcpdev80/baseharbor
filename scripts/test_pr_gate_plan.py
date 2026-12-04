@@ -1740,9 +1740,8 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
     PATH = 'cmd/baha/application_destroy_authorization.go'
 
     def trusted_base_sha(self):
-        # Hosted PR checks expose the authoritative base SHA. For local runs,
-        # use the merge base with origin/develop when available, falling back
-        # to HEAD for a normal single-branch checkout.
+        # Hosted PR checks expose the authoritative base SHA. Local runs may
+        # set the same value to exercise both pre- and post-merge catalog trees.
         base = os.environ.get('BASE_SHA', '').strip()
         if re.fullmatch(r'[0-9a-f]{40}', base):
             try:
@@ -1751,12 +1750,7 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
                 return base
             except (OSError, subprocess.CalledProcessError):
                 pass
-        head = git_rev_parse(ROOT, 'HEAD')
-        try:
-            develop = git_rev_parse(ROOT, 'origin/develop')
-            return git_merge_base(ROOT, head, develop)
-        except RuntimeError:
-            return head
+        return git_rev_parse(ROOT, 'HEAD')
 
     def trusted_diff(self, path):
         head = git_rev_parse(ROOT, 'HEAD')
@@ -1782,14 +1776,26 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
         }
 
     def plan(self, candidate=None, path=None):
-        # These are trusted-replay cases. Load the catalog from the verified
-        # target base, then snapshot it into a temporary root so an integration
-        # checkout's candidate catalog cannot become the planner's trusted
-        # input. The product catalog remains byte-for-byte untouched.
+        # These tests model the historical single-engine trusted contract.
+        # Load the real base catalog into a temporary root and normalize only
+        # this exact source row: either side of the #1927 merge can be the
+        # input, but its candidate-only runtime_specific flag must never become
+        # trusted evidence here. The product catalog remains byte-for-byte
+        # untouched.
         base = self.trusted_base_sha()
         trusted = json.loads(subprocess.check_output(
             ['git', '-C', str(ROOT), 'show', base + ':scripts/pr-gate-coverage.json'],
             text=True))
+        trusted_rows = [row for row in trusted.get('components', [])
+                        if isinstance(row, dict) and
+                        (row.get('path') == self.PATH or
+                         row.get('id') == planner._PR1927_DESTROY_AUTHORIZATION_ID)]
+        if (len(trusted_rows) != 1 or
+                trusted_rows[0].get('id') != planner._PR1927_DESTROY_AUTHORIZATION_ID or
+                trusted_rows[0].get('path') != self.PATH or
+                trusted_rows[0].get('surfaces') != planner._PR1927_DESTROY_AUTHORIZATION_SURFACES):
+            raise AssertionError('trusted fixture requires the exact existing Docker/Podman source row')
+        trusted_rows[0]['runtime_specific'] = False
         validator = subprocess.check_output(
             ['git', '-C', str(ROOT), 'show', base + ':scripts/validate-pr-gate-coverage.py'])
         with tempfile.TemporaryDirectory() as directory:
