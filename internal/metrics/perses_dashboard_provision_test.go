@@ -27,6 +27,7 @@ import (
 func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("BASEHARBOR_STATE_DIR", state)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
 	m := application.New("perses-identity", "dev", true, false, false)
 	m.Services.ObservabilityManagementUI = true
 	m.Services.Perses = true
@@ -134,9 +135,17 @@ func seedPersesKeycloakSignal(t *testing.T, m application.Manifest, id string) {
 
 func seedPersesKeycloakSignalAt(t *testing.T, m application.Manifest, id, target, path string) {
 	t.Helper()
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve canonical Keycloak provider placement: %v", err)
+	}
+	network, err := application.IdentityProviderNetworkNameForPlacement(m, "", placement)
+	if err != nil {
+		t.Fatalf("resolve canonical Keycloak provider network: %v", err)
+	}
 	if err := observability.Update(observability.MetricsSource{
 		ID: id, Provider: capability.ProviderKeycloak, Class: observability.SourcePlatformProvider,
-		Scope: capability.ScopeShared, OwnerApplication: m.Name, Target: target, Path: path,
+		Scope: capability.ScopeShared, OwnerApplication: m.Name, Network: network, Target: target, Path: path,
 	}); err != nil {
 		t.Fatalf("seed target-owned Keycloak signal: %v", err)
 	}
@@ -157,6 +166,7 @@ func TestPersesDashboardSourceReducerFailsClosed(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+			t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
 			m := application.New("perses-reducer-"+strings.ReplaceAll(tc.name, " ", "-"), "dev", true, false, false)
 			for _, source := range tc.sources {
 				seedPersesKeycloakSignalAt(t, m, source.id, source.target, source.path)

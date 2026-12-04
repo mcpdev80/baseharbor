@@ -38,6 +38,7 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	defer cancel()
 	state := t.TempDir()
 	t.Setenv("BASEHARBOR_STATE_DIR", state)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
 	t.Setenv(application.MetricsEnabledEnv, "true")
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), "application")
 	m := persesPrometheusDatasourceManifest()
@@ -64,9 +65,30 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	if err := observability.Update(foreignKeycloakSource); err != nil {
 		t.Fatalf("seed foreign Keycloak source: %v", err)
 	}
-	persesMaterializeProvider(t, m, keycloakSource, foreignKeycloakSource,
+	for _, source := range []observability.MetricsSource{
 		persesProviderSource("loki:runtime", capability.ProviderLoki),
-		persesProviderSource("tempo:runtime", capability.ProviderTempo))
+		persesProviderSource("tempo:runtime", capability.ProviderTempo),
+	} {
+		if err := observability.Update(source); err != nil {
+			t.Fatalf("seed existing provider source %s: %v", source.ID, err)
+		}
+	}
+	store := application.Store{Root: state, Namespace: "perses-dashboard-import"}
+	issuer := serviceissuer.New(t)
+	trust, err := issuer.TrustBundle(ctx)
+	if err != nil {
+		t.Fatalf("resolve canonical Prometheus runtime trust bundle: %v", err)
+	}
+	trustPath := filepath.Join(t.TempDir(), "prometheus-runtime-ca.pem")
+	if err := os.WriteFile(trustPath, trust.PEM, 0o644); err != nil {
+		t.Fatalf("write public Prometheus runtime trust bundle: %v", err)
+	}
+	// Build the retained source snapshot through the normal owner path. Its
+	// namespace must match EnsureRuntime below; the hand-built default-placement
+	// fixture cannot stand in for a Target-bound Prometheus runtime owner.
+	if _, err := EnsureProviderFilesWithRuntimeCAAt(ctx, issuer, store.Root, store.Namespace, m, trustPath); err != nil {
+		t.Fatalf("ensure canonical Prometheus runtime owner and retained sources: %v", err)
+	}
 
 	oldProbe, oldWitness := persesBackendProbe, identitySelectionWitness
 	persesBackendProbe = func() persesInfraProbe { return &scriptedSeriesProbe{answersAll: true} }
@@ -77,8 +99,7 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 		persesBackendProbe, identitySelectionWitness = oldProbe, oldWitness
 	})
 
-	store := application.Store{Root: state, Namespace: "perses-dashboard-import"}
-	files, err := application.EnsureRuntime(ctx, serviceissuer.New(t), store, m)
+	files, err := application.EnsureRuntime(ctx, issuer, store, m)
 	if err != nil {
 		t.Fatalf("ensure production Perses runtime and dashboard projection: %v", err)
 	}
