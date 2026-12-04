@@ -1098,6 +1098,28 @@ class MappingTests(unittest.TestCase):
                 self.assertTrue(result['unresolved_coverage'])
                 self.assertNotEqual(['atomic/docker/lifecycle'], result['selected_gates'])
 
+    def test_control_plane_go_digest_pin_requires_existing_cli_checks(self):
+        recipe = planner.CONTROL_PLANE_DOCKERFILE
+        before = b'FROM golang:1.27-alpine AS build\nRUN go build\nFROM alpine:3.24\n'
+        after = before.replace(b' AS build', b'@sha256:' + b'a' * 64 + b' AS build')
+        with patch.object(planner.subprocess, 'check_output', side_effect=[before, after]) as read:
+            result = planner.targeted_plan(diff(paths(recipe)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({'cli-build', 'cli-gofmt', 'cli-package-tests', 'cli-vet'},
+                         {check['id'] for check in result['required_validation_checks']})
+        self.assertEqual(['a' * 40 + ':' + recipe, 'd' * 40 + ':' + recipe],
+                         [call.args[0][-1] for call in read.call_args_list])
+
+        for broader in (after.replace(b'1.27', b'1.28'),
+                        after.replace(b'go build', b'go build ./cmd/baha'),
+                        after.replace(b'FROM alpine:3.24', b'FROM alpine:3.25'),
+                        after.replace(b'a' * 64, b'x' * 64), before):
+            with self.subTest(recipe=broader), patch.object(
+                    planner.subprocess, 'check_output', side_effect=[before, broader]):
+                result = planner.targeted_plan(diff(paths(recipe)), REQ, MAP_26)
+            self.assertEqual('unresolved', result['coverage_status'])
+
     def test_ci_evidence_selects_policy_planner_executor_verifier(self):
         for name in ['scripts/pr-gate-plan.py', 'scripts/test_pr_gate_plan.py',
                      'scripts/pre-release-runtime-reuse.py',
