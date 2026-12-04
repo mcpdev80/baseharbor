@@ -3331,13 +3331,25 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
 
     def test_new_cmd_entrypoint_and_sensitive_runtime_api_stay_fail_closed(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
-        for path, status in (
-                ('cmd/baha/brand_new_command.go', 'added'),
-                ('internal/runtimeresourceapi/handler.go', 'modified')):
-            with self.subTest(path=path):
-                with self.assertRaises(ValueError):
-                    planner.plan(diff([{'status': status, 'path': path}]),
-                                 requirements, MAP)
+        unowned_paths = {
+            'cmd/baha/brand_new_command.go': 'added',
+            'internal/runtimeresourceapi/handler.go': 'modified',
+        }
+        # A product PR may register the handler in its integrated catalog.
+        # Exercise the unowned case independently of that registration.
+        catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        catalog['components'] = [row for row in catalog['components']
+                                 if row.get('path') not in unowned_paths]
+        with tempfile.TemporaryDirectory() as directory:
+            fixture_root = Path(directory)
+            (fixture_root / 'pr-gate-coverage.json').write_text(json.dumps(catalog))
+            shutil.copy2(ROOT / 'validate-pr-gate-coverage.py', fixture_root)
+            with patch.object(planner, 'ROOT', fixture_root):
+                for path, status in unowned_paths.items():
+                    with self.subTest(path=path):
+                        with self.assertRaisesRegex(ValueError, 'uncataloged source change'):
+                            planner.plan(diff([{'status': status, 'path': path}]),
+                                         requirements, MAP)
 
     def test_candidate_coverage_cannot_change_trusted_catalog_mapping(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
