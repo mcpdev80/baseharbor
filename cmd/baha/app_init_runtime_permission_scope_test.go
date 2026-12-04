@@ -86,8 +86,6 @@ func TestGuidedRuntimePermissionRequiresAffirmativeSingleServiceSelection(t *tes
       - AWS_S3_BUCKET=tokens
   worker:
     image: example/worker
-  db:
-    image: example/db
 `)
 	mustWriteWizardTestFile(t, filepath.Join(root, "api.go"), `package main
 func provision(client *S3Client) { client.CreateBucket("tokens") }
@@ -102,8 +100,8 @@ func provision(client *S3Client) { client.CreateBucket("tokens") }
 		t.Fatalf("expected runtime.create inference for object-storage.s3/v1")
 	}
 
-	if len(d.WorkloadServices) < 2 {
-		t.Fatalf("fixture needs multiple workload services, got %v", d.WorkloadServices)
+	if got := strings.Join(uniqueSorted(d.WorkloadServices), ","); got != "api,worker" || len(d.AmbiguousServices) != 0 {
+		t.Fatalf("fixture needs exactly two unambiguous workload services, got %q with ambiguous services %v", got, d.AmbiguousServices)
 	}
 	// The default-only quick path cannot attribute runtime.create across
 	// multiple workloads.
@@ -117,6 +115,9 @@ func provision(client *S3Client) { client.CreateBucket("tokens") }
 	selection, err := collectGuidedInitSelection(reader, &noopWriter{}, d)
 	if err != nil {
 		t.Fatalf("collectGuidedInitSelection: %v", err)
+	}
+	if got := strings.Join(uniqueSorted(selection.workloadServices), ","); got != "api,worker" {
+		t.Fatalf("guided defaults must keep both workload services until permission attribution, got %q", got)
 	}
 	var prompt bytes.Buffer
 	noAuthorization := bufio.NewReader(strings.NewReader("\n")) // blank required service
