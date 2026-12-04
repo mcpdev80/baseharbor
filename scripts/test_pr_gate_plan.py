@@ -35,6 +35,7 @@ GATES = ['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
           'atomic/docker/backup-restore', 'atomic/podman/backup-restore']
 REQ = {'releases': ['v0.4.26'],
        'gates': [{'id': g, 'required_for': ['v0.4.26']} for g in GATES]}
+REQ_CURRENT = json.loads((ROOT / 'release-requirements.json').read_text())
 
 
 def diff(changes, broad=False):
@@ -888,6 +889,69 @@ class MappingTests(unittest.TestCase):
                 self.assertIn('capability-package-tests', ids)
                 self.assertIn('source-contracts', ids)
 
+    def test_0428_351_version_gate_sources_select_existing_data_gates(self):
+        # Exact source set from #1901: the metadata/provider registry version
+        # loaders and their application regression map to current checks only.
+        names = [
+            'internal/application/backup_metadata.go',
+            'internal/application/provider_registry_test.go',
+            'internal/application/recovery_metadata.go',
+            'internal/application/update_metadata.go',
+            'internal/capability/registry.go',
+        ]
+        result = planner.plan(diff(paths(*names)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['unresolved_coverage'], result)
+        self.assertFalse(result['broad_required'], result)
+        self.assertEqual(['atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'],
+                         result['selected_gates'])
+        self.assertIn('source-contracts',
+                      {check['id'] for check in result['required_validation_checks']})
+
+    def test_0428_351_routes_do_not_widen_application_or_capability(self):
+        reviewed = [
+            'internal/application/backup_metadata.go',
+            'internal/application/provider_registry_test.go',
+            'internal/application/recovery_metadata.go',
+            'internal/application/update_metadata.go',
+            'internal/capability/registry.go',
+        ]
+        for extra in ['internal/application/provider_placement.go',
+                      'internal/capability/provider_placement.go']:
+            with self.subTest(path=extra):
+                result = planner.plan(diff(paths(*(reviewed + [extra]))), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'])
+                self.assertTrue(result['unresolved_coverage'])
+
+    def test_exact_lifecycle_sources_bypass_only_the_package_fallback(self):
+        # These two existing source rows declare the native Docker/Podman
+        # lifecycle routes. Their exact trusted classification allows the
+        # additive catalog to supply those rows instead of being swallowed by
+        # ordinary package fallback.
+        for name in ['internal/devgateway/gateway.go',
+                     'internal/exposure/caddy.go']:
+            with self.subTest(path=name):
+                result = planner.targeted_plan(diff(paths(name)), REQ, MAP_26)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertFalse(result['unresolved_coverage'], result)
+                self.assertFalse(planner.has_generic_planner_route(
+                    name, result['reasons']))
+                self.assertIn('source-contracts',
+                              {check['id'] for check in result['required_validation_checks']})
+
+        # Near and adjacent source paths keep the prior fail-closed/package
+        # fallback behavior. Store and host-trust are intentionally untouched.
+        for name in ['internal/devgateway/alternate.go',
+                     'internal/exposure/router.go',
+                     'internal/externalprovider/store.go',
+                     'internal/hosttrust/hosttrust.go']:
+            with self.subTest(unreviewed_path=name):
+                result = planner.targeted_plan(diff(paths(name)), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(planner.has_generic_planner_route(
+                    name, result['reasons']))
+
     def test_unreviewed_capability_implementation_stays_fail_closed(self):
         # Fail-closed regression: any OTHER internal/capability/* production file
         # that is not the reviewed core-390 set stays unresolved, exactly like
@@ -1074,7 +1138,6 @@ class MappingTests(unittest.TestCase):
     def test_application_and_capability_production_remain_unresolved(self):
         for name in ['internal/application/footprint.go',
                      'internal/application/provider_union.go',
-                     'internal/capability/registry.go',
                      'internal/capability/provider_placement.go',
                      'internal/capability/registry_test.go',
                      'internal/capability/new_provider.go']:
@@ -1097,6 +1160,28 @@ class MappingTests(unittest.TestCase):
                 self.assertEqual('unresolved', result['coverage_status'])
                 self.assertTrue(result['unresolved_coverage'])
                 self.assertNotEqual(['atomic/docker/lifecycle'], result['selected_gates'])
+
+    def test_control_plane_go_digest_pin_requires_existing_cli_checks(self):
+        recipe = planner.CONTROL_PLANE_DOCKERFILE
+        before = b'FROM golang:1.27-alpine AS build\nRUN go build\nFROM alpine:3.24\n'
+        after = before.replace(b' AS build', b'@sha256:' + b'a' * 64 + b' AS build')
+        with patch.object(planner.subprocess, 'check_output', side_effect=[before, after]) as read:
+            result = planner.targeted_plan(diff(paths(recipe)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({'cli-build', 'cli-gofmt', 'cli-package-tests', 'cli-vet'},
+                         {check['id'] for check in result['required_validation_checks']})
+        self.assertEqual(['a' * 40 + ':' + recipe, 'd' * 40 + ':' + recipe],
+                         [call.args[0][-1] for call in read.call_args_list])
+
+        for broader in (after.replace(b'1.27', b'1.28'),
+                        after.replace(b'go build', b'go build ./cmd/baha'),
+                        after.replace(b'FROM alpine:3.24', b'FROM alpine:3.25'),
+                        after.replace(b'a' * 64, b'x' * 64), before):
+            with self.subTest(recipe=broader), patch.object(
+                    planner.subprocess, 'check_output', side_effect=[before, broader]):
+                result = planner.targeted_plan(diff(paths(recipe)), REQ, MAP_26)
+            self.assertEqual('unresolved', result['coverage_status'])
 
     def test_ci_evidence_selects_policy_planner_executor_verifier(self):
         for name in ['scripts/pr-gate-plan.py', 'scripts/test_pr_gate_plan.py',
@@ -1806,6 +1891,24 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
         self.assertEqual('resolved', result['coverage_status'])
         reasons = ' '.join(result['reasons'])
         self.assertIn('go-module-dependency', reasons)
+
+
+class PersesDashboardLifecycleMappingTests(unittest.TestCase):
+    def test_runtime_postgres_lifecycle_hook_reuses_perses_smoke_surface(self):
+        # 0428-181's exact EnsureRuntime hook is in runtime_postgres.go. Reuse
+        # the established Perses Docker observability route; the trusted #1822
+        # source catalog separately retains that file's data-capabilities
+        # Docker/Podman gates. Do not grant the generic application path.
+        result = planner.targeted_plan(
+            diff(paths('internal/application/runtime_postgres.go')),
+            REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/observability'], result['selected_gates'])
+        self.assertIn('internal/application/runtime_postgres.go: application-perses-runtime-smoke',
+                      result['reasons'])
+        self.assertFalse(result['broad_required'])
+        checks = {check['id'] for check in result['required_validation_checks']}
+        self.assertIn('source-contracts', checks)
 
 
 class ReceiptControlPlaneMappingTests(unittest.TestCase):
@@ -3022,6 +3125,16 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
         self.assertIn('application lifecycle/provider resolution impact needs targeted qualification',
                       ' '.join(result['unresolved_coverage']))
 
+    def test_runtime_permission_manifest_validation_uses_package_tests_only(self):
+        result = planner.plan(diff(paths(
+            'internal/application/manifest_validation.go',
+            'internal/application/runtime_identity_workload_test.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'], result)
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({'source-contracts'},
+                         {check['id'] for check in result['required_validation_checks']})
+
     def test_exact_0428_286_provider_owner_paths_use_application_package_check(self):
         result = planner.targeted_plan(
             diff(paths('internal/application/provider_registry_pending.go',
@@ -3413,6 +3526,7 @@ class CLISelectedCheckDeduplicationTests(unittest.TestCase):
         self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
                          result['selected_gates'])
 
+
     def test_test_only_change_keeps_one_package_owner_without_native_suite(self):
         result = planner.plan(diff(paths('cmd/baha/new_regression_test.go')), REQ, MAP_26)
         ids = [check['id'] for check in result['required_validation_checks']]
@@ -3440,6 +3554,38 @@ class CLISelectedCheckDeduplicationTests(unittest.TestCase):
         ids = [check['id'] for check in result['required_validation_checks']]
         self.assertIn('cli-package-tests', ids)
         self.assertNotIn('cli-guided-tests', ids)
+
+
+class CLIErrorReferenceDocumentationRoutingTests(unittest.TestCase):
+    def test_exact_error_reference_docs_keep_existing_docs_and_product_gates(self):
+        result = planner.plan(diff(paths(
+            'cmd/baha/docker_engine.go',
+            'cmd/baha/docker_engine_podman_test.go',
+            'docs/reference/errors.md',
+            'docs/de/reference/errors.md')),
+            REQ_CURRENT, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'])
+        self.assertEqual(['atomic/docker/lifecycle'],
+                         result['selected_gates'])
+        check_ids = {row['id'] for row in result['required_validation_checks']}
+        self.assertTrue({'documentation-audit', 'mkdocs-en-strict',
+                         'mkdocs-de-strict', 'pages-candidate-build',
+                         'source-contracts', 'cli-package-tests',
+                         'cli-vet', 'cli-build'} <= check_ids)
+
+    def test_neighboring_or_added_error_doc_does_not_inherit_the_exact_allowance(self):
+        for change in (
+                {'status': 'modified', 'path': 'docs/reference/errors-extra.md'},
+                {'status': 'added', 'path': 'docs/reference/errors.md'}):
+            with self.subTest(change=change):
+                result = planner.plan(diff(paths('cmd/baha/docker_engine.go') + [change]),
+                                      REQ_CURRENT, MAP)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertEqual(['atomic/docker/lifecycle'],
+                                 result['selected_gates'])
+                self.assertTrue(any(change.get('path') in reason
+                                    for reason in result['unresolved_coverage']))
 
 
 class ReviewedSudoTTYGateSelectionTests(unittest.TestCase):

@@ -30,6 +30,10 @@ DOC_CHECKS = [
     {'id': 'pages-candidate-build', 'owner': '.github/workflows/pages.yml:build',
      'command': 'build candidate documentation without deploying Pages'},
 ]
+CLI_ERROR_REFERENCE_DOCS = frozenset({
+    'docs/reference/errors.md',
+    'docs/de/reference/errors.md',
+})
 
 
 def validated_diff(diff):
@@ -148,6 +152,32 @@ CLI_CHECKS = [
     {'id': 'cli-vet', 'owner': 'cmd/baha package', 'command': 'go vet ./cmd/baha'},
     {'id': 'cli-build', 'owner': 'cmd/baha package', 'command': 'go build ./cmd/baha'},
 ]
+
+CONTROL_PLANE_DOCKERFILE = 'deploy/control-plane/Dockerfile'
+
+
+def control_plane_builder_digest_change(repository, base_sha, integration_sha):
+    """Recognize a digest-only pin for the existing Go builder stage."""
+    if not base_sha or not integration_sha:
+        return False
+    layers = []
+    for revision in (base_sha, integration_sha):
+        try:
+            recipe = subprocess.check_output(
+                ['git', '-C', str(repository), 'show',
+                 f'{revision}:{CONTROL_PLANE_DOCKERFILE}'],
+                stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            return False
+        match = re.fullmatch(
+            rb'(FROM golang:[^\s@]+)(@sha256:[0-9a-f]{64})?( AS build\n.*)',
+            recipe, re.DOTALL)
+        if match is None:
+            return False
+        layers.append(match.groups())
+    before, after = layers
+    return (after[1] is not None and before[1] != after[1]
+            and before[0] == after[0] and before[2] == after[2])
 
 WIZARD_BASE_CHECKS = [
     {'id': 'cli-gofmt', 'owner': 'cmd/baha formatting',
@@ -1500,6 +1530,24 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
             selected.add('integration/static/public-contracts')
+        elif path == 'internal/capability/registry.go':
+            # 0428-351: the provider registry version loader is qualified by
+            # the application package regression and the existing Docker and
+            # Podman data-capabilities gates. Keep a standalone registry-only
+            # edit unresolved; the exact source is accepted only as part of
+            # the reviewed version-gate change set, with no directory fallback.
+            if len(paths) == 1 and path_status.get(path) == 'modified':
+                area = 'capability-implementation-unresolved'
+                require(CODE_CHECKS)
+                require(CAPABILITY_CHECKS)
+                unresolved.append(
+                    'provider/capability registry or lifecycle impact needs targeted qualification: '
+                    + path)
+            else:
+                area = 'capability-version-gate'
+                require(CODE_CHECKS)
+                selected.update(('atomic/docker/data-capabilities',
+                                 'atomic/podman/data-capabilities'))
         elif path.startswith('internal/capability/'):
             area = 'capability-implementation-unresolved'
             require(CODE_CHECKS)
@@ -1574,10 +1622,15 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                     path_status.get(path) not in ('added', 'modified')):
                 unresolved.append('journal provider regression removal requires review: ' + path)
         elif path in ('internal/application/perses_runtime.go',
-                      'internal/application/perses_runtime_test.go'):
-            # The Perses implementation and its opt-in smoke test are bound to
-            # the existing Docker observability gate and exact native smoke
-            # trigger declared in pr-gate-coverage.json.
+                      'internal/application/perses_runtime_test.go',
+                      'internal/application/runtime_postgres.go'):
+            # The Perses implementation, its opt-in smoke test, and the exact
+            # EnsureRuntime lifecycle call site are bound to the existing
+            # Docker observability gate and native Perses smoke. The trusted
+            # #1822 source row independently retains runtime_postgres.go's
+            # Docker/Podman data-capabilities surfaces; this exact path rule
+            # only resolves the Perses lifecycle impact and grants no general
+            # internal/application classification.
             area = 'application-perses-runtime-smoke'
             require(CODE_CHECKS)
             selected.add('atomic/docker/observability')
@@ -1609,11 +1662,39 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.add('atomic/docker/lifecycle')
             selected.add('atomic/podman/lifecycle')
+        elif path in ('internal/application/backup_metadata.go',
+                      'internal/application/recovery_metadata.go',
+                      'internal/application/update_metadata.go'):
+            # 0428-351: these exact metadata loaders raise the shared typed
+            # version mismatch; package tests and the existing two data-
+            # capabilities release gates cover their loadability semantics.
+            area = 'application-state-version-gate'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
+        elif path == 'internal/application/provider_registry_test.go':
+            # This exact application regression exercises the provider-registry
+            # loader. Keep package tests and the existing data-capabilities
+            # gates; every other application path remains fail-closed below.
+            area = 'application-provider-registry-test'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
         elif path in APPLICATION_PENDING_OWNER_REVIEWED:
             area = 'application-pending-provider-owner-reconciliation'
             require(CODE_CHECKS)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('pending provider-owner source/test status needs exact review: ' + path)
+        elif path in {'internal/application/manifest_validation.go',
+                      'internal/application/runtime_identity_workload_test.go'}:
+            # Runtime permission manifest validation is a pure application
+            # policy check (0428-308). The application package tests execute
+            # this exact path; it does not change runtime lifecycle behavior,
+            # so keep coverage on source-contracts without selecting native
+            # Docker/Podman lifecycle gates. Unknown application paths remain
+            # fail-closed in the branch below.
+            area = 'application-runtime-permission-manifest-validation'
+            require(CODE_CHECKS)
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
@@ -1746,6 +1827,22 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'contract'
             require(CODE_CHECKS)
             selected.add('integration/static/public-contracts')
+        elif path == CONTROL_PLANE_DOCKERFILE:
+            area = 'control-plane-builder-digest'
+            require(CLI_PACKAGE_CHECKS + WIZARD_BASE_CHECKS)
+            if (path_status.get(path) != 'modified'
+                    or not control_plane_builder_digest_change(
+                        repository, identifiers['target_base_sha'], identifiers['integration_sha'])):
+                unresolved.append('control-plane image change needs targeted build review: ' + path)
+        elif path in ('internal/devgateway/gateway.go',
+                      'internal/exposure/caddy.go'):
+            # #351's exact source declarations bind these two existing lifecycle
+            # implementations to Docker and Podman lifecycle. Keep the explicit
+            # route visible to the trusted planner so ordinary package fallback
+            # cannot consume the Candidate-added lifecycle declaration first.
+            # This is exact-path only; other package files remain unresolved.
+            area = 'candidate-lifecycle-source'
+            require(CODE_CHECKS)
         elif path.startswith('deploy/docker/'):
             area = 'docker-deployment-unresolved'
             require(CODE_CHECKS)
@@ -2303,7 +2400,17 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         for reason in result['reasons']
                         if reason.endswith((': ci-executor', ': ci-planner'))
                     }
-                    runtime_unowned = [path for path in unowned if path not in ci_routed]
+                    doc_check_ids = {check['id'] for check in result['required_validation_checks']}
+                    error_docs_with_existing_checks = {
+                        path for path in unowned
+                        if path in CLI_ERROR_REFERENCE_DOCS
+                        and changed_statuses.get(path) == 'modified'
+                        and {'documentation-audit', 'mkdocs-en-strict',
+                             'mkdocs-de-strict', 'pages-candidate-build'} <= doc_check_ids
+                    }
+                    runtime_unowned = [path for path in unowned
+                                       if path not in ci_routed
+                                       and path not in error_docs_with_existing_checks]
                     if legacy_selected and runtime_unowned:
                         result['coverage_status'] = 'unresolved'
                         result['broad_required'] = True
