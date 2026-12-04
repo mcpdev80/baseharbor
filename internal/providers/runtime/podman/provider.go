@@ -25,6 +25,7 @@ type PodmanProvider = Provider
 type ProjectResource = runtimecontract.ProjectResource
 type RuntimeContainer = runtimecontract.RuntimeContainer
 type ImageIdentity = runtimecontract.ImageIdentity
+type OpenBaoMemberIdentity = runtimecontract.PodmanOpenBaoMemberIdentity
 type ServiceState = runtimecontract.ServiceState
 type ProviderKind = runtimecontract.ProviderKind
 type ProviderDescriptor = runtimecontract.ProviderDescriptor

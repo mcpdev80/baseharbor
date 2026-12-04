@@ -23,7 +23,7 @@ type fakeExecutor struct {
 
 type podmanOpenBaoLookupExecutor struct {
 	kind         bhruntime.ProviderKind
-	identity     bhruntime.ImageIdentity
+	identity     bhruntime.PodmanOpenBaoMemberIdentity
 	lookupErr    error
 	userExecErr  error
 	identityCall int
@@ -42,19 +42,34 @@ func (*podmanOpenBaoLookupExecutor) ExecProjectInput(context.Context, string, st
 
 func (f *podmanOpenBaoLookupExecutor) Kind() bhruntime.ProviderKind { return f.kind }
 
-func (f *podmanOpenBaoLookupExecutor) ProjectServiceImageIdentity(_ context.Context, project, service string) (bhruntime.ImageIdentity, error) {
+func (f *podmanOpenBaoLookupExecutor) InspectOpenBaoMemberIdentity(_ context.Context, project, compose, env, service string) (bhruntime.PodmanOpenBaoMemberIdentity, error) {
 	f.identityCall++
 	if project != "baseharbor" || service != "openbao-member-1" {
-		return bhruntime.ImageIdentity{}, errors.New("unexpected runtime identity target")
+		return bhruntime.PodmanOpenBaoMemberIdentity{}, errors.New("unexpected runtime identity target")
 	}
 	return f.identity, nil
 }
 
-func (f *podmanOpenBaoLookupExecutor) ExecVerifiedContainerAs(_ context.Context, project, service string, identity bhruntime.ImageIdentity, user string, args ...string) (string, error) {
+func (*podmanOpenBaoLookupExecutor) IsVerifiedOpenBaoMemberIdentity(identity bhruntime.PodmanOpenBaoMemberIdentity) bool {
+	if identity.ContainerID != "owned-container-id" || identity.ContainerName != "baseharbor-openbao-member-1" || !identity.Running ||
+		identity.ConfigImage != "docker.io/openbao/openbao:2.7.1" || identity.ImageName != "docker.io/openbao/openbao:2.7.1" ||
+		strings.TrimPrefix(identity.ImageID, "sha256:") != "8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5" ||
+		identity.ImageDigest != "sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf" || identity.ConfiguredUser != "openbao" {
+		return false
+	}
+	for _, destination := range identity.MountDestinations {
+		if destination == "/etc" || destination == "/etc/passwd" {
+			return false
+		}
+	}
+	return true
+}
+
+func (f *podmanOpenBaoLookupExecutor) ExecVerifiedOpenBaoMemberAs(_ context.Context, project, compose, env, service string, identity bhruntime.PodmanOpenBaoMemberIdentity, args ...string) (string, error) {
 	f.userExecCall++
-	f.userExecUser = user
+	f.userExecUser = "100:1000"
 	f.userExecArgs = append([]string(nil), args...)
-	if project != "baseharbor" || service != "openbao-member-1" || identity != f.identity {
+	if project != "baseharbor" || compose != "compose.yaml" || env != "runtime.env" || service != "openbao-member-1" || identity.ContainerID != f.identity.ContainerID {
 		return "", errors.New("unexpected runtime exec target")
 	}
 	if f.userExecErr != nil {
@@ -64,34 +79,46 @@ func (f *podmanOpenBaoLookupExecutor) ExecVerifiedContainerAs(_ context.Context,
 }
 
 func TestProbeMemberStateUsesOnlyVerifiedNonRootPodmanImageIdentity(t *testing.T) {
-	validIdentity := bhruntime.ImageIdentity{
-		ContainerID:    "owned-container-id",
-		Reference:      podmanOpenBaoImageReference,
-		ImageID:        podmanOpenBaoImageID,
-		Digest:         podmanOpenBaoImageDigest,
-		ConfiguredUser: podmanOpenBaoConfiguredUser,
-		Running:        true,
+	validIdentity := bhruntime.PodmanOpenBaoMemberIdentity{
+		ContainerID: "owned-container-id", ContainerName: "baseharbor-openbao-member-1", Project: "baseharbor", Service: "openbao-member-1", Running: true,
+		ConfigImage: "docker.io/openbao/openbao:2.7.1", ImageName: "docker.io/openbao/openbao:2.7.1", ImageID: "8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5", ImageDigest: "sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf", ConfiguredUser: "openbao",
 	}
 	lookupError := errors.New("podman exec openbao-member-1: unable to find user openbao: no matching entries in passwd file")
 	for _, tc := range []struct {
 		name         string
 		kind         bhruntime.ProviderKind
-		identity     bhruntime.ImageIdentity
+		identity     bhruntime.PodmanOpenBaoMemberIdentity
 		member       string
 		lookupErr    error
 		wantFallback bool
 	}{
 		{name: "verified exact Podman image", kind: bhruntime.ProviderPodman, identity: validIdentity, member: "openbao-member-1", lookupErr: lookupError, wantFallback: true},
 		{name: "Docker keeps default execution", kind: bhruntime.ProviderDocker, identity: validIdentity, member: "openbao-member-1", lookupErr: lookupError},
-		{name: "other OCI digest fails closed", kind: bhruntime.ProviderPodman, identity: func() bhruntime.ImageIdentity {
+		{name: "other OCI digest fails closed", kind: bhruntime.ProviderPodman, identity: func() bhruntime.PodmanOpenBaoMemberIdentity {
 			id := validIdentity
-			id.Digest = "docker.io/openbao/openbao@sha256:" + strings.Repeat("a", 64)
+			id.ImageDigest = "sha256:" + strings.Repeat("a", 64)
 			return id
 		}(), member: "openbao-member-1", lookupErr: lookupError},
-		{name: "different image ID fails closed", kind: bhruntime.ProviderPodman, identity: func() bhruntime.ImageIdentity { id := validIdentity; id.ImageID = strings.Repeat("a", 64); return id }(), member: "openbao-member-1", lookupErr: lookupError},
-		{name: "different configured user fails closed", kind: bhruntime.ProviderPodman, identity: func() bhruntime.ImageIdentity { id := validIdentity; id.ConfiguredUser = "0:0"; return id }(), member: "openbao-member-1", lookupErr: lookupError},
-		{name: "passwd mount fails closed", kind: bhruntime.ProviderPodman, identity: func() bhruntime.ImageIdentity { id := validIdentity; id.MasksPasswd = true; return id }(), member: "openbao-member-1", lookupErr: lookupError},
-		{name: "etc mount fails closed", kind: bhruntime.ProviderPodman, identity: func() bhruntime.ImageIdentity { id := validIdentity; id.MasksEtc = true; return id }(), member: "openbao-member-1", lookupErr: lookupError},
+		{name: "different image ID fails closed", kind: bhruntime.ProviderPodman, identity: func() bhruntime.PodmanOpenBaoMemberIdentity {
+			id := validIdentity
+			id.ImageID = strings.Repeat("a", 64)
+			return id
+		}(), member: "openbao-member-1", lookupErr: lookupError},
+		{name: "different configured user fails closed", kind: bhruntime.ProviderPodman, identity: func() bhruntime.PodmanOpenBaoMemberIdentity {
+			id := validIdentity
+			id.ConfiguredUser = "0:0"
+			return id
+		}(), member: "openbao-member-1", lookupErr: lookupError},
+		{name: "passwd mount fails closed", kind: bhruntime.ProviderPodman, identity: func() bhruntime.PodmanOpenBaoMemberIdentity {
+			id := validIdentity
+			id.MountDestinations = []string{"/etc/passwd"}
+			return id
+		}(), member: "openbao-member-1", lookupErr: lookupError},
+		{name: "etc mount fails closed", kind: bhruntime.ProviderPodman, identity: func() bhruntime.PodmanOpenBaoMemberIdentity {
+			id := validIdentity
+			id.MountDestinations = []string{"/etc"}
+			return id
+		}(), member: "openbao-member-1", lookupErr: lookupError},
 		{name: "unrecognized member fails closed", kind: bhruntime.ProviderPodman, identity: validIdentity, member: "openbao-member-9", lookupErr: lookupError},
 		{name: "unrelated exec error is not retried as numeric user", kind: bhruntime.ProviderPodman, identity: validIdentity, member: "openbao-member-1", lookupErr: errors.New("permission denied")},
 	} {
@@ -103,7 +130,7 @@ func TestProbeMemberStateUsesOnlyVerifiedNonRootPodmanImageIdentity(t *testing.T
 				if err != nil || !state.Initialized || state.Sealed {
 					t.Fatalf("verified non-root retry state=%#v err=%v", state, err)
 				}
-				if executor.userExecCall != 1 || executor.userExecUser != podmanOpenBaoExecUser {
+				if executor.userExecCall != 1 || executor.userExecUser != "100:1000" {
 					t.Fatalf("numeric retry user/calls = %q/%d", executor.userExecUser, executor.userExecCall)
 				}
 				command := strings.Join(executor.userExecArgs, " ")

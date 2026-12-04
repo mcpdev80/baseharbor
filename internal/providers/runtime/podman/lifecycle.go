@@ -2,18 +2,21 @@ package podman
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os/exec"
+	"path"
+	"reflect"
 	"sort"
 	"strings"
 )
 
 const (
-	verifiedOpenBaoImageReference = "docker.io/openbao/openbao:2.7.1"
-	verifiedOpenBaoImageID        = "8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5"
-	verifiedOpenBaoImageDigest    = "docker.io/openbao/openbao@sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf"
+	openBaoFallbackImageReference = "docker.io/openbao/openbao:2.7.1"
+	openBaoFallbackImageID        = "8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5"
+	openBaoFallbackImageDigest    = "sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf"
 )
 
 // PodmanProvider is the first-party Podman Runtime Provider. Repository Compose
@@ -216,36 +219,111 @@ func (p PodmanProvider) ExecProjectAs(ctx context.Context, project, composeFile,
 	return quadletExecAs(ctx, p.CommandPath(), container, user, nil, args...)
 }
 
-// ExecVerifiedContainerAs repeats a command against the exact runtime
-// container inspected by the caller. It rechecks unique project/service
-// ownership and the complete container/image identity, then addresses Podman
-// by immutable container ID so a replacement with the same name cannot be
-// selected between inspection and exec. This seam accepts only the verified
-// non-root OpenBao image identity and its image-defined UID:GID.
-func (p PodmanProvider) ExecVerifiedContainerAs(ctx context.Context, project, service string, expected ImageIdentity, user string, args ...string) (string, error) {
-	if strings.TrimSpace(project) == "" || strings.TrimSpace(service) == "" || expected.ContainerID == "" {
-		return "", errors.New("project, service, and verified container ID are required")
+const podmanOpenBaoMemberInspectTemplate = `{{json .Id}}{{"\n"}}{{json .Name}}{{"\n"}}{{json .Config.Image}}{{"\n"}}{{json .ImageName}}{{"\n"}}{{json .Image}}{{"\n"}}{{json .ImageDigest}}{{"\n"}}{{json .Config.User}}{{"\n"}}{{range .Mounts}}{{json .Destination}}{{"\n"}}{{end}}`
+
+// InspectOpenBaoMemberIdentity observes only the fields needed by the
+// OpenBao fallback. It binds the generated Quadlet name to the existing
+// project/service inventory, then inspects that inventory's immutable ID.
+func (p PodmanProvider) InspectOpenBaoMemberIdentity(ctx context.Context, project, composeFile, envFile, service string) (OpenBaoMemberIdentity, error) {
+	project = strings.TrimSpace(project)
+	if project == "" || !isOpenBaoMemberService(service) {
+		return OpenBaoMemberIdentity{}, errors.New("a project and owned OpenBao member are required")
 	}
-	if !isOpenBaoMemberService(service) {
-		return "", errors.New("verified OpenBao exec target is outside the owned Core member set")
+	quadlets, err := quadletRenderProject(composeFile, envFile, project)
+	if err != nil {
+		return OpenBaoMemberIdentity{}, fmt.Errorf("render OpenBao member ownership: %w", err)
 	}
-	if user != "100:1000" {
-		return "", errors.New("verified OpenBao exec user must remain 100:1000")
+	expectedName, ok := quadlets.Containers[service]
+	if !ok || strings.TrimSpace(expectedName) == "" {
+		return OpenBaoMemberIdentity{}, errors.New("OpenBao member is not in the generated Quadlet project")
 	}
-	if !expected.Running || expected.Reference != verifiedOpenBaoImageReference ||
-		strings.TrimPrefix(expected.ImageID, "sha256:") != verifiedOpenBaoImageID ||
-		expected.Digest != verifiedOpenBaoImageDigest || expected.ConfiguredUser != "openbao" ||
-		expected.MasksEtc || expected.MasksPasswd {
-		return "", errors.New("container identity is outside the verified OpenBao image and mount set")
+	containers, err := p.ListRuntimeContainers(ctx)
+	if err != nil {
+		return OpenBaoMemberIdentity{}, err
 	}
-	current, err := p.ProjectServiceImageIdentity(ctx, project, service)
+	var selected RuntimeContainer
+	count := 0
+	for _, container := range containers {
+		if container.Project == project && container.Service == service {
+			count++
+			selected = container
+		}
+	}
+	if count != 1 || selected.ID == "" || selected.Name != expectedName || !selected.Running {
+		return OpenBaoMemberIdentity{}, errors.New("OpenBao member does not have one running Quadlet-owned project/service container")
+	}
+	out, err := p.DirectOutput(ctx, "container", "inspect", "--format", podmanOpenBaoMemberInspectTemplate, selected.ID)
+	if err != nil {
+		return OpenBaoMemberIdentity{}, fmt.Errorf("inspect Podman OpenBao member by ID: %w", err)
+	}
+	parts := strings.Split(strings.TrimSpace(out), "\n")
+	if len(parts) < 7 {
+		return OpenBaoMemberIdentity{}, errors.New("Podman returned an incomplete OpenBao member identity")
+	}
+	values := make([]string, 7)
+	for i := range values {
+		if err := json.Unmarshal([]byte(parts[i]), &values[i]); err != nil {
+			return OpenBaoMemberIdentity{}, errors.New("Podman returned an invalid OpenBao member identity")
+		}
+	}
+	containerName := strings.TrimPrefix(values[1], "/")
+	if values[0] != selected.ID || containerName != expectedName {
+		return OpenBaoMemberIdentity{}, errors.New("Podman OpenBao member identity no longer matches its owned Quadlet container")
+	}
+	identity := OpenBaoMemberIdentity{
+		ContainerID:    values[0],
+		ContainerName:  containerName,
+		Project:        project,
+		Service:        service,
+		Running:        selected.Running,
+		ConfigImage:    values[2],
+		ImageName:      values[3],
+		ImageID:        values[4],
+		ImageDigest:    values[5],
+		ConfiguredUser: values[6],
+	}
+	for _, encoded := range parts[7:] {
+		var destination string
+		if err := json.Unmarshal([]byte(encoded), &destination); err != nil || !strings.HasPrefix(destination, "/") {
+			return OpenBaoMemberIdentity{}, errors.New("Podman returned an invalid OpenBao mount destination")
+		}
+		identity.MountDestinations = append(identity.MountDestinations, path.Clean(destination))
+	}
+	return identity, nil
+}
+
+// ExecVerifiedOpenBaoMemberAs revalidates the inspected identity and sends
+// the read-only probe to that exact container ID as the image's verified UID.
+func (p PodmanProvider) ExecVerifiedOpenBaoMemberAs(ctx context.Context, project, composeFile, envFile, service string, expected OpenBaoMemberIdentity, args ...string) (string, error) {
+	if !p.IsVerifiedOpenBaoMemberIdentity(expected) || expected.Project != project || expected.Service != service {
+		return "", errors.New("verified OpenBao member identity is required")
+	}
+	current, err := p.InspectOpenBaoMemberIdentity(ctx, project, composeFile, envFile, service)
 	if err != nil {
 		return "", err
 	}
-	if !current.Running || current != expected {
-		return "", errors.New("verified OpenBao runtime identity changed before exec")
+	if !reflect.DeepEqual(current, expected) {
+		return "", errors.New("verified OpenBao container identity changed before exec")
 	}
-	return quadletExecAs(ctx, p.CommandPath(), expected.ContainerID, user, nil, args...)
+	return quadletExecAs(ctx, p.CommandPath(), expected.ContainerID, "100:1000", nil, args...)
+}
+
+// IsVerifiedOpenBaoMemberIdentity centralizes the single image allowlist and
+// mount boundary used by the OpenBao-only numeric-user fallback.
+func (PodmanProvider) IsVerifiedOpenBaoMemberIdentity(identity OpenBaoMemberIdentity) bool {
+	if identity.ContainerID == "" || identity.ContainerName == "" || !isOpenBaoMemberService(identity.Service) || !identity.Running ||
+		identity.ConfigImage != openBaoFallbackImageReference || identity.ImageName != openBaoFallbackImageReference ||
+		strings.TrimPrefix(identity.ImageID, "sha256:") != openBaoFallbackImageID ||
+		identity.ImageDigest != openBaoFallbackImageDigest || identity.ConfiguredUser != "openbao" {
+		return false
+	}
+	for _, destination := range identity.MountDestinations {
+		switch path.Clean(destination) {
+		case "/etc", "/etc/passwd":
+			return false
+		}
+	}
+	return true
 }
 
 func isOpenBaoMemberService(service string) bool {

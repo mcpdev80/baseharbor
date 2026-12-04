@@ -99,14 +99,26 @@ type RuntimeContainer struct {
 }
 
 type ImageIdentity struct {
-	ContainerID    string
-	Reference      string
-	ImageID        string
-	Digest         string
-	ConfiguredUser string
-	MasksEtc       bool
-	MasksPasswd    bool
-	Running        bool
+	Reference string
+	ImageID   string
+	Digest    string
+}
+
+// PodmanOpenBaoMemberIdentity is the safe, narrow inspect projection used to
+// qualify the Core OpenBao member probe. It intentionally does not alter the
+// generic Compose ImageIdentity contract.
+type PodmanOpenBaoMemberIdentity struct {
+	ContainerID       string
+	ContainerName     string
+	Project           string
+	Service           string
+	Running           bool
+	ConfigImage       string
+	ImageName         string
+	ImageID           string
+	ImageDigest       string
+	ConfiguredUser    string
+	MountDestinations []string
 }
 
 type PublishedPort struct {
