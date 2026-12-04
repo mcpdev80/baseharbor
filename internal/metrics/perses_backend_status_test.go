@@ -2,8 +2,13 @@ package metrics
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 )
 
@@ -126,5 +131,86 @@ func TestPersesBackendAnswersStatusProductionSelectedEndpointErrorFailsClosed(t 
 	got := PersesBackendAnswersStatusNow(t.Context(), m)
 	if got == nil || *got != capability.PersesStatusConfiguredUnverified {
 		t.Fatalf("a selected+pinned Perses surface with endpoint setup failing must report configured_unverified via PersesBackendAnswersStatusNow, got %+v", got)
+	}
+}
+
+// TestPersesBackendAnswersStatusVerifierFailsClosedOnDeniedPerSeriesQuery is
+// the 0428-263 fail-closed regression for the ONE verifier behind the
+// three-state status: persesBackendAnswersStatusWithProbe routes exactly
+// through BuildPersesInfraDashboardWithProbe, so a denied per-target Prometheus
+// backend fails closed to configured_unverified after it returns HTTP 401
+// to each panel's scoped query over TLS.
+func TestPersesBackendAnswersStatusVerifierFailsClosedOnDeniedPerSeriesQuery(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(application.MetricsEnabledEnv, "true")
+	m := persesPrometheusDatasourceManifest()
+	source := persesProviderSource("tempo:runtime", capability.ProviderTempo)
+	files := persesMaterializeProvider(t, m, source)
+	var mu sync.Mutex
+	var asked []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/query" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		asked = append(asked, r.URL.Query().Get("query"))
+		mu.Unlock()
+		w.Header().Set("WWW-Authenticate", `Basic realm="Prometheus"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	writeProviderEnv(t, files, "BASEHARBOR_PROMETHEUS_PORT="+strconv.Itoa(endpointPort(t, server.URL))+"\n")
+	got := persesBackendAnswersStatusWithProbe(t.Context(), m, httpClientSeriesProbe{client: server.Client()})
+	if got == nil || *got != capability.PersesStatusConfiguredUnverified {
+		t.Fatalf("a denied per-target Perses backend must fail closed to %q via the real verifier, got %+v", capability.PersesStatusConfiguredUnverified, got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := expectedPersesStatusQueries()
+	if len(asked) != len(want) {
+		t.Fatalf("the real verifier must ask each panel's query before failing closed, got %d: %v", len(asked), asked)
+	}
+	for i, key := range infraPanelKeys() {
+		if asked[i] != want[key.Key] {
+			t.Fatalf("denied panel %q query = %q, want %q", key.Key, asked[i], want[key.Key])
+		}
+	}
+}
+
+// TestPersesBackendAnswersStatusVerifierVerifiedOverPerSeriesProbe is the
+// 0428-263 positive regression for the ONE verifier: persesBackendAnswersStatus
+// routes through BuildPersesInfraDashboardWithProbe, so an answering
+// per-target backend (every panel's own series query returns rows over the
+// materialized endpoint) promotes the three-state contract to verified. The
+// scripted per-series probe answers and records each panel's scoped query.
+func TestPersesBackendAnswersStatusVerifierVerifiedOverPerSeriesProbe(t *testing.T) {
+	m := persesPrometheusDatasourceManifest()
+	source := persesProviderSource("tempo:runtime", capability.ProviderTempo)
+	persesMaterializeProvider(t, m, source)
+	probe := &scriptedSeriesProbe{answersAll: true}
+	got := persesBackendAnswersStatusWithProbe(t.Context(), m, probe)
+	if got == nil || *got != capability.PersesStatusVerified {
+		t.Fatalf("an answering per-target Perses backend must report %q via the real verifier, got %+v", capability.PersesStatusVerified, got)
+	}
+	// Each panel must supply its own scoped PromQL query to the probe.
+	if len(probe.asked) != len(infraPanelKeys()) {
+		t.Fatalf("the real verifier must ask one scoped series query per panel, got %d: %v", len(probe.asked), probe.asked)
+	}
+	want := expectedPersesStatusQueries()
+	for i, key := range infraPanelKeys() {
+		if probe.asked[i] != want[key.Key] {
+			t.Fatalf("verified panel %q query = %q, want %q", key.Key, probe.asked[i], want[key.Key])
+		}
+	}
+}
+
+func expectedPersesStatusQueries() map[string]string {
+	const scope = `job="baseharbor-providers",baseharbor_provider="tempo",baseharbor_source="tempo:runtime"`
+	return map[string]string{
+		"cpu":     `max(up{` + scope + `})`,
+		"memory":  `scrape_samples_post_metric_relabeling{` + scope + `}`,
+		"disk":    `scrape_samples_scraped{` + scope + `}`,
+		"network": `scrape_duration_seconds{` + scope + `}`,
 	}
 }
