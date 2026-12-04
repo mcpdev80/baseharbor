@@ -128,10 +128,15 @@ func TestAppEditDiagExecStdoutChild(t *testing.T) {
 		t.Fatalf("unknown diag-exec mode %q", mode)
 	}
 	if mode == "set" {
+		previous, present := os.LookupEnv("DIAG_EXEC")
+		if present {
+			defer os.Setenv("DIAG_EXEC", previous)
+		} else {
+			defer os.Unsetenv("DIAG_EXEC")
+		}
 		if err := os.Setenv("DIAG_EXEC", "on"); err != nil {
 			t.Fatal(err)
 		}
-		defer os.Unsetenv("DIAG_EXEC")
 	} else {
 		previous, present := os.LookupEnv("DIAG_EXEC")
 		// The unset mode must be genuinely unset, so a DIAG_EXEC value
