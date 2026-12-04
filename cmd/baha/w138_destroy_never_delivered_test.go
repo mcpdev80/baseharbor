@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/evidence"
 )
 
 // TestW138DestroyAfterRefusedApplyReturnsZero is the permanent regression for
@@ -40,6 +42,12 @@ func TestW138DestroyAfterRefusedApplyReturnsZero(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	target := configureTestTarget(t)
+	targetStateRoot, err := deployment.TargetStateRoot(target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registryPath := filepath.Join(targetStateRoot, "provider-registry.json")
 	writeRepositorySQLApp(t, root)
 	gitInitRepo(t, root)
 
@@ -55,9 +63,16 @@ func TestW138DestroyAfterRefusedApplyReturnsZero(t *testing.T) {
 	// writes no deployment record. This is the fail-closed invariant that must
 	// stay unchanged.
 	out.Reset()
-	err := runWithIOAsTestOperator(ctx, []string{"app", "apply", "--no-input"}, &out, &out)
+	err = runWithIOAsTestOperator(ctx, []string{"app", "apply", "--no-input"}, &out, &out)
 	if err == nil {
 		t.Fatal("app apply without --confirm-candidate must fail closed")
+	}
+	if _, err := os.Stat(registryPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("consent-refused first apply must leave the provider registry absent: %v", err)
+	}
+	resolved, err := resolveApplication(ctx, application.DefaultStore(), nil, "destroy")
+	if err != nil {
+		t.Fatalf("resolve never-delivered owner before cleanup: %v", err)
 	}
 
 	// (3) app destroy --yes: nothing was ever delivered, so destroy must retire
@@ -66,6 +81,23 @@ func TestW138DestroyAfterRefusedApplyReturnsZero(t *testing.T) {
 	derr := runWithIOAsTestOperator(ctx, []string{"app", "destroy", "--yes"}, &out, &out)
 	if derr != nil {
 		t.Fatalf("destroy of never-delivered application must return rc=0, got: %v\noutput:\n%s", derr, out.String())
+	}
+	events, err := evidence.Load(resolved.TargetStateRoot)
+	if err != nil {
+		t.Fatalf("load first-destroy audit: %v", err)
+	}
+	var latest *evidence.AuditEvent
+	for i := range events {
+		event := &events[i]
+		if event.Target == resolved.Target.Name && event.Application == resolved.Manifest.Name && event.Environment == resolved.Manifest.Environment {
+			latest = event
+		}
+	}
+	if latest == nil || latest.Operation != "destroy" || latest.Outcome != "success" || latest.VerificationResult != "never delivered; local state removed" {
+		t.Fatalf("first never-delivered cleanup lacks its exact successful non-retry receipt: %+v", latest)
+	}
+	if latestSuccessfulApplicationDestroyAudit(events, resolved) {
+		t.Fatal("never-delivered first cleanup must not qualify as a completed-destroy retry receipt")
 	}
 }
 
