@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,10 +24,10 @@ const (
 	DefaultImage       = "ghcr.io/mcpdev80/baseharbor-runtime:edge"
 )
 
-// runtimeImageRegex accepts a conventional OCI/Docker image name, optional
-// registry port, tag, or sha256 digest. Repository components are lowercase;
-// tags follow Docker's reference syntax.
-var runtimeImageRegex = regexp.MustCompile(`^(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]+)?/)?[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
+// runtimeImageRegex accepts conventional OCI/Docker image references, including
+// DNS or bracketed IPv6 registries and optional ports, tags, or sha256 digests.
+// Repository components are lowercase; tags follow Docker's reference syntax.
+var runtimeImageRegex = regexp.MustCompile(`^(?:(?:[a-z0-9]+(?:[.-][a-z0-9]+)*|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?/)?[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
 
 func runtimeImageFromEnvironment(value string) (string, error) {
 	if strings.ContainsAny(value, "\r\n\x00") {
@@ -41,8 +42,24 @@ func runtimeImageFromEnvironment(value string) (string, error) {
 	}
 	if slash := strings.IndexByte(image, '/'); slash >= 0 {
 		registry := image[:slash]
-		if colon := strings.LastIndexByte(registry, ':'); colon >= 0 {
-			port, err := strconv.ParseUint(registry[colon+1:], 10, 16)
+		portText := ""
+		if strings.HasPrefix(registry, "[") {
+			end := strings.IndexByte(registry, ']')
+			if end < 0 {
+				return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
+			}
+			addr, err := netip.ParseAddr(registry[1:end])
+			if err != nil || !addr.Is6() {
+				return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
+			}
+			if end+1 < len(registry) {
+				portText = registry[end+2:]
+			}
+		} else if colon := strings.LastIndexByte(registry, ':'); colon >= 0 {
+			portText = registry[colon+1:]
+		}
+		if portText != "" {
+			port, err := strconv.ParseUint(portText, 10, 16)
 			if err != nil || port == 0 {
 				return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
 			}

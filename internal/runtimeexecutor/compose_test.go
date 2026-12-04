@@ -102,6 +102,8 @@ func TestRuntimeImageFromEnvironment(t *testing.T) {
 		{name: "empty uses default", value: "", want: DefaultImage},
 		{name: "canonical tagged registry", value: "ghcr.io/mcpdev80/baseharbor-runtime:0.4.28", want: "ghcr.io/mcpdev80/baseharbor-runtime:0.4.28"},
 		{name: "local registry port", value: "localhost:5000/baseharbor-runtime:test", want: "localhost:5000/baseharbor-runtime:test"},
+		{name: "IPv6 registry with port", value: "[2001:db8::1]:5000/baseharbor-runtime:0.4.28", want: "[2001:db8::1]:5000/baseharbor-runtime:0.4.28"},
+		{name: "IPv6 registry without port", value: "[2001:db8::1]/baseharbor-runtime:0.4.28", want: "[2001:db8::1]/baseharbor-runtime:0.4.28"},
 		{name: "digest", value: "baseharbor-runtime@sha256:" + strings.Repeat("a", 64), want: "baseharbor-runtime@sha256:" + strings.Repeat("a", 64)},
 		{name: "embedded newline", value: "baseharbor-runtime:test\n  inject: x", wantErr: true},
 		{name: "trailing newline", value: "baseharbor-runtime:test\n", wantErr: true},
@@ -112,6 +114,8 @@ func TestRuntimeImageFromEnvironment(t *testing.T) {
 		{name: "trailing repository separator", value: "registry.example/repo_:tag", wantErr: true},
 		{name: "invalid registry port", value: "localhost:99999/repo:tag", wantErr: true},
 		{name: "zero registry port", value: "localhost:0/repo:tag", wantErr: true},
+		{name: "invalid IPv6 registry", value: "[2001:db8::zz]/repo:tag", wantErr: true},
+		{name: "bracketed IPv4 is not an IPv6 registry", value: "[192.0.2.1]/repo:tag", wantErr: true},
 		{name: "invalid tag", value: "baseharbor-runtime:", wantErr: true},
 	}
 	for _, tt := range tests {
