@@ -48,15 +48,22 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	m = application.WithWorkloadComponents(m, "api")
 	m = application.WithMetricsSource(m, "application", "api", 8080, "/metrics")
 	keycloakSource := observability.MetricsSource{
-		ID: keycloakMetricsSourceID(m), Provider: capability.ProviderKeycloak,
-		Class: observability.SourcePlatformProvider, Scope: capability.ScopeShared,
+		ID: "keycloak:bh-own-target-core", Provider: capability.ProviderKeycloak,
+		Class: observability.SourcePlatformProvider, Scope: capability.ScopeShared, OwnerApplication: m.Name,
 		Network: "bh-local-shared_default", Target: "keycloak:9000", Path: "/metrics", Scheme: "http",
 	}
 	foreign := m
 	foreign.Name = "foreign-perses-target"
 	foreignKeycloakSource := keycloakSource
-	foreignKeycloakSource.ID = keycloakMetricsSourceID(foreign)
-	foreignKeycloakSource.Target = "foreign-keycloak:9000"
+	foreignKeycloakSource.ID = "keycloak:bh-foreign-target-core"
+	foreignKeycloakSource.OwnerApplication = foreign.Name
+	foreignKeycloakSource.Network = "bh-foreign-target-shared_default"
+	if err := observability.Update(keycloakSource); err != nil {
+		t.Fatalf("seed own Keycloak source: %v", err)
+	}
+	if err := observability.Update(foreignKeycloakSource); err != nil {
+		t.Fatalf("seed foreign Keycloak source: %v", err)
+	}
 	persesMaterializeProvider(t, m, keycloakSource, foreignKeycloakSource,
 		persesProviderSource("loki:runtime", capability.ProviderLoki),
 		persesProviderSource("tempo:runtime", capability.ProviderTempo))

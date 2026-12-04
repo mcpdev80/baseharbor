@@ -10,6 +10,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/observability"
 )
 
 // TestPersesDashboardProvisionWritesEligibleDashboard proves the export
@@ -25,6 +26,7 @@ import (
 // positive case exercises the real provision path end to end.
 func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	state := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", state)
 	m := application.New("perses-identity", "dev", true, false, false)
 	m.Services.ObservabilityManagementUI = true
 	m.Services.Perses = true
@@ -47,6 +49,13 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
 	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, true)
+	}
+	foreign := m
+	foreign.Name = "foreign-perses-target"
+	seedPersesKeycloakSignal(t, m, "keycloak:bh-own-target-core")
+	seedPersesKeycloakSignal(t, foreign, "keycloak:bh-foreign-target-core")
+	if got := keycloakMetricsSourceID(m); got != "keycloak:bh-own-target-core" {
+		t.Fatalf("resolved Keycloak source ID = %q, want the actual target-owned registration ID", got)
 	}
 
 	root := datasourceProjectionRoot(runtimeDir)
@@ -109,15 +118,23 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	if err := json.Unmarshal(querySpec, &query); err != nil {
 		t.Fatalf("decode identity query: %v", err)
 	}
-	wantQuery := `sum(rate(http_server_requests_seconds_count{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="application:metrics:perses-identity:dev:keycloak-metrics"}[5m]))`
+	wantQuery := `sum(rate(http_server_requests_seconds_count{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="keycloak:bh-own-target-core"}[5m]))`
 	if query.Query != wantQuery {
 		t.Fatalf("identity query = %q, want target-bound query %q", query.Query, wantQuery)
 	}
-	foreign := m
-	foreign.Name = "foreign-perses-target"
 	foreignQuery := keycloakIdentityRequestRateQuery(foreign)
-	if query.Query == foreignQuery || strings.Contains(query.Query, "application:metrics:"+foreign.Name+":") {
+	if query.Query == foreignQuery || strings.Contains(query.Query, keycloakMetricsSourceID(foreign)) {
 		t.Fatalf("identity query for %q leaked onto foreign target %q: %q", m.Name, foreign.Name, query.Query)
+	}
+}
+
+func seedPersesKeycloakSignal(t *testing.T, m application.Manifest, id string) {
+	t.Helper()
+	if err := observability.Update(observability.MetricsSource{
+		ID: id, Provider: capability.ProviderKeycloak, Class: observability.SourcePlatformProvider,
+		Scope: capability.ScopeShared, OwnerApplication: m.Name, Target: "keycloak:9000", Path: "/metrics",
+	}); err != nil {
+		t.Fatalf("seed target-owned Keycloak signal: %v", err)
 	}
 }
 

@@ -147,23 +147,17 @@ var identitySelectionWitness = func(m application.Manifest) capability.IdentityS
 // the fail-closed "no real signal" verdict, so the identity dashboard stays
 // ineligible.
 //
-// The Keycloak source of record is registered under the canonical
-// application-metrics ID grammar (application:metrics:<app>:<env>:<source>),
-// the SAME id the Keycloak realization books onto (0428-168): the deployment
-// application, this manifest's environment and the Keycloak metrics source
-// name. The witness never invents a registration — an unregistered source
-// fails closed.
+// The Keycloak realization registers its source as "keycloak:" + the actual
+// runtime project. Resolve that ID from the target-filtered registry rather
+// than reconstructing it from a different application-source naming scheme.
 func keycloakMetricsSignalPresent(m application.Manifest) (present, current bool) {
 	if strings.TrimSpace(m.Name) == "" {
 		return false, false
 	}
-	// The Keycloak source of record is registered under the canonical
-	// application-metrics ID grammar (application:metrics:<app>:<env>:<source>),
-	// the SAME id the Keycloak realization books onto (0428-168): the
-	// deployment application, this manifest's environment and the Keycloak
-	// metrics source name. The witness never invents a registration — an
-	// unregistered source fails closed.
 	id := keycloakMetricsSourceID(m)
+	if id == "" {
+		return false, false
+	}
 	has, err := observability.RegistryHasSignal(id, capability.ProviderKeycloak, observability.SignalMetrics)
 	if err != nil {
 		return false, false
@@ -180,7 +174,27 @@ func keycloakMetricsSignalPresent(m application.Manifest) (present, current bool
 }
 
 func keycloakMetricsSourceID(m application.Manifest) string {
-	return observability.ApplicationMetricsSourceID(m.Name, m.Environment, "keycloak-metrics")
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
+	if err != nil {
+		return ""
+	}
+	sources, err := observability.ListMetrics(placement, []string{m.Name}, true, true, m.Environment)
+	if err != nil {
+		return ""
+	}
+	var id string
+	for _, source := range sources {
+		if source.Provider != capability.ProviderKeycloak ||
+			source.OwnerApplication != m.Name ||
+			source.Target != "keycloak:9000" || source.Path != "/metrics" {
+			continue
+		}
+		if id != "" {
+			return ""
+		}
+		id = source.ID
+	}
+	return id
 }
 
 // keycloakTargetAuthorized reports whether a real Keycloak provider placement
