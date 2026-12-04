@@ -282,6 +282,21 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	if err != nil {
 		t.Fatalf("read provider registry before idempotent retry: %v", err)
 	}
+	retryExecution, err := newApplicationDestroyExecution(destroyOperatorContextWithConsent(resolved), application.DefaultStore(), []string{"--yes"}, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatalf("resolve second destroy after deployment record removal: %v", err)
+	}
+	if retryExecution.resolved.DeploymentIdentity.DeploymentID == resolved.DeploymentIdentity.DeploymentID {
+		t.Fatal("resolving after record removal must demonstrate the fresh deployment ID")
+	}
+	var unconfirmedOut, unconfirmedErr bytes.Buffer
+	if err := runWithIOAsTestOperator(destroyOperatorContext(), []string{"app", "destroy"}, &unconfirmedOut, &unconfirmedErr); err == nil {
+		t.Fatalf("unconfirmed second destroy must not use the success receipt: %s%s", unconfirmedOut.String(), unconfirmedErr.String())
+	}
+	registryAfterUnconfirmedRetry, err := os.ReadFile(registryPath)
+	if err != nil || !bytes.Equal(registryAfterDestroy, registryAfterUnconfirmedRetry) {
+		t.Fatalf("unconfirmed destroy changed provider registry: read=%v", err)
+	}
 	out.Reset()
 	errOut.Reset()
 	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "destroy", "--yes"}, &out, &errOut); err != nil {
@@ -317,13 +332,17 @@ func TestApplicationDestroyAuditNoOpRequiresLatestExactSuccessfulEvent(t *testin
 		event.Detail = detail
 		return event
 	}
-	destroy := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
-		"destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
-	apply := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
+	// The completed destroy's deployment ID differs from the fresh ID produced
+	// when resolving the now recordless application.
+	destroy := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", "99999999-9999-4999-8999-999999999999",
+		"destroy", "success", "full cleanup verified", "all selected application runtime and provider resources removed; application state and deployment registration removed")
+	apply := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", "88888888-8888-4888-8888-888888888888",
 		"apply", "success", "verified", "desired application state converged and verified")
-	validate := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
+	validate := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", "77777777-7777-4777-8777-777777777777",
 		"validate", "success", "verified", "application intent validated")
 	foreign := newEvent("podman-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
+		"destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
+	genericDestroy := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
 		"destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
 	wrongApp := newEvent("docker-dev", "33333333-3333-4333-8333-333333333333", "dev", resolved.DeploymentIdentity.DeploymentID,
 		"destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
@@ -332,9 +351,10 @@ func TestApplicationDestroyAuditNoOpRequiresLatestExactSuccessfulEvent(t *testin
 		events []evidence.AuditEvent
 		want   bool
 	}{
-		{name: "identical selection and current successful destroy", events: []evidence.AuditEvent{destroy}, want: true},
+		{name: "same target/application/environment accepts full cleanup despite fresh deployment ID", events: []evidence.AuditEvent{destroy}, want: true},
 		{name: "foreign target does not prove selected destroy", events: []evidence.AuditEvent{foreign}, want: false},
 		{name: "foreign application ID does not prove selected destroy", events: []evidence.AuditEvent{wrongApp}, want: false},
+		{name: "historical generic ownership event is not full cleanup proof", events: []evidence.AuditEvent{genericDestroy}, want: false},
 		{name: "new apply activity supersedes older destroy", events: []evidence.AuditEvent{destroy, apply}, want: false},
 		{name: "new validation activity cannot be pardoned by old destroy", events: []evidence.AuditEvent{destroy, validate}, want: false},
 	}
