@@ -1841,6 +1841,13 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'contract'
             require(CODE_CHECKS)
             selected.add('integration/static/public-contracts')
+        elif path == 'spec/runtime-api/v1/openapi.yaml':
+            # The canonical Runtime API OpenAPI document is a single explicit
+            # public-contract artifact. Keep this exact path on the existing
+            # static public-contracts owner; other spec/ paths remain fail-closed.
+            area = 'runtime-api-openapi-contract'
+            require(CODE_CHECKS)
+            selected.add('integration/static/public-contracts')
         elif path == CONTROL_PLANE_DOCKERFILE:
             area = 'control-plane-builder-digest'
             require(CLI_PACKAGE_CHECKS + WIZARD_BASE_CHECKS)
