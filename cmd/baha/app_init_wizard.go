@@ -47,6 +47,7 @@ type appProjectDetection struct {
 	OTLPSignals              []string
 	OTLPSource               string
 	LogsSuggested            bool
+	MessagingQueueInstances  []string
 	RuntimeAPI               bool
 	RuntimePermissions       map[string][]string
 	Ports                    []repositoryinspect.PortEvidence
