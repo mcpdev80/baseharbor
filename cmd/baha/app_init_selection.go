@@ -76,6 +76,13 @@ func collectGuidedInitSelection(reader *bufio.Reader, out io.Writer, d appProjec
 	defaults[guidedCapabilityMetrics] = d.Metrics
 	defaults[guidedCapabilityOTLP] = d.OTLP && len(d.OTLPSignals) > 0
 	defaults[guidedCapabilityLogs] = false
+	// Purpose-bound preselect (0428-291 r3): exactly one positively identified
+	// replaceable messaging queue (for example RabbitMQ) is preselected. Multiple
+	// detections leave it deselected because the evidence does not identify which
+	// instance the application intends to use.
+	// Absent or ambiguous evidence leaves it deselected and optional; the
+	// selection never broadens runtime.create grants.
+	defaults[guidedCapabilityMessagingQueue] = len(d.MessagingQueueInstances) == 1
 	selection.selected, err = promptCapabilityList(reader, out, defaults, len(selection.workloadServices) > 0)
 	if err != nil {
 		return selection, err
@@ -106,7 +113,13 @@ func collectGuidedInitSelection(reader *bufio.Reader, out io.Writer, d appProjec
 		}
 	}
 	if selection.selected[guidedCapabilityMessagingQueue] {
-		selection.messagingQueueInstances, err = promptServiceInstances(reader, out, "Messaging queue", nil)
+		if len(d.MessagingQueueInstances) == 1 {
+			// A single positively detected instance can be safely preselected.
+			fmt.Fprintf(out, "Detected messaging queue instance (for example RabbitMQ): %s (preselected)\n", strings.Join(d.MessagingQueueInstances, ", "))
+		} else if len(d.MessagingQueueInstances) > 1 {
+			fmt.Fprintf(out, "Multiple messaging queue instances detected (%s); none is preselected.\n", strings.Join(d.MessagingQueueInstances, ", "))
+		}
+		selection.messagingQueueInstances, err = promptMessagingQueueInstances(reader, out, d.MessagingQueueInstances)
 		if err != nil {
 			return selection, err
 		}
@@ -363,12 +376,16 @@ func buildGuidedInitManifest(reader *bufio.Reader, out io.Writer, d appProjectDe
 		return application.Manifest{}, err
 	}
 	if len(d.RuntimePermissions) > 0 {
-		services, err := runtimePermissionServices(reader, out, selection.workloadServices)
+		var operations []string
+		for _, ops := range d.RuntimePermissions {
+			operations = append(operations, ops...)
+		}
+		services, err := runtimePermissionServices(reader, out, selection.workloadServices, operations)
 		if err != nil {
 			return application.Manifest{}, err
 		}
-		for capabilityID, operations := range d.RuntimePermissions {
-			m = application.WithRuntimePermission(m, capabilityID, services, operations...)
+		for capabilityID, ops := range d.RuntimePermissions {
+			m = application.WithRuntimePermission(m, capabilityID, services, ops...)
 		}
 	}
 	return m, nil
