@@ -3022,6 +3022,34 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
         self.assertIn('application lifecycle/provider resolution impact needs targeted qualification',
                       ' '.join(result['unresolved_coverage']))
 
+    def test_exact_0428_286_provider_owner_paths_use_application_package_check(self):
+        result = planner.targeted_plan(
+            diff(paths('internal/application/provider_registry_pending.go',
+                       'internal/application/provider_registry_pending_test.go')),
+            REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertIn('source-contracts', {c['id'] for c in result['required_validation_checks']})
+
+    def test_exact_0428_286_cli_lifecycle_sources_use_existing_cli_checks(self):
+        sources = ('cmd/baha/app_core_requirement.go',
+                   'cmd/baha/app_lifecycle.go',
+                   'cmd/baha/app_runtime_retirement.go')
+        result = planner.targeted_plan(diff(paths(*sources)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertTrue({'cli-guided-tests', 'cli-vet', 'cli-build'} <=
+                        {c['id'] for c in result['required_validation_checks']})
+
+    def test_neighboring_lifecycle_paths_stay_unresolved(self):
+        for path in ('cmd/baha/app_destroy_lifecycle.go',
+                     'internal/application/provider_registry.go'):
+            with self.subTest(path=path):
+                result = planner.targeted_plan(diff(paths(path)), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(result['unresolved_coverage'])
+
 
 class PodmanDoctorRuntimeImpactMappingTests(unittest.TestCase):
     """gatemap-r5: the three PR #1267 podman-doctor files bind to the existing

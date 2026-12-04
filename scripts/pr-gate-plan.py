@@ -452,6 +452,21 @@ GATEMAP_R4_MANIFEST_FILES = frozenset({
     'internal/application/manifest_parse.go',
     'internal/application/v0425_contract_test.go',
 })
+# 0428-286 changes these exact CLI lifecycle sources. Their package/build checks
+# run alongside the existing native routes declared by source coverage. Keep
+# this exact list narrow; other cmd/baha runtime changes remain fail-closed.
+APPLICATION_CLI_LIFECYCLE_RUNTIME_FILES = frozenset({
+    'cmd/baha/app_core_requirement.go',
+    'cmd/baha/app_lifecycle.go',
+    'cmd/baha/app_runtime_retirement.go',
+})
+# 0428-286's pending-owner reconciliation is limited to this production source
+# and its paired package regression. The application package check executes
+# both; the trusted source catalog supplies the existing native data gate.
+APPLICATION_PENDING_OWNER_REVIEWED = frozenset({
+    'internal/application/provider_registry_pending.go',
+    'internal/application/provider_registry_pending_test.go',
+})
 PROJECTION_CHECKS = CODE_CHECKS
 OPENBAO_CHECKS = [
     {'id': 'openbao-package-tests', 'owner': 'internal/openbao',
@@ -1348,6 +1363,12 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             selected.update(native_gates)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('wizard component rename/delete/type change needs explicit review: ' + path)
+        elif path in APPLICATION_CLI_LIFECYCLE_RUNTIME_FILES:
+            area = 'cli-application-lifecycle-runtime'
+            require(CODE_CHECKS)
+            require(CLI_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append('application lifecycle source status needs exact review: ' + path)
         elif path.startswith('cmd/baha/') and path.endswith('_engine.go'):
             # CLI-side docker_engine.go and similar *_engine.go files that call the
             # runtime and bind Docker/Podman engine observations to the Compose backend.
@@ -1588,6 +1609,11 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.add('atomic/docker/lifecycle')
             selected.add('atomic/podman/lifecycle')
+        elif path in APPLICATION_PENDING_OWNER_REVIEWED:
+            area = 'application-pending-provider-owner-reconciliation'
+            require(CODE_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append('pending provider-owner source/test status needs exact review: ' + path)
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
