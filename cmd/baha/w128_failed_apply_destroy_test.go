@@ -333,22 +333,39 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	if err != nil || !bytes.Equal(registryAfterDestroy, registryAfterRetry) {
 		t.Fatalf("idempotent destroy changed provider registry: read=%v", err)
 	}
-	if err := recordApplicationAudit(destroyOperatorContextWithConsent(resolved), resolved, "retire", "success", "partial retirement", "shared provider resources were retained after partial retirement"); err != nil {
-		t.Fatalf("append later partial-retirement audit event: %v", err)
-	}
+	// Keep the successful cleanup receipt latest while independently proving
+	// the real confirmed CLI retry still requires the current registry file.
 	if err := os.Remove(registryPath); err != nil {
-		t.Fatalf("remove current registry for real CLI retry negative: %v", err)
+		t.Fatalf("remove current registry for latest-receipt CLI negative: %v", err)
 	}
 	out.Reset()
 	errOut.Reset()
 	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "destroy", "--yes"}, &out, &errOut); err == nil {
-		t.Fatalf("destroy after later partial-retirement audit and missing registry must fail closed: %s%s", out.String(), errOut.String())
+		t.Fatalf("confirmed destroy accepted a latest cleanup receipt without its current registry: %s%s", out.String(), errOut.String())
 	}
 	if strings.Contains(out.String(), "Application already destroyed. No changes were made.") {
-		t.Fatalf("missing current registry was accepted as an idempotent no-op: %s", out.String())
+		t.Fatalf("missing current registry was accepted while the cleanup receipt was latest: %s", out.String())
 	}
 	if _, err := os.Stat(registryPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("failed no-op recreated the missing provider registry: %v", err)
+		t.Fatalf("failed latest-receipt no-op recreated the missing provider registry: %v", err)
+	}
+	if err := os.WriteFile(registryPath, registryAfterDestroy, 0o600); err != nil {
+		t.Fatalf("restore valid provider registry before partial-retirement probe: %v", err)
+	}
+	if err := recordApplicationAudit(destroyOperatorContextWithConsent(resolved), resolved, "retire", "success", "partial retirement", "shared provider resources were retained after partial retirement"); err != nil {
+		t.Fatalf("append later partial-retirement audit event: %v", err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "destroy", "--yes"}, &out, &errOut); err == nil {
+		t.Fatalf("destroy after later partial-retirement audit must fail closed: %s%s", out.String(), errOut.String())
+	}
+	if strings.Contains(out.String(), "Application already destroyed. No changes were made.") {
+		t.Fatalf("later partial-retirement audit was accepted as an idempotent no-op: %s", out.String())
+	}
+	registryAfterPartialRetirement, err := os.ReadFile(registryPath)
+	if err != nil || !bytes.Equal(registryAfterDestroy, registryAfterPartialRetirement) {
+		t.Fatalf("partial-retirement no-op changed the current provider registry: read=%v", err)
 	}
 }
 
