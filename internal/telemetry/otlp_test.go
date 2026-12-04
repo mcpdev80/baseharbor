@@ -93,8 +93,7 @@ func TestExternalOTLPVerifyFreshTraceUsesUniqueQueryableID(t *testing.T) {
 }
 
 func TestExternalOTLPPreflightRejectsInvalidEndpoint(t *testing.T) {
-	_ = os.Setenv(application.OTLPEndpointEnv, "ftp://bad.example")
-	defer os.Unsetenv(application.OTLPEndpointEnv)
+	t.Setenv(application.OTLPEndpointEnv, "ftp://bad.example")
 	m := application.WithOTLPTelemetry(application.Manifest{Version: 1, Name: "demo", Environment: "test", Workload: application.WorkloadConfig{Components: []string{"api"}}}, "traces")
 	d := NewDriver(noopRuntime{}, m, application.RuntimeFiles{}, serviceissuer.New(t))
 	resource := capability.Resource{Application: "demo", Kind: capability.TelemetryOTLP, Name: "default", Provider: capability.ProviderExternalOTLP}

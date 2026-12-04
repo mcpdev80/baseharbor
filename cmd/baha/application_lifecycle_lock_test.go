@@ -168,8 +168,8 @@ func TestSharedBackendReconcileRejectsSecondProcess(t *testing.T) {
 // process must be rejected.
 func TestTargetSelectionMutationRejectsSecondProcess(t *testing.T) {
 	if os.Getenv("BAHA_TEST_SELECTION_CHILD") == "1" {
-		os.Setenv("XDG_CONFIG_HOME", os.Getenv("BAHA_TEST_SELECTION_CONFIG"))
-		os.Setenv("XDG_DATA_HOME", os.Getenv("BAHA_TEST_SELECTION_DATA"))
+		t.Setenv("XDG_CONFIG_HOME", os.Getenv("BAHA_TEST_SELECTION_CONFIG"))
+		t.Setenv("XDG_DATA_HOME", os.Getenv("BAHA_TEST_SELECTION_DATA"))
 		if err := mutatePersistedTarget("docker-dev", false); err != nil {
 			fmt.Fprintf(os.Stderr, "child selection mutation rejected: %v\n", err)
 			os.Exit(3)
@@ -525,8 +525,8 @@ func TestDestroyNotStarvedByBoundedRetry(t *testing.T) {
 // the same Target lifecycle seam must be rejected while the first holds it.
 func TestTargetLifecycleLockRejectsSecondProcess(t *testing.T) {
 	if os.Getenv("BAHA_TEST_TARGET_LOCK_CHILD") == "1" {
-		os.Setenv("XDG_CONFIG_HOME", os.Getenv("BAHA_TEST_TARGET_LOCK_CONFIG"))
-		os.Setenv("XDG_DATA_HOME", os.Getenv("BAHA_TEST_TARGET_LOCK_DATA"))
+		t.Setenv("XDG_CONFIG_HOME", os.Getenv("BAHA_TEST_TARGET_LOCK_CONFIG"))
+		t.Setenv("XDG_DATA_HOME", os.Getenv("BAHA_TEST_TARGET_LOCK_DATA"))
 		root, err := deployment.TargetStateRoot("docker-dev")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "child target root: %v\n", err)
