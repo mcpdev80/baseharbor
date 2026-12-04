@@ -440,6 +440,13 @@ func ensureRuntimeIntegrationTrustPlane() {
 		go func() { os.Setenv("XDG_DATA_HOME", "async") }()
 	})
 }`
+	const inheritedMissingKeyMutation = `package main
+import "os"
+func ensureRuntimeIntegrationTrustPlane() {
+	runtimeIntegrationTrustPlaneOnce.Do(func() {
+		go os.Setenv("XDG_DATA_HOME", "async")
+	})
+}`
 	proven := map[string]map[string]bool{
 		"ensureRuntimeIntegrationTrustPlane": {
 			"XDG_CONFIG_HOME": true,
@@ -460,6 +467,14 @@ func ensureRuntimeIntegrationTrustPlane() {
 				t.Errorf("the audit inherited TestMain restore proof in asynchronous mutation %q", fixture.name)
 			}
 		})
+	}
+	partialProof := map[string]map[string]bool{
+		"ensureRuntimeIntegrationTrustPlane": {"XDG_CONFIG_HOME": true},
+	}
+	recorder = &recordingT{}
+	assertRawSetenvCallsInSourceHaveRestoresWithInherited(recorder, "missing inherited key", inheritedMissingKeyMutation, partialProof)
+	if recorder.errorCount == 0 {
+		t.Fatal("the audit treated an absent XDG_DATA_HOME lifecycle proof as a token.NoPos proof")
 	}
 }
 
@@ -789,8 +804,12 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 				scope := &ast.FuncDecl{Body: lit.Body}
 				scopeRestores := restoreKeysInFunction(scope, localCapturedKeys(scope), localLookupPresenceKeys(scope))
 				for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
-					if _, hasLocalRestore := scopeRestores[key]; !hasLocalRestore && restores[packageLifecycleRestoreSentinel+key] == token.NoPos {
+					if _, hasLocalRestore := scopeRestores[key]; hasLocalRestore {
+						continue
+					}
+					if _, hasInheritedRestore := restores[packageLifecycleRestoreSentinel+key]; hasInheritedRestore {
 						scopeRestores[key] = token.NoPos
+						scopeRestores[packageLifecycleRestoreSentinel+key] = token.NoPos
 					}
 				}
 				checkRawSetenvCallsInBlock(t, fileSet, path, lit.Body, scopeRestores, false, lit, decl, fileCaptured)
