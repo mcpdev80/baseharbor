@@ -4288,7 +4288,8 @@
         "source.cmd.baha.core.installation.runtime.test.go",
         "source.cmd.baha.app.runtime.retirement.go",
         "source.cmd_baha_app_lifecycle_go",
-        "source.internal_application_provider_registry_pending_go"
+        "source.internal_application_provider_registry_pending_go",
+        "source.cmd.baha.app.core.requirement.go"
       ],
       "selection_scope": "focused"
     },
@@ -4322,7 +4323,8 @@
         "source.cmd.baha.core.installation.runtime.test.go",
         "source.cmd.baha.app.runtime.retirement.go",
         "source.cmd_baha_app_lifecycle_go",
-        "source.internal_application_provider_registry_pending_go"
+        "source.internal_application_provider_registry_pending_go",
+        "source.cmd.baha.app.core.requirement.go"
       ],
       "selection_scope": "focused"
     },
@@ -4340,7 +4342,8 @@
         "cmd.baha.repository_up_init_test",
         "cmd.baha.runtime_integration_test_support_test",
         "source.cmd.baha.app.runtime.retirement.go",
-        "source.cmd_baha_app_lifecycle_go"
+        "source.cmd_baha_app_lifecycle_go",
+        "source.cmd.baha.app.core.requirement.go"
       ],
       "selection_scope": "focused"
     },
@@ -4358,7 +4361,8 @@
         "cmd.baha.repository_up_init_test",
         "cmd.baha.runtime_integration_test_support_test",
         "source.cmd.baha.app.runtime.retirement.go",
-        "source.cmd_baha_app_lifecycle_go"
+        "source.cmd_baha_app_lifecycle_go",
+        "source.cmd.baha.app.core.requirement.go"
       ],
       "selection_scope": "focused"
     },
