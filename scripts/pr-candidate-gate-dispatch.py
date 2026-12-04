@@ -248,10 +248,21 @@ def workflow_job_block(workflow, target):
     return match.group(0) if match else ""
 
 
-def validate_trusted_runtime_candidate_routes(base, candidate, base_sha, root=None):
-    """Bind the three candidate wrappers to executable definitions in trusted Base."""
-    active = set(candidate) & set(TRUSTED_RUNTIME_CANDIDATE_ROUTES)
-    if not active:
+def runner_interface_contract(workflow):
+    """Return the complete trusted job contract used by candidate runtime routes."""
+    job = workflow_job_block(workflow, "pr_runner_interface")
+    if (not job or "Verify integrated #896 isolation interface from trusted base" not in job
+            or "ref: ${{ needs.pr_plan.outputs.trusted_base_sha }}" not in job):
+        return None
+    return job
+
+
+def validate_trusted_runtime_candidate_routes(base, candidate, base_sha, root=None,
+                                              active_routes=()):
+    """Validate declarations; bind executable bytes only for routes that will run."""
+    declared = set(candidate) & set(TRUSTED_RUNTIME_CANDIDATE_ROUTES)
+    active = declared & set(active_routes)
+    if not declared:
         return
     coverage = load_base_coverage(base_sha, root=root)
     coverage_ids = {row.get("id") for row in coverage if isinstance(row, dict)}
@@ -262,15 +273,7 @@ def validate_trusted_runtime_candidate_routes(base, candidate, base_sha, root=No
     except OSError:
         candidate_workflow = ""
     repo_root = Path(root) if root is not None else Path.cwd()
-    for path in TRUSTED_RUNTIME_EXECUTABLES:
-        trusted = load_base_file(base_sha, path, root=root)
-        try:
-            current = (repo_root / path).read_bytes()
-        except OSError:
-            current = None
-        if trusted is None or current != trusted:
-            raise ValueError("candidate runtime executable differs from trusted Base: " + path)
-    for gate in sorted(active):
+    for gate in sorted(declared):
         expected = TRUSTED_RUNTIME_CANDIDATE_ROUTES[gate]
         row = candidate[gate]
         checks = row.get("checks", [])
@@ -294,9 +297,34 @@ def validate_trusted_runtime_candidate_routes(base, candidate, base_sha, root=No
             f"      runtime: {expected['runtime']}",
             f"      gate: {expected['gate']}",
         )
-        if (not base_job or candidate_job != base_job
-                or any(item not in base_job for item in required)):
-            raise ValueError("candidate runtime executor is absent or differs from trusted Base: " + gate)
+        if not base_job or any(item not in base_job for item in required):
+            raise ValueError("candidate runtime executor is absent or differs from trusted Base: "
+                             + gate)
+        if gate not in active:
+            continue
+        if candidate_job != base_job:
+            raise ValueError("selected candidate runtime executor differs from trusted Base: " + gate)
+
+    if not active:
+        return
+    # These prerequisites create the exact candidate artifact, verify the Demo
+    # source pin, and prove the runner interface from trusted Base. Their output
+    # status is meaningful only while their executable job contract is unchanged.
+    for job_name in ("pr_candidate", "pr_demo_pin"):
+        if workflow_job_block(candidate_workflow, job_name) != workflow_job_block(
+                trusted_workflow, job_name):
+            raise ValueError("selected candidate route prerequisite differs from trusted Base: "
+                             + job_name)
+    if runner_interface_contract(candidate_workflow) != runner_interface_contract(trusted_workflow):
+        raise ValueError("selected candidate route runner interface differs from trusted Base")
+    for path in TRUSTED_RUNTIME_EXECUTABLES:
+        trusted = load_base_file(base_sha, path, root=root)
+        try:
+            current = (repo_root / path).read_bytes()
+        except OSError:
+            current = None
+        if trusted is None or current != trusted:
+            raise ValueError("candidate runtime executable differs from trusted Base: " + path)
 
 
 def required_gates(base, candidate, changed, selected, base_sha="", base_selected=(),
@@ -313,7 +341,6 @@ def required_gates(base, candidate, changed, selected, base_sha="", base_selecte
         # paths select the wrapper.
         must_run.update((candidate.keys() - base.keys())
                         - set(TRUSTED_RUNTIME_CANDIDATE_ROUTES))
-    validate_trusted_runtime_candidate_routes(base, candidate, base_sha, root=root)
     for gate, row in candidate.items():
         if (gate in TRUSTED_RUNTIME_CANDIDATE_ROUTES and gate not in base
                 and gate not in selected):
@@ -329,6 +356,9 @@ def required_gates(base, candidate, changed, selected, base_sha="", base_selecte
     trusted = trusted_base_gates(candidate_gates=candidate.keys(),
                                  base_coverage=base_coverage,
                                  base_selected=set(base_selected))
+    active_candidate_routes = must_run & set(TRUSTED_RUNTIME_CANDIDATE_ROUTES) - trusted
+    validate_trusted_runtime_candidate_routes(
+        base, candidate, base_sha, root=root, active_routes=active_candidate_routes)
     missing = [gate for gate in must_run
                if gate not in candidate.keys() and gate not in trusted]
     if missing:

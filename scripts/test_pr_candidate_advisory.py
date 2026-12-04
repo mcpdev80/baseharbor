@@ -674,8 +674,8 @@ class CandidateGateTests(unittest.TestCase):
                           {check["target"] for row in verified_route
                            for check in row["checks"]})
 
-            # Candidate-authored paths, targets, or job changes cannot redefine
-            # these three trusted wrappers during activation.
+            # Candidate-authored paths and targets cannot redefine a declared
+            # route, even before its product path selects execution.
             wrong_paths = [dict(route_rows[0], paths=["README.md"]), *route_rows[1:]]
             with self.assertRaisesRegex(ValueError, "does not match trusted executor"):
                 dispatch.required_gates(
@@ -700,33 +700,84 @@ class CandidateGateTests(unittest.TestCase):
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_bytes((trusted_root / path).read_bytes())
                 with patch.object(dispatch, "load_base_workflow", return_value=workflow):
-                    with self.assertRaisesRegex(ValueError, "absent or differs from trusted Base"):
+                    dispatch.required_gates(
+                        base_manifest, manifest, [dispatch.MANIFEST], [],
+                        base_sha=base_sha, root=candidate_root)
+                    with self.assertRaisesRegex(ValueError, "selected candidate runtime executor"):
                         dispatch.required_gates(
-                            base_manifest, manifest, [dispatch.MANIFEST], [],
+                            base_manifest, manifest, ["internal/cli/cli.go"],
+                            ["atomic/podman/data-capabilities"],
                             base_sha=base_sha, root=candidate_root)
 
-            for trusted_path in (".github/workflows/pre-release-runtime-suite.yml",
-                                 "scripts/ci-runtime-reset.sh"):
-                with self.subTest(untrusted_executable=trusted_path), \
-                        tempfile.TemporaryDirectory(prefix="candidate-executable-drift-") as temporary:
+            # Manifest declaration alone must not lock changed helper bytes or
+            # prerequisite blocks. The same edits fail once that fixed route runs.
+            trusted_root = Path(__file__).resolve().parent.parent
+            with tempfile.TemporaryDirectory(prefix="candidate-unselected-runtime-") as temporary:
+                candidate_root = Path(temporary)
+                workflow_path = candidate_root / ".github/workflows/ci.yml"
+                workflow_path.parent.mkdir(parents=True)
+                workflow_path.write_text(workflow)
+                for path in dispatch.TRUSTED_RUNTIME_EXECUTABLES:
+                    destination = candidate_root / path
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes((trusted_root / path).read_bytes())
+                helper = candidate_root / "scripts/ci-runtime-reset.sh"
+                helper.write_bytes(helper.read_bytes() + b"\n# unselected helper change\n")
+                with patch.object(dispatch, "load_base_coverage", return_value=trusted_coverage), \
+                        patch.object(dispatch, "load_base_workflow", return_value=workflow), \
+                        patch.object(dispatch, "load_base_file",
+                                     side_effect=lambda _sha, path, root=None:
+                                     (trusted_root / path).read_bytes()):
+                    self.assertEqual({"ci/same-pr-gate-contract"}, {
+                        row["id"] for row in dispatch.required_gates(
+                            base_manifest, manifest, [dispatch.MANIFEST], [],
+                            base_sha=base_sha, root=candidate_root)})
+                    with self.assertRaisesRegex(
+                            ValueError, "candidate runtime executable differs"):
+                        dispatch.required_gates(
+                            base_manifest, manifest, ["internal/cli/cli.go"],
+                            ["atomic/podman/data-capabilities"],
+                            base_sha=base_sha, root=candidate_root)
+
+            # Bind exact artifact/pin-producing job definitions and the runner
+            # isolation contract only when the fixed route is selected.
+            prerequisite_mutations = {
+                "pr_candidate": ('          out="$RUNNER_TEMP/pr-exact-candidate"',
+                                 '          out="$RUNNER_TEMP/other-candidate"'),
+                "pr_demo_pin": ('          git clone --filter=blob:none --no-checkout',
+                                '          git clone --filter=tree:0 --no-checkout'),
+                "pr_runner_interface": (
+                    "          python3 -m unittest discover -s scripts -p test_pr_runner_isolation.py -v",
+                    "          python3 -m unittest discover -s scripts -p test_pr_planner.py -v"),
+            }
+            for job_name, (before, after) in prerequisite_mutations.items():
+                with self.subTest(mutated_prerequisite=job_name), \
+                        tempfile.TemporaryDirectory(prefix="candidate-prerequisite-drift-") as temporary:
                     candidate_root = Path(temporary)
                     workflow_path = candidate_root / ".github/workflows/ci.yml"
                     workflow_path.parent.mkdir(parents=True)
-                    workflow_path.write_text(workflow)
-                    trusted_root = Path(__file__).resolve().parent.parent
+                    job = dispatch.workflow_job_block(workflow, job_name)
+                    self.assertIn(before, job)
+                    mutated_job = job.replace(before, after, 1)
+                    workflow_path.write_text(workflow.replace(job, mutated_job, 1))
                     for path in dispatch.TRUSTED_RUNTIME_EXECUTABLES:
                         destination = candidate_root / path
                         destination.parent.mkdir(parents=True, exist_ok=True)
                         destination.write_bytes((trusted_root / path).read_bytes())
-                    changed = candidate_root / trusted_path
-                    changed.write_bytes(changed.read_bytes() + b"\n# candidate mutation\n")
-                    with patch.object(dispatch, "load_base_workflow", return_value=workflow), \
+                    with patch.object(dispatch, "load_base_coverage", return_value=trusted_coverage), \
+                            patch.object(dispatch, "load_base_workflow", return_value=workflow), \
                             patch.object(dispatch, "load_base_file",
                                          side_effect=lambda _sha, path, root=None:
                                          (trusted_root / path).read_bytes()):
-                        with self.assertRaisesRegex(ValueError, "candidate runtime executable differs"):
-                            dispatch.required_gates(
+                        self.assertEqual({"ci/same-pr-gate-contract"}, {
+                            row["id"] for row in dispatch.required_gates(
                                 base_manifest, manifest, [dispatch.MANIFEST], [],
+                                base_sha=base_sha, root=candidate_root)})
+                        with self.assertRaisesRegex(
+                                ValueError, "selected candidate route"):
+                            dispatch.required_gates(
+                                base_manifest, manifest, ["internal/cli/cli.go"],
+                                ["atomic/podman/data-capabilities"],
                                 base_sha=base_sha, root=candidate_root)
 
         for pr, gate, paths, targets, runtime, native_gate in cases:
