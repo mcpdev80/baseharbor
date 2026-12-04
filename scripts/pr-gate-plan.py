@@ -1837,7 +1837,8 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                 selected.update(('atomic/docker/lifecycle', 'atomic/podman/lifecycle'))
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('operatorauth policy source/test removal or rename needs review: ' + path)
-        elif path.startswith('contracts/') and path.endswith(('.go', '.json')):
+        elif ((path.startswith('contracts/') and path.endswith(('.go', '.json')))
+              or path == 'spec/runtime-api/v1/openapi.yaml'):
             area = 'contract'
             require(CODE_CHECKS)
             selected.add('integration/static/public-contracts')
