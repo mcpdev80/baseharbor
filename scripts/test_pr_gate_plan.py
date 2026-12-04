@@ -2289,8 +2289,16 @@ class WorkflowPolicyRegistrationTests(unittest.TestCase):
             workflow_names = re.findall(r'^\s*([a-z0-9-]+\.yml)$', expected_names.group(1), re.M)
             for name in workflow_names:
                 (workflows / name).write_text('\n')
+            # This fixture validates the jq-present path without modeling a
+            # PR diff. Hosted PR environment variables would make the helper
+            # try git operations in this temporary, non-repository root.
+            env = os.environ.copy()
+            env['GITHUB_EVENT_NAME'] = 'workflow_dispatch'
+            env.pop('GITHUB_EVENT_PATH', None)
+            env.pop('BASEHARBOR_POLICY_BASE_SHA', None)
+            env.pop('BASEHARBOR_POLICY_HEAD_SHA', None)
             result = subprocess.run(['bash', str(scripts / 'ci-workflow-policy.sh')],
-                                    cwd=root, text=True, capture_output=True)
+                                    cwd=root, env=env, text=True, capture_output=True)
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
             self.assertIn('Workflow policy PASS', result.stdout)
 
