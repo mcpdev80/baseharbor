@@ -347,8 +347,13 @@ func (c *Command) HelpSurface() []HelpSurfaceEntry {
 		seen[path] = true
 		var out bytes.Buffer
 		command.renderHelp(&out)
-		entries = append(entries, HelpSurfaceEntry{Path: path, Text: out.String(), Invocations: helpInvocations(c, names)})
+		entries = append(entries, HelpSurfaceEntry{
+			Path: path, Text: out.String(), Invocations: helpInvocations(c, command, names),
+		})
 		for _, child := range command.Children {
+			if command.CommandChild(child.Name) != child {
+				continue // a preceding name or alias makes this child unreachable
+			}
 			walk(child, append(append([]string{}, names...), child.Name))
 		}
 	}
@@ -366,31 +371,25 @@ func (c *Command) HelpSurface() []HelpSurfaceEntry {
 // help-path form). Commands reachable through an alias print the same page as
 // their canonical path, which the alias-walk cases in the shared-walk unit
 // test lock down.
-func helpInvocations(root *Command, names []string) [][]string {
+func helpInvocations(root, target *Command, names []string) [][]string {
 	flag := append(append([]string{}, names[1:]...), "--help")
-	if len(names) == 1 {
-		return [][]string{flag}
-	}
-	target := root
+	helpPath := append([]string{"help"}, names[1:]...)
+	current := root
 	for _, part := range names[1:] {
-		target = target.CommandChild(part)
-		if target == nil {
-			return [][]string{flag}
+		current = current.CommandChild(part)
+		if current == nil {
+			return [][]string{helpPath}
 		}
 	}
-	if current := root; current != nil {
-		for _, part := range names[1:] {
-			next := current.CommandChild(part)
-			if next == nil {
-				return [][]string{flag}
-			}
-			current = next
-		}
-		if current != target {
-			return [][]string{flag}
+	if current != target {
+		return [][]string{helpPath}
+	}
+	for _, part := range names[1:] {
+		if part == "help" || isHelp(part) {
+			return [][]string{helpPath}
 		}
 	}
-	return [][]string{flag, append([]string{"help"}, names[1:]...)}
+	return [][]string{flag, helpPath}
 }
 
 // HelpSurfaceEntry is one public command path, its exact rendered --help text

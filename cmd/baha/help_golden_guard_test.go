@@ -63,11 +63,6 @@ func readHelpGolden(t *testing.T) string {
 
 // outsideApplicationRepository runs body with the working directory relocated
 // to an empty temporary directory, so inApplicationRepository resolves false
-// and the root help layout is deterministic. It uses no t.Chdir: go test
-// executes package tests sequentially, and the temporary directory is removed
-// on return, so no later test can inherit the relocated directory.
-// outsideApplicationRepository runs body with the working directory relocated
-// to an empty temporary directory, so inApplicationRepository resolves false
 // and the root help layout is deterministic. It uses no t.Chdir: go test runs
 // package tests sequentially in one process and t.Chdir has no undo, which
 // would make every later test inherit the relocated directory (package

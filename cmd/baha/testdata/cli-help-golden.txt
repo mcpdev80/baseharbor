@@ -517,7 +517,7 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha app exec ===
-sha256 a17c2ca1cfa59e12c2109874e6c6689c5dca0db6578e8ea16d14082dd65f3c5d
+sha256 af87b5f12f4a05b44cb9b352f386ecc7245479b8bc4563b91324dfd7836e8886
 exec - Execute a command in an application workload service
 
 Runs COMMAND in the guided workload component; with no COMMAND the default interactive shell opens,
@@ -525,8 +525,9 @@ same as 'baha app shell'. Choose a component with COMPONENT or -c NAME. Put sele
 COMMAND; once COMMAND starts, its remaining arguments, including flags such as Python's -c, are
 passed through unchanged. A missing COMPONENT follows the same guidance and never blocks scripts.
 --cmd takes exactly one command string and runs it through the workload's POSIX shell; it cannot be
-combined with positional command arguments. The command's exit status is preserved: baha exits with
-the same code the command returned.
+combined with positional command arguments. The command's exit status is preserved unchanged,
+including 1 and 2. Exit 2 may also be a baha usage error; diagnostics distinguish the two. app shell
+uses this same guided exec path and contract.
 
 Usage:
   baha app exec [--app NAME] [-e ENV|--environment ENV] [COMPONENT|-c NAME] [--cmd CMD|COMMAND [ARG...]]
@@ -1221,13 +1222,14 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha app shell ===
-sha256 fd94a27c6c5c742a6051128038d455d355b786c7f4d7f8eacd675f4459a90f0e
+sha256 4fdadb95560b665e06ad84a9b9ef5b10ac92ba3d13d6ba9b0aa64940ba6db5ce
 shell - Open a shell in an application workload service
 
 Opens the default interactive shell in the guided workload component. -c names the component;
 without it the same guidance as 'baha app logs' applies: a unique declared component is derived, a
 terminal lists the options, and --no-input or scripts fail closed with the options instead of
-blocking. The shell's exit status is preserved.
+blocking. The shell's exit status is preserved unchanged, including 1 and 2; diagnostics distinguish
+child status from baha errors. app shell uses the same guided exec path as app exec.
 
 Usage:
   baha app shell [COMPONENT] [-c NAME] [--app NAME] [-e ENV|--environment ENV]

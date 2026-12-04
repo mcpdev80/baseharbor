@@ -40,11 +40,9 @@ func TestCLIHelpSurfaceWalksTheRealCommandTree(t *testing.T) {
 			t.Fatalf("hidden command summary must not appear in any rendering: %s", entry.Text)
 		}
 	}
-	// Both documented help routes must print the exact rendered text:
-	// `<path> --help` and `help <path>`.
+	// Every route reported by the shared surface must print the exact rendering.
 	for _, entry := range surface {
-		args := strings.Fields(entry.Path)[1:]
-		for _, route := range [][]string{append(append([]string{}, args...), "--help"), append([]string{"help"}, args...)} {
+		for _, route := range entry.Invocations {
 			var out bytes.Buffer
 			if err := root.Execute(t.Context(), route, &out, &out); err != nil {
 				t.Fatalf("help route %v failed: %v", route, err)
@@ -85,4 +83,40 @@ func TestCLIHelpSurfaceIsStableUnderRepeatedWalks(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestCLIHelpSurfaceSkipsChildShadowedByEarlierAlias(t *testing.T) {
+	first := &Command{Name: "first", Aliases: []string{"shadow"}, Summary: "first command"}
+	helpCommand := &Command{Name: "help", Summary: "reserved command name"}
+	shadowed := &Command{Name: "shadow", Summary: "unreachable command",
+		Children: []*Command{{Name: "nested", Summary: "also unreachable"}}}
+	root := &Command{Name: "baha", Children: []*Command{first, shadowed, helpCommand}}
+	surface := root.HelpSurface()
+	paths := make(map[string]HelpSurfaceEntry, len(surface))
+	for _, entry := range surface {
+		paths[entry.Path] = entry
+	}
+	if _, ok := paths["baha shadow"]; ok {
+		t.Fatal("shadowed child must not create a help page under the alias route")
+	}
+	if _, ok := paths["baha shadow nested"]; ok {
+		t.Fatal("children of a shadowed command must not create reachable help pages")
+	}
+	reservedHelpEntry, ok := paths["baha help"]
+	if !ok || len(reservedHelpEntry.Invocations) != 1 ||
+		strings.Join(reservedHelpEntry.Invocations[0], " ") != "help help" {
+		t.Fatal("reserved help command must expose only its actual help-path route")
+	}
+	firstEntry, ok := paths["baha first"]
+	if !ok {
+		t.Fatal("first command must remain in the help surface")
+	}
+	var out bytes.Buffer
+	if err := root.Execute(t.Context(), []string{"shadow", "--help"}, &out, &out); err != nil {
+		t.Fatalf("first-match alias route failed: %v", err)
+	}
+	if out.String() != firstEntry.Text {
+		t.Fatalf("alias route must render the first matching command:\n--- got ---\n%s\n--- want ---\n%s",
+			out.String(), firstEntry.Text)
+	}
 }
