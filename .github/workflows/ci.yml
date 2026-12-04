@@ -976,14 +976,18 @@ jobs:
         id: unit_split
         shell: bash
         env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
           SELECTED_MATRIX: ${{ steps.incremental.outputs.matrix || steps.plan.outputs.matrix }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
+          # Use the same event base, integration commit, and paths as workflow_policy.
+          workflow_changes="$(git diff --name-only "$PR_BASE" "$GITHUB_SHA" -- .github/workflows .github/actions .github/actionlint.yaml go.mod go.sum)"
+          WORKFLOW_POLICY_ACTIONLINT="$workflow_changes" python3 - <<'PY'
           import json
           import os
 
-          plan = json.load(open('pr-plan.json'))
+          with open('pr-plan.json') as source:
+              plan = json.load(source)
           requested = {row['id'] for row in plan['required_validation_checks']}
           selected = json.loads(os.environ['SELECTED_MATRIX'])
           rows = selected['include']
@@ -1003,8 +1007,13 @@ jobs:
           # non-draft PR candidate, and PR Selected Checks requires that job.
           # Keep the trusted-plan ID, but do not execute the same command again
           # in the parallel validation matrix.
+          # The verified planner diff may use a newer base than the event.
+          # Omit actionlint only if the independent policy job runs it.
+          actionlint_covered = bool(os.environ['WORKFLOW_POLICY_ACTIONLINT'])
           remaining = [row for row in rows
                        if row['check'] not in ('go-unit-tests', 'cli-package-tests', 'ci-policy')]
+          if actionlint_covered:
+              remaining = [row for row in remaining if row['check'] != 'ci-actionlint']
           if not remaining:
               remaining = [{'check': 'not-required'}]
           shards = ['cli-0', 'cli-1', 'cli-2', 'cli-3']
@@ -1478,14 +1487,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Install interactive shells for affected Go package tests
+      - name: Install interactive shells for the shell-wrapper path
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y zsh fish
-          echo "zsh: $(command -v zsh)"
-          echo "fish: $(command -v fish)"
       - name: Test affected packages
         shell: bash
         env:

@@ -137,8 +137,8 @@ func TestReleaseArchiveChecksumRoundTrip(t *testing.T) {
 func TestPerformSelfUpdateReplacesBinaryAndRetainsRecovery(t *testing.T) {
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "baha")
-	oldBinary := []byte("#!/bin/sh\necho 'baha 0.2.0 (commit old, built test)'\n")
-	newBinary := []byte("#!/bin/sh\necho 'baha 0.3.0 (commit new, built test)'\n")
+	oldBinary := []byte(candidateVersionBody("baha 0.2.0 (commit old, built test)", "0.2.0"))
+	newBinary := []byte(candidateVersionBody("baha 0.3.0 (commit new, built test)", "0.3.0"))
 	if err := os.WriteFile(executable, oldBinary, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -174,8 +174,8 @@ func TestPerformSelfUpdateReplacesBinaryAndRetainsRecovery(t *testing.T) {
 func TestPerformSelfUpdateRestoresBinaryWhenRuntimeVerificationFails(t *testing.T) {
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "baha")
-	oldBinary := []byte("#!/bin/sh\necho 'baha 0.2.0 (commit old, built test)'\n")
-	newBinary := []byte("#!/bin/sh\nif [ \"$1\" = \"version\" ]; then echo 'baha 0.3.0 (commit new, built test)'; exit 0; fi\nexit 42\n")
+	oldBinary := []byte(candidateVersionBody("baha 0.2.0 (commit old, built test)", "0.2.0"))
+	newBinary := []byte("#!/bin/sh\nif [ \"$1\" = \"version\" ]; then echo 'baha 0.3.0 (commit new, built test)'; printf '{\"version\":\"0.3.0\"}\n'; exit 0; fi\nexit 42\n")
 	if err := os.WriteFile(executable, oldBinary, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -319,4 +319,176 @@ func TestSelfUpdateUpToDateVerifiesUnchangedCore(t *testing.T) {
 	if err := performSelfUpdate(context.Background(), check, selfUpdateOptions{Yes: true}, &out, &out); err == nil || !strings.Contains(err.Error(), "identity degraded") {
 		t.Fatalf("degraded Core falsely accepted: %v", err)
 	}
+}
+
+// candidateVersionScript writes a shell candidate whose `version --json`
+// rendering can include a human banner before the machine-readable document.
+func candidateVersionScript(t *testing.T, path, humanLine, jsonBody string) {
+	t.Helper()
+	script := "#!/bin/sh\n" +
+		"if [ \"$#\" -eq 3 ] && [ \"$1\" = version ] && [ \"$2\" = -o ] && [ \"$3\" = json ]; then echo '" + humanLine + "'; printf '%s\\n' '" + jsonBody + "'; exit 0; fi\n" +
+		"exit 3\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVerifyCandidateVersionAcceptsJSONMatch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "baha")
+	candidateVersionScript(t, path, "baha 0.3.0 (commit abc123, built today)", `{"version":"0.3.0","commit":"abc123","built":"2026-12-02"}`)
+	if err := verifyCandidateVersion(context.Background(), path, "0.3.0"); err != nil {
+		t.Fatalf("expected JSON match to verify, got %v", err)
+	}
+}
+
+func TestVerifyCandidateVersionNormalizesVersionPrefix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "baha")
+	candidateVersionScript(t, path, "baha v0.3.0 (commit abc123, built unknown)", `{"version":"v0.3.0","commit":"abc123","built":"unknown"}`)
+	if err := verifyCandidateVersion(context.Background(), path, "v0.3.0"); err != nil {
+		t.Fatalf("expected normalized v-prefixed match, got %v", err)
+	}
+}
+
+func TestVerifyCandidateVersionRejectsMismatchedJSONVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "baha")
+	candidateVersionScript(t, path, "baha 9.9.9 (commit abc123, built unknown)", `{"version":"9.9.9","commit":"abc123","built":"unknown"}`)
+	err := verifyCandidateVersion(context.Background(), path, "0.3.0")
+	if err == nil || !strings.Contains(err.Error(), "9.9.9") || !strings.Contains(err.Error(), "expected 0.3.0") {
+		t.Fatalf("expected fail-closed mismatch error, got %v", err)
+	}
+}
+
+func TestVerifyCandidateVersionNeverParsesHumanOutput(t *testing.T) {
+	// Human-only output that names the target version must fail: verification
+	// trusts only the machine-readable JSON document. A trailing line that is
+	// not a JSON object counts as the same human-only output.
+	for _, body := range []string{
+		`baha 0.3.0 (commit abc123, built today)`,
+		`not json at all`,
+	} {
+		path := filepath.Join(t.TempDir(), "baha")
+		candidateVersionScript(t, path, "baha 0.3.0 (commit abc123, built today)", body)
+		err := verifyCandidateVersion(context.Background(), path, "0.3.0")
+		if err == nil || !strings.Contains(err.Error(), "no machine-readable JSON document") {
+			t.Fatalf("expected human-only output rejection for %q, got %v", body, err)
+		}
+	}
+
+	// Malformed JSON documents fail closed with a decoding error.
+	for _, body := range []string{
+		`{"version":"0.3.0"`,
+		`{"version":tru}`,
+		`{"version":0.3.0}`,
+	} {
+		path := filepath.Join(t.TempDir(), "baha")
+		candidateVersionScript(t, path, "baha 0.3.0 (commit abc123, built today)", body)
+		err := verifyCandidateVersion(context.Background(), path, "0.3.0")
+		if err == nil || !strings.Contains(err.Error(), "decode candidate version JSON output") {
+			t.Fatalf("expected malformed-JSON rejection for %q, got %v", body, err)
+		}
+	}
+
+	// Variation of the human-readable output must not change the verdict.
+	for _, human := range []string{
+		"BaseHarbor CLI baha 1.2.3-alpha (special build)",
+		"baha 9.9.9 (commit none, built unknown)",
+		"totally different human banner with 0.3.0 inside",
+	} {
+		path := filepath.Join(t.TempDir(), "baha")
+		candidateVersionScript(t, path, human, `{"version":"0.3.0"}`)
+		if err := verifyCandidateVersion(context.Background(), path, "0.3.0"); err != nil {
+			t.Fatalf("human output variation %q must not affect JSON verification, got %v", human, err)
+		}
+	}
+}
+
+func TestVerifyCandidateVersionRejectsMalformedOrMultipleReports(t *testing.T) {
+	for _, test := range []struct {
+		output string
+		want   string
+	}{
+		{`{malformed` + "\n" + `{"version":"0.3.0"}`, "decode candidate version JSON output"},
+		{`{"version":"0.3.0"}` + "\n" + `{"version":"9.9.9"}`, "multiple JSON documents"},
+		{`{"version":"0.3.0"}` + "\n" + `{"version":"0.3.0"}`, "multiple JSON documents"},
+	} {
+		path := filepath.Join(t.TempDir(), "baha")
+		candidateVersionScript(t, path, "BaseHarbor update candidate", test.output)
+		err := verifyCandidateVersion(context.Background(), path, "0.3.0")
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("verify version output %q: got %v, want %q", test.output, err, test.want)
+		}
+	}
+}
+
+func TestVerifyCandidateVersionRejectsMissingOrEmptyVersionField(t *testing.T) {
+	for _, body := range []string{
+		`{"commit":"abc123","built":"unknown"}`,
+		`{"version":"","commit":"abc123"}`,
+		`{"version":"   "}`,
+		`{}`,
+	} {
+		path := filepath.Join(t.TempDir(), "baha")
+		candidateVersionScript(t, path, "baha 0.3.0 (commit abc123, built today)", body)
+		err := verifyCandidateVersion(context.Background(), path, "0.3.0")
+		if err == nil || !strings.Contains(err.Error(), `"version" field`) {
+			t.Fatalf("expected missing/empty version rejection for %q, got %v", body, err)
+		}
+	}
+}
+
+func TestVerifyCandidateVersionRejectsCommandFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "baha")
+	script := "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'candidate broken' >&2; exit 42; fi\nexit 0\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := verifyCandidateVersion(context.Background(), path, "0.3.0")
+	if err == nil || !strings.Contains(err.Error(), "run candidate version command") {
+		t.Fatalf("expected command-failure error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "candidate broken") {
+		t.Fatalf("expected stderr detail in command-failure error, got %v", err)
+	}
+}
+
+func TestPerformSelfUpdateRejectsCandidateWithMismatchedJSONVersion(t *testing.T) {
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "baha")
+	oldBinary := []byte("#!/bin/sh\nif [ \"$1\" = version ]; then echo 'baha 0.2.0'; printf '{\"version\":\"0.2.0\"}\\n'; exit 0; fi\nexit 3\n")
+	// Downloaded candidate reports a different JSON version than the target.
+	newBinary := []byte("#!/bin/sh\nif [ \"$1\" = version ]; then echo 'baha 9.9.9'; printf '{\"version\":\"9.9.9\"}\\n'; exit 0; fi\nexit 3\n")
+	if err := os.WriteFile(executable, oldBinary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	archive := buildSelfUpdateArchive(t, tar.TypeReg, newBinary)
+	check, server := selfUpdateFixture(t, archive)
+	defer server.Close()
+	withSelfUpdateMutationFixture(t, executable, server)
+
+	var out strings.Builder
+	err := performSelfUpdate(context.Background(), check, selfUpdateOptions{Yes: true, Version: "0.3.0"}, &out, &out)
+	if err == nil || !strings.Contains(err.Error(), "verify downloaded BaseHarbor candidate") {
+		t.Fatalf("expected candidate verification failure, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "9.9.9") {
+		t.Fatalf("expected candidate version in error, got %v", err)
+	}
+	installed, readErr := os.ReadFile(executable)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(installed, oldBinary) {
+		t.Fatalf("running binary must be untouched on candidate rejection: %q", installed)
+	}
+	if _, err := os.Stat(executable + ".previous-0.2.0"); !os.IsNotExist(err) {
+		t.Fatalf("no recovery binary may be created before replacement, got %v", err)
+	}
+}
+
+// candidateVersionBody renders a shell script that answers `version --json`
+// with the real CLI's human banner plus machine-readable JSON document.
+func candidateVersionBody(humanLine, jsonVersion string) string {
+	return "#!/bin/sh\nif [ \"$1\" = version ]; then echo '" + humanLine +
+		"'; printf '{\"version\":\"" + jsonVersion + "\"}\\n'; exit 0; fi\nexit 3\n"
 }
