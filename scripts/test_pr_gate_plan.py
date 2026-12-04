@@ -3197,6 +3197,7 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
             if subprocess.run(['git', '-C', str(root), 'cat-file', '-e',
                                f'{base}^{{commit}}'], capture_output=True).returncode:
                 base = git_rev_parse(source_repo, 'HEAD')
+            trusted_base_sha = base
             git('cat-file', '-e', f'{base}^{{commit}}')
             git('checkout', '--detach', base)
             git('config', 'user.name', 'candidate fixture')
@@ -3223,6 +3224,14 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 git('add', 'scripts/pr-gate-coverage.json', source_path)
                 git('commit', '-qm', 'fixture baseline removes #1860 source and row together')
                 base = git_rev_parse(root, 'HEAD')
+            trusted_root = Path(temporary) / 'trusted-planner'
+            trusted_root.mkdir()
+            (trusted_root / 'pr-gate-coverage.json').write_text(
+                json.dumps(trusted, indent=2) + '\n')
+            validator = subprocess.check_output(
+                ['git', '-C', str(root), 'show',
+                 f'{trusted_base_sha}:scripts/validate-pr-gate-coverage.py'])
+            (trusted_root / 'validate-pr-gate-coverage.py').write_bytes(validator)
             self.assertFalse(any(row.get('path') == source_path
                                  for row in trusted['components']))
             self.assertNotEqual(0, subprocess.run(
@@ -3265,10 +3274,12 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 head = git_rev_parse(root, 'HEAD')
                 candidate_catalog = json.loads(
                     git('show', f'{head}:scripts/pr-gate-coverage.json'))
-                return head, candidate_catalog, planner.plan(
-                    exact_diff(head), requirements, mapping,
-                    repository=str(root), context_repository='mcpdev80/baseharbor',
-                    context_target_branch='develop', candidate_coverage=candidate_catalog)
+                with patch.object(planner, 'ROOT', trusted_root):
+                    result = planner.plan(
+                        exact_diff(head), requirements, mapping,
+                        repository=str(root), context_repository='mcpdev80/baseharbor',
+                        context_target_branch='develop', candidate_coverage=candidate_catalog)
+                return head, candidate_catalog, result
 
             trusted_head, _, trusted_plan = build_candidate_plan(
                 'trusted-binding-only', include_source=False)
