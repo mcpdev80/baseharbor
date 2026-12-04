@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/charmbracelet/x/term"
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -25,6 +26,14 @@ import (
 var appApplySecretInput io.Reader = os.Stdin
 var appApplySecretReadHidden = readApplicationSecretFromTerminalBuffered
 var appApplySecretIsTerminal = requiredSecretInputIsTerminal
+
+type applicationApplyDiagnosticReporterKey struct{}
+
+func reportApplicationApplyDiagnosticPhase(ctx context.Context, label string, elapsed time.Duration) {
+	if report, ok := ctx.Value(applicationApplyDiagnosticReporterKey{}).(func(string, time.Duration)); ok {
+		report(label, elapsed)
+	}
+}
 
 func requiredSecretInputIsTerminal(input io.Reader) bool {
 	file, ok := input.(*os.File)
@@ -116,10 +125,25 @@ func executeApplicationApplyLifecycle(ctx context.Context, store application.Sto
 	return err
 }
 
+func applicationApplyDiagnosticPhase(ctx context.Context, label string, run func() error) error {
+	if _, enabled := ctx.Value(applicationApplyDiagnosticReporterKey{}).(func(string, time.Duration)); !enabled {
+		return run()
+	}
+	started := time.Now()
+	err := run()
+	reportApplicationApplyDiagnosticPhase(ctx, label, time.Since(started))
+	return err
+}
+
 // runApplicationApplyLifecycle uses named result slots so the deferred
 // post-observation writes evidence.After into the returned value on every path.
 func runApplicationApplyLifecycle(ctx context.Context, store application.Store, args []string, out, errOut io.Writer, hooks applicationApplyLifecycleHooks) (evidence applicationApplyLifecycleEvidence, lifecycleErr error) {
-	execution, err := newApplicationApplyExecution(ctx, store, args, out, errOut)
+	var execution *applicationApplyExecution
+	err := applicationApplyDiagnosticPhase(ctx, "resolve-application", func() error {
+		var err error
+		execution, err = newApplicationApplyExecution(ctx, store, args, out, errOut)
+		return err
+	})
 	if err != nil {
 		return evidence, err
 	}
@@ -137,7 +161,9 @@ func runApplicationApplyLifecycle(ctx context.Context, store application.Store, 
 		return evidence, err
 	}
 	defer unlock()
-	if err := requireResolvedApplicationCore(ctx, execution.resolved, applicationInput(ctx, runtimeInput), out); err != nil {
+	if err := applicationApplyDiagnosticPhase(ctx, "core-prerequisites", func() error {
+		return requireResolvedApplicationCore(ctx, execution.resolved, applicationInput(ctx, runtimeInput), out)
+	}); err != nil {
 		return evidence, execution.recordFailedDeployment(err)
 	}
 	// Keep the existing read-only retirement preparation before an Edit so the
@@ -148,7 +174,11 @@ func runApplicationApplyLifecycle(ctx context.Context, store application.Store, 
 			return evidence, err
 		}
 	}
-	execution.providerPlan, err = prepareApplicationProviderRetirementFunc(ctx, execution.resolved)
+	err = applicationApplyDiagnosticPhase(ctx, "provider-retirement", func() error {
+		var err error
+		execution.providerPlan, err = prepareApplicationProviderRetirementFunc(ctx, execution.resolved)
+		return err
+	})
 	if err != nil {
 		return evidence, execution.recordFailedDeployment(err)
 	}
@@ -199,7 +229,12 @@ func runApplicationApplyLifecycle(ctx context.Context, store application.Store, 
 	// hash) so the operator can confirm it, then require --confirm-candidate
 	// with that exact digest. Without the flag the apply fails closed.
 	promptConfirmCandidateSubmission(ctx, execution.resolved, out)
-	pending, err := recordDeploymentBeforeMutation(ctx, execution.resolved, "applying", candidateConsentOverride(ctx))
+	var pending deployment.DeploymentRecord
+	err = applicationApplyDiagnosticPhase(ctx, "persist-applying", func() error {
+		var err error
+		pending, err = recordDeploymentBeforeMutation(ctx, execution.resolved, "applying", candidateConsentOverride(ctx))
+		return err
+	})
 	if err != nil {
 		return evidence, fmt.Errorf("record deployment before mutation: %w", err)
 	}
@@ -216,19 +251,27 @@ func runApplicationApplyLifecycle(ctx context.Context, store application.Store, 
 			ctx = devgateway.WithCoreAccessAddress(ctx, execution.resolved.Target.Name, address)
 		}
 	}
-	if err := materializeResolvedApplicationBroker(ctx, execution.resolved, applicationInput(ctx, runtimeInput), out); err != nil {
+	if err := applicationApplyDiagnosticPhase(ctx, "materialize-runtime-broker", func() error {
+		return materializeResolvedApplicationBroker(ctx, execution.resolved, applicationInput(ctx, runtimeInput), out)
+	}); err != nil {
 		return evidence, execution.recordFailedDeployment(err)
 	}
-	if err := execution.runPreflight(ctx); err != nil {
+	if err := applicationApplyDiagnosticPhase(ctx, "provider-preflight", func() error {
+		return execution.runPreflight(ctx)
+	}); err != nil {
 		return evidence, execution.recordFailedDeployment(err)
 	}
 	if err := execution.retainPendingProviderOwners(); err != nil {
 		return evidence, execution.recordFailedDeployment(err)
 	}
-	if err := execution.prepareManagedRuntime(ctx); err != nil {
+	if err := applicationApplyDiagnosticPhase(ctx, "managed-runtime-preparation", func() error {
+		return execution.prepareManagedRuntime(ctx)
+	}); err != nil {
 		return evidence, execution.recordFailedDeployment(err)
 	}
-	if err := execution.verifyManagedRuntime(ctx); err != nil {
+	if err := applicationApplyDiagnosticPhase(ctx, "managed-runtime-verification", func() error {
+		return execution.verifyManagedRuntime(ctx)
+	}); err != nil {
 		return evidence, execution.recordFailedDeployment(err)
 	}
 	if err := execution.convergeApplicationRuntime(ctx); err != nil {

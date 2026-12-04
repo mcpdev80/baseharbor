@@ -4,11 +4,13 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
@@ -77,6 +79,9 @@ func withCIIntegrationOperator(ctx context.Context, args []string) context.Conte
 		}
 		ciIntegrationOperatorTrace("managed-local-gate", args, target, nil)
 		operatorContext := ciIntegrationOperatorContext(ctx)
+		if ciIntegrationReconciliationApply(args, target) {
+			return context.WithValue(operatorContext, applicationApplyDiagnosticReporterKey{}, ciIntegrationApplyPhaseTrace)
+		}
 		if ciIntegrationGuidedMCPServe(args) && ciIntegrationMCPFootprintParityGate() {
 			return context.WithValue(operatorContext, ciMCPToolsetContextKey{}, true)
 		}
@@ -510,15 +515,7 @@ func ciIntegrationOperatorTrace(reason string, args []string, target deployment.
 	// Preserve test-only authorization decisions in the existing failure
 	// diagnostics artifact. Runtime-gate failure handling prints this file,
 	// while the JSON error stream remains untouched.
-	if artifactDir := strings.TrimSpace(os.Getenv("ARTIFACT_DIR")); artifactDir != "" {
-		diagnosticDir := filepath.Join(artifactDir, "runtime-diagnostics")
-		if os.MkdirAll(diagnosticDir, 0o700) == nil {
-			if file, openErr := os.OpenFile(filepath.Join(diagnosticDir, "ci-operator.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); openErr == nil {
-				_, _ = fmt.Fprintln(file, message)
-				_ = file.Close()
-			}
-		}
-	}
+	ciIntegrationAppendRuntimeDiagnostic(message)
 	// Acceptance helpers parse machine-readable errors from stderr. Keep the
 	// diagnostic trace out of that stream on GitHub Actions, where the job
 	// summary provides a separate channel for test-only diagnostics.
@@ -531,6 +528,59 @@ func ciIntegrationOperatorTrace(reason string, args []string, target deployment.
 		return
 	}
 	fmt.Fprintln(os.Stderr, message)
+}
+
+func ciIntegrationAppendRuntimeDiagnostic(message string) {
+	artifactDir := strings.TrimSpace(os.Getenv("ARTIFACT_DIR"))
+	if artifactDir == "" {
+		return
+	}
+	diagnosticDir := filepath.Join(artifactDir, "runtime-diagnostics")
+	if os.MkdirAll(diagnosticDir, 0o700) != nil {
+		return
+	}
+	if file, err := os.OpenFile(filepath.Join(diagnosticDir, "ci-operator.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		_, _ = fmt.Fprintln(file, message)
+		_ = file.Close()
+	}
+}
+
+func ciIntegrationReconciliationApply(args []string, target deployment.ResolvedTarget) bool {
+	runtime := strings.TrimSpace(os.Getenv("BASEHARBOR_TEST_RUNTIME"))
+	if os.Getenv("DEMO_ATOMIC_GATE") != "1" ||
+		strings.TrimSpace(os.Getenv("GATE")) != "reconciliation" ||
+		strings.TrimSpace(os.Getenv("BASEHARBOR_DEMO_OPERATOR_GATE")) != "reconciliation" ||
+		strings.TrimSpace(os.Getenv("BASEHARBOR_DEMO_OPERATOR_TRACE")) != "1" ||
+		strings.TrimSpace(os.Getenv("ARTIFACT_DIR")) == "" ||
+		(runtime != "docker" && runtime != "podman") ||
+		target.Name != "atomic-"+runtime+"-reconciliation" ||
+		target.Name != strings.TrimSpace(os.Getenv("BASEHARBOR_TARGET")) ||
+		target.RuntimeProvider != runtime || target.AccessProvider != "local" || target.TenantID != "" {
+		return false
+	}
+	if len(args) == 3 && args[0] == "app" && args[1] == "apply" && args[2] == "demo" {
+		return true
+	}
+	if len(args) != 5 || args[0] != "app" || args[1] != "apply" || args[2] != "demo" || args[3] != "--confirm-candidate" {
+		return false
+	}
+	_, err := hex.DecodeString(args[4])
+	return len(args[4]) == 64 && err == nil
+}
+
+func ciIntegrationApplyPhaseTrace(phase string, elapsed time.Duration) {
+	switch phase {
+	case "resolve-application", "core-prerequisites", "provider-retirement", "persist-applying", "materialize-runtime-broker", "provider-preflight", "managed-runtime-preparation", "managed-runtime-verification":
+	default:
+		return
+	}
+	if os.Getenv("DEMO_ATOMIC_GATE") != "1" ||
+		strings.TrimSpace(os.Getenv("GATE")) != "reconciliation" ||
+		strings.TrimSpace(os.Getenv("BASEHARBOR_DEMO_OPERATOR_GATE")) != "reconciliation" ||
+		strings.TrimSpace(os.Getenv("BASEHARBOR_DEMO_OPERATOR_TRACE")) != "1" {
+		return
+	}
+	ciIntegrationAppendRuntimeDiagnostic(fmt.Sprintf("[ci-apply-phase] phase=%s duration=%s", phase, elapsed.Round(time.Millisecond)))
 }
 
 func ciIntegrationLocalCoreBootstrap(args []string, target deployment.ResolvedTarget) bool {
