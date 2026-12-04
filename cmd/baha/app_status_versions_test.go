@@ -8,12 +8,36 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/development"
 	"github.com/mcpdev80/baseharbor/internal/machinereadmodels"
 )
+
+func TestApplicationStatusTimeoutMatrixValues(t *testing.T) {
+	cases := []struct {
+		name string
+		got  time.Duration
+		want time.Duration
+	}{
+		{"whole status", applicationStatusTimeout, 120 * time.Second},
+		{"required secret", applicationRequiredSecretTimeout, 40 * time.Second},
+		{"OpenBao", applicationOpenBaoStatusTimeout, 30 * time.Second},
+		{"RabbitMQ", applicationRabbitMQStatusTimeout, 30 * time.Second},
+		{"MongoDB", applicationMongoDBStatusTimeout, 30 * time.Second},
+		{"PostgreSQL", applicationPostgresStatusTimeout, 15 * time.Second},
+		{"broker", applicationBrokerStatusTimeout, 10 * time.Second},
+		{"Valkey", applicationValkeyStatusTimeout, 10 * time.Second},
+		{"logs", applicationLogsStatusTimeout, 10 * time.Second},
+	}
+	for _, tc := range cases {
+		if tc.got != tc.want {
+			t.Errorf("%s status timeout = %s, want %s", tc.name, tc.got, tc.want)
+		}
+	}
+}
 
 // Card 0428-062: app status + versions unified over the delivered source
 // model. These tests pin the unification contract: one version section
