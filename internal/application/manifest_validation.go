@@ -193,6 +193,7 @@ func validateRuntimePermissions(workload WorkloadConfig, permissions []RuntimePe
 	for _, service := range workloadComponentNames(workload) {
 		selectedServices[service] = struct{}{}
 	}
+	crossPermissionServices := map[string]RuntimePermission{}
 	for _, permission := range permissions {
 		spec, err := capability.ParseSpecificationID(capability.SpecificationID(strings.TrimSpace(permission.Capability)))
 		if err != nil {
@@ -220,6 +221,10 @@ func validateRuntimePermissions(workload WorkloadConfig, permissions []RuntimePe
 					return fmt.Errorf("runtime permission %q targets workload component %q which is not selected", canonical, service)
 				}
 			}
+			if grantedUnder, ok := crossPermissionServices[service]; ok {
+				return fmt.Errorf("runtime permission %q reuses workload component %q already granted under runtime permission %q; a service has a single unambiguous runtime permission", canonical, service, grantedUnder.Capability)
+			}
+			crossPermissionServices[service] = permission
 		}
 		if len(permission.Operations) == 0 {
 			return fmt.Errorf("runtime permission %q requires at least one operation", canonical)
