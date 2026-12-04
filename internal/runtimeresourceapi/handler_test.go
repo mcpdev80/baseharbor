@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -449,5 +451,99 @@ func TestCanonicalEnvelopeBodyShape(t *testing.T) {
 		if strings.Contains(res.Body.String(), forbidden) {
 			t.Fatalf("forbidden key present in envelope: %s", res.Body.String())
 		}
+	}
+}
+
+func TestCreateStorageFailureUsesCanonicalInternalEnvelope(t *testing.T) {
+	stateDir := t.TempDir()
+	manager, err := runtimeoperation.New(stateDir, map[string]runtimeoperation.Executor{
+		"object-storage.s3/v1\x00runtime.create": runtimeoperation.ExecutorFunc(func(context.Context, runtimeoperation.Request) (runtimeoperation.Result, error) {
+			return runtimeoperation.Result{ResourceID: "res-1"}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An existing directory at the persistence filename makes the real atomic
+	// persistence rename fail before the executor is launched.
+	if err := os.Mkdir(filepath.Join(stateDir, "operations.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h, err := New("demo", manager, allowAuthorizer{}, testExecutor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/runtime/v1/resources", strings.NewReader(`{"capability":"object-storage.s3/v1","name":"tenant"}`))
+	request.Header.Set("Idempotency-Key", "tenant-create")
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, request)
+
+	assertCanonicalEnvelope(t, response, http.StatusInternalServerError, string(apierror.CodeInternal), stateDir)
+	if response.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("content type = %q want application/json", response.Header().Get("Content-Type"))
+	}
+	var got apierror.Error
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Message != "runtime operation failed" {
+		t.Fatalf("safe internal message = %q", got.Message)
+	}
+}
+
+func TestFailedOperationKeepsNestedProblemEnvelope(t *testing.T) {
+	manager, err := runtimeoperation.New(t.TempDir(), map[string]runtimeoperation.Executor{
+		"object-storage.s3/v1\x00runtime.create": runtimeoperation.ExecutorFunc(func(context.Context, runtimeoperation.Request) (runtimeoperation.Result, error) {
+			return runtimeoperation.Result{}, errors.New("provider operation failed")
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := New("demo", manager, allowAuthorizer{}, testExecutor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := httptest.NewRequest(http.MethodPost, "/runtime/v1/resources", strings.NewReader(`{"capability":"object-storage.s3/v1","name":"tenant"}`))
+	create.Header.Set("Idempotency-Key", "tenant-create")
+	created := httptest.NewRecorder()
+	h.ServeHTTP(created, create)
+	if created.Code != http.StatusAccepted {
+		t.Fatalf("create status = %d body=%s", created.Code, created.Body.String())
+	}
+	var accepted struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &accepted); err != nil {
+		t.Fatal(err)
+	}
+	if accepted.ID == "" {
+		t.Fatalf("operation id missing: %s", created.Body.String())
+	}
+	waitHTTPState(t, h, accepted.ID, "failed")
+
+	request := httptest.NewRequest(http.MethodGet, "/runtime/v1/operations/"+accepted.ID, nil)
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("operation lookup status = %d body=%s", response.Code, response.Body.String())
+	}
+	var operation struct {
+		State string `json:"state"`
+		Error struct {
+			Type   string `json:"type"`
+			Title  string `json:"title"`
+			Status int    `json:"status"`
+			Detail string `json:"detail"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &operation); err != nil {
+		t.Fatal(err)
+	}
+	if operation.State != "failed" || operation.Error.Type != "about:blank" ||
+		operation.Error.Title != "runtime operation failed" ||
+		operation.Error.Status != http.StatusInternalServerError ||
+		operation.Error.Detail != "provider operation failed" {
+		t.Fatalf("nested operation Problem changed: %#v body=%s", operation, response.Body.String())
 	}
 }

@@ -141,8 +141,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Operation'
-        default:
+        '401':
           $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/RuntimeResourceError'
   /runtime/v1/resources/{resourceId}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -157,8 +159,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Resource'
-        default:
+        '401':
           $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/RuntimeResourceError'
     delete:
       tags: [Resources]
       operationId: deleteRuntimeResource
@@ -178,8 +182,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Operation'
-        default:
+        '401':
           $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/RuntimeResourceError'
   /runtime/v1/resources/{resourceId}/binding:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -194,8 +200,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RuntimeBindingResponse'
-        default:
+        '401':
           $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/RuntimeResourceError'
   /runtime/v1/operations/{operationId}:
     parameters:
       - name: operationId
@@ -215,8 +223,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Operation'
-        default:
+        '401':
           $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/RuntimeResourceError'
 components:
   securitySchemes:
     runtimeMTLS:
@@ -251,6 +261,12 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    RuntimeResourceError:
+      description: Synchronous runtime-resource handler request failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RuntimeResourceError'
   schemas:
     SecretValueRequest:
       type: object
@@ -417,16 +433,34 @@ components:
         error:
           $ref: '#/components/schemas/Problem'
     Problem:
+      type: object
+      additionalProperties: true
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+    RuntimeResourceError:
       description: >-
-        BaseHarbor canonical API error envelope. Both machine-readable code and
-        human-readable message are safe for clients; HTTP status and internal
-        causes are never serialized.
+        Canonical synchronous runtime-resource handler error. The HTTP status is
+        carried by the response; internal causes are not serialized.
       type: object
       additionalProperties: false
       required: [code, message]
       properties:
         code:
           type: string
-          examples: [bad_request, forbidden, not_found, unprocessable, internal_error]
+          enum: [bad_request, forbidden, not_found, unprocessable, internal_error]
         message:
           type: string

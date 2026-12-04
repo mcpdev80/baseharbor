@@ -60,7 +60,7 @@ Eine Laufzeitanfrage wird nur akzeptiert, wenn die authentifizierte Workload-Ide
 
 ## Fehlerantworten
 
-Jede Fehlerantwort der Runtime Resource API verwendet die kanonische BaseHarbor-Fehlerstruktur:
+Synchrone Fehler, die der Runtime-Resource-Handler zurückgibt, verwenden die kanonische BaseHarbor-Fehlerstruktur:
 
 ```json
 {
@@ -69,12 +69,12 @@ Jede Fehlerantwort der Runtime Resource API verwendet die kanonische BaseHarbor-
 }
 ```
 
-Der `code` ist ein stabile, maschinenlesbarer Wert aus der Taxonomie von `internal/apierror`
-(`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
-`unprocessable`, `internal_error`); die `message` ist für Kunden sicher und enthält niemals
-interne Ursachen, Anmeldewerte oder anbieterspezifische Details. Der HTTP-Statuscode und seine
-gemeinsame öffentliche Bedeutung bleiben erhalten, der Statuscode selbst und interne Ursachen
-werden jedoch nicht in dem Antworttext serialisiert.
+Der `code` ist ein stabiler, maschinenlesbarer Wert aus der Taxonomie von `internal/apierror`
+(`bad_request`, `forbidden`, `not_found`, `unprocessable`, `internal_error`); die `message`
+ist sicher für Clients und enthält niemals interne Ursachen, Zugangsdaten oder anbieterspezifische
+Details. HTTP-Statuscode und öffentliche Bedeutung bleiben erhalten, der Statuscode selbst und
+interne Ursachen werden jedoch nicht im Antworttext serialisiert. Authentifizierungsfehler aus
+vorgelagerter Middleware behalten ihren bestehenden Antwortvertrag.
 
 Fehlerantworten lassen sich nach Klasse zuordnen:
 
@@ -86,8 +86,9 @@ Fehlerantworten lassen sich nach Klasse zuordnen:
 | Ressource oder Operation nicht gefunden | `not_found` | 404 |
 | Interner Zustand konnte nicht geladen werden | `internal_error` | 500 |
 
-Die Fehlerstruktur ist die einzige dokumentierte Fehlerantwortstruktur für diese API; das
-frühere RFC-7807-ähnliche Objekt wird für Runtime-Resource-Antworten nicht verwendet.
+Das Feld `Operation.error` bleibt das vorhandene verschachtelte Problem-Objekt mit den Feldern
+`type`, `title`, `status` und `detail`. Es beschreibt ein asynchrones Operationsergebnis und ist
+getrennt von der synchronen HTTP-Fehlerantwort oben.
 
 ## Idempotenz und asynchrone Operationen
 

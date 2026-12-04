@@ -60,7 +60,7 @@ A runtime request is accepted only when the authenticated workload identity is e
 
 ## Error responses
 
-Every runtime-resource error response uses the canonical BaseHarbor error envelope:
+Synchronous errors returned by the runtime-resource handler use the canonical BaseHarbor error envelope:
 
 ```json
 {
@@ -70,11 +70,12 @@ Every runtime-resource error response uses the canonical BaseHarbor error envelo
 ```
 
 The `code` is a stable machine-readable value from the `internal/apierror` taxonomy
-(`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
-`unprocessable`, `internal_error`); the `message` is safe for clients and never
-exposes internal causes, credentials or provider-specific details. The HTTP status
-code and its intended public meaning are preserved, but the status code itself and
-any internal cause are never serialized into the body.
+(`bad_request`, `forbidden`, `not_found`, `unprocessable`, `internal_error`); the
+`message` is safe for clients and never exposes internal causes, credentials or
+provider-specific details. The HTTP status code and its intended public meaning
+are preserved, but the status code itself and any internal cause are never
+serialized into the body. Authentication failures produced by outer middleware
+retain their existing response contract.
 
 Error responses map by class:
 
@@ -86,8 +87,9 @@ Error responses map by class:
 | Resource or operation not found | `not_found` | 404 |
 | Backing state could not be loaded | `internal_error` | 500 |
 
-The error envelope is the only error response shape documented for this API; the
-previous RFC 7807-style object is not used for runtime-resource responses.
+The `Operation.error` field remains the existing nested Problem object with its
+`type`, `title`, `status` and `detail` fields. It describes an asynchronous
+operation result and is separate from the synchronous HTTP error response above.
 
 ## Idempotency and asynchronous operations
 
