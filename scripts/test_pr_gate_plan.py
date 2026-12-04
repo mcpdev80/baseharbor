@@ -1736,6 +1736,68 @@ class RestartIntegrationMappingTests(unittest.TestCase):
         self.assertTrue(result['unresolved_coverage'])
 
 
+class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
+    PATH = 'cmd/baha/application_destroy_authorization.go'
+
+    def trusted_diff(self, path):
+        head = git_rev_parse(ROOT, 'HEAD')
+        value = diff(paths(path))
+        value.update(target_base_sha=head, head_sha=head,
+                     merge_base_sha=head, integration_sha=head)
+        return value
+
+    def candidate(self, *, runtime_specific=True, path=None, component_id=None,
+                  surfaces=None):
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        return {
+            'schema': trusted['schema'],
+            'release': trusted['release'],
+            'components': [{
+                'id': component_id or planner._PR1927_DESTROY_AUTHORIZATION_ID,
+                'path': path or self.PATH,
+                'surfaces': surfaces or list(planner._PR1927_DESTROY_AUTHORIZATION_SURFACES),
+                'runtime_specific': runtime_specific,
+            }],
+            'native_checks': [],
+        }
+
+    def plan(self, candidate=None, path=None):
+        return planner.plan(
+            self.trusted_diff(path or self.PATH), REQ_CURRENT, MAP,
+            repository=ROOT, candidate_coverage=candidate)
+
+    def test_trusted_replay_without_candidate_keeps_existing_docker_route(self):
+        result = self.plan()
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
+        self.assertTrue(result['package_validation_required'])
+
+    def test_exact_same_pr_runtime_specific_row_selects_both_existing_engines(self):
+        result = self.plan(self.candidate())
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'], result['selected_gates'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertTrue(result['package_validation_required'])
+
+    def test_candidate_without_runtime_specific_keeps_existing_docker_route(self):
+        result = self.plan(self.candidate(runtime_specific=False))
+        self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
+
+    def test_malformed_same_pr_row_cannot_change_or_extend_trusted_route(self):
+        candidate = self.candidate(
+            surfaces=planner._PR1927_DESTROY_AUTHORIZATION_SURFACES + ['source.gate.new'])
+        with self.assertRaisesRegex(ValueError, 'exact existing Docker/Podman surfaces'):
+            self.plan(candidate)
+
+    def test_different_candidate_path_cannot_widen_trusted_route(self):
+        candidate = self.candidate(path='cmd/baha/app_apply.go',
+                                   component_id='source.cmd_baha_app_apply_go',
+                                   surfaces=['source.gate.atomic.podman.lifecycle'])
+        result = self.plan(candidate)
+        self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
+
+
 class SharedBackendResolutionMappingTests(unittest.TestCase):
     def test_shared_backends_maps_to_existing_lifecycle_gate(self):
         # gatemap-r2 Gap 2 (blocks #1255).  internal/application/shared_backends.go
