@@ -797,6 +797,28 @@ func TestRetainedOwnershipPreflightErrorKeepsEveryProviderCauseVisible(t *testin
 	if err := json.Unmarshal(payload, &decoded); err != nil || len(decoded.Causes) != len(causes) {
 		t.Fatalf("machine details lost the multi-provider cause set: %s err=%v", payload, err)
 	}
+	// Exercise the same machine error envelope used by main's --json path, not
+	// only the Details value in isolation. All redacted provider causes must
+	// survive classification and JSON encoding together.
+	var jsonOutput bytes.Buffer
+	if err := writeJSON(&jsonOutput, machine.ResultError(classifyMachineCLIError(err))); err != nil {
+		t.Fatalf("encode CLI machine error: %v", err)
+	}
+	var envelope machine.ErrorResult
+	if err := json.Unmarshal(jsonOutput.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode CLI machine error envelope: %v", err)
+	}
+	if envelope.ContractVersion != machine.ContractVersion || envelope.Error == nil || envelope.Error.Code != machine.ErrorOwnershipAmbiguous {
+		t.Fatalf("CLI machine error contract changed: %+v", envelope)
+	}
+	envelopeDetails, err := json.Marshal(envelope.Error.Details)
+	if err != nil {
+		t.Fatalf("re-encode CLI machine error details: %v", err)
+	}
+	var envelopeCauses destroyProviderFailureCauses
+	if err := json.Unmarshal(envelopeDetails, &envelopeCauses); err != nil || len(envelopeCauses.Causes) != len(causes) {
+		t.Fatalf("CLI machine error envelope lost provider causes: %s err=%v", jsonOutput.Bytes(), err)
+	}
 }
 
 // TestProviderOwnershipFailureCauseProjectsStableFields pins the projection
