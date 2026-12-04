@@ -25,12 +25,13 @@ var (
 type Code string
 
 const (
-	CodeBadRequest   Code = "bad_request"
-	CodeUnauthorized Code = "unauthorized"
-	CodeForbidden    Code = "forbidden"
-	CodeNotFound     Code = "not_found"
-	CodeConflict     Code = "conflict"
-	CodeInternal     Code = "internal_error"
+	CodeBadRequest          Code = "bad_request"
+	CodeUnauthorized        Code = "unauthorized"
+	CodeForbidden           Code = "forbidden"
+	CodeNotFound            Code = "not_found"
+	CodeConflict            Code = "conflict"
+	CodeUnprocessableEntity Code = "unprocessable"
+	CodeInternal            Code = "internal_error"
 )
 
 // Error is safe to serialize to API clients.
@@ -84,6 +85,8 @@ func defaultStatus(code Code) int {
 		return http.StatusNotFound
 	case CodeConflict:
 		return http.StatusConflict
+	case CodeUnprocessableEntity:
+		return http.StatusUnprocessableEntity
 	default:
 		return http.StatusInternalServerError
 	}
@@ -101,6 +104,8 @@ func defaultMessage(code Code) string {
 		return "resource not found"
 	case CodeConflict:
 		return "resource conflict"
+	case CodeUnprocessableEntity:
+		return "unprocessable request"
 	default:
 		return "internal error"
 	}
