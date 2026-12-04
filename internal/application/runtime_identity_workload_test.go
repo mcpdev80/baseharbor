@@ -230,6 +230,23 @@ func TestRuntimeIdentityWorkloadOverrideUsesServiceScopedTokenForExplicitPermiss
 	if !strings.Contains(text, serviceSecret+":") {
 		t.Fatalf("service-scoped token secret definition missing:\n%s", text)
 	}
+
+	// The public manifest load path must reject ambiguous cross-permission
+	// grants before runtime identity materialization can consume them.
+	invalid := runtimeManifestForCrossPermissionRegression(t)
+	manifestPath := filepath.Join(t.TempDir(), RepositoryManifestName)
+	if err := os.WriteFile(manifestPath, []byte(invalid.AuthoredYAML()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifestFile(manifestPath); err == nil {
+		t.Fatal("manifest load accepted a workload component granted under two runtime permissions")
+	} else {
+		for _, want := range []string{`workload component "api"`, "database.sql/v1", "object-storage.s3/v1"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("manifest load rejection must identify service and both conflicting permissions (%q missing): %v", want, err)
+			}
+		}
+	}
 }
 
 // runtimeManifestForCrossPermissionRegression builds a manifest with one
@@ -245,16 +262,17 @@ func runtimeManifestForCrossPermissionRegression(t *testing.T) Manifest {
 
 func TestRuntimeIdentityWorkloadOverrideRejectsCrossPermissionDuplicateService(t *testing.T) {
 	m := runtimeManifestForCrossPermissionRegression(t)
-	parsed, err := ParseYAML(m.YAML())
-	if err != nil {
-		t.Fatalf("parse runtime permissions: %v", err)
-	}
-	err = parsed.Validate()
+	err := m.Validate()
 	if err == nil {
 		t.Fatal("expected validateRuntimePermissions to reject a service granted under two runtime permissions")
 	}
 	if !strings.Contains(err.Error(), `workload component "api"`) {
 		t.Fatalf("duplicate permission error must identify service api, got: %v", err)
+	}
+	for _, want := range []string{"database.sql/v1", "object-storage.s3/v1"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("duplicate permission error must identify both conflicting capabilities (%q missing): %v", want, err)
+		}
 	}
 }
 
