@@ -109,6 +109,7 @@ func TestRuntimeImageFromEnvironment(t *testing.T) {
 		{name: "NUL", value: "baseharbor-runtime:test\x00", wantErr: true},
 		{name: "empty repository component", value: "registry.example/repo//image:tag", wantErr: true},
 		{name: "invalid repository component", value: "registry.example/repo/:tag", wantErr: true},
+		{name: "trailing repository separator", value: "registry.example/repo_:tag", wantErr: true},
 		{name: "invalid registry port", value: "localhost:99999/repo:tag", wantErr: true},
 		{name: "zero registry port", value: "localhost:0/repo:tag", wantErr: true},
 		{name: "invalid tag", value: "baseharbor-runtime:", wantErr: true},

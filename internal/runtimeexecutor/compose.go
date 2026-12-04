@@ -26,7 +26,7 @@ const (
 // runtimeImageRegex accepts a conventional OCI/Docker image name, optional
 // registry port, tag, or sha256 digest. Repository components are lowercase;
 // tags follow Docker's reference syntax.
-var runtimeImageRegex = regexp.MustCompile(`^(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]+)?/)?[a-z0-9]+(?:[._]|__|[-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._]|__|[-]+[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
+var runtimeImageRegex = regexp.MustCompile(`^(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]+)?/)?[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
 
 func runtimeImageFromEnvironment(value string) (string, error) {
 	if strings.ContainsAny(value, "\r\n\x00") {
