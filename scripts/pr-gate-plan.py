@@ -2256,16 +2256,15 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # new exact candidate row maps that changed test in this PR.
                 candidate_sources = [path for path in source_unowned
                                      if path in catalog_paths]
-                if (not isinstance(candidate_coverage, dict)
-                        or candidate_coverage.get('schema') != coverage.get('schema')
-                        or candidate_coverage.get('release') != coverage.get('release')
-                        or not isinstance(candidate_coverage.get('components'), list)
-                        or not isinstance(candidate_coverage.get('native_checks'), list)):
-                    raise ValueError('invalid candidate coverage')
-                if any(not isinstance(row, dict)
-                       or not isinstance(row.get('path'), str)
-                       for row in candidate_coverage['components']):
-                    raise ValueError('invalid candidate coverage source component')
+                # Preserve the existing additive validation path for every
+                # source component. The extra eligibility/tree checks below
+                # apply only to newly registered ordinary Go test mappings.
+                coverage = candidate_source_additions(
+                    coverage, candidate_coverage, source_unowned, requirements,
+                    candidate_sources)
+                covered, unowned = _coverage_module().resolve_covered_gates(
+                    catalog_paths, coverage, statuses)
+                source_unowned = _coverage_module().runtime_unowned(unowned)
                 trusted_component_paths = {
                     row['path'] for row in coverage.get('components', [])
                     if isinstance(row, dict) and isinstance(row.get('path'), str)
@@ -2286,30 +2285,35 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         and path not in source_unowned
                         and changed_statuses.get(path) in ('added', 'modified'))
                 }
-                allowed_candidate_paths = set(candidate_sources) | ordinary_test_sources
-                unmatched_candidate_paths = sorted(
-                    candidate_added_paths - allowed_candidate_paths)
-                if unmatched_candidate_paths:
+                candidate_test_paths = {
+                    path for path in candidate_added_paths
+                    if path.startswith(('cmd/', 'internal/'))
+                    and path.endswith('_test.go')
+                    and not path.endswith(('_native_test.go',
+                                           '_integration_test.go',
+                                           '_acceptance_test.go'))
+                }
+                unmatched_test_paths = sorted(
+                    candidate_test_paths - ordinary_test_sources)
+                if unmatched_test_paths:
                     raise ValueError(
                         'invalid additive candidate coverage: source mappings must '
                         'match an added or modified unowned source in this candidate: '
-                        + ', '.join(unmatched_candidate_paths))
-                candidate_test_sources = sorted(
-                    candidate_added_paths & ordinary_test_sources)
-                candidate_sources.extend(candidate_test_sources)
-                if candidate_sources:
+                        + ', '.join(unmatched_test_paths))
+                candidate_test_sources = sorted(candidate_test_paths)
+                if candidate_test_sources:
                     candidate_present = _candidate_tree_paths(
-                        repository, diff.get('head_sha'), candidate_sources)
+                        repository, diff.get('head_sha'), candidate_test_sources)
                     missing_candidate_sources = sorted(
-                        set(candidate_sources) - candidate_present)
+                        set(candidate_test_sources) - candidate_present)
                     if missing_candidate_sources:
                         raise ValueError(
-                            'invalid additive candidate coverage: mapped source is '
+                            'invalid additive candidate coverage: mapped test is '
                             'absent from the exact candidate tree: '
                             + ', '.join(missing_candidate_sources))
                     coverage = candidate_source_additions(
-                        coverage, candidate_coverage, source_unowned, requirements,
-                        candidate_sources)
+                        coverage, candidate_coverage, [], requirements,
+                        candidate_test_sources)
                     covered, unowned = _coverage_module().resolve_covered_gates(
                         catalog_paths, coverage, statuses)
                     source_unowned = _coverage_module().runtime_unowned(unowned)
