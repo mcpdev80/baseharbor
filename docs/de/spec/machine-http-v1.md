@@ -235,7 +235,7 @@ Remote-Ausführung oder -Beobachtung erreicht ein Target nur über die von Core 
 
 Der Core stellt die folgenden Routen am Management-Listener bereit. Sie übertragen einen Quell-Snapshot in begrenzten, geordneten Datenblöcken in den dauerhaften Core-Speicher für Operationen.
 
-Alle Routen verwenden die gemeinsame Machine-Operator-Autorisierung für den unveränderlichen Selektor aus `application`, `target` und `environment`. Der Handler lehnt Klartext-HTTP vor der Routenausführung mit `426 Upgrade Required` ab. TLS-Anfragen ohne verifizierte Operator-Identität erhalten `401 Unauthorized`.
+Alle Routen verwenden die gemeinsame Machine-Operator-Autorisierung für den unveränderlichen Selektor aus `application`, `target` und `environment`. Der Handler lehnt Klartext-HTTP vor der Routenausführung mit `426 Upgrade Required` ab. TLS-Anfragen ohne verifizierte Operator-Identität erhalten `401 Unauthorized`. Ein verifizierter Operator, dessen wirksame Richtlinie den angeforderten Selektor oder Vorgang ablehnt, erhält `403 Forbidden`; das ist von einer fehlenden verifizierten Identität zu unterscheiden.
 
 Die registrierten Routen sind `GET /api/v1/machine/source-transfers`, `POST /api/v1/machine/source-transfers`, `PUT /api/v1/machine/source-transfers/{id}` und `POST /api/v1/machine/source-transfers/{id}/commit`. `ServeHTTP` setzt die gemeinsamen Transport- und Identitätsprüfungen um. Die Registrierung steht in `internal/machinehttp/handler.go`; gezielte Statusprüfungen stehen in `internal/machinehttp/source_transfer_test.go`.
 

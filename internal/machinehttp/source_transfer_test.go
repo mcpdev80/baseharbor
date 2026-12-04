@@ -2,6 +2,7 @@ package machinehttp
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -13,7 +14,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/identity"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/sourcetransfer"
+	"github.com/mcpdev80/baseharbor/internal/tenancy"
 )
 
 func TestSourceTransferAuthenticatedHTTPSDeltaAndHashGate(t *testing.T) {
@@ -76,13 +80,12 @@ func TestSourceTransferAuthenticatedHTTPSDeltaAndHashGate(t *testing.T) {
 	}
 }
 
-// TestSourceTransferTransportAndIdentityCodes records the two machine-http-v1
-// transport gates the source-transfer routes enforce through Handler.ServeHTTP:
-// plaintext HTTP is rejected with 426 Upgrade Required and a TLS request without
-// a verified operator identity is rejected with 401 Unauthorized. The spec
-// documents both codes (docs/spec/machine-http-v1.md); this pins them so a
-// regression in the shared gate or the source-transfer routes cannot silently
-// relax the boundary. Runs under go test ./internal/machinehttp in CI.
+// TestSourceTransferTransportAndIdentityCodes records the source-transfer
+// transport and authorization statuses enforced through Handler.ServeHTTP:
+// plaintext HTTP is rejected with 426, missing verified identity with 401, and
+// a verified operator denied by policy with 403. The spec documents these
+// distinct outcomes so a regression cannot conflate authentication and policy.
+// Runs under go test ./internal/machinehttp in CI.
 func TestSourceTransferTransportAndIdentityCodes(t *testing.T) {
 	h, err := New(executorFunc(nil), t.TempDir())
 	if err != nil {
@@ -124,6 +127,37 @@ func TestSourceTransferTransportAndIdentityCodes(t *testing.T) {
 	if code := send(http.MethodGet, currentURL, nil, true).Code; code != http.StatusUnauthorized {
 		t.Fatalf("TLS-no-identity source-transfer GET status = %d, want 401", code)
 	}
+
+	// An authenticated viewer has a verified identity and a resolved tenant
+	// membership, but lacks permission to perform the mutating apply operation.
+	// The policy boundary must report 403 rather than conflating denial with 401.
+	deniedReq := withSourceTransferViewer(httptest.NewRequest(http.MethodPost, "/api/v1/machine/source-transfers", bytes.NewReader(manifest)))
+	denied := httptest.NewRecorder()
+	h.ServeHTTP(denied, deniedReq)
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("verified viewer source-transfer POST status = %d, want 403: %s", denied.Code, denied.Body.String())
+	}
+}
+
+func withSourceTransferViewer(request *http.Request) *http.Request {
+	request.TLS = &tls.ConnectionState{}
+	principal := &identity.Principal{
+		Issuer: "https://issuer.example", Subject: "viewer-123",
+		IssuerVerified: true, Groups: []string{"viewer"},
+	}
+	ctx := identity.WithPrincipal(request.Context(), principal)
+	ctx = operatorauth.WithVerifiedPrincipal(ctx, principal)
+	ctx = operatorauth.WithMembershipProvider(ctx, sourceTransferViewerMembership{})
+	return request.WithContext(ctx)
+}
+
+type sourceTransferViewerMembership struct{}
+
+func (sourceTransferViewerMembership) ResolveClaimMembership(_ context.Context, principal *identity.Principal) ([]tenancy.Membership, error) {
+	if principal == nil || !principal.IssuerVerified {
+		return nil, operatorauth.ErrClaimsNotVerified
+	}
+	return []tenancy.Membership{{TenantID: "tenant-a", Role: "viewer"}}, nil
 }
 
 // routes in the machine-http-v1 contract and asserts the spec documents every
