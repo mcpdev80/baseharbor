@@ -105,22 +105,38 @@ func devCredentialsCommand(ctx context.Context, args []string, out, errOut io.Wr
 	if err != nil {
 		return err
 	}
-	defer zeroCredentials(&credentials)
+	return writeDeveloperCredentials(out, format, credentials.Username, targetName, []byte(credentials.Password), reset, username != "", passwordFile != "")
+}
+
+// writeDeveloperCredentials owns the command's mutable render copy. The
+// explicit human reveal writes this exact byte slice to the output writer;
+// JSON deliberately omits it. The source Credentials.Password string and any
+// other copies are outside the clearing guarantee.
+func writeDeveloperCredentials(out io.Writer, format cliOutputFormat, username, targetName string, password []byte, reset, usernameChanged, passwordFileSet bool) error {
+	defer zeroBytes(password)
 	if format == outputJSON {
 		path, err := devaccess.Path(targetName, "dev")
 		if err != nil {
 			return err
 		}
-		return writeJSON(out, map[string]any{"target": targetName, "environment": "dev", "username": credentials.Username, "protected_file": path})
+		return writeJSON(out, map[string]any{"target": targetName, "environment": "dev", "username": username, "protected_file": path})
 	}
-	fmt.Fprintf(out, "Developer management access\n")
-	fmt.Fprintf(out, "  Target    %s\n", targetName)
-	fmt.Fprintf(out, "  Scope     dev\n")
-	fmt.Fprintf(out, "  Username  %s\n", credentials.Username)
-	fmt.Fprintf(out, "  Password  %s\n", credentials.Password)
-	fmt.Fprintln(out, "\nThis explicit command reveals the secret. Normal BaseHarbor status, plans and evidence never do.")
-	if reset || passwordFile != "" || username != "" {
-		fmt.Fprintln(out, "Run 'baha up' to reconcile the updated login into selected development management UIs.")
+	if _, err := fmt.Fprint(out, "Developer management access\n"); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "  Target    %s\n  Scope     dev\n  Username  %s\n  Password  ", targetName, username); err != nil {
+		return err
+	}
+	if _, err := out.Write(password); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprint(out, "\n\nThis explicit command reveals the secret. Normal BaseHarbor status, plans and evidence never do.\n"); err != nil {
+		return err
+	}
+	if reset || usernameChanged || passwordFileSet {
+		if _, err := fmt.Fprintln(out, "Run 'baha up' to reconcile the updated login into selected development management UIs."); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -427,15 +443,6 @@ func recoverMissingLocalDeveloperCredential(ctx context.Context, target, environ
 		return devaccess.Credentials{}, false, fmt.Errorf("project recovered developer credential: %w", err)
 	}
 	return projected, true, nil
-}
-
-// zeroCredentials wipes the password buffer of a dev-management credential once
-// devCredentialsCommand has rendered it, on every path including the --json
-// branch. It is a deferred zeroing so the managed value leaves no readable
-// residue after the command returns. The value is a plain string field; zeroing
-// it drops the only in-memory reference the command retained after render.
-func zeroCredentials(credentials *devaccess.Credentials) {
-	credentials.Password = ""
 }
 
 func ensureAuthoritativeDeveloperCredentials(ctx context.Context, target, environment string) (devaccess.Credentials, error) {

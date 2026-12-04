@@ -1,48 +1,73 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"strings"
 	"testing"
-
-	"github.com/mcpdev80/baseharbor/internal/devaccess"
 )
 
-// TestDevAccessCredentialsZeroedAfterRender verifies the deferred zeroing that
-// card 0428-324 adds to devCredentialsCommand: the managed password buffer is
-// wiped after render on every path, so the secret leaves no in-memory residue.
-func TestDevAccessCredentialsZeroedAfterRender(t *testing.T) {
-	original := devaccess.Credentials{Username: "admin", Password: "poisoned-dev-password"}
-	if original.Password == "" {
-		t.Fatal("precondition: credentials carry a password")
-	}
-
-	zeroCredentials(&original)
-
-	if original.Password != "" {
-		t.Fatalf("zeroCredentials did not wipe the password buffer: %#v", original)
-	}
-	if original.Username == "" {
-		t.Fatal("zeroCredentials must only wipe the password, not the username")
-	}
+type devCredentialRenderWriter struct {
+	bytes.Buffer
+	password []byte
+	fail     bool
 }
 
-// TestDevAccessCredentialsZeroCredentialsLeavesNoReadableResidue asserts the
-// exact secret value is gone after zeroing.
-func TestDevAccessCredentialsZeroCredentialsLeavesNoReadableResidue(t *testing.T) {
-	secret := "poisoned-dev-password"
-	creds := devaccess.Credentials{Username: "admin", Password: secret}
-
-	zeroCredentials(&creds)
-
-	if stringsContains(creds.Password, secret) {
-		t.Fatalf("password buffer still contains the secret after zeroing: %q", creds.Password)
-	}
-}
-
-func stringsContains(haystack, needle string) bool {
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			return true
+func (w *devCredentialRenderWriter) Write(p []byte) (int, error) {
+	if bytes.Equal(p, w.password) {
+		w.password = p
+		if w.fail {
+			return 0, errors.New("synthetic writer failure")
 		}
 	}
-	return false
+	return w.Buffer.Write(p)
+}
+
+func requireClearedDevCredentialBuffer(t *testing.T, password []byte) {
+	t.Helper()
+	for i, value := range password {
+		if value != 0 {
+			t.Fatalf("owned render buffer byte %d was not cleared: %x", i, value)
+		}
+	}
+}
+
+func TestDevAccessHumanRevealClearsOwnedRenderBuffer(t *testing.T) {
+	const secret = "synthetic-dev-password-0428-324"
+	password := []byte(secret)
+	writer := &devCredentialRenderWriter{password: password}
+	if err := writeDeveloperCredentials(writer, outputHuman, "admin", "test-target", password, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(writer.String(), "Password  "+secret) {
+		t.Fatalf("explicit human reveal was not preserved: %q", writer.String())
+	}
+	if len(writer.password) == 0 {
+		t.Fatal("human renderer did not write the owned password buffer directly")
+	}
+	requireClearedDevCredentialBuffer(t, writer.password)
+}
+
+func TestDevAccessJSONOmitsPasswordAndClearsOwnedRenderBuffer(t *testing.T) {
+	const secret = "synthetic-dev-password-0428-324"
+	password := []byte(secret)
+	var output bytes.Buffer
+	if err := writeDeveloperCredentials(&output, outputJSON, "admin", "test-target", password, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), secret) || strings.Contains(output.String(), `"password"`) {
+		t.Fatalf("JSON exposed the password: %s", output.String())
+	}
+	requireClearedDevCredentialBuffer(t, password)
+}
+
+func TestDevAccessHumanRenderErrorClearsOwnedRenderBuffer(t *testing.T) {
+	const secret = "synthetic-dev-password-0428-324"
+	password := []byte(secret)
+	writer := &devCredentialRenderWriter{password: password, fail: true}
+	err := writeDeveloperCredentials(writer, outputHuman, "admin", "test-target", password, false, false, false)
+	if err == nil || !strings.Contains(err.Error(), "synthetic writer failure") {
+		t.Fatalf("write error = %v, want synthetic writer failure", err)
+	}
+	requireClearedDevCredentialBuffer(t, writer.password)
 }

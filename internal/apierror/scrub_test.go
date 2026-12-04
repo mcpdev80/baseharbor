@@ -34,3 +34,21 @@ func TestScrubSecretTrimsWhitespace(t *testing.T) {
 		t.Fatalf("ScrubSecret trimmed = %q, want %q", got, "compose error")
 	}
 }
+
+func TestScrubSecretsRedactsKnownValuesAndPreservesContext(t *testing.T) {
+	got := ScrubSecrets(" compose failed for service api: password=alpha token=beta; retry with --project-name demo ", "alpha", "beta", "")
+	for _, value := range []string{"alpha", "beta"} {
+		if strings.Contains(got, value) {
+			t.Fatalf("ScrubSecrets leaked %q in %q", value, got)
+		}
+	}
+	for _, context := range []string{"compose failed for service api", "password=***", "token=***", "--project-name demo"} {
+		if !strings.Contains(got, context) {
+			t.Fatalf("ScrubSecrets lost useful context %q in %q", context, got)
+		}
+	}
+	overlap := ScrubSecrets("token=abcdef password=abc", "abc", "abcdef")
+	if overlap != "token=*** password=***" {
+		t.Fatalf("ScrubSecrets with overlapping values = %q", overlap)
+	}
+}

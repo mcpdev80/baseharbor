@@ -12,21 +12,25 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/apierror"
 )
 
-// secret returns the value that could plausibly appear on the external runtime
-// stderr of this compose command, so the error-path scrub can redact it before
-// it reaches the terminal. The docker socket context carries the management
-// credentials; podman's default endpoint carries none, so the scrub is a
-// no-op there. It is defensive: it never reveals a secret of its own, it only
-// hands a candidate string to ScrubSecret.
-func (c Compose) secret() string {
-	if c.command == "" {
-		return ""
+func runtimeCredentialEnvironmentKey(key string) bool {
+	key = strings.ToUpper(key)
+	for _, marker := range []string{"PASSWORD", "PASSWD", "SECRET", "TOKEN", "CREDENTIAL", "AUTHORIZATION", "API_KEY", "ACCESS_KEY", "PRIVATE_KEY"} {
+		if strings.Contains(key, marker) {
+			return true
+		}
 	}
-	if strings.Contains(c.command, "docker") {
-		endpoint, _ := exec.CommandContext(context.Background(), c.command, "context", "inspect").Output()
-		return strings.TrimSpace(string(endpoint))
+	return false
+}
+
+func scrubRuntimeStderr(message string, environment []string) string {
+	secrets := make([]string, 0)
+	for _, entry := range environment {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok && value != "" && runtimeCredentialEnvironmentKey(key) {
+			secrets = append(secrets, value)
+		}
 	}
-	return ""
+	return apierror.ScrubSecrets(message, secrets...)
 }
 
 func (c Compose) directOutput(ctx context.Context, args ...string) (string, error) {
@@ -36,7 +40,7 @@ func (c Compose) directOutput(ctx context.Context, args ...string) (string, erro
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		message := apierror.ScrubSecret(strings.TrimSpace(stderr.String()), c.secret())
+		message := scrubRuntimeStderr(strings.TrimSpace(stderr.String()), cmd.Env)
 		if message == "" {
 			message = err.Error()
 		}
@@ -78,7 +82,7 @@ func (c Compose) outputProjectInputProgress(ctx context.Context, project, compos
 	err := cmd.Run()
 	progress.Flush()
 	if err != nil {
-		message := apierror.ScrubSecret(strings.TrimSpace(progress.String()), c.secret())
+		message := scrubRuntimeStderr(strings.TrimSpace(progress.String()), cmd.Env)
 		if message == "" {
 			message = err.Error()
 		}
@@ -108,7 +112,7 @@ func (c Compose) outputProjectInput(ctx context.Context, project, composeFile, e
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		message := apierror.ScrubSecret(strings.TrimSpace(stderr.String()), c.secret())
+		message := scrubRuntimeStderr(strings.TrimSpace(stderr.String()), cmd.Env)
 		if message == "" {
 			message = err.Error()
 		}

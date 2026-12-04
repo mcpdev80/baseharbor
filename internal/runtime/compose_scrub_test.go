@@ -8,122 +8,93 @@ import (
 	"testing"
 )
 
-// TestComposeStderrScrubRedactsPoisonedSecret verifies the failing compose path
-// scrubs a leaked management secret from the user-facing error message while
-// keeping the command/args context. No container runs: the fake runtime command
-// writes the poisoned secret to stderr and exits non-zero.
-func TestComposeStderrScrubRedactsPoisonedSecret(t *testing.T) {
-	const secret = "poisoned-dev-password"
-	dir := t.TempDir()
-	runtimePath := filepath.Join(dir, "fake-docker")
+const composeScrubTestSecretKey = "BHA_TEST_PASSWORD"
+
+func failingComposeWithEnvSecret(t *testing.T) Compose {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fake-compose")
 	script := "#!/bin/sh\n" +
-		"printf '%s\\n' \"error: invalid password \" \"$secret\" >&2\n" +
-		"exit 1\n"
-	if err := os.WriteFile(runtimePath, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	compose := Compose{command: runtimePath}
-	_, err := compose.outputProjectInput(context.Background(), "demo", "docker-compose.yml", "", nil, "up", "-d")
-	if err == nil {
-		t.Fatal("expected error from failing compose, got nil")
-	}
-	if strings.Contains(err.Error(), secret) {
-		t.Fatalf("compose error leaked the poisoned secret: %q", err.Error())
-	}
-	if !strings.Contains(err.Error(), "compose up -d") {
-		t.Fatalf("compose error lost command/args context: %q", err.Error())
-	}
-}
-
-// TestComposeDirectOutputScrubRedactsPoisonedSecret covers the directOutput
-// stderr site.
-func TestComposeDirectOutputScrubRedactsPoisonedSecret(t *testing.T) {
-	const secret = "poisoned-dev-password"
-	dir := t.TempDir()
-	runtimePath := filepath.Join(dir, "fake-docker")
-	script := "#!/bin/sh\n" +
-		"printf '%s\\n' \"auth failed: \" \"$secret\" >&2\n" +
-		"exit 1\n"
-	if err := os.WriteFile(runtimePath, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	compose := Compose{command: runtimePath}
-	_, err := compose.directOutput(context.Background(), "version")
-	if err == nil {
-		t.Fatal("expected error from failing compose, got nil")
-	}
-	if strings.Contains(err.Error(), secret) {
-		t.Fatalf("directOutput leaked the poisoned secret: %q", err.Error())
-	}
-}
-
-// TestComposeProgressScrubRedactsPoisonedSecret covers the progress-capture
-// stderr site (outputProjectInputProgress / outputProjectFilesEnvProgress).
-func TestComposeProgressScrubRedactsPoisonedSecret(t *testing.T) {
-	const secret = "poisoned-dev-password"
-	dir := t.TempDir()
-	runtimePath := filepath.Join(dir, "fake-docker")
-	script := "#!/bin/sh\n" +
-		"printf '%s\\n' \"seal error \" \"$secret\" >&2\n" +
+		"printf '%s\\n' \"synthetic compose context ${" + composeScrubTestSecretKey + "} after credential\" >&2\n" +
 		"exit 3\n"
-	if err := os.WriteFile(runtimePath, []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	return Compose{command: path}
+}
 
-	compose := Compose{command: runtimePath}
-	_, err := compose.outputProjectInputProgress(context.Background(), "demo", "docker-compose.yml", "", nil, func(string) {}, "up")
+func assertComposeErrorScrubbed(t *testing.T, err error, secret, operation string) {
+	t.Helper()
 	if err == nil {
-		t.Fatal("expected error from failing compose, got nil")
+		t.Fatal("expected synthetic runtime failure")
 	}
 	if strings.Contains(err.Error(), secret) {
-		t.Fatalf("progress stderr leaked the poisoned secret: %q", err.Error())
+		t.Fatalf("runtime error leaked the child-environment secret: %q", err)
+	}
+	for _, context := range []string{"synthetic compose context", "after credential", operation, "***"} {
+		if !strings.Contains(err.Error(), context) {
+			t.Errorf("runtime error lost %q: %q", context, err)
+		}
 	}
 }
 
-// TestComposeFilesStderrScrubRedactsPoisonedSecret covers the compose_files.go
-// stderr sites (outputProjectFilesInputEnv / outputProjectFilesEnvProgress).
-func TestComposeFilesStderrScrubRedactsPoisonedSecret(t *testing.T) {
-	const secret = "poisoned-dev-password"
-	dir := t.TempDir()
-	runtimePath := filepath.Join(dir, "fake-docker")
-	script := "#!/bin/sh\n" +
-		"printf '%s\\n' \"config error \" \"$secret\" >&2\n" +
-		"exit 2\n"
-	if err := os.WriteFile(runtimePath, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+func TestComposeDirectOutputScrubsActualChildEnvSecret(t *testing.T) {
+	const secret = "synthetic-compose-password"
+	t.Setenv(composeScrubTestSecretKey, secret)
+	compose := failingComposeWithEnvSecret(t)
 
-	compose := Compose{command: runtimePath}
-	_, err := compose.outputProjectFilesInputEnv(context.Background(), "demo", "", map[string]string{}, []string{"docker-compose.yml"}, nil, "config")
-	if err == nil {
-		t.Fatal("expected error from failing compose, got nil")
-	}
-	if strings.Contains(err.Error(), secret) {
-		t.Fatalf("compose_files stderr leaked the poisoned secret: %q", err.Error())
-	}
+	_, err := compose.directOutput(context.Background(), "version")
+	assertComposeErrorScrubbed(t, err, secret, "runtime version")
 }
 
-// TestComposeScrubNoOpWhenSecretEmpty is the positive control: a podman-style
-// command with no docker context carries no secret, so ScrubSecret is a no-op
-// and the original message (minus any leaked value) is preserved verbatim.
+func TestComposeOutputProjectInputScrubsActualChildEnvSecret(t *testing.T) {
+	const secret = "synthetic-compose-password"
+	t.Setenv(composeScrubTestSecretKey, secret)
+	compose := failingComposeWithEnvSecret(t)
+
+	_, err := compose.outputProjectInput(context.Background(), "demo", "compose.yml", "", nil, "up", "-d")
+	assertComposeErrorScrubbed(t, err, secret, "compose up -d")
+}
+
+func TestComposeOutputProjectInputProgressScrubsActualChildEnvSecret(t *testing.T) {
+	const secret = "synthetic-compose-password"
+	t.Setenv(composeScrubTestSecretKey, secret)
+	compose := failingComposeWithEnvSecret(t)
+
+	_, err := compose.outputProjectInputProgress(context.Background(), "demo", "compose.yml", "", nil, func(string) {}, "up", "-d")
+	assertComposeErrorScrubbed(t, err, secret, "compose up -d")
+}
+
+func TestComposeOutputProjectFilesInputEnvScrubsActualChildEnvSecret(t *testing.T) {
+	const secret = "synthetic-compose-password"
+	compose := failingComposeWithEnvSecret(t)
+	environment := map[string]string{composeScrubTestSecretKey: secret}
+
+	_, err := compose.outputProjectFilesInputEnv(context.Background(), "demo", "", environment, []string{"compose.yml"}, nil, "config")
+	assertComposeErrorScrubbed(t, err, secret, "compose config")
+}
+
+func TestComposeOutputProjectFilesEnvProgressScrubsActualChildEnvSecret(t *testing.T) {
+	const secret = "synthetic-compose-password"
+	compose := failingComposeWithEnvSecret(t)
+	environment := map[string]string{composeScrubTestSecretKey: secret}
+
+	_, err := compose.outputProjectFilesEnvProgress(context.Background(), "demo", "", environment, []string{"compose.yml"}, func(string) {}, "build")
+	assertComposeErrorScrubbed(t, err, secret, "compose build")
+}
+
 func TestComposeScrubNoOpWhenSecretEmpty(t *testing.T) {
-	dir := t.TempDir()
-	runtimePath := filepath.Join(dir, "fake-podman")
-	script := "#!/bin/sh\n" +
-		"printf '%s\\n' \"no secret here\" >&2\n" +
-		"exit 1\n"
-	if err := os.WriteFile(runtimePath, []byte(script), 0o755); err != nil {
+	t.Setenv(composeScrubTestSecretKey, "")
+	path := filepath.Join(t.TempDir(), "fake-compose")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '%s\\n' 'synthetic compose context stays visible' >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	compose := Compose{command: path}
 
-	compose := Compose{command: runtimePath}
 	_, err := compose.directOutput(context.Background(), "version")
 	if err == nil {
-		t.Fatal("expected error from failing compose, got nil")
+		t.Fatal("expected synthetic runtime failure")
 	}
-	if !strings.Contains(err.Error(), "no secret here") {
-		t.Fatalf("expected original message preserved for secret-less command: %q", err.Error())
+	if !strings.Contains(err.Error(), "synthetic compose context stays visible") {
+		t.Fatalf("empty-secret positive control changed useful context: %q", err)
 	}
 }
