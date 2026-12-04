@@ -537,6 +537,16 @@ jobs:
           cat "$file"
         done
         echo "::endgroup::"
+    - name: Require candidate runtime gate execution
+      if: always() && inputs.candidate_artifact != ''
+      shell: bash
+      env:
+        RUNTIME_GATE_OUTCOME: ${{ steps.runtime_gate.outcome }}
+        REUSED_RUN: ${{ inputs.reuse_from }}
+      run: |
+        set -euo pipefail
+        test -z "$REUSED_RUN"
+        test "$RUNTIME_GATE_OUTCOME" = success
     - name: Run provider integration gate
       id: integration_gate
       if: inputs.reuse_from == '' && (inputs.runtime != 'static' && steps.resource_profile.outputs.class == 'integration')
