@@ -57,7 +57,7 @@ type openBaoMemberIdentity struct {
 	MountDestinations []string
 }
 
-const podmanOpenBaoMemberInspectTemplate = `{{json .Id}}{{"\n"}}{{json .Name}}{{"\n"}}{{json .Config.Image}}{{"\n"}}{{json .ImageName}}{{"\n"}}{{json .Image}}{{"\n"}}{{json .ImageDigest}}{{"\n"}}{{json .Config.User}}{{"\n"}}{{range .Mounts}}{{json .Destination}}{{"\n"}}{{end}}`
+const podmanOpenBaoMemberInspectTemplate = `{{json .ID}}{{"\n"}}{{json .Name}}{{"\n"}}{{json .Config.Image}}{{"\n"}}{{json .ImageName}}{{"\n"}}{{json .Image}}{{"\n"}}{{json .ImageDigest}}{{"\n"}}{{json .Config.User}}{{"\n"}}{{range .Mounts}}{{json .Destination}}{{"\n"}}{{end}}`
 
 const openBaoMemberStatusScript = "code=0\n" +
 	"BAO_ADDR=https://127.0.0.1:8200 bao status -format=json || code=$?\n" +

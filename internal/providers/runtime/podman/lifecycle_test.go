@@ -2,11 +2,13 @@ package podman
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"text/template"
 
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
@@ -31,6 +33,33 @@ func TestPodmanExecProjectAsPlacesUserBeforeContainer(t *testing.T) {
 	}
 	if strings.Contains(string(got), "keycloak-db-member-1 --user") {
 		t.Fatal("Podman interpreted the user option as the executable")
+	}
+}
+
+func TestOpenBaoMemberInspectTemplateUsesNativePodmanFields(t *testing.T) {
+	// Podman's lowercase Id alias applies only to a standalone action.
+	// The native data exposes uppercase ID inside the json function.
+	inspection := struct {
+		ID, Name, ImageName, Image, ImageDigest string
+		Config                                  struct{ Image, User string }
+		Mounts                                  []struct{ Destination string }
+	}{ID: "owned-container-id"}
+	format, err := template.New("inspect").Funcs(template.FuncMap{
+		"json": func(value any) (string, error) {
+			data, err := json.Marshal(value)
+			return string(data), err
+		},
+	}).Parse(podmanOpenBaoMemberInspectTemplate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	if err := format.Execute(&output, inspection); err != nil {
+		t.Fatal(err)
+	}
+	line, _, _ := strings.Cut(output.String(), "\n")
+	if line != `"owned-container-id"` {
+		t.Fatalf("first inspect field = %q", line)
 	}
 }
 
