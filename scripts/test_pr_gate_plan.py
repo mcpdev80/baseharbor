@@ -909,6 +909,46 @@ class MappingTests(unittest.TestCase):
         self.assertIn('source-contracts',
                       {check['id'] for check in result['required_validation_checks']})
 
+    def test_exact_coreupdate_version_sources_use_trusted_data_gates(self):
+        repository = ROOT.parent
+        base = git_rev_parse(repository, 'HEAD')
+        names = ['internal/coreupdate/plan.go',
+                 'internal/coreupdate/ha_spilo_compose.go']
+        plan_diff = diff(paths(*names))
+        plan_diff.update(target_base_sha=base, head_sha=base,
+                         merge_base_sha=base, integration_sha=base)
+        result = planner.plan(
+            plan_diff, REQ_CURRENT, MAP, repository=str(repository),
+            context_repository='mcpdev80/baseharbor',
+            context_target_branch='develop')
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'], result)
+        self.assertEqual(['atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'],
+                         result['selected_gates'])
+        self.assertEqual([], result['trusted_package_fallback_sources'])
+        self.assertTrue(result['package_validation_required'])
+
+    def test_unrelated_or_single_coreupdate_source_remains_package_only(self):
+        repository = ROOT.parent
+        base = git_rev_parse(repository, 'HEAD')
+        for path in ('internal/coreupdate/compose_transaction.go',
+                     'internal/coreupdate/plan.go',
+                     'internal/coreupdate/ha_spilo_compose.go'):
+            with self.subTest(path=path):
+                plan_diff = diff(paths(path))
+                plan_diff.update(target_base_sha=base, head_sha=base,
+                                 merge_base_sha=base, integration_sha=base)
+                result = planner.plan(
+                    plan_diff, REQ_CURRENT, MAP, repository=str(repository),
+                    context_repository='mcpdev80/baseharbor',
+                    context_target_branch='develop')
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertFalse(result['broad_required'], result)
+                self.assertEqual([], result['selected_gates'])
+                self.assertEqual([path], result['trusted_package_fallback_sources'])
+                self.assertTrue(result['package_validation_required'])
+
     def test_0428_351_routes_do_not_widen_application_or_capability(self):
         reviewed = [
             'internal/application/backup_metadata.go',
@@ -1791,6 +1831,32 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
         self.assertIn('application lifecycle', result['unresolved_coverage'][0])
         self.assertNotIn('atomic/podman/lifecycle', result['selected_gates'])
         self.assertNotIn('atomic/docker/lifecycle', result['selected_gates'])
+
+    def test_provider_registry_gc_exact_pair_maps_to_data_capabilities(self):
+        result = planner.targeted_plan(diff(paths(
+            'internal/application/provider_registry.go',
+            'internal/application/provider_registry_gc_test.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'], result['selected_gates'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertFalse(result['broad_required'])
+        self.assertIn('source-contracts',
+                      {c['id'] for c in result['required_validation_checks']})
+        test_only = planner.targeted_plan(diff(paths(
+            'internal/application/provider_registry_gc_test.go')), REQ, MAP_26)
+        self.assertEqual('unresolved', test_only['coverage_status'])
+        self.assertTrue(test_only['broad_required'])
+
+    def test_provider_registry_gc_does_not_resolve_neighbor_application_paths(self):
+        result = planner.targeted_plan(diff(paths(
+            'internal/application/provider_registry.go',
+            'internal/application/provider_registry_gc_test.go',
+            'internal/application/footprint.go')), REQ, MAP_26)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertTrue(result['broad_required'])
+        self.assertTrue(any('internal/application/footprint.go' in reason
+                            for reason in result['unresolved_coverage']))
 
     def test_gatemap_r4_manifest_paths_bind_lifecycle_gates(self):
         # gatemap-r4: the three reviewed manifest-parser paths bind to the two
