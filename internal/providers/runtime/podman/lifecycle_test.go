@@ -73,7 +73,7 @@ func TestExecProjectOpenBaoUserLookupFallbackIsExactAndOwnerBound(t *testing.T) 
 		swapContainer bool
 		admin         bool
 		canonical     bool
-		commandFailed bool
+		exitCode      string
 		wantFallback  bool
 	}{
 		{name: "owned image and exact TLS status call", wantFallback: true},
@@ -81,9 +81,9 @@ func TestExecProjectOpenBaoUserLookupFallbackIsExactAndOwnerBound(t *testing.T) 
 		{name: "different image preserves named-user error", imageDigest: "sha256:wrong"},
 		{name: "foreign owner preserves named-user error", ownerProject: "foreign"},
 		{name: "replacement container ID preserves named-user error", swapContainer: true},
-		{name: "canonical admin forwards the same stdin", admin: true, canonical: true, wantFallback: true},
+		{name: "canonical admin forwards the same stdin", admin: true, canonical: true, exitCode: "255", wantFallback: true},
 		{name: "noncanonical admin preserves named-user error", admin: true},
-		{name: "admin command failure is not retried", admin: true, canonical: true, commandFailed: true},
+		{name: "admin command failure is not retried", admin: true, canonical: true, exitCode: "1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -184,10 +184,11 @@ exit 2
 			if tc.ownerService != "" {
 				ownerService = tc.ownerService
 			}
-			t.Setenv("EXIT_CODE", "125")
-			if tc.commandFailed {
-				t.Setenv("EXIT_CODE", "1")
+			exitCode := tc.exitCode
+			if exitCode == "" {
+				exitCode = "125"
 			}
+			t.Setenv("EXIT_CODE", exitCode)
 			t.Setenv("TEST_SERVICE", service)
 			t.Setenv("CONTAINER_NAME", "baseharbor-"+service)
 			t.Setenv("IMAGE_DIGEST", digest)

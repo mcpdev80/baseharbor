@@ -73,8 +73,13 @@ func runQuadletExec(ctx context.Context, runtimeCommand, container, user string,
 			message = err.Error()
 		}
 		var exit *exec.ExitError
-		lookupFailed := errors.As(err, &exit) && exit.ExitCode() == 125 && stdout.Len() == 0 &&
-			message == "Error: unable to find user openbao: no matching entries in passwd file"
+		lookupFailed := false
+		if errors.As(err, &exit) && stdout.Len() == 0 &&
+			message == "Error: unable to find user openbao: no matching entries in passwd file" {
+			// Native Podman can propagate -1 from exec preparation to the
+			// process exit status (255), in addition to its generic 125.
+			lookupFailed = exit.ExitCode() == 125 || exit.ExitCode() == 255
+		}
 		return stdout.String(), lookupFailed, fmt.Errorf("podman exec %s: %s", container, message)
 	}
 	return stdout.String(), false, nil
