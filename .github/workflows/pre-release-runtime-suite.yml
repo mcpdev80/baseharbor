@@ -303,7 +303,8 @@ jobs:
       if: inputs.reuse_from == '' && (inputs.runtime != 'static' && steps.resource_profile.outputs.class == 'runtime')
       timeout-minutes: ${{ inputs.gate == 'backup-restore' && 55 || inputs.gate == 'observability' && 25 || inputs.gate
         == 'lifecycle' && 35 || steps.resource_profile.outputs.profile == 'recovery' && 20 || inputs.gate == 'data-capabilities'
-        && 50 || steps.resource_profile.outputs.profile == 'data' && 20 || inputs.gate == 'security' && 12 || inputs.runtime == 'podman'
+        && 50 || steps.resource_profile.outputs.profile == 'data' && 20 || inputs.gate == 'security' && 12
+        || inputs.runtime == 'podman' && inputs.gate == 'reconciliation' && 12 || inputs.runtime == 'podman'
         && inputs.gate == 'guided' && 30 || inputs.gate == 'guided' && 12 || 8
         }}
       shell: bash
@@ -474,10 +475,14 @@ jobs:
             export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/config"
             export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/data"
             export XDG_CACHE_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/cache"
-            export BASEHARBOR_TARGET=ci-podman-doctor
+            # Use the gate's existing test-only operator in the isolated Doctor fixture.
+            export BASEHARBOR_TARGET="atomic-$RUNTIME-$GATE"
+            export BASEHARBOR_TEST_RUNTIME="$RUNTIME"
+            export BASEHARBOR_DEMO_OPERATOR_GATE="$GATE"
+            export DEMO_ATOMIC_GATE=1
             cd "$(mktemp -d "$RUNNER_TEMP/control-plane-doctor.XXXXXX")"
             "$candidate_baha" target create "$BASEHARBOR_TARGET" --provider podman --access local-podman --reference local --scope default --default
-            "$candidate_baha" doctor -o json > "$RUNNER_TEMP/podman-control-plane-doctor.json"
+            "$candidate_baha" doctor --output json > "$RUNNER_TEMP/podman-control-plane-doctor.json"
             jq -e '(.checks | type == "array") and ([.checks[] | select(.name == "podman" and .ready == true)] | length == 1) and ([.checks[] | select(.name == "quadlet" and .ready == true)] | length == 1) and ([.checks[] | select(.name == "Docker engine")] | length == 0)' "$RUNNER_TEMP/podman-control-plane-doctor.json"
           fi
         fi
