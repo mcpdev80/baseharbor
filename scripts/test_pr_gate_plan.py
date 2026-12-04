@@ -3177,7 +3177,7 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / 'repository'
             source_repo = ROOT.parent
-            base = git_rev_parse(source_repo, 'HEAD')
+            requested_base = os.environ.get('BASE_SHA')
             subprocess.run(['git', 'clone', '--shared', '--no-checkout',
                             str(source_repo), str(root)], check=True,
                            capture_output=True)
@@ -3188,10 +3188,50 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 return result.stdout.strip()
 
+            # Some validation cases fetch BASE_SHA before invoking this suite;
+            # the ordinary planner job may only have a shallow synthetic HEAD.
+            # Use BASE_SHA only when its commit object is already available in
+            # this temporary repository, otherwise anchor to the checked-out
+            # CI HEAD without fetching or consulting another trusted source.
+            base = requested_base or git_rev_parse(source_repo, 'HEAD')
+            if subprocess.run(['git', '-C', str(root), 'cat-file', '-e',
+                               f'{base}^{{commit}}'], capture_output=True).returncode:
+                base = git_rev_parse(source_repo, 'HEAD')
+            trusted_base_sha = base
+            git('cat-file', '-e', f'{base}^{{commit}}')
             git('checkout', '--detach', base)
             git('config', 'user.name', 'candidate fixture')
             git('config', 'user.email', 'candidate@example.invalid')
             trusted = json.loads(git('show', f'{base}:scripts/pr-gate-coverage.json'))
+            existing_rows = [row for row in trusted['components']
+                             if row.get('path') == source_path]
+            self.assertLessEqual(len(existing_rows), 1, existing_rows)
+            self.assertTrue(all(row == new_row for row in existing_rows), existing_rows)
+            source_in_baseline = subprocess.run(
+                ['git', '-C', str(root), 'cat-file', '-e', f'{base}:{source_path}'],
+                capture_output=True).returncode == 0
+            self.assertEqual(bool(existing_rows), source_in_baseline,
+                             'baseline must contain the real source and its exact catalog row together')
+            if source_in_baseline:
+                # Once #1860 lands, reconstruct its pre-registration baseline
+                # only in this disposable fixture repository. Keep the real
+                # checkout and trusted repository history untouched.
+                trusted['components'] = [row for row in trusted['components']
+                                         if row.get('path') != source_path]
+                (root / 'scripts/pr-gate-coverage.json').write_text(
+                    json.dumps(trusted, indent=2) + '\n')
+                (root / source_path).unlink()
+                git('add', 'scripts/pr-gate-coverage.json', source_path)
+                git('commit', '-qm', 'fixture baseline removes #1860 source and row together')
+                base = git_rev_parse(root, 'HEAD')
+            trusted_root = Path(temporary) / 'trusted-planner'
+            trusted_root.mkdir()
+            (trusted_root / 'pr-gate-coverage.json').write_text(
+                json.dumps(trusted, indent=2) + '\n')
+            validator = subprocess.check_output(
+                ['git', '-C', str(root), 'show',
+                 f'{trusted_base_sha}:scripts/validate-pr-gate-coverage.py'])
+            (trusted_root / 'validate-pr-gate-coverage.py').write_bytes(validator)
             self.assertFalse(any(row.get('path') == source_path
                                  for row in trusted['components']))
             self.assertNotEqual(0, subprocess.run(
@@ -3234,10 +3274,12 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 head = git_rev_parse(root, 'HEAD')
                 candidate_catalog = json.loads(
                     git('show', f'{head}:scripts/pr-gate-coverage.json'))
-                return head, candidate_catalog, planner.plan(
-                    exact_diff(head), requirements, mapping,
-                    repository=str(root), context_repository='mcpdev80/baseharbor',
-                    context_target_branch='develop', candidate_coverage=candidate_catalog)
+                with patch.object(planner, 'ROOT', trusted_root):
+                    result = planner.plan(
+                        exact_diff(head), requirements, mapping,
+                        repository=str(root), context_repository='mcpdev80/baseharbor',
+                        context_target_branch='develop', candidate_coverage=candidate_catalog)
+                return head, candidate_catalog, result
 
             trusted_head, _, trusted_plan = build_candidate_plan(
                 'trusted-binding-only', include_source=False)

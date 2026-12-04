@@ -67,6 +67,21 @@
           "name": "CandidateGateTests.test_remote_consent_setup_executes_with_pinned_inputs"
         }
       ]
+    },
+    {
+      "id": "atomic/podman/data-capabilities",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/cli/cli.go",
+        "internal/cli/help_surface_test.go",
+        "internal/machinehttp/source_transfer_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_podman_data_capabilities"
+        }
+      ]
     }
   ]
 }
