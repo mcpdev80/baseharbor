@@ -303,7 +303,8 @@ jobs:
       if: inputs.reuse_from == '' && (inputs.runtime != 'static' && steps.resource_profile.outputs.class == 'runtime')
       timeout-minutes: ${{ inputs.gate == 'backup-restore' && 55 || inputs.gate == 'observability' && 25 || inputs.gate
         == 'lifecycle' && 35 || steps.resource_profile.outputs.profile == 'recovery' && 20 || inputs.gate == 'data-capabilities'
-        && 50 || steps.resource_profile.outputs.profile == 'data' && 20 || inputs.gate == 'security' && 12 || inputs.runtime == 'podman'
+        && 50 || steps.resource_profile.outputs.profile == 'data' && 20 || inputs.gate == 'security' && 12
+        || inputs.runtime == 'podman' && inputs.gate == 'reconciliation' && 12 || inputs.runtime == 'podman'
         && inputs.gate == 'guided' && 30 || inputs.gate == 'guided' && 12 || 8
         }}
       shell: bash
@@ -373,6 +374,16 @@ jobs:
           fi
           if [ "$backup_changed" = true ]; then
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
+            if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
+              archive="$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
+              if [ -s "$archive" ]; then
+                if [ "$RUNTIME" = "podman" ]; then
+                  env -u XDG_CONFIG_HOME -u XDG_DATA_HOME podman load -i "$archive"
+                else
+                  docker load -i "$archive"
+                fi
+              fi
+            fi
             bash scripts/ci-local-oci-registry.sh publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release
             unset BASEHARBOR_TARGET
             export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-backup-cli-xdg/config"
@@ -397,6 +408,16 @@ jobs:
             internal/runtime/service_stop_test.go > "$changed"
           if [ -s "$changed" ]; then
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
+            if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
+              archive="$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
+              if [ -s "$archive" ]; then
+                if [ "$RUNTIME" = "podman" ]; then
+                  env -u XDG_CONFIG_HOME -u XDG_DATA_HOME podman load -i "$archive"
+                else
+                  docker load -i "$archive"
+                fi
+              fi
+            fi
             bash scripts/ci-local-oci-registry.sh publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release
             unset BASEHARBOR_TARGET
             export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-native-xdg/config"
@@ -454,10 +475,14 @@ jobs:
             export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/config"
             export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/data"
             export XDG_CACHE_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/cache"
-            export BASEHARBOR_TARGET=ci-podman-doctor
+            # Use the gate's existing test-only operator in the isolated Doctor fixture.
+            export BASEHARBOR_TARGET="atomic-$RUNTIME-$GATE"
+            export BASEHARBOR_TEST_RUNTIME="$RUNTIME"
+            export BASEHARBOR_DEMO_OPERATOR_GATE="$GATE"
+            export DEMO_ATOMIC_GATE=1
             cd "$(mktemp -d "$RUNNER_TEMP/control-plane-doctor.XXXXXX")"
             "$candidate_baha" target create "$BASEHARBOR_TARGET" --provider podman --access local-podman --reference local --scope default --default
-            "$candidate_baha" doctor -o json > "$RUNNER_TEMP/podman-control-plane-doctor.json"
+            "$candidate_baha" doctor --output json > "$RUNNER_TEMP/podman-control-plane-doctor.json"
             jq -e '(.checks | type == "array") and ([.checks[] | select(.name == "podman" and .ready == true)] | length == 1) and ([.checks[] | select(.name == "quadlet" and .ready == true)] | length == 1) and ([.checks[] | select(.name == "Docker engine")] | length == 0)' "$RUNNER_TEMP/podman-control-plane-doctor.json"
           fi
         fi
@@ -512,6 +537,16 @@ jobs:
           cat "$file"
         done
         echo "::endgroup::"
+    - name: Require candidate runtime gate execution
+      if: always() && inputs.candidate_artifact != ''
+      shell: bash
+      env:
+        RUNTIME_GATE_OUTCOME: ${{ steps.runtime_gate.outcome }}
+        REUSED_RUN: ${{ inputs.reuse_from }}
+      run: |
+        set -euo pipefail
+        test -z "$REUSED_RUN"
+        test "$RUNTIME_GATE_OUTCOME" = success
     - name: Run provider integration gate
       id: integration_gate
       if: inputs.reuse_from == '' && (inputs.runtime != 'static' && steps.resource_profile.outputs.class == 'integration')

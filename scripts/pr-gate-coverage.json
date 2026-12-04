@@ -1712,6 +1712,22 @@
       "runtime_specific": true
     },
     {
+      "id": "source.cmd.baha.app.workload.go",
+      "path": "cmd/baha/app_workload.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_app_workload_runtime_identity_fallback_test_go",
+      "path": "cmd/baha/app_workload_runtime_identity_fallback_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.cmd.baha.core.installation.runtime.test.go",
       "path": "cmd/baha/core_installation_runtime_test.go",
       "surfaces": [
@@ -2742,6 +2758,15 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal_applicationbackup_recovery_manifest_workload_test_go",
+      "path": "internal/applicationbackup/recovery_manifest_workload_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd_baha_app_identity_dashboard_status_test_go",
       "path": "cmd/baha/app_identity_dashboard_status_test.go",
       "surfaces": [
@@ -2865,6 +2890,14 @@
     {
       "id": "source.internal_machinehttp_source_transfer_go",
       "path": "internal/machinehttp/source_transfer.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_machinehttp_source_transfer_test_go",
+      "path": "internal/machinehttp/source_transfer_test.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -3004,6 +3037,24 @@
       "runtime_specific": false
     },
     {
+      "id": "source.internal_application_provider_registry_go",
+      "path": "internal/application/provider_registry.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_application_provider_registry_gc_test_go",
+      "path": "internal/application/provider_registry_gc_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
       "id": "source.cmd_baha_config_version_two_status_test_go",
       "path": "cmd/baha/config_version_two_status_test.go",
       "surfaces": [
@@ -3073,6 +3124,120 @@
       ]
     },
     {
+      "id": "source.cmd.baha.app.runtime.retirement.go",
+      "path": "cmd/baha/app_runtime_retirement.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_app_lifecycle_go",
+      "path": "cmd/baha/app_lifecycle.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_app_destroy_retry_go",
+      "path": "cmd/baha/app_destroy_retry.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtimeexecutor_compose_go",
+      "path": "internal/runtimeexecutor/compose.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_control_plane_destroy_go",
+      "path": "cmd/baha/control_plane_destroy.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_impact_go",
+      "path": "cmd/baha/runtime_destroy_impact.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_control_plane_destroy_test_go",
+      "path": "cmd/baha/control_plane_destroy_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_impact_test_go",
+      "path": "cmd/baha/runtime_destroy_impact_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd.baha.dev_access_go",
+      "path": "cmd/baha/dev_access.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal.apierror.scrub_go",
+      "path": "internal/apierror/scrub.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal.runtime.compose_command_go",
+      "path": "internal/runtime/compose_command.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal.runtime.compose_files_go",
+      "path": "internal/runtime/compose_files.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd_baha_app_required_secrets_go",
       "path": "cmd/baha/app_required_secrets.go",
       "surfaces": [
@@ -3127,51 +3292,6 @@
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
       ]
-    },
-    {
-      "id": "source.internal_runtimeexecutor_compose_go",
-      "path": "internal/runtimeexecutor/compose.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_control_plane_destroy_go",
-      "path": "cmd/baha/control_plane_destroy.go",
-      "surfaces": [
-        "source.gate.atomic.docker.full.destroy",
-        "source.gate.atomic.podman.full.destroy"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_runtime_destroy_impact_go",
-      "path": "cmd/baha/runtime_destroy_impact.go",
-      "surfaces": [
-        "source.gate.atomic.docker.full.destroy",
-        "source.gate.atomic.podman.full.destroy"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_control_plane_destroy_test_go",
-      "path": "cmd/baha/control_plane_destroy_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.full.destroy",
-        "source.gate.atomic.podman.full.destroy"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_runtime_destroy_impact_test_go",
-      "path": "cmd/baha/runtime_destroy_impact_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.full.destroy",
-        "source.gate.atomic.podman.full.destroy"
-      ],
-      "runtime_specific": true
     }
   ],
   "gates": [
@@ -4569,7 +4689,16 @@
         "source.cmd.baha.workload.port.local.regression.test.go",
         "source.cmd.baha.core.installation.runtime.test.go",
         "source.cmd_baha_app_init_runtime_permission_scope_test_go",
-        "source.internal_runtimeexecutor_compose_go"
+        "source.internal_runtimeexecutor_compose_go",
+        "source.cmd.baha.app.runtime.retirement.go",
+        "source.cmd_baha_app_lifecycle_go",
+        "source.internal_application_provider_registry_pending_go",
+        "source.cmd.baha.app.core.requirement.go",
+        "source.cmd_baha_app_destroy_retry_go",
+        "source.cmd.baha.dev_access_go",
+        "source.internal.apierror.scrub_go",
+        "source.internal.runtime.compose_command_go",
+        "source.internal.runtime.compose_files_go"
       ],
       "selection_scope": "focused"
     },
@@ -4602,7 +4731,16 @@
         "source.cmd.baha.workload.port.local.regression.test.go",
         "source.cmd.baha.core.installation.runtime.test.go",
         "source.cmd_baha_app_init_runtime_permission_scope_test_go",
-        "source.internal_runtimeexecutor_compose_go"
+        "source.internal_runtimeexecutor_compose_go",
+        "source.cmd.baha.app.runtime.retirement.go",
+        "source.cmd_baha_app_lifecycle_go",
+        "source.internal_application_provider_registry_pending_go",
+        "source.cmd.baha.app.core.requirement.go",
+        "source.cmd_baha_app_destroy_retry_go",
+        "source.cmd.baha.dev_access_go",
+        "source.internal.apierror.scrub_go",
+        "source.internal.runtime.compose_command_go",
+        "source.internal.runtime.compose_files_go"
       ],
       "selection_scope": "focused"
     },
@@ -4618,7 +4756,11 @@
         "cmd.baha.app_perses_host_containers_cli_test",
         "cmd.baha.app_perses_infra_dashboards_cli_test",
         "cmd.baha.repository_up_init_test",
-        "cmd.baha.runtime_integration_test_support_test"
+        "cmd.baha.runtime_integration_test_support_test",
+        "source.cmd.baha.app.runtime.retirement.go",
+        "source.cmd_baha_app_lifecycle_go",
+        "source.cmd.baha.app.core.requirement.go",
+        "source.cmd_baha_app_destroy_retry_go"
       ],
       "selection_scope": "focused"
     },
@@ -4634,7 +4776,11 @@
         "cmd.baha.app_perses_host_containers_cli_test",
         "cmd.baha.app_perses_infra_dashboards_cli_test",
         "cmd.baha.repository_up_init_test",
-        "cmd.baha.runtime_integration_test_support_test"
+        "cmd.baha.runtime_integration_test_support_test",
+        "source.cmd.baha.app.runtime.retirement.go",
+        "source.cmd_baha_app_lifecycle_go",
+        "source.cmd.baha.app.core.requirement.go",
+        "source.cmd_baha_app_destroy_retry_go"
       ],
       "selection_scope": "focused"
     },
