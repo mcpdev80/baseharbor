@@ -4,10 +4,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  # Run-unique, non-cancelling orchestrator group (card 0428-249 accepted edit
-  # set): the candidate SHA is not resolvable at workflow level, so each
-  # evidence job below keys its own group by source_prepare's candidate_sha.
-  group: pre-release-orchestrator-${{ github.run_id }}
+  group: pre-release-${{ inputs.qualify && github.event.pull_request.head.ref || inputs.tag || github.ref_name }}
   cancel-in-progress: false
 jobs:
   source_prepare:
@@ -773,9 +770,6 @@ jobs:
             ;;
         esac
   static_gates:
-    concurrency:
-      group: pre-release-gate-${{ needs.source.outputs.candidate_sha }}-static-${{ matrix.gate }}-${{ github.run_id }}
-      cancel-in-progress: false
     name: Static · ${{ matrix.gate }}
     needs: source
     # Source can pass after the optional release snapshot was skipped.
@@ -803,9 +797,6 @@ jobs:
       evidence_run_created_at: ${{ matrix.evidence_run_created_at }}
       current_run_created_at: ${{ matrix.current_run_created_at }}
   runtime_light_gates_docker:
-    concurrency:
-      group: pre-release-gate-${{ needs.source.outputs.candidate_sha }}-${{ matrix.runtime }}-${{ matrix.gate }}-${{ github.run_id }}
-      cancel-in-progress: false
     name: Light · ${{ matrix.runtime }} · ${{ matrix.gate }}
     needs:
     - source
@@ -836,9 +827,6 @@ jobs:
       evidence_run_created_at: ${{ matrix.evidence_run_created_at }}
       current_run_created_at: ${{ matrix.current_run_created_at }}
   runtime_light_gates_podman:
-    concurrency:
-      group: pre-release-gate-${{ needs.source.outputs.candidate_sha }}-${{ matrix.runtime }}-${{ matrix.gate }}-${{ github.run_id }}
-      cancel-in-progress: false
     name: Light · ${{ matrix.runtime }} · ${{ matrix.gate }}
     needs:
     - source
@@ -889,9 +877,6 @@ jobs:
         test "$DOCKER_RESULT" = success || { test "$DOCKER_RESULT" = skipped && test "$DOCKER_COUNT" = 0; }
         test "$PODMAN_RESULT" = success || { test "$PODMAN_RESULT" = skipped && test "$PODMAN_COUNT" = 0; }
   runtime_heavy_gates_docker:
-    concurrency:
-      group: pre-release-gate-${{ needs.source.outputs.candidate_sha }}-${{ matrix.runtime }}-${{ matrix.gate }}-${{ github.run_id }}
-      cancel-in-progress: false
     name: Heavy · ${{ matrix.runtime }} · ${{ matrix.gate }}
     needs:
     - source
@@ -922,9 +907,6 @@ jobs:
       evidence_run_created_at: ${{ matrix.evidence_run_created_at }}
       current_run_created_at: ${{ matrix.current_run_created_at }}
   runtime_heavy_gates_podman:
-    concurrency:
-      group: pre-release-gate-${{ needs.source.outputs.candidate_sha }}-${{ matrix.runtime }}-${{ matrix.gate }}-${{ github.run_id }}
-      cancel-in-progress: false
     name: Heavy · ${{ matrix.runtime }} · ${{ matrix.gate }}
     needs:
     - source
@@ -975,9 +957,6 @@ jobs:
         test "$DOCKER_RESULT" = success || { test "$DOCKER_RESULT" = skipped && test "$DOCKER_COUNT" = 0; }
         test "$PODMAN_RESULT" = success || { test "$PODMAN_RESULT" = skipped && test "$PODMAN_COUNT" = 0; }
   ha_groups_docker:
-    concurrency:
-      group: pre-release-ha-${{ needs.source.outputs.candidate_sha }}-docker-${{ matrix.job }}-${{ github.run_id }}
-      cancel-in-progress: false
     name: ${{ matrix.job }}
     needs: source
     if: ${{ always() && !cancelled() && needs.source.result == 'success' && needs.source.outputs.ha_docker_count
@@ -1028,9 +1007,6 @@ jobs:
       timeout-minutes: 3
       run: bash scripts/ci-runtime-reset.sh "${{ matrix.runtime }}"
   ha_groups_podman:
-    concurrency:
-      group: pre-release-ha-${{ needs.source.outputs.candidate_sha }}-podman-${{ matrix.job }}-${{ github.run_id }}
-      cancel-in-progress: false
     name: ${{ matrix.job }}
     needs: source
     if: ${{ always() && !cancelled() && needs.source.result == 'success' && needs.source.outputs.ha_podman_count
