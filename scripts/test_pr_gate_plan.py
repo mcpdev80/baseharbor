@@ -3943,6 +3943,52 @@ class CLIErrorReferenceDocumentationRoutingTests(unittest.TestCase):
                                     for reason in result['unresolved_coverage']))
 
 
+class RuntimeResourceContractRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.openapi = 'spec/runtime-api/v1/openapi.yaml'
+        self.changed_sources = paths('internal/apierror/error.go',
+                                    'internal/runtimeresourceapi/handler.go')
+        self.candidate_coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        self.candidate_coverage['components'].append({
+            'id': 'source.internal_runtimeresourceapi_handler_go',
+            'path': 'internal/runtimeresourceapi/handler.go',
+            'surfaces': ['source.gate.integration.static.public.contracts'],
+        })
+
+    def test_exact_runtime_contract_paths_keep_docs_and_product_checks(self):
+        changes = self.changed_sources + paths(
+            self.openapi, 'docs/reference/runtime-resource-api.md',
+            'docs/de/reference/runtime-resource-api.md')
+        result = planner.plan(diff(changes), REQ_CURRENT, MAP,
+                              candidate_coverage=self.candidate_coverage)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'], result)
+        self.assertEqual(['atomic/docker/data-capabilities',
+                          'integration/static/public-contracts'], result['selected_gates'])
+        check_ids = {row['id'] for row in result['required_validation_checks']}
+        self.assertTrue({'documentation-audit', 'mkdocs-en-strict', 'mkdocs-de-strict',
+                         'pages-candidate-build', 'source-contracts'} <= check_ids)
+
+    def test_neighboring_or_added_reference_still_requires_coverage(self):
+        for change in (
+                {'status': 'modified', 'path': 'docs/reference/runtime-resource-api-extra.md'},
+                {'status': 'added', 'path': 'docs/reference/runtime-resource-api.md'}):
+            with self.subTest(change=change):
+                changes = self.changed_sources + paths(self.openapi) + [change]
+                result = planner.plan(diff(changes), REQ_CURRENT, MAP,
+                                      candidate_coverage=self.candidate_coverage)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(any(change['path'] in reason
+                                    for reason in result['unresolved_coverage']))
+
+    def test_openapi_still_requires_selected_public_contracts_gate(self):
+        result = planner.plan(diff(paths('internal/apierror/error.go', self.openapi)),
+                              REQ_CURRENT, MAP)
+        self.assertEqual('unresolved', result['coverage_status'], result)
+        self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
+        self.assertTrue(any(self.openapi in reason for reason in result['unresolved_coverage']))
+
+
 class ReviewedSudoTTYGateSelectionTests(unittest.TestCase):
     def setUp(self):
         self.changed = paths(*planner.SUDO_TTY_REVIEWED_FILES)
