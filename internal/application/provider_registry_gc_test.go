@@ -162,12 +162,25 @@ func TestDanglingGCInventoryPresentKeepsBinding(t *testing.T) {
 	if err := registry.Register(shared); err != nil {
 		t.Fatal(err)
 	}
-	registry.Bindings = append(registry.Bindings, newTestBinding(m, shared.ID))
+	scoped := newTestBinding(m, shared.ID)
+	wrongEnvironment := scoped
+	wrongEnvironment.Environment = "staging"
+	registry.Bindings = append(registry.Bindings, scoped, wrongEnvironment)
+	legacyResource := capability.Resource{Application: m.Name, Kind: capability.SQL, Name: "legacy", Provider: capability.ProviderPostgreSQL}
+	if err := registry.Bind(legacyResource, m.ApplicationID, shared.ID); err != nil {
+		t.Fatal(err)
+	}
+	legacy := registry.Bindings[len(registry.Bindings)-1]
+	removed := New("removed", "dev", true, false, false)
+	legacyResource.Application = removed.Name
+	if err := registry.Bind(legacyResource, removed.ApplicationID, shared.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	collectDanglingBindingsAt(&registry, targetRoot)
 
-	if len(registry.Bindings) != 1 {
-		t.Fatalf("a binding whose deployment still exists must be retained: %#v", registry.Bindings)
+	if len(registry.Bindings) != 2 || registry.Bindings[0] != scoped || registry.Bindings[1] != legacy {
+		t.Fatalf("expected the exact dev binding and the live legacy binding, got %#v", registry.Bindings)
 	}
 }
 
@@ -221,5 +234,54 @@ func TestReconcileUsesRegistryTargetForDeploymentInventory(t *testing.T) {
 	}
 	if inv.reads != 1 || len(inv.targets) != 1 || inv.targets[0] != "staging" {
 		t.Fatalf("Target inventory scope = %#v (reads %d), want exactly staging", inv.targets, inv.reads)
+	}
+}
+
+func TestReconcileGarbageCollectsDanglingBindings(t *testing.T) {
+	m := New("demo", "dev", true, false, false)
+	shared := capability.ProviderInstance{
+		ID:               sharedProviderInstanceID(capability.ProviderPostgreSQL, "environment:production"),
+		Provider:         capability.Provider{Kind: capability.ProviderPostgreSQL, Capabilities: []capability.Kind{capability.SQL}},
+		Scope:            capability.ScopeShared,
+		SharingBoundary:  "environment:production",
+		Ownership:        capability.OwnershipBaseHarbor,
+		ProviderID:       "baseharbor/postgresql",
+		ProviderVersion:  "0.1.0",
+		ProviderProtocol: capability.ProviderProtocolV1,
+	}
+	// A live binding for this manifest against the live shared instance.
+	live := capability.NewRegistry()
+	if err := live.Register(shared); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.Bind(
+		capability.Resource{Application: m.Name, Kind: capability.SQL, Name: "default", Provider: capability.ProviderPostgreSQL},
+		m.ApplicationID, shared.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// With no Target identity, the live provider instance is enough to retain
+	// its binding.
+	collectDanglingBindings(&live)
+	if len(live.Bindings) != 1 {
+		t.Fatalf("live binding unexpectedly dropped: %#v", live.Bindings)
+	}
+	if live.Bindings[0].ProviderInstanceID != shared.ID {
+		t.Fatalf("live binding identity changed during garbage collection: %#v", live.Bindings[0])
+	}
+
+	// A binding whose provider instance was pruned in an interrupted destroy
+	// references a ghost instance that no longer exists and can be dropped
+	// without a Target inventory.
+	phantom := capability.NewRegistry()
+	phantom.Bindings = append(phantom.Bindings, capability.ProviderBinding{
+		ApplicationID:      m.ApplicationID,
+		Resource:           capability.Resource{Application: m.Name, Kind: capability.SQL, Name: "default", Provider: capability.ProviderPostgreSQL},
+		Environment:        "dev",
+		ProviderInstanceID: "postgresql/shared/ghost",
+	})
+	collectDanglingBindings(&phantom)
+	if len(phantom.Bindings) != 0 {
+		t.Fatalf("phantom-instance binding was not garbage collected: %#v", phantom.Bindings)
 	}
 }

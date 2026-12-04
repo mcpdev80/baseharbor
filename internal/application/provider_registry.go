@@ -152,7 +152,7 @@ func collectDanglingBindingsAt(registry *capability.Registry, dataDir string) {
 // no longer exists: either its provider instance is gone, or its deployment
 // identity has no record on the Target. A binding whose instance still exists is
 // retained so live applications never lose their registry.
-func isDanglingBinding(binding capability.ProviderBinding, referencedInstances map[string]struct{}, targetDeployments map[string]struct{}) bool {
+func isDanglingBinding(binding capability.ProviderBinding, referencedInstances map[string]struct{}, targetDeployments map[deploymentBindingIdentity]struct{}) bool {
 	if _, instanceExists := referencedInstances[binding.ProviderInstanceID]; !instanceExists {
 		return true
 	}
@@ -160,18 +160,21 @@ func isDanglingBinding(binding capability.ProviderBinding, referencedInstances m
 		// No Target reachable: this binding still points at a live instance.
 		return false
 	}
-	key := targetDeploymentKey(binding.ApplicationID, binding.Environment)
-	if _, exists := targetDeployments[key]; !exists {
-		return true
-	}
-	return false
+	key := deploymentBindingIdentity{applicationID: binding.ApplicationID, environment: strings.TrimSpace(binding.Environment)}
+	_, exists := targetDeployments[key]
+	return !exists
+}
+
+type deploymentBindingIdentity struct {
+	applicationID string
+	environment   string
 }
 
 // targetDeploymentIDs returns the deployment identities for dataDir only when
 // it is the canonical state root of a Target. Other roots (including the
 // installation-wide provider registry and temporary caller-owned stores) have
 // no trustworthy Target identity and fail closed.
-func targetDeploymentIDs(dataDir string) (map[string]struct{}, error) {
+func targetDeploymentIDs(dataDir string) (map[deploymentBindingIdentity]struct{}, error) {
 	target := filepath.Base(filepath.Clean(dataDir))
 	expected, err := deployment.TargetStateRoot(target)
 	if err != nil {
@@ -198,18 +201,15 @@ func targetDeploymentIDs(dataDir string) (map[string]struct{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := make(map[string]struct{}, len(records))
-	for i := range records {
-		key := targetDeploymentKey(records[i].Identity.ApplicationID, records[i].Identity.Environment)
-		result[key] = struct{}{}
+	result := make(map[deploymentBindingIdentity]struct{}, len(records))
+	for _, record := range records {
+		identity := record.Identity
+		result[deploymentBindingIdentity{applicationID: identity.ApplicationID, environment: identity.Environment}] = struct{}{}
+		// Legacy bindings without an environment can refer to any deployment
+		// of their application on this Target.
+		result[deploymentBindingIdentity{applicationID: identity.ApplicationID}] = struct{}{}
 	}
 	return result, nil
-}
-
-// targetDeploymentKey builds the (applicationID, environment) identity that
-// matches a DeploymentIdentity on the Target for one binding.
-func targetDeploymentKey(applicationID, environment string) string {
-	return strings.Join([]string{applicationID, environment}, "\x00")
 }
 
 func ReconcileReferenceProviderRegistry(m Manifest, additional ...capability.Resource) error {
