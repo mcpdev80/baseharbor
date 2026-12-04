@@ -1526,19 +1526,12 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
             selected.add('integration/static/public-contracts')
-        elif path in ('internal/capability/registry.go',):
-            # 0428-351 (lane w417-0428-351-vgateerr sole owner; PR #1901): provider registry
-            # loader raises shared.VersionMismatch (direction + next-action) on an older/newer
-            # registry. Registry version is a provider/capability data capability; regression runs
-            # in the package's own unit tests and is asserted by
-            # internal/application/provider_registry_test.go
-            # (TestCheckReferenceProviderRegistryRejectsCorruptStateBeforeReconcile). A standalone
-            # single-file registry.go change stays fail-closed unresolved
-            # (test_unreviewed_capability_implementation_stays_fail_closed and
-            # test_application_and_capability_production_remain_unresolved assert the
-            # registry/provider_placement surface stays unresolved). registry.go only resolves when
-            # it is part of the reviewed full version-gate candidate, exactly like its siblings
-            # provider_placement.go/manifest.go here. No internal/capability/* directory fallback.
+        elif path == 'internal/capability/registry.go':
+            # 0428-351: the provider registry version loader is qualified by
+            # the application package regression and the existing Docker and
+            # Podman data-capabilities gates. Keep a standalone registry-only
+            # edit unresolved; the exact source is accepted only as part of
+            # the reviewed version-gate change set, with no directory fallback.
             if len(paths) == 1 and path_status.get(path) == 'modified':
                 area = 'capability-implementation-unresolved'
                 require(CODE_CHECKS)
@@ -1663,26 +1656,17 @@ def targeted_plan(diff, requirements, mapping, repository='.',
         elif path in ('internal/application/backup_metadata.go',
                       'internal/application/recovery_metadata.go',
                       'internal/application/update_metadata.go'):
-            # 0428-351: backup/recovery/update metadata loaders raise
-            # shared.VersionMismatch with direction + next-action. Metadata loadability
-            # is a data capability. Bind the exact three files to the package's own Go
-            # unit tests (CODE_CHECKS) plus the existing atomic docker/podman
-            # data-capabilities release gates. Path specific only.
+            # 0428-351: these exact metadata loaders raise the shared typed
+            # version mismatch; package tests and the existing two data-
+            # capabilities release gates cover their loadability semantics.
             area = 'application-state-version-gate'
             require(CODE_CHECKS)
             selected.update(('atomic/docker/data-capabilities',
                              'atomic/podman/data-capabilities'))
         elif path == 'internal/application/provider_registry_test.go':
-            # Test-only application source: the package's own Go unit tests
-            # (CODE_CHECKS, `go test ./internal/application/...`) exercise this
-            # file and the production provider-registry loader it drives; it
-            # carries a catalog owner declaring atomic docker/podman
-            # data.capabilities surfaces. Bind exactly this file to CODE_CHECKS
-            # plus the existing data-capabilities release gates. This is the
-            # test-file twin of the production provider_registry loader and is
-            # not a blanket internal/application/ widening: only this exact
-            # _test.go path is routed here, every other application source
-            # still fails closed below.
+            # This exact application regression exercises the provider-registry
+            # loader. Keep package tests and the existing data-capabilities
+            # gates; every other application path remains fail-closed below.
             area = 'application-provider-registry-test'
             require(CODE_CHECKS)
             selected.update(('atomic/docker/data-capabilities',
@@ -1778,18 +1762,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'resolver-routing-unresolved'
             require(RESOLVER_CHECKS)
             unresolved.append('unreviewed runtime resolver routing file needs targeted qualification: ' + path)
-        elif path == 'internal/runtimeresourceapi/handler.go':
-            # 0428-343: the runtime resource-API handler binds submitted resource
-            # operations to authenticated service identity on every runner. It is
-            # a lifecycle + data-capabilities surface: the exact catalog row
-            # (source.internal_runtimeresourceapi_handler_go, runtime_specific:
-            # true) declares the atomic docker/podman lifecycle + data-capabilities
-            # gates. Require the Go package checks here so the classifier records
-            # the exact ownership; gate selection itself is driven by the catalog.
-            # Path exact only; every other internal/runtimeresourceapi/ source
-            # still falls through to the fail-closed runtime-package route below.
-            area = 'runtime-resource-api-lifecycle'
-            require(CODE_CHECKS + RUNTIME_PROVIDER_CHECKS)
         elif path in ('internal/deployment/environment_destroy_scope.go',
                       'internal/deployment/environment_destroy_scope_test.go'):
             area = 'environment-destroy-deployment-scope'
@@ -1853,6 +1825,15 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                     or not control_plane_builder_digest_change(
                         repository, identifiers['target_base_sha'], identifiers['integration_sha'])):
                 unresolved.append('control-plane image change needs targeted build review: ' + path)
+        elif path in ('internal/devgateway/gateway.go',
+                      'internal/exposure/caddy.go'):
+            # #351's exact source declarations bind these two existing lifecycle
+            # implementations to Docker and Podman lifecycle. Keep the explicit
+            # route visible to the trusted planner so ordinary package fallback
+            # cannot consume the Candidate-added lifecycle declaration first.
+            # This is exact-path only; other package files remain unresolved.
+            area = 'candidate-lifecycle-source'
+            require(CODE_CHECKS)
         elif path.startswith('deploy/docker/'):
             area = 'docker-deployment-unresolved'
             require(CODE_CHECKS)
