@@ -1712,6 +1712,22 @@
       "runtime_specific": true
     },
     {
+      "id": "source.cmd.baha.app.workload.go",
+      "path": "cmd/baha/app_workload.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_app_workload_runtime_identity_fallback_test_go",
+      "path": "cmd/baha/app_workload_runtime_identity_fallback_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.cmd.baha.core.installation.runtime.test.go",
       "path": "cmd/baha/core_installation_runtime_test.go",
       "surfaces": [
@@ -2742,6 +2758,15 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal_applicationbackup_recovery_manifest_workload_test_go",
+      "path": "internal/applicationbackup/recovery_manifest_workload_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd_baha_app_identity_dashboard_status_test_go",
       "path": "cmd/baha/app_identity_dashboard_status_test.go",
       "surfaces": [
@@ -2865,6 +2890,14 @@
     {
       "id": "source.internal_machinehttp_source_transfer_go",
       "path": "internal/machinehttp/source_transfer.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_machinehttp_source_transfer_test_go",
+      "path": "internal/machinehttp/source_transfer_test.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -2997,6 +3030,24 @@
     {
       "id": "source.internal_application_provider_registry_test_go",
       "path": "internal/application/provider_registry_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_application_provider_registry_go",
+      "path": "internal/application/provider_registry.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_application_provider_registry_gc_test_go",
+      "path": "internal/application/provider_registry_gc_test.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
