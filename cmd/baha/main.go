@@ -354,6 +354,14 @@ func classifyMachineCLIError(err error) error {
 			Cause:     err,
 		}
 	}
+	// The public-default policy sentinel is deliberately wrapped together with
+	// ErrSourceUnavailable by orgconfig. Resolve that specific policy first so
+	// the broader outage arm below cannot turn a configuration denial into a
+	// retryable provider failure. The central registry owns its canonical
+	// policy code and remediation.
+	if errors.Is(err, orgconfig.ErrOrgSourceRegistryDefault) {
+		return machine.Classify(err)
+	}
 	if errors.Is(err, orgconfig.ErrSourceUnavailable) {
 		return &machine.Error{
 			Code:      machine.ErrorProviderUnavailable,
