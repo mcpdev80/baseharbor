@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestVerifyRuntimeBrokerBuildIdentity(t *testing.T) {
 	oldVersion, oldCommit := version, commit
@@ -30,5 +33,21 @@ func TestVerifyRuntimeBrokerBuildIdentity(t *testing.T) {
 	commit = "none"
 	if err := verifyRuntimeBrokerBuildIdentity("edge", "some-edge-commit"); err != nil {
 		t.Fatalf("development CLI should accept edge runtime identity: %v", err)
+	}
+}
+
+func TestVerifyRuntimeBrokerBuildIdentityReportsDifferentConcreteCommits(t *testing.T) {
+	oldVersion, oldCommit := version, commit
+	t.Cleanup(func() {
+		version, commit = oldVersion, oldCommit
+	})
+
+	version = "0.4.15"
+	commit = "cli-commit-123"
+	const brokerCommit = "broker-commit-456"
+	if err := verifyRuntimeBrokerBuildIdentity("0.4.15", brokerCommit); err == nil {
+		t.Fatalf("same-version broker commit divergence was silently accepted: CLI commit %q, broker commit %q", commit, brokerCommit)
+	} else if !strings.Contains(err.Error(), commit) || !strings.Contains(err.Error(), brokerCommit) {
+		t.Fatalf("commit divergence must be named with both concrete commits %q and %q: %v", commit, brokerCommit, err)
 	}
 }
