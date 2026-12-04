@@ -149,6 +149,32 @@ CLI_CHECKS = [
     {'id': 'cli-build', 'owner': 'cmd/baha package', 'command': 'go build ./cmd/baha'},
 ]
 
+CONTROL_PLANE_DOCKERFILE = 'deploy/control-plane/Dockerfile'
+
+
+def control_plane_builder_digest_change(repository, base_sha, integration_sha):
+    """Recognize a digest-only pin for the existing Go builder stage."""
+    if not base_sha or not integration_sha:
+        return False
+    layers = []
+    for revision in (base_sha, integration_sha):
+        try:
+            recipe = subprocess.check_output(
+                ['git', '-C', str(repository), 'show',
+                 f'{revision}:{CONTROL_PLANE_DOCKERFILE}'],
+                stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            return False
+        match = re.fullmatch(
+            rb'(FROM golang:[^\s@]+)(@sha256:[0-9a-f]{64})?( AS build\n.*)',
+            recipe, re.DOTALL)
+        if match is None:
+            return False
+        layers.append(match.groups())
+    before, after = layers
+    return (after[1] is not None and before[1] != after[1]
+            and before[0] == after[0] and before[2] == after[2])
+
 WIZARD_BASE_CHECKS = [
     {'id': 'cli-gofmt', 'owner': 'cmd/baha formatting',
      'command': 'test -z "$(gofmt -l cmd/baha)"'},
@@ -1756,6 +1782,13 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'contract'
             require(CODE_CHECKS)
             selected.add('integration/static/public-contracts')
+        elif path == CONTROL_PLANE_DOCKERFILE:
+            area = 'control-plane-builder-digest'
+            require(CLI_PACKAGE_CHECKS + WIZARD_BASE_CHECKS)
+            if (path_status.get(path) != 'modified'
+                    or not control_plane_builder_digest_change(
+                        repository, identifiers['target_base_sha'], identifiers['integration_sha'])):
+                unresolved.append('control-plane image change needs targeted build review: ' + path)
         elif path.startswith('deploy/docker/'):
             area = 'docker-deployment-unresolved'
             require(CODE_CHECKS)
