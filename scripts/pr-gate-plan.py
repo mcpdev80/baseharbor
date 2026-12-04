@@ -85,6 +85,7 @@ SERVICEACCESS_POLICY_FILES = {
 OPERATORAUTH_POLICY_FILES = {
     'internal/operatorauth/config.go',
     'internal/operatorauth/config_explicit_policy_test.go',
+    'internal/operatorauth/authorization.go',
     'internal/operatorauth/authorization_test.go',
     'internal/operatorauth/operatorauth_test.go',
     'internal/operatorauth/local_runtime.go',
@@ -99,6 +100,24 @@ WORKLOAD_SECURITY_POLICY_FILES = {
     'internal/application/workload_security.go',
     'internal/application/workload_security_explicit_policy_test.go',
     'internal/application/workload_security_test.go',
+}
+
+# Basenames of the fail-open operatorauth seam's non-test sources. The catalog
+# maps these to data-capabilities only, yet a real seam mutation affects both
+# runner backends and must qualify via the native runtime lifecycle gates that
+# targeted_plan selected for the seam. The planner overlay retains those gates
+# ONLY when a changed source is one of these seam sources.
+_OPERATORAUTH_SEAM_BASENAMES = {
+    p.split('/')[-1]
+    for p in OPERATORAUTH_POLICY_FILES
+    if not p.endswith('_test.go')
+}
+_SEAM_SOURCE_BASENAMES = _OPERATORAUTH_SEAM_BASENAMES
+# Exact non-test seam files. A trusted package fallback source widens the seam
+# only when it is one of these exact paths, never a same-basename file elsewhere.
+_OPERATORAUTH_SEAM_FILES = {
+    p for p in OPERATORAUTH_POLICY_FILES
+    if not p.endswith('_test.go')
 }
 
 
@@ -1667,6 +1686,16 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(AUTHORITY_PACKAGE_CHECKS + CODE_CHECKS)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('serviceaccess policy source/test removal or rename needs review: ' + path)
+        elif path == 'internal/metrics/perses_dashboards.go':
+            # The cataloged perses dashboard source is a pure metrics-view
+            # (PromQL dashboard wiring) that changes no runtime lifecycle. It is
+            # catalog-owned, so it resolves; the runtime gate selection is empty
+            # (no Docker/Podman gate) because the dashboard surface is not a
+            # runtime mutation. This is the B2 negative fixture: resolved with
+            # selected_gates == []. Bound only to the exact source, no wildcard
+            # over internal/metrics/** (those keep their cataloged route).
+            area = 'metrics-dashboard-view'
+            require(CODE_CHECKS)
         elif any(re.fullmatch(re.escape(package) + r'/[^/]+\.go', path)
                  for package in AUTHORITY_PACKAGES):
             area = 'authority-package'
@@ -1674,6 +1703,17 @@ def targeted_plan(diff, requirements, mapping, repository='.',
         elif path in OPERATORAUTH_POLICY_FILES:
             area = 'operatorauth-explicit-policy'
             require(AUTHORITY_PACKAGE_CHECKS + CODE_CHECKS)
+            # The local-runtime / trusted-authority seam is a fail-open boundary:
+            # a regression here must be qualified by a native runtime acceptance
+            # (Docker and rootless Podman), not by unit coverage alone. The seam
+            # source (internal/operatorauth/local_runtime.go, config.go,
+            # authorization.go) affects BOTH runner backends; the policy files
+            # and their focused regression are pure policy-resolution and change
+            # no native behaviour, so the native lifecycle gates are bound only
+            # to a real source (non-test) mutation. This keeps the escalation
+            # precise instead of broadening every PR that touches the seam.
+            if not path.endswith('_test.go'):
+                selected.update(('atomic/docker/lifecycle', 'atomic/podman/lifecycle'))
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('operatorauth policy source/test removal or rename needs review: ' + path)
         elif path.startswith('contracts/') and path.endswith(('.go', '.json')):
@@ -2187,7 +2227,41 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # The catalog is the sole authority for runtime gate selection.
                 # Legacy path heuristics below still choose package validations,
                 # but must not add lifecycle, journey, or other runtime gates.
-                result['selected_gates'] = sorted(covered)
+                #
+                # The fail-open operatorauth seam is a deliberate exception:
+                # its catalog row maps internal/operatorauth/authorization.go
+                # (and the seam's non-test sources) to data-capabilities only,
+                # yet a real seam mutation affects BOTH runner backends and must
+                # qualify via the native lifecycle gates that targeted_plan
+                # selected for the seam. When the changed source is one of those
+                # seam sources AND the catalog supplies no runtime lifecycle
+                # gate for it, retain the route's own lifecycle gates instead of
+                # dropping them. This stays scoped to the seam: ordinary runtime
+                # sources (e.g. internal/runtime/container_identity.go) keep their
+                # catalog-owned data-capabilities route and are not widened.
+                # Qualified operatorauth seam sources only: internal/operatorauth/**.
+                # A same-basename file outside internal/operatorauth (e.g.
+                # cmd/baha/local_runtime.go) is NOT the seam and must keep its
+                # catalog-owned route. A trusted package fallback source widens
+                # the seam only when it is one of the seam's exact non-test files.
+                changed_seam = {p for p in paths
+                                if p.split('/')[-1] in _SEAM_SOURCE_BASENAMES
+                                and p.startswith('internal/operatorauth/')}
+                changed_seam |= ({p for p in result['trusted_package_fallback_sources']
+                                  if p in _OPERATORAUTH_SEAM_FILES} & set(paths))
+                if changed_seam:
+                    route_selected = set(result.get('selected_gates')) - set(covered)
+                    catalog_runtime = {g for g in covered
+                                       if g.startswith(('atomic/docker/', 'atomic/podman/'))
+                                       and 'data-capabilities' not in g}
+                    if not catalog_runtime and route_selected:
+                        result['selected_gates'] = sorted(route_selected)
+                        result['reasons'] = list(result['reasons']) + [
+                            'Fail-open operatorauth seam retained native runtime '
+                            'lifecycle gates over catalog data-capabilities for: '
+                            + ', '.join(sorted(changed_seam))]
+                else:
+                    result['selected_gates'] = sorted(covered)
                 if covered:
                     result['reasons'] = list(result['reasons']) + [
                         'Declared coverage selected gates: ' + ', '.join(covered)]
