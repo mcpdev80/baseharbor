@@ -53,6 +53,17 @@ func TestErrorSurfaceClassifiesEveryMachineSurfaceSentinel(t *testing.T) {
 	assertMachineSurfaceSentinelClassifications(t)
 }
 
+func TestErrorSurfaceRegistryDefaultRemainsNonRetryablePolicyDenial(t *testing.T) {
+	// Exercise the exact production construction: the public-default rejection
+	// wraps both ErrSourceUnavailable and the more specific policy sentinel.
+	classified := machine.Classify(classifyMachineCLIError(
+		machineSurfaceSentinelSites()["orgconfig.ErrOrgSourceRegistryDefault"](),
+	))
+	if classified.Code != machine.ErrorPolicyDenied || classified.Retryable {
+		t.Fatalf("public organization registry default classified as %#v; want non-retryable policy_denied", classified)
+	}
+}
+
 // assertMachineSurfaceSentinelClassifications proves the registry table for
 // every declared sentinel in both construction shapes (bare and
 // production-wrapped), plus the JSON-envelope identity through

@@ -130,12 +130,15 @@ func registerMachineSentinelClassifications() {
 		machine.ErrorValidationFailed, "Run 'baha config organization set' and retry.", false)
 	machine.RegisterSentinelClassification(orgconfig.ErrUnsupportedSource,
 		machine.ErrorUnsupported, "Use one of the supported organization source kinds: oci, git, local or system.", false)
-	machine.RegisterSentinelClassification(orgconfig.ErrSourceUnavailable,
-		machine.ErrorProviderUnavailable, "Verify the configured organization source and network/runtime access, then retry.", true)
 	machine.RegisterSentinelClassification(orgconfig.ErrOrgSourceRegistryDisabled,
 		machine.ErrorPolicyDenied, "Set BASEHARBOR_ORG_OCI_ENABLED=true only after accepting the public OCI default, or configure an enterprise registry source.", false)
 	machine.RegisterSentinelClassification(orgconfig.ErrOrgSourceRegistryDefault,
 		machine.ErrorPolicyDenied, "Configure a dedicated enterprise organization registry source; the public OCI default is never an enterprise source.", false)
+	// This specific policy sentinel can be wrapped together with the broad
+	// ErrSourceUnavailable sentinel. Register it first so the registry keeps the
+	// non-retryable policy denial instead of masking it as a provider outage.
+	machine.RegisterSentinelClassification(orgconfig.ErrSourceUnavailable,
+		machine.ErrorProviderUnavailable, "Verify the configured organization source and network/runtime access, then retry.", true)
 
 	// Repository and workspace source model.
 	machine.RegisterSentinelClassification(application.ErrRepositoryManifestNotFound,
