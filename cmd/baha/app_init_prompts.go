@@ -295,6 +295,9 @@ func promptMessagingQueueInstances(reader *bufio.Reader, out io.Writer, detected
 
 func promptServiceInstancesDefault(reader *bufio.Reader, out io.Writer, label string, detected []string, defaultValue string) ([]string, error) {
 	detected = uniqueSorted(detected)
+	if len(detected) > 1 {
+		defaultValue = strings.Join(detected, ",")
+	}
 	line, err := promptLine(reader, out, label+" instances (comma-separated)", defaultValue)
 	if err != nil {
 		return nil, err

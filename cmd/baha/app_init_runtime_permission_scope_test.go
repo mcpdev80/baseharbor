@@ -444,6 +444,39 @@ func TestMessagingQueueDefaultNamedInstanceIsSelectableAndGenericDefaultsStayUnc
 	}
 }
 
+func TestGenericServiceInstancePromptsPreserveMultiDetectedDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		label    string
+		detected []string
+		want     string
+	}{
+		{label: "PostgreSQL", detected: []string{"postgres-primary", "postgres-replica"}, want: "postgres-primary,postgres-replica"},
+		{label: "Valkey / Redis cache", detected: []string{"redis-primary", "redis-replica"}, want: "redis-primary,redis-replica"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			// The established generic behavior accepts all concrete detections
+			// together when the user confirms the displayed joined default.
+			got, err := promptServiceInstances(bufio.NewReader(strings.NewReader("\n")), &noopWriter{}, tc.label, tc.detected)
+			if err != nil {
+				t.Fatalf("promptServiceInstances Enter: %v", err)
+			}
+			if strings.Join(got, ",") != tc.want {
+				t.Fatalf("Enter must preserve the joined multi-detection default: got %v, want %s", got, tc.want)
+			}
+
+			// The literal sentinel still gives the user a way to opt out of
+			// those defaults without changing the RabbitMQ-only prompt.
+			got, err = promptServiceInstances(bufio.NewReader(strings.NewReader("default\n")), &noopWriter{}, tc.label, tc.detected)
+			if err != nil {
+				t.Fatalf("promptServiceInstances default sentinel: %v", err)
+			}
+			if len(got) != 0 {
+				t.Fatalf("the explicit default sentinel must leave %s unselected, got %v", tc.label, got)
+			}
+		})
+	}
+}
+
 func (noopWriter) Write(p []byte) (int, error) { return len(p), nil }
 
 // usageErrType is a structural type-check helper: usageError returns a
