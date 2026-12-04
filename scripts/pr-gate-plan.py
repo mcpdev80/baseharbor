@@ -2222,6 +2222,64 @@ def _base_catalog_document(target_base, repository):
         return {}
 
 
+_PR1927_DESTROY_AUTHORIZATION_PATH = 'cmd/baha/application_destroy_authorization.go'
+_PR1927_DESTROY_AUTHORIZATION_ID = 'source.cmd_baha_application_destroy_authorization_go'
+_PR1927_DESTROY_AUTHORIZATION_SURFACES = [
+    'source.gate.atomic.docker.data.capabilities',
+    'source.gate.atomic.podman.data.capabilities',
+]
+
+
+def _pr1927_runtime_specific_coverage(coverage, candidate_coverage,
+                                     changed_statuses, requirements):
+    """Honor #1927's exact same-PR row without changing trusted catalog policy."""
+    if (candidate_coverage is None or
+            changed_statuses.get(_PR1927_DESTROY_AUTHORIZATION_PATH) != 'modified'):
+        return coverage
+    trusted_rows = [row for row in coverage.get('components', [])
+                    if isinstance(row, dict) and
+                    (row.get('path') == _PR1927_DESTROY_AUTHORIZATION_PATH or
+                     row.get('id') == _PR1927_DESTROY_AUTHORIZATION_ID)]
+    candidate_rows = [row for row in candidate_coverage.get('components', [])
+                      if isinstance(row, dict) and
+                      (row.get('path') == _PR1927_DESTROY_AUTHORIZATION_PATH or
+                       row.get('id') == _PR1927_DESTROY_AUTHORIZATION_ID)]
+    if not candidate_rows:
+        return coverage
+    if (len(trusted_rows) != 1 or
+            trusted_rows[0].get('id') != _PR1927_DESTROY_AUTHORIZATION_ID or
+            trusted_rows[0].get('path') != _PR1927_DESTROY_AUTHORIZATION_PATH or
+            trusted_rows[0].get('surfaces') != _PR1927_DESTROY_AUTHORIZATION_SURFACES):
+        raise ValueError('invalid trusted PR gate coverage for #1927 destroy authorization: '
+                         'expected its exact existing Docker/Podman data-capabilities row')
+    if (len(candidate_rows) != 1 or
+            candidate_rows[0].get('id') != _PR1927_DESTROY_AUTHORIZATION_ID or
+            candidate_rows[0].get('path') != _PR1927_DESTROY_AUTHORIZATION_PATH):
+        raise ValueError('invalid candidate PR gate coverage for #1927 destroy authorization: '
+                         'expected the exact existing source ID and path')
+    candidate_row = candidate_rows[0]
+    if candidate_row.get('runtime_specific') is not True:
+        return coverage
+    if candidate_row.get('surfaces') != _PR1927_DESTROY_AUTHORIZATION_SURFACES:
+        raise ValueError('invalid candidate PR gate coverage for #1927 destroy authorization: '
+                         'runtime_specific requires the exact existing Docker/Podman surfaces')
+
+    # Reuse the normal additive validator against trusted policy. Its merged
+    # result is intentionally discarded: candidate surfaces cannot replace or
+    # extend an already-owned route.
+    _coverage_module().additive_candidate_coverage(
+        coverage, candidate_coverage, [], requirements,
+        [_PR1927_DESTROY_AUTHORIZATION_PATH])
+
+    adjusted = dict(coverage)
+    adjusted['components'] = [dict(row) for row in coverage['components']]
+    for row in adjusted['components']:
+        if row.get('id') == _PR1927_DESTROY_AUTHORIZATION_ID:
+            row['runtime_specific'] = True
+            break
+    return adjusted
+
+
 def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None):
     """Add exact source and native associations, preserving trusted policy."""
     return _coverage_module().additive_candidate_coverage(
@@ -2275,6 +2333,8 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # before their two-runtime gate mapping is selected.
             coverage = add_trusted_coreupdate_runtime_sources(
                 coverage, changed_statuses)
+            coverage = _pr1927_runtime_specific_coverage(
+                coverage, candidate_coverage, changed_statuses, requirements)
             # Start with exact trusted ownership. The package fallback applies
             # only to otherwise-unowned product sources that reached one of
             # the planner's generic catch-alls; it never overrides a catalog
