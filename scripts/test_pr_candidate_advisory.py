@@ -592,8 +592,14 @@ class CandidateGateTests(unittest.TestCase):
 
     def test_native_candidate_sources_route_to_existing_runtime_gate(self):
         root = Path(__file__).resolve().parent.parent
-        manifest = dispatch.load_manifest(
-            (root / "scripts/pr-candidate-gate-checks.json").read_text())
+        manifest_text = (root / "scripts/pr-candidate-gate-checks.json").read_text()
+        manifest_rows = json.loads(manifest_text)["gates"]
+        manifest = dispatch.load_manifest(manifest_text)
+        candidate_route_ids = {
+            "atomic/docker/data-capabilities", "atomic/podman/lifecycle"}
+        # Model the trusted manifest before this PR added its two candidate routes.
+        base_manifest = self.load(
+            *(row for row in manifest_rows if row["id"] not in candidate_route_ids))
         cases = [
             ("atomic/docker/data-capabilities", "cmd/baha/app_workload.go",
              "candidate_docker_data_capabilities", "docker", "data-capabilities"),
@@ -619,6 +625,71 @@ class CandidateGateTests(unittest.TestCase):
                 self.assertIn(f"gate: {native_gate}", job)
                 self.assertIn("candidate_artifact: pr-exact-candidate-", job)
 
+        # A workflow PR that adds these route declarations must bootstrap both
+        # candidate jobs even when the trusted base plan selected no runtime gate.
+        bootstrapped = dispatch.required_gates(
+            base_manifest, manifest, [dispatch.MANIFEST], [])
+        self.assertEqual(
+            {"ci/same-pr-gate-contract", "atomic/docker/data-capabilities",
+             "atomic/podman/lifecycle"},
+            {row["id"] for row in bootstrapped})
+        self.assertEqual([], dispatch.required_gates(
+            base_manifest, manifest, ["README.md"], []))
+
+    def test_native_candidate_route_bootstraps_only_bound_prerequisites(self):
+        workflow = (Path(__file__).resolve().parent.parent /
+                    ".github/workflows/ci.yml").read_text()
+
+        def job_block(name):
+            match = re.search(
+                rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
+                workflow)
+            self.assertIsNotNone(match, f"missing workflow job {name}")
+            return match.group(1)
+
+        advisory = job_block("pr_candidate_advisory")
+        self.assertIn("native_route_required:", advisory)
+        native_route_output = next(
+            line for line in advisory.splitlines() if "native_route_required:" in line)
+        self.assertIn("candidate_docker_data_capabilities", native_route_output)
+        self.assertIn("candidate_podman_lifecycle_gate", native_route_output)
+        self.assertNotIn("candidate_same_pr_gate_contract", native_route_output)
+
+        for name in ("pr_runner_interface", "pr_candidate", "pr_demo_pin"):
+            with self.subTest(job=name):
+                job = job_block(name)
+                self.assertIn("needs: [pr_plan, pr_candidate_advisory]", job)
+                self.assertIn("if: always()", job)
+                self.assertIn("needs.pr_plan.result == 'success'", job)
+                self.assertIn("needs.pr_plan.outputs.runtime_required == 'true'", job)
+                self.assertIn("needs.pr_candidate_advisory.result == 'success'", job)
+                self.assertIn(
+                    "needs.pr_candidate_advisory.outputs.native_route_required == 'true'",
+                    job)
+                self.assertNotIn("candidate_advisory_required", job)
+
+        candidate = job_block("pr_candidate")
+        self.assertIn("github.event.pull_request.user.id == github.event.repository.owner.id",
+                      candidate)
+        self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id",
+                      candidate)
+
+        for name, target in (
+                ("candidate_docker_data_capabilities",
+                 "candidate_docker_data_capabilities"),
+                ("candidate_podman_lifecycle_gate",
+                 "candidate_podman_lifecycle_gate")):
+            with self.subTest(candidate_gate=name):
+                job = job_block(name)
+                for prerequisite in ("pr_plan", "pr_candidate", "pr_demo_pin",
+                                     "pr_runner_interface", "pr_candidate_advisory"):
+                    self.assertIn(f"needs.{prerequisite}.result == 'success'", job)
+                self.assertIn(f"'{target}'", job)
+                self.assertIn("demo_ref: ${{ needs.pr_demo_pin.outputs.demo_ref }}", job)
+                self.assertIn("ref: ${{ github.sha }}", job)
+                self.assertIn("candidate_artifact: pr-exact-candidate-", job)
+                self.assertNotIn("pr_consumer_pins", job)
+
     def test_candidate_workflow_finalizer_is_fail_closed_for_exact_head(self):
         workflow = (Path(__file__).resolve().parent.parent /
                     ".github/workflows/ci.yml").read_text()
@@ -634,6 +705,10 @@ class CandidateGateTests(unittest.TestCase):
         self.assertIn('select(.name == "Run candidate gate" or', finalizer)
         self.assertIn('.name == "Run runtime gate")', finalizer)
         self.assertIn("for _ in $(seq 1 360)", finalizer)
+        self.assertIn("if length > 1 then \"failure\"", finalizer)
+        self.assertIn(".[0].head_sha == $head", finalizer)
+        self.assertIn(".[0].conclusion == \"success\"", finalizer)
+        self.assertIn("length == 1 and .[0].conclusion == \"success\"", finalizer)
         self.assertIn("exit 1", finalizer)
         self.assertIn("if: needs.pr_candidate_advisory.outputs.workflow_jobs != '[]'", finalizer)
         self.assertIn('if [[ "$CANDIDATE_WORKFLOWS" == \'[]\' ]]; then', workflow)

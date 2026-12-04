@@ -1031,8 +1031,8 @@ jobs:
 
   pr_runner_interface:
     name: PR · Runner Interface
-    needs: pr_plan
-    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.runtime_required == 'true'
+    needs: [pr_plan, pr_candidate_advisory]
+    if: always() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && (needs.pr_plan.outputs.runtime_required == 'true' || (needs.pr_candidate_advisory.result == 'success' && needs.pr_candidate_advisory.outputs.native_route_required == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1085,10 +1085,10 @@ jobs:
 
   pr_demo_pin:
     name: PR · Demo Pin
-    needs: pr_plan
+    needs: [pr_plan, pr_candidate_advisory]
     outputs:
       demo_ref: ${{ steps.verify.outputs.demo_ref }}
-    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && (needs.pr_plan.outputs.runtime_required == 'true' || needs.pr_plan.outputs.integration_required == 'true' || needs.pr_plan.outputs.public_contracts_required == 'true' || needs.pr_plan.outputs.source_pin_validation == 'true')
+    if: always() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && (needs.pr_plan.outputs.runtime_required == 'true' || needs.pr_plan.outputs.integration_required == 'true' || needs.pr_plan.outputs.public_contracts_required == 'true' || needs.pr_plan.outputs.source_pin_validation == 'true' || (needs.pr_candidate_advisory.result == 'success' && needs.pr_candidate_advisory.outputs.native_route_required == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -1146,8 +1146,8 @@ jobs:
 
   pr_candidate:
     name: PR · Exact Candidate
-    needs: pr_plan
-    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.runtime_required == 'true' && github.event.pull_request.user.id == github.event.repository.owner.id && github.event.pull_request.head.repo.id == github.event.repository.id
+    needs: [pr_plan, pr_candidate_advisory]
+    if: always() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && (needs.pr_plan.outputs.runtime_required == 'true' || (needs.pr_candidate_advisory.result == 'success' && needs.pr_candidate_advisory.outputs.native_route_required == 'true')) && github.event.pull_request.user.id == github.event.repository.owner.id && github.event.pull_request.head.repo.id == github.event.repository.id
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -1195,6 +1195,7 @@ jobs:
       contents: read
     outputs:
       workflow_jobs: ${{ steps.candidate.outputs.workflow_jobs }}
+      native_route_required: ${{ contains(fromJSON(steps.candidate.outputs.workflow_jobs || '[]'), 'candidate_docker_data_capabilities') || contains(fromJSON(steps.candidate.outputs.workflow_jobs || '[]'), 'candidate_podman_lifecycle_gate') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1244,15 +1245,15 @@ jobs:
 
   candidate_docker_data_capabilities:
     name: Candidate gate · candidate_docker_data_capabilities
-    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_consumer_pins, pr_runner_interface, pr_candidate_advisory]
-    if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_runner_interface.result == 'success' && (needs.pr_demo_pin.result == 'success' || needs.pr_consumer_pins.result == 'success') && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_docker_data_capabilities')
+    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_runner_interface, pr_candidate_advisory]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_demo_pin.result == 'success' && needs.pr_runner_interface.result == 'success' && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_docker_data_capabilities')
     uses: ./.github/workflows/pre-release-runtime-suite.yml
     permissions:
       contents: read
       actions: read
     with:
       ref: ${{ github.sha }}
-      demo_ref: ${{ needs.pr_demo_pin.outputs.demo_ref || needs.pr_consumer_pins.outputs.demo_ref }}
+      demo_ref: ${{ needs.pr_demo_pin.outputs.demo_ref }}
       runtime: docker
       gate: data-capabilities
       trusted_base_sha: ${{ needs.pr_plan.outputs.trusted_base_sha }}
@@ -1260,15 +1261,15 @@ jobs:
 
   candidate_podman_lifecycle_gate:
     name: Candidate gate · candidate_podman_lifecycle_gate
-    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_consumer_pins, pr_runner_interface, pr_candidate_advisory]
-    if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_runner_interface.result == 'success' && (needs.pr_demo_pin.result == 'success' || needs.pr_consumer_pins.result == 'success') && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_podman_lifecycle_gate')
+    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_runner_interface, pr_candidate_advisory]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_demo_pin.result == 'success' && needs.pr_runner_interface.result == 'success' && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_podman_lifecycle_gate')
     uses: ./.github/workflows/pre-release-runtime-suite.yml
     permissions:
       contents: read
       actions: read
     with:
       ref: ${{ github.sha }}
-      demo_ref: ${{ needs.pr_demo_pin.outputs.demo_ref || needs.pr_consumer_pins.outputs.demo_ref }}
+      demo_ref: ${{ needs.pr_demo_pin.outputs.demo_ref }}
       runtime: podman
       gate: lifecycle
       trusted_base_sha: ${{ needs.pr_plan.outputs.trusted_base_sha }}
