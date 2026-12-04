@@ -3163,7 +3163,10 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / 'repository'
             source_repo = ROOT.parent
-            base = git_rev_parse(source_repo, 'HEAD')
+            # CI supplies the trusted target/controller base. The PR
+            # integration checkout may already contain the candidate test,
+            # so HEAD is not a valid baseline for this fixture.
+            base = os.environ.get('BASE_SHA') or git_rev_parse(source_repo, 'HEAD')
             subprocess.run(['git', 'clone', '--shared', '--no-checkout',
                             str(source_repo), str(root)], check=True,
                            capture_output=True)
@@ -3174,10 +3177,38 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 return result.stdout.strip()
 
+            if subprocess.run(['git', '-C', str(root), 'cat-file', '-e',
+                               f'{base}^{{commit}}'], capture_output=True).returncode:
+                origin = subprocess.run(
+                    ['git', '-C', str(source_repo), 'remote', 'get-url', 'origin'],
+                    text=True, capture_output=True, check=True).stdout.strip()
+                git('remote', 'set-url', 'origin', origin)
+                git('fetch', '--no-tags', 'origin', base)
             git('checkout', '--detach', base)
             git('config', 'user.name', 'candidate fixture')
             git('config', 'user.email', 'candidate@example.invalid')
             trusted = json.loads(git('show', f'{base}:scripts/pr-gate-coverage.json'))
+            existing_rows = [row for row in trusted['components']
+                             if row.get('path') == source_path]
+            self.assertLessEqual(len(existing_rows), 1, existing_rows)
+            self.assertTrue(all(row == new_row for row in existing_rows), existing_rows)
+            source_in_baseline = subprocess.run(
+                ['git', '-C', str(root), 'cat-file', '-e', f'{base}:{source_path}'],
+                capture_output=True).returncode == 0
+            self.assertEqual(bool(existing_rows), source_in_baseline,
+                             'baseline must contain the real source and its exact catalog row together')
+            if source_in_baseline:
+                # Once #1860 lands, reconstruct its pre-registration baseline
+                # only in this disposable fixture repository. Keep the real
+                # checkout and trusted repository history untouched.
+                trusted['components'] = [row for row in trusted['components']
+                                         if row.get('path') != source_path]
+                (root / 'scripts/pr-gate-coverage.json').write_text(
+                    json.dumps(trusted, indent=2) + '\n')
+                (root / source_path).unlink()
+                git('add', 'scripts/pr-gate-coverage.json', source_path)
+                git('commit', '-qm', 'fixture baseline removes #1860 source and row together')
+                base = git_rev_parse(root, 'HEAD')
             self.assertFalse(any(row.get('path') == source_path
                                  for row in trusted['components']))
             self.assertNotEqual(0, subprocess.run(
