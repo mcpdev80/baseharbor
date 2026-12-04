@@ -296,6 +296,15 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	if retryExecution.resolved.DeploymentIdentity.DeploymentID == resolved.DeploymentIdentity.DeploymentID {
 		t.Fatal("resolving after record removal must demonstrate the fresh deployment ID")
 	}
+	if err := os.Remove(registryPath); err != nil {
+		t.Fatalf("remove registry for missing-current-registry retry negative: %v", err)
+	}
+	if done, verifyErr := applicationDestroyAuditCompletesNoRecord(context.Background(), retryExecution); verifyErr == nil || done || !errors.Is(verifyErr, os.ErrNotExist) {
+		t.Fatalf("missing current provider registry must refuse a retry receipt: done=%t err=%v", done, verifyErr)
+	}
+	if err := os.WriteFile(registryPath, registryAfterDestroy, 0o600); err != nil {
+		t.Fatalf("restore valid provider registry after read-only negative: %v", err)
+	}
 	previousRuntimeForRetry := retainedProviderRuntimeForApplication
 	retainedProviderRuntimeForApplication = func(context.Context, resolvedApplication) (bhruntime.RuntimeProvider, error) {
 		return &retainedOwnerInventoryRuntime{resources: []bhruntime.ProjectResource{{Kind: "container", Name: "late-owner"}}}, nil
@@ -323,6 +332,23 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	registryAfterRetry, err := os.ReadFile(registryPath)
 	if err != nil || !bytes.Equal(registryAfterDestroy, registryAfterRetry) {
 		t.Fatalf("idempotent destroy changed provider registry: read=%v", err)
+	}
+	if err := recordApplicationAudit(destroyOperatorContextWithConsent(resolved), resolved, "retire", "success", "partial retirement", "shared provider resources were retained after partial retirement"); err != nil {
+		t.Fatalf("append later partial-retirement audit event: %v", err)
+	}
+	if err := os.Remove(registryPath); err != nil {
+		t.Fatalf("remove current registry for real CLI retry negative: %v", err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "destroy", "--yes"}, &out, &errOut); err == nil {
+		t.Fatalf("destroy after later partial-retirement audit and missing registry must fail closed: %s%s", out.String(), errOut.String())
+	}
+	if strings.Contains(out.String(), "Application already destroyed. No changes were made.") {
+		t.Fatalf("missing current registry was accepted as an idempotent no-op: %s", out.String())
+	}
+	if _, err := os.Stat(registryPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed no-op recreated the missing provider registry: %v", err)
 	}
 }
 
@@ -357,6 +383,8 @@ func TestApplicationDestroyAuditNoOpRequiresLatestExactSuccessfulEvent(t *testin
 		"apply", "success", "verified", "desired application state converged and verified")
 	validate := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", "77777777-7777-4777-8777-777777777777",
 		"validate", "success", "verified", "application intent validated")
+	partialRetirement := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", "55555555-5555-4555-8555-555555555555",
+		"retire", "success", "partial retirement", "shared provider resources were retained after partial retirement")
 	foreign := newEvent("podman-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
 		"destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
 	genericDestroy := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
@@ -377,6 +405,7 @@ func TestApplicationDestroyAuditNoOpRequiresLatestExactSuccessfulEvent(t *testin
 		{name: "historical generic ownership event is not full cleanup proof", events: []evidence.AuditEvent{genericDestroy}, want: false},
 		{name: "new apply activity supersedes older destroy", events: []evidence.AuditEvent{destroy, apply}, want: false},
 		{name: "new validation activity cannot be pardoned by old destroy", events: []evidence.AuditEvent{destroy, validate}, want: false},
+		{name: "later partial-retirement audit supersedes completed destroy", events: []evidence.AuditEvent{destroy, partialRetirement}, want: false},
 		{name: "new application identity activity supersedes older destroy", events: []evidence.AuditEvent{destroy, newApplication}, want: false},
 	}
 	for _, tt := range tests {

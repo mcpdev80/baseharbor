@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +41,12 @@ func TestW138DestroyAfterRefusedApplyReturnsZero(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	target := configureTestTarget(t)
+	targetStateRoot, err := deployment.TargetStateRoot(target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registryPath := filepath.Join(targetStateRoot, "provider-registry.json")
 	writeRepositorySQLApp(t, root)
 	gitInitRepo(t, root)
 
@@ -55,9 +62,12 @@ func TestW138DestroyAfterRefusedApplyReturnsZero(t *testing.T) {
 	// writes no deployment record. This is the fail-closed invariant that must
 	// stay unchanged.
 	out.Reset()
-	err := runWithIOAsTestOperator(ctx, []string{"app", "apply", "--no-input"}, &out, &out)
+	err = runWithIOAsTestOperator(ctx, []string{"app", "apply", "--no-input"}, &out, &out)
 	if err == nil {
 		t.Fatal("app apply without --confirm-candidate must fail closed")
+	}
+	if _, err := os.Stat(registryPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("consent-refused first apply must leave the provider registry absent: %v", err)
 	}
 
 	// (3) app destroy --yes: nothing was ever delivered, so destroy must retire
@@ -66,6 +76,9 @@ func TestW138DestroyAfterRefusedApplyReturnsZero(t *testing.T) {
 	derr := runWithIOAsTestOperator(ctx, []string{"app", "destroy", "--yes"}, &out, &out)
 	if derr != nil {
 		t.Fatalf("destroy of never-delivered application must return rc=0, got: %v\noutput:\n%s", derr, out.String())
+	}
+	if _, err := os.Stat(registryPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("completed cleanup without a prior provider registry must preserve that state: %v", err)
 	}
 }
 

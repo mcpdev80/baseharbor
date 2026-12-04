@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -516,14 +517,22 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 		return err
 	}
 	if !execution.incompleteInventory && retireProviders {
-		return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "full cleanup verified", "all selected application runtime and provider resources removed; application state and deployment registration removed")
+		registryPath := filepath.Join(execution.resolved.TargetStateRoot, "provider-registry.json")
+		if _, registryErr := loadRequiredProviderRegistry(registryPath); registryErr == nil {
+			return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "full cleanup verified", "all selected application runtime and provider resources removed; application state and deployment registration removed")
+		} else if !errors.Is(registryErr, os.ErrNotExist) {
+			return fmt.Errorf("verify application cleanup receipt: %w", registryErr)
+		}
+		// A missing registry does not retroactively fail the completed destroy,
+		// but it cannot authorize a later no-op receipt either.
+		return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
 	}
 	if !execution.incompleteInventory {
 		absent, verifyErr := applicationDestroyCurrentOwnersAbsent(ctx, execution.resolved)
-		if verifyErr != nil {
+		if verifyErr != nil && !errors.Is(verifyErr, os.ErrNotExist) {
 			return fmt.Errorf("verify application cleanup receipt: %w", verifyErr)
 		}
-		if absent {
+		if verifyErr == nil && absent {
 			return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", applicationDestroyReceiptVerification, applicationDestroyReceiptDetail)
 		}
 	}

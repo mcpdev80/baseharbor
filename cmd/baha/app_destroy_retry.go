@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -51,6 +52,24 @@ func applicationDestroyAuditCompletesNoRecord(ctx context.Context, execution *ap
 	return applicationDestroyCurrentOwnersAbsent(ctx, resolved)
 }
 
+// loadRequiredProviderRegistry reads and validates exactly one current
+// registry file. RegistryStore.Load intentionally treats a missing file as a
+// new empty registry, which is not sufficient authority for a destroy no-op.
+func loadRequiredProviderRegistry(path string) (capability.Registry, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return capability.Registry{}, fmt.Errorf("read provider registry: %w", err)
+	}
+	var registry capability.Registry
+	if err := json.Unmarshal(data, &registry); err != nil {
+		return capability.Registry{}, fmt.Errorf("decode provider registry: %w", err)
+	}
+	if err := registry.Validate(); err != nil {
+		return capability.Registry{}, fmt.Errorf("validate provider registry: %w", err)
+	}
+	return registry, nil
+}
+
 // applicationDestroyCurrentOwnersAbsent is the read-only, current-state half
 // of the retry proof. It checks the full selected Target namespace, the exact
 // app identity and provider registry, and only the app's canonical runtime
@@ -70,7 +89,7 @@ func applicationDestroyCurrentOwnersAbsent(ctx context.Context, resolved resolve
 			return false, nil
 		}
 	}
-	registry, err := (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
+	registry, err := loadRequiredProviderRegistry(filepath.Join(resolved.TargetStateRoot, "provider-registry.json"))
 	if err != nil {
 		return false, fmt.Errorf("verify provider registry before destroy no-op: %w", err)
 	}
