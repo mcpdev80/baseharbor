@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
-	"io"
 )
 
 // verifyOwnershipWhenNoDeploymentRecord reports whether the current destroy is
@@ -52,11 +51,11 @@ func (e *applicationDestroyExecution) verifyOwnershipWhenNoDeploymentRecord(_ co
 	if stored.ApplicationID != e.resolved.DeploymentIdentity.ApplicationID || stored.ApplicationID != e.resolved.Manifest.ApplicationID {
 		return false, fmt.Errorf("cannot verify application ownership for destroy: application identity mismatch")
 	}
-	// The identity alone does not prove an absence of previously created runtime.
-	// A persisted deployment consumes this one-shot proof before it is written.
-	// Missing record without the proof may be a lost/corrupt deployment record.
-	if err := deployment.VerifyNeverDeliveredProof(e.resolved.DeploymentIdentity); err != nil {
-		return false, fmt.Errorf("cannot establish never-delivered state (existing runtime may require recovery): %w", err)
+	// The repository identity does not prove that the selected Target never
+	// received a runtime. Require the exact one-shot witness; missing, corrupt
+	// and mismatched proofs all keep destroy fail-closed.
+	if proofErr := deployment.VerifyNeverDeliveredProof(e.resolved.DeploymentIdentity); proofErr != nil {
+		return false, fmt.Errorf("cannot establish never-delivered state (existing runtime may require recovery): %w", proofErr)
 	}
 	return true, nil
 }
@@ -79,21 +78,9 @@ func (e *applicationDestroyExecution) retireRuntimePreservingData(ctx context.Co
 		if err := application.ReleaseApplicationProviderRegistryAt(e.resolved.TargetStateRoot, e.manifest); err != nil {
 			return fmt.Errorf("application was never delivered but provider registry cleanup failed: %w", err)
 		}
-		// Consume the one-shot never-delivered proof before leaving the clean
-		// retire path: an app initialized but destroyed before delivery must not
-		// leave a stale O_EXCL witness behind for the next adoption with the same
-		// identity. Consumed only by the same lane that verified the proof here.
-		if err := deployment.ConsumeNeverDeliveredProof(e.resolved.DeploymentIdentity); err != nil {
-			return fmt.Errorf("application was never delivered but never-delivered proof cleanup failed: %w", err)
-		}
 		if err := recordApplicationAudit(ctx, e.resolved, applicationRuntimeRetirementOperation(ctx), "success", "ownership verified; nothing was ever delivered", "refused or never-applied application stopped; no runtime or provider state existed to remove"); err != nil {
 			return err
 		}
-		// Remove a now-empty never-delivered/<applicationID> directory left behind
-		// by the consumed one-shot proof. Best-effort: a non-empty sibling (a
-		// foreign proof the verify gate did not clear) must never be pruned, so
-		// only an empty directory is removed and any error is logged, not fatal.
-		removeEmptyNeverDeliveredDir(e.resolved.DeploymentIdentity)
 		e.term.Section("Application")
 		e.term.Result("RETIRED", "application", e.manifest.Name+" never delivered; no runtime state to remove")
 		return nil
@@ -196,23 +183,4 @@ func applicationRuntimeRetirementOperation(ctx context.Context) string {
 		return "stop"
 	}
 	return "destroy"
-}
-
-// removeEmptyNeverDeliveredDir removes the now-empty never-delivered directory
-// that holds the consumed one-shot proof during a clean never-delivered retire.
-// It is best-effort and safe: only the directory that holds the proof is
-// considered, and it is removed only when empty, so a foreign never-delivered
-// proof owned by another identity (which the verify gate never cleared) is
-// never pruned. Any error (missing dir, unreadable sibling, ...) is logged
-// only, never fatal.
-func removeEmptyNeverDeliveredDir(id deployment.DeploymentIdentity) {
-	dir, err := deployment.NeverDeliveredProofDir(id.Target, id.ApplicationID)
-	if err != nil {
-		return
-	}
-	entries, statErr := os.ReadDir(dir)
-	if statErr != nil || len(entries) != 0 {
-		return
-	}
-	_ = os.Remove(dir)
 }
