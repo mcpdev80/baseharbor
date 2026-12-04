@@ -110,10 +110,6 @@ type Executor interface {
 	ExecProjectInput(ctx context.Context, project, composeFile, envFile string, input []byte, service string, args ...string) (string, error)
 }
 
-type podmanOpenBaoStatusFallback interface {
-	ExecOpenBaoMemberStatusFallback(context.Context, string, string, string, string) (output string, attempted bool, err error)
-}
-
 func projectNameForFiles(files bhruntime.Files) string {
 	if strings.TrimSpace(files.Project) != "" {
 		return files.Project
@@ -195,17 +191,7 @@ func probeMemberState(ctx context.Context, executor Executor, files bhruntime.Fi
 		"exit \"$code\""
 	for attempt := 1; ; attempt++ {
 		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		project := projectNameForFiles(files)
-		out, err := executor.ExecProject(probeCtx, project, files.Compose, files.Env, member, "sh", "-c", script)
-		if err != nil && isPodmanOpenBaoUserLookupError(err) {
-			if openBaoMemberIsOwned(files, member) {
-				if fallback, ok := executor.(podmanOpenBaoStatusFallback); ok {
-					if fallbackOutput, attempted, fallbackErr := fallback.ExecOpenBaoMemberStatusFallback(probeCtx, project, files.Compose, files.Env, member); attempted {
-						out, err = fallbackOutput, fallbackErr
-					}
-				}
-			}
-		}
+		out, err := executor.ExecProject(probeCtx, projectNameForFiles(files), files.Compose, files.Env, member, "sh", "-c", script)
 		cancel()
 		var state State
 		if err != nil {
@@ -230,19 +216,6 @@ func probeMemberState(ctx context.Context, executor Executor, files bhruntime.Fi
 		}
 		return state, nil
 	}
-}
-
-func isPodmanOpenBaoUserLookupError(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unable to find user openbao")
-}
-
-func openBaoMemberIsOwned(files bhruntime.Files, member string) bool {
-	for _, candidate := range files.OpenBaoMembers() {
-		if candidate == member {
-			return true
-		}
-	}
-	return false
 }
 
 func AdminCredentialsPath(files bhruntime.Files) string {

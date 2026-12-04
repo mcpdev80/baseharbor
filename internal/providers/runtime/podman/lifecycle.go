@@ -199,7 +199,15 @@ func (p PodmanProvider) ExecProject(ctx context.Context, project, composeFile, e
 	if !ok {
 		return "", fmt.Errorf("Quadlet service %q is not part of project %s", service, project)
 	}
-	return quadletExec(ctx, p.CommandPath(), container, nil, args...)
+	output, execErr := quadletExec(ctx, p.CommandPath(), container, nil, args...)
+	if !isPodmanOpenBaoUserLookupError(execErr) || !openBaoMemberStatusArgs(service, args) {
+		return output, execErr
+	}
+	fallbackOutput, attempted, fallbackErr := p.execOpenBaoMemberStatusFallback(ctx, project, composeFile, envFile, service)
+	if !attempted {
+		return output, execErr
+	}
+	return fallbackOutput, fallbackErr
 }
 
 // ExecProjectAs runs a command in the generated container as a named user.
@@ -234,6 +242,19 @@ type openBaoMemberIdentity struct {
 }
 
 const podmanOpenBaoMemberInspectTemplate = `{{json .Id}}{{"\n"}}{{json .Name}}{{"\n"}}{{json .Config.Image}}{{"\n"}}{{json .ImageName}}{{"\n"}}{{json .Image}}{{"\n"}}{{json .ImageDigest}}{{"\n"}}{{json .Config.User}}{{"\n"}}{{range .Mounts}}{{json .Destination}}{{"\n"}}{{end}}`
+
+const openBaoMemberStatusScript = "code=0\n" +
+	"BAO_ADDR=https://127.0.0.1:8200 bao status -format=json || code=$?\n" +
+	"if [ \"$code\" -eq 0 ] || [ \"$code\" -eq 2 ]; then exit 0; fi\n" +
+	"exit \"$code\""
+
+func openBaoMemberStatusArgs(service string, args []string) bool {
+	return isOpenBaoMemberService(service) && len(args) == 3 && args[0] == "sh" && args[1] == "-c" && args[2] == openBaoMemberStatusScript
+}
+
+func isPodmanOpenBaoUserLookupError(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unable to find user openbao")
+}
 
 // inspectOpenBaoMemberIdentity observes only the fields needed by the
 // OpenBao fallback. It binds the generated Quadlet name to the existing
@@ -306,10 +327,9 @@ func (p PodmanProvider) inspectOpenBaoMemberIdentity(ctx context.Context, projec
 	return identity, nil
 }
 
-// ExecOpenBaoMemberStatusFallback is the sole optional OpenBao fallback. It
-// runs only the fixed member-local TLS status probe after the named-user lookup
-// has failed; rejected ownership or image proof leaves attempted false.
-func (p PodmanProvider) ExecOpenBaoMemberStatusFallback(ctx context.Context, project, composeFile, envFile, service string) (output string, attempted bool, err error) {
+// execOpenBaoMemberStatusFallback keeps image/owner proof and numeric-user
+// execution private to the Podman adapter.
+func (p PodmanProvider) execOpenBaoMemberStatusFallback(ctx context.Context, project, composeFile, envFile, service string) (output string, attempted bool, err error) {
 	first, err := p.inspectOpenBaoMemberIdentity(ctx, project, composeFile, envFile, service)
 	if err != nil || !p.isVerifiedOpenBaoMemberIdentity(first) {
 		return "", false, nil
@@ -318,11 +338,7 @@ func (p PodmanProvider) ExecOpenBaoMemberStatusFallback(ctx context.Context, pro
 	if err != nil || !reflect.DeepEqual(current, first) {
 		return "", false, nil
 	}
-	const script = "code=0\n" +
-		"BAO_ADDR=https://127.0.0.1:8200 bao status -format=json || code=$?\n" +
-		"if [ \"$code\" -eq 0 ] || [ \"$code\" -eq 2 ]; then exit 0; fi\n" +
-		"exit \"$code\""
-	output, err = quadletExecAs(ctx, p.CommandPath(), first.ContainerID, "100:1000", nil, "sh", "-c", script)
+	output, err = quadletExecAs(ctx, p.CommandPath(), first.ContainerID, "100:1000", nil, "sh", "-c", openBaoMemberStatusScript)
 	return output, true, err
 }
 
