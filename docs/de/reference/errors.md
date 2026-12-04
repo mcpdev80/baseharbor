@@ -20,7 +20,7 @@ Siehe [Authentifizierung und API-Fehler](authentication-and-api-errors.md) sowie
 
 ## Remediation-Klassen
 
-Das Maschinenfehler-Feld `remediation_class` ist auf diese deklarierte Enum beschränkt. Freitext-Anweisungen gehören in `next`, nie in die Klasse:
+Der aktuelle Classifier gibt für `remediation_class` einen dieser deklarierten Werte aus. Freitext-Anweisungen gehören in `next`, nie in die Klasse:
 
 | Klasse | Bedeutung |
 | --- | --- |
@@ -29,6 +29,6 @@ Das Maschinenfehler-Feld `remediation_class` ist auf diese deklarierte Enum besc
 | `requires_operator_approval` | Die Operation benötigt eine ausdrückliche Operator-Freigabe oder Bestätigung, bevor sie fortfahren darf. |
 | `requires_host_capacity` | Dem Host fehlt die verifizierte Kapazität für die Mutation; Kapazität freigeben oder den Tight-Headroom-Fall ausdrücklich genehmigen. |
 | `requires_runtime_provider_work` | Der gewählte Runtime-Provider hat diese Fähigkeit nicht implementiert; keine Operator-Aktion macht sie erfolgreich. |
-| `operator_review` | Das Ergebnis ist teilweiser, mehrdeutiger oder beschädigter Zustand; ein Operator muss die konkreten Nachweise vor einem erneuten Versuch prüfen. |
+| `operator_review` | Der Fehler kann nicht sicher automatisch erneut ausgeführt werden; ein Operator muss die angegebenen Quell-, Richtlinien-, Eigentums- oder Zustandsnachweise prüfen und das Problem vor einem erneuten Versuch beheben. Dazu zählen auch teilweise, mehrdeutige oder beschädigte Zustände. |
 
-CLI- und MCP-Ablehnungen einer fehlenden Operator-Session tragen die kanonische `next`-Vokabel mit `baha login -e ENV` für den gewählten Target/Environment. Provider-Zugangsdatenfehler behalten ihre providerspezifische Anleitung.
+CLI- und MCP-Ablehnungen einer fehlenden Operator-Session tragen die kanonische `next`-Vokabel mit `baha login -e ENV` für den gewählten Target/Environment. Provider-/Runtime-Zugangsdatenfehler behalten ihre bisherige `next`-Anleitung.
