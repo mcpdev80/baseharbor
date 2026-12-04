@@ -2918,6 +2918,51 @@
         "source.gate.atomic.podman.guided"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtimeexecutor_compose_go",
+      "path": "internal/runtimeexecutor/compose.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_control_plane_destroy_go",
+      "path": "cmd/baha/control_plane_destroy.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_impact_go",
+      "path": "cmd/baha/runtime_destroy_impact.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_control_plane_destroy_test_go",
+      "path": "cmd/baha/control_plane_destroy_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_runtime_destroy_impact_test_go",
+      "path": "cmd/baha/runtime_destroy_impact_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
     }
   ],
   "gates": [
@@ -4315,6 +4360,7 @@
         "source.cmd.baha.workload.port.local.regression.test.go",
         "source.cmd.baha.core.installation.runtime.test.go",
         "source.cmd_baha_app_init_runtime_permission_scope_test_go",
+        "source.internal_runtimeexecutor_compose_go",
         "source.cmd.baha.app.runtime.retirement.go",
         "source.cmd_baha_app_lifecycle_go",
         "source.internal_application_provider_registry_pending_go",
@@ -4352,6 +4398,7 @@
         "source.cmd.baha.workload.port.local.regression.test.go",
         "source.cmd.baha.core.installation.runtime.test.go",
         "source.cmd_baha_app_init_runtime_permission_scope_test_go",
+        "source.internal_runtimeexecutor_compose_go",
         "source.cmd.baha.app.runtime.retirement.go",
         "source.cmd_baha_app_lifecycle_go",
         "source.internal_application_provider_registry_pending_go",
