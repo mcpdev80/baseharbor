@@ -110,11 +110,8 @@ type Executor interface {
 	ExecProjectInput(ctx context.Context, project, composeFile, envFile string, input []byte, service string, args ...string) (string, error)
 }
 
-type podmanOpenBaoExecExecutor interface {
-	Kind() bhruntime.ProviderKind
-	InspectOpenBaoMemberIdentity(context.Context, string, string, string, string) (bhruntime.PodmanOpenBaoMemberIdentity, error)
-	IsVerifiedOpenBaoMemberIdentity(bhruntime.PodmanOpenBaoMemberIdentity) bool
-	ExecVerifiedOpenBaoMemberAs(context.Context, string, string, string, string, bhruntime.PodmanOpenBaoMemberIdentity, ...string) (string, error)
+type podmanOpenBaoStatusFallback interface {
+	ExecOpenBaoMemberStatusFallback(context.Context, string, string, string, string) (output string, attempted bool, err error)
 }
 
 func projectNameForFiles(files bhruntime.Files) string {
@@ -201,8 +198,12 @@ func probeMemberState(ctx context.Context, executor Executor, files bhruntime.Fi
 		project := projectNameForFiles(files)
 		out, err := executor.ExecProject(probeCtx, project, files.Compose, files.Env, member, "sh", "-c", script)
 		if err != nil && isPodmanOpenBaoUserLookupError(err) {
-			if override, identity, ok := verifiedPodmanOpenBaoExecUser(probeCtx, executor, files, member); ok {
-				out, err = override.ExecVerifiedOpenBaoMemberAs(probeCtx, project, files.Compose, files.Env, member, identity, "sh", "-c", script)
+			if openBaoMemberIsOwned(files, member) {
+				if fallback, ok := executor.(podmanOpenBaoStatusFallback); ok {
+					if fallbackOutput, attempted, fallbackErr := fallback.ExecOpenBaoMemberStatusFallback(probeCtx, project, files.Compose, files.Env, member); attempted {
+						out, err = fallbackOutput, fallbackErr
+					}
+				}
 			}
 		}
 		cancel()
@@ -235,30 +236,13 @@ func isPodmanOpenBaoUserLookupError(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unable to find user openbao")
 }
 
-func verifiedPodmanOpenBaoExecUser(ctx context.Context, executor Executor, files bhruntime.Files, member string) (podmanOpenBaoExecExecutor, bhruntime.PodmanOpenBaoMemberIdentity, bool) {
-	provider, ok := executor.(podmanOpenBaoExecExecutor)
-	if !ok || provider.Kind() != bhruntime.ProviderPodman {
-		return nil, bhruntime.PodmanOpenBaoMemberIdentity{}, false
-	}
-	ownedMember := false
+func openBaoMemberIsOwned(files bhruntime.Files, member string) bool {
 	for _, candidate := range files.OpenBaoMembers() {
 		if candidate == member {
-			ownedMember = true
-			break
+			return true
 		}
 	}
-	if !ownedMember {
-		return nil, bhruntime.PodmanOpenBaoMemberIdentity{}, false
-	}
-	project := projectNameForFiles(files)
-	identity, err := provider.InspectOpenBaoMemberIdentity(ctx, project, files.Compose, files.Env, member)
-	if err != nil {
-		return nil, bhruntime.PodmanOpenBaoMemberIdentity{}, false
-	}
-	if identity.Project != project || identity.Service != member || !provider.IsVerifiedOpenBaoMemberIdentity(identity) {
-		return nil, bhruntime.PodmanOpenBaoMemberIdentity{}, false
-	}
-	return provider, identity, true
+	return false
 }
 
 func AdminCredentialsPath(files bhruntime.Files) string {
