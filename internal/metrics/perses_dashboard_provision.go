@@ -214,6 +214,25 @@ func writePersesDashboardProjection(m application.Manifest, eligible []string, r
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create perses dashboard provisioning folder: %w", err)
 	}
+	// Dashboards are project-scoped Perses resources. Provision the project in
+	// the same recursively loaded tree; Perses applies Project entities before
+	// dashboards from a provisioning batch, so a fresh database has the parent
+	// project before it imports any dashboard.
+	project := struct {
+		Kind     string `json:"kind"`
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+	}{Kind: "Project"}
+	project.Metadata.Name = PersesInfraProject
+	projectData, err := json.MarshalIndent(project, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal perses project %q: %w", PersesInfraProject, err)
+	}
+	projectPath := filepath.Join(root, persesDatasourceProvisioningDir, "project-"+PersesInfraProject+".json")
+	if err := writePersesDashboardFile(projectPath, projectData); err != nil {
+		return fmt.Errorf("write perses project %q: %w", PersesInfraProject, err)
+	}
 	// The provisioning loader loads every regular file in the folder, so a
 	// stale dashboard of a previous export (or a previously eligible key that is
 	// no longer eligible) must never coexist with the current one.

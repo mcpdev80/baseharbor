@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -63,6 +64,23 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 
 	// The written resource is a kind-loaded Perses Dashboard: kind + metadata
 	// resolve by name, exactly the loader's resolution key.
+	projectPath := filepath.Join(root, persesDatasourceProvisioningDir, "project-"+PersesInfraProject+".json")
+	projectRaw, err := os.ReadFile(projectPath)
+	if err != nil {
+		t.Fatalf("qualified dashboard must provision its parent Perses project: %v", err)
+	}
+	var project struct {
+		Kind     string `json:"kind"`
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(projectRaw, &project); err != nil {
+		t.Fatalf("decode provisioned Perses project: %v", err)
+	}
+	if project.Kind != "Project" || project.Metadata.Name != PersesInfraProject {
+		t.Fatalf("provisioned Perses project = kind %q name %q, want Project %q", project.Kind, project.Metadata.Name, PersesInfraProject)
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +112,12 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	wantQuery := `sum(rate(http_server_requests_seconds_count{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="application:metrics:perses-identity:dev:keycloak-metrics"}[5m]))`
 	if query.Query != wantQuery {
 		t.Fatalf("identity query = %q, want target-bound query %q", query.Query, wantQuery)
+	}
+	foreign := m
+	foreign.Name = "foreign-perses-target"
+	foreignQuery := keycloakIdentityRequestRateQuery(foreign)
+	if query.Query == foreignQuery || strings.Contains(query.Query, "application:metrics:"+foreign.Name+":") {
+		t.Fatalf("identity query for %q leaked onto foreign target %q: %q", m.Name, foreign.Name, query.Query)
 	}
 }
 

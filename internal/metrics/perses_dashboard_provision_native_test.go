@@ -1,0 +1,254 @@
+package metrics
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/observability"
+	"github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
+	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
+)
+
+// TestPersesDashboardImportDockerIsolated binds the real lifecycle projection
+// to Perses v0.55.1's provisioning loader and read APIs. It proves that a fresh
+// database receives the parent project before the dashboard, the Dashboard API
+// returns the imported resource, the declared StatChart plugin is loaded, and
+// the Keycloak query is bound to this deployment's source ID rather than a
+// second (foreign) target. It is selected only by the existing Perses runtime
+// smoke gate.
+func TestPersesDashboardImportDockerIsolated(t *testing.T) {
+	if os.Getenv("BASEHARBOR_PERSES_RUNTIME_SMOKE") != "1" {
+		t.Skip("Perses dashboard import requires BASEHARBOR_PERSES_RUNTIME_SMOKE=1 (isolated Docker project)")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	state := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", state)
+	t.Setenv(application.MetricsEnabledEnv, "true")
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), "application")
+	m := persesPrometheusDatasourceManifest()
+	m.Name = "perses-dashboard-import"
+	m.Environment = "prod"
+	m = application.WithIdentity(m)
+	m = application.WithSQLInstances(m, "primary")
+	m = application.WithWorkloadComponents(m, "api")
+	m = application.WithMetricsSource(m, "application", "api", 8080, "/metrics")
+	keycloakSource := observability.MetricsSource{
+		ID: keycloakMetricsSourceID(m), Provider: capability.ProviderKeycloak,
+		Class: observability.SourcePlatformProvider, Scope: capability.ScopeShared,
+		Network: "bh-local-shared_default", Target: "keycloak:9000", Path: "/metrics", Scheme: "http",
+	}
+	foreign := m
+	foreign.Name = "foreign-perses-target"
+	foreignKeycloakSource := keycloakSource
+	foreignKeycloakSource.ID = keycloakMetricsSourceID(foreign)
+	foreignKeycloakSource.Target = "foreign-keycloak:9000"
+	persesMaterializeProvider(t, m, keycloakSource, foreignKeycloakSource,
+		persesProviderSource("loki:runtime", capability.ProviderLoki),
+		persesProviderSource("tempo:runtime", capability.ProviderTempo))
+
+	oldProbe, oldWitness := persesBackendProbe, identitySelectionWitness
+	persesBackendProbe = func() persesInfraProbe { return &scriptedSeriesProbe{answersAll: true} }
+	identitySelectionWitness = func(application.Manifest) capability.IdentitySelectionWitness {
+		return capability.NewIdentitySelectionWitness(true, true, true, true)
+	}
+	t.Cleanup(func() {
+		persesBackendProbe, identitySelectionWitness = oldProbe, oldWitness
+	})
+
+	store := application.Store{Root: state, Namespace: "perses-dashboard-import"}
+	files, err := application.EnsureRuntime(ctx, serviceissuer.New(t), store, m)
+	if err != nil {
+		t.Fatalf("ensure production Perses runtime and dashboard projection: %v", err)
+	}
+	runtime, err := runtimeprovider.Resolve(ctx)
+	if err != nil {
+		t.Fatalf("resolve isolated runtime provider: %v", err)
+	}
+	if err := runtime.ConfigProject(ctx, files.Project, files.Compose, files.Env); err != nil {
+		t.Fatalf("validate Perses runtime compose: %v", err)
+	}
+	if err := runtime.UpProject(ctx, files.Project, files.Compose, files.Env); err != nil {
+		t.Fatalf("start isolated Perses runtime: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cleanupCancel()
+		if err := runtime.DestroyProject(cleanupCtx, files.Project, files.Compose, files.Env); err != nil {
+			t.Errorf("destroy isolated Perses runtime: %v", err)
+		}
+	})
+
+	deadline := time.Now().Add(90 * time.Second)
+	port := 0
+	for time.Now().Before(deadline) {
+		states, stateErr := runtime.ServiceStatesProjectFilesEnv(ctx, files.Project, files.Dir, nil, files.Compose)
+		if stateErr == nil {
+			for _, service := range states {
+				if strings.HasPrefix(service.Service, "perses") && service.State == "running" {
+					for _, publisher := range service.Publishers {
+						if publisher.PublishedPort != 0 {
+							port = publisher.PublishedPort
+							break
+						}
+					}
+				}
+			}
+		}
+		if port != 0 {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if port == 0 {
+		t.Fatal("Perses gateway did not become ready on its isolated loopback port")
+	}
+
+	client := persesDashboardImportClient(t, files.Dir)
+	projectBody := persesDashboardImportGET(t, ctx, client, port, "/api/v1/projects/"+PersesInfraProject)
+	var project struct {
+		Kind     string `json:"kind"`
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(projectBody, &project); err != nil || project.Kind != "Project" || project.Metadata.Name != PersesInfraProject {
+		t.Fatalf("Perses project API returned invalid parent project: %s (decode error %v)", projectBody, err)
+	}
+
+	pluginsBody := persesDashboardImportGET(t, ctx, client, port, "/api/v1/plugins")
+	var plugins []struct {
+		Kind     string `json:"kind"`
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Spec struct {
+			Plugins []struct {
+				Kind string `json:"kind"`
+				Spec struct {
+					Name string `json:"name"`
+				} `json:"spec"`
+			} `json:"plugins"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(pluginsBody, &plugins); err != nil {
+		t.Fatalf("decode Perses plugin registry response: %v\n%s", err, pluginsBody)
+	}
+	statChartLoaded := false
+	for _, module := range plugins {
+		for _, plugin := range module.Spec.Plugins {
+			if plugin.Kind == "Panel" && plugin.Spec.Name == PersesPanelPluginStatChart {
+				statChartLoaded = true
+			}
+		}
+	}
+	if !statChartLoaded {
+		t.Fatalf("Perses plugin API did not load Panel/%s: %s", PersesPanelPluginStatChart, pluginsBody)
+	}
+
+	dashboardBody := persesDashboardImportGET(t, ctx, client, port,
+		"/api/v1/projects/"+PersesInfraProject+"/dashboards/keycloak-identity")
+	var dashboard struct {
+		Kind     string `json:"kind"`
+		Metadata struct {
+			Name    string `json:"name"`
+			Project string `json:"project"`
+		} `json:"metadata"`
+		Spec struct {
+			Panels map[string]struct {
+				Kind string `json:"kind"`
+				Spec struct {
+					Plugin struct {
+						Kind string `json:"kind"`
+					} `json:"plugin"`
+					Queries []struct {
+						Spec struct {
+							Plugin struct {
+								Spec struct {
+									Query string `json:"query"`
+								} `json:"spec"`
+							} `json:"plugin"`
+						} `json:"spec"`
+					} `json:"queries"`
+				} `json:"spec"`
+			} `json:"panels"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(dashboardBody, &dashboard); err != nil {
+		t.Fatalf("decode Perses Dashboard API response: %v\n%s", err, dashboardBody)
+	}
+	if dashboard.Kind != "Dashboard" || dashboard.Metadata.Name != "keycloak-identity" || dashboard.Metadata.Project != PersesInfraProject {
+		t.Fatalf("Perses Dashboard API returned wrong imported resource: %s", dashboardBody)
+	}
+	panel, ok := dashboard.Spec.Panels["keycloak-request-rate"]
+	if !ok || panel.Kind != "Panel" || panel.Spec.Plugin.Kind != PersesPanelPluginStatChart || len(panel.Spec.Queries) != 1 {
+		t.Fatalf("imported dashboard is missing its StatChart panel/query binding: %s", dashboardBody)
+	}
+	query := panel.Spec.Queries[0].Spec.Plugin.Spec.Query
+	wantQuery := keycloakIdentityRequestRateQuery(m)
+	foreignSourceID := keycloakMetricsSourceID(foreign)
+	if query != wantQuery || query == keycloakIdentityRequestRateQuery(foreign) || strings.Contains(query, foreignSourceID) {
+		t.Fatalf("imported query is not bound to target %q (foreign source %q): got %q want %q", m.Name, foreignSourceID, query, wantQuery)
+	}
+}
+
+func persesDashboardImportGET(t *testing.T, ctx context.Context, client *http.Client, port int, path string) []byte {
+	t.Helper()
+	url := fmt.Sprintf("https://localhost:%d%s", port, path)
+	deadline := time.Now().Add(30 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatalf("build Perses API request: %v", err)
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			data, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if readErr == nil && resp.StatusCode == http.StatusOK {
+				return data
+			}
+			lastErr = fmt.Errorf("GET %s -> HTTP %d: %s (%v)", url, resp.StatusCode, data, readErr)
+		} else {
+			lastErr = err
+		}
+		time.Sleep(2 * time.Second)
+	}
+	t.Fatalf("Perses API endpoint did not become ready: %v", lastErr)
+	return nil
+}
+
+func persesDashboardImportClient(t *testing.T, runtimeDir string) *http.Client {
+	t.Helper()
+	certDir := filepath.Join(runtimeDir, "providers", "perses-management", "gateway", "service-access", "pki")
+	ca, err := os.ReadFile(filepath.Join(certDir, "ca.pem"))
+	if err != nil {
+		t.Fatalf("read Perses gateway CA: %v", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca) {
+		t.Fatal("Perses gateway CA is not valid PEM")
+	}
+	cert, err := tls.LoadX509KeyPair(filepath.Join(certDir, "client-cert.pem"), filepath.Join(certDir, "client-key.pem"))
+	if err != nil {
+		t.Fatalf("load Perses gateway client identity: %v", err)
+	}
+	return &http.Client{Transport: &http.Transport{
+		DialContext:     (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		TLSClientConfig: &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{cert}, ServerName: "localhost"},
+	}}
+}
