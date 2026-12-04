@@ -396,15 +396,26 @@ func TestRuntimeIntegrationTrustPlaneOncePreservesOnlyTestMainRestoreProof(t *te
 		t.Fatalf("synchronous trust-plane Once.Do lost the proven TestMain restore: %v", recorder.messages)
 	}
 
-	// An unrelated receiver must not borrow the package-level restore proof.
-	untrusted := strings.Replace(source, "runtimeIntegrationTrustPlaneOnce.Do(func()", "otherOnce.Do(func()", 1)
-	if untrusted == source {
-		t.Fatal("could not find the exact trust-plane Once.Do fixture")
+	for _, replacement := range []string{
+		"otherOnce.Do(func()",
+		"go runtimeIntegrationTrustPlaneOnce.Do(func()",
+		"defer runtimeIntegrationTrustPlaneOnce.Do(func()",
+	} {
+		untrusted := strings.Replace(source, "runtimeIntegrationTrustPlaneOnce.Do(func()", replacement, 1)
+		if untrusted == source {
+			t.Fatalf("could not apply negative trust-plane fixture %q", replacement)
+		}
+		recorder := &recordingT{}
+		assertRawSetenvCallsInSourceHaveRestoresWithInherited(recorder, path, untrusted, inherited)
+		if recorder.errorCount == 0 {
+			t.Errorf("the audit accepted XDG mutations in untrusted callback form %q", replacement)
+		}
 	}
+
 	recorder = &recordingT{}
-	assertRawSetenvCallsInSourceHaveRestoresWithInherited(recorder, path, untrusted, inherited)
+	assertRawSetenvCallsInSourceHaveRestores(recorder, path, source)
 	if recorder.errorCount == 0 {
-		t.Fatal("the audit accepted XDG mutations inside an unrelated closure")
+		t.Fatal("the audit accepted the callback without a package-lifecycle proof")
 	}
 }
 
@@ -461,6 +472,8 @@ func assertRawSetenvCallsInSourceHaveRestores(t testReporter, path string, sourc
 	assertRawSetenvCallsInSourceHaveRestoresWithInherited(t, path, source, nil)
 }
 
+const packageLifecycleRestoreSentinel = "\x00package-lifecycle-restore:"
+
 func assertRawSetenvCallsInSourceHaveRestoresWithInherited(t testReporter, path string, source string, inherited map[string]map[string]bool) {
 	t.Helper()
 	fileSet := token.NewFileSet()
@@ -482,6 +495,7 @@ func assertRawSetenvCallsInSourceHaveRestoresWithInherited(t testReporter, path 
 			if _, ok := restores[key]; !ok {
 				restores[key] = token.NoPos
 			}
+			restores[packageLifecycleRestoreSentinel+key] = token.NoPos
 		}
 		checkRawSetenvCallsInBlock(t, fileSet, path, decl.Body, restores, false, nil, decl, fileCaptured)
 	}
@@ -683,6 +697,19 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, fileCaptured)
 		}
 	case *ast.ExprStmt:
+		if call, ok := value.X.(*ast.CallExpr); ok && closure == nil && !inRestore {
+			if lit := runtimeIntegrationTrustPlaneOnceClosure(call, decl); lit != nil {
+				scope := &ast.FuncDecl{Body: lit.Body}
+				scopeRestores := restoreKeysInFunction(scope, localCapturedKeys(scope), localLookupPresenceKeys(scope))
+				for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
+					if _, hasLocalRestore := scopeRestores[key]; !hasLocalRestore && restores[packageLifecycleRestoreSentinel+key] == token.NoPos {
+						scopeRestores[key] = token.NoPos
+					}
+				}
+				checkRawSetenvCallsInBlock(t, fileSet, path, lit.Body, scopeRestores, false, lit, decl, fileCaptured)
+				return
+			}
+		}
 		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.IncDecStmt:
 		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
@@ -755,10 +782,6 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 		}
 		checkRawSetenvCallsInBlock(t, fileSet, path, value.Body, scopeRestores, inRestore, value, decl, fileCaptured)
 	case *ast.CallExpr:
-		if lit := runtimeIntegrationTrustPlaneOnceClosure(value, decl); lit != nil {
-			checkRawSetenvCallsInBlock(t, fileSet, path, lit.Body, restores, inRestore, lit, decl, fileCaptured)
-			return
-		}
 		if isRawSetenvCall(value) {
 			position := fileSet.Position(value.Pos())
 			key := environmentKeyLiteral(value)
