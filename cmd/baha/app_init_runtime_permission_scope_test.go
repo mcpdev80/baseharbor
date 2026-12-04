@@ -253,6 +253,18 @@ require amqp091-go v1.0.0
 	if len(d.MessagingQueueInstances) > 0 {
 		t.Fatalf("messaging queue instances should stay optional without positive detection, got %v", d.MessagingQueueInstances)
 	}
+
+	reader := bufio.NewReader(strings.NewReader("\n\n\n"))
+	selection, err := collectGuidedInitSelection(reader, &noopWriter{}, d)
+	if err != nil {
+		t.Fatalf("collectGuidedInitSelection without queue detection: %v", err)
+	}
+	if selection.selected[guidedCapabilityMessagingQueue] {
+		t.Fatal("guided init must leave messaging queue capability disabled when no queue was detected")
+	}
+	if len(selection.messagingQueueInstances) != 0 {
+		t.Fatalf("guided init must leave queue instances empty when no queue was detected, got %v", selection.messagingQueueInstances)
+	}
 }
 
 // noopWriter discards output for the guided-manifest probe.
