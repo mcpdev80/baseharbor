@@ -370,7 +370,31 @@ class WorkflowWiring(unittest.TestCase):
             git.write_text('#!/bin/sh\ncase "$1" in rev-parse) echo "$CANDIDATE_SHA";; fetch) exit 0;; show) cat "$FAKE_SOURCE_VALIDATOR";; diff) exit "${DIFF_STATUS:-1}";; esac\n')
             git.chmod(0o755)
             baha = root / 'demo/.tools/bin/baha'
-            baha.write_text('#!/bin/sh\ncase "$1" in version) echo "$CANDIDATE_SHA";; target) exit 0;; doctor) test ! -e baseharbor.yaml || exit 1; printf "%s\\n" "$DOCTOR_JSON";; *) exit 1;; esac\n')
+            baha.write_text('''#!/bin/sh
+set -eu
+case "$1" in
+  version)
+    echo "$CANDIDATE_SHA"
+    ;;
+  target|doctor)
+    test "$DEMO_ATOMIC_GATE" = 1
+    test "$BASEHARBOR_TEST_RUNTIME" = podman
+    test "$BASEHARBOR_DEMO_OPERATOR_GATE" = lifecycle
+    test "$BASEHARBOR_TARGET" = atomic-podman-lifecycle
+    if [ "$1" = target ]; then
+      test "$2" = create
+      test "$3" = "$BASEHARBOR_TARGET"
+    else
+      test ! -e baseharbor.yaml
+      test "$#" -eq 3
+      test "$2" = --output
+      test "$3" = json
+      printf '%s\\n' "$DOCTOR_JSON"
+    fi
+    ;;
+  *) exit 1 ;;
+esac
+''')
             baha.chmod(0o755)
             env = dict(os.environ, PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}',
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA='a' * 40,
