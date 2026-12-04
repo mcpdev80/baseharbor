@@ -801,10 +801,10 @@ class CoverageCatalogTests(unittest.TestCase):
         # card 0428-278: a coverage row whose declared component path matches a
         # changed path but whose file is ABSENT from the candidate tree must
         # fail loud with the path and source id, never select its gate by
-        # longest-prefix absorption. The perses_dashboard_provision ghost rows
-        # are forward-registration for #1819 and are absent on develop.
+        # longest-prefix absorption. The Perses paths are registered for the
+        # candidate. Keep this check independent of checkout state: an
+        # explicitly empty synthetic tree must still reject them as ghosts.
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
-        self.assertFalse((ROOT.parent / "internal/metrics" / "perses_dashboard_provision.go").exists())
         for path in ("internal/metrics/perses_dashboard_provision.go",
                      "internal/metrics/perses_dashboard_provision_test.go"):
             with self.subTest(path=path):
