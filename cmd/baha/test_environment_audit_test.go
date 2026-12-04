@@ -198,6 +198,29 @@ func TestReturnedClosureRestoreDoesNotCoverLaterMutation() {
 	os.Setenv("BASEHARBOR_RETURNED_CLOSURE", "changed after the closure returned")
 }
 `
+	inactiveClosureCapture := filepath.Join(root, "inactive_closure_capture_test.go")
+	const inactiveClosureCaptureSource = `package fixture
+
+import "os"
+
+func TestInactiveClosureCaptureDoesNotRestoreOuterMutation() {
+	var previous string
+	var present bool
+	capture := func() {
+		previous, present := os.LookupEnv("BASEHARBOR_INACTIVE_CAPTURE")
+		_, _ = previous, present
+	}
+	_ = capture
+	defer func() {
+		if present {
+			os.Setenv("BASEHARBOR_INACTIVE_CAPTURE", previous)
+		} else {
+			os.Unsetenv("BASEHARBOR_INACTIVE_CAPTURE")
+		}
+	}()
+	os.Setenv("BASEHARBOR_INACTIVE_CAPTURE", "value")
+}
+`
 	helper := filepath.Join(root, "helper_test.go")
 	const helperSource = `package fixture
 
@@ -276,6 +299,7 @@ func TestTSetenv(t *testing.T) {
 		{lookupEnvAfterMutation, lookupEnvAfterMutationSource, false},
 		{unrelatedFuncRestore, unrelatedFuncRestoreSource, false},
 		{returnedClosureRestore, returnedClosureRestoreSource, false},
+		{inactiveClosureCapture, inactiveClosureCaptureSource, false},
 		{pairedDeferClosure, pairedDeferClosureSource, true},
 		{pairedCleanup, pairedCleanupSource, true},
 		{pairedTSetenv, pairedTSetenvSource, true},
@@ -476,7 +500,7 @@ func hasRestoreBranchBefore(decl *ast.FuncDecl, key string, before token.Pos) bo
 	found := false
 	presence := localLookupPresenceKeys(decl)
 	values := localCapturedKeys(decl)
-	ast.Inspect(decl.Body, func(node ast.Node) bool {
+	inspectLexicalScope(decl.Body, func(node ast.Node) bool {
 		branch, ok := node.(*ast.IfStmt)
 		if ok && branch.Pos() < before {
 			branchKey, valid := lookupEnvRestoreBranch(branch, values, presence, true)
@@ -522,6 +546,22 @@ func calledFromTestFunction(files []string, sources map[string]string, name stri
 		}
 	}
 	return false
+}
+
+// inspectLexicalScope visits nodes in one function body but never enters a
+// nested function literal. A nested closure's captures execute only if that
+// closure is called; they cannot establish an enclosing function's saved
+// environment state by source order alone.
+func inspectLexicalScope(root ast.Node, visit func(ast.Node) bool) {
+	ast.Inspect(root, func(node ast.Node) bool {
+		if node == nil {
+			return true
+		}
+		if _, ok := node.(*ast.FuncLit); ok {
+			return false
+		}
+		return visit(node)
+	})
 }
 
 // checkRawSetenvCalls walks a block for raw os.Setenv mutations. The inRestore
@@ -691,15 +731,15 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 	}
 }
 
-// localCapturedKeys maps local variables holding the value returned by
-// LookupEnv to the environment key. Callers must still prove the presence bit
-// selects the matching Setenv/Unsetenv restore branch.
+// localCapturedKeys maps captures in this lexical function scope, excluding
+// nested function literals, to the environment key. Callers must still prove
+// the presence bit selects the matching Setenv/Unsetenv restore branch.
 func localCapturedKeys(decl *ast.FuncDecl) map[string]string {
 	captured := map[string]string{}
 	if decl.Body == nil {
 		return captured
 	}
-	ast.Inspect(decl.Body, func(node ast.Node) bool {
+	inspectLexicalScope(decl.Body, func(node ast.Node) bool {
 		assign, ok := node.(*ast.AssignStmt)
 		if !ok || assign.Tok != token.DEFINE || len(assign.Rhs) != 1 {
 			return true
@@ -729,7 +769,7 @@ func localLookupPresenceKeys(decl *ast.FuncDecl) map[string]string {
 	if decl.Body == nil {
 		return captured
 	}
-	ast.Inspect(decl.Body, func(node ast.Node) bool {
+	inspectLexicalScope(decl.Body, func(node ast.Node) bool {
 		assign, ok := node.(*ast.AssignStmt)
 		if !ok || assign.Tok != token.DEFINE || len(assign.Rhs) != 1 || len(assign.Lhs) < 2 {
 			return true
@@ -1231,27 +1271,29 @@ func capturesKeyInto(lit *ast.FuncLit, name string, key string) bool {
 	if lit == nil || lit.Body == nil {
 		return false
 	}
-	for _, statement := range lit.Body.List {
-		assign, ok := statement.(*ast.AssignStmt)
+	found := false
+	inspectLexicalScope(lit.Body, func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
 		if !ok || len(assign.Rhs) != 1 || assign.Tok != token.DEFINE {
-			continue
+			return true
 		}
 		call, ok := assign.Rhs[0].(*ast.CallExpr)
 		if !ok || len(call.Args) != 1 {
-			continue
+			return true
 		}
 		selector, ok := call.Fun.(*ast.SelectorExpr)
 		if !ok || selector.Sel.Name != "LookupEnv" || len(assign.Lhs) < 2 {
-			continue
-		}
-		if stringLiteral(call.Args[0]) != key {
-			continue
-		}
-		if ident, ok := assign.Lhs[0].(*ast.Ident); ok && ident.Name == name {
 			return true
 		}
-	}
-	return false
+		if stringLiteral(call.Args[0]) != key {
+			return true
+		}
+		if ident, ok := assign.Lhs[0].(*ast.Ident); ok && ident.Name == name {
+			found = true
+		}
+		return true
+	})
+	return found
 }
 
 // packageCapturesKeyInto reports whether a package-level variable of this file
@@ -1365,7 +1407,7 @@ func declCapturesKey(decl *ast.FuncDecl, name string, key string) bool {
 		return false
 	}
 	found := false
-	ast.Inspect(decl.Body, func(node ast.Node) bool {
+	inspectLexicalScope(decl.Body, func(node ast.Node) bool {
 		assign, ok := node.(*ast.AssignStmt)
 		if !ok || assign.Tok != token.DEFINE || len(assign.Rhs) != 1 {
 			return true
@@ -1402,12 +1444,21 @@ func isCleanupCall(call *ast.CallExpr) bool {
 // cleanup closures. A captured value by itself is insufficient because it
 // cannot distinguish an absent variable from an empty one.
 func markRestoreClosureKeys(restores map[string]token.Pos, lit *ast.FuncLit, decl *ast.FuncDecl, variableCaptured, presenceCaptured map[string]string) {
+	closureScope := &ast.FuncDecl{Body: lit.Body}
+	closureValues := maps.Clone(variableCaptured)
+	closurePresence := maps.Clone(presenceCaptured)
+	for name, key := range localCapturedKeys(closureScope) {
+		closureValues[name] = key
+	}
+	for name, key := range localLookupPresenceKeys(closureScope) {
+		closurePresence[name] = key
+	}
 	// A closure restore is accepted only when presence selects Setenv(previous)
 	// or Unsetenv. A captured value by itself cannot restore prior absence.
 	for _, statement := range lit.Body.List {
 		if conditional, ok := statement.(*ast.IfStmt); ok {
-			if key, valid := lookupEnvRestoreBranch(conditional, variableCaptured, presenceCaptured, false); valid {
-				if captureAt := lookupEnvCapturePositionForBranch(decl, conditional, false); captureAt != token.NoPos {
+			if key, valid := lookupEnvRestoreBranch(conditional, closureValues, closurePresence, false); valid {
+				if captureAt := lookupEnvCapturePositionInBodies([]*ast.BlockStmt{decl.Body, lit.Body}, conditional, false); captureAt != token.NoPos {
 					markRestorePosition(restores, key, captureAt)
 				}
 			}
@@ -1419,6 +1470,13 @@ func lookupEnvCapturePositionForBranch(decl *ast.FuncDecl, branch *ast.IfStmt, d
 	if decl == nil || decl.Body == nil {
 		return token.NoPos
 	}
+	return lookupEnvCapturePositionInBodies([]*ast.BlockStmt{decl.Body}, branch, deferred)
+}
+
+func lookupEnvCapturePositionInBodies(bodies []*ast.BlockStmt, branch *ast.IfStmt, deferred bool) token.Pos {
+	// Search only the enclosing lexical body and the callback body supplied by
+	// markRestoreClosureKeys. Never let a nested, uncalled function literal lend
+	// its LookupEnv position to this restore branch.
 	present, ok := branch.Cond.(*ast.Ident)
 	if !ok || len(branch.Body.List) != 1 || branch.Else == nil {
 		return token.NoPos
@@ -1433,24 +1491,26 @@ func lookupEnvCapturePositionForBranch(decl *ast.FuncDecl, branch *ast.IfStmt, d
 	}
 	key := stringLiteral(setenv.Args[0])
 	var captureAt token.Pos
-	ast.Inspect(decl.Body, func(node ast.Node) bool {
-		assign, ok := node.(*ast.AssignStmt)
-		if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) < 2 || len(assign.Rhs) != 1 {
+	for _, body := range bodies {
+		inspectLexicalScope(body, func(node ast.Node) bool {
+			assign, ok := node.(*ast.AssignStmt)
+			if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) < 2 || len(assign.Rhs) != 1 {
+				return true
+			}
+			value, valueOK := assign.Lhs[0].(*ast.Ident)
+			presence, presenceOK := assign.Lhs[1].(*ast.Ident)
+			call, callOK := assign.Rhs[0].(*ast.CallExpr)
+			if !valueOK || !presenceOK || !callOK || value.Name != previous.Name || presence.Name != present.Name || len(call.Args) != 1 {
+				return true
+			}
+			selector, selectorOK := call.Fun.(*ast.SelectorExpr)
+			if selectorOK && selector.Sel.Name == "LookupEnv" && stringLiteral(call.Args[0]) == key &&
+				call.Pos() < branch.Pos() && (captureAt == token.NoPos || call.Pos() > captureAt) {
+				captureAt = call.Pos()
+			}
 			return true
-		}
-		value, valueOK := assign.Lhs[0].(*ast.Ident)
-		presence, presenceOK := assign.Lhs[1].(*ast.Ident)
-		call, callOK := assign.Rhs[0].(*ast.CallExpr)
-		if !valueOK || !presenceOK || !callOK || value.Name != previous.Name || presence.Name != present.Name || len(call.Args) != 1 {
-			return true
-		}
-		selector, selectorOK := call.Fun.(*ast.SelectorExpr)
-		if selectorOK && selector.Sel.Name == "LookupEnv" && stringLiteral(call.Args[0]) == key &&
-			(captureAt == token.NoPos || call.Pos() < captureAt) {
-			captureAt = call.Pos()
-		}
-		return true
-	})
+		})
+	}
 	if captureAt == token.NoPos || captureAt >= branch.Pos() {
 		return token.NoPos
 	}
