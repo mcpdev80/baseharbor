@@ -245,8 +245,16 @@ func runtimeManifestForCrossPermissionRegression(t *testing.T) Manifest {
 
 func TestRuntimeIdentityWorkloadOverrideRejectsCrossPermissionDuplicateService(t *testing.T) {
 	m := runtimeManifestForCrossPermissionRegression(t)
-	if err := m.Validate(); err == nil {
+	parsed, err := ParseYAML(m.YAML())
+	if err != nil {
+		t.Fatalf("parse runtime permissions: %v", err)
+	}
+	err = parsed.Validate()
+	if err == nil {
 		t.Fatal("expected validateRuntimePermissions to reject a service granted under two runtime permissions")
+	}
+	if !strings.Contains(err.Error(), `workload component "api"`) {
+		t.Fatalf("duplicate permission error must identify service api, got: %v", err)
 	}
 }
 
