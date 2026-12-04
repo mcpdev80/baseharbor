@@ -2,6 +2,7 @@ package application
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -10,12 +11,6 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/provider/builtin"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
-
-// activeTargetName is the Target the reconcile seam reconciles against. The
-// binding garbage collection verifies a deployment's absence on this Target via
-// deployment.ListDeployments; a concrete Target name is required because the
-// deployment inventory resolves its state root from the active installation.
-const activeTargetName = "default"
 
 // deploymentInventory lists the deployment identities present on one Target.
 // It is the seam the binding garbage collection depends on: a successful call
@@ -89,14 +84,14 @@ func PreviewReferenceProviderRegistryAt(dataDir string, m Manifest) (capability.
 	if err != nil {
 		return capability.Registry{}, err
 	}
-	releaseManagedBindingsPreservingInstances(&registry, m)
+	releaseManagedBindingsPreservingInstances(&registry, dataDir, m)
 	if err := registerReferenceProvidersAt(dataDir, &registry, m); err != nil {
 		return capability.Registry{}, err
 	}
 	return registry, registry.Validate()
 }
 
-func releaseManagedBindingsPreservingInstances(registry *capability.Registry, m Manifest) {
+func releaseManagedBindingsPreservingInstances(registry *capability.Registry, dataDir string, m Manifest) {
 	instances := append([]capability.ProviderInstance(nil), registry.Instances...)
 	// Applications own their references to external offers, not the foreign
 	// infrastructure. Project the complete desired deployment binding set;
@@ -107,7 +102,7 @@ func releaseManagedBindingsPreservingInstances(registry *capability.Registry, m 
 	// identity has no record on the Target, is residue from an interrupted
 	// destroy that never reconciled again. Drop it so provider-registry.json
 	// cannot accumulate state that only a hand edit can clean.
-	collectDanglingBindings(registry)
+	collectDanglingBindingsAt(registry, dataDir)
 	registry.Instances = instances
 }
 
@@ -119,6 +114,12 @@ func releaseManagedBindingsPreservingInstances(registry *capability.Registry, m 
 // by a live deployment are retained unchanged. This is binding-only GC: it never
 // touches provider instances and never reclaims a provider.
 func collectDanglingBindings(registry *capability.Registry) {
+	// This compatibility seam has no Target identity. Do not guess default:
+	// callers without a canonical Target root get only instance-integrity GC.
+	collectDanglingBindingsAt(registry, "")
+}
+
+func collectDanglingBindingsAt(registry *capability.Registry, dataDir string) {
 	if registry == nil {
 		return
 	}
@@ -132,7 +133,7 @@ func collectDanglingBindings(registry *capability.Registry) {
 	// must be collected. A lookup failure leaves the inventory nil, so only the
 	// instance-referenced rule applies and no binding whose instance still
 	// exists is dropped on the strength of an unreachable Target.
-	targetDeployments, err := targetDeploymentIDs()
+	targetDeployments, err := targetDeploymentIDs(dataDir)
 	if err != nil {
 		targetDeployments = nil
 	}
@@ -166,13 +167,34 @@ func isDanglingBinding(binding capability.ProviderBinding, referencedInstances m
 	return false
 }
 
-// targetDeploymentIDs returns the set of deployment identities present on the
-// active Target as (applicationID\x00environment) keys. The returned map is nil
-// only on a lookup failure: a successful call returns an (possibly empty) map so
-// callers can distinguish "no deployment on this Target" from "the Target could
-// not be reached".
-func targetDeploymentIDs() (map[string]struct{}, error) {
-	records, err := inventory.targetDeploymentIDs(activeTargetName)
+// targetDeploymentIDs returns the deployment identities for dataDir only when
+// it is the canonical state root of a Target. Other roots (including the
+// installation-wide provider registry and temporary caller-owned stores) have
+// no trustworthy Target identity and fail closed.
+func targetDeploymentIDs(dataDir string) (map[string]struct{}, error) {
+	target := filepath.Base(filepath.Clean(dataDir))
+	expected, err := deployment.TargetStateRoot(target)
+	if err != nil {
+		return nil, err
+	}
+	actualAbs, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	expectedAbs, err := filepath.Abs(expected)
+	if err != nil || actualAbs != expectedAbs {
+		return nil, fmt.Errorf("provider registry root does not identify a canonical Target")
+	}
+	for dir := actualAbs; ; dir = filepath.Dir(dir) {
+		info, statErr := os.Lstat(dir)
+		if statErr != nil && !os.IsNotExist(statErr) || statErr == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
+			return nil, fmt.Errorf("provider registry Target path is not a trusted directory")
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	records, err := inventory.targetDeploymentIDs(target)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +226,7 @@ func ReconcileReferenceProviderRegistryAt(dataDir string, m Manifest, additional
 		return err
 	}
 	return store.Update(func(registry *capability.Registry) error {
-		releaseManagedBindingsPreservingInstances(registry, m)
+		releaseManagedBindingsPreservingInstances(registry, dataDir, m)
 		if err := registerReferenceProvidersAt(dataDir, registry, m); err != nil {
 			return err
 		}
@@ -229,7 +251,7 @@ func CheckAdditionalProviderResourcesAt(dataDir string, m Manifest, additional [
 	if err != nil {
 		return err
 	}
-	releaseManagedBindingsPreservingInstances(&registry, m)
+	releaseManagedBindingsPreservingInstances(&registry, dataDir, m)
 	if err := registerReferenceProvidersAt(dataDir, &registry, m); err != nil {
 		return err
 	}

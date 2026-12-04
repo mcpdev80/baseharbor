@@ -17,11 +17,23 @@ type gcFakeInventory struct {
 	records []deployment.DeploymentRecord
 	err     error
 	reads   int
+	targets []string
 }
 
 func (f *gcFakeInventory) targetDeploymentIDs(target string) ([]deployment.DeploymentRecord, error) {
 	f.reads++
+	f.targets = append(f.targets, target)
 	return f.records, f.err
+}
+
+func gcTargetRoot(t *testing.T, name string) string {
+	t.Helper()
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	root, err := deployment.TargetStateRoot(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
 }
 
 // withFakeInventory installs a test deployment inventory for the duration of a
@@ -48,6 +60,7 @@ func newTestBinding(m Manifest, instanceID string) capability.ProviderBinding {
 // deployment, so a binding whose provider instance still exists but whose
 // deployment is absent is dangling and is collected in the same pass.
 func TestDanglingGCEmptyInventoryRemovesBinding(t *testing.T) {
+	targetRoot := gcTargetRoot(t, "default")
 	m := New("demo", "dev", true, false, false)
 	inv := &gcFakeInventory{records: nil, err: nil}
 	withFakeInventory(t, inv)
@@ -66,15 +79,18 @@ func TestDanglingGCEmptyInventoryRemovesBinding(t *testing.T) {
 	if err := registry.Register(shared); err != nil {
 		t.Fatal(err)
 	}
-	registry.Bindings = append(registry.Bindings, newTestBinding(m, shared.ID))
+	registry.Bindings = append(registry.Bindings,
+		newTestBinding(m, shared.ID),
+		newTestBinding(m, "postgresql/shared/missing-instance"),
+	)
 
-	collectDanglingBindings(&registry)
+	collectDanglingBindingsAt(&registry, targetRoot)
 
 	if inv.reads == 0 {
 		t.Fatal("deployment inventory was not consulted")
 	}
 	if len(registry.Bindings) != 0 {
-		t.Fatalf("empty successful inventory must collect the binding whose deployment is absent: %#v", registry.Bindings)
+		t.Fatalf("empty successful inventory and missing-instance GC must remove dangling bindings: %#v", registry.Bindings)
 	}
 	// GC is binding-only: a successful empty inventory never prunes a live
 	// provider instance.
@@ -88,6 +104,7 @@ func TestDanglingGCEmptyInventoryRemovesBinding(t *testing.T) {
 // instance. The inventory lookup error is distinct from an empty inventory and
 // must fail closed: the binding is retained.
 func TestDanglingGCUnavailableInventoryPreservesBinding(t *testing.T) {
+	targetRoot := gcTargetRoot(t, "default")
 	m := New("demo", "dev", true, false, false)
 	inv := &gcFakeInventory{records: nil, err: errors.New("target unreachable")}
 	withFakeInventory(t, inv)
@@ -106,9 +123,12 @@ func TestDanglingGCUnavailableInventoryPreservesBinding(t *testing.T) {
 	if err := registry.Register(shared); err != nil {
 		t.Fatal(err)
 	}
-	registry.Bindings = append(registry.Bindings, newTestBinding(m, shared.ID))
+	registry.Bindings = append(registry.Bindings,
+		newTestBinding(m, shared.ID),
+		newTestBinding(m, "postgresql/shared/missing-instance"),
+	)
 
-	collectDanglingBindings(&registry)
+	collectDanglingBindingsAt(&registry, targetRoot)
 
 	if inv.reads == 0 {
 		t.Fatal("deployment inventory was not consulted")
@@ -121,6 +141,7 @@ func TestDanglingGCUnavailableInventoryPreservesBinding(t *testing.T) {
 // TestDanglingGCInventoryPresentKeepsBinding verifies that a successful inventory
 // that names the binding's deployment identity keeps that binding live.
 func TestDanglingGCInventoryPresentKeepsBinding(t *testing.T) {
+	targetRoot := gcTargetRoot(t, "default")
 	m := New("demo", "dev", true, false, false)
 	inv := &gcFakeInventory{records: []deployment.DeploymentRecord{
 		{Identity: deployment.DeploymentIdentity{ApplicationID: m.ApplicationID, Environment: "dev"}},
@@ -143,23 +164,62 @@ func TestDanglingGCInventoryPresentKeepsBinding(t *testing.T) {
 	}
 	registry.Bindings = append(registry.Bindings, newTestBinding(m, shared.ID))
 
-	collectDanglingBindings(&registry)
+	collectDanglingBindingsAt(&registry, targetRoot)
 
 	if len(registry.Bindings) != 1 {
 		t.Fatalf("a binding whose deployment still exists must be retained: %#v", registry.Bindings)
 	}
 }
 
-// TestReconcileGarbageCollectsDanglingBindings verifies that the reconcile seam
-// drops provider bindings that describe a deployment which no longer exists, in
-// one pass, without any lifecycle event. The garbage-collection seam has two
-// rules: a binding whose provider instance is gone (an interrupted destroy that
-// never reconciled again) is dropped as a phantom reference, and a binding whose
-// instance still exists but whose deployment identity has no record on the
-// Target is dropped as residue from an interrupted destroy. This test drives the
-// seam directly for the instance-gone rule and the live-app retention rule,
-// which are the paths a pure unit test can exercise without a seeded Target.
-//
-// This regression lives in internal/application/provider_registry_test.go
-// (owned by the same PR); this file adds only the empty-versus-unavailable
-// inventory cases that the shared test file defers to the #1901 writer.
+// TestDanglingGCNoncanonicalRootFailsClosed ensures temporary and global
+// registries never inherit an assumed Target. Missing-instance cleanup still
+// applies, while a live instance binding is preserved without an inventory read.
+func TestDanglingGCNoncanonicalRootFailsClosed(t *testing.T) {
+	gcTargetRoot(t, "staging")
+	inv := &gcFakeInventory{}
+	withFakeInventory(t, inv)
+	m := New("demo", "dev", true, false, false)
+	shared := capability.ProviderInstance{
+		ID:               sharedProviderInstanceID(capability.ProviderPostgreSQL, "environment:dev"),
+		Provider:         capability.Provider{Kind: capability.ProviderPostgreSQL, Capabilities: []capability.Kind{capability.SQL}},
+		Scope:            capability.ScopeShared,
+		SharingBoundary:  "environment:dev",
+		Ownership:        capability.OwnershipBaseHarbor,
+		ProviderID:       "baseharbor/postgresql",
+		ProviderVersion:  "0.1.0",
+		ProviderProtocol: capability.ProviderProtocolV1,
+	}
+	registry := capability.NewRegistry()
+	if err := registry.Register(shared); err != nil {
+		t.Fatal(err)
+	}
+	registry.Bindings = append(registry.Bindings,
+		newTestBinding(m, shared.ID),
+		newTestBinding(m, "postgresql/shared/missing-instance"),
+	)
+
+	collectDanglingBindingsAt(&registry, t.TempDir())
+
+	if inv.reads != 0 {
+		t.Fatalf("noncanonical root must not query a guessed Target, got %#v", inv.targets)
+	}
+	if len(registry.Bindings) != 1 || registry.Bindings[0].ProviderInstanceID != shared.ID {
+		t.Fatalf("noncanonical root must retain the live instance and remove the phantom binding: %#v", registry.Bindings)
+	}
+}
+
+// TestReconcileUsesRegistryTargetForDeploymentInventory exercises the public
+// Target-scoped reconcile route and proves it queries the exact non-default
+// Target encoded by the canonical state root.
+func TestReconcileUsesRegistryTargetForDeploymentInventory(t *testing.T) {
+	targetRoot := gcTargetRoot(t, "staging")
+	inv := &gcFakeInventory{}
+	withFakeInventory(t, inv)
+	m := New("demo", "dev", true, false, false)
+	if err := ReconcileReferenceProviderRegistryAt(targetRoot, m); err != nil {
+		t.Fatalf("ReconcileReferenceProviderRegistryAt(%q): %v", targetRoot, err)
+	}
+	if inv.reads != 1 || len(inv.targets) != 1 || inv.targets[0] != "staging" {
+		t.Fatalf("Target inventory scope = %#v (reads %d), want exactly staging", inv.targets, inv.reads)
+	}
+}
