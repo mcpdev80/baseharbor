@@ -291,6 +291,34 @@ func TestCleanup(t *testing.T) {
 	os.Setenv("BASEHARBOR_CLEANUP", "value")
 }
 `
+	pairedDynamicMutation := filepath.Join(root, "paired_dynamic_mutation_test.go")
+	const pairedDynamicMutationSource = `package fixture
+
+import "os"
+
+func TestDynamicMutationWithLookupEnvRestore() {
+	previous, present := os.LookupEnv("BASEHARBOR_DYNAMIC_PAIRED")
+	if present {
+		defer os.Setenv("BASEHARBOR_DYNAMIC_PAIRED", previous)
+	} else {
+		defer os.Unsetenv("BASEHARBOR_DYNAMIC_PAIRED")
+	}
+	value := os.Getenv("BASEHARBOR_DYNAMIC_VALUE")
+	if err := os.Setenv("BASEHARBOR_DYNAMIC_PAIRED", value); err != nil {
+		panic(err)
+	}
+}
+`
+	unpairedDynamicMutation := filepath.Join(root, "unpaired_dynamic_mutation_test.go")
+	const unpairedDynamicMutationSource = `package fixture
+
+import "os"
+
+func TestDynamicMutationWithoutRestore() {
+	value := os.Getenv("BASEHARBOR_DYNAMIC_VALUE")
+	os.Setenv("BASEHARBOR_DYNAMIC_UNPAIRED", value)
+}
+`
 	pairedTSetenv := filepath.Join(root, "t_setenv_test.go")
 	const pairedTSetenvSource = `package fixture
 
@@ -320,6 +348,8 @@ func TestTSetenv(t *testing.T) {
 		{deferredCaptureIsLate, deferredCaptureIsLateSource, false},
 		{pairedDeferClosure, pairedDeferClosureSource, true},
 		{pairedCleanup, pairedCleanupSource, true},
+		{pairedDynamicMutation, pairedDynamicMutationSource, true},
+		{unpairedDynamicMutation, unpairedDynamicMutationSource, false},
 		{pairedTSetenv, pairedTSetenvSource, true},
 	}
 	for _, fixture := range fixtures {
@@ -698,7 +728,12 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 				t.Errorf("%s:%d: raw os.Setenv through an indirect function value cannot be paired", path, position.Line)
 				return
 			}
-			if !constantValueArgument(value) && !restoresPreviousValue(value, closure, decl, fileCaptured) {
+			// A dynamic value is normal for a mutation (e.g. a temporary root
+			// created at runtime). It is only required to resolve the saved value
+			// when this call itself is being used as the restore in a defer or
+			// cleanup callback; ordinary mutations are validated against the
+			// separately proven restore below.
+			if inRestore && !constantValueArgument(value) && !restoresPreviousValue(value, closure, decl, fileCaptured) {
 				t.Errorf("%s:%d: raw os.Setenv(%q, ...) is not a paired restore form: its value argument does not resolve the previous value of the same key", path, position.Line, key)
 				return
 			}
