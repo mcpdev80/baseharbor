@@ -17,6 +17,56 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/preflight"
 )
 
+type runtimeBrokerBuildIdentityState string
+
+const (
+	runtimeBrokerBuildIdentityNotApplicable runtimeBrokerBuildIdentityState = "not-applicable"
+	runtimeBrokerBuildIdentityMatched       runtimeBrokerBuildIdentityState = "commit-matched"
+	runtimeBrokerBuildIdentityDiverged      runtimeBrokerBuildIdentityState = "commit-differs"
+	runtimeBrokerBuildIdentityUnavailable   runtimeBrokerBuildIdentityState = "commit-unavailable"
+	runtimeBrokerBuildIdentityUnchecked     runtimeBrokerBuildIdentityState = "identity-unchecked"
+)
+
+type runtimeBrokerVerification struct {
+	buildIdentity runtimeBrokerBuildIdentityState
+}
+
+func reportRuntimeBrokerVerification(term *cli.Terminal, verification runtimeBrokerVerification) {
+	term.Result(verification.resultState(), "runtime-broker", verification.detail())
+}
+
+func runtimeBrokerStatusObservation(verification runtimeBrokerVerification) application.StatusCheck {
+	return application.StatusCheck{
+		Name: "runtime-broker", OK: true, State: "ready", Detail: verification.detail(),
+	}
+}
+
+func runtimeBrokerDoctorResult(verification runtimeBrokerVerification) preflight.Result {
+	return preflight.Result{Name: "application runtime broker", OK: true, Detail: verification.detail()}
+}
+
+func (v runtimeBrokerVerification) detail() string {
+	switch v.buildIdentity {
+	case runtimeBrokerBuildIdentityMatched:
+		return "runtime ready; broker build commit matches the CLI"
+	case runtimeBrokerBuildIdentityDiverged:
+		return "runtime ready; broker build commit differs from the CLI (version-compatible; commit provenance only)"
+	case runtimeBrokerBuildIdentityUnavailable:
+		return "runtime ready; broker build commit unavailable, so exact build identity is unverified"
+	case runtimeBrokerBuildIdentityUnchecked:
+		return "runtime healthcheck passed; broker version and build commit were not checked by the Podman path"
+	default:
+		return "runtime broker is not required"
+	}
+}
+
+func (v runtimeBrokerVerification) resultState() string {
+	if v.buildIdentity == runtimeBrokerBuildIdentityMatched || v.buildIdentity == runtimeBrokerBuildIdentityNotApplicable {
+		return "VERIFIED"
+	}
+	return "WARN"
+}
+
 // Application status-probe budgets are grouped here by operation semantics.
 // Provider reconcile and Tempo trace-query budgets remain in their own packages.
 const (
@@ -176,7 +226,10 @@ func statusHumanDetailValue(check application.StatusCheck, verbose bool) string 
 			case "secrets":
 				return "OpenBao application scope ready"
 			case "runtime-broker":
-				return "mTLS readiness verified"
+				if check.Detail == "runtime ready; broker build commit matches the CLI" {
+					return "mTLS readiness verified"
+				}
+				return check.Detail
 			case "managed-exposure":
 				return "configured endpoint(s) ready"
 			}
@@ -473,7 +526,8 @@ func renderApplicationDoctor(
 				state = "FAILED"
 			}
 			detail := ""
-			if !result.OK || term.Verbose() || strings.HasSuffix(result.Name, "-topology") {
+			if !result.OK || term.Verbose() || strings.HasSuffix(result.Name, "-topology") ||
+				(result.Name == "application runtime broker" && result.Detail != "runtime ready; broker build commit matches the CLI") {
 				detail = doctorHumanDetail(term, result)
 			}
 			term.Result(state, result.Name, detail)
