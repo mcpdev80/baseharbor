@@ -114,6 +114,7 @@ func TestProviderVersionComparisonFailsClosed(t *testing.T) {
 		{"2.7.0", "2.8.0", false},
 		{"26.8.0-rc1", "26.8.0", true},
 		{"26.8.0+build1", "26.8.0", false},
+		{"26.8.0+build-1", "26.8.0", false},
 		{"", "26.8.0", true},
 	} {
 		if got := providerDowngrade(tc.current, tc.target); got != tc.downgrade {
@@ -176,6 +177,21 @@ func TestProviderVersionComparisonDirectionNames(t *testing.T) {
 	}
 	if len(plan.Deltas) != 1 || plan.Deltas[0].Classification != BackupRequired {
 		t.Fatalf("verified provider upgrade must retain its normal backup-required classification: %+v", plan.Deltas)
+	}
+}
+
+func TestSpiloInvalidDigestDoesNotReportDowngrade(t *testing.T) {
+	previous := BackingPin{
+		Role: "core-ha-postgresql", Version: "18-spilo-4.1-p2",
+		Image: "spilo:previous", Digest: digestA,
+	}
+	desired := BackingPin{
+		Role: "core-ha-postgresql", Version: "18-spilo-4.2-p1",
+		Image: "spilo:desired", Digest: "invalid-digest",
+	}
+	_, err := RewriteOwnedSpiloImages(nil, previous, desired)
+	if err == nil || err.Error() != "UNSUPPORTED: invalid Spilo image transition" {
+		t.Fatalf("invalid digest on a valid upgrade must remain unsupported without a false downgrade diagnosis: %v", err)
 	}
 }
 

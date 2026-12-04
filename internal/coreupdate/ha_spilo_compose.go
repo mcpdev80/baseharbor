@@ -88,7 +88,10 @@ func spiloTransitionFailure(a, b BackingPin) string {
 // known managed PostgreSQL members. Unknown current images fail closed.
 func RewriteOwnedSpiloImages(input []byte, previous, desired BackingPin) ([]byte, error) {
 	if previous.Role != "core-ha-postgresql" || desired.Role != "core-ha-postgresql" ||
-		!validDigest(previous.Digest) || !validDigest(desired.Digest) || !safeSpiloTransition(previous, desired) {
+		!validDigest(previous.Digest) || !validDigest(desired.Digest) {
+		return nil, errors.New("UNSUPPORTED: invalid Spilo image transition")
+	}
+	if !safeSpiloTransition(previous, desired) {
 		return nil, fmt.Errorf("UNSUPPORTED: %s Spilo image transition", spiloTransitionFailure(previous, desired))
 	}
 	var doc yaml.Node
