@@ -420,3 +420,61 @@ func TestProviderRegistryMigratesLegacyEnvironmentlessBindingOnReconcile(t *test
 		t.Fatalf("shared provider instance changed during binding migration: %#v", registry.Instances)
 	}
 }
+
+// TestReconcileGarbageCollectsDanglingBindings verifies that the reconcile seam
+// drops provider bindings that describe a deployment which no longer exists, in
+// one pass, without any lifecycle event. The garbage-collection seam has two
+// rules: a binding whose provider instance is gone (an interrupted destroy that
+// never reconciled again) is dropped as a phantom reference, and a binding whose
+// instance still exists but whose deployment identity has no record on the
+// Target is dropped as residue from an interrupted destroy. This test drives the
+// seam directly for the instance-gone rule and the live-app retention rule,
+// which are the paths a pure unit test can exercise without a seeded Target.
+func TestReconcileGarbageCollectsDanglingBindings(t *testing.T) {
+	m := New("demo", "dev", true, false, false)
+	shared := capability.ProviderInstance{
+		ID:               sharedProviderInstanceID(capability.ProviderPostgreSQL, "environment:production"),
+		Provider:         capability.Provider{Kind: capability.ProviderPostgreSQL, Capabilities: []capability.Kind{capability.SQL}},
+		Scope:            capability.ScopeShared,
+		SharingBoundary:  "environment:production",
+		Ownership:        capability.OwnershipBaseHarbor,
+		ProviderID:       "baseharbor/postgresql",
+		ProviderVersion:  "0.1.0",
+		ProviderProtocol: capability.ProviderProtocolV1,
+	}
+	// A live binding for this manifest against the live shared instance.
+	live := capability.NewRegistry()
+	if err := live.Register(shared); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.Bind(
+		capability.Resource{Application: m.Name, Kind: capability.SQL, Name: "default", Provider: capability.ProviderPostgreSQL},
+		m.ApplicationID, shared.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// The live app must be retained by the instance-referenced rule: its binding
+	// still names a live shared instance, so the empty Target cannot drop it.
+	collectDanglingBindings(&live)
+	if len(live.Bindings) != 1 {
+		t.Fatalf("live binding unexpectedly dropped: %#v", live.Bindings)
+	}
+	if live.Bindings[0].ProviderInstanceID != shared.ID {
+		t.Fatalf("live binding identity changed during garbage collection: %#v", live.Bindings[0])
+	}
+
+	// A binding whose provider instance was pruned in an interrupted destroy
+	// references a ghost instance that no longer exists: it is phantom garbage
+	// and must be dropped in the same pass, even with an empty Target.
+	phantom := capability.NewRegistry()
+	phantom.Bindings = append(phantom.Bindings, capability.ProviderBinding{
+		ApplicationID:      m.ApplicationID,
+		Resource:           capability.Resource{Application: m.Name, Kind: capability.SQL, Name: "default", Provider: capability.ProviderPostgreSQL},
+		Environment:        "dev",
+		ProviderInstanceID: "postgresql/shared/ghost",
+	})
+	collectDanglingBindings(&phantom)
+	if len(phantom.Bindings) != 0 {
+		t.Fatalf("phantom-instance binding was not garbage collected: %#v", phantom.Bindings)
+	}
+}

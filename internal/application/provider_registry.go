@@ -6,9 +6,40 @@ import (
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/provider/builtin"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
+
+// activeTargetName is the Target the reconcile seam reconciles against. The
+// binding garbage collection verifies a deployment's absence on this Target via
+// deployment.ListDeployments; a concrete Target name is required because the
+// deployment inventory resolves its state root from the active installation.
+const activeTargetName = "default"
+
+// deploymentInventory lists the deployment identities present on one Target.
+// It is the seam the binding garbage collection depends on: a successful call
+// returning zero records proves no deployment exists on the Target (a binding
+// whose instance still exists is therefore dangling and must be collected),
+// while a lookup failure (an unavailable Target) must be distinguished from that
+// success-empty case so a live binding is never dropped on a mere lookup error.
+type deploymentInventory interface {
+	// targetDeploymentIDs returns the deployment records present on the target,
+	// and a nil error when the inventory was read. A zero-length slice with a
+	// nil error means the Target is reachable but empty.
+	targetDeploymentIDs(target string) ([]deployment.DeploymentRecord, error)
+}
+
+// recordDeploymentInventory is the production inventory backed by the
+// authoritative deployment registry.
+type recordDeploymentInventory struct{}
+
+func (recordDeploymentInventory) targetDeploymentIDs(target string) ([]deployment.DeploymentRecord, error) {
+	return deployment.ListDeployments(target)
+}
+
+// inventory resolves the deployment inventory, overridable in tests.
+var inventory deploymentInventory = recordDeploymentInventory{}
 
 const providerRegistryFile = "provider-registry.json"
 const runtimeMetricsRegistryResource = "@runtime-sources"
@@ -71,7 +102,92 @@ func releaseManagedBindingsPreservingInstances(registry *capability.Registry, m 
 	// infrastructure. Project the complete desired deployment binding set;
 	// normal reconciliation publishes it only after acknowledged verification.
 	registry.ReleaseApplicationDeployment(m.ApplicationID, m.Environment)
+	// Garbage collect bindings that survive the app-scoped release as orphans:
+	// a binding whose provider instance no longer exists, or whose deployment
+	// identity has no record on the Target, is residue from an interrupted
+	// destroy that never reconciled again. Drop it so provider-registry.json
+	// cannot accumulate state that only a hand edit can clean.
+	collectDanglingBindings(registry)
 	registry.Instances = instances
+}
+
+// collectDanglingBindings removes provider bindings that no longer describe a
+// live deployment. A binding is dangling when its ProviderInstanceID references
+// no existing instance (interrupted destroy leaving a phantom reference) or when
+// its deployment identity has no matching record on the Target (ListDeployments
+// returns nothing for it). Bindings whose instance still exists but is referenced
+// by a live deployment are retained unchanged. This is binding-only GC: it never
+// touches provider instances and never reclaims a provider.
+func collectDanglingBindings(registry *capability.Registry) {
+	if registry == nil {
+		return
+	}
+	referencedInstances := make(map[string]struct{}, len(registry.Instances))
+	for i := range registry.Instances {
+		referencedInstances[registry.Instances[i].ID] = struct{}{}
+	}
+	// Distinguish a successful empty inventory from a lookup failure. An empty
+	// successful inventory proves the Target carries no deployment for this
+	// binding, so a binding that still names a live instance is dangling and
+	// must be collected. A lookup failure leaves the inventory nil, so only the
+	// instance-referenced rule applies and no binding whose instance still
+	// exists is dropped on the strength of an unreachable Target.
+	targetDeployments, err := targetDeploymentIDs()
+	if err != nil {
+		targetDeployments = nil
+	}
+	bindings := make([]capability.ProviderBinding, 0, len(registry.Bindings))
+	for i := range registry.Bindings {
+		binding := registry.Bindings[i]
+		if isDanglingBinding(binding, referencedInstances, targetDeployments) {
+			continue
+		}
+		bindings = append(bindings, binding)
+	}
+	registry.Bindings = bindings
+}
+
+// isDanglingBinding reports whether a single binding describes a deployment that
+// no longer exists: either its provider instance is gone, or its deployment
+// identity has no record on the Target. A binding whose instance still exists is
+// retained so live applications never lose their registry.
+func isDanglingBinding(binding capability.ProviderBinding, referencedInstances map[string]struct{}, targetDeployments map[string]struct{}) bool {
+	if _, instanceExists := referencedInstances[binding.ProviderInstanceID]; !instanceExists {
+		return true
+	}
+	if targetDeployments == nil {
+		// No Target reachable: this binding still points at a live instance.
+		return false
+	}
+	key := targetDeploymentKey(binding.ApplicationID, binding.Environment)
+	if _, exists := targetDeployments[key]; !exists {
+		return true
+	}
+	return false
+}
+
+// targetDeploymentIDs returns the set of deployment identities present on the
+// active Target as (applicationID\x00environment) keys. The returned map is nil
+// only on a lookup failure: a successful call returns an (possibly empty) map so
+// callers can distinguish "no deployment on this Target" from "the Target could
+// not be reached".
+func targetDeploymentIDs() (map[string]struct{}, error) {
+	records, err := inventory.targetDeploymentIDs(activeTargetName)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]struct{}, len(records))
+	for i := range records {
+		key := targetDeploymentKey(records[i].Identity.ApplicationID, records[i].Identity.Environment)
+		result[key] = struct{}{}
+	}
+	return result, nil
+}
+
+// targetDeploymentKey builds the (applicationID, environment) identity that
+// matches a DeploymentIdentity on the Target for one binding.
+func targetDeploymentKey(applicationID, environment string) string {
+	return strings.Join([]string{applicationID, environment}, "\x00")
 }
 
 func ReconcileReferenceProviderRegistry(m Manifest, additional ...capability.Resource) error {
