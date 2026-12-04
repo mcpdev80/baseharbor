@@ -339,12 +339,16 @@ func repositoryWorkloadBindingPlan(ctx context.Context, compose bhruntime.Runtim
 		if _, ok := selected[service]; !ok {
 			continue
 		}
+		_, explicitlyAuthorized := runtimePermissionServices[service]
+		_, legacyRuntimeBinding := definition.Environment["BASEHARBOR_RUNTIME_TOKEN_FILE"]
+		if legacyRuntimeBinding && !explicitlyAuthorized {
+			return application.WorkloadBindingPlan{}, fmt.Errorf(
+				"%w: %s", application.ErrRuntimeIdentityRequiresExplicitPermission, service)
+		}
 		// Only an explicit runtime permission admits a service into
-		// RuntimeIdentityServices. A legacy BASEHARBOR_RUNTIME_TOKEN_FILE binding
-		// is not authorization: admitting a service through it would project the
-		// shared per-application app token and downgrade the scoped service
-		// identity, so such a service fails closed instead.
-		if _, explicitlyAuthorized := runtimePermissionServices[service]; explicitlyAuthorized {
+		// RuntimeIdentityServices. A legacy binding never authorizes or receives
+		// the shared per-application token.
+		if explicitlyAuthorized {
 			plan.RuntimeIdentityServices = append(plan.RuntimeIdentityServices, service)
 		}
 		for _, requirement := range resolved.Manifest.Secrets.Required {
