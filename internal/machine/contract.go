@@ -57,6 +57,56 @@ const (
 	ErrorInternal                 ErrorCode = "internal_error"
 )
 
+// RemediationClass is the declared vocabulary of the machine error
+// remediation_class field. Every machine.Error Remediation value in the
+// product resolves to one of these six classes; free-sentence guidance belongs
+// in Next, not in the class. docs/reference/errors.md declares the enum and
+// the class each ErrorCode selects.
+type RemediationClass string
+
+const (
+	RemediationRequiresDeveloperInput      RemediationClass = "requires_developer_input"
+	RemediationRequiresOperatorAction      RemediationClass = "requires_operator_action"
+	RemediationRequiresOperatorApproval    RemediationClass = "requires_operator_approval"
+	RemediationRequiresHostCapacity        RemediationClass = "requires_host_capacity"
+	RemediationRequiresRuntimeProviderWork RemediationClass = "requires_runtime_provider_work"
+	RemediationOperatorReview              RemediationClass = "operator_review"
+)
+
+// canonicalAuthenticationNext is the single remediation vocabulary for the
+// authentication_failed ErrorCode on every CLI/JSON/MCP denial site
+// (0428-323 F2). Sites that carry an extra precondition phrase keep it, but
+// the command they name is always this exact `baha login -e ENV` shape.
+const canonicalAuthenticationNext = "Run 'baha login -e ENV' for the selected Target/environment and retry."
+
+// CanonicalAuthenticationNext returns the one canonical remediation for an
+// operator authentication denial on the machine error surface.
+func CanonicalAuthenticationNext() string { return canonicalAuthenticationNext }
+
+// normalizeRemediation maps every historical remediation spelling onto the
+// declared RemediationClass enum; an unknown value is a defect, so normalization
+// fails closed to operator_review rather than shipping free sentences.
+func normalizeRemediation(value string) string {
+	switch value {
+	case "":
+		return ""
+	case string(RemediationRequiresDeveloperInput), "requires developer input":
+		return string(RemediationRequiresDeveloperInput)
+	case string(RemediationRequiresOperatorAction), "requires operator action":
+		return string(RemediationRequiresOperatorAction)
+	case string(RemediationRequiresOperatorApproval), "requires operator approval":
+		return string(RemediationRequiresOperatorApproval)
+	case string(RemediationRequiresHostCapacity), "requires host capacity":
+		return string(RemediationRequiresHostCapacity)
+	case string(RemediationRequiresRuntimeProviderWork), "runtime provider implementation required":
+		return string(RemediationRequiresRuntimeProviderWork)
+	case string(RemediationOperatorReview), "manual/admin action required", "manual action required":
+		return string(RemediationOperatorReview)
+	default:
+		return string(RemediationOperatorReview)
+	}
+}
+
 type Error struct {
 	Code        ErrorCode `json:"code"`
 	Message     string    `json:"message"`
@@ -87,17 +137,41 @@ func NewError(code ErrorCode, message, next string, retryable bool) *Error {
 	if message == "" {
 		message = string(code)
 	}
-	return &Error{Code: code, Message: message, Next: next, Retryable: retryable}
+	return &Error{Code: code, Message: message, Next: next, Retryable: retryable, Remediation: string(remediationClassForCode(code))}
 }
 
 func Wrap(code ErrorCode, err error, next string, retryable bool) *Error {
 	if err == nil {
 		return nil
 	}
-	return &Error{Code: code, Message: err.Error(), Next: next, Retryable: retryable, Cause: err}
+	return &Error{Code: code, Message: err.Error(), Next: next, Retryable: retryable, Remediation: string(remediationClassForCode(code)), Cause: err}
+}
+
+// NewAuthenticationDenied returns the typed operator authentication denial with
+// the one canonical Next vocabulary for the authentication_failed class
+// (0428-323 F2). The Message stays site-specific so the concrete boundary that
+// refused remains inspectable; the remediation never diverges per site.
+func NewAuthenticationDenied(message string) *Error {
+	return NewError(ErrorAuthenticationFailed, message, canonicalAuthenticationNext, false)
 }
 
 func Classify(err error) *Error {
+	if err == nil {
+		return nil
+	}
+	classified := classifyError(err)
+	// The declared remediation class accompanies every machine error; a
+	// site-specific class set at construction wins, an empty or historical one
+	// normalizes onto the enum for the resolved code (0428-323 F8).
+	if classified.Remediation == "" {
+		classified.Remediation = string(remediationClassForCode(classified.Code))
+	} else {
+		classified.Remediation = normalizeRemediation(classified.Remediation)
+	}
+	return classified
+}
+
+func classifyError(err error) *Error {
 	if err == nil {
 		return nil
 	}
@@ -120,15 +194,25 @@ func Classify(err error) *Error {
 	if errors.As(err, &apiErr) {
 		switch apiErr.Code {
 		case apierror.CodeBadRequest:
-			return Wrap(ErrorValidationFailed, err, "Correct the request and retry.", false)
+			classified := Wrap(ErrorValidationFailed, err, "Correct the request and retry.", false)
+			classified.Remediation = string(remediationClassForCode(ErrorValidationFailed))
+			return classified
 		case apierror.CodeNotFound:
-			return Wrap(ErrorNotFound, err, "Verify the referenced resource exists and retry.", false)
+			classified := Wrap(ErrorNotFound, err, "Verify the referenced resource exists and retry.", false)
+			classified.Remediation = string(remediationClassForCode(ErrorNotFound))
+			return classified
 		case apierror.CodeConflict:
-			return Wrap(ErrorConflict, err, "Resolve the conflicting state and retry.", false)
+			classified := Wrap(ErrorConflict, err, "Resolve the conflicting state and retry.", false)
+			classified.Remediation = string(remediationClassForCode(ErrorConflict))
+			return classified
 		case apierror.CodeUnauthorized:
-			return Wrap(ErrorAuthenticationFailed, err, "Authenticate and retry.", false)
+			classified := Wrap(ErrorAuthenticationFailed, err, canonicalAuthenticationNext, false)
+			classified.Remediation = string(remediationClassForCode(ErrorAuthenticationFailed))
+			return classified
 		case apierror.CodeForbidden:
-			return Wrap(ErrorPolicyDenied, err, "Review permissions or policy and retry.", false)
+			classified := Wrap(ErrorPolicyDenied, err, "Review permissions or policy and retry.", false)
+			classified.Remediation = string(remediationClassForCode(ErrorPolicyDenied))
+			return classified
 		}
 	}
 	// A configured BaseHarbor config root whose authoritative config.yaml is
@@ -145,6 +229,14 @@ func Classify(err error) *Error {
 	// internal error.
 	if shared.IsVersionMismatch(err) {
 		return Wrap(ErrorValidationFailed, err, shared.VersionMismatchNextAction(err), false)
+	}
+	// Central sentinel registry (0428-323 F4): an internal package sentinel
+	// reachable from the CLI/JSON/MCP error surface classifies through the
+	// registration seam instead of the generic internal_error fallthrough.
+	// It runs before the ActionableError arm so a typed registry code always
+	// wins over the internal_error actionable wrap.
+	if classified, ok := classifyRegisteredSentinel(err); ok {
+		return classified
 	}
 	var actionable interface{ NextAction() string }
 	if errors.As(err, &actionable) {

@@ -156,7 +156,7 @@ func changeTargetDefinition(ctx context.Context, name, recovery string, out io.W
 }
 
 func targetDefinitionChangePartial(result targetMutationResult, err error) error {
-	return &machine.Error{Code: machine.ErrorConflict, CauseCode: "target_definition_change_partial", Message: "Target definition change is partial; inspect the actual entry, protected recovery and selection before retrying or restoring.", Details: result, Cause: err}
+	return &machine.Error{Code: machine.ErrorConflict, CauseCode: "target_definition_change_partial", Message: "Target definition change is partial; inspect the actual entry, protected recovery and selection before retrying or restoring.", Next: "Inspect the actual entry, protected recovery file and selection state in Details, then re-run the same command to converge or restore the preserved definition before retrying.", Details: result, Cause: err}
 }
 
 func lockExistingTargetDefinitionLifecycle(name string) (func(), error) {

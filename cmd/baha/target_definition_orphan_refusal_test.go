@@ -163,7 +163,7 @@ func TestTargetDeleteRefusalIsJSONFriendly(t *testing.T) {
 	if classified == nil || classified.Code != machine.ErrorOwnershipAmbiguous {
 		t.Fatalf("refusal is not a typed machine error: %#v", err)
 	}
-	if classified.Next == "" || classified.Remediation != "operator_review" {
+	if classified.Next == "" || classified.Remediation != string(machine.RemediationOperatorReview) {
 		t.Fatalf("refusal missing actionable next/remediation for automation: %#v", classified)
 	}
 }

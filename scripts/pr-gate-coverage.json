@@ -3341,6 +3341,62 @@
         "TestCLIHelpSurfaceIsStableUnderRepeatedWalks"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_app_required_secrets_go",
+      "path": "cmd/baha/app_required_secrets.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_error_surface_go",
+      "path": "cmd/baha/error_surface.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_error_surface_literals_go",
+      "path": "cmd/baha/error_surface_literals.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_error_surface_sites_go",
+      "path": "cmd/baha/error_surface_sites.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_management_remote_dev_credentials_go",
+      "path": "cmd/baha/management_remote_dev_credentials.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_management_remote_secret_go",
+      "path": "cmd/baha/management_remote_secret.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_applicationlifecycle_result_go",
+      "path": "internal/applicationlifecycle/result.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ],
   "gates": [

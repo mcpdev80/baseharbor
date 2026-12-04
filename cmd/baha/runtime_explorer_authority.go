@@ -51,7 +51,7 @@ func (runtimeMutationAuthority) AuthorizeRuntimeMutation(ctx context.Context, re
 			valid = valid && actual.State.Observed == "running"
 		}
 		if mutationErr != nil || observeErr != nil || err != nil || !owner.Verified || !valid {
-			return &result, &machine.Error{Code: machine.ErrorConflict, CauseCode: "runtime_mutation_partial", Message: "Runtime operation is incomplete; inspect the actual state and retained owner before retrying.", Details: struct {
+			return &result, &machine.Error{Code: machine.ErrorConflict, CauseCode: "runtime_mutation_partial", Message: "Runtime operation is incomplete; inspect the actual state and retained owner before retrying.", Next: "Inspect the actual state and retained owner in Details; retry only after the native resource matches the owner record or the owner is explicitly recovered.", Details: struct {
 				Plan   runtimeMutationPlan                   `json:"plan"`
 				Result application.ProviderImpactScopeResult `json:"result"`
 				Actual runtimeexplorer.Resource              `json:"actual"`

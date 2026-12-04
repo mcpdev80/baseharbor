@@ -312,7 +312,7 @@ func classifyMachineCLIError(err error) error {
 			Code:        machine.ErrorSourceMissing,
 			CauseCode:   "workspace_not_initialized",
 			Message:     "No workspace source model is configured for this application.",
-			Remediation: "initialize the application workspace source model",
+			Remediation: string(machine.RemediationRequiresDeveloperInput),
 			Next:        "Run 'baha app workspace init --source ID=REPOSITORY --component NAME=ID' and retry.",
 			Cause:       err,
 		}
@@ -322,7 +322,7 @@ func classifyMachineCLIError(err error) error {
 			Code:        machine.ErrorSourceMissing,
 			CauseCode:   "workspace_source_missing",
 			Message:     err.Error(),
-			Remediation: "map the existing local repository/worktree for the declared source identity",
+			Remediation: string(machine.RemediationRequiresDeveloperInput),
 			Next:        "Run 'baha app workspace map SOURCE PATH' and retry. BaseHarbor will not clone or mutate Git state in v0.4.18.",
 			Cause:       err,
 		}
@@ -354,6 +354,14 @@ func classifyMachineCLIError(err error) error {
 			Cause:     err,
 		}
 	}
+	// The public-default policy sentinel is deliberately wrapped together with
+	// ErrSourceUnavailable by orgconfig. Resolve that specific policy first so
+	// the broader outage arm below cannot turn a configuration denial into a
+	// retryable provider failure. The central registry owns its canonical
+	// policy code and remediation.
+	if errors.Is(err, orgconfig.ErrOrgSourceRegistryDefault) {
+		return machine.Classify(err)
+	}
 	if errors.Is(err, orgconfig.ErrSourceUnavailable) {
 		return &machine.Error{
 			Code:      machine.ErrorProviderUnavailable,
@@ -374,5 +382,17 @@ func classifyMachineCLIError(err error) error {
 	if errors.As(err, &machineErr) {
 		return classifyAppMachineError(machineErr)
 	}
-	return machine.Classify(err)
+	// The machine-command surface authenticates through the operatorauth
+	// session/authorization boundary (LoadSession, AuthorizeMachineOperation);
+	// their sentinel denials reach the CLI JSON surface only from these
+	// classified entry points. The registry in error_surface.go already maps
+	// them; error_surface_sentinel_test.go proves that reachability set.
+	classified := machine.Classify(err)
+	// Canonicalize operator-auth denials at the CLI/JSON/MCP boundary. Keeping
+	// this here preserves transport-specific guidance on machine HTTP routes.
+	if classified != nil && classified.Code == machine.ErrorAuthenticationFailed &&
+		classified.CauseCode == "operator_authentication_required" {
+		classified.Next = machine.CanonicalAuthenticationNext()
+	}
+	return classified
 }
