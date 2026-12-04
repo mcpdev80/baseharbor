@@ -1680,6 +1680,20 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.update(('atomic/docker/data-capabilities',
                              'atomic/podman/data-capabilities'))
+        elif (path in ('internal/application/provider_registry.go',
+                       'internal/application/provider_registry_gc_test.go') and
+              {'internal/application/provider_registry.go',
+               'internal/application/provider_registry_gc_test.go'} <= set(paths)):
+            # 0428-350: Target-scoped dangling-binding GC and its focused
+            # regression are qualified only when both exact paths are changed
+            # together. A solo provider_registry.go edit remains unresolved.
+            area = 'application-provider-registry-gc'
+            require(CODE_CHECKS)
+            if (path_status.get('internal/application/provider_registry.go') != 'modified' or
+                    path_status.get('internal/application/provider_registry_gc_test.go') not in ('added', 'modified')):
+                unresolved.append('provider registry GC requires its exact modified-source and added-or-modified regression pair')
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
         elif path in APPLICATION_PENDING_OWNER_REVIEWED:
             area = 'application-pending-provider-owner-reconciliation'
             require(CODE_CHECKS)
@@ -2030,6 +2044,39 @@ def auto_package_source(path, status=None, *, target_base_sha=None, repository='
     return True
 
 
+# The reviewed version-plan change spans these two existing source files.
+COREUPDATE_VERSION_SOURCES = {
+    'internal/coreupdate/plan.go': 'source.internal_coreupdate_plan_go',
+    'internal/coreupdate/ha_spilo_compose.go': 'source.internal_coreupdate_ha_spilo_compose_go',
+}
+
+
+def add_trusted_coreupdate_runtime_sources(coverage, changed_statuses):
+    """Qualify the reviewed Core update source pair on both runtimes."""
+    if any(changed_statuses.get(path) != 'modified' for path in COREUPDATE_VERSION_SOURCES):
+        return coverage
+    rows = coverage.get('components', [])
+    mapped_paths = {row.get('path') for row in rows if isinstance(row, dict)}
+    mapped_ids = {row.get('id') for row in rows if isinstance(row, dict)}
+    additions = []
+    for path, source_id in COREUPDATE_VERSION_SOURCES.items():
+        if path in mapped_paths:
+            continue
+        if source_id in mapped_ids:
+            raise ValueError('trusted Core update source ID collides with another catalog path: '
+                             + source_id)
+        additions.append({
+            'id': source_id,
+            'path': path,
+            'surfaces': ['source.gate.atomic.docker.data.capabilities',
+                         'source.gate.atomic.podman.data.capabilities'],
+            'runtime_specific': True,
+        })
+    if not additions:
+        return coverage
+    return {**coverage, 'components': rows + additions}
+
+
 def has_generic_planner_route(path, reasons):
     """Permit package fallback only for the planner's generic catch-alls."""
     labels = [reason[len(path) + 2:] for reason in reasons
@@ -2216,13 +2263,6 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         _base_catalog_document(target_base, repository))
                     statuses.update((p, 'deleted') for p in pending
                                     if _covered_by_catalog(p, base_roots))
-            # Start with exact trusted ownership. The package fallback applies
-            # only to otherwise-unowned product sources that reached one of
-            # the planner's generic catch-alls; it never overrides a catalog
-            # row or a path-specific impact rule.
-            _, initially_unowned = _coverage_module().resolve_covered_gates(
-                paths, coverage, statuses)
-            initial_source_unowned = _coverage_module().runtime_unowned(initially_unowned)
             changed_statuses = {
                 change.get(key): change.get('status')
                 for change in diff.get('changes', [])
@@ -2230,6 +2270,18 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 for key in ('path', 'new_path')
                 if isinstance(change.get(key), str)
             }
+            # The exact Core update sources below are owned by this trusted
+            # policy, so the ordinary package fallback cannot absorb them
+            # before their two-runtime gate mapping is selected.
+            coverage = add_trusted_coreupdate_runtime_sources(
+                coverage, changed_statuses)
+            # Start with exact trusted ownership. The package fallback applies
+            # only to otherwise-unowned product sources that reached one of
+            # the planner's generic catch-alls; it never overrides a catalog
+            # row or a path-specific impact rule.
+            _, initially_unowned = _coverage_module().resolve_covered_gates(
+                paths, coverage, statuses)
+            initial_source_unowned = _coverage_module().runtime_unowned(initially_unowned)
             auto_sources = {
                 path for path in initial_source_unowned
                 if auto_package_source(
