@@ -88,12 +88,21 @@ eine fehlende Wahl aus demselben geheimnissicheren Read-View, den
   mit `--json` ist die begrenzte Maschinenform. Managed-Sammlung (Loki) wird
   ausdrücklich statt stillschweigend umgeleitet gemeldet.
 - `baha app exec [--app NAME] [-e ENV|--environment ENV] [COMPONENT | -c NAME] [COMMAND [ARG...]]`
-  öffnet ohne Command die Standard-Shell (wie `baha app shell`). Auswahloptionen
+  und `baha app shell [COMPONENT]` verwenden denselben geführten Ausführungspfad.
+  Ohne Command öffnet `exec` die Standard-Shell (wie `baha app shell`). Auswahloptionen
   stehen vor dem Command; sobald `COMMAND` beginnt, werden alle folgenden
   Argumente einschließlich Flags wie Pythons `-c` unverändert weitergegeben.
   `--cmd` bleibt die separate Form für einen Command-String über die POSIX-Shell
   im Workload. Positionsargumente bleiben direktes argv und ihr Exit-Status wird
   weitergegeben.
+
+  Der Exit-Status des Kindes wird unverändert übergeben, auch `1` und `2`
+  (Karte 0428-322). Ein Kind kann diese Werte zurückgeben; der Prozessstatus
+  allein kennzeichnet daher nicht die Fehlerklasse. Ein CLI-Nutzungsfehler
+  bleibt ein `UsageError`; ein Fehler des Kindes wird mit seinem Workload-Status
+  präsentiert. Diagnose und Command-Kontext unterscheiden die Fehler; die
+  numerischen Codes können sich überschneiden. `baha app shell` folgt demselben
+  Vertrag.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` listet nur die URLs
   der Anwendung selbst und die GUI-URLs ihrer gebundenen App-/Shared-Dienste,
   jeweils mit verifiziertem oder ungeprüftem Zugriffsstatus. Nichts wird

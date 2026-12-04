@@ -85,6 +85,7 @@ SERVICEACCESS_POLICY_FILES = {
 OPERATORAUTH_POLICY_FILES = {
     'internal/operatorauth/config.go',
     'internal/operatorauth/config_explicit_policy_test.go',
+    'internal/operatorauth/authorization.go',
     'internal/operatorauth/authorization_test.go',
     'internal/operatorauth/operatorauth_test.go',
     'internal/operatorauth/local_runtime.go',
@@ -99,6 +100,24 @@ WORKLOAD_SECURITY_POLICY_FILES = {
     'internal/application/workload_security.go',
     'internal/application/workload_security_explicit_policy_test.go',
     'internal/application/workload_security_test.go',
+}
+
+# Basenames of the fail-open operatorauth seam's non-test sources. The catalog
+# maps these to data-capabilities only, yet a real seam mutation affects both
+# runner backends and must qualify via the native runtime lifecycle gates that
+# targeted_plan selected for the seam. The planner overlay retains those gates
+# ONLY when a changed source is one of these seam sources.
+_OPERATORAUTH_SEAM_BASENAMES = {
+    p.split('/')[-1]
+    for p in OPERATORAUTH_POLICY_FILES
+    if not p.endswith('_test.go')
+}
+_SEAM_SOURCE_BASENAMES = _OPERATORAUTH_SEAM_BASENAMES
+# Exact non-test seam files. A trusted package fallback source widens the seam
+# only when it is one of these exact paths, never a same-basename file elsewhere.
+_OPERATORAUTH_SEAM_FILES = {
+    p for p in OPERATORAUTH_POLICY_FILES
+    if not p.endswith('_test.go')
 }
 
 
@@ -432,6 +451,21 @@ GATEMAP_R4_MANIFEST_FILES = frozenset({
     'internal/application/manifest.go',
     'internal/application/manifest_parse.go',
     'internal/application/v0425_contract_test.go',
+})
+# 0428-286 changes these exact CLI lifecycle sources. Their package/build checks
+# run alongside the existing native routes declared by source coverage. Keep
+# this exact list narrow; other cmd/baha runtime changes remain fail-closed.
+APPLICATION_CLI_LIFECYCLE_RUNTIME_FILES = frozenset({
+    'cmd/baha/app_core_requirement.go',
+    'cmd/baha/app_lifecycle.go',
+    'cmd/baha/app_runtime_retirement.go',
+})
+# 0428-286's pending-owner reconciliation is limited to this production source
+# and its paired package regression. The application package check executes
+# both; the trusted source catalog supplies the existing native data gate.
+APPLICATION_PENDING_OWNER_REVIEWED = frozenset({
+    'internal/application/provider_registry_pending.go',
+    'internal/application/provider_registry_pending_test.go',
 })
 PROJECTION_CHECKS = CODE_CHECKS
 OPENBAO_CHECKS = [
@@ -1329,6 +1363,12 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             selected.update(native_gates)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('wizard component rename/delete/type change needs explicit review: ' + path)
+        elif path in APPLICATION_CLI_LIFECYCLE_RUNTIME_FILES:
+            area = 'cli-application-lifecycle-runtime'
+            require(CODE_CHECKS)
+            require(CLI_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append('application lifecycle source status needs exact review: ' + path)
         elif path.startswith('cmd/baha/') and path.endswith('_engine.go'):
             # CLI-side docker_engine.go and similar *_engine.go files that call the
             # runtime and bind Docker/Podman engine observations to the Compose backend.
@@ -1569,6 +1609,11 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             selected.add('atomic/docker/lifecycle')
             selected.add('atomic/podman/lifecycle')
+        elif path in APPLICATION_PENDING_OWNER_REVIEWED:
+            area = 'application-pending-provider-owner-reconciliation'
+            require(CODE_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append('pending provider-owner source/test status needs exact review: ' + path)
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
@@ -1667,6 +1712,16 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(AUTHORITY_PACKAGE_CHECKS + CODE_CHECKS)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('serviceaccess policy source/test removal or rename needs review: ' + path)
+        elif path == 'internal/metrics/perses_dashboards.go':
+            # The cataloged perses dashboard source is a pure metrics-view
+            # (PromQL dashboard wiring) that changes no runtime lifecycle. It is
+            # catalog-owned, so it resolves; the runtime gate selection is empty
+            # (no Docker/Podman gate) because the dashboard surface is not a
+            # runtime mutation. This is the B2 negative fixture: resolved with
+            # selected_gates == []. Bound only to the exact source, no wildcard
+            # over internal/metrics/** (those keep their cataloged route).
+            area = 'metrics-dashboard-view'
+            require(CODE_CHECKS)
         elif any(re.fullmatch(re.escape(package) + r'/[^/]+\.go', path)
                  for package in AUTHORITY_PACKAGES):
             area = 'authority-package'
@@ -1674,6 +1729,17 @@ def targeted_plan(diff, requirements, mapping, repository='.',
         elif path in OPERATORAUTH_POLICY_FILES:
             area = 'operatorauth-explicit-policy'
             require(AUTHORITY_PACKAGE_CHECKS + CODE_CHECKS)
+            # The local-runtime / trusted-authority seam is a fail-open boundary:
+            # a regression here must be qualified by a native runtime acceptance
+            # (Docker and rootless Podman), not by unit coverage alone. The seam
+            # source (internal/operatorauth/local_runtime.go, config.go,
+            # authorization.go) affects BOTH runner backends; the policy files
+            # and their focused regression are pure policy-resolution and change
+            # no native behaviour, so the native lifecycle gates are bound only
+            # to a real source (non-test) mutation. This keeps the escalation
+            # precise instead of broadening every PR that touches the seam.
+            if not path.endswith('_test.go'):
+                selected.update(('atomic/docker/lifecycle', 'atomic/podman/lifecycle'))
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('operatorauth policy source/test removal or rename needs review: ' + path)
         elif path.startswith('contracts/') and path.endswith(('.go', '.json')):
@@ -1780,6 +1846,102 @@ def deduplicate_cli_package_validations(result):
     return result
 
 
+def trusted_base_has_package_tests(path, target_base_sha, repository):
+    """Check that the trusted base already owns a production+unit-test Go package.
+
+    A newly introduced internal package has no established package-test owner,
+    so it must remain unresolved for explicit additive candidate coverage.
+    Inspect the immutable target tree, not the candidate checkout.
+    """
+    if (not isinstance(path, str) or not path.startswith('internal/') or
+            not isinstance(target_base_sha, str) or
+            not re.fullmatch(r'[0-9a-f]{40}', target_base_sha)):
+        return False
+    package_dir = path.rsplit('/', 1)[0]
+    try:
+        result = subprocess.run(
+            ['git', '-C', str(repository), 'ls-tree',
+             target_base_sha + ':' + package_dir],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, check=False)
+    except OSError:
+        return False
+    if result.returncode != 0:
+        return False
+    entries = []
+    for line in result.stdout.splitlines():
+        metadata, separator, name = line.partition('\t')
+        fields = metadata.split()
+        if separator and len(fields) >= 2 and fields[1] == 'blob':
+            entries.append(name)
+    has_production = any(name.endswith('.go') and not name.endswith('_test.go')
+                         for name in entries)
+    has_unit_tests = any(name.endswith('_test.go') and
+                         not name.endswith(('_native_test.go',
+                                            '_integration_test.go',
+                                            '_acceptance_test.go'))
+                         for name in entries)
+    return has_production and has_unit_tests
+
+
+def auto_package_source(path, status=None, *, target_base_sha=None, repository='.'):
+    """Allow ordinary Go product sources to use trusted affected-package CI.
+
+    This classifier runs from the target-base planner. Keep policy and known
+    authority/runtime/security packages on their explicit, fail-closed routes;
+    only an otherwise ordinary production Go file under cmd/ or an already
+    tested internal package is eligible. A new internal package needs explicit
+    additive candidate coverage. Native/integration tests have their own route.
+    """
+    if (not isinstance(path, str) or not path.endswith('.go') or
+            path.endswith(('_test.go', '_native_test.go', '_integration_test.go',
+                           '_acceptance_test.go'))):
+        return False
+    if path.startswith('cmd/'):
+        # A new CLI source can introduce an entry point or lifecycle route;
+        # require an exact trusted catalog/planner route for additions.
+        if status != 'modified':
+            return False
+    elif path.startswith('internal/'):
+        if (status not in ('added', 'modified') or
+                not trusted_base_has_package_tests(path, target_base_sha, repository)):
+            return False
+    else:
+        return False
+    parts = path.split('/')
+    if len(parts) < 3:
+        return False
+    sensitive = {'access', 'auth', 'authorization', 'certificate', 'consent',
+                 'credential', 'credentials', 'crypto', 'identity', 'key',
+                 'mask', 'oauth', 'oidc', 'password', 'passwd', 'permission',
+                 'policy', 'principal', 'redact', 'scrub', 'secret', 'secrets',
+                 'security', 'session', 'token', 'tls', 'trust', 'zero'}
+    path_tokens = set(re.findall(r'[a-z0-9]+', path.lower()))
+    if path_tokens & sensitive:
+        return False
+    # These trees contain lifecycle, provider, capability and runtime authority
+    # where package tests alone cannot qualify the native/security impact.
+    if path.startswith((
+            'internal/application/', 'internal/capability/', 'internal/providers/',
+            'internal/runtime/', 'internal/runtimeresourceapi/',
+            'internal/runtimeoperation/', 'internal/deployment/',
+            'internal/delivery/', 'internal/coreinstallation/',
+            'internal/installauthority/', 'internal/serviceaccess/',
+            'internal/targetaccess/', 'internal/targetenrollment/',
+            'internal/targetsession/', 'internal/identityprovider/')):
+        return False
+    return True
+
+
+def has_generic_planner_route(path, reasons):
+    """Permit package fallback only for the planner's generic catch-alls."""
+    labels = [reason[len(path) + 2:] for reason in reasons
+              if isinstance(reason, str) and reason.startswith(path + ': ')]
+    return bool(labels) and all(
+        label in ('unresolved', 'cli-unresolved-runtime-impact')
+        for label in labels)
+
+
 # Exact reviewed terminal-only follow-up, PR #1667. This is deliberately
 # head- and path-pinned: future Rootless Docker setup changes still require
 # their declared native Docker guided gate. The existing CLI unit, build,
@@ -1880,12 +2042,32 @@ def deletion_exemption(diff, coverage):
     return {p: 'deleted' for p in statuses if _covered_by_catalog(p, roots)}
 
 
-def _base_catalog_document(target_base, repository):
-    """The coverage catalog as of the verified diff base, or an empty one.
+def _candidate_tree_paths(repository, head_sha, paths):
+    """Return changed paths present in the exact candidate Git tree.
 
-    Trusted-runner read only: a missing object or unparseable file yields an
-    empty catalog, so no deletion is ever exempted on a failed lookup.
+    The trusted planner may run from a checkout of the PR base, not the PR
+    candidate. Resolve presence by immutable ``head_sha`` so forward-registered
+    sources added in the same PR remain valid without checking out untrusted
+    files or scanning the whole working tree.
     """
+    if (not isinstance(head_sha, str) or len(head_sha) != 40 or
+            any(char not in '0123456789abcdef' for char in head_sha)):
+        return set()
+    present = set()
+    for path in paths:
+        if not isinstance(path, str) or not path:
+            continue
+        try:
+            subprocess.run(
+                ['git', '-C', str(repository), 'cat-file', '-e', f'{head_sha}:{path}'],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        present.add(path)
+    return present
+
+
+def _base_catalog_document(target_base, repository):
     try:
         text = subprocess.check_output(
             ['git', '-C', str(repository), 'show',
@@ -1907,6 +2089,11 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
     """Select only classified impact; leave unknown impact unresolved."""
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
+    # The native impact planner consumes this target-base classification to
+    # avoid inventing a second source-owner policy. Only paths that passed the
+    # trusted package fallback below are eligible; catalog-owned and
+    # path-specific sources remain in the native planner's normal route.
+    result.setdefault('trusted_package_fallback_sources', [])
     coverage_path = ROOT / 'pr-gate-coverage.json'
     if coverage_path.is_file():
         coverage = json.loads(coverage_path.read_text())
@@ -1932,8 +2119,32 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         _base_catalog_document(target_base, repository))
                     statuses.update((p, 'deleted') for p in pending
                                     if _covered_by_catalog(p, base_roots))
-            covered, unowned = _coverage_module().resolve_covered_gates(
+            # Start with exact trusted ownership. The package fallback applies
+            # only to otherwise-unowned product sources that reached one of
+            # the planner's generic catch-alls; it never overrides a catalog
+            # row or a path-specific impact rule.
+            _, initially_unowned = _coverage_module().resolve_covered_gates(
                 paths, coverage, statuses)
+            initial_source_unowned = _coverage_module().runtime_unowned(initially_unowned)
+            changed_statuses = {
+                change.get(key): change.get('status')
+                for change in diff.get('changes', [])
+                if isinstance(change, dict)
+                for key in ('path', 'new_path')
+                if isinstance(change.get(key), str)
+            }
+            auto_sources = {
+                path for path in initial_source_unowned
+                if auto_package_source(
+                    path, status=changed_statuses.get(path),
+                    target_base_sha=diff.get('target_base_sha'),
+                    repository=repository) and
+                has_generic_planner_route(path, result['reasons'])
+            }
+            result['trusted_package_fallback_sources'] = sorted(auto_sources)
+            catalog_paths = [path for path in paths if path not in auto_sources]
+            covered, unowned = _coverage_module().resolve_covered_gates(
+                catalog_paths, coverage, statuses)
             # Fail-loud: a changed SOURCE component (cmd/ or internal/) with no
             # declared catalog owner must never resolve to an empty/gray matrix
             # that passes the gate. Surface the precise next action and abort
@@ -1941,17 +2152,23 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # legacy-handled paths stay out of this guard.
             source_unowned = _coverage_module().runtime_unowned(unowned)
             if candidate_coverage is not None:
+                # Candidate additions may offer routes only for sources that
+                # have no trusted-base owner; they cannot extend or replace
+                # surfaces already assigned by the trusted catalog.
+                candidate_sources = [path for path in source_unowned
+                                     if path in catalog_paths]
                 coverage = candidate_source_additions(
-                    coverage, candidate_coverage, source_unowned, requirements, paths)
+                    coverage, candidate_coverage, source_unowned, requirements,
+                    candidate_sources)
                 covered, unowned = _coverage_module().resolve_covered_gates(
-                    paths, coverage, statuses)
+                    catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
             mapped = set(paths) - set(unowned)
             package_tests = {p for p in unowned if p.startswith(('cmd/', 'internal/'))
                              and p.endswith('_test.go') and p not in source_unowned}
             # The verified catalog owns runtime routing. The workflow discovers
             # ordinary Go tests by package. Preserve unrelated diff/catalog errors.
-            resolved_paths = mapped | package_tests
+            resolved_paths = mapped | package_tests | auto_sources
             legacy_path_reasons = {
                 prefix + path
                 for path in resolved_paths
@@ -1966,11 +2183,58 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                               broad_required=bool(remaining))
             if any(p.endswith('.go') for p in resolved_paths):
                 result['package_validation_required'] = True
-            unowned = [p for p in unowned if p not in package_tests]
+            unowned = [p for p in unowned
+                       if p not in package_tests and p not in auto_sources]
             if source_unowned:
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '
                     + _coverage_module().unresolved_source_error(source_unowned))
+            # Fail-loud for a declared source row that still selects a gate by
+            # longest-prefix absorption while its declared file is absent from
+            # the candidate tree: the row maps a missing/typo'd path into a
+            # parent gate. Only forward-registration rows for a source in the
+            # same candidate are valid; every other ghost row aborts.
+            #
+            # The base catalog (target_base_sha) is the authority here, never
+            # the working-tree catalog: a row already on develop that names a
+            # file absent on that same base is the ghost that must fail loud,
+            # while a present source keeps selecting its declared gate.
+            base_target = diff.get('target_base_sha')
+            base_coverage = _base_catalog_document(base_target, repository) if isinstance(base_target, str) else {}
+            # A real base catalog is the only input that makes the presence
+            # check meaningful: it lists which declared source rows were
+            # forward-registered for a source the candidate does not contain.
+            # A fake or unavailable base SHA (test fixtures, offline checks)
+            # yields an empty base catalog, and comparing the working-tree
+            # catalog against an arbitrary checkout root would falsely report
+            # every present source as a ghost. In that case the guard is
+            # redundant — an uncataloged/absent row is already caught by the
+            # `unresolved` check above — so we defer to it rather than guess.
+            if base_coverage.get('components'):
+                # A deleted row (removed this PR) is governed by the
+                # deletion-exemption logic above, not by presence: it is not
+                # selecting a gate, so the candidate-tree check must not report
+                # it. Skip deleted paths and only fail a still-live ghost.
+                deleted = {c['path'] for c in diff.get('changes', [])
+                           if isinstance(c.get('path'), str)
+                           and c.get('status') == 'deleted'}
+                candidate_paths = [
+                    change.get('new_path') or change.get('path')
+                    for change in diff.get('changes', [])
+                    if isinstance(change, dict) and change.get('status') != 'deleted'
+                ]
+                candidate_paths = [path for path in candidate_paths
+                                   if isinstance(path, str) and path and path not in deleted]
+                candidate_present = _candidate_tree_paths(
+                    repository, diff.get('head_sha'), candidate_paths)
+                candidate_source_missing = sorted(
+                    _coverage_module().candidate_source_missing(
+                        candidate_paths, base_coverage, candidate_present))
+                if candidate_source_missing:
+                    raise ValueError(
+                        'invalid trusted PR gate coverage catalog: '
+                        + _coverage_module().unresolved_source_error(
+                            candidate_source_missing))
             coverage_errors = _coverage_module().validate(coverage, requirements)
             if coverage_errors:
                 raise ValueError('invalid trusted PR gate coverage catalog: ' + '; '.join(coverage_errors))
@@ -1989,19 +2253,63 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # The catalog is the sole authority for runtime gate selection.
                 # Legacy path heuristics below still choose package validations,
                 # but must not add lifecycle, journey, or other runtime gates.
-                result['selected_gates'] = sorted(covered)
+                #
+                # The fail-open operatorauth seam is a deliberate exception:
+                # its catalog row maps internal/operatorauth/authorization.go
+                # (and the seam's non-test sources) to data-capabilities only,
+                # yet a real seam mutation affects BOTH runner backends and must
+                # qualify via the native lifecycle gates that targeted_plan
+                # selected for the seam. When the changed source is one of those
+                # seam sources AND the catalog supplies no runtime lifecycle
+                # gate for it, retain the route's own lifecycle gates instead of
+                # dropping them. This stays scoped to the seam: ordinary runtime
+                # sources (e.g. internal/runtime/container_identity.go) keep their
+                # catalog-owned data-capabilities route and are not widened.
+                # Qualified operatorauth seam sources only: internal/operatorauth/**.
+                # A same-basename file outside internal/operatorauth (e.g.
+                # cmd/baha/local_runtime.go) is NOT the seam and must keep its
+                # catalog-owned route. A trusted package fallback source widens
+                # the seam only when it is one of the seam's exact non-test files.
+                changed_seam = {p for p in paths
+                                if p.split('/')[-1] in _SEAM_SOURCE_BASENAMES
+                                and p.startswith('internal/operatorauth/')}
+                changed_seam |= ({p for p in result['trusted_package_fallback_sources']
+                                  if p in _OPERATORAUTH_SEAM_FILES} & set(paths))
+                if changed_seam:
+                    route_selected = set(result.get('selected_gates')) - set(covered)
+                    catalog_runtime = {g for g in covered
+                                       if g.startswith(('atomic/docker/', 'atomic/podman/'))
+                                       and 'data-capabilities' not in g}
+                    if not catalog_runtime and route_selected:
+                        result['selected_gates'] = sorted(route_selected)
+                        result['reasons'] = list(result['reasons']) + [
+                            'Fail-open operatorauth seam retained native runtime '
+                            'lifecycle gates over catalog data-capabilities for: '
+                            + ', '.join(sorted(changed_seam))]
+                else:
+                    result['selected_gates'] = sorted(covered)
                 if covered:
                     result['reasons'] = list(result['reasons']) + [
                         'Declared coverage selected gates: ' + ', '.join(covered)]
                 if unowned:
                     result['reasons'] = list(result['reasons']) + [
                         'No declared runtime gate owner for: ' + ', '.join(unowned)]
-                    if legacy_selected:
+                    # CI policy inputs already carry their own trusted
+                    # planner/executor validations. They do not need a
+                    # product runtime owner merely because another changed
+                    # source selected a runtime gate.
+                    ci_routed = {
+                        reason.rsplit(': ', 1)[0]
+                        for reason in result['reasons']
+                        if reason.endswith((': ci-executor', ': ci-planner'))
+                    }
+                    runtime_unowned = [path for path in unowned if path not in ci_routed]
+                    if legacy_selected and runtime_unowned:
                         result['coverage_status'] = 'unresolved'
                         result['broad_required'] = True
                         result['unresolved_coverage'] = list(result['unresolved_coverage']) + [
                             'legacy runtime impact has no declared gate coverage: ' +
-                            ', '.join(unowned)]
+                            ', '.join(runtime_unowned)]
     result = narrow_reviewed_sudo_tty_plan(diff, result, repository)
     # Unclassified impact must be resolved; never silently turn it into
     # repository-wide tests. The precise mapping belongs in the same PR.
