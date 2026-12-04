@@ -888,6 +888,69 @@ class MappingTests(unittest.TestCase):
                 self.assertIn('capability-package-tests', ids)
                 self.assertIn('source-contracts', ids)
 
+    def test_0428_351_version_gate_sources_select_existing_data_gates(self):
+        # Exact source set from #1901: the metadata/provider registry version
+        # loaders and their application regression map to current checks only.
+        names = [
+            'internal/application/backup_metadata.go',
+            'internal/application/provider_registry_test.go',
+            'internal/application/recovery_metadata.go',
+            'internal/application/update_metadata.go',
+            'internal/capability/registry.go',
+        ]
+        result = planner.plan(diff(paths(*names)), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['unresolved_coverage'], result)
+        self.assertFalse(result['broad_required'], result)
+        self.assertEqual(['atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'],
+                         result['selected_gates'])
+        self.assertIn('source-contracts',
+                      {check['id'] for check in result['required_validation_checks']})
+
+    def test_0428_351_routes_do_not_widen_application_or_capability(self):
+        reviewed = [
+            'internal/application/backup_metadata.go',
+            'internal/application/provider_registry_test.go',
+            'internal/application/recovery_metadata.go',
+            'internal/application/update_metadata.go',
+            'internal/capability/registry.go',
+        ]
+        for extra in ['internal/application/provider_placement.go',
+                      'internal/capability/provider_placement.go']:
+            with self.subTest(path=extra):
+                result = planner.plan(diff(paths(*(reviewed + [extra]))), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'])
+                self.assertTrue(result['unresolved_coverage'])
+
+    def test_exact_lifecycle_sources_bypass_only_the_package_fallback(self):
+        # These two existing source rows declare the native Docker/Podman
+        # lifecycle routes. Their exact trusted classification allows the
+        # additive catalog to supply those rows instead of being swallowed by
+        # ordinary package fallback.
+        for name in ['internal/devgateway/gateway.go',
+                     'internal/exposure/caddy.go']:
+            with self.subTest(path=name):
+                result = planner.targeted_plan(diff(paths(name)), REQ, MAP_26)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertFalse(result['unresolved_coverage'], result)
+                self.assertFalse(planner.has_generic_planner_route(
+                    name, result['reasons']))
+                self.assertIn('source-contracts',
+                              {check['id'] for check in result['required_validation_checks']})
+
+        # Near and adjacent source paths keep the prior fail-closed/package
+        # fallback behavior. Store and host-trust are intentionally untouched.
+        for name in ['internal/devgateway/alternate.go',
+                     'internal/exposure/router.go',
+                     'internal/externalprovider/store.go',
+                     'internal/hosttrust/hosttrust.go']:
+            with self.subTest(unreviewed_path=name):
+                result = planner.targeted_plan(diff(paths(name)), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(planner.has_generic_planner_route(
+                    name, result['reasons']))
+
     def test_unreviewed_capability_implementation_stays_fail_closed(self):
         # Fail-closed regression: any OTHER internal/capability/* production file
         # that is not the reviewed core-390 set stays unresolved, exactly like
@@ -1074,7 +1137,6 @@ class MappingTests(unittest.TestCase):
     def test_application_and_capability_production_remain_unresolved(self):
         for name in ['internal/application/footprint.go',
                      'internal/application/provider_union.go',
-                     'internal/capability/registry.go',
                      'internal/capability/provider_placement.go',
                      'internal/capability/registry_test.go',
                      'internal/capability/new_provider.go']:
