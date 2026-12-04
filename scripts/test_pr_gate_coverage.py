@@ -138,16 +138,33 @@ class CoverageCatalogTests(unittest.TestCase):
     def test_perses_runtime_smoke_selects_only_its_docker_native_check(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         paths = ("internal/application/perses_runtime.go",
-                 "internal/application/perses_runtime_test.go")
+                 "internal/application/perses_runtime_test.go",
+                 "internal/metrics/perses_dashboard_provision_native_test.go")
         for path in paths:
             with self.subTest(path=path):
                 selected = coverage_module.resolve_native_checks([path], current)
                 self.assertEqual(["native/docker/perses-runtime-smoke"], selected)
                 component = next(row for row in current["components"] if row["path"] == path)
-                self.assertEqual(["TestPersesRuntimeSmokeDockerIsolated"],
+                expected_test = ("TestPersesDashboardImportDockerIsolated" if path.endswith("native_test.go")
+                                 else "TestPersesRuntimeSmokeDockerIsolated")
+                self.assertEqual([expected_test],
                                  component["required_test_names"])
         self.assertEqual([], coverage_module.resolve_native_checks(
             ["internal/application/manifest.go"], current))
+
+    def test_perses_dashboard_producer_selects_runtime_import_gate(self):
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        for path in ("internal/application/runtime_postgres.go",
+                     "internal/metrics/perses_dashboard_provision.go",
+                     "internal/metrics/perses_dashboard_provision_test.go",
+                     "internal/metrics/perses_dashboard_provision_native_test.go"):
+            with self.subTest(path=path):
+                self.assertEqual(["native/docker/perses-runtime-smoke"],
+                                 coverage_module.resolve_native_checks([path], current))
+        component = next(row for row in current["components"]
+                         if row["path"] == "internal/metrics/perses_dashboard_provision_native_test.go")
+        self.assertEqual(["TestPersesDashboardImportDockerIsolated"],
+                         component["required_test_names"])
 
     def test_application_observability_source_and_test_select_both_gates(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
