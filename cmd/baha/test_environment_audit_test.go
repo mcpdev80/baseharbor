@@ -20,8 +20,9 @@ import (
 // parses the file and walks every function body, including if-guarded,
 // closure-wrapped and deferred raw os.Setenv calls. Each mutation must carry a
 // paired restore for the same key within the same function: t.Setenv(key,
-// value) restores at the test boundary, while a LookupEnv presence branch must
-// defer Setenv(previous) or Unsetenv as appropriate. The two package fixture
+// value) restores at the test boundary, while LookupEnv must capture the
+// original state before mutation and its presence branch must defer
+// Setenv(previous) or Unsetenv as appropriate. The two package fixture
 // helpers are covered only by the verified TestMain restore that encloses them.
 // A call inside a restore branch is the restore itself, not a mutation needing
 // its own pair. Unpaired calls fail the build.
@@ -143,6 +144,21 @@ func TestLookupEnvUnconditionalRestore(t *testing.T) {
 	}()
 }
 `
+	lookupEnvAfterMutation := filepath.Join(root, "lookupenv_after_mutation_test.go")
+	const lookupEnvAfterMutationSource = `package fixture
+
+import "os"
+
+func TestLookupEnvAfterMutation() {
+	os.Setenv("BASEHARBOR_LOOKUP_AFTER_MUTATION", "value")
+	previous, present := os.LookupEnv("BASEHARBOR_LOOKUP_AFTER_MUTATION")
+	if present {
+		defer os.Setenv("BASEHARBOR_LOOKUP_AFTER_MUTATION", previous)
+	} else {
+		defer os.Unsetenv("BASEHARBOR_LOOKUP_AFTER_MUTATION")
+	}
+}
+`
 	unrelatedFuncRestore := filepath.Join(root, "unrelated_func_restore_test.go")
 	const unrelatedFuncRestoreSource = `package fixture
 
@@ -239,6 +255,7 @@ func TestTSetenv(t *testing.T) {
 		{deferGetenv, deferGetenvSource, false},
 		{lookupEnvBranch, lookupEnvBranchSource, true},
 		{lookupEnvUnconditionalRestore, lookupEnvUnconditionalRestoreSource, false},
+		{lookupEnvAfterMutation, lookupEnvAfterMutationSource, false},
 		{unrelatedFuncRestore, unrelatedFuncRestoreSource, false},
 		{pairedDeferClosure, pairedDeferClosureSource, true},
 		{pairedCleanup, pairedCleanupSource, true},
@@ -330,7 +347,9 @@ func assertRawSetenvCallsInSourceHaveRestoresWithInherited(t testReporter, path 
 		presenceCaptured := localLookupPresenceKeys(decl)
 		restores := restoreKeysInFunction(decl, variableCaptured, presenceCaptured)
 		for key := range inherited[decl.Name.Name] {
-			restores[key] = true
+			if _, ok := restores[key]; !ok {
+				restores[key] = token.NoPos
+			}
 		}
 		checkRawSetenvCallsInBlock(t, fileSet, path, decl.Body, restores, false, nil, decl, fileCaptured)
 	}
@@ -442,7 +461,8 @@ func hasRestoreBranchBefore(decl *ast.FuncDecl, key string, before token.Pos) bo
 		branch, ok := node.(*ast.IfStmt)
 		if ok && branch.Pos() < before {
 			branchKey, valid := lookupEnvRestoreBranch(branch, values, presence, true)
-			found = found || valid && branchKey == key
+			captureAt := lookupEnvCapturePositionForBranch(decl, branch, true)
+			found = found || valid && branchKey == key && captureAt != token.NoPos && captureAt < branch.Pos()
 		}
 		return true
 	})
@@ -488,21 +508,21 @@ func calledFromTestFunction(files []string, sources map[string]string, name stri
 // checkRawSetenvCalls walks a block for raw os.Setenv mutations. The inRestore
 // flag marks whether the block sits inside a deferred or cleanup closure: a
 // call there is the restore itself rather than a mutation needing one.
-func checkRawSetenvCalls(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]bool, inRestore bool, decl *ast.FuncDecl, fileCaptured map[string]string) {
+func checkRawSetenvCalls(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]token.Pos, inRestore bool, decl *ast.FuncDecl, fileCaptured map[string]string) {
 	t.Helper()
 	checkRawSetenvCallsInBlock(t, fileSet, path, block, restores, inRestore, nil, decl, fileCaptured)
 }
 
 // checkRawSetenvCallsInBlock walks a block; closure records the innermost
 // enclosing function literal so a captured-variable restore can be resolved.
-func checkRawSetenvCallsInBlock(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]bool, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
+func checkRawSetenvCallsInBlock(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]token.Pos, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
 	t.Helper()
 	for _, statement := range block.List {
 		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, statement, restores, inRestore, closure, decl, fileCaptured)
 	}
 }
 
-func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, path string, stmt ast.Stmt, restores map[string]bool, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
+func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, path string, stmt ast.Stmt, restores map[string]token.Pos, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
 	t.Helper()
 	if stmt == nil {
 		return
@@ -571,7 +591,7 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 	}
 }
 
-func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path string, expr ast.Expr, restores map[string]bool, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
+func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path string, expr ast.Expr, restores map[string]token.Pos, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
 	t.Helper()
 	if expr == nil {
 		return
@@ -600,15 +620,18 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 				t.Errorf("%s:%d: raw os.Setenv(%q, ...) is not a paired restore form: its value argument does not resolve the previous value of the same key", path, position.Line, key)
 				return
 			}
+			restoreAt, paired := restores[key]
 			if inRestore {
-				if wellFormedRestore(value) || (restores[key] && restoresPreviousValue(value, closure, decl, fileCaptured)) {
+				if wellFormedRestore(value) || (paired && restoresPreviousValue(value, closure, decl, fileCaptured)) {
 					return
 				}
 				t.Errorf("%s:%d: deferred os.Setenv(%q, ...) does not preserve prior presence; use a LookupEnv Setenv/Unsetenv restore branch", path, position.Line, key)
 				return
 			}
-			if !inRestore && !restores[key] {
+			if !paired {
 				t.Errorf("%s:%d: raw os.Setenv(%q, ...) has no paired restore (t.Setenv, defer os.Setenv or defer os.Unsetenv)", path, position.Line, key)
+			} else if restoreAt != token.NoPos && restoreAt >= value.Pos() {
+				t.Errorf("%s:%d: raw os.Setenv(%q, ...) is not preceded by its original-state capture and reachable restore", path, position.Line, key)
 			}
 			// A validated restore call has no nested mutation to inspect. A
 			// constant-valued Setenv is a mutation, so walk its arguments too.
@@ -703,8 +726,8 @@ func localLookupPresenceKeys(decl *ast.FuncDecl) map[string]string {
 
 // restoreKeysInFunction collects environment keys restored within this
 // function through t.Setenv or a LookupEnv presence branch.
-func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCaptured map[string]string) map[string]bool {
-	restores := map[string]bool{}
+func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCaptured map[string]string) map[string]token.Pos {
+	restores := map[string]token.Pos{}
 	var inspect func(node ast.Node) bool
 	inspect = func(node ast.Node) bool {
 		switch value := node.(type) {
@@ -712,7 +735,7 @@ func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCapture
 			if isSetenvNamedCall(value.Call, "os", "Unsetenv") {
 				key := stringLiteral(value.Call.Args[0])
 				if !hasLookupEnvPresence(presenceCaptured, key) {
-					markKey(restores, value.Call)
+					markUncapturedRestore(restores, key)
 				}
 				return false
 			}
@@ -722,7 +745,7 @@ func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCapture
 				// other teardown logic the closure performs. An inline bare
 				// mutation like func() { os.Setenv(k, "value"); os.Exit(0) }()
 				// is not a capture and never counts.
-				markRestoreClosureKeys(restores, lit, variableCaptured, presenceCaptured)
+				markRestoreClosureKeys(restores, lit, decl, variableCaptured, presenceCaptured)
 				return false
 			}
 			// A deferred closure with any other shape is not a paired restore;
@@ -730,7 +753,9 @@ func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCapture
 			return false
 		case *ast.IfStmt:
 			if key, valid := lookupEnvRestoreBranch(value, variableCaptured, presenceCaptured, true); valid {
-				restores[key] = true
+				if captureAt := lookupEnvCapturePositionForBranch(decl, value, true); captureAt != token.NoPos {
+					markRestorePosition(restores, key, captureAt)
+				}
 				return false
 			}
 			inspect(value.Init)
@@ -799,7 +824,7 @@ func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCapture
 				// closure rule above. Uncaptured inline mutations never count.
 				for _, arg := range value.Args {
 					if lit, ok := arg.(*ast.FuncLit); ok {
-						markRestoreClosureKeys(restores, lit, variableCaptured, presenceCaptured)
+						markRestoreClosureKeys(restores, lit, decl, variableCaptured, presenceCaptured)
 					}
 				}
 				return false
@@ -1339,15 +1364,79 @@ func isCleanupCall(call *ast.CallExpr) bool {
 // markRestoreClosureKeys recognizes LookupEnv presence branches in deferred or
 // cleanup closures. A captured value by itself is insufficient because it
 // cannot distinguish an absent variable from an empty one.
-func markRestoreClosureKeys(restores map[string]bool, lit *ast.FuncLit, variableCaptured, presenceCaptured map[string]string) {
+func markRestoreClosureKeys(restores map[string]token.Pos, lit *ast.FuncLit, decl *ast.FuncDecl, variableCaptured, presenceCaptured map[string]string) {
 	// A closure restore is accepted only when presence selects Setenv(previous)
 	// or Unsetenv. A captured value by itself cannot restore prior absence.
 	for _, statement := range lit.Body.List {
 		if conditional, ok := statement.(*ast.IfStmt); ok {
 			if key, valid := lookupEnvRestoreBranch(conditional, variableCaptured, presenceCaptured, false); valid {
-				restores[key] = true
+				if captureAt := lookupEnvCapturePositionForBranch(decl, conditional, false); captureAt != token.NoPos {
+					markRestorePosition(restores, key, captureAt)
+				}
 			}
 		}
+	}
+}
+
+func lookupEnvCapturePositionForBranch(decl *ast.FuncDecl, branch *ast.IfStmt, deferred bool) token.Pos {
+	if decl == nil || decl.Body == nil {
+		return token.NoPos
+	}
+	present, ok := branch.Cond.(*ast.Ident)
+	if !ok || len(branch.Body.List) != 1 || branch.Else == nil {
+		return token.NoPos
+	}
+	setenv := restoreBranchCall(branch.Body.List[0], deferred)
+	if !isSetenvNamedCall(setenv, "os", "Setenv") || len(setenv.Args) != 2 {
+		return token.NoPos
+	}
+	previous, ok := setenv.Args[1].(*ast.Ident)
+	if !ok || previous.Name == "_" {
+		return token.NoPos
+	}
+	key := stringLiteral(setenv.Args[0])
+	var captureAt token.Pos
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
+		if !ok || assign.Tok != token.DEFINE || len(assign.Lhs) < 2 || len(assign.Rhs) != 1 {
+			return true
+		}
+		value, valueOK := assign.Lhs[0].(*ast.Ident)
+		presence, presenceOK := assign.Lhs[1].(*ast.Ident)
+		call, callOK := assign.Rhs[0].(*ast.CallExpr)
+		if !valueOK || !presenceOK || !callOK || value.Name != previous.Name || presence.Name != present.Name || len(call.Args) != 1 {
+			return true
+		}
+		selector, selectorOK := call.Fun.(*ast.SelectorExpr)
+		if selectorOK && selector.Sel.Name == "LookupEnv" && stringLiteral(call.Args[0]) == key &&
+			(captureAt == token.NoPos || call.Pos() < captureAt) {
+			captureAt = call.Pos()
+		}
+		return true
+	})
+	if captureAt == token.NoPos || captureAt >= branch.Pos() {
+		return token.NoPos
+	}
+	return captureAt
+}
+
+func markRestorePosition(restores map[string]token.Pos, key string, position token.Pos) {
+	if key == "" || position == token.NoPos {
+		return
+	}
+	if current, ok := restores[key]; !ok || current == token.NoPos || position < current {
+		restores[key] = position
+	}
+}
+
+func markUncapturedRestore(restores map[string]token.Pos, key string) {
+	if key == "" {
+		return
+	}
+	if _, ok := restores[key]; !ok {
+		// Preserve the established fixture form that explicitly cleans a
+		// temporary key to absent without claiming a LookupEnv capture.
+		restores[key] = token.NoPos
 	}
 }
 
@@ -1414,10 +1503,10 @@ func singleCallStatement(statement ast.Stmt) *ast.CallExpr {
 	return nil
 }
 
-func markKey(restores map[string]bool, call *ast.CallExpr) {
+func markKey(restores map[string]token.Pos, call *ast.CallExpr) {
 	if len(call.Args) > 0 {
 		if key := stringLiteral(call.Args[0]); key != "" {
-			restores[key] = true
+			markRestorePosition(restores, key, call.Pos())
 		}
 	}
 }
