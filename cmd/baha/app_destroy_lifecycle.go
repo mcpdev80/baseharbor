@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/devaccess"
+	"github.com/mcpdev80/baseharbor/internal/evidence"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	logsprovider "github.com/mcpdev80/baseharbor/internal/logs"
 	"github.com/mcpdev80/baseharbor/internal/machine"
@@ -89,6 +91,12 @@ func finishUninitializedRepositoryDestroy(ctx context.Context, target deployment
 		return false, err
 	}
 	applicationIDs := applicationDestroyIdentityIDs(selection.Manifest, snapshot)
+	// A repository identity is itself an owner claim, even when Target has no
+	// current deployment or registry row. Route that case through the normal
+	// destroy verifier so a missing never-delivered proof remains fail-closed.
+	if snapshot.PreviouslyRegistered || len(applicationIDs) != 0 {
+		return false, nil
+	}
 	records, warnings, err := deployment.ListDeploymentsForDisplay(target.Name)
 	if err != nil || len(warnings) != 0 {
 		// A damaged deployment inventory must keep using the normal recovery path;
@@ -130,6 +138,68 @@ func finishUninitializedRepositoryDestroy(ctx context.Context, target deployment
 	fmt.Fprintln(out, "Application already absent")
 	fmt.Fprintln(out, "  "+detail)
 	return true, nil
+}
+
+// applicationDestroyAuditCompletesNoRecord is a read-only retry witness for a
+// confirmed full destroy. The ordinary destroy route appends this exact audit
+// event only after runtime, providers, application state, and the deployment
+// record have all been removed successfully. The latest audited event for this
+// exact identity must still be that completion; any later audited lifecycle
+// event supersedes it. A live or damaged deployment record is checked separately
+// and can never be pardoned by this event. This receipt authorizes only a no-op.
+func applicationDestroyAuditCompletesNoRecord(resolved resolvedApplication) (bool, error) {
+	if _, err := deployment.LoadDeploymentRecord(resolved.DeploymentIdentity); err == nil {
+		return false, nil
+	} else if state, ok := deployment.DeploymentRecordState(err); !ok || (state.Kind != "incomplete" && state.Kind != "missing") {
+		// A corrupt, foreign, or otherwise unreadable record is not an absent
+		// record and must never be pardoned by an older successful destroy.
+		return false, nil
+	}
+	events, err := evidence.Load(resolved.TargetStateRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("verify prior application destroy audit: %w", err)
+	}
+	return latestSuccessfulApplicationDestroyAudit(events, resolved), nil
+}
+
+func latestSuccessfulApplicationDestroyAudit(events []evidence.AuditEvent, resolved resolvedApplication) bool {
+	var latest *evidence.AuditEvent
+	for i := range events {
+		event := &events[i]
+		if event.Target == resolved.Target.Name &&
+			event.Application == resolved.Manifest.Name &&
+			event.ApplicationID == resolved.Manifest.ApplicationID &&
+			event.Environment == resolved.Manifest.Environment &&
+			event.DeploymentID == resolved.DeploymentIdentity.DeploymentID {
+			latest = event
+		}
+	}
+	if latest == nil || !validAuditOperationID(latest.ID) || !validAuditCorrelationID(latest.CorrelationID) {
+		return false
+	}
+	return latest.Operation == "destroy" && latest.Outcome == "success" &&
+		latest.LifecycleResult == "success" && latest.VerificationResult == "ownership verified" &&
+		latest.Ownership == "baseharbor" &&
+		latest.Detail == "BaseHarbor-owned application runtime resources and state removed"
+}
+
+func validAuditOperationID(value string) bool {
+	if len(value) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+func validAuditCorrelationID(value string) bool {
+	if len(value) != 24 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }
 
 func newApplicationDestroyExecution(ctx context.Context, store application.Store, args []string, out, errOut io.Writer) (*applicationDestroyExecution, error) {

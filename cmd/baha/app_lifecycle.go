@@ -413,6 +413,16 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 		return err
 	}
 	defer unlock()
+	if execution.fullReset {
+		completed, err := applicationDestroyAuditCompletesNoRecord(execution.resolved)
+		if err != nil {
+			return err
+		}
+		if completed {
+			fmt.Fprintln(out, "Application already destroyed. No changes were made.")
+			return nil
+		}
+	}
 	if !execution.fullReset {
 		return execution.retireRuntimePreservingData(ctx, out)
 	}

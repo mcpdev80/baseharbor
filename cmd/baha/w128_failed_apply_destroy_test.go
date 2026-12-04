@@ -14,6 +14,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/delivery"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/evidence"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -275,12 +276,74 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 		t.Fatal("destroy left the application state directory behind")
 	}
 
-	// (6) A second destroy is idempotent (rc=0), the state an operator who
-	// retries after the failed apply must be able to reach.
+	// (6) A second real CLI destroy is a read-only no-op, backed by the exact
+	// latest successful destroy audit event. It must not rewrite registry state.
+	registryAfterDestroy, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatalf("read provider registry before idempotent retry: %v", err)
+	}
 	out.Reset()
 	errOut.Reset()
-	if err := executeApplicationDestroyLifecycle(destroyOperatorContextWithConsent(resolved), application.DefaultStore(), []string{"--yes"}, &out, &errOut); err != nil {
+	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "destroy", "--yes"}, &out, &errOut); err != nil {
 		t.Fatalf("second destroy must be idempotent, got: %v\noutput:\n%s%s", err, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "Application already destroyed. No changes were made.") {
+		t.Fatalf("second destroy must report the verified no-op: %s", out.String())
+	}
+	registryAfterRetry, err := os.ReadFile(registryPath)
+	if err != nil || !bytes.Equal(registryAfterDestroy, registryAfterRetry) {
+		t.Fatalf("idempotent destroy changed provider registry: read=%v", err)
+	}
+}
+
+func TestApplicationDestroyAuditNoOpRequiresLatestExactSuccessfulEvent(t *testing.T) {
+	resolved := resolvedApplication{
+		Target: deployment.ResolvedTarget{Name: "docker-dev"},
+		Manifest: application.Manifest{
+			Name: "demo", Environment: "dev", ApplicationID: "11111111-1111-4111-8111-111111111111",
+		},
+		DeploymentIdentity: deployment.DeploymentIdentity{
+			Target: "docker-dev", Application: "demo", Environment: "dev",
+			ApplicationID: "11111111-1111-4111-8111-111111111111", DeploymentID: "22222222-2222-4222-8222-222222222222",
+		},
+	}
+	newEvent := func(target, applicationID, environment, deploymentID, operation, outcome, verification, detail string) evidence.AuditEvent {
+		event := evidence.NewAuditEvent(context.Background(), target, "demo", environment, operation, outcome)
+		event.ApplicationID = applicationID
+		event.DeploymentID = deploymentID
+		event.LifecycleResult = outcome
+		event.VerificationResult = verification
+		event.Ownership = "baseharbor"
+		event.Detail = detail
+		return event
+	}
+	destroy := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
+		"destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
+	apply := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
+		"apply", "success", "verified", "desired application state converged and verified")
+	validate := newEvent("docker-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
+		"validate", "success", "verified", "application intent validated")
+	foreign := newEvent("podman-dev", resolved.Manifest.ApplicationID, "dev", resolved.DeploymentIdentity.DeploymentID,
+		"destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
+	wrongApp := newEvent("docker-dev", "33333333-3333-4333-8333-333333333333", "dev", resolved.DeploymentIdentity.DeploymentID,
+		"destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
+	tests := []struct {
+		name   string
+		events []evidence.AuditEvent
+		want   bool
+	}{
+		{name: "identical selection and current successful destroy", events: []evidence.AuditEvent{destroy}, want: true},
+		{name: "foreign target does not prove selected destroy", events: []evidence.AuditEvent{foreign}, want: false},
+		{name: "foreign application ID does not prove selected destroy", events: []evidence.AuditEvent{wrongApp}, want: false},
+		{name: "new apply activity supersedes older destroy", events: []evidence.AuditEvent{destroy, apply}, want: false},
+		{name: "new validation activity cannot be pardoned by old destroy", events: []evidence.AuditEvent{destroy, validate}, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := latestSuccessfulApplicationDestroyAudit(tt.events, resolved); got != tt.want {
+				t.Fatalf("latest successful destroy match = %t, want %t", got, tt.want)
+			}
+		})
 	}
 }
 
