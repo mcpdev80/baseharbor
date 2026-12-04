@@ -138,6 +138,46 @@ func TestBrokenPipeErrorIsSilent(t *testing.T) {
 	}
 }
 
+func TestUnknownCommandUnderRunnableParentFailsExit2(t *testing.T) {
+	// baha <garbage> must still fail with exit code 2 plus guidance even though the
+	// real root carries a Run func alongside children.
+	var out bytes.Buffer
+	err := runWithIOAsTestOperator(context.Background(), []string{"garbage-not-here"}, &out, &out)
+	var usage *cli.UsageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("expected UsageError, got %T: %v", err, err)
+	}
+	if cli.ExitCode(err) != 2 {
+		t.Fatalf("expected exit code 2, got %d", cli.ExitCode(err))
+	}
+}
+
+func TestRootHasRunAndChildrenContractSatisfied(t *testing.T) {
+	// The runnable-parent guard rejects a Command with both children and a Run
+	// func. The real root carries both, so its dispatch must route through the
+	// guard rather than being treated as a leaf. This test asserts that the
+	// root's unknown-command path still yields a UsageError (exit 2), not a
+	// direct-run panic or a generic "does not accept arguments" message.
+	var out bytes.Buffer
+	err := runWithIOAsTestOperator(context.Background(), []string{"nope-not-real"}, &out, &out)
+	var usage *cli.UsageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("expected UsageError under runnable root, got %T: %v", err, err)
+	}
+	if strings.Contains(err.Error(), "does not accept arguments") {
+		t.Fatalf("runnable-parent unknown command fell through to generic argument error: %v", err)
+	}
+}
+
+func TestBlankUsageHintDoesNotReachRendererSilently(t *testing.T) {
+	// A trimmed-empty UsageError hint must never render as visible "Next:" noise.
+	var out bytes.Buffer
+	formatCLIError(&out, &cli.UsageError{Message: "unknown command", Hint: "   "})
+	if strings.Contains(out.String(), "Next:") {
+		t.Fatalf("whitespace-only hint reached the renderer: %q", out.String())
+	}
+}
+
 func TestUnknownCommandSuggestsNearestMatch(t *testing.T) {
 	var out bytes.Buffer
 	err := runWithIOAsTestOperator(context.Background(), []string{"statsu"}, &out, &out)

@@ -316,7 +316,7 @@ func mustResolveOperatorAuthBoundaryConfig(t *testing.T, environment string) ope
 // so the test can drive the headless PKCE completion through operatorauth.Login.
 // This is the production trust path: discovery trusts the managed CA resolved
 // through the --ca/EnvTrustFile gate, never an injected client.
-func startManagedOperatorOIDCServer(t *testing.T) string {
+func startManagedOperatorOIDCServer(t *testing.T, groups ...string) string {
 	t.Helper()
 	idKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -388,13 +388,17 @@ func startManagedOperatorOIDCServer(t *testing.T) string {
 				return
 			}
 			now := time.Now()
-			idToken := signTestIDToken(t, idKey, map[string]any{
+			claims := map[string]any{
 				"iss": issuer,
 				"sub": "managed-headless-operator",
 				"aud": "baseharbor-cli",
 				"exp": now.Add(10 * time.Minute).Unix(),
 				"iat": now.Add(-time.Minute).Unix(),
-			})
+			}
+			if len(groups) > 0 {
+				claims["groups"] = groups
+			}
+			idToken := signTestIDToken(t, idKey, claims)
 			writeOIDCResponse(w, map[string]any{
 				"access_token": "opaque-access-token",
 				"token_type":   "Bearer",

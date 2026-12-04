@@ -103,12 +103,20 @@ renders; they never consult a second parallel source of truth.
   `--tail` with `--json` is the bounded machine form. Managed (Loki) collection
   is reported explicitly with its machine result instead of a silent reroute.
 - `baha app exec [--app NAME] [-e ENV|--environment ENV] [COMPONENT | -c NAME] [COMMAND [ARG...]]`
-  opens the default shell when no command is given (same as `baha app shell`).
+  and `baha app shell [COMPONENT]` use the same guided execution path. With no
+  command, `exec` opens the default shell (same as `baha app shell`).
   Put selector options before the command; once `COMMAND` starts, its remaining
   arguments, including flags such as Python's `-c`, pass through unchanged.
   `--cmd` remains the separate form for one string run through the workload's
   POSIX shell. Positional commands remain direct argv and preserve their exit
   status.
+
+  The child's exit status passes through unchanged, including `1` and `2`
+  (card 0428-322). A child can return these values, so the process status alone
+  does not identify the failure class: a CLI usage error remains a
+  `UsageError`, while a child failure is presented with its workload status.
+  Their diagnostics and command context distinguish the failures; the numeric
+  codes can overlap. `baha app shell` follows the same contract.
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` lists only the
   application's own URLs and the GUI URLs of its bound app/shared services,
   each with its verified/unverified accessibility. Nothing is guessed, invented
