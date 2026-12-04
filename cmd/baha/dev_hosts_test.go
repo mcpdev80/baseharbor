@@ -16,21 +16,16 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/localhosts"
 )
 
-func TestEnsureUnprivilegedSudoAvailableSkipsWhenRoot(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("root skips the sudo prerequisite")
-	}
-	if err := ensureUnprivilegedSudoAvailable(); err != nil {
-		t.Fatalf("root should skip the sudo prerequisite, got: %v", err)
+func TestEnsureUnprivilegedSudoAvailableAllowsRootWithoutSudo(t *testing.T) {
+	t.Setenv("PATH", "")
+	if err := ensureUnprivilegedSudoAvailable(0); err != nil {
+		t.Fatalf("a root caller requires no sudo executable, got: %v", err)
 	}
 }
 
 func TestEnsureUnprivilegedSudoAvailableFailsWithoutSudo(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root skips the sudo prerequisite; require a non-root user")
-	}
 	t.Setenv("PATH", "")
-	err := ensureUnprivilegedSudoAvailable()
+	err := ensureUnprivilegedSudoAvailable(1000)
 	if err == nil {
 		t.Fatal("expected a prerequisite error when sudo is not on PATH")
 	}
