@@ -19,6 +19,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	runtimecontract "github.com/mcpdev80/baseharbor/internal/runtime/contract"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 )
@@ -48,17 +49,34 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	m = application.WithSQLInstances(m, "primary")
 	m = application.WithWorkloadComponents(m, "api")
 	m = application.WithMetricsSource(m, "application", "api", 8080, "/metrics")
+	foreign := m
+	foreign.Name = "foreign-perses-target"
+	const namespace = "perses-dashboard-import"
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve canonical Keycloak provider placement: %v", err)
+	}
+	keycloakNetwork, err := application.IdentityProviderNetworkNameForPlacement(m, namespace, placement)
+	if err != nil {
+		t.Fatalf("resolve canonical Keycloak provider network: %v", err)
+	}
+	foreignPlacement, err := application.ResolveProviderPlacement(foreign, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve foreign Keycloak provider placement: %v", err)
+	}
+	foreignNetwork, err := application.IdentityProviderNetworkNameForPlacement(foreign, namespace, foreignPlacement)
+	if err != nil {
+		t.Fatalf("resolve foreign Keycloak provider network: %v", err)
+	}
 	keycloakSource := observability.MetricsSource{
 		ID: "keycloak:bh-own-target-core", Provider: capability.ProviderKeycloak,
 		Class: observability.SourcePlatformProvider, Scope: capability.ScopeShared, OwnerApplication: m.Name,
-		Network: "bh-local-shared_default", Target: "keycloak:9000", Path: "/metrics", Scheme: "http",
+		Network: keycloakNetwork, Target: "keycloak:9000", Path: "/metrics", Scheme: "http",
 	}
-	foreign := m
-	foreign.Name = "foreign-perses-target"
 	foreignKeycloakSource := keycloakSource
 	foreignKeycloakSource.ID = "keycloak:bh-foreign-target-core"
 	foreignKeycloakSource.OwnerApplication = foreign.Name
-	foreignKeycloakSource.Network = "bh-foreign-target-shared_default"
+	foreignKeycloakSource.Network = foreignNetwork
 	if err := observability.Update(keycloakSource); err != nil {
 		t.Fatalf("seed own Keycloak source: %v", err)
 	}
@@ -73,7 +91,45 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 			t.Fatalf("seed existing provider source %s: %v", source.ID, err)
 		}
 	}
-	store := application.Store{Root: state, Namespace: "perses-dashboard-import"}
+	store := application.Store{Root: state, Namespace: namespace}
+	runtime, err := runtimeprovider.Resolve(ctx)
+	if err != nil {
+		t.Fatalf("resolve isolated runtime provider: %v", err)
+	}
+	createdNetworks := make([]string, 0, 2)
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		for i := len(createdNetworks) - 1; i >= 0; i-- {
+			if err := runtime.RemoveManagedNetwork(cleanupCtx, createdNetworks[i]); err != nil {
+				t.Errorf("remove fixture-owned Keycloak provider network %q: %v", createdNetworks[i], err)
+			}
+		}
+	})
+	seenNetworks := make(map[string]struct{}, 2)
+	for _, network := range []string{keycloakNetwork, foreignNetwork} {
+		if _, seen := seenNetworks[network]; seen {
+			continue
+		}
+		seenNetworks[network] = struct{}{}
+		networkState, inspectErr := runtime.InspectNetwork(ctx, network)
+		if inspectErr != nil || networkState == runtimecontract.RuntimeNetworkStateInspectError {
+			t.Fatalf("inspect Keycloak provider network %q: state=%s error=%v", network, networkState, inspectErr)
+		}
+		switch networkState {
+		case runtimecontract.RuntimeNetworkStatePresent:
+			continue
+		case runtimecontract.RuntimeNetworkStateAbsent:
+			if err := runtime.EnsureManagedNetwork(ctx, network); err != nil {
+				t.Fatalf("ensure isolated Keycloak provider network %q: %v", network, err)
+			}
+			createdNetworks = append(createdNetworks, network)
+		case runtimecontract.RuntimeNetworkStateNotManaged:
+			t.Fatalf("Keycloak provider network %q exists without BaseHarbor connectivity ownership", network)
+		default:
+			t.Fatalf("unexpected Keycloak provider network state %q for %q", networkState, network)
+		}
+	}
 	issuer := serviceissuer.New(t)
 	trust, err := issuer.TrustBundle(ctx)
 	if err != nil {
@@ -122,10 +178,6 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	}
 	if expectedDashboard.Kind != "Dashboard" || expectedDashboard.Metadata.Name != "keycloak-identity" || expectedDashboard.Metadata.Project != PersesInfraProject || len(expectedDashboard.Spec) == 0 {
 		t.Fatalf("lifecycle projected an unexpected Dashboard resource: %s", projectedDashboard)
-	}
-	runtime, err := runtimeprovider.Resolve(ctx)
-	if err != nil {
-		t.Fatalf("resolve isolated runtime provider: %v", err)
 	}
 	if err := runtime.ConfigProject(ctx, files.Project, files.Compose, files.Env); err != nil {
 		t.Fatalf("validate Perses runtime compose: %v", err)
