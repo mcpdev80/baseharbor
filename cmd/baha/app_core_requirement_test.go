@@ -118,6 +118,7 @@ func TestCapabilityRemovalPreservesSharedProviderOwnerAndOtherApp(t *testing.T) 
 				Intent:          intent,
 				RuntimeProvider: resolved.Target.RuntimeProvider,
 			},
+			Observed: deployment.ObservedDeployment{State: "applying", Ready: false},
 		}
 		if err := deployment.SaveDeploymentRecord(record); err != nil {
 			t.Fatalf("save authoritative deployment for %s: %v", owner.manifest.Name, err)
@@ -141,10 +142,26 @@ func TestCapabilityRemovalPreservesSharedProviderOwnerAndOtherApp(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(registry.Instances) != 1 || len(registry.Bindings) != 1 || registry.Bindings[0].ApplicationID != second.ApplicationID {
-		t.Fatalf("shared ownership/consumer lost: %+v", registry)
+	if len(registry.Instances) != 1 || len(registry.Bindings) != 2 {
+		t.Fatalf("fixture must start with one shared instance and both consumers bound: %+v", registry)
 	}
 	sharedInstanceID := registry.Instances[0].ID
+	initialBindings := map[string]string{}
+	for _, binding := range registry.Bindings {
+		initialBindings[binding.ApplicationID] = binding.ProviderInstanceID
+	}
+	if initialBindings[first.ApplicationID] != sharedInstanceID || initialBindings[second.ApplicationID] != sharedInstanceID {
+		t.Fatalf("both consumers must share the same provider instance %q: %+v", sharedInstanceID, registry.Bindings)
+	}
+	first.Services.SQL = false
+	first = application.WithWorkloadComponents(first, "api")
+	if err := application.ReconcileReferenceProviderRegistryAt(resolved.TargetStateRoot, first); err != nil {
+		t.Fatal(err)
+	}
+	registry, err = store.Load()
+	if err != nil || len(registry.Instances) != 1 || registry.Instances[0].ID != sharedInstanceID || len(registry.Bindings) != 1 || registry.Bindings[0].ApplicationID != second.ApplicationID || registry.Bindings[0].ProviderInstanceID != sharedInstanceID {
+		t.Fatalf("first capability removal lost the other shared consumer: %+v %v", registry, err)
+	}
 	second.Services.SQL = false
 	second = application.WithWorkloadComponents(second, "api")
 	if err := application.ReconcileReferenceProviderRegistryAt(resolved.TargetStateRoot, second); err != nil {
