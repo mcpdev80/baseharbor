@@ -3013,58 +3013,82 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
             trusted_source = 'cmd/baha/deployment_record.go'
             trusted_file = root / trusted_source
             original = trusted_file.read_text()
-            git('checkout', '-qb', 'trusted-binding-only', base)
-            trusted_file.write_text(original + '\n// candidate fixture retains this trusted route.\n')
-            git('add', trusted_source)
-            git('commit', '-qm', 'change existing trusted source')
-            trusted_head = git_rev_parse(root, 'HEAD')
-            trusted_plan = planner.plan(
-                exact_diff(trusted_head), requirements, mapping,
-                repository=str(root), context_repository='mcpdev80/baseharbor',
-                context_target_branch='develop', candidate_coverage=trusted)
+            def build_candidate_plan(name, *, include_source, rows=()):
+                git('checkout', '-qb', name, base)
+                trusted_file.write_text(
+                    original + '\n// candidate fixture retains this trusted route.\n')
+                changed = [trusted_source]
+                if include_source:
+                    source = root / source_path
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_text(
+                        'package applicationbackup\n\n'
+                        'import "testing"\n\n'
+                        'func TestWorkloadVolumesAssertedInRecoveryManifest(t *testing.T) { t.Helper() }\n')
+                    changed.append(source_path)
+                candidate = copy.deepcopy(trusted)
+                if rows:
+                    candidate['components'].extend(copy.deepcopy(list(rows)))
+                    catalog = root / 'scripts/pr-gate-coverage.json'
+                    catalog.write_text(json.dumps(candidate, indent=2) + '\n')
+                    changed.append('scripts/pr-gate-coverage.json')
+                git('add', *changed)
+                git('commit', '-qm', name)
+                head = git_rev_parse(root, 'HEAD')
+                candidate_catalog = json.loads(
+                    git('show', f'{head}:scripts/pr-gate-coverage.json'))
+                return head, candidate_catalog, planner.plan(
+                    exact_diff(head), requirements, mapping,
+                    repository=str(root), context_repository='mcpdev80/baseharbor',
+                    context_target_branch='develop', candidate_coverage=candidate_catalog)
+
+            trusted_head, _, trusted_plan = build_candidate_plan(
+                'trusted-binding-only', include_source=False)
+            self.assertEqual(trusted_head, trusted_plan['head_sha'])
             self.assertEqual('resolved', trusted_plan['coverage_status'], trusted_plan)
             self.assertEqual(['atomic/docker/lifecycle'], trusted_plan['selected_gates'])
 
-            git('checkout', '-qb', '1860-forward-registration', base)
-            trusted_file.write_text(original + '\n// candidate fixture retains this trusted route.\n')
-            source = root / source_path
-            source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_text(
-                'package applicationbackup\n\n'
-                'import "testing"\n\n'
-                'func TestWorkloadVolumesAssertedInRecoveryManifest(t *testing.T) { t.Helper() }\n')
-            candidate = copy.deepcopy(trusted)
-            candidate['components'].append(new_row)
-            catalog = root / 'scripts/pr-gate-coverage.json'
-            catalog.write_text(json.dumps(candidate, indent=2) + '\n')
-            git('add', trusted_source, source_path, 'scripts/pr-gate-coverage.json')
-            git('commit', '-qm', 'register exact 1860 candidate source')
-            candidate_sha = git_rev_parse(root, 'HEAD')
+            no_row_head, _, no_row_plan = build_candidate_plan(
+                '1860-test-without-row', include_source=True)
+            self.assertEqual(no_row_head, no_row_plan['head_sha'])
+            self.assertEqual('resolved', no_row_plan['coverage_status'], no_row_plan)
+            self.assertEqual([], no_row_plan['unresolved_coverage'])
+            self.assertTrue(no_row_plan['package_validation_required'])
+            self.assertEqual(trusted_plan['selected_gates'], no_row_plan['selected_gates'])
+
+            candidate_sha, candidate_catalog, candidate_result = build_candidate_plan(
+                '1860-forward-registration', include_source=True, rows=[new_row])
             self.assertEqual(0, subprocess.run(
                 ['git', '-C', str(root), 'cat-file', '-e',
                  f'{candidate_sha}:{source_path}'], capture_output=True).returncode)
-            candidate_catalog = json.loads(
-                git('show', f'{candidate_sha}:scripts/pr-gate-coverage.json'))
             self.assertEqual(new_row, next(
                 row for row in candidate_catalog['components']
                 if row.get('id') == source_id))
-
-            candidate_plan = planner.plan(
-                exact_diff(candidate_sha), requirements, mapping,
-                repository=str(root), context_repository='mcpdev80/baseharbor',
-                context_target_branch='develop', candidate_coverage=candidate_catalog)
-            self.assertEqual(candidate_sha, candidate_plan['head_sha'])
-            self.assertEqual('resolved', candidate_plan['coverage_status'], candidate_plan)
-            self.assertEqual([], candidate_plan['unresolved_coverage'])
-            self.assertFalse(candidate_plan['broad_required'])
-            self.assertTrue(candidate_plan['package_validation_required'])
+            self.assertEqual(candidate_sha, candidate_result['head_sha'])
+            self.assertEqual('resolved', candidate_result['coverage_status'], candidate_result)
+            self.assertEqual([], candidate_result['unresolved_coverage'])
+            self.assertFalse(candidate_result['broad_required'])
+            self.assertTrue(candidate_result['package_validation_required'])
             self.assertTrue(set(trusted_plan['selected_gates']).issubset(
-                candidate_plan['selected_gates']), candidate_plan)
+                candidate_result['selected_gates']), candidate_result)
             self.assertEqual({
                 'atomic/docker/lifecycle',
                 'atomic/docker/data-capabilities',
                 'atomic/podman/data-capabilities',
-            }, set(candidate_plan['selected_gates']))
+            }, set(candidate_result['selected_gates']))
+
+            with self.assertRaisesRegex(
+                    ValueError, 'source mappings must match an added or modified'):
+                build_candidate_plan('1860-ghost-row', include_source=False, rows=[new_row])
+            unchanged_row = {
+                'id': 'source.candidate_unchanged_cmd_baha_main_test_go',
+                'path': 'cmd/baha/main_test.go',
+                'surfaces': ['source.gate.atomic.docker.data.capabilities'],
+            }
+            with self.assertRaisesRegex(
+                    ValueError, 'source mappings must match an added or modified'):
+                build_candidate_plan('1860-unchanged-row', include_source=False,
+                                     rows=[unchanged_row])
 
     def test_new_cmd_entrypoint_and_sensitive_runtime_api_stay_fail_closed(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
