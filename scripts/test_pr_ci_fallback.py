@@ -95,16 +95,49 @@ class ConservativeFallbackTests(unittest.TestCase):
         self.assertFalse({'go-unit-tests', 'go-vet', 'go-build'} &
                          {row['id'] for row in result['required_validation_checks']})
 
+    def test_remote_consent_helper_uses_focused_plan(self):
+        path = 'scripts/ci-pr-remote-consent-runtime.sh'
+        result = planner.plan(changes(path), CATALOG, GATE_MAPPING)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual([], result['unresolved_coverage'])
+        self.assertFalse(result['broad_required'])
+        self.assertEqual([], result['selected_gates'])
+        self.assertEqual({
+            'pr-planner-tests', 'ci-policy', 'ci-executor-tests',
+            'receipt-execution-tests',
+        }, {row['id'] for row in result['required_validation_checks']})
+
+    def test_unregistered_github_action_remains_fail_closed(self):
+        result = planner.plan(
+            changes('.github/actions/unregistered/action.yml'), CATALOG, GATE_MAPPING)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertTrue(result['broad_required'])
+        self.assertIn('unknown impact for .github/actions/unregistered/action.yml',
+                      result['unresolved_coverage'])
+
     def test_same_pr_coverage_adds_a_precise_source_route(self):
-        catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        trusted_catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
         source = 'internal/coreupdate/ha_spilo_compose.go'
-        catalog['components'].append({
+        # This test models a source with no trusted-base owner. The integrated
+        # catalog may already contain the route (for example after #1891), so
+        # remove only this exact row from the planner's trusted input too.
+        trusted_catalog['components'] = [row for row in trusted_catalog['components']
+                                         if row.get('path') != source]
+        candidate_catalog = copy.deepcopy(trusted_catalog)
+        candidate_catalog['components'].append({
             'id': 'source.internal_coreupdate_ha_spilo_compose_go',
             'path': source,
             'surfaces': ['source.gate.atomic.docker.data.capabilities'],
         })
-        result = planner.plan(changes(source), CATALOG, GATE_MAPPING, candidate_coverage=catalog)
-        self.assertEqual('resolved', result['coverage_status'])
+        with tempfile.TemporaryDirectory() as directory:
+            fixture_root = Path(directory)
+            (fixture_root / 'pr-gate-coverage.json').write_text(
+                json.dumps(trusted_catalog))
+            shutil.copy2(ROOT / 'validate-pr-gate-coverage.py', fixture_root)
+            with patch.object(planner, 'ROOT', fixture_root):
+                result = planner.plan(changes(source), CATALOG, GATE_MAPPING,
+                                      candidate_coverage=candidate_catalog)
+        self.assertEqual('resolved', result['coverage_status'], result)
         self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
 
     def test_unknown_product_is_rejected_not_falled_back(self):
@@ -185,7 +218,10 @@ class ConservativeFallbackTests(unittest.TestCase):
         # while the required base plan stays untouched.
         deleted_source = 'internal/metrics/perses_dashboards_promql_test.go'
         sibling = 'internal/metrics/perses_dashboards_test.go'
-        diff = {'target_base_sha': 'a'*40, 'head_sha': 'b'*40, 'merge_base_sha': 'c'*40,
+        candidate_head = subprocess.run(
+            ['git', '-C', str(ROOT.parent), 'rev-parse', 'HEAD'],
+            capture_output=True, text=True, check=True).stdout.strip()
+        diff = {'target_base_sha': 'a'*40, 'head_sha': candidate_head, 'merge_base_sha': 'c'*40,
                 'integration_sha': 'd'*40, 'broad_required': False, 'reasons': [],
                 'changes': [{'status': 'deleted', 'path': deleted_source},
                             {'status': 'modified', 'path': sibling}]}
