@@ -89,6 +89,12 @@ func finishUninitializedRepositoryDestroy(ctx context.Context, target deployment
 		return false, err
 	}
 	applicationIDs := applicationDestroyIdentityIDs(selection.Manifest, snapshot)
+	// A repository identity is itself an owner claim, even when Target has no
+	// current deployment or registry row. Route that case through the normal
+	// destroy verifier so a missing never-delivered proof remains fail-closed.
+	if snapshot.PreviouslyRegistered || len(applicationIDs) != 0 {
+		return false, nil
+	}
 	records, warnings, err := deployment.ListDeploymentsForDisplay(target.Name)
 	if err != nil || len(warnings) != 0 {
 		// A damaged deployment inventory must keep using the normal recovery path;
