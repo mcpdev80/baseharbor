@@ -1538,33 +1538,6 @@
       ]
     },
     {
-      "id": "source.cmd_baha_shared_core_dedup_runtime_test_go",
-      "path": "cmd/baha/shared_core_dedup_runtime_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_test_environment_audit_test_go",
-      "path": "cmd/baha/test_environment_audit_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal_telemetry_otlp_test_go",
-      "path": "internal/telemetry/otlp_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "runtime.podman-service-stop",
       "path": "internal/runtime/service_stop.go",
       "surfaces": [
