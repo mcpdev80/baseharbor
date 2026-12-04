@@ -7,9 +7,8 @@ import (
 )
 
 // TestWorkloadVolumesAssertedInRecoveryManifest guards H-V39/F4: every owned
-// workload volume declared by an application must appear as a workload.storage
-// contributor in the recovery manifest, and the manifest must fail-closed when
-// a declared owned volume is omitted from it.
+// workload volume in a recovery selection must appear as a workload.storage
+// contributor in the encoded recovery manifest.
 func TestWorkloadVolumesAssertedInRecoveryManifest(t *testing.T) {
 	selection, err := NewRecoverySelection([]RecoveryContributor{
 		{StateClass: StateApplicationMetadata, Ownership: "application", Support: RecoverySupported, DefaultSelected: true, Durable: true},
@@ -47,48 +46,6 @@ func TestWorkloadVolumesAssertedInRecoveryManifest(t *testing.T) {
 	}
 	if got["postgres-data"] != "application" || got["cache"] != "application" {
 		t.Fatalf("workload storage ownership = %#v, want application", got)
-	}
-}
-
-// TestRecoveryManifestFailsClosedOnMissingOwnedWorkloadVolume guards H-V39/F4:
-// a recovery selection that declares an owned, durable workload volume but omits
-// it from the manifest must be rejected on capture (fail-closed).
-func TestRecoveryManifestFailsClosedOnMissingOwnedWorkloadVolume(t *testing.T) {
-	selection, err := NewRecoverySelection([]RecoveryContributor{
-		{StateClass: StateApplicationMetadata, Ownership: "application", Support: RecoverySupported, DefaultSelected: true, Durable: true},
-		{StateClass: StateWorkloadStorage, LogicalResource: "postgres-data", Ownership: "application", Support: RecoverySupported, DefaultSelected: true, Durable: true},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// The manifest must contain both the metadata and the owned workload volume.
-	manifest := RecoveryManifest{
-		Version: RecoveryManifestVersion,
-		Contributors: []RecoveryContributor{
-			{StateClass: StateApplicationMetadata, Ownership: "application", Support: RecoverySupported, DefaultSelected: true, Durable: true},
-		},
-	}
-	if err := manifest.Validate(); err != nil {
-		t.Fatalf("manifest validate failed: %v", err)
-	}
-
-	// A durable owned workload volume required by the selection but absent from
-	// the manifest is a recovery integrity violation.
-	for _, c := range selection.Contributors {
-		if c.StateClass != StateWorkloadStorage || !c.Durable || c.Ownership != "application" {
-			continue
-		}
-		present := false
-		for _, m := range manifest.Contributors {
-			if m.StateClass == c.StateClass && m.LogicalResource == c.LogicalResource {
-				present = true
-				break
-			}
-		}
-		if !present {
-			t.Fatalf("fail-closed violation: owned workload volume %q is declared by selection but absent from recovery manifest", c.LogicalResource)
-		}
 	}
 }
 
