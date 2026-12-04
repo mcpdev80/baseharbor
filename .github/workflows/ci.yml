@@ -1227,7 +1227,7 @@ jobs:
           python3 "$driver" --base-plan pr-plan.json --diff pr-diff.json --repository . \
             --summary "$GITHUB_STEP_SUMMARY" --workflow-jobs "$RUNNER_TEMP/candidate-workflow-jobs.json"
           printf 'workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
-          jq -c '[.[] | select(. != "candidate_docker_data_capabilities" and . != "candidate_podman_lifecycle_gate" and . != "candidate_podman_data_capabilities")]' \
+          jq -c '[.[] | select(. != "candidate_docker_data_capabilities" and . != "candidate_podman_lifecycle_gate" and . != "candidate_podman_data_capabilities" and . != "pr_runtime_selected" and . != "pr_native_selected")]' \
             "$RUNNER_TEMP/candidate-workflow-jobs.json" > "$RUNNER_TEMP/legacy-candidate-workflow-jobs.json"
           printf 'legacy_workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/legacy-candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
 

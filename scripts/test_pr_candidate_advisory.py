@@ -40,6 +40,57 @@ class CandidateGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing executable"):
             dispatch.required_gates({}, {}, [], ["new-regression"])
 
+    def test_legacy_candidate_poller_excludes_only_trusted_executor_ids(self):
+        workflow = (Path(__file__).resolve().parent.parent /
+                    ".github/workflows/ci.yml").read_text()
+        filter_line = next(line.strip() for line in workflow.splitlines()
+                           if "jq -c '[.[] | select(" in line)
+        expression = filter_line.split("jq -c '", 1)[1].split("'", 1)[0]
+        targets = ["candidate_same_pr_gate_contract",
+                   "candidate_docker_data_capabilities",
+                   "candidate_podman_lifecycle_gate",
+                   "candidate_podman_data_capabilities",
+                   "candidate_future_check",
+                   "pr_runtime_selected", "pr_native_selected"]
+        result = subprocess.run(["jq", "-c", expression], input=json.dumps(targets),
+                                text=True, capture_output=True, check=False)
+        self.assertEqual(0, result.returncode, result.stderr)
+        legacy = json.loads(result.stdout)
+        self.assertEqual(["candidate_same_pr_gate_contract", "candidate_future_check"],
+                         legacy)
+
+        # Both trusted route IDs still reach their existing direct normal
+        # aggregators; removing them from polling does not drop selected work.
+        runtime_gate = "atomic/docker/data-capabilities"
+        runtime_rows = dispatch.required_gates(
+            {}, self.load(), [], [runtime_gate], base_selected=[runtime_gate])
+        self.assertEqual("pr_runtime_selected", runtime_rows[0]["checks"][0]["target"])
+        native_gate = "native/podman/installation-destroy"
+        with patch.object(dispatch, "load_base_coverage",
+                          return_value=[{"id": native_gate, "native": True}]):
+            native_rows = dispatch.required_gates(
+                {}, self.load(), [], [native_gate], base_sha="a" * 40)
+        self.assertEqual("pr_native_selected", native_rows[0]["checks"][0]["target"])
+
+        selected_final = dispatch.workflow_job_block(workflow, "pr_selected_final")
+        direct_needs = next(line for line in selected_final.splitlines()
+                            if line.strip().startswith("needs:"))
+        self.assertIn("pr_runtime_selected", direct_needs)
+        self.assertIn("pr_native_selected", direct_needs)
+        self.assertIn('python3 "$RUNNER_TEMP/pr-required-final.py" --plan pr-plan.json',
+                      selected_final)
+
+        poller = dispatch.workflow_job_block(workflow, "pr_candidate_workflows")
+        validation = re.search(
+            r"jq -e '([^']+)' <<< \"\$REQUIRED_JOBS\"", poller)
+        self.assertIsNotNone(validation)
+        rejected = subprocess.run(
+            ["jq", "-e", validation.group(1)],
+            input=json.dumps(["candidate_same_pr_gate_contract", "pr_future_executor"]),
+            text=True, capture_output=True, check=False)
+        self.assertNotEqual(0, rejected.returncode,
+                            "unexpected non-candidate IDs must fail closed in the poller")
+
     def test_trusted_base_gate_absent_from_candidate_manifest_stays_required(self):
         trusted = {"id": "atomic/docker/data-capabilities", "runtime": "workflow_job",
                    "paths": ["internal/data/", "cmd/baha/"],
