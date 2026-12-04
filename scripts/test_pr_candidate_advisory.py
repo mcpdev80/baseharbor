@@ -449,7 +449,11 @@ class CandidateGateTests(unittest.TestCase):
 
     def test_trusted_broker_gate_runs_on_bootstrap_and_its_exact_source_paths(self):
         path = Path(__file__).resolve().parent / "pr-candidate-gate-checks.json"
-        manifest = self.load(*json.loads(path.read_text())["gates"])
+        rows = json.loads(path.read_text())["gates"]
+        dispatch.load_manifest(path.read_text())
+        candidate_route_ids = set(dispatch.TRUSTED_RUNTIME_CANDIDATE_ROUTES)
+        manifest = self.load(*[
+            row for row in rows if row["id"] not in candidate_route_ids])
         row = manifest["cli/broker-build-identity-focused"]
         names = {check["name"] for check in row["checks"]}
         self.assertEqual({
@@ -646,7 +650,7 @@ class CandidateGateTests(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         manifest_text = (root / "scripts/pr-candidate-gate-checks.json").read_text()
         manifest_rows = json.loads(manifest_text)["gates"]
-        base_manifest = dispatch.load_manifest(manifest_text)
+        dispatch.load_manifest(manifest_text)
         route_rows = [
             {"id": "atomic/docker/data-capabilities", "runtime": "workflow_job",
              "paths": ["cmd/baha/app_workload.go",
@@ -664,7 +668,29 @@ class CandidateGateTests(unittest.TestCase):
              "checks": [{"kind": "workflow_job",
                          "target": "candidate_podman_lifecycle_gate"}]},
         ]
-        manifest = self.load(*manifest_rows, *route_rows)
+        candidate_route_ids = set(dispatch.TRUSTED_RUNTIME_CANDIDATE_ROUTES)
+        base_manifest = self.load(*[
+            row for row in manifest_rows if row["id"] not in candidate_route_ids])
+
+        # Keep the checked-in candidate declarations as-is. The fixture still
+        # covers routes not yet declared in the manifest, while asserting that
+        # any declarations already present match the fixed route exactly.
+        def fixture_manifest(overrides=None):
+            rows_by_id = {row["id"]: row for row in manifest_rows}
+            overrides = overrides or {}
+            for route_row in route_rows:
+                gate_id = route_row["id"]
+                candidate_row = overrides.get(gate_id, route_row)
+                if gate_id in rows_by_id:
+                    if gate_id not in overrides:
+                        self.assertEqual(route_row, rows_by_id[gate_id])
+                    else:
+                        rows_by_id[gate_id] = candidate_row
+                else:
+                    rows_by_id[gate_id] = candidate_row
+            return self.load(*rows_by_id.values())
+
+        manifest = fixture_manifest()
         trusted_coverage = [{"id": row["id"], "scope": "pr"} for row in route_rows]
         cases = [
             ("#1874", "atomic/podman/data-capabilities",
@@ -727,10 +753,10 @@ class CandidateGateTests(unittest.TestCase):
 
             # Candidate-authored paths and targets cannot redefine a declared
             # route, even before its product path selects execution.
-            wrong_paths = [dict(route_rows[0], paths=["README.md"]), *route_rows[1:]]
+            wrong_paths = dict(route_rows[0], paths=["README.md"])
             with self.assertRaisesRegex(ValueError, "does not match trusted executor"):
                 dispatch.required_gates(
-                    base_manifest, self.load(*manifest_rows, *wrong_paths),
+                    base_manifest, fixture_manifest({wrong_paths["id"]: wrong_paths}),
                     [dispatch.MANIFEST], [], base_sha=base_sha, root=root)
             missing_job = workflow.replace(
                 dispatch.workflow_job_block(
