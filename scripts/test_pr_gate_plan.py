@@ -35,6 +35,7 @@ GATES = ['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
           'atomic/docker/backup-restore', 'atomic/podman/backup-restore']
 REQ = {'releases': ['v0.4.26'],
        'gates': [{'id': g, 'required_for': ['v0.4.26']} for g in GATES]}
+REQ_CURRENT = json.loads((ROOT / 'release-requirements.json').read_text())
 
 
 def diff(changes, broad=False):
@@ -3507,6 +3508,7 @@ class CLISelectedCheckDeduplicationTests(unittest.TestCase):
         self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
                          result['selected_gates'])
 
+
     def test_test_only_change_keeps_one_package_owner_without_native_suite(self):
         result = planner.plan(diff(paths('cmd/baha/new_regression_test.go')), REQ, MAP_26)
         ids = [check['id'] for check in result['required_validation_checks']]
@@ -3534,6 +3536,38 @@ class CLISelectedCheckDeduplicationTests(unittest.TestCase):
         ids = [check['id'] for check in result['required_validation_checks']]
         self.assertIn('cli-package-tests', ids)
         self.assertNotIn('cli-guided-tests', ids)
+
+
+class CLIErrorReferenceDocumentationRoutingTests(unittest.TestCase):
+    def test_exact_error_reference_docs_keep_existing_docs_and_product_gates(self):
+        result = planner.plan(diff(paths(
+            'cmd/baha/docker_engine.go',
+            'cmd/baha/docker_engine_podman_test.go',
+            'docs/reference/errors.md',
+            'docs/de/reference/errors.md')),
+            REQ_CURRENT, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'])
+        self.assertEqual(['atomic/docker/lifecycle'],
+                         result['selected_gates'])
+        check_ids = {row['id'] for row in result['required_validation_checks']}
+        self.assertTrue({'documentation-audit', 'mkdocs-en-strict',
+                         'mkdocs-de-strict', 'pages-candidate-build',
+                         'source-contracts', 'cli-package-tests',
+                         'cli-vet', 'cli-build'} <= check_ids)
+
+    def test_neighboring_or_added_error_doc_does_not_inherit_the_exact_allowance(self):
+        for change in (
+                {'status': 'modified', 'path': 'docs/reference/errors-extra.md'},
+                {'status': 'added', 'path': 'docs/reference/errors.md'}):
+            with self.subTest(change=change):
+                result = planner.plan(diff(paths('cmd/baha/docker_engine.go') + [change]),
+                                      REQ_CURRENT, MAP)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertEqual(['atomic/docker/lifecycle'],
+                                 result['selected_gates'])
+                self.assertTrue(any(change.get('path') in reason
+                                    for reason in result['unresolved_coverage']))
 
 
 class ReviewedSudoTTYGateSelectionTests(unittest.TestCase):
