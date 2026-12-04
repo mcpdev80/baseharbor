@@ -3151,6 +3151,42 @@
       "runtime_specific": true
     },
     {
+      "id": "source.cmd.baha.dev_access_go",
+      "path": "cmd/baha/dev_access.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal.apierror.scrub_go",
+      "path": "internal/apierror/scrub.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal.runtime.compose_command_go",
+      "path": "internal/runtime/compose_command.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal.runtime.compose_files_go",
+      "path": "internal/runtime/compose_files.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal_coreupdate_plan_go",
       "path": "internal/coreupdate/plan.go",
       "surfaces": [
@@ -4578,7 +4614,11 @@
         "source.cmd_baha_app_lifecycle_go",
         "source.internal_application_provider_registry_pending_go",
         "source.cmd.baha.app.core.requirement.go",
-        "source.cmd_baha_app_destroy_retry_go"
+        "source.cmd_baha_app_destroy_retry_go",
+        "source.cmd.baha.dev_access_go",
+        "source.internal.apierror.scrub_go",
+        "source.internal.runtime.compose_command_go",
+        "source.internal.runtime.compose_files_go"
       ],
       "selection_scope": "focused"
     },
@@ -4616,7 +4656,11 @@
         "source.cmd_baha_app_lifecycle_go",
         "source.internal_application_provider_registry_pending_go",
         "source.cmd.baha.app.core.requirement.go",
-        "source.cmd_baha_app_destroy_retry_go"
+        "source.cmd_baha_app_destroy_retry_go",
+        "source.cmd.baha.dev_access_go",
+        "source.internal.apierror.scrub_go",
+        "source.internal.runtime.compose_command_go",
+        "source.internal.runtime.compose_files_go"
       ],
       "selection_scope": "focused"
     },
