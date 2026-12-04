@@ -64,7 +64,10 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve foreign Keycloak provider placement: %v", err)
 	}
-	foreignNetwork, err := application.IdentityProviderNetworkNameForPlacement(foreign, namespace, foreignPlacement)
+	// Give the independent foreign owner its own deterministic logical namespace
+	// so shared placement resolves to a distinct physical test network.
+	foreignNamespace := namespace + "-foreign"
+	foreignNetwork, err := application.IdentityProviderNetworkNameForPlacement(foreign, foreignNamespace, foreignPlacement)
 	if err != nil {
 		t.Fatalf("resolve foreign Keycloak provider network: %v", err)
 	}
@@ -182,9 +185,6 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	if err := runtime.ConfigProject(ctx, files.Project, files.Compose, files.Env); err != nil {
 		t.Fatalf("validate Perses runtime compose: %v", err)
 	}
-	if err := runtime.UpProject(ctx, files.Project, files.Compose, files.Env); err != nil {
-		t.Fatalf("start isolated Perses runtime: %v", err)
-	}
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cleanupCancel()
@@ -192,6 +192,9 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 			t.Errorf("destroy isolated Perses runtime: %v", err)
 		}
 	})
+	if err := runtime.UpProject(ctx, files.Project, files.Compose, files.Env); err != nil {
+		t.Fatalf("start isolated Perses runtime: %v", err)
+	}
 
 	deadline := time.Now().Add(90 * time.Second)
 	port := 0
