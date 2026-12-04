@@ -98,6 +98,15 @@ func TestSelectedCoreDestroyPreservesDataSiblingAndOwnersAndAllowsRetry(t *testi
 	if p.Impact.Scope.Destructive || p.Impact.Scope.ConfirmationsRequired != 2 {
 		t.Fatal("runtime and data destruction are conflated")
 	}
+	var selectedCoreAfter string
+	for _, effect := range p.Impact.Effects {
+		if effect.Aspect == "selected-core-destroy" {
+			selectedCoreAfter = effect.After
+		}
+	}
+	if selectedCoreAfter == "" || strings.HasPrefix(selectedCoreAfter, application.DestructiveDataLossTag) || !strings.Contains(selectedCoreAfter, "Keep all volumes") {
+		t.Fatalf("non-data Core stop has an inaccurate data-loss scope: %q", selectedCoreAfter)
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if _, err := executeSelectedCoreDestroy(testOperatorContext(t.Context()), p, fake); err != nil {
 			t.Fatal(err)
