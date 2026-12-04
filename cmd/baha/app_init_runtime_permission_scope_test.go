@@ -395,6 +395,55 @@ func TestMessagingQueueMultipleDetectionsStayUnselected(t *testing.T) {
 	}
 }
 
+func TestMessagingQueueDefaultNamedInstanceIsSelectableAndGenericDefaultsStayUnchanged(t *testing.T) {
+	root := t.TempDir()
+	mustWriteWizardTestFile(t, filepath.Join(root, "compose.yaml"), `services:
+  api:
+    image: example/api
+  default:
+    image: rabbitmq:3
+`)
+	withWizardTestDir(t, root)
+
+	d, err := detectAppProject(root)
+	if err != nil {
+		t.Fatalf("detectAppProject: %v", err)
+	}
+	if len(d.MessagingQueueInstances) != 1 || d.MessagingQueueInstances[0] != "default" {
+		t.Fatalf("fixture needs exactly the valid RabbitMQ service name default, got %v", d.MessagingQueueInstances)
+	}
+
+	reader := bufio.NewReader(strings.NewReader("\n\n\n\n"))
+	selection, err := collectGuidedInitSelection(reader, &noopWriter{}, d)
+	if err != nil {
+		t.Fatalf("collectGuidedInitSelection: %v", err)
+	}
+	if !selection.selected[guidedCapabilityMessagingQueue] {
+		t.Fatal("the single positively detected messaging queue capability should remain preselected")
+	}
+	if strings.Join(selection.messagingQueueInstances, ",") != "default" {
+		t.Fatalf("Enter must accept the concrete detected RabbitMQ instance named default, got %v", selection.messagingQueueInstances)
+	}
+
+	// SQL and cache prompts keep their pre-existing empty-default behavior;
+	// RabbitMQ's concrete single-instance default is isolated to its own prompt.
+	for _, tc := range []struct {
+		label string
+		name  string
+	}{
+		{label: "PostgreSQL", name: "postgres"},
+		{label: "Valkey / Redis cache", name: "redis"},
+	} {
+		got, err := promptServiceInstances(bufio.NewReader(strings.NewReader("\n")), &noopWriter{}, tc.label, []string{tc.name})
+		if err != nil {
+			t.Fatalf("promptServiceInstances(%s): %v", tc.label, err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("single detected %s instance must retain the previous no-binding Enter default, got %v", tc.label, got)
+		}
+	}
+}
+
 func (noopWriter) Write(p []byte) (int, error) { return len(p), nil }
 
 // usageErrType is a structural type-check helper: usageError returns a

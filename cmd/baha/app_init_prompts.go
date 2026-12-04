@@ -265,23 +265,32 @@ func promptAmbiguousComposeServices(reader *bufio.Reader, out io.Writer, service
 }
 
 func promptServiceInstances(reader *bufio.Reader, out io.Writer, label string, detected []string) ([]string, error) {
-	detected = uniqueSorted(detected)
-	defaultValue := "default"
-	if len(detected) == 1 {
-		defaultValue = detected[0]
-	} else if len(detected) > 1 {
-		defaultValue = strings.Join(detected, ",")
-	}
-	return promptServiceInstancesDefault(reader, out, label, detected, defaultValue)
+	return promptServiceInstancesDefault(reader, out, label, detected, "default")
 }
 
 func promptMessagingQueueInstances(reader *bufio.Reader, out io.Writer, detected []string) ([]string, error) {
 	detected = uniqueSorted(detected)
-	defaultValue := "default"
+	defaultValue := ""
 	if len(detected) == 1 {
 		defaultValue = detected[0]
 	}
-	return promptServiceInstancesDefault(reader, out, "Messaging queue", detected, defaultValue)
+	line, err := promptLine(reader, out, "Messaging queue instances (comma-separated)", defaultValue)
+	if err != nil {
+		return nil, err
+	}
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return nil, nil
+	}
+	var names []string
+	for _, raw := range strings.Split(line, ",") {
+		name := slugifyAppName(raw)
+		if name == "" {
+			return nil, fmt.Errorf("invalid Messaging queue instance name %q", raw)
+		}
+		names = append(names, name)
+	}
+	return uniqueSorted(names), nil
 }
 
 func promptServiceInstancesDefault(reader *bufio.Reader, out io.Writer, label string, detected []string, defaultValue string) ([]string, error) {
