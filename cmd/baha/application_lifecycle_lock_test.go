@@ -337,6 +337,67 @@ func TestProductionAppCannotBeginDuringTargetWideScan(t *testing.T) {
 	appUnlock()
 }
 
+// TestNoRecordDestroyRetryExcludesFreshSameRepositoryRegistration proves the
+// receipt scan uses the stable Target-wide lifecycle lock when repository
+// resolution has synthesized a fresh deployment ID. A simultaneous first
+// registration of the same application receives a different ID, so a per-app
+// lock would not exclude it; the existing target-wide lock must reject its
+// per-app lock creation until the retry scan is complete.
+func TestNoRecordDestroyRetryExcludesFreshSameRepositoryRegistration(t *testing.T) {
+	target := configureTestTarget(t)
+	root, err := deployment.TargetStateRoot(target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	manifest := application.New("retry-registration-race", "dev", false, false, false)
+	retryIdentity, err := deployment.NewDeploymentIdentity(target.Name, manifest.ApplicationID, manifest.Name, manifest.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registrationIdentity, err := deployment.NewDeploymentIdentity(target.Name, manifest.ApplicationID, manifest.Name, manifest.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retryIdentity.DeploymentID == registrationIdentity.DeploymentID {
+		t.Fatal("fresh resolution and concurrent first registration unexpectedly share a deployment ID")
+	}
+
+	unlock, err := lockApplicationDestroyLifecycle(resolvedApplication{
+		Target:             target,
+		TargetStateRoot:    root,
+		DeploymentIdentity: retryIdentity,
+		Manifest:           manifest,
+	}, true)
+	if err != nil {
+		t.Fatalf("no-record destroy retry failed to acquire stable lifecycle exclusion: %v", err)
+	}
+	t.Cleanup(func() {
+		if unlock != nil {
+			unlock()
+		}
+	})
+
+	// This is the existing primitive an apply enters through after resolving
+	// its fresh deployment identity. It must not begin while the retry's
+	// target-wide receipt/inventory scan is held.
+	if registrationUnlock, err := coreinstallation.AcquireAppLifecycleLock(root, registrationIdentity.DeploymentID); err == nil {
+		registrationUnlock()
+		t.Fatal("fresh same-repository registration began during the no-record destroy retry scan")
+	}
+
+	unlock()
+	unlock = nil
+	registrationUnlock, err := coreinstallation.AcquireAppLifecycleLock(root, registrationIdentity.DeploymentID)
+	if err != nil {
+		t.Fatalf("fresh registration remained blocked after the retry scan released its stable lock: %v", err)
+	}
+	registrationUnlock()
+}
+
 // TestProductionTargetWideScanFailsClosedOnScanError is the F3 fail-closed
 // requirement: a target-wide scan over a corrupt/unreadable deployments namespace
 // must fail closed, never treat the error as an empty scan. This verifies the
