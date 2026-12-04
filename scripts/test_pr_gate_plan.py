@@ -1682,6 +1682,48 @@ class RestartIntegrationMappingTests(unittest.TestCase):
         self.assertTrue(result['unresolved_coverage'])
 
 
+class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
+    PATH = 'cmd/baha/application_destroy_authorization.go'
+
+    def trusted_diff(self, path):
+        head = git_rev_parse(ROOT, 'HEAD')
+        value = diff(paths(path))
+        value.update(target_base_sha=head, head_sha=head,
+                     merge_base_sha=head, integration_sha=head)
+        return value
+
+    def test_exact_destroy_authorization_row_selects_both_existing_engines(self):
+        result = planner.plan(
+            self.trusted_diff(self.PATH), REQ_CURRENT, MAP, repository=ROOT,
+            context_repository='mcpdev80/baseharbor',
+            context_target_branch='develop')
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'], result['selected_gates'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertTrue(result['package_validation_required'])
+
+    def test_neighbor_and_untrusted_context_do_not_receive_runtime_overlay(self):
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        neighbor_status = {self.PATH.rsplit('/', 1)[0] + '/application_destroy.go': 'modified'}
+        self.assertIs(coverage, planner._pr1927_runtime_specific_coverage(
+            coverage, neighbor_status, self.trusted_diff(self.PATH), ROOT,
+            'mcpdev80/baseharbor', 'develop'))
+        self.assertIs(coverage, planner._pr1927_runtime_specific_coverage(
+            coverage, {self.PATH: 'modified'}, self.trusted_diff(self.PATH), ROOT,
+            'mcpdev80/baseharbor', 'feature'))
+
+    def test_candidate_cannot_remove_one_of_the_existing_engine_bindings(self):
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        row = next(component for component in coverage['components']
+                   if component.get('id') == planner._PR1927_DESTROY_AUTHORIZATION_ID)
+        row['surfaces'] = row['surfaces'][:1]
+        with self.assertRaisesRegex(ValueError, 'existing Docker/Podman'):
+            planner._pr1927_runtime_specific_coverage(
+                coverage, {self.PATH: 'modified'}, self.trusted_diff(self.PATH), ROOT,
+                'mcpdev80/baseharbor', 'develop')
+
+
 class SharedBackendResolutionMappingTests(unittest.TestCase):
     def test_shared_backends_maps_to_existing_lifecycle_gate(self):
         # gatemap-r2 Gap 2 (blocks #1255).  internal/application/shared_backends.go

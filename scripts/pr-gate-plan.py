@@ -2175,6 +2175,63 @@ def _base_catalog_document(target_base, repository):
         return {}
 
 
+_PR1927_DESTROY_AUTHORIZATION_PATH = 'cmd/baha/application_destroy_authorization.go'
+_PR1927_DESTROY_AUTHORIZATION_ID = 'source.cmd_baha_application_destroy_authorization_go'
+_PR1927_DESTROY_AUTHORIZATION_SURFACES = [
+    'source.gate.atomic.docker.data.capabilities',
+    'source.gate.atomic.podman.data.capabilities',
+]
+
+
+def _pr1927_runtime_specific_coverage(coverage, changed_statuses, diff,
+                                     repository, context_repository,
+                                     context_target_branch):
+    """Honor #1927's exact existing two-engine row without changing the catalog."""
+    if (context_repository != 'mcpdev80/baseharbor' or
+            context_target_branch != 'develop' or
+            changed_statuses.get(_PR1927_DESTROY_AUTHORIZATION_PATH) != 'modified'):
+        return coverage
+    target_base = diff.get('target_base_sha')
+    if not (isinstance(target_base, str) and len(target_base) == 40 and
+            all(char in '0123456789abcdef' for char in target_base)):
+        return coverage
+
+    base_catalog = _base_catalog_document(target_base, repository)
+    if base_catalog.get('release') != coverage.get('release'):
+        return coverage
+    base_rows = [row for row in base_catalog.get('components', [])
+                 if isinstance(row, dict) and
+                 (row.get('path') == _PR1927_DESTROY_AUTHORIZATION_PATH or
+                  row.get('id') == _PR1927_DESTROY_AUTHORIZATION_ID)]
+    if not base_rows:
+        return coverage
+    if (len(base_rows) != 1 or
+            base_rows[0].get('id') != _PR1927_DESTROY_AUTHORIZATION_ID or
+            base_rows[0].get('path') != _PR1927_DESTROY_AUTHORIZATION_PATH or
+            base_rows[0].get('surfaces') != _PR1927_DESTROY_AUTHORIZATION_SURFACES):
+        raise ValueError('invalid trusted PR gate coverage for #1927 destroy authorization: '
+                         'expected its exact existing Docker/Podman data-capabilities row')
+
+    candidate_rows = [row for row in coverage.get('components', [])
+                      if isinstance(row, dict) and
+                      (row.get('path') == _PR1927_DESTROY_AUTHORIZATION_PATH or
+                       row.get('id') == _PR1927_DESTROY_AUTHORIZATION_ID)]
+    if (len(candidate_rows) != 1 or
+            candidate_rows[0].get('id') != _PR1927_DESTROY_AUTHORIZATION_ID or
+            candidate_rows[0].get('path') != _PR1927_DESTROY_AUTHORIZATION_PATH or
+            candidate_rows[0].get('surfaces') != _PR1927_DESTROY_AUTHORIZATION_SURFACES):
+        raise ValueError('invalid candidate PR gate coverage for #1927 destroy authorization: '
+                         'the existing Docker/Podman data-capabilities row must be preserved')
+
+    adjusted = dict(coverage)
+    adjusted['components'] = [dict(row) for row in coverage['components']]
+    for row in adjusted['components']:
+        if row.get('id') == _PR1927_DESTROY_AUTHORIZATION_ID:
+            row['runtime_specific'] = True
+            break
+    return adjusted
+
+
 def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None):
     """Add exact source and native associations, preserving trusted policy."""
     return _coverage_module().additive_candidate_coverage(
@@ -2230,6 +2287,9 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 for key in ('path', 'new_path')
                 if isinstance(change.get(key), str)
             }
+            coverage = _pr1927_runtime_specific_coverage(
+                coverage, changed_statuses, diff, repository,
+                context_repository, context_target_branch)
             auto_sources = {
                 path for path in initial_source_unowned
                 if auto_package_source(
