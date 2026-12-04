@@ -538,13 +538,14 @@ func (c *applicationStatusCollection) collectSecretsAndBrokerChecks(ctx context.
 	}
 
 	brokerCtx, brokerCancel := context.WithTimeout(ctx, applicationBrokerStatusTimeout)
-	brokerErr := verifyRuntimeBrokerRunning(brokerCtx, c.compose, c.manifest, c.files)
+	brokerVerification, brokerErr := verifyRuntimeBrokerRunning(brokerCtx, c.compose, c.manifest, c.files)
 	brokerCancel()
 	if brokerErr != nil {
 		c.result.AddCheck("runtime-broker", false, brokerErr.Error())
 		return
 	}
-	c.result.AddCheck("runtime-broker", true, "mTLS identity and app-scoped OpenBao readiness succeeded")
+	check := runtimeBrokerStatusObservation(brokerVerification)
+	c.result.AddObservation(check.Name, check.State, check.Detail)
 }
 
 func (c *applicationStatusCollection) collectRequiredSecretChecks(ctx context.Context, platformFiles bhruntime.Files) {

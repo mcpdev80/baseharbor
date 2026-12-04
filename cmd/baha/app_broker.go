@@ -65,7 +65,21 @@ func ensureAndStartRuntimeBroker(ctx context.Context, progress io.Writer, compos
 }
 
 func ensureAndStartRuntimeBrokerWithCore(ctx context.Context, progress io.Writer, compose, core bhruntime.RuntimeProvider, platformFiles bhruntime.Files, m application.Manifest, files application.RuntimeFiles) error {
+	_, err := ensureAndStartRuntimeBrokerWithCoreResult(ctx, progress, compose, core, platformFiles, m, files)
+	return err
+}
+
+func ensureAndStartRuntimeBrokerWithCoreResult(ctx context.Context, progress io.Writer, compose, core bhruntime.RuntimeProvider, platformFiles bhruntime.Files, m application.Manifest, files application.RuntimeFiles) (runtimeBrokerVerification, error) {
+	var verification runtimeBrokerVerification
+	err := ensureAndStartRuntimeBrokerWithCoreReport(ctx, progress, compose, core, platformFiles, m, files, &verification)
+	return verification, err
+}
+
+func ensureAndStartRuntimeBrokerWithCoreReport(ctx context.Context, progress io.Writer, compose, core bhruntime.RuntimeProvider, platformFiles bhruntime.Files, m application.Manifest, files application.RuntimeFiles, verificationResult *runtimeBrokerVerification) error {
 	if !application.RequiresRuntimeBroker(m) {
+		if verificationResult != nil {
+			verificationResult.buildIdentity = runtimeBrokerBuildIdentityNotApplicable
+		}
 		return nil
 	}
 	if core == nil {
@@ -184,8 +198,15 @@ func ensureAndStartRuntimeBrokerWithCore(ctx context.Context, progress io.Writer
 	defer cancel()
 	var verifyErr error
 	for verifyCtx.Err() == nil {
-		verifyErr = verifyRuntimeBrokerRunning(verifyCtx, compose, m, files)
+		brokerVerification, err := verifyRuntimeBrokerRunning(verifyCtx, compose, m, files)
+		verifyErr = err
 		if verifyErr == nil {
+			if verificationResult != nil {
+				*verificationResult = brokerVerification
+			}
+			if brokerVerification.buildIdentity != runtimeBrokerBuildIdentityMatched && brokerVerification.buildIdentity != runtimeBrokerBuildIdentityNotApplicable {
+				cli.ReportActivityNotice(progress, "WARNING: "+brokerVerification.detail())
+			}
 			cli.ReportActivityDetail(progress, "runtime broker ready")
 			return nil
 		}
@@ -541,7 +562,7 @@ func waitRuntimeBrokerReady(ctx context.Context, compose bhruntime.RuntimeProvid
 	defer cancel()
 	var lastErr error
 	for {
-		lastErr = verifyRuntimeBrokerRunning(waitCtx, compose, m, files)
+		_, lastErr = verifyRuntimeBrokerRunning(waitCtx, compose, m, files)
 		if lastErr == nil {
 			return nil
 		}
@@ -553,44 +574,44 @@ func waitRuntimeBrokerReady(ctx context.Context, compose bhruntime.RuntimeProvid
 	}
 }
 
-func verifyRuntimeBrokerRunning(ctx context.Context, compose bhruntime.RuntimeProvider, m application.Manifest, files application.RuntimeFiles) error {
+func verifyRuntimeBrokerRunning(ctx context.Context, compose bhruntime.RuntimeProvider, m application.Manifest, files application.RuntimeFiles) (runtimeBrokerVerification, error) {
 	if !application.RequiresRuntimeBroker(m) {
-		return nil
+		return runtimeBrokerVerification{buildIdentity: runtimeBrokerBuildIdentityNotApplicable}, nil
 	}
 	if compose.Kind() == bhruntime.ProviderPodman {
 		project := runtimebroker.ProjectNameForRuntime(m, files)
 		containers, err := compose.ListRuntimeContainers(ctx)
 		if err != nil {
-			return fmt.Errorf("inspect Podman runtime broker container state: %w", err)
+			return runtimeBrokerVerification{}, fmt.Errorf("inspect Podman runtime broker container state: %w", err)
 		}
 		for _, container := range containers {
 			if container.Project != project || container.Service != runtimebroker.ServiceName {
 				continue
 			}
 			if !container.Running {
-				return errors.New("application runtime broker container is not running")
+				return runtimeBrokerVerification{}, errors.New("application runtime broker container is not running")
 			}
 			switch strings.ToLower(strings.TrimSpace(container.Health)) {
 			case "healthy":
-				return nil
+				return runtimeBrokerVerification{buildIdentity: runtimeBrokerBuildIdentityUnchecked}, nil
 			case "unhealthy":
-				return errors.New("application runtime broker healthcheck is unhealthy")
+				return runtimeBrokerVerification{}, errors.New("application runtime broker healthcheck is unhealthy")
 			case "", "starting":
-				return errors.New("application runtime broker healthcheck is not ready")
+				return runtimeBrokerVerification{}, errors.New("application runtime broker healthcheck is not ready")
 			default:
-				return fmt.Errorf("application runtime broker healthcheck state %q is not ready", container.Health)
+				return runtimeBrokerVerification{}, fmt.Errorf("application runtime broker healthcheck state %q is not ready", container.Health)
 			}
 		}
-		return errors.New("application runtime broker container is missing")
+		return runtimeBrokerVerification{}, errors.New("application runtime broker container is missing")
 	}
 	brokerFiles, err := runtimebroker.Existing(files)
 	if err != nil {
-		return fmt.Errorf("application runtime broker state is missing: %w", err)
+		return runtimeBrokerVerification{}, fmt.Errorf("application runtime broker state is missing: %w", err)
 	}
 	project := runtimebroker.ProjectNameForRuntime(m, files)
 	containers, err := compose.ListRuntimeContainers(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect application runtime broker container: %w", err)
+		return runtimeBrokerVerification{}, fmt.Errorf("inspect application runtime broker container: %w", err)
 	}
 	brokerFound := false
 	for _, container := range containers {
@@ -599,16 +620,16 @@ func verifyRuntimeBrokerRunning(ctx context.Context, compose bhruntime.RuntimePr
 		}
 		brokerFound = true
 		if !container.Running {
-			return errors.New("application runtime broker container is not running")
+			return runtimeBrokerVerification{}, errors.New("application runtime broker container is not running")
 		}
 		health := strings.ToLower(strings.TrimSpace(container.Health))
 		if health != "" && health != "healthy" {
-			return fmt.Errorf("application runtime broker container health is %s", health)
+			return runtimeBrokerVerification{}, fmt.Errorf("application runtime broker container health is %s", health)
 		}
 		break
 	}
 	if !brokerFound {
-		return errors.New("application runtime broker container is missing")
+		return runtimeBrokerVerification{}, errors.New("application runtime broker container is missing")
 	}
 	probeCtx, probeCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer probeCancel()
@@ -621,7 +642,7 @@ func verifyRuntimeBrokerRunning(ctx context.Context, compose bhruntime.RuntimePr
 		runtimebroker.RuntimeURL+"/readyz",
 	)
 	if err != nil {
-		return fmt.Errorf("application runtime broker mTLS readiness probe failed: %w", err)
+		return runtimeBrokerVerification{}, fmt.Errorf("application runtime broker mTLS readiness probe failed: %w", err)
 	}
 	var ready struct {
 		Status     string `json:"status"`
@@ -630,45 +651,54 @@ func verifyRuntimeBrokerRunning(ctx context.Context, compose bhruntime.RuntimePr
 		Commit     string `json:"commit"`
 	}
 	if err := json.Unmarshal([]byte(out), &ready); err != nil {
-		return errors.New("application runtime broker readiness response is invalid")
+		return runtimeBrokerVerification{}, errors.New("application runtime broker readiness response is invalid")
 	}
 	if ready.Status != "ready" {
 		if strings.TrimSpace(ready.Dependency) != "" {
-			return fmt.Errorf("application runtime broker dependency %s is not ready", ready.Dependency)
+			return runtimeBrokerVerification{}, fmt.Errorf("application runtime broker dependency %s is not ready", ready.Dependency)
 		}
-		return errors.New("application runtime broker readiness response is not ready")
+		return runtimeBrokerVerification{}, errors.New("application runtime broker readiness response is not ready")
 	}
-	if err := verifyRuntimeBrokerBuildIdentity(ready.Version, ready.Commit); err != nil {
-		return err
+	identityState, err := verifyRuntimeBrokerBuildIdentity(ready.Version, ready.Commit)
+	if err != nil {
+		return runtimeBrokerVerification{}, err
 	}
 	if strings.TrimSpace(brokerFiles.DocsURL) != "" {
 		if err := verifyRuntimeBrokerDocs(ctx, brokerFiles.DocsURL, files); err != nil {
-			return err
+			return runtimeBrokerVerification{}, err
 		}
 	}
-	return nil
+	return runtimeBrokerVerification{buildIdentity: identityState}, nil
 }
 
-func verifyRuntimeBrokerBuildIdentity(actualVersion, actualCommit string) error {
+func verifyRuntimeBrokerBuildIdentity(actualVersion, actualCommit string) (runtimeBrokerBuildIdentityState, error) {
 	expectedVersion := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(version), "v"))
 	expectedCommit := strings.TrimSpace(commit)
 	actualVersion = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(actualVersion), "v"))
 	actualCommit = strings.TrimSpace(actualCommit)
+	developmentPair := expectedVersion == "dev" && actualVersion == "edge"
 	if actualVersion == "" {
-		return fmt.Errorf("%w: build identity is missing", errRuntimeBrokerIncompatible)
+		return "", fmt.Errorf("%w: build identity is missing", errRuntimeBrokerIncompatible)
 	}
 	if expectedVersion != "" && actualVersion != expectedVersion {
-		developmentPair := expectedVersion == "dev" && actualVersion == "edge"
 		if !developmentPair {
-			return fmt.Errorf("%w: runtime version %s incompatible with CLI version %s", errRuntimeBrokerIncompatible, actualVersion, expectedVersion)
+			return "", fmt.Errorf("%w: runtime version %s incompatible with CLI version %s", errRuntimeBrokerIncompatible, actualVersion, expectedVersion)
 		}
 	}
-	// Commit SHAs are build provenance, not a runtime compatibility contract.
-	// Patch-only/docs-only CLI rebuilds may legitimately differ from the
-	// published runtime image while still speaking the same versioned API.
-	_ = expectedCommit
-	_ = actualCommit
-	return nil
+	// Commit differences are provenance, not a compatibility contract: patch- or
+	// docs-only CLI rebuilds may use the same version as the published runtime.
+	if !hasRuntimeBuildCommit(expectedCommit) || !hasRuntimeBuildCommit(actualCommit) {
+		return runtimeBrokerBuildIdentityUnavailable, nil
+	}
+	if strings.EqualFold(expectedCommit, actualCommit) {
+		return runtimeBrokerBuildIdentityMatched, nil
+	}
+	return runtimeBrokerBuildIdentityDiverged, nil
+}
+
+func hasRuntimeBuildCommit(value string) bool {
+	value = strings.TrimSpace(value)
+	return value != "" && !strings.EqualFold(value, "none") && !strings.EqualFold(value, "unknown")
 }
 
 func verifyRuntimeBrokerDocs(ctx context.Context, docsURL string, files application.RuntimeFiles) error {

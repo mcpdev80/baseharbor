@@ -444,11 +444,15 @@ func (e *applicationApplyExecution) convergeApplicationRuntime(ctx context.Conte
 		return err
 	}
 	if application.RequiresRuntimeBroker(e.manifest) {
+		var brokerVerification runtimeBrokerVerification
 		if err := activity(ctx, e.term, "Starting secure runtime broker", func(progress io.Writer) error {
-			return ensureAndStartRuntimeBrokerWithCore(ctx, progress, e.compose, e.coreRuntime, e.platformFiles, e.manifest, e.files)
+			var err error
+			brokerVerification, err = ensureAndStartRuntimeBrokerWithCoreResult(ctx, progress, e.compose, e.coreRuntime, e.platformFiles, e.manifest, e.files)
+			return err
 		}); err != nil {
 			return err
 		}
+		reportRuntimeBrokerVerification(e.term, brokerVerification)
 		printRuntimeBrokerDocs(e.out, e.resolved.Target.Name, e.manifest, e.files)
 	}
 	if err := activity(ctx, e.term, "Verifying trace ingestion", func(progress io.Writer) error {

@@ -20,26 +20,27 @@ import (
 )
 
 type applicationDoctorCollector struct {
-	resolved          resolvedApplication
-	manifest          application.Manifest
-	result            applicationDoctorResult
-	files             application.RuntimeFiles
-	runtimeErr        error
-	serviceTLS        []application.BackendTLSLifecycleObservation
-	serviceTLSErr     error
-	compose           bhruntime.RuntimeProvider
-	running           []string
-	coreRuntime       bhruntime.RuntimeProvider
-	platformFiles     bhruntime.Files
-	requiredStatuses  []openbao.RequiredSecretStatus
-	workloadStatus    repositoryWorkloadStatus
-	workloadStatusErr error
-	workloadSecurity  application.WorkloadSecurityReport
-	results           []preflight.Result
-	ok                bool
-	tlsStatus         *applicationTLSStatus
-	tlsObservation    *applicationTLSObservation
-	tlsErr            error
+	resolved           resolvedApplication
+	manifest           application.Manifest
+	result             applicationDoctorResult
+	files              application.RuntimeFiles
+	runtimeErr         error
+	serviceTLS         []application.BackendTLSLifecycleObservation
+	serviceTLSErr      error
+	compose            bhruntime.RuntimeProvider
+	running            []string
+	coreRuntime        bhruntime.RuntimeProvider
+	platformFiles      bhruntime.Files
+	requiredStatuses   []openbao.RequiredSecretStatus
+	workloadStatus     repositoryWorkloadStatus
+	workloadStatusErr  error
+	workloadSecurity   application.WorkloadSecurityReport
+	results            []preflight.Result
+	ok                 bool
+	tlsStatus          *applicationTLSStatus
+	tlsObservation     *applicationTLSObservation
+	tlsErr             error
+	brokerVerification runtimeBrokerVerification
 }
 
 func newApplicationDoctorCollector(ctx context.Context, store application.Store, args []string) (*applicationDoctorCollector, bool, error) {
@@ -116,6 +117,11 @@ func (c *applicationDoctorCollector) runChecks(ctx context.Context) {
 	checks = c.appendBackendChecks(checks)
 	checks = c.appendSecretChecks(checks)
 	c.results, c.ok = preflight.Run(checkCtx, checks)
+	for i := range c.results {
+		if c.results[i].Name == "application runtime broker" && c.results[i].OK {
+			c.results[i] = runtimeBrokerDoctorResult(c.brokerVerification)
+		}
+	}
 	if c.compose != nil && c.runtimeErr == nil {
 		verified := map[string]bool{}
 		for _, check := range c.results {
@@ -495,7 +501,9 @@ func (c *applicationDoctorCollector) appendSecretChecks(checks []preflight.Check
 			if c.runtimeErr != nil {
 				return c.runtimeErr
 			}
-			return verifyRuntimeBrokerRunning(ctx, c.compose, m, c.files)
+			var err error
+			c.brokerVerification, err = verifyRuntimeBrokerRunning(ctx, c.compose, m, c.files)
+			return err
 		}},
 	)
 	if len(application.RequiredSecretNames(m)) > 0 {
