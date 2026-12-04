@@ -113,6 +113,7 @@ func TestProviderVersionComparisonFailsClosed(t *testing.T) {
 		{"2.7", "2.7.0", false},
 		{"2.7.0", "2.8.0", false},
 		{"26.8.0-rc1", "26.8.0", true},
+		{"26.8.0+build1", "26.8.0", false},
 		{"", "26.8.0", true},
 	} {
 		if got := providerDowngrade(tc.current, tc.target); got != tc.downgrade {
@@ -132,13 +133,11 @@ func TestProviderVersionComparisonFailsClosed(t *testing.T) {
 }
 
 // TestProviderVersionComparisonDirectionNames the three directions distinctly:
-// verified downgrade, prerelease-that-fails-closed and unverifiable version. The
+// verified downgrade, verified upgrade and unverifiable version. The
 // parser (internal/coreupdate/plan.go:compareProviderVersions) mirrors the contract
-// in internal/providerupgrade/version.go:15-35: it strips a "-" or "+" suffix,
-// compares the 2-3 numeric segments, and keeps prerelease ordering (26.8.0-rc1 <
-// 26.8.0) while anything that parser rejects is still unverifiable. Each fail-closed
-// path names exactly which direction it hit so the downgrade word is never applied
-// to an upgrade, and the unverifiable word is never applied to a verified downgrade.
+// in internal/providerupgrade/version.go:15-35: it strips suffixes, keeps "-" prerelease
+// ordering (26.8.0-rc1 < 26.8.0), ignores "+" build metadata, and leaves invalid
+// versions fail-closed. Each rejected path names its direction accurately.
 func TestProviderVersionComparisonDirectionNames(t *testing.T) {
 	downgrade := "Core provider \"18.1\" is a verified downgrade to \"17.9\"; requires explicit supported recovery/migration"
 	unverifiable := "Core provider \"abc\" version is unverifiable; requires explicit supported recovery/migration"
@@ -149,17 +148,34 @@ func TestProviderVersionComparisonDirectionNames(t *testing.T) {
 		isDowngrade           bool
 	}{
 		{"verified_downgrade", "18.1", "17.9", downgrade, true},
+		{"verified_upgrade", "17.9", "18.1", "", false},
 		{"unverifiable_version", "abc", "18.1", unverifiable, true},
 		{"prerelease_is_downgrade", "26.8.0-rc1", "26.8.0", prerelease, true},
 	}
 	for _, tc := range cases {
-		got := coreProviderDowngradeReason(tc.current, tc.target)
-		if got != tc.want {
-			t.Errorf("%s: coreProviderDowngradeReason(%q,%q)=%q, want %q", tc.name, tc.current, tc.target, got, tc.want)
+		if tc.want != "" {
+			got := coreProviderDowngradeReason(tc.current, tc.target)
+			if got != tc.want {
+				t.Errorf("%s: coreProviderDowngradeReason(%q,%q)=%q, want %q", tc.name, tc.current, tc.target, got, tc.want)
+			}
 		}
 		if gotDowngrade := providerDowngrade(tc.current, tc.target); gotDowngrade != tc.isDowngrade {
 			t.Errorf("%s: providerDowngrade(%q,%q)=%v, want %v", tc.name, tc.current, tc.target, gotDowngrade, tc.isDowngrade)
 		}
+	}
+
+	desired := expected()
+	desired[1].Version = "2.8.0"
+	installed := []Realization{{
+		Kind: Secrets, Installation: "a", Scope: "shared", Instance: "vault",
+		Owner: "baseharbor", Image: "openbao", Digest: digestA, Version: "2.7.0",
+	}}
+	plan, err := Build("0.4.24", installed, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Deltas) != 1 || plan.Deltas[0].Classification != BackupRequired {
+		t.Fatalf("verified provider upgrade must retain its normal backup-required classification: %+v", plan.Deltas)
 	}
 }
 

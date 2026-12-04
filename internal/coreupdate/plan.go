@@ -74,13 +74,10 @@ func validKind(kind ProviderKind) bool {
 // compareProviderVersions compares dotted numeric upstream provider versions.
 // An unknown version is not evidence that a destructive downgrade is safe.
 //
-// Version parsing follows providerupgrade.ParseVersion (internal/providerupgrade/version.go:15-35),
-// which strips a "-" or "+" prerelease/build suffix before comparing the remaining
-// 2-3 numeric segments. A prerelease suffix keeps its ordering meaning here: when the
-// numeric parts are equal, the version carrying a stripped suffix is strictly older, so
-// 26.8.0-rc1 < 26.8.0. Anything ParseVersion cannot parse (empty, missing, or
-// non-numeric segments) is still unverifiable. The guard below keeps the fail-closed
-// contract: such input never becomes an automatic pass.
+// Coreupdate shares providerupgrade.ParseVersion's suffix boundary
+// (internal/providerupgrade/version.go:15-35). It keeps "-" prereleases older
+// than the matching bare release (26.8.0-rc1 < 26.8.0), while "+" build metadata
+// does not change precedence. Unverifiable numeric input remains fail-closed.
 func compareProviderVersions(current, target string) (int, bool, error) {
 	left, leftPre, err := parseVersionSegments(current)
 	if err != nil {
@@ -126,11 +123,9 @@ func compareProviderVersions(current, target string) (int, bool, error) {
 	return 0, false, nil
 }
 
-// parseVersionSegments mirrors providerupgrade.ParseVersion
-// (internal/providerupgrade/version.go:15-35): it strips a "-" or "+"
-// prerelease/build suffix before the 2-3 numeric segments are read, so the two
-// parsers in this repo agree that "26.8.0-rc1" parses to [26 8 0]. The returned
-// bool reports whether a suffix was present, which keeps prerelease ordering.
+// parseVersionSegments uses providerupgrade.ParseVersion's suffix boundary
+// (internal/providerupgrade/version.go:15-35), but reports precedence only for
+// a "-" prerelease. A "+" build suffix is stripped without changing ordering.
 func parseVersionSegments(value string) ([]uint64, bool, error) {
 	if value == "" {
 		return nil, false, errors.New("empty version")
@@ -141,13 +136,14 @@ func parseVersionSegments(value string) ([]uint64, bool, error) {
 	// not be the thing that carries the "suffix present" fact (an SSA live-range
 	// artifact drops that store in the generated code).
 	cut := len(value)
+	prerelease := false
 	for i := 0; i < len(value); i++ {
 		if value[i] == '-' || value[i] == '+' {
 			cut = i
+			prerelease = value[i] == '-'
 			break
 		}
 	}
-	prerelease := cut < len(value)
 	value = value[:cut]
 	if value == "" {
 		return nil, false, fmt.Errorf("unverifiable provider version %q", value)
