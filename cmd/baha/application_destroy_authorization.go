@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -49,6 +50,21 @@ func buildApplicationDestructionPlanForOperation(ctx context.Context, resolved r
 	record, err := deployment.LoadDeploymentRecord(resolved.DeploymentIdentity)
 	if err != nil || record.Identity != resolved.DeploymentIdentity {
 		return p, runtimeMutationOwnerError()
+	}
+	// A deployment that persisted a record, was observed as an unfinished-apply
+	// state (the apply was recorded as running but never converged) and never
+	// materialized its runtime has no canonical owner to verify through: the
+	// retained application-scoped provider instances were registered but never
+	// realized. A converged completion (e.g. a STOPPED deployment whose runtime was
+	// removed after the stop, or a PARTIALLY materialized runtime) reaches a
+	// converged state and retires through the shared/foreign provider retirement
+	// authority. So only a genuine stuck/failed apply falls back to the incomplete
+	// inventory recovery, which preserves shared, foreign and ambiguous resources
+	// and completes only the verified app-owned cleanup. Converged records are
+	// never misrouted through this recovery, even when their runtime is temporarily
+	// absent.
+	if reset && isStuckUnmaterializedApply(resolved, record) {
+		return buildIncompleteInventoryDestructionPlan(resolved, record, operation)
 	}
 	_, p.Providers, err = buildApplicationRuntimeRetirementPlan(ctx, resolved)
 	if err != nil {
@@ -142,6 +158,47 @@ func buildIncompleteInventoryDestructionPlan(resolved resolvedApplication, recor
 func isProviderConsumerInventoryError(err error) bool {
 	var classified *machine.Error
 	return errors.As(err, &classified) && classified.CauseCode == "provider_consumer_inventory_invalid"
+}
+
+// isStuckUnmaterializedApply reports a failed/stuck apply: the deployment record
+// carries an unfinished-apply observation (the apply was recorded as running but
+// never marked ready) with neither compose nor env ever materialized. Only such an
+// unfinished-apply observation has no canonical owner to verify, so it falls back
+// to the incomplete-inventory recovery. Converged lifecycle states that are merely
+// unready — e.g. a STOPPED deployment (apply finished, then stopped) whose runtime
+// directory is absent after the stop, or a PARTIALLY materialized runtime — retire
+// through the normal union plan and are therefore NOT misrouted here.
+func isStuckUnmaterializedApply(resolved resolvedApplication, record deployment.DeploymentRecord) bool {
+	if record.Observed.State == "" || record.Observed.Ready {
+		return false
+	}
+	// Require an unfinished-apply observation. Converged lifecycle states that are
+	// merely unready (e.g. a STOPPED deployment whose runtime was removed after the
+	// stop, or a PARTIALLY materialized runtime) retire through the normal union
+	// plan and must NOT be misrouted through the incomplete-inventory recovery.
+	if !unfinishedApplyState(record.Observed.State) {
+		return false
+	}
+	rtFiles := application.RuntimeFilesFor(resolved.Store, resolved.Manifest)
+	_, composeErr := os.Stat(rtFiles.Compose)
+	_, envErr := os.Stat(rtFiles.Env)
+	return errors.Is(composeErr, os.ErrNotExist) && errors.Is(envErr, os.ErrNotExist)
+}
+
+// unfinishedApplyState reports whether an observed lifecycle state describes an
+// apply that was recorded as running but never converged to a realized runtime.
+// The apply lifecycle only writes these states while an apply is in flight or has
+// aborted without realizing the runtime. Converged lifecycle states ("ready",
+// "running", "stopped", "retiring", "runtime-retired", "created", ...) and the
+// init/restore "configured" state are intentionally excluded: they converge
+// through the normal plan even when the runtime directory is temporarily absent.
+func unfinishedApplyState(state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "applying", "pending", "failed", "incomplete", "partial":
+		return true
+	default:
+		return false
+	}
 }
 
 func authorizeApplicationDestruction(ctx context.Context, resolved resolvedApplication, reset bool, out io.Writer) (applicationDestructionPlan, error) {
