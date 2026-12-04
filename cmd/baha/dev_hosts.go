@@ -201,11 +201,12 @@ var writeSystemHosts = func(ctx context.Context, change localhosts.Change) error
 	if err != nil {
 		return err
 	}
-	if err := ensureUnprivilegedSudoAvailable(); err != nil {
+	effectiveUID := os.Geteuid()
+	if err := ensureUnprivilegedSudoAvailable(effectiveUID); err != nil {
 		return err
 	}
 	command := exec.CommandContext(ctx, binary, "--baseharbor-hosts-write")
-	if os.Geteuid() != 0 {
+	if effectiveUID != 0 {
 		command = exec.CommandContext(ctx, "sudo", "--", binary, "--baseharbor-hosts-write")
 	}
 	command.Stdin = bytes.NewReader(data)
@@ -214,8 +215,8 @@ var writeSystemHosts = func(ctx context.Context, change localhosts.Change) error
 	return command.Run()
 }
 
-func ensureUnprivilegedSudoAvailable() error {
-	if os.Geteuid() == 0 {
+func ensureUnprivilegedSudoAvailable(effectiveUID int) error {
+	if effectiveUID == 0 {
 		return nil
 	}
 	if _, err := exec.LookPath("sudo"); err != nil {
