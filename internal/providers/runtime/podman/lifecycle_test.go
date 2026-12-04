@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 func TestPodmanExecProjectAsPlacesUserBeforeContainer(t *testing.T) {
@@ -29,6 +31,127 @@ func TestPodmanExecProjectAsPlacesUserBeforeContainer(t *testing.T) {
 	}
 	if strings.Contains(string(got), "keycloak-db-member-1 --user") {
 		t.Fatal("Podman interpreted the user option as the executable")
+	}
+}
+
+func TestExecProjectOpenBaoUserLookupFallbackIsExactAndOwnerBound(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		args          []string
+		imageDigest   string
+		ownerProject  string
+		ownerService  string
+		swapContainer bool
+		wantFallback  bool
+	}{
+		{name: "owned image and exact TLS status call", wantFallback: true},
+		{name: "other command preserves named-user error", args: []string{"sh", "-c", "echo unrelated"}},
+		{name: "different image preserves named-user error", imageDigest: "sha256:wrong"},
+		{name: "foreign owner preserves named-user error", ownerProject: "foreign"},
+		{name: "replacement container ID preserves named-user error", swapContainer: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			command := filepath.Join(dir, "podman")
+			compose := filepath.Join(dir, "compose.yaml")
+			log := filepath.Join(dir, "calls")
+			counter := filepath.Join(dir, "list-count")
+			if err := os.WriteFile(compose, []byte("services:\n  openbao-member-1:\n    image: docker.io/openbao/openbao:2.7.1\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			script := `#!/bin/sh
+set -eu
+if [ "$1" = container ] && [ "$2" = ls ]; then
+	count=0
+	if [ -f "$COUNT_FILE" ]; then count=$(cat "$COUNT_FILE"); fi
+	count=$((count + 1))
+	printf '%s' "$count" > "$COUNT_FILE"
+	if [ "$SWAP_CONTAINER" = 1 ] && [ "$count" -ge 2 ]; then printf '%s\n' replacement-container-id; else printf '%s\n' owned-container-id; fi
+	exit 0
+fi
+if [ "$1" = container ] && [ "$2" = inspect ]; then
+	if [ "$4" = "$LIST_FORMAT" ]; then
+		printf '%s|/%s|%s|<no value>|%s|<no value>|{"Running":true,"Status":"running"}\n' "$5" baseharbor-openbao-member-1 "$OWNER_PROJECT" "$OWNER_SERVICE"
+		exit 0
+	fi
+	if [ "$4" = "$IDENTITY_FORMAT" ]; then
+		printf '"%s"\n' "$5"
+		printf '"%s"\n' /baseharbor-openbao-member-1
+		printf '"%s"\n' docker.io/openbao/openbao:2.7.1
+		printf '"%s"\n' docker.io/openbao/openbao:2.7.1
+		printf '"%s"\n' sha256:8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5
+		printf '"%s"\n' "$IMAGE_DIGEST"
+		printf '"%s"\n' openbao
+		printf '"%s"\n' /run/secrets/openbao
+		exit 0
+	fi
+fi
+if [ "$1" = exec ]; then
+	printf '%s\n' "$*" >> "$EXEC_TEST_LOG"
+	if [ "$2" = --user ]; then
+		printf '%s\n' '{"initialized":true,"sealed":false,"version":"test"}'
+		exit 0
+	fi
+	printf '%s\n' 'Error: unable to find user openbao: no matching entries in passwd file' >&2
+	exit 125
+fi
+printf 'unexpected runtime arguments: %s\n' "$*" >&2
+exit 2
+`
+			if err := os.WriteFile(command, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("EXEC_TEST_LOG", log)
+			t.Setenv("COUNT_FILE", counter)
+			t.Setenv("SWAP_CONTAINER", "0")
+			if tc.swapContainer {
+				t.Setenv("SWAP_CONTAINER", "1")
+			}
+			digest := "sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf"
+			if tc.imageDigest != "" {
+				digest = tc.imageDigest
+			}
+			project := "baseharbor"
+			if tc.ownerProject != "" {
+				project = tc.ownerProject
+			}
+			service := "openbao-member-1"
+			if tc.ownerService != "" {
+				service = tc.ownerService
+			}
+			t.Setenv("IMAGE_DIGEST", digest)
+			t.Setenv("OWNER_PROJECT", project)
+			t.Setenv("OWNER_SERVICE", service)
+			t.Setenv("LIST_FORMAT", `{{.Id}}|{{.Name}}|{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "io.podman.compose.project" }}|{{ index .Config.Labels "com.docker.compose.service" }}|{{ index .Config.Labels "io.podman.compose.service" }}|{{json .State}}`)
+			t.Setenv("IDENTITY_FORMAT", podmanOpenBaoMemberInspectTemplate)
+			provider := Provider{Compose: bhruntime.NewCLIBackend(command)}
+			args := tc.args
+			if args == nil {
+				args = []string{"sh", "-c", openBaoMemberStatusScript}
+			}
+			output, err := provider.ExecProject(context.Background(), "baseharbor", compose, "", "openbao-member-1", args...)
+			if tc.wantFallback {
+				if err != nil || !strings.Contains(output, `"initialized":true`) {
+					t.Fatalf("fallback output=%q err=%v", output, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "unable to find user openbao") {
+				t.Fatalf("fallback rejection did not preserve original named-user error: output=%q err=%v", output, err)
+			}
+			raw, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantExecs := 1
+			if tc.wantFallback {
+				wantExecs = 2
+				if !strings.Contains(string(raw), "exec --user 100:1000 owned-container-id sh -c") {
+					t.Fatalf("fallback did not use verified ID/non-root user: %q", raw)
+				}
+			}
+			if got := strings.Count(strings.TrimSpace(string(raw)), "\n") + 1; got != wantExecs {
+				t.Fatalf("Podman exec count = %d, want %d; calls=%q", got, wantExecs, raw)
+			}
+		})
 	}
 }
 
