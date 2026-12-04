@@ -3101,6 +3101,13 @@
       "runtime_specific": false
     },
     {
+      "id": "source.internal_runtimeresourceapi_handler_go",
+      "path": "internal/runtimeresourceapi/handler.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
       "id": "source.scripts.pr.planner.coverage",
       "path": "scripts/pr-gate-coverage.json",
       "surfaces": [
