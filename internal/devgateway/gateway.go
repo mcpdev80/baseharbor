@@ -17,6 +17,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 const (
@@ -616,7 +617,7 @@ func loadState(path string) (state, error) {
 		return state{}, errors.New("development gateway route owner contains trailing data")
 	}
 	if value.Version != stateVersion {
-		return state{}, fmt.Errorf("unsupported development gateway route state version %d", value.Version)
+		return state{}, shared.NewVersionMismatch("development gateway route state", value.Version, stateVersion)
 	}
 	value.Routes = normalizedRoutes(value.Routes)
 	return value, nil
