@@ -1600,10 +1600,15 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                     path_status.get(path) not in ('added', 'modified')):
                 unresolved.append('journal provider regression removal requires review: ' + path)
         elif path in ('internal/application/perses_runtime.go',
-                      'internal/application/perses_runtime_test.go'):
-            # The Perses implementation and its opt-in smoke test are bound to
-            # the existing Docker observability gate and exact native smoke
-            # trigger declared in pr-gate-coverage.json.
+                      'internal/application/perses_runtime_test.go',
+                      'internal/application/runtime_postgres.go'):
+            # The Perses implementation, its opt-in smoke test, and the exact
+            # EnsureRuntime lifecycle call site are bound to the existing
+            # Docker observability gate and native Perses smoke. The trusted
+            # #1822 source row independently retains runtime_postgres.go's
+            # Docker/Podman data-capabilities surfaces; this exact path rule
+            # only resolves the Perses lifecycle impact and grants no general
+            # internal/application classification.
             area = 'application-perses-runtime-smoke'
             require(CODE_CHECKS)
             selected.add('atomic/docker/observability')

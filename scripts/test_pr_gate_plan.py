@@ -1830,6 +1830,24 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
         self.assertIn('go-module-dependency', reasons)
 
 
+class PersesDashboardLifecycleMappingTests(unittest.TestCase):
+    def test_runtime_postgres_lifecycle_hook_reuses_perses_smoke_surface(self):
+        # 0428-181's exact EnsureRuntime hook is in runtime_postgres.go. Reuse
+        # the established Perses Docker observability route; the trusted #1822
+        # source catalog separately retains that file's data-capabilities
+        # Docker/Podman gates. Do not grant the generic application path.
+        result = planner.targeted_plan(
+            diff(paths('internal/application/runtime_postgres.go')),
+            REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/observability'], result['selected_gates'])
+        self.assertIn('internal/application/runtime_postgres.go: application-perses-runtime-smoke',
+                      result['reasons'])
+        self.assertFalse(result['broad_required'])
+        checks = {check['id'] for check in result['required_validation_checks']}
+        self.assertIn('source-contracts', checks)
+
+
 class ReceiptControlPlaneMappingTests(unittest.TestCase):
     def test_receipt_control_plane_script_maps_to_ci_class(self):
         for path in ['scripts/receipt_writer.py']:
