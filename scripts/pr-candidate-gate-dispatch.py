@@ -50,6 +50,20 @@ TRUSTED_RUNTIME_CANDIDATE_ROUTES = {
     },
 }
 
+# The reusable runtime workflow executes these Core-owned helpers from the
+# candidate checkout. Bind that small execution boundary to the verified base;
+# acceptance.sh itself is checked out from the separately verified Demo SHA.
+TRUSTED_RUNTIME_EXECUTABLES = (
+    ".github/workflows/pre-release-runtime-suite.yml",
+    "scripts/ci-core-rootless-runtime.sh",
+    "scripts/ci-public-image-cache.py",
+    "scripts/ci-install-oras.sh",
+    "scripts/ci-runtime-reset.sh",
+    "scripts/ci-local-oci-registry.sh",
+    "scripts/ci-failure-diagnostics.sh",
+    "scripts/ci-assertion-summary.py",
+)
+
 
 def safe_path(value):
     return (isinstance(value, str) and len(value) <= 240
@@ -212,6 +226,21 @@ def load_base_workflow(base_sha, root=None):
     return result.stdout if result.returncode == 0 else ""
 
 
+def load_base_file(base_sha, path, root=None):
+    """Read an executable file from the exact trusted target-base commit."""
+    if (not base_sha or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base_sha)
+            or not safe_path(path)):
+        return None
+    repo_root = Path(root) if root is not None else Path.cwd()
+    try:
+        result = subprocess.run(
+            ["git", "show", f"{base_sha}:{path}"], cwd=repo_root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    except (OSError, ValueError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
 def workflow_job_block(workflow, target):
     match = re.search(
         rf"(?ms)^  {re.escape(target)}:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
@@ -232,6 +261,15 @@ def validate_trusted_runtime_candidate_routes(base, candidate, base_sha, root=No
         candidate_workflow = candidate_workflow_path.read_text()
     except OSError:
         candidate_workflow = ""
+    repo_root = Path(root) if root is not None else Path.cwd()
+    for path in TRUSTED_RUNTIME_EXECUTABLES:
+        trusted = load_base_file(base_sha, path, root=root)
+        try:
+            current = (repo_root / path).read_bytes()
+        except OSError:
+            current = None
+        if trusted is None or current != trusted:
+            raise ValueError("candidate runtime executable differs from trusted Base: " + path)
     for gate in sorted(active):
         expected = TRUSTED_RUNTIME_CANDIDATE_ROUTES[gate]
         row = candidate[gate]

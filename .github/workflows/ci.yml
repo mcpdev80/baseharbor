@@ -1195,6 +1195,7 @@ jobs:
       contents: read
     outputs:
       workflow_jobs: ${{ steps.candidate.outputs.workflow_jobs }}
+      legacy_workflow_jobs: ${{ steps.candidate.outputs.legacy_workflow_jobs }}
       native_route_required: ${{ contains(fromJSON(steps.candidate.outputs.workflow_jobs || '[]'), 'candidate_docker_data_capabilities') || contains(fromJSON(steps.candidate.outputs.workflow_jobs || '[]'), 'candidate_podman_data_capabilities') || contains(fromJSON(steps.candidate.outputs.workflow_jobs || '[]'), 'candidate_podman_lifecycle_gate') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1226,6 +1227,9 @@ jobs:
           python3 "$driver" --base-plan pr-plan.json --diff pr-diff.json --repository . \
             --summary "$GITHUB_STEP_SUMMARY" --workflow-jobs "$RUNNER_TEMP/candidate-workflow-jobs.json"
           printf 'workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
+          jq -c '[.[] | select(. != "candidate_docker_data_capabilities" and . != "candidate_podman_lifecycle_gate" and . != "candidate_podman_data_capabilities")]' \
+            "$RUNNER_TEMP/candidate-workflow-jobs.json" > "$RUNNER_TEMP/legacy-candidate-workflow-jobs.json"
+          printf 'legacy_workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/legacy-candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
 
   candidate_same_pr_gate_contract:
     name: Candidate gate · candidate_same_pr_gate_contract
@@ -1423,9 +1427,9 @@ jobs:
   pr_candidate_workflows:
     name: PR · Candidate workflow results
     needs: pr_candidate_advisory
-    if: needs.pr_candidate_advisory.outputs.workflow_jobs != '[]'
+    if: needs.pr_candidate_advisory.outputs.legacy_workflow_jobs != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 30
     permissions:
       actions: read
     steps:
@@ -1433,18 +1437,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
-          REQUIRED_JOBS: ${{ needs.pr_candidate_advisory.outputs.workflow_jobs }}
+          REQUIRED_JOBS: ${{ needs.pr_candidate_advisory.outputs.legacy_workflow_jobs }}
         run: |
           set -euo pipefail
           jobs_url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100"
           jq -e 'type == "array" and length > 0 and all(test("^candidate_[a-z0-9_]{1,60}$"))' <<< "$REQUIRED_JOBS" >/dev/null
           transient_fetch_retried=false
-          for _ in $(seq 1 360); do
+          for _ in $(seq 1 150); do
             fetch_error="$RUNNER_TEMP/candidate-workflow-results-error"
             if ! raw_data="$(gh api --paginate "$jobs_url" 2>"$fetch_error")"; then
               cat "$fetch_error" >&2
               if [[ "$transient_fetch_retried" == false ]] &&
-                 grep -Eq 'HTTP 50[234]' "$fetch_error"; then
+                 grep -Fq 'HTTP 502' "$fetch_error"; then
                 transient_fetch_retried=true
                 echo "::warning::Transient candidate-job result fetch failure; retrying once."
                 sleep 10
@@ -1839,7 +1843,7 @@ jobs:
   # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, pr_candidate_workflows, pr_affected_go]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, pr_candidate_workflows, pr_affected_go]
     if: always() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1860,7 +1864,11 @@ jobs:
           CANDIDATE_REQUIRED: ${{ needs.pr_plan.outputs.candidate_advisory_required }}
           CANDIDATE_RESULT: ${{ needs.pr_candidate_advisory.result }}
           CANDIDATE_WORKFLOWS: ${{ needs.pr_candidate_advisory.outputs.workflow_jobs }}
+          LEGACY_CANDIDATE_WORKFLOWS: ${{ needs.pr_candidate_advisory.outputs.legacy_workflow_jobs }}
           CANDIDATE_WORKFLOW_RESULT: ${{ needs.pr_candidate_workflows.result }}
+          DOCKER_DATA_CAPABILITIES_RESULT: ${{ needs.candidate_docker_data_capabilities.result }}
+          PODMAN_LIFECYCLE_RESULT: ${{ needs.candidate_podman_lifecycle_gate.result }}
+          PODMAN_DATA_CAPABILITIES_RESULT: ${{ needs.candidate_podman_data_capabilities.result }}
           GO_REQUIRED: ${{ needs.pr_plan.outputs.go_changed }}
           GO_RESULT: ${{ needs.pr_affected_go.result }}
         run: |
@@ -1868,13 +1876,29 @@ jobs:
           case "$CANDIDATE_REQUIRED" in
             true)
               test "$CANDIDATE_RESULT" = success
-              if [[ "$CANDIDATE_WORKFLOWS" == '[]' ]]; then
+              jq -e 'type == "array"' <<< "$CANDIDATE_WORKFLOWS" >/dev/null
+              jq -e 'type == "array"' <<< "$LEGACY_CANDIDATE_WORKFLOWS" >/dev/null
+              if jq -e 'index("candidate_docker_data_capabilities") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
+                test "$DOCKER_DATA_CAPABILITIES_RESULT" = success
+              else test "$DOCKER_DATA_CAPABILITIES_RESULT" = skipped; fi
+              if jq -e 'index("candidate_podman_lifecycle_gate") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
+                test "$PODMAN_LIFECYCLE_RESULT" = success
+              else test "$PODMAN_LIFECYCLE_RESULT" = skipped; fi
+              if jq -e 'index("candidate_podman_data_capabilities") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
+                test "$PODMAN_DATA_CAPABILITIES_RESULT" = success
+              else test "$PODMAN_DATA_CAPABILITIES_RESULT" = skipped; fi
+              if [[ "$LEGACY_CANDIDATE_WORKFLOWS" == '[]' ]]; then
                 test "$CANDIDATE_WORKFLOW_RESULT" = skipped
               else
-                jq -e 'type == "array" and length > 0' <<< "$CANDIDATE_WORKFLOWS" >/dev/null
+                jq -e 'type == "array" and length > 0' <<< "$LEGACY_CANDIDATE_WORKFLOWS" >/dev/null
                 test "$CANDIDATE_WORKFLOW_RESULT" = success
               fi ;;
-            false) test "$CANDIDATE_RESULT" = skipped && test "$CANDIDATE_WORKFLOW_RESULT" = skipped ;;
+            false)
+              test "$CANDIDATE_RESULT" = skipped
+              test "$CANDIDATE_WORKFLOW_RESULT" = skipped
+              test "$DOCKER_DATA_CAPABILITIES_RESULT" = skipped
+              test "$PODMAN_LIFECYCLE_RESULT" = skipped
+              test "$PODMAN_DATA_CAPABILITIES_RESULT" = skipped ;;
             *) exit 1 ;;
           esac
           case "$GO_REQUIRED" in

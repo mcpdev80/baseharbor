@@ -229,9 +229,10 @@ class CandidateGateTests(unittest.TestCase):
         # could steal the native routing). The candidate copy is additive only and
         # never diverts a trusted gate; asserted as an exact native row union.
         declared = self.load(base_row)
-        both = dispatch.required_gates(
-            {gate: base_row}, declared, [], [gate],
-            base_sha=base_sha, base_selected=[gate])
+        with patch.object(dispatch, "validate_trusted_runtime_candidate_routes"):
+            both = dispatch.required_gates(
+                {gate: base_row}, declared, [], [gate],
+                base_sha=base_sha, base_selected=[gate])
         native_expected = {"id": gate, "runtime": "workflow_job", "paths": [],
                            "checks": [{"kind": "workflow_job",
                                        "target": "pr_runtime_selected"}]}
@@ -639,7 +640,10 @@ class CandidateGateTests(unittest.TestCase):
             "candidate_podman_lifecycle_gate": "atomic/podman/lifecycle",
         }
         with patch.object(dispatch, "load_base_coverage", return_value=trusted_coverage), \
-                patch.object(dispatch, "load_base_workflow", return_value=workflow):
+                patch.object(dispatch, "load_base_workflow", return_value=workflow), \
+                patch.object(dispatch, "load_base_file",
+                             side_effect=lambda _sha, path, root=None:
+                             (Path(__file__).resolve().parent.parent / path).read_bytes()):
             # Phase one: the workflow/dispatcher revision does not change the
             # manifest, so the trusted old dispatcher can only select the existing
             # same-PR contract job through the changed CI paths.
@@ -690,16 +694,48 @@ class CandidateGateTests(unittest.TestCase):
                 workflow_path = candidate_root / ".github/workflows/ci.yml"
                 workflow_path.parent.mkdir(parents=True)
                 workflow_path.write_text(missing_job)
+                trusted_root = Path(__file__).resolve().parent.parent
+                for path in dispatch.TRUSTED_RUNTIME_EXECUTABLES:
+                    destination = candidate_root / path
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes((trusted_root / path).read_bytes())
                 with patch.object(dispatch, "load_base_workflow", return_value=workflow):
                     with self.assertRaisesRegex(ValueError, "absent or differs from trusted Base"):
                         dispatch.required_gates(
                             base_manifest, manifest, [dispatch.MANIFEST], [],
                             base_sha=base_sha, root=candidate_root)
 
+            for trusted_path in (".github/workflows/pre-release-runtime-suite.yml",
+                                 "scripts/ci-runtime-reset.sh"):
+                with self.subTest(untrusted_executable=trusted_path), \
+                        tempfile.TemporaryDirectory(prefix="candidate-executable-drift-") as temporary:
+                    candidate_root = Path(temporary)
+                    workflow_path = candidate_root / ".github/workflows/ci.yml"
+                    workflow_path.parent.mkdir(parents=True)
+                    workflow_path.write_text(workflow)
+                    trusted_root = Path(__file__).resolve().parent.parent
+                    for path in dispatch.TRUSTED_RUNTIME_EXECUTABLES:
+                        destination = candidate_root / path
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        destination.write_bytes((trusted_root / path).read_bytes())
+                    changed = candidate_root / trusted_path
+                    changed.write_bytes(changed.read_bytes() + b"\n# candidate mutation\n")
+                    with patch.object(dispatch, "load_base_workflow", return_value=workflow), \
+                            patch.object(dispatch, "load_base_file",
+                                         side_effect=lambda _sha, path, root=None:
+                                         (trusted_root / path).read_bytes()):
+                        with self.assertRaisesRegex(ValueError, "candidate runtime executable differs"):
+                            dispatch.required_gates(
+                                base_manifest, manifest, [dispatch.MANIFEST], [],
+                                base_sha=base_sha, root=candidate_root)
+
         for pr, gate, paths, targets, runtime, native_gate in cases:
             with self.subTest(pr=pr, gate=gate):
                 with patch.object(dispatch, "load_base_coverage", return_value=trusted_coverage), \
-                        patch.object(dispatch, "load_base_workflow", return_value=workflow):
+                        patch.object(dispatch, "load_base_workflow", return_value=workflow), \
+                        patch.object(dispatch, "load_base_file",
+                                     side_effect=lambda _sha, path, root=None:
+                                     (Path(__file__).resolve().parent.parent / path).read_bytes()):
                     # Once the mappings are in trusted Base, only the matching real
                     # source paths select their existing executable wrapper.
                     routed = dispatch.required_gates(
@@ -731,7 +767,10 @@ class CandidateGateTests(unittest.TestCase):
         # #1901's known product paths remain unclassified and cannot activate any
         # runtime wrapper by themselves.
         with patch.object(dispatch, "load_base_coverage", return_value=trusted_coverage), \
-                patch.object(dispatch, "load_base_workflow", return_value=workflow):
+                patch.object(dispatch, "load_base_workflow", return_value=workflow), \
+                patch.object(dispatch, "load_base_file",
+                             side_effect=lambda _sha, path, root=None:
+                             (Path(__file__).resolve().parent.parent / path).read_bytes()):
             self.assertEqual([], dispatch.required_gates(
                 manifest, manifest,
                 ["internal/application/backup_metadata.go",
@@ -798,6 +837,12 @@ class CandidateGateTests(unittest.TestCase):
                 self.assertIn("candidate_artifact: pr-exact-candidate-", job)
                 self.assertNotIn("pr_consumer_pins", job)
 
+        suite = (Path(__file__).resolve().parent.parent /
+                 ".github/workflows/pre-release-runtime-suite.yml").read_text()
+        self.assertIn("steps.runtime_gate.outcome", suite)
+        self.assertIn("test \"$RUNTIME_GATE_OUTCOME\" = success", suite)
+        self.assertIn("test -z \"$REUSED_RUN\"", suite)
+
     def test_candidate_workflow_finalizer_is_fail_closed_for_exact_head(self):
         workflow = (Path(__file__).resolve().parent.parent /
                     ".github/workflows/ci.yml").read_text()
@@ -806,25 +851,35 @@ class CandidateGateTests(unittest.TestCase):
             workflow)
         self.assertIsNotNone(match)
         finalizer = match.group(1)
-        self.assertIn("timeout-minutes: 65", finalizer)
+        self.assertIn("timeout-minutes: 30", finalizer)
         self.assertIn("EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}", finalizer)
         self.assertIn('select(.name == ("Candidate gate · " + $id)', finalizer)
         self.assertIn('startswith("Candidate gate · " + $id + " / ")', finalizer)
         self.assertIn('select(.name == "Run candidate gate" or', finalizer)
         self.assertIn('.name == "Run runtime gate")', finalizer)
-        self.assertIn("for _ in $(seq 1 360)", finalizer)
+        self.assertIn("for _ in $(seq 1 150)", finalizer)
         self.assertIn("if length > 1 then \"failure\"", finalizer)
         self.assertIn(".[0].head_sha == $head", finalizer)
         self.assertIn(".[0].conclusion == \"success\"", finalizer)
         self.assertIn("length == 1 and .[0].conclusion == \"success\"", finalizer)
         self.assertIn("exit 1", finalizer)
-        self.assertIn("if: needs.pr_candidate_advisory.outputs.workflow_jobs != '[]'", finalizer)
-        self.assertIn('if [[ "$CANDIDATE_WORKFLOWS" == \'[]\' ]]; then', workflow)
+        self.assertIn("if: needs.pr_candidate_advisory.outputs.legacy_workflow_jobs != '[]'", finalizer)
+        self.assertIn("REQUIRED_JOBS: ${{ needs.pr_candidate_advisory.outputs.legacy_workflow_jobs }}", finalizer)
+        self.assertIn('if [[ "$LEGACY_CANDIDATE_WORKFLOWS" == \'[]\' ]]; then', workflow)
         self.assertIn("transient_fetch_retried=false", finalizer)
-        self.assertIn("grep -Eq 'HTTP 50[234]'", finalizer)
+        self.assertIn("grep -Fq 'HTTP 502'", finalizer)
         self.assertIn("Candidate-job result response is unavailable or malformed; failing closed.",
                       finalizer)
         self.assertIn('test "$CANDIDATE_WORKFLOW_RESULT" = skipped', workflow)
+        self.assertIn("needs.candidate_docker_data_capabilities.result", workflow)
+        self.assertIn("needs.candidate_podman_lifecycle_gate.result", workflow)
+        self.assertIn("needs.candidate_podman_data_capabilities.result", workflow)
+        self.assertIn('test "$DOCKER_DATA_CAPABILITIES_RESULT" = success', workflow)
+        self.assertIn('test "$DOCKER_DATA_CAPABILITIES_RESULT" = skipped', workflow)
+        self.assertIn('test "$PODMAN_LIFECYCLE_RESULT" = success', workflow)
+        self.assertIn('test "$PODMAN_LIFECYCLE_RESULT" = skipped', workflow)
+        self.assertIn('test "$PODMAN_DATA_CAPABILITIES_RESULT" = success', workflow)
+        self.assertIn('test "$PODMAN_DATA_CAPABILITIES_RESULT" = skipped', workflow)
 
     def test_candidate_workflow_finalizer_retries_one_transient_fetch(self):
         workflow = (Path(__file__).resolve().parent.parent /
@@ -856,13 +911,14 @@ class CandidateGateTests(unittest.TestCase):
                 "case \"$GH_MODE\" in\n"
                 "  once) if [[ \"$count\" -eq 1 ]]; then echo 'gh: Server Error (HTTP 502)' >&2; exit 1; fi ;;\n"
                 "  always) echo 'gh: Server Error (HTTP 502)' >&2; exit 1 ;;\n"
+                "  other_status) echo 'gh: Server Error (HTTP 503)' >&2; exit 1 ;;\n"
                 "  malformed) echo null; exit 0 ;;\n"
                 "esac\n"
                 "printf '%s\\n' '{\"jobs\":[{\"name\":\"Candidate gate · candidate_one\",\"run_attempt\":1,\"status\":\"completed\",\"head_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"conclusion\":\"success\",\"steps\":[{\"name\":\"Run runtime gate\",\"conclusion\":\"success\"}]}]}'\n")
             fake_gh.chmod(0o700)
             for mode, expected_code, expected_calls in (
                     ("once", 0, "2"), ("always", 1, "2"),
-                    ("malformed", 1, "1")):
+                    ("other_status", 1, "1"), ("malformed", 1, "1")):
                 with self.subTest(fetch_mode=mode):
                     count_file = root / f"calls-{mode}"
                     env = os.environ | {
