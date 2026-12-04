@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -932,22 +933,35 @@ class MappingTests(unittest.TestCase):
     def test_unrelated_or_single_coreupdate_source_remains_package_only(self):
         repository = ROOT.parent
         base = git_rev_parse(repository, 'HEAD')
-        for path in ('internal/coreupdate/compose_transaction.go',
-                     'internal/coreupdate/plan.go',
-                     'internal/coreupdate/ha_spilo_compose.go'):
-            with self.subTest(path=path):
-                plan_diff = diff(paths(path))
-                plan_diff.update(target_base_sha=base, head_sha=base,
-                                 merge_base_sha=base, integration_sha=base)
-                result = planner.plan(
-                    plan_diff, REQ_CURRENT, MAP, repository=str(repository),
-                    context_repository='mcpdev80/baseharbor',
-                    context_target_branch='develop')
-                self.assertEqual('resolved', result['coverage_status'], result)
-                self.assertFalse(result['broad_required'], result)
-                self.assertEqual([], result['selected_gates'])
-                self.assertEqual([path], result['trusted_package_fallback_sources'])
-                self.assertTrue(result['package_validation_required'])
+        paths_to_check = ('internal/coreupdate/compose_transaction.go',
+                          'internal/coreupdate/plan.go',
+                          'internal/coreupdate/ha_spilo_compose.go')
+        # These are deliberately unowned/singleton cases. The checked-out
+        # candidate catalog can include #1891's exact two-file route; use an
+        # isolated fixture with only those rows removed so candidate catalog
+        # additions cannot change the premise of this test.
+        catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        catalog['components'] = [row for row in catalog['components']
+                                 if row.get('path') not in paths_to_check]
+        with tempfile.TemporaryDirectory() as directory:
+            fixture_root = Path(directory)
+            (fixture_root / 'pr-gate-coverage.json').write_text(json.dumps(catalog))
+            shutil.copy2(ROOT / 'validate-pr-gate-coverage.py', fixture_root)
+            with patch.object(planner, 'ROOT', fixture_root):
+                for path in paths_to_check:
+                    with self.subTest(path=path):
+                        plan_diff = diff(paths(path))
+                        plan_diff.update(target_base_sha=base, head_sha=base,
+                                         merge_base_sha=base, integration_sha=base)
+                        result = planner.plan(
+                            plan_diff, REQ_CURRENT, MAP, repository=str(repository),
+                            context_repository='mcpdev80/baseharbor',
+                            context_target_branch='develop')
+                        self.assertEqual('resolved', result['coverage_status'], result)
+                        self.assertFalse(result['broad_required'], result)
+                        self.assertEqual([], result['selected_gates'])
+                        self.assertEqual([path], result['trusted_package_fallback_sources'])
+                        self.assertTrue(result['package_validation_required'])
 
     def test_0428_351_routes_do_not_widen_application_or_capability(self):
         reviewed = [
