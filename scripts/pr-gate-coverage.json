@@ -2763,7 +2763,8 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
-      ]
+      ],
+      "runtime_specific": true
     },
     {
       "id": "source.contracts.navigation_pagination_contract_test_go",
@@ -4313,10 +4314,12 @@
         "source.cmd.baha.app.workload.ports.go",
         "source.cmd.baha.workload.port.local.regression.test.go",
         "source.cmd.baha.core.installation.runtime.test.go",
+        "source.cmd_baha_app_init_runtime_permission_scope_test_go",
         "source.cmd.baha.app.runtime.retirement.go",
         "source.cmd_baha_app_lifecycle_go",
         "source.internal_application_provider_registry_pending_go",
-        "source.cmd.baha.app.core.requirement.go"
+        "source.cmd.baha.app.core.requirement.go",
+        "source.cmd_baha_app_destroy_retry_go"
       ],
       "selection_scope": "focused"
     },
@@ -4348,10 +4351,12 @@
         "source.cmd.baha.app.workload.ports.go",
         "source.cmd.baha.workload.port.local.regression.test.go",
         "source.cmd.baha.core.installation.runtime.test.go",
+        "source.cmd_baha_app_init_runtime_permission_scope_test_go",
         "source.cmd.baha.app.runtime.retirement.go",
         "source.cmd_baha_app_lifecycle_go",
         "source.internal_application_provider_registry_pending_go",
-        "source.cmd.baha.app.core.requirement.go"
+        "source.cmd.baha.app.core.requirement.go",
+        "source.cmd_baha_app_destroy_retry_go"
       ],
       "selection_scope": "focused"
     },
@@ -4370,7 +4375,8 @@
         "cmd.baha.runtime_integration_test_support_test",
         "source.cmd.baha.app.runtime.retirement.go",
         "source.cmd_baha_app_lifecycle_go",
-        "source.cmd.baha.app.core.requirement.go"
+        "source.cmd.baha.app.core.requirement.go",
+        "source.cmd_baha_app_destroy_retry_go"
       ],
       "selection_scope": "focused"
     },
@@ -4389,7 +4395,8 @@
         "cmd.baha.runtime_integration_test_support_test",
         "source.cmd.baha.app.runtime.retirement.go",
         "source.cmd_baha_app_lifecycle_go",
-        "source.cmd.baha.app.core.requirement.go"
+        "source.cmd.baha.app.core.requirement.go",
+        "source.cmd_baha_app_destroy_retry_go"
       ],
       "selection_scope": "focused"
     },
