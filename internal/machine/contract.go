@@ -8,6 +8,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/apierror"
 	"github.com/mcpdev80/baseharbor/internal/extension"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 const ContractVersion = "v1"
@@ -220,6 +221,14 @@ func classifyError(err error) *Error {
 	// ErrorSourceMissing while keeping the human-readable message.
 	if errors.Is(err, apierror.ErrConfigMissing) || errors.Is(err, apierror.ErrConfigEmpty) {
 		return Wrap(ErrorSourceMissing, err, "Configure or repair the BaseHarbor config.yaml at the populated config root and retry.", false)
+	}
+	// An exact-equality state version mismatch is the owner's fail-closed verdict
+	// on a state file written by an older or newer BaseHarbor. Route it to the
+	// validation surface with the direction-aware next-action from the typed
+	// mismatch so the CLI prints the version problem instead of a generic
+	// internal error.
+	if shared.IsVersionMismatch(err) {
+		return Wrap(ErrorValidationFailed, err, shared.VersionMismatchNextAction(err), false)
 	}
 	// Central sentinel registry (0428-323 F4): an internal package sentinel
 	// reachable from the CLI/JSON/MCP error surface classifies through the
