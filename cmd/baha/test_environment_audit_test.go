@@ -367,6 +367,47 @@ func TestTSetenv(t *testing.T) {
 	}
 }
 
+func TestRuntimeIntegrationTrustPlaneOncePreservesOnlyTestMainRestoreProof(t *testing.T) {
+	files := cmdBahaTestFiles(t)
+	sources := make(map[string]string, len(files))
+	for _, file := range files {
+		sources[file] = readTestFile(t, file)
+	}
+	inherited := packageLifecycleRestoreKeys(files, sources)
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
+		if !inherited["ensureRuntimeIntegrationTrustPlane"][key] {
+			t.Fatalf("TestMain lifecycle no longer proves restore for %s", key)
+		}
+	}
+	var path string
+	for candidate := range sources {
+		if strings.HasSuffix(candidate, "runtime_integration_test_support_test.go") {
+			path = candidate
+			break
+		}
+	}
+	if path == "" {
+		t.Fatal("runtime integration TestMain source is missing")
+	}
+	source := sources[path]
+	recorder := &recordingT{}
+	assertRawSetenvCallsInSourceHaveRestoresWithInherited(recorder, path, source, inherited)
+	if recorder.errorCount != 0 {
+		t.Fatalf("synchronous trust-plane Once.Do lost the proven TestMain restore: %v", recorder.messages)
+	}
+
+	// An unrelated receiver must not borrow the package-level restore proof.
+	untrusted := strings.Replace(source, "runtimeIntegrationTrustPlaneOnce.Do(func()", "otherOnce.Do(func()", 1)
+	if untrusted == source {
+		t.Fatal("could not find the exact trust-plane Once.Do fixture")
+	}
+	recorder = &recordingT{}
+	assertRawSetenvCallsInSourceHaveRestoresWithInherited(recorder, path, untrusted, inherited)
+	if recorder.errorCount == 0 {
+		t.Fatal("the audit accepted XDG mutations inside an unrelated closure")
+	}
+}
+
 type recordingT struct {
 	errorCount int
 	messages   []string
@@ -714,6 +755,10 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 		}
 		checkRawSetenvCallsInBlock(t, fileSet, path, value.Body, scopeRestores, inRestore, value, decl, fileCaptured)
 	case *ast.CallExpr:
+		if lit := runtimeIntegrationTrustPlaneOnceClosure(value, decl); lit != nil {
+			checkRawSetenvCallsInBlock(t, fileSet, path, lit.Body, restores, inRestore, lit, decl, fileCaptured)
+			return
+		}
 		if isRawSetenvCall(value) {
 			position := fileSet.Position(value.Pos())
 			key := environmentKeyLiteral(value)
@@ -782,6 +827,28 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
 		checkRawSetenvCallsInExpr(t, fileSet, path, value.Index, restores, inRestore, closure, decl, fileCaptured)
 	}
+}
+
+// runtimeIntegrationTrustPlaneOnceClosure preserves only the inherited
+// TestMain restore proof while walking the one synchronous sync.Once.Do
+// callback whose mutations are restored when runRuntimeIntegrationTestMain
+// returns. The caller supplies inherited keys only after proving that exact
+// TestMain lifecycle; arbitrary closures and returned/deferred callbacks do
+// not inherit that authority.
+func runtimeIntegrationTrustPlaneOnceClosure(call *ast.CallExpr, decl *ast.FuncDecl) *ast.FuncLit {
+	if call == nil || decl == nil || decl.Name == nil || decl.Name.Name != "ensureRuntimeIntegrationTrustPlane" || len(call.Args) != 1 {
+		return nil
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Do" {
+		return nil
+	}
+	receiver, ok := selector.X.(*ast.Ident)
+	if !ok || receiver.Name != "runtimeIntegrationTrustPlaneOnce" {
+		return nil
+	}
+	lit, _ := call.Args[0].(*ast.FuncLit)
+	return lit
 }
 
 // localCapturedKeys maps captures in this lexical function scope, excluding
