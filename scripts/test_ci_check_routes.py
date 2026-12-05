@@ -138,7 +138,7 @@ class CheckRoutingTests(unittest.TestCase):
 
         native_script = (ROOT / 'scripts/ci-native-pr-gate.sh').read_text()
         self.assertRegex(native_script,
-                         r'native/docker/perses-runtime-smoke\)\s+export BASEHARBOR_PERSES_RUNTIME_SMOKE=1\s+run_exact_test TestPersesRuntimeSmokeDockerIsolated 5m ./internal/application')
+                         r'native/docker/perses-runtime-smoke\)\s+export BASEHARBOR_PERSES_RUNTIME_SMOKE=1\s+run_exact_test TestPersesRuntimeSmokeDockerIsolated 5m ./internal/application\s+run_exact_test TestPersesDashboardImportDockerIsolated 5m ./internal/metrics')
 
     def test_docker_dispatch_uses_selected_ref_and_receipt_check_only_runs_after_tests(self):
         workflow = (ROOT / '.github/workflows/docker-runtime-acceptance.yml').read_text()
