@@ -7,7 +7,6 @@ import os
 import re
 import shutil
 import subprocess
-import shutil
 import sys
 import tempfile
 from unittest.mock import patch
@@ -2259,10 +2258,16 @@ class WorkflowPolicyRegistrationTests(unittest.TestCase):
 
 
     def _run_policy_without_jq(self):
-        """Run the helper with an empty PATH so jq is unavailable."""
+        """Run the helper with an empty PATH so jq is unavailable.
+
+        BASH_ENV/ENV are removed because a bash startup file sourced by the
+        child shell could otherwise restore PATH and mask the missing jq.
+        """
         with tempfile.TemporaryDirectory() as empty_path:
             env = os.environ.copy()
             env['PATH'] = empty_path
+            env.pop('BASH_ENV', None)
+            env.pop('ENV', None)
             return subprocess.run([shutil.which('bash'), str(ROOT / 'ci-workflow-policy.sh')],
                                   cwd=ROOT.parent, env=env, text=True, capture_output=True)
 
