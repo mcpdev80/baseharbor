@@ -971,6 +971,22 @@ class CandidateGateTests(unittest.TestCase):
         self.assertIn("test \"$RUNTIME_GATE_OUTCOME\" = success", suite)
         self.assertIn("test -z \"$REUSED_RUN\"", suite)
 
+    @staticmethod
+    def _candidate_finalizer_script():
+        workflow = (Path(__file__).resolve().parent.parent /
+                    ".github/workflows/ci.yml").read_text()
+        match = re.search(
+            r"(?ms)^  pr_candidate_workflows:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
+            workflow)
+        assert match is not None
+        finalizer = match.group(1)
+        assert "        run: |\n" in finalizer
+        script = finalizer.split("        run: |\n", 1)[1]
+        script = "\n".join(
+            line[10:] if line.startswith(" " * 10) else line
+            for line in script.splitlines())
+        return script.replace("sleep 10", ":")
+
     def test_candidate_workflow_finalizer_is_fail_closed_for_exact_head(self):
         workflow = (Path(__file__).resolve().parent.parent /
                     ".github/workflows/ci.yml").read_text()
@@ -1010,19 +1026,7 @@ class CandidateGateTests(unittest.TestCase):
         self.assertIn('test "$PODMAN_DATA_CAPABILITIES_RESULT" = skipped', workflow)
 
     def test_candidate_workflow_finalizer_retries_one_transient_fetch(self):
-        workflow = (Path(__file__).resolve().parent.parent /
-                    ".github/workflows/ci.yml").read_text()
-        match = re.search(
-            r"(?ms)^  pr_candidate_workflows:\n(.*?)(?=^  [a-z][a-z0-9_]*:\n|\Z)",
-            workflow)
-        self.assertIsNotNone(match)
-        finalizer = match.group(1)
-        self.assertIn("        run: |\n", finalizer)
-        script = finalizer.split("        run: |\n", 1)[1]
-        script = "\n".join(
-            line[10:] if line.startswith(" " * 10) else line
-            for line in script.splitlines())
-        script = script.replace("sleep 10", ":")
+        script = self._candidate_finalizer_script()
 
         with tempfile.TemporaryDirectory(prefix="candidate-results-retry-") as temporary:
             root = Path(temporary)
@@ -1065,6 +1069,68 @@ class CandidateGateTests(unittest.TestCase):
                         stderr=subprocess.STDOUT, check=False)
                     self.assertEqual(expected_code, result.returncode, result.stdout)
                     self.assertEqual(expected_calls, count_file.read_text())
+
+    def test_candidate_workflow_finalizer_classifies_each_result_outcome(self):
+        script = self._candidate_finalizer_script()
+        head = "a" * 40
+        gate_step = [{"name": "Run candidate gate", "conclusion": "success"}]
+
+        def job(name="candidate_one", conclusion="success", step_head=head,
+                steps=gate_step, attempt=1):
+            return {"name": "Candidate gate · " + name, "run_attempt": attempt,
+                    "status": "completed", "head_sha": step_head,
+                    "conclusion": conclusion, "steps": steps}
+
+        cases = {
+            "exact_success": ({"jobs": [job()]}, 0, ""),
+            "absent_timeout": ({"jobs": []}, 1, "Missing required candidate job result"),
+            "skipped": ({"jobs": [job(conclusion="skipped", steps=[
+                {"name": "Run candidate gate", "conclusion": "skipped"}])]},
+                1, "failed, was skipped, or was duplicated"),
+            "failed": ({"jobs": [job(conclusion="failure", steps=[
+                {"name": "Run candidate gate", "conclusion": "failure"}])]},
+                1, "failed, was skipped, or was duplicated"),
+            "duplicate": ({"jobs": [job(), job(attempt=1)]},
+                          1, "failed, was skipped, or was duplicated"),
+            "wrong_head": ({"jobs": [job(step_head="b" * 40)]},
+                           1, "failed, was skipped, or was duplicated"),
+            "missing_step_outcome": ({"jobs": [job(steps=[])]},
+                                     1, "failed, was skipped, or was duplicated"),
+            "non_success_step_outcome": ({"jobs": [job(steps=[
+                {"name": "Run candidate gate", "conclusion": "failure"}])]},
+                1, "failed, was skipped, or was duplicated"),
+        }
+
+        with tempfile.TemporaryDirectory(prefix="candidate-results-classify-") as temporary:
+            root = Path(temporary)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            fake_gh = fake_bin / "gh"
+            fake_gh.write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                "cat \"$GH_RESULT_FIXTURE\"\n")
+            fake_gh.chmod(0o700)
+            for outcome, (payload, expected_code, expected_fragment) in cases.items():
+                with self.subTest(outcome=outcome):
+                    fixture = root / f"{outcome}.json"
+                    fixture.write_text(json.dumps(payload))
+                    env = os.environ | {
+                        "PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", ""),
+                        "GH_RESULT_FIXTURE": str(fixture),
+                        "GITHUB_REPOSITORY": "mcpdev80/baseharbor",
+                        "GITHUB_RUN_ID": "123",
+                        "RUNNER_TEMP": str(root),
+                        "EXPECTED_HEAD": head,
+                        "REQUIRED_JOBS": '["candidate_one"]',
+                    }
+                    result = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", script],
+                        env=env, text=True, stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, check=False, timeout=60)
+                    self.assertEqual(expected_code, result.returncode, result.stdout)
+                    if expected_fragment:
+                        self.assertIn(expected_fragment, result.stdout)
 
     def test_duplicate_or_shell_expression_is_rejected(self):
         row = descriptor()
