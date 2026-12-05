@@ -2257,6 +2257,57 @@ class WorkflowPolicyRegistrationTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
+    def _run_policy_without_jq(self):
+        """Run the helper with an empty PATH so jq is unavailable.
+
+        BASH_ENV/ENV are removed because a bash startup file sourced by the
+        child shell could otherwise restore PATH and mask the missing jq.
+        """
+        with tempfile.TemporaryDirectory() as empty_path:
+            env = os.environ.copy()
+            env['PATH'] = empty_path
+            env.pop('BASH_ENV', None)
+            env.pop('ENV', None)
+            return subprocess.run([shutil.which('bash'), str(ROOT / 'ci-workflow-policy.sh')],
+                                  cwd=ROOT.parent, env=env, text=True, capture_output=True)
+
+    def test_ci_workflow_policy_fails_clearly_when_jq_absent(self):
+        result = self._run_policy_without_jq()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Prerequisite 'jq' is not available on PATH.", result.stderr)
+        self.assertIn('Install jq before running', result.stderr)
+        self.assertNotIn('command not found', result.stderr)
+
+    def test_ci_workflow_policy_passes_when_jq_present(self):
+        """Positive regression: with jq on PATH the policy runs to completion."""
+        if shutil.which('jq') is None:
+            self.skipTest('jq not installed on this host')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / 'scripts'
+            scripts.mkdir()
+            policy_source = (ROOT / 'ci-workflow-policy.sh').read_text()
+            (scripts / 'ci-workflow-policy.sh').write_text(policy_source)
+            workflows = root / '.github' / 'workflows'
+            workflows.mkdir(parents=True)
+            expected_names = re.search(r'expected=\(\s*(.*?)\s*\)', policy_source, re.S)
+            workflow_names = re.findall(r'^\s*([a-z0-9-]+\.yml)$', expected_names.group(1), re.M)
+            for name in workflow_names:
+                (workflows / name).write_text('\n')
+            # This fixture validates the jq-present path without modeling a
+            # PR diff. Hosted PR environment variables would make the helper
+            # try git operations in this temporary, non-repository root.
+            env = os.environ.copy()
+            env['GITHUB_EVENT_NAME'] = 'workflow_dispatch'
+            env.pop('GITHUB_EVENT_PATH', None)
+            env.pop('BASEHARBOR_POLICY_BASE_SHA', None)
+            env.pop('BASEHARBOR_POLICY_HEAD_SHA', None)
+            result = subprocess.run(['bash', str(scripts / 'ci-workflow-policy.sh')],
+                                    cwd=root, env=env, text=True, capture_output=True)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn('Workflow policy PASS', result.stdout)
+
+
 # Registration coverage is part of the trusted planner qualification suite.
 try:
     from scripts.test_pr_registration_ci import RegistrationPlannerTests, RegistrationExecutorTests, RegistrationWorkflowRoute, RegistrationActualPackageSmoke
