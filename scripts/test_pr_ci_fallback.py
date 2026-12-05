@@ -129,10 +129,24 @@ class ConservativeFallbackTests(unittest.TestCase):
             'path': source,
             'surfaces': ['source.gate.atomic.docker.data.capabilities'],
         })
+        # Review finding 0428-356: the additive route requires the Owner
+        # trusted native minimum for the new production source, and the
+        # candidate must satisfy and bind it.
+        candidate_catalog['native_checks'] = [
+            {**row, 'source_components': [*row.get('source_components', []),
+                                          'source.internal_coreupdate_ha_spilo_compose_go']}
+            if row.get('id') == 'native/docker/data-capabilities' else row
+            for row in candidate_catalog['native_checks']
+        ]
         with tempfile.TemporaryDirectory() as directory:
             fixture_root = Path(directory)
             (fixture_root / 'pr-gate-coverage.json').write_text(
                 json.dumps(trusted_catalog))
+            (fixture_root / 'pr-native-source-minima.json').write_text(json.dumps({
+                'schema': 'baseharbor.pr-native-source-minima/v1',
+                'minima': [{'path': source,
+                            'surfaces': ['source.gate.atomic.docker.data.capabilities']}],
+            }))
             shutil.copy2(ROOT / 'validate-pr-gate-coverage.py', fixture_root)
             with patch.object(planner, 'ROOT', fixture_root):
                 result = planner.plan(changes(source), CATALOG, GATE_MAPPING,
