@@ -1166,6 +1166,38 @@
       ]
     },
     {
+      "id": "source.internal.logs.perses_log_views_go",
+      "path": "internal/logs/perses_log_views.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ]
+    },
+    {
+      "id": "source.internal.logs.perses_log_views_test_go",
+      "path": "internal/logs/perses_log_views_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ]
+    },
+    {
+      "id": "source.internal.traces.perses_trace_views_go",
+      "path": "internal/traces/perses_trace_views.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ]
+    },
+    {
+      "id": "source.internal.traces.perses_trace_views_test_go",
+      "path": "internal/traces/perses_trace_views_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ]
+    },
+    {
       "id": "source.internal.openbao.bootstrap.auth.go",
       "path": "internal/openbao/bootstrap_auth.go",
       "surfaces": [
