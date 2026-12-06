@@ -3554,6 +3554,36 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
         self.assertIn('application lifecycle/provider resolution impact needs targeted qualification',
                       ' '.join(result['unresolved_coverage']))
 
+    def test_0428_288_external_otlp_resolution_routes_to_coreless_gates(self):
+        gate_ids = ['integration/docker/coreless-lifecycle',
+                    'integration/podman/coreless-lifecycle']
+        requirements = copy.deepcopy(REQ)
+        requirements['gates'].extend({'id': gate, 'required_for': ['v0.4.26']}
+                                     for gate in gate_ids)
+        result = planner.plan(diff([
+            {'status': 'modified',
+             'path': 'internal/application/external_provider_resolution.go'},
+            {'status': 'added',
+             'path': 'internal/application/external_provider_target_registration_test.go'},
+        ]), requirements, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'], result)
+        self.assertEqual(gate_ids, result['selected_gates'])
+        self.assertIn('source-contracts',
+                      {check['id'] for check in result['required_validation_checks']})
+
+    def test_0428_288_external_otlp_resolution_rejects_removed_regression(self):
+        requirements = copy.deepcopy(REQ)
+        result = planner.plan(diff([
+            {'status': 'modified',
+             'path': 'internal/application/external_provider_resolution.go'},
+            {'status': 'deleted',
+             'path': 'internal/application/external_provider_target_registration_test.go'},
+        ]), requirements, MAP_26)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertIn('external OTLP resolution source/test status needs exact review',
+                      ' '.join(result['unresolved_coverage']))
+
     def test_runtime_permission_manifest_validation_uses_package_tests_only(self):
         result = planner.plan(diff(paths(
             'internal/application/manifest_validation.go',

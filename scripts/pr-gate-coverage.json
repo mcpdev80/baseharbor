@@ -3023,6 +3023,22 @@
       "runtime_specific": false
     },
     {
+      "id": "source.internal_application_external_provider_resolution_go",
+      "path": "internal/application/external_provider_resolution.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "id": "source.internal_application_external_provider_target_registration_test_go",
+      "path": "internal/application/external_provider_target_registration_test.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
       "id": "source.internal_runtime_control_plane_credentials_go",
       "path": "internal/runtime/control_plane_credentials.go",
       "surfaces": [
