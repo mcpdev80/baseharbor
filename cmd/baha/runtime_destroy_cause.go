@@ -24,7 +24,7 @@ func (e *applicationDestroyExecution) checkRetainedProviderOwnershipWithCause(ct
 	if err == nil {
 		return nil
 	}
-	failure := &machine.Error{}
+	var failure *machine.Error
 	if !errors.As(err, &failure) || failure.CauseCode != "retained_provider_ownership_unverified" {
 		return err
 	}
