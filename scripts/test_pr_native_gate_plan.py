@@ -36,6 +36,14 @@ class NativeGatePlanTests(unittest.TestCase):
             ['internal/runtime/container_identity.go'], coverage)
         self.assertEqual(matrix, {'include': []})
 
+    def test_app_init_runtime_permissions_select_both_data_capability_gates(self):
+        matrix = planner.resolve_matrix(
+            ['cmd/baha/app_init_runtime_permission_scope_test.go'], coverage)
+        self.assertEqual(matrix, {'include': [
+            {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
+            {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
+        ]})
+
     def test_destroy_source_selects_only_its_podman_gate(self):
         matrix = planner.resolve_matrix(
             ['cmd/baha/management_remote_installation_destroy.go'], coverage)

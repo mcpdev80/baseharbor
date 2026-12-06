@@ -122,7 +122,7 @@ func nodeStatus(ctx context.Context, args []string, out, errOut io.Writer) error
 func requestNodeLifecycle(ctx context.Context, record nodeRecord, path string) (nodeStatusResult, error) {
 	session, err := operatorauth.LoadSession(record.CoreTarget, record.Environment)
 	if err != nil || !session.ValidAt(time.Now()) {
-		return nodeStatusResult{}, machine.NewError(machine.ErrorAuthenticationFailed, "node lifecycle requires a valid Core operator session", "Run 'baha login' for the Core Target/environment and retry.", false)
+		return nodeStatusResult{}, machine.NewAuthenticationDenied("node lifecycle requires a valid Core operator session")
 	}
 	client, err := nodeHTTPSClient(record.CAFile)
 	if err != nil {

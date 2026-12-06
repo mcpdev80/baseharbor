@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# jq is a hard prerequisite for this policy helper. Fail fast with a clear
+# message instead of exposing an opaque "command not found" deep in the script.
+if ! command -v jq >/dev/null 2>&1; then
+  echo "Prerequisite 'jq' is not available on PATH." >&2
+  echo "Install jq before running ci-workflow-policy.sh (for example: " >&2
+  echo "  apt-get install -y jq   (Debian/Ubuntu) or  brew install jq   (macOS)." >&2
+  exit 1
+fi
+
 workflow_dir=".github/workflows"
 
 expected=(

@@ -67,6 +67,7 @@ func renderAppFootprint(fp application.Footprint, contextComplete bool, options 
 		if len(fp.Existing)+len(fp.Additional) > 0 {
 			fmt.Fprintln(&out, "RAM and containers: see details (individual evidence only; no assumed totals)")
 		}
+		fmt.Fprintln(&out, "Scope, ownership and related provider fields are available via --json or the MCP contract")
 		return strings.TrimSuffix(out.String(), "\n")
 	}
 	for _, resource := range fp.Additional {

@@ -88,7 +88,7 @@ func runHostMemoryPreflight(ctx context.Context, in io.Reader, out io.Writer, pr
 			CauseCode:   "cluster_resource_preflight_required",
 			Message:     "Cluster runtimes require provider-specific capacity, quota and scheduling preflight; local host memory is not valid evidence.",
 			Resource:    "cluster resources",
-			Remediation: "runtime provider implementation required",
+			Remediation: string(machine.RemediationRequiresRuntimeProviderWork),
 			Next:        "Use a supported Docker/Podman target until cluster resource-evidence preflight is implemented.",
 		}
 	default:
@@ -97,7 +97,7 @@ func runHostMemoryPreflight(ctx context.Context, in io.Reader, out io.Writer, pr
 			CauseCode:   "runtime_resource_preflight_unsupported",
 			Message:     fmt.Sprintf("Runtime provider %q has no resource-evidence preflight implementation.", provider),
 			Resource:    "runtime resources",
-			Remediation: "runtime provider implementation required",
+			Remediation: string(machine.RemediationRequiresRuntimeProviderWork),
 			Next:        "Select a runtime provider with resource preflight support.",
 		}
 	}
@@ -115,7 +115,7 @@ func runHostMemoryPreflight(ctx context.Context, in io.Reader, out io.Writer, pr
 			CauseCode:   "host_memory_evidence_unavailable",
 			Message:     "Host memory evidence is unavailable before runtime mutation.",
 			Resource:    "host memory",
-			Remediation: "requires operator action",
+			Remediation: string(machine.RemediationRequiresOperatorAction),
 			Next:        "Verify /proc/meminfo is available on the runtime host and retry.",
 			Cause:       err,
 		}
@@ -139,7 +139,7 @@ func runMemoryEvidencePreflight(ctx context.Context, in io.Reader, out io.Writer
 			CauseCode:   "host_memory_insufficient",
 			Message:     fmt.Sprintf("Host memory is insufficient: %s available, %s reliable planned minimum.", formatMemoryBytes(evidence.AvailableBytes), formatMemoryBytes(estimate.MinimumBytes)),
 			Resource:    "host memory",
-			Remediation: "requires host capacity",
+			Remediation: string(machine.RemediationRequiresHostCapacity),
 			Next:        "Free memory, disable optional capabilities, or choose a host with more available memory. No runtime mutation was performed.",
 		}
 	case hostresource.DecisionTight:
@@ -160,7 +160,7 @@ func runMemoryEvidencePreflight(ctx context.Context, in io.Reader, out io.Writer
 				CauseCode:   "host_memory_tight",
 				Message:     "Host memory headroom is tight and requires explicit operator approval before mutation.",
 				Resource:    "host memory",
-				Remediation: "requires operator approval",
+				Remediation: string(machine.RemediationRequiresOperatorApproval),
 				Next:        "Retry interactively and confirm, or use --skip-memory-preflight after reviewing the reported host evidence.",
 			}
 		}
@@ -175,7 +175,7 @@ func runMemoryEvidencePreflight(ctx context.Context, in io.Reader, out io.Writer
 				CauseCode:   "host_memory_tight",
 				Message:     "Runtime mutation was cancelled because host memory headroom is tight.",
 				Resource:    "host memory",
-				Remediation: "requires operator approval",
+				Remediation: string(machine.RemediationRequiresOperatorApproval),
 				Next:        "Free memory or retry after reviewing the host resource report.",
 			}
 		}

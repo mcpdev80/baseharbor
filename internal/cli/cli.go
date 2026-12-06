@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -127,6 +128,41 @@ func ExitCode(err error) int {
 	return 1
 }
 
+// SignalExitCode maps signals registered by the CLI handler for its escalation
+// path: os.Interrupt -> 130 and syscall.SIGTERM -> 143. A first signal cancels
+// the command; if that returns context.Canceled, main uses ResolveProcessExitCode
+// and exits 130 even when the first signal was SIGTERM.
+func SignalExitCode(sig os.Signal) int {
+	if sig == syscall.SIGTERM {
+		return 143
+	}
+	return 130
+}
+
+// ResolveSignalExitCode is the main-level contract entry used for a signal
+// escalation in cmd/baha/main.go. The ordinary first-signal cancellation path
+// instead resolves context.Canceled through ResolveProcessExitCode.
+func ResolveSignalExitCode(sig os.Signal) int {
+	return SignalExitCode(sig)
+}
+
+// ResolveProcessExitCode is the main-level contract entry cmd/baha/main.go uses
+// to turn the error returned by the command tree into the documented process
+// exit code. main runs the command tree and, on error, routes the returned
+// error through this helper instead of inlining the mapping: a context.Canceled
+// error from an interrupt becomes 130 (it BYPASSES ExitCode, which would map a
+// bare context.Canceled to the runtime-failure code 1), a *UsageError becomes 2,
+// a WithExitCode-tagged error becomes its carried status, and everything else
+// falls through to ExitCode(err), which returns 1 for an unclassified error.
+// The first signal, including SIGTERM, normally reaches this helper as
+// context.Canceled and maps to 130; SIGTERM escalation uses ResolveSignalExitCode.
+func ResolveProcessExitCode(err error) int {
+	if errors.Is(err, context.Canceled) {
+		return 130
+	}
+	return ExitCode(err)
+}
+
 // Execute routes args through the command tree and handles help consistently.
 func (c *Command) Execute(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
@@ -209,6 +245,13 @@ func (c *Command) helpPath(path []string, out io.Writer) error {
 }
 
 func (c *Command) find(name string) *Command {
+	return c.CommandChild(name)
+}
+
+// CommandChild resolves one routing step (a child name or alias) exactly the
+// way Execute does, so tests and documentation checks share the first-match
+// semantics instead of re-implementing the walk.
+func (c *Command) CommandChild(name string) *Command {
 	for _, child := range c.Children {
 		if child.Name == name {
 			return child
@@ -306,6 +349,91 @@ func (c *Command) Help(w io.Writer) {
 	var buffer bytes.Buffer
 	c.renderHelp(&buffer)
 	writeMaybePaged(w, buffer.String())
+}
+
+// HelpSurface renders the --help page of this command and of every public
+// descendant, and returns each page together with the exact argument vector
+// that reaches it through Execute. It is the single shared traversal for help
+// consumers: the golden help guard (card 0428-306) and every command-tree
+// inventory derive their path sets from this one router-faithful walk instead
+// of re-implementing child, alias, hidden and duplicate-name filtering.
+//
+// Routing rules it reproduces exactly:
+//   - a Hidden command has no public help page and contributes no entry;
+//   - a second registration of an already-visible name or alias is shadowed by
+//     the first one (Execute's find returns the first match), so the shadowed
+//     command contributes no entry, while its alias still resolves to the
+//     first command's page;
+//   - every public page is reachable as `baha <sub path> --help`; below the
+//     root, the routed `baha help <sub path>` form is exposed as well.
+//
+// Entries come back sorted by path, so the result is deterministic.
+func (c *Command) HelpSurface() []HelpSurfaceEntry {
+	var entries []HelpSurfaceEntry
+	var walk func(*Command, []string)
+	seen := map[string]bool{}
+	walk = func(command *Command, names []string) {
+		if command == nil || command.Hidden {
+			return
+		}
+		path := strings.Join(names, " ")
+		if seen[path] {
+			return // shadowed duplicate registration: no public page of its own
+		}
+		seen[path] = true
+		var out bytes.Buffer
+		command.renderHelp(&out)
+		entries = append(entries, HelpSurfaceEntry{
+			Path: path, Text: out.String(), Invocations: helpInvocations(c, command, names),
+		})
+		for _, child := range command.Children {
+			if command.CommandChild(child.Name) != child {
+				continue // a preceding name or alias makes this child unreachable
+			}
+			walk(child, append(append([]string{}, names...), child.Name))
+		}
+	}
+	walk(c, []string{c.Name})
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	return entries
+}
+
+// helpInvocations returns the argument vectors that print one command page.
+// The first is always the flag form `baha <sub path> --help`, which Execute
+// answers for every command, the root included. The second form, the routed
+// `baha help <sub path>`, is proven through the real router instead of
+// assumed: Execute resolves it with its own first-match find, so the vector is
+// exposed only when that routing reaches exactly this command (the root has no
+// help-path form). Commands reachable through an alias print the same page as
+// their canonical path, which the alias-walk cases in the shared-walk unit
+// test lock down.
+func helpInvocations(root, target *Command, names []string) [][]string {
+	flag := append(append([]string{}, names[1:]...), "--help")
+	helpPath := append([]string{"help"}, names[1:]...)
+	current := root
+	for _, part := range names[1:] {
+		current = current.CommandChild(part)
+		if current == nil {
+			return [][]string{helpPath}
+		}
+	}
+	if current != target {
+		return [][]string{helpPath}
+	}
+	for _, part := range names[1:] {
+		if part == "help" || isHelp(part) {
+			return [][]string{helpPath}
+		}
+	}
+	return [][]string{flag, helpPath}
+}
+
+// HelpSurfaceEntry is one public command path, its exact rendered --help text
+// and the Execute argument vectors that reach that page.
+type HelpSurfaceEntry struct {
+	Path        string
+	Text        string
+	Invocations [][]string
 }
 
 func (c *Command) renderHelp(w io.Writer) {

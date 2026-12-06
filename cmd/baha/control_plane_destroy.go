@@ -142,7 +142,7 @@ func destroySelectedControlPlane(parent context.Context, confirmed bool, out io.
 	err = errors.Join(err, receiptErr)
 	renderFullDestroyReport(out, results)
 	if err != nil {
-		return &machine.Error{Code: machine.ErrorConflict, CauseCode: "control_plane_destroy_partial", Message: "Selected Core cleanup is incomplete. Protected owners and consumer registrations remain for a fresh plan and retry.", Details: results, Cause: err}
+		return &machine.Error{Code: machine.ErrorConflict, CauseCode: "control_plane_destroy_partial", Message: "Selected Core cleanup is incomplete. Protected owners and consumer registrations remain for a fresh plan and retry.", Next: "Retry 'baha control-plane destroy' against a fresh plan; the retained owners and consumer registrations listed in Details are the resume points.", Details: results, Cause: err}
 	}
 	fmt.Fprintln(out, "Selected Core runtime removed. Consumer consequences remain partially verified; use the retained owners for explicit resume or retry.")
 	return nil

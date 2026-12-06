@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/mcpdev80/baseharbor/internal/shared"
 	"github.com/mcpdev80/baseharbor/internal/stableid"
 )
 
@@ -393,7 +394,7 @@ func (r *Registry) removeUnboundOwnedInstances(applicationID string) {
 
 func (r Registry) Validate() error {
 	if r.Version != RegistryVersion {
-		return fmt.Errorf("unsupported provider registry version %d", r.Version)
+		return shared.NewVersionMismatch("provider registry", r.Version, RegistryVersion)
 	}
 	seenIDs := map[string]struct{}{}
 	shared := map[string]string{}
