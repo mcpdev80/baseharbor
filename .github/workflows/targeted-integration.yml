@@ -48,10 +48,30 @@ on:
           - adoption-realworld-compose
           - adoption-realworld-quadlet
           - adoption-realworld-kubernetes
+          - integration/docker/coreless-lifecycle
+          - integration/podman/coreless-lifecycle
       ref:
         description: Git ref or commit SHA to test
         required: true
         default: develop
+        type: string
+      runtime:
+        description: Runtime for an exact native Coreless lifecycle gate
+        required: false
+        default: docker
+        type: choice
+        options:
+          - docker
+          - podman
+      demo_ref:
+        description: Exact Demo commit for a native Coreless lifecycle gate
+        required: false
+        default: ''
+        type: string
+      tag:
+        description: Release catalog tag for a native Coreless lifecycle gate
+        required: false
+        default: ''
         type: string
 
 permissions:
