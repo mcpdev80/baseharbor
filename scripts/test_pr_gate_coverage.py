@@ -1216,7 +1216,15 @@ class TrustedNativeMinimumTests(unittest.TestCase):
 
     def test_repository_minima_file_is_valid_trusted_data(self):
         self.assertTrue(coverage_module.native_minima_default_path().is_file())
-        self.assertEqual({}, coverage_module.load_native_source_minima())
+        # 0428-288 registers the external OTLP resolution source with the two
+        # coreless-lifecycle surfaces its fix qualifies on; validate the
+        # declared contract instead of an empty mapping.
+        minima = coverage_module.load_native_source_minima()
+        self.assertIn("internal/application/external_provider_resolution.go", minima)
+        self.assertEqual(
+            ["source.gate.integration.docker.coreless.lifecycle",
+             "source.gate.integration.podman.coreless.lifecycle"],
+            minima["internal/application/external_provider_resolution.go"])
 
     def test_malformed_minima_files_fail_closed(self):
         cases = [
