@@ -436,6 +436,14 @@ var retainedProviderRuntimeForApplication = func(ctx context.Context, resolved r
 	return detectRuntimeForApplication(ctx, resolved, bhruntime.CapabilityResourceOwnership)
 }
 
+// retainedProviderOwnershipCheck is the seam the destroy preflight runs for the
+// "retained provider ownership" check (0428-293). The shared ownership proof
+// (0428-286) stays the single authority; the destroy execution wraps it so the
+// redacted per-provider causes are recorded on its own failure-cause collector.
+var retainedProviderOwnershipCheck = func(ctx context.Context, resolved resolvedApplication) error {
+	return reconcileRetainedApplicationProviderOwnership(ctx, resolved, false)
+}
+
 // retainedProviderOwnershipVerifiedAbsent proves absence through a successful
 // runtime inventory scoped to the canonical application project or selected
 // provider resources.

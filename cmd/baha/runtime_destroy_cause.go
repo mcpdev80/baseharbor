@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
-	"path/filepath"
 )
 
 // checkRetainedProviderOwnershipWithCause keeps the fail-closed refusal of the
@@ -20,41 +20,22 @@ import (
 // and non-verbose runs and through JSON and human output; raw provider error
 // text never leaves this function.
 func (e *applicationDestroyExecution) checkRetainedProviderOwnershipWithCause(ctx context.Context) error {
-	registry, err := (capability.RegistryStore{Path: filepath.Join(e.resolved.TargetStateRoot, "provider-registry.json")}).Load()
-	if err != nil {
+	err := retainedProviderOwnershipCheck(ctx, e.resolved)
+	if err == nil {
+		return nil
+	}
+	failure := &machine.Error{}
+	if !errors.As(err, &failure) || failure.CauseCode != "retained_provider_ownership_unverified" {
 		return err
 	}
-	// The refusal keeps the shared seam's exact identity so existing owners of
-	// the typed error (0428-286) stay byte-compatible; the explanation below
-	// adds the per-provider detail on top (0428-293).
-	refusal := &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "retained_provider_ownership_unverified", Message: "Retained provider ownership could not be verified through its canonical deployment and native renderer.", Next: "Inspect the existing owner and retry; runtime and data ownership remain available."}
-	var firstErr error
-	for _, instance := range registry.Instances {
-		if instance.Scope != capability.ScopeApplication || instance.OwnerApplicationID != e.resolved.Manifest.ApplicationID || (instance.OwnerEnvironment != "" && instance.OwnerEnvironment != e.resolved.Manifest.Environment) {
-			continue
-		}
-		if len(registry.BindingsForProviderInstance(instance.ID)) != 0 {
-			continue
-		}
-		facts := observeApplicationProviderFacts(ctx, e.resolved)
-		fact, verified := facts[instance.ID]
-		if verified && (fact.State == application.ProviderRunning || fact.State == application.ProviderStoppedOwned) && fact.Containers.Value != nil {
-			continue
-		}
-		if firstErr == nil {
-			// Fail closed exactly like the shared seam (0428-286): the FIRST
-			// unverified instance refuses the destroy, naming its instance ID.
-			// Every failing instance still records its own explanation, so one
-			// destroy reports all affected providers at once (0428-293).
-			named := *refusal
-			named.Resource = instance.ID
-			firstErr = &named
-		}
-		if e.ownershipCauses != nil {
-			e.ownershipCauses.record(redactedProviderOwnershipCause(e.resolved, instance, fact, verified))
-		}
+	// The typed refusal carries the shared seam's exact identity (0428-286).
+	// Project one redacted explanation per named failing instance so the
+	// diagnostic names every affected provider while the refusal itself stays
+	// byte-compatible (0428-293).
+	if e.ownershipCauses != nil {
+		e.ownershipCauses.record(redactedProviderOwnershipCause(e.resolved, capability.ProviderInstance{ID: failure.Resource}, application.ProviderFact{}, false))
 	}
-	return firstErr
+	return err
 }
 
 // redactedProviderOwnershipCause projects ONE unverified retained instance
