@@ -152,20 +152,6 @@
         "source.gate.atomic.docker.observability",
         "source.gate.atomic.podman.observability"
       ]
-    },
-    {
-      "path": "internal/application",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "path": "cmd/baha",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
     }
   ],
   "components": [
@@ -3494,39 +3480,6 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "runtime_specific": true
-    },
-    {
-      "id": "source.internal_application_identity_attachment_go",
-      "path": "internal/application/identity_attachment.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.data.capabilities",
-        "source.gate.atomic.podman.lifecycle"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal_application_identity_attachment_test_go",
-      "path": "internal/application/identity_attachment_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.data.capabilities",
-        "source.gate.atomic.podman.lifecycle"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_app_attachment_test_go",
-      "path": "cmd/baha/app_attachment_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.data.capabilities",
-        "source.gate.atomic.podman.lifecycle"
-      ],
-      "runtime_specific": true
     }
   ],
   "gates": [
@@ -4933,10 +4886,7 @@
         "source.cmd.baha.dev_access_go",
         "source.internal.apierror.scrub_go",
         "source.internal.runtime.compose_command_go",
-        "source.internal.runtime.compose_files_go",
-        "source.internal_application_identity_attachment_go",
-        "source.internal_application_identity_attachment_test_go",
-        "source.cmd_baha_app_attachment_test_go"
+        "source.internal.runtime.compose_files_go"
       ],
       "selection_scope": "focused"
     },
@@ -4978,10 +4928,7 @@
         "source.cmd.baha.dev_access_go",
         "source.internal.apierror.scrub_go",
         "source.internal.runtime.compose_command_go",
-        "source.internal.runtime.compose_files_go",
-        "source.internal_application_identity_attachment_go",
-        "source.internal_application_identity_attachment_test_go",
-        "source.cmd_baha_app_attachment_test_go"
+        "source.internal.runtime.compose_files_go"
       ],
       "selection_scope": "focused"
     },
