@@ -955,6 +955,92 @@ func TestDestroyFailureBoundariesKeepHostileFieldsBounded(t *testing.T) {
 	}
 }
 
+// TestRetainedOwnershipSeamExplainsMultipleFailingProviders is the multi-provider
+// production-path regression (0428-293 REVISE): when the registry holds several
+// retained unbound provider instances, the ownership seam must refuse AND record
+// one redacted per-provider cause for EACH failing instance — not just the first
+// one. The test exercises the actual production path
+// (checkRetainedProviderOwnershipWithCause → reconcileRetainedApplicationProviderOwnership),
+// not a hand-composed cause set.
+func TestRetainedOwnershipSeamExplainsMultipleFailingProviders(t *testing.T) {
+	target := configureTestTarget(t)
+	m := application.New("jcommerce", "dev", true, false, false)
+	registry := capability.NewRegistry()
+
+	instance1 := capability.ProviderInstance{
+		ID:                 "postgresql/app/" + m.ApplicationID + "/default",
+		Provider:           capability.Provider{Kind: capability.ProviderPostgreSQL, Capabilities: []capability.Kind{capability.SQL}},
+		Scope:              capability.ScopeApplication,
+		Ownership:          capability.OwnershipBaseHarbor,
+		OwnerApplicationID: m.ApplicationID,
+		OwnerApplication:   m.Name,
+		OwnerEnvironment:   m.Environment,
+	}
+	instance2 := capability.ProviderInstance{
+		ID:                 "valkey/app/" + m.ApplicationID + "/cache",
+		Provider:           capability.Provider{Kind: capability.ProviderValkey, Capabilities: []capability.Kind{capability.KeyValue}},
+		Scope:              capability.ScopeApplication,
+		Ownership:          capability.OwnershipBaseHarbor,
+		OwnerApplicationID: m.ApplicationID,
+		OwnerApplication:   m.Name,
+		OwnerEnvironment:   m.Environment,
+	}
+	if err := registry.Register(instance1); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Register(instance2); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := deployment.TargetStateRoot(target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := (capability.RegistryStore{Path: filepath.Join(root, "provider-registry.json")}).Save(registry); err != nil {
+		t.Fatal(err)
+	}
+
+	resolved := resolvedApplication{
+		Target:          target,
+		TargetStateRoot: root,
+		Manifest:        m,
+	}
+	resolved.Manifest.ApplicationID = m.ApplicationID
+	execution := &applicationDestroyExecution{resolved: resolved, manifest: resolved.Manifest}
+	execution.beginDestroyFailureCauses()
+
+	err = execution.checkRetainedProviderOwnershipWithCause(context.Background())
+	var failure *machine.Error
+	if !errors.As(err, &failure) || failure.Code != machine.ErrorOwnershipAmbiguous || failure.CauseCode != "retained_provider_ownership_unverified" {
+		t.Fatalf("retained unbound providers no longer refuse fail-closed: %v", err)
+	}
+
+	causes := execution.drainOwnershipCauses()
+	if len(causes) != 2 {
+		t.Fatalf("ownership refusal recorded %d explanations, want one per failing provider: %+v", len(causes), causes)
+	}
+
+	instanceIDs := map[string]bool{}
+	for _, cause := range causes {
+		instanceIDs[cause.InstanceID] = true
+	}
+	if !instanceIDs[instance1.ID] || !instanceIDs[instance2.ID] {
+		t.Fatalf("causes do not cover both failing providers (got %v, want %s and %s): %+v", instanceIDs, instance1.ID, instance2.ID, causes)
+	}
+
+	for _, cause := range causes {
+		if cause.ExpectedOwner == "" || cause.NativeRenderer == "" || cause.Next != destroyDiagOwnershipNextStep {
+			t.Fatalf("cause lost diagnostic fields: %+v", cause)
+		}
+		if len(cause.FailedChecks) == 0 {
+			t.Fatalf("cause lost its failed-check vocabulary: %+v", cause)
+		}
+	}
+}
+
 // destroyDiagFieldBound, destroyDiagNextStepBound and destroyDiagComposedCeiling
 // mirror the product bounds: identifiers boundedCauseField(200), next step
 // boundedCauseNext(200), per-entry budget 600 plus the fixed composition frame

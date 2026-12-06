@@ -18,7 +18,8 @@ import (
 // the failed verification channels and a safe next step — on the destroy
 // failure-cause collector (0428-293). The cause arrives identically for verbose
 // and non-verbose runs and through JSON and human output; raw provider error
-// text never leaves this function.
+// text never leaves this function. When multiple providers fail at once, every
+// one gets its own explanation (0428-293 REVISE).
 func (e *applicationDestroyExecution) checkRetainedProviderOwnershipWithCause(ctx context.Context) error {
 	err := retainedProviderOwnershipCheck(ctx, e.resolved)
 	if err == nil {
@@ -29,10 +30,17 @@ func (e *applicationDestroyExecution) checkRetainedProviderOwnershipWithCause(ct
 		return err
 	}
 	// The typed refusal carries the shared seam's exact identity (0428-286).
-	// Project one redacted explanation per named failing instance so the
+	// Project one redacted explanation per unverified instance so the
 	// diagnostic names every affected provider while the refusal itself stays
-	// byte-compatible (0428-293).
-	if e.ownershipCauses != nil {
+	// byte-compatible (0428-293 REVISE).
+	var aggregate *retainedOwnershipFailures
+	if errors.As(err, &aggregate) && len(aggregate.Failures) > 0 {
+		for _, f := range aggregate.Failures {
+			if e.ownershipCauses != nil {
+				e.ownershipCauses.record(redactedProviderOwnershipCause(e.resolved, f.Instance, f.Fact, f.Observed))
+			}
+		}
+	} else if e.ownershipCauses != nil {
 		e.ownershipCauses.record(redactedProviderOwnershipCause(e.resolved, capability.ProviderInstance{ID: failure.Resource}, application.ProviderFact{}, false))
 	}
 	return err
