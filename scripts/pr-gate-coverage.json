@@ -5000,7 +5000,8 @@
         "source.cmd.baha.app.application.backend.runtime.test.go",
         "source.cmd.baha.app.capability.runtime.test.go",
         "source.cmd.baha.app.https.selective.runtime.test.go",
-        "source.cmd.baha.application.otlp.handoff.runtime.test.go"
+        "source.cmd.baha.application.otlp.handoff.runtime.test.go",
+        "source.internal_application_external_provider_resolution_go"
       ],
       "selection_scope": "focused"
     },
@@ -5027,7 +5028,8 @@
         "source.gate.integration.docker.coreless.lifecycle"
       ],
       "source_components": [
-        "source.cmd.baha.env.destroy.integration.test"
+        "source.cmd.baha.env.destroy.integration.test",
+        "source.internal_application_external_provider_resolution_go"
       ],
       "selection_scope": "focused"
     },
