@@ -1592,6 +1592,22 @@
       ]
     },
     {
+      "id": "source.internal_runtime_command_env_go",
+      "path": "internal/runtime/command_env.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_runtime_docker_engine_go",
+      "path": "internal/runtime/docker_engine.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.cmd.baha.app.backend.selective.runtime.test.go",
       "path": "cmd/baha/app_backend_selective_runtime_test.go",
       "runtime_specific": true,
