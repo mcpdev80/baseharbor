@@ -1700,6 +1700,17 @@
       ]
     },
     {
+      "id": "source.internal_metrics_perses_dashboard_provision_native_test_go",
+      "path": "internal/metrics/perses_dashboard_provision_native_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.observability"
+      ],
+      "required_test_names": [
+        "TestPersesDashboardImportDockerIsolated"
+      ]
+    },
+    {
       "id": "source.cmd_baha_app_broker_compat_test_go",
       "path": "cmd/baha/app_broker_compat_test.go",
       "surfaces": [
@@ -4797,8 +4808,12 @@
         "gate.perses-runtime-smoke"
       ],
       "source_components": [
+        "source.internal_application_runtime_postgres_go",
         "source.internal.application.perses.runtime.go",
-        "source.internal.application.perses.runtime.test.go"
+        "source.internal.application.perses.runtime.test.go",
+        "source.internal_metrics_perses_dashboard_provision_go",
+        "source.internal_metrics_perses_dashboard_provision_test_go",
+        "source.internal_metrics_perses_dashboard_provision_native_test_go"
       ],
       "selection_scope": "focused"
     },
