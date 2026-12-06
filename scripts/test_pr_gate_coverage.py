@@ -1066,5 +1066,187 @@ class ReleaseDemoPinSelectionRegression(unittest.TestCase):
             any("v0.4.27 Demo source pin" in m for m in result["unresolved_coverage"]))
 
 
+class TrustedNativeMinimumTests(unittest.TestCase):
+    """Review finding 0428-356: trusted per-source native minimum, fail-closed.
+
+    A candidate may register a new production source only when the trusted
+    minima file declares its native minimum, the candidate declares at least
+    those native surfaces, and the focused native checks covering the minimum
+    actually resolve for the source. An omitted required runtime stays
+    required: the additive flow rejects the candidate instead of silently
+    under-selecting.
+    """
+
+    SOURCE = "cmd/baha/trusted_minimum_repro.go"
+    COMPONENT = "candidate.trusted_minimum_repro"
+    NATIVE_SURFACE = "installation.destroy-retry"
+    OTHER_NATIVE_SURFACE = "installation.second-target-conflict"
+    FOCUSED_SURFACE = "runtime.container-ownership"
+
+    def candidate(self, surfaces, *, runtime_specific=None, native_bindings=()):
+        row = {"id": self.COMPONENT, "path": self.SOURCE, "surfaces": list(surfaces)}
+        if runtime_specific is not None:
+            row["runtime_specific"] = runtime_specific
+        return {
+            "schema": coverage_module.SCHEMA,
+            "release": "v0.4.27",
+            "components": [row],
+            "native_checks": [
+                {"id": check_id, "source_components": [self.COMPONENT]}
+                for check_id in native_bindings
+            ],
+        }
+
+    def additive(self, candidate, minima):
+        return coverage_module.additive_candidate_coverage(
+            catalog(), candidate, [self.SOURCE], requirements(),
+            [self.SOURCE], native_minima=minima)
+
+    def test_omitted_native_surface_fails_closed(self):
+        # The review repro: a focused PR-gate surface without any
+        # native-relevant surface must not satisfy the additive flow.
+        candidate = self.candidate([self.FOCUSED_SURFACE])
+        with self.assertRaisesRegex(
+                ValueError,
+                "shrink the trusted native minimum for cmd/baha/trusted_minimum_repro\\.go"
+                ": missing installation\\.destroy-retry"):
+            self.additive(candidate, {self.SOURCE: [self.NATIVE_SURFACE]})
+
+    def test_omitted_native_check_binding_fails_closed(self):
+        # The native surface is declared, but the source is left out of the
+        # source_components of the matching native check: the omitted native
+        # check must stay required and the candidate must be rejected.
+        candidate = self.candidate([self.FOCUSED_SURFACE, self.NATIVE_SURFACE])
+        with self.assertRaisesRegex(
+                ValueError,
+                "omits required native check binding for "
+                "cmd/baha/trusted_minimum_repro\\.go: "
+                "native/podman/installation-destroy"):
+            self.additive(candidate, {self.SOURCE: [self.NATIVE_SURFACE]})
+
+    def test_missing_trusted_minimum_entry_fails_closed(self):
+        candidate = self.candidate(
+            [self.FOCUSED_SURFACE, self.NATIVE_SURFACE],
+            native_bindings=["native/podman/installation-destroy"])
+        with self.assertRaisesRegex(
+                ValueError,
+                "missing trusted native minimum mapping for new production source "
+                "cmd/baha/trusted_minimum_repro\\.go"):
+            self.additive(candidate, {})
+
+    def test_satisfied_minimum_resolves_and_binds_native_check(self):
+        candidate = self.candidate(
+            [self.NATIVE_SURFACE],
+            native_bindings=["native/podman/installation-destroy"])
+        merged = self.additive(candidate, {self.SOURCE: [self.NATIVE_SURFACE]})
+        self.assertEqual(
+            ["native/podman/installation-destroy"],
+            coverage_module.resolve_native_checks([self.SOURCE], merged))
+        row = next(row for row in merged["components"] if row["path"] == self.SOURCE)
+        self.assertIn(self.NATIVE_SURFACE, row["surfaces"])
+
+    def test_runtime_specific_minimum_requires_both_native_bindings(self):
+        minima = {self.SOURCE: [self.NATIVE_SURFACE, self.OTHER_NATIVE_SURFACE]}
+        one_side = self.candidate(
+            [self.NATIVE_SURFACE, self.OTHER_NATIVE_SURFACE], runtime_specific=True,
+            native_bindings=["native/podman/installation-destroy"])
+        with self.assertRaisesRegex(
+                ValueError,
+                "omits required native check binding for "
+                "cmd/baha/trusted_minimum_repro\\.go: "
+                "native/podman/second-target-conflict"):
+            self.additive(one_side, minima)
+        both = self.candidate(
+            [self.NATIVE_SURFACE, self.OTHER_NATIVE_SURFACE], runtime_specific=True,
+            native_bindings=["native/podman/installation-destroy",
+                             "native/podman/second-target-conflict"])
+        merged = self.additive(both, minima)
+        self.assertEqual(
+            ["native/podman/installation-destroy",
+             "native/podman/second-target-conflict"],
+            coverage_module.resolve_native_checks([self.SOURCE], merged))
+
+    def test_empty_minimum_is_an_explicit_owner_declaration(self):
+        candidate = self.candidate([self.FOCUSED_SURFACE])
+        merged = self.additive(candidate, {self.SOURCE: []})
+        row = next(row for row in merged["components"] if row["path"] == self.SOURCE)
+        self.assertEqual([self.FOCUSED_SURFACE], row["surfaces"])
+
+    def test_minimum_surface_without_native_owner_fails_closed(self):
+        # An Owner minimum may only name surfaces a trusted native check
+        # covers; an unbacked entry is invalid trusted data, not a free pass.
+        candidate = self.candidate([self.FOCUSED_SURFACE, "application.lifecycle"])
+        with self.assertRaisesRegex(
+                ValueError,
+                "references surfaces no native check covers: "
+                "application\\.lifecycle"):
+            self.additive(candidate, {self.SOURCE: ["application.lifecycle"]})
+
+    def test_non_production_additions_stay_outside_the_minimum(self):
+        row = {"id": "candidate.tools_helper", "path": "scripts/tools/helper.py",
+               "surfaces": [self.FOCUSED_SURFACE]}
+        candidate = {"schema": coverage_module.SCHEMA, "release": "v0.4.27",
+                     "components": [row], "native_checks": []}
+        merged = coverage_module.additive_candidate_coverage(
+            catalog(), candidate, ["scripts/tools/helper.py"], requirements(),
+            ["scripts/tools/helper.py"], native_minima={})
+        self.assertTrue(any(entry["path"] == "scripts/tools/helper.py"
+                            for entry in merged["components"]))
+
+    def test_ordinary_go_test_additions_stay_outside_the_minimum(self):
+        path = "cmd/baha/trusted_minimum_repro_test.go"
+        row = {"id": "candidate.trusted_minimum_repro_test", "path": path,
+               "surfaces": [self.FOCUSED_SURFACE]}
+        candidate = {"schema": coverage_module.SCHEMA, "release": "v0.4.27",
+                     "components": [row], "native_checks": []}
+        merged = coverage_module.additive_candidate_coverage(
+            catalog(), candidate, [path], requirements(), [path], native_minima={})
+        self.assertTrue(any(entry["path"] == path for entry in merged["components"]))
+
+    def test_lazy_default_load_fails_closed_without_a_minima_entry(self):
+        # Without an injected mapping the validator loads the trusted file
+        # beside it; the repository file declares no entry for this source.
+        with self.assertRaisesRegex(
+                ValueError,
+                "missing trusted native minimum mapping for new production source "
+                "cmd/baha/trusted_minimum_repro\\.go"):
+            coverage_module.additive_candidate_coverage(
+                catalog(), self.candidate([self.FOCUSED_SURFACE]),
+                [self.SOURCE], requirements(), [self.SOURCE])
+
+    def test_repository_minima_file_is_valid_trusted_data(self):
+        self.assertTrue(coverage_module.native_minima_default_path().is_file())
+        self.assertEqual({}, coverage_module.load_native_source_minima())
+
+    def test_malformed_minima_files_fail_closed(self):
+        cases = [
+            {"schema": "wrong", "minima": []},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA, "minima": {}},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": ["cmd/baha/x.go"]},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": [{"path": "docs/x.md", "surfaces": [self.NATIVE_SURFACE]}]},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": [{"path": "cmd/baha/x_test.go", "surfaces": [self.NATIVE_SURFACE]}]},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": [{"path": "cmd/*/x.go", "surfaces": [self.NATIVE_SURFACE]}]},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": [{"path": "cmd/baha/x.go", "surfaces": ["", self.NATIVE_SURFACE]}]},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": [{"path": "cmd/baha/x.go", "surfaces": [self.NATIVE_SURFACE]},
+                        {"path": "cmd/baha/x.go", "surfaces": []}]},
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for index, payload in enumerate(cases):
+                source = directory / f"minima-{index}.json"
+                source.write_text(json.dumps(payload))
+                with self.subTest(payload=payload), self.assertRaises(ValueError):
+                    coverage_module.load_native_source_minima(source)
+            missing = directory / "absent.json"
+            with self.assertRaisesRegex(ValueError, "unreadable trusted native source minima"):
+                coverage_module.load_native_source_minima(missing)
+
+
 if __name__ == "__main__":
     unittest.main()
