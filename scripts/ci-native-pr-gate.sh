@@ -105,6 +105,7 @@ PY
   native/docker/perses-runtime-smoke)
     export BASEHARBOR_PERSES_RUNTIME_SMOKE=1
     run_exact_test TestPersesRuntimeSmokeDockerIsolated 5m ./internal/application
+    run_exact_test TestPersesDashboardImportDockerIsolated 5m ./internal/metrics
     ;;
   native/docker/data-capabilities|native/podman/data-capabilities)
     prepare_exact_runtime_image
