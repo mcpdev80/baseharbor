@@ -319,7 +319,7 @@ func applicationDestroyPreflightError(results []preflight.Result, causes ...dest
 	}
 	err := fmt.Errorf("application destroy preflight failed; nothing was deleted (%s)", strings.Join(failed, "; "))
 	if len(bounded) > 0 {
-		typed := machine.Classify(err)
+		typed := machine.Wrap(machine.ErrorOwnershipAmbiguous, err, destroyDiagOwnershipNextStep, false)
 		typed.Details = destroyProviderFailureCauses{Causes: bounded}
 		return typed
 	}
