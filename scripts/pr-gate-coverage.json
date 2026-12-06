@@ -3500,7 +3500,9 @@
       "path": "internal/application/identity_attachment.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.lifecycle"
       ],
       "runtime_specific": true
     },
@@ -3509,7 +3511,9 @@
       "path": "internal/application/identity_attachment_test.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.lifecycle"
       ],
       "runtime_specific": true
     },
@@ -3518,7 +3522,9 @@
       "path": "cmd/baha/app_attachment_test.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.lifecycle"
       ],
       "runtime_specific": true
     }
