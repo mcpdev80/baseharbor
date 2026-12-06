@@ -3198,18 +3198,51 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                 }],
                 'native_checks': [],
             }
-            result = planner.plan(plan_diff, active_requirements, MAP,
-                                  repository=str(root), candidate_coverage=candidate)
-            self.assertEqual('resolved', result['coverage_status'], result)
-            self.assertTrue(result['package_validation_required'])
-            self.assertEqual(['atomic/docker/lifecycle'], result['selected_gates'])
-            self.assertEqual([], result['unresolved_coverage'])
+            # Review finding 0428-356: a focused-gate-only candidate for a new
+            # production source fails closed while the trusted per-source
+            # native minimum for the path is not declared.
+            with self.assertRaisesRegex(
+                    ValueError,
+                    'missing trusted native minimum mapping for new production '
+                    'source internal/unmapped/publisher.go'):
+                planner.plan(plan_diff, active_requirements, MAP,
+                             repository=str(root), candidate_coverage=candidate)
 
             untrusted_surface = copy.deepcopy(candidate)
             untrusted_surface['components'][0]['surfaces'] = ['candidate.new.gate']
             with self.assertRaisesRegex(ValueError, 'invalid additive candidate coverage'):
                 planner.plan(plan_diff, active_requirements, MAP,
                              repository=str(root), candidate_coverage=untrusted_surface)
+
+            # With the Owner-declared trusted minimum in the trusted base and a
+            # candidate that satisfies it (native surface declared and bound to
+            # the matching native check), the additive route resolves.
+            fixture_root = Path(temporary) / 'trusted-planner'
+            fixture_root.mkdir()
+            (fixture_root / 'pr-gate-coverage.json').write_text(
+                json.dumps(trusted, indent=2) + '\n')
+            (fixture_root / 'validate-pr-gate-coverage.py').write_bytes(
+                (ROOT / 'validate-pr-gate-coverage.py').read_bytes())
+            (fixture_root / 'pr-native-source-minima.json').write_text(json.dumps({
+                'schema': 'baseharbor.pr-native-source-minima/v1',
+                'minima': [{
+                    'path': 'internal/unmapped/publisher.go',
+                    'surfaces': ['source.gate.atomic.podman.lifecycle'],
+                }],
+            }) + '\n')
+            bound_candidate = copy.deepcopy(candidate)
+            bound_candidate['native_checks'] = [{
+                'id': 'native/podman/service-stop',
+                'source_components': ['candidate.internal.unmapped.publisher'],
+            }]
+            with patch.object(planner, 'ROOT', fixture_root):
+                result = planner.plan(plan_diff, active_requirements, MAP,
+                                      repository=str(root),
+                                      candidate_coverage=bound_candidate)
+            self.assertEqual('resolved', result['coverage_status'], result)
+            self.assertTrue(result['package_validation_required'])
+            self.assertEqual(['atomic/docker/lifecycle'], result['selected_gates'])
+            self.assertEqual([], result['unresolved_coverage'])
 
     def test_1860_forward_registered_workload_recovery_test_keeps_trusted_routes(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
