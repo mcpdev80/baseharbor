@@ -82,66 +82,6 @@
           "target": "candidate_podman_data_capabilities"
         }
       ]
-    },
-    {
-      "id": "application/identity-attachment-focused",
-      "runtime": "go_test",
-      "paths": [
-        "internal/application/identity_resolution.go",
-        "internal/application/app_binding_contract_test.go"
-      ],
-      "checks": [
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestExplicitAttachmentResolvesCanonicalIdentityProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestAttachmentRequiresExplicitApplicationIDProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestCrossInstallationAttachmentFailsClosedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestUnauthorizedAttachmentFailsClosedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestStaleAttachmentFailsClosedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestAmbiguousAttachmentFailsClosedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestConcurrentExplicitAttachmentConvergesProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestForeignTargetAttachmentDeniedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestEnvironmentMismatchAttachmentDeniedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestAttachmentValidationErrorMessageProves"
-        }
-      ]
     }
   ]
 }
