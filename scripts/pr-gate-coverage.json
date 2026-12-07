@@ -4894,7 +4894,8 @@
         "source.cmd.baha.dev_access_go",
         "source.internal.apierror.scrub_go",
         "source.internal.runtime.compose_command_go",
-        "source.internal.runtime.compose_files_go"
+        "source.internal.runtime.compose_files_go",
+        "source.internal_application_identity_resolution_go"
       ],
       "selection_scope": "focused"
     },
@@ -4936,7 +4937,8 @@
         "source.cmd.baha.dev_access_go",
         "source.internal.apierror.scrub_go",
         "source.internal.runtime.compose_command_go",
-        "source.internal.runtime.compose_files_go"
+        "source.internal.runtime.compose_files_go",
+        "source.internal_application_identity_resolution_go"
       ],
       "selection_scope": "focused"
     },
