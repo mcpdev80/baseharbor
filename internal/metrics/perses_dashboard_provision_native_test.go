@@ -143,20 +143,17 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 		t.Fatalf("lifecycle projected an unexpected Dashboard resource: %s", projectedDashboard)
 	}
 
-	// Isolated docker import DEFERRED (0428-181 escalation, see git history of
-	// this file). The apply-boundary datasource splice (0428-083,
-	// splicePersesDatasourceMounts in internal/application/perses_runtime.go)
-	// appends an extra_hosts host-to-IP mapping (prometheus:host-gateway, the
-	// ProviderGatewayHostMapping of the materialized PersesInfraDatasourceName)
-	// to the Perses service, which Docker Compose rejects alongside that
-	// service's network_mode: service:perses-ui-access (a host-to-IP extra_hosts
-	// cannot coexist with a network_mode). This task's deterministic export
-	// projection above proves the same projection the import relies on; the
-	// isolated docker import is re-enabled once the splice/network_mode
-	// conflict is resolved by an out-of-scope network-routing decision. The
-	// escalation note and repro stay with this branch (PR #1820).
-	t.Skip("isolated Perses docker import deferred: datasource splice extra_hosts vs network_mode compose conflict (see git history / PR #1820)")
-
+	// The apply-boundary datasource splice (0428-083, splicePersesDatasourceMounts
+	// in internal/application/perses_runtime.go) previously appended the
+	// extra_hosts host-to-IP mapping (prometheus:host-gateway) to the PERSSES
+	// service, which also declares network_mode: service:perses-ui-access. Docker
+	// Compose rejects a host-to-IP extra_hosts alongside a network_mode on the
+	// SAME service, so every Perses + materialized Prometheus deployment rendered
+	// an invalid stack. The mapping now lands on the gateway service
+	// (perses-ui-access), which owns the network namespace the Perses service
+	// joins; Perses inherits the /etc/hosts entry, so it still resolves the
+	// provider gateway through host-gateway. The isolated import below proves the
+	// projected dashboard loads end-to-end over that stack.
 	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	runtime, err := testruntime.Resolve(ctx)
