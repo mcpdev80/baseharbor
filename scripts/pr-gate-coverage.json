@@ -190,6 +190,7 @@
     {
       "id": "source.internal.runtime.repository_volume_inventory_go",
       "path": "internal/runtime/repository_volume_inventory.go",
+      "runtime_specific": true,
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
