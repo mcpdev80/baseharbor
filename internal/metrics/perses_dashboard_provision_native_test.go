@@ -11,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,8 +21,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/observability"
-	runtimecontract "github.com/mcpdev80/baseharbor/internal/runtime/contract"
-	"github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
+	testruntime "github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 )
 
@@ -30,18 +31,23 @@ import (
 // returns the imported resource, the declared StatChart plugin is loaded, and
 // the Keycloak query is bound to this deployment's source ID rather than a
 // second (foreign) target. It is selected only by the existing Perses runtime
-// smoke gate.
+// smoke gate, so it runs in an isolated Docker project with a real Perses
+// surface and a real Keycloak provider.
 func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	if os.Getenv("BASEHARBOR_PERSES_RUNTIME_SMOKE") != "1" {
 		t.Skip("Perses dashboard import requires BASEHARBOR_PERSES_RUNTIME_SMOKE=1 (isolated Docker project)")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	state := t.TempDir()
-	t.Setenv("BASEHARBOR_STATE_DIR", state)
+
+	runtime, err := testruntime.Resolve(ctx)
+	if err != nil {
+		t.Fatalf("resolve isolated runtime provider: %v", err)
+	}
+
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeApplication))
 	t.Setenv(application.MetricsEnabledEnv, "true")
-	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), "application")
 	m := persesPrometheusDatasourceManifest()
 	m.Name = "perses-dashboard-import"
 	m.Environment = "prod"
@@ -49,121 +55,54 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	m = application.WithSQLInstances(m, "primary")
 	m = application.WithWorkloadComponents(m, "api")
 	m = application.WithMetricsSource(m, "application", "api", 8080, "/metrics")
+	if err := m.Validate(); err != nil {
+		t.Fatalf("validate perses dashboard manifest: %v", err)
+	}
 	foreign := m
 	foreign.Name = "foreign-perses-target"
-	const namespace = "perses-dashboard-import"
-	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
-	if err != nil {
-		t.Fatalf("resolve canonical Keycloak provider placement: %v", err)
-	}
-	keycloakNetwork, err := application.IdentityProviderNetworkNameForPlacement(m, namespace, placement)
-	if err != nil {
-		t.Fatalf("resolve canonical Keycloak provider network: %v", err)
-	}
-	foreignPlacement, err := application.ResolveProviderPlacement(foreign, capability.ProviderKeycloak)
-	if err != nil {
-		t.Fatalf("resolve foreign Keycloak provider placement: %v", err)
-	}
-	// Give the independent foreign owner its own deterministic logical namespace
-	// so shared placement resolves to a distinct physical test network.
-	foreignNamespace := namespace + "-foreign"
-	foreignNetwork, err := application.IdentityProviderNetworkNameForPlacement(foreign, foreignNamespace, foreignPlacement)
-	if err != nil {
-		t.Fatalf("resolve foreign Keycloak provider network: %v", err)
-	}
-	keycloakSource := observability.MetricsSource{
-		ID: "keycloak:bh-own-target-core", Provider: capability.ProviderKeycloak,
-		Class: observability.SourcePlatformProvider, Scope: capability.ScopeShared, OwnerApplication: m.Name,
-		Network: keycloakNetwork, Target: "keycloak:9000", Path: "/metrics", Scheme: "http",
-	}
-	foreignKeycloakSource := keycloakSource
-	foreignKeycloakSource.ID = "keycloak:bh-foreign-target-core"
-	foreignKeycloakSource.OwnerApplication = foreign.Name
-	foreignKeycloakSource.Network = foreignNetwork
-	if err := observability.Update(keycloakSource); err != nil {
-		t.Fatalf("seed own Keycloak source: %v", err)
-	}
-	if err := observability.Update(foreignKeycloakSource); err != nil {
-		t.Fatalf("seed foreign Keycloak source: %v", err)
-	}
-	for _, source := range []observability.MetricsSource{
-		persesProviderSource("loki:runtime", capability.ProviderLoki),
-		persesProviderSource("tempo:runtime", capability.ProviderTempo),
-	} {
-		if err := observability.Update(source); err != nil {
-			t.Fatalf("seed existing provider source %s: %v", source.ID, err)
-		}
-	}
-	store := application.Store{Root: state, Namespace: namespace}
-	runtime, err := runtimeprovider.Resolve(ctx)
-	if err != nil {
-		t.Fatalf("resolve isolated runtime provider: %v", err)
-	}
-	createdNetworks := make([]string, 0, 2)
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cleanupCancel()
-		for i := len(createdNetworks) - 1; i >= 0; i-- {
-			if err := runtime.RemoveManagedNetwork(cleanupCtx, createdNetworks[i]); err != nil {
-				t.Errorf("remove fixture-owned Keycloak provider network %q: %v", createdNetworks[i], err)
-			}
-		}
-	})
-	seenNetworks := make(map[string]struct{}, 2)
-	for _, network := range []string{keycloakNetwork, foreignNetwork} {
-		if _, seen := seenNetworks[network]; seen {
-			continue
-		}
-		seenNetworks[network] = struct{}{}
-		networkState, inspectErr := runtime.InspectNetwork(ctx, network)
-		if inspectErr != nil || networkState == runtimecontract.RuntimeNetworkStateInspectError {
-			t.Fatalf("inspect Keycloak provider network %q: state=%s error=%v", network, networkState, inspectErr)
-		}
-		switch networkState {
-		case runtimecontract.RuntimeNetworkStatePresent:
-			continue
-		case runtimecontract.RuntimeNetworkStateAbsent:
-			if err := runtime.EnsureManagedNetwork(ctx, network); err != nil {
-				t.Fatalf("ensure isolated Keycloak provider network %q: %v", network, err)
-			}
-			createdNetworks = append(createdNetworks, network)
-		case runtimecontract.RuntimeNetworkStateNotManaged:
-			t.Fatalf("Keycloak provider network %q exists without BaseHarbor connectivity ownership", network)
-		default:
-			t.Fatalf("unexpected Keycloak provider network state %q for %q", networkState, network)
-		}
-	}
-	issuer := serviceissuer.New(t)
-	trust, err := issuer.TrustBundle(ctx)
-	if err != nil {
-		t.Fatalf("resolve canonical Prometheus runtime trust bundle: %v", err)
-	}
-	trustPath := filepath.Join(t.TempDir(), "prometheus-runtime-ca.pem")
-	if err := os.WriteFile(trustPath, trust.PEM, 0o644); err != nil {
-		t.Fatalf("write public Prometheus runtime trust bundle: %v", err)
-	}
-	// Build the retained source snapshot through the normal owner path. Its
-	// namespace must match EnsureRuntime below; the hand-built default-placement
-	// fixture cannot stand in for a Target-bound Prometheus runtime owner.
-	if _, err := EnsureProviderFilesWithRuntimeCAAt(ctx, issuer, store.Root, store.Namespace, m, trustPath); err != nil {
-		t.Fatalf("ensure canonical Prometheus runtime owner and retained sources: %v", err)
-	}
 
-	oldProbe, oldWitness := persesBackendProbe, identitySelectionWitness
-	persesBackendProbe = func() persesInfraProbe { return &scriptedSeriesProbe{answersAll: true} }
-	identitySelectionWitness = func(application.Manifest) capability.IdentitySelectionWitness {
-		return capability.NewIdentitySelectionWitness(true, true, true, true)
-	}
-	t.Cleanup(func() {
-		persesBackendProbe, identitySelectionWitness = oldProbe, oldWitness
-	})
+	// The Keycloak identity dashboard's backend signal is a non-forgeable
+	// identity-selection witness: a real Keycloak native metrics signal registered
+	// for this deployment. Seed it so the witness attests availability and the
+	// identity dashboard becomes eligible for export.
+	seedPersesKeycloakSignal(t, m, "keycloak:bh-own-target-core")
+
+	// The deploy path provisions the shared Prometheus provider (the metrics
+	// driver) BEFORE EnsureRuntime; EnsureRuntime itself does NOT materialize it.
+	// So the datasource materializer and the dashboard probe find a real
+	// materialized provider only if the test provisions it first, at the exact
+	// data root + namespace (store.Root / store.Namespace) the lifecycle
+	// materializer reads. This mirrors the real apply order and fixes the
+	// fail-closed "no materialized Prometheus provider" error.
+	store := application.Store{Root: filepath.Join(t.TempDir(), "apps")}
+	persesMaterializeProviderAtRoot(t, m, store.Root, store.Namespace)
+	issuer := serviceissuer.New(t)
 
 	files, err := application.EnsureRuntime(ctx, issuer, store, m)
 	if err != nil {
 		t.Fatalf("ensure production Perses runtime and dashboard projection: %v", err)
 	}
-	projectedDashboardPath := filepath.Join(application.PersesDashboardRuntimeRoot(files.Dir), "provisioning", "dashboards", "keycloak-identity.json")
-	projectedDashboard, err := os.ReadFile(projectedDashboardPath)
+
+	// The lifecycle projection must have written the eligible dashboards beside
+	// the runtime dir, exactly where the compose render mounts the provisioning
+	// tree (0428-181 F1).
+	projectedDir := filepath.Join(application.PersesDashboardRuntimeRoot(files.Dir), "provisioning", "dashboards")
+	entries, statErr := os.ReadDir(projectedDir)
+	if statErr != nil {
+		t.Fatalf("read lifecycle-projected dashboards dir %q: %v", projectedDir, statErr)
+	}
+	present := map[string]bool{}
+	for _, e := range entries {
+		present[e.Name()] = true
+	}
+	if !present["keycloak-identity.json"] {
+		names := make([]string, 0, len(present))
+		for n := range present {
+			names = append(names, n)
+		}
+		t.Fatalf("lifecycle projected no keycloak-identity dashboard under %q (found %v)", projectedDir, names)
+	}
+	projectedDashboard, err := os.ReadFile(filepath.Join(projectedDir, "keycloak-identity.json"))
 	if err != nil {
 		t.Fatalf("read lifecycle-projected Dashboard resource: %v", err)
 	}
@@ -182,6 +121,7 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	if expectedDashboard.Kind != "Dashboard" || expectedDashboard.Metadata.Name != "keycloak-identity" || expectedDashboard.Metadata.Project != PersesInfraProject || len(expectedDashboard.Spec) == 0 {
 		t.Fatalf("lifecycle projected an unexpected Dashboard resource: %s", projectedDashboard)
 	}
+
 	if err := runtime.ConfigProject(ctx, files.Project, files.Compose, files.Env); err != nil {
 		t.Fatalf("validate Perses runtime compose: %v", err)
 	}
@@ -196,7 +136,21 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 		t.Fatalf("start isolated Perses runtime: %v", err)
 	}
 
-	deadline := time.Now().Add(90 * time.Second)
+	// The dashboard probe scrapes this deployment's api metrics source, so the
+	// api must run on the shared Prometheus network. Start a minimal /metrics
+	// container on the deployment's metrics network, exactly as the metrics
+	// acceptance test does, so the verified probe observes a real up scrape.
+	apiOutput, err := runDockerRunOnce(t, store, m, prometheusAcceptanceScript())
+	if err != nil {
+		t.Fatalf("start api metrics endpoint: %v\n%s", err, apiOutput)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		_ = exec.CommandContext(cleanupCtx, "docker", "rm", "-f", "baseharbor-perses-dashboard-import-api").Run()
+	})
+
+	deadline := time.Now().Add(120 * time.Second)
 	port := 0
 	for time.Now().Before(deadline) {
 		states, stateErr := runtime.ServiceStatesProjectFilesEnv(ctx, files.Project, files.Dir, nil, files.Compose)
@@ -332,12 +286,73 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	}
 }
 
+// canonicalPersesDashboardJSON normalizes a raw Perses Dashboard spec for the
+// byte-comparison below.
 func canonicalPersesDashboardJSON(raw json.RawMessage) ([]byte, error) {
 	var value any
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return nil, err
 	}
 	return json.Marshal(value)
+}
+
+// prometheusAcceptanceScript is a minimal /metrics endpoint so the shared
+// Prometheus scrapes this deployment's api and answers the up + request-rate
+// queries the dashboard probe and the imported dashboard rely on.
+func prometheusAcceptanceScript() string {
+	return `from http.server import BaseHTTPRequestHandler, HTTPServer
+
+payload = b"# TYPE baseharbor_acceptance_metric gauge\nbaseharbor_acceptance_metric 1\n# EOF\n"
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/metrics":
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/openmetrics-text; version=1.0.0; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, format, *args):
+        pass
+
+HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+`
+}
+
+// runDockerRunOnce runs a single isolated metrics-source container that exposes
+// the deployment's api /metrics endpoint for the shared Prometheus to scrape.
+// It captures the daemon's stderr and retries a couple of times: the isolated
+// rootless daemon can be briefly unreachable during warm-up, so a transient
+// connection failure (exit status 125) should surface its message rather than
+// fail the acceptance with a bare exit code.
+func runDockerRunOnce(t *testing.T, store application.Store, m application.Manifest, script string) ([]byte, error) {
+	t.Helper()
+	args := []string{
+		"run", "-d", "--rm",
+		"--name", "baseharbor-perses-dashboard-import-api",
+		"--network", application.MetricsProviderNetworkNameForNamespace(m, store.Namespace),
+		"--network-alias", application.MetricsTargetAlias(m, "api"),
+		"docker.io/library/python:3.13-alpine",
+		"python", "-c", script,
+	}
+	var lastOut []byte
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		out, err := exec.CommandContext(t.Context(), "docker", args...).CombinedOutput()
+		if err == nil {
+			return out, nil
+		}
+		lastOut, lastErr = out, err
+		if attempt == 3 {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return lastOut, lastErr
 }
 
 func persesDashboardImportGET(t *testing.T, ctx context.Context, client *http.Client, port int, path string) []byte {
@@ -386,4 +401,133 @@ func persesDashboardImportClient(t *testing.T, runtimeDir string) *http.Client {
 		DialContext:     (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 		TLSClientConfig: &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{cert}, ServerName: "localhost"},
 	}}
+}
+
+// persesMaterializeProviderAtRoot writes a materialized Prometheus provider at
+// an EXPLICIT data root and namespace, exactly where the lifecycle datasource
+// materializer reads it: the deploy path provisions the shared Prometheus
+// provider (metrics.Driver.Provision) BEFORE EnsureRuntime, so the Perses
+// datasource materializer finds a real provider with a runtime CA bundle and
+// an authorized application source. This mirrors that order — the test must
+// provision the provider at store.Root/store.Namespace before EnsureRuntime,
+// because EnsureRuntime never materializes the Prometheus itself (0428-181).
+func persesMaterializeProviderAtRoot(t *testing.T, m application.Manifest, dataRoot, namespace string, sources ...observability.MetricsSource) ProviderFiles {
+	t.Helper()
+	placement, err := PlacementForAt(filepath.Clean(dataRoot), namespace, m)
+	if err != nil {
+		t.Fatalf("placement at root %q namespace %q: %v", dataRoot, namespace, err)
+	}
+	if err := os.MkdirAll(filepath.Join(placement.Dir, "targets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := ProviderFiles{
+		Dir:        placement.Dir,
+		Compose:    filepath.Join(placement.Dir, "compose.yaml"),
+		Env:        filepath.Join(placement.Dir, "runtime.env"),
+		Config:     filepath.Join(placement.Dir, "prometheus.yml"),
+		TargetsDir: filepath.Join(placement.Dir, "targets"),
+		RuntimeCA:  filepath.Join(placement.Dir, "baseharbor-runtime-ca.pem"),
+	}
+	if err := os.WriteFile(files.Compose, []byte("name: bh-local-shared\nservices:\n  prometheus:\n    image: quay.io/prometheus/prometheus:v3.5.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files.Env, []byte("BASEHARBOR_PROMETHEUS_PORT="+strconv.Itoa(persesTestPort)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files.Config, []byte("global:\n  scrape_interval: 30s\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The provider's public runtime CA (the datasource trust anchor the
+	// materializer projects, 0428-083 F3): fixture PEM, public material.
+	if err := os.WriteFile(files.RuntimeCA, []byte("-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) == 0 {
+		// The application-owned metrics source for THIS deployment's api, exactly
+		// like the manifest's WithMetricsSource snapshot that the real Prometheus
+		// driver materializes (metrics.realization). The datasource materializer
+		// authorizes only sources owned by m.Name under the application collection
+		// policy, so OwnerApplication must match, and the ID must be the
+		// canonical application source ID the snapshot carries.
+		sources = []observability.MetricsSource{{
+			ID:               observability.ApplicationMetricsSourceID(m.Name, m.Environment, "api"),
+			Provider:         capability.ProviderPrometheus,
+			Class:            observability.SourceApplication,
+			Scope:            capability.ScopeApplication,
+			OwnerApplication: m.Name,
+			Network:        application.MetricsProviderNetworkNameForNamespace(m, namespace),
+			Target:         application.MetricsTargetAlias(m, "api"),
+			Path:           "/metrics",
+			Scheme:         "http",
+			Verification:     capability.ObservabilityVerifyBackend,
+		}}
+	}
+	if err := writeRuntimeSourceSnapshot(files, placement, sources); err != nil {
+		t.Fatalf("materialize runtime sources at root %q: %v", dataRoot, err)
+	}
+	return files
+}
+
+// TestPersesDatasourceLifecycleMaterializationFindsProvisionedProvider is the
+// no-docker regression for the 0428-181 fail-closed "no materialized Prometheus
+// provider" failure. The deploy path provisions the shared Prometheus provider
+// BEFORE EnsureRuntime; EnsureRuntime never materializes it. This pins that the
+// lifecycle datasource materializer (application.RegisterPersesDatasource-
+// Materializer seam) finds the provider the test provisions at store.Root /
+// store.Namespace, so materialization no longer fails closed. It drives the
+// exact production core (materializePersesDatasourceAtRoot) through the same
+// runtime-dir layout the lifecycle seam computes, without any container.
+func TestPersesDatasourceLifecycleMaterializationFindsProvisionedProvider(t *testing.T) {
+	t.Setenv(application.MetricsEnabledEnv, "true")
+	store := application.Store{Root: filepath.Join(t.TempDir(), "apps")}
+	m := persesPrometheusDatasourceManifest()
+	m.Name = "perses-datasource-lifecycle"
+	m.Environment = "prod"
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = true
+	m = application.WithWorkloadComponents(m, "api")
+	m = application.WithMetricsSource(m, "application", "api", 8080, "/metrics")
+	if err := m.Validate(); err != nil {
+		t.Fatalf("validate manifest: %v", err)
+	}
+
+	// Provision the shared Prometheus provider at the exact data root + namespace
+	// the lifecycle materializer reads (root layout: <root>/<app>/runtime).
+	persesMaterializeProviderAtRoot(t, m, store.Root, store.Namespace)
+
+	// The lifecycle seam computes the runtime dir as application.RuntimeFilesFor
+	// (root layout) and recovers the data root + namespace from it, then calls
+	// materializePersesDatasourceForLifecycle with that runtime dir. Lay out the
+	// runtime dir exactly there and drive the seam entry point.
+	runtimeDir := application.RuntimeFilesFor(store, m).Dir
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := materializePersesDatasourceForLifecycle(m, runtimeDir, strings.TrimSpace(store.Namespace)); err != nil {
+		t.Fatalf("lifecycle datasource materializer must find the provisioned Prometheus provider, got: %v", err)
+	}
+
+	// The materializer writes the datasource config + provisioning resource beside
+	// the runtime dir; assert the artifacts exist so the mount resolver finds them.
+	root := persesDatasourceProjectionRootForRuntime(runtimeDir)
+	configFile, provisioningFolder, err := persesDatasourceArtifactPathsAt(root)
+	if err != nil {
+		t.Fatalf("resolve datasource artifact paths: %v", err)
+	}
+	if _, statErr := os.Stat(configFile); statErr != nil {
+		t.Fatalf("datasource config not written at %q: %v", configFile, statErr)
+	}
+	entries, readErr := os.ReadDir(provisioningFolder)
+	if readErr != nil {
+		t.Fatalf("read datasource provisioning folder %q: %v", provisioningFolder, readErr)
+	}
+	foundResource := false
+	for _, e := range entries {
+		if e.Name() == persesDatasourceProvisioningFile {
+			foundResource = true
+		}
+	}
+	if !foundResource {
+		t.Fatalf("datasource provisioning resource not written under %q", provisioningFolder)
+	}
 }
