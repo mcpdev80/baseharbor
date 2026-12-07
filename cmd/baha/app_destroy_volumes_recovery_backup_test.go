@@ -138,6 +138,45 @@ func TestDestroyRealRecoveryVolumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Verify inventory values for owned recovery/backup volumes (should NOT be Shared).
+	for _, name := range []string{ownedRecovery, ownedBackup} {
+		found := false
+		for _, v := range volumes {
+			if v.Name == name {
+				found = true
+				if v.Shared {
+					t.Errorf("owned volume %s should not be Shared, but is: %+v", name, v)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("owned volume %s not found in inventory", name)
+		}
+	}
+	// Verify inventory values for foreign volumes (should be Shared with preservation reason).
+	for _, tc := range []struct {
+		name           string
+		expectedReason string
+	}{
+		{foreign, "foreign or conflicting Compose ownership"},
+		{foreignWithRecoveryLabel, "foreign recovery/backup data; preserved"},
+	} {
+		found := false
+		for _, v := range volumes {
+			if v.Name == tc.name {
+				found = true
+				if !v.Shared {
+					t.Errorf("foreign volume %s should be Shared, but is not: %+v", tc.name, v)
+				}
+				if v.Reason != tc.expectedReason {
+					t.Errorf("foreign volume %s has wrong reason: got=%q want=%q", tc.name, v.Reason, tc.expectedReason)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("foreign volume %s not found in inventory", tc.name)
+		}
+	}
 	execution := applicationDestroyExecution{files: application.RuntimeFiles{Project: project}, compose: provider, repositoryVolumes: volumes}
 	if err := execution.destroyRepositoryDataVolumes(ctx); err != nil {
 		t.Fatal(err)
