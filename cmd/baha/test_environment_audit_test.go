@@ -791,6 +791,20 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 	if stmt == nil {
 		return
 	}
+	branchRestores := func(block *ast.BlockStmt) map[string]token.Pos {
+		scoped := maps.Clone(restores)
+		if block == nil || decl == nil {
+			return scoped
+		}
+		scopeDecl := decl
+		if closure != nil {
+			scopeDecl = &ast.FuncDecl{Body: closure.Body}
+		}
+		for key, pos := range restoreKeysInBlock(scopeDecl, block, localCapturedKeys(scopeDecl), localLookupPresenceKeys(scopeDecl)) {
+			scoped[key] = pos
+		}
+		return scoped
+	}
 	switch value := stmt.(type) {
 	case *ast.BadStmt, *ast.EmptyStmt:
 		return
@@ -822,8 +836,12 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 	case *ast.IfStmt:
 		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
 		checkRawSetenvCallsInExpr(t, fileSet, path, value.Cond, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Else, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, branchRestores(value.Body), inRestore, closure, decl, fileCaptured)
+		if block, ok := value.Else.(*ast.BlockStmt); ok {
+			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, block, branchRestores(block), inRestore, closure, decl, fileCaptured)
+		} else {
+			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Else, restores, inRestore, closure, decl, fileCaptured)
+		}
 	case *ast.BlockStmt:
 		checkRawSetenvCallsInBlock(t, fileSet, path, value, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.LabeledStmt:
@@ -832,10 +850,10 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
 		checkRawSetenvCallsInExpr(t, fileSet, path, value.Cond, restores, inRestore, closure, decl, fileCaptured)
 		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Post, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, branchRestores(value.Body), inRestore, closure, decl, fileCaptured)
 	case *ast.RangeStmt:
 		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, branchRestores(value.Body), inRestore, closure, decl, fileCaptured)
 	case *ast.SwitchStmt:
 		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
 		checkRawSetenvCallsInExpr(t, fileSet, path, value.Tag, restores, inRestore, closure, decl, fileCaptured)
@@ -844,8 +862,9 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 		for _, expr := range value.List {
 			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, fileCaptured)
 		}
+		scoped := branchRestores(&ast.BlockStmt{List: value.Body})
 		for _, body := range value.Body {
-			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, body, restores, inRestore, closure, decl, fileCaptured)
+			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, body, scoped, inRestore, closure, decl, fileCaptured)
 		}
 	case *ast.TypeSwitchStmt:
 		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
@@ -855,8 +874,9 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
 	case *ast.CommClause:
 		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Comm, restores, inRestore, closure, decl, fileCaptured)
+		scoped := branchRestores(&ast.BlockStmt{List: value.Body})
 		for _, body := range value.Body {
-			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, body, restores, inRestore, closure, decl, fileCaptured)
+			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, body, scoped, inRestore, closure, decl, fileCaptured)
 		}
 	case *ast.GoStmt:
 		// A goroutine body mutates the shared process environment concurrently:
@@ -1061,6 +1081,10 @@ func localLookupPresenceKeys(decl *ast.FuncDecl) map[string]string {
 // restoreKeysInFunction collects environment keys restored within this
 // function through t.Setenv or a LookupEnv presence branch.
 func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCaptured map[string]string) map[string]token.Pos {
+	return restoreKeysInBlock(decl, decl.Body, variableCaptured, presenceCaptured)
+}
+
+func restoreKeysInBlock(decl *ast.FuncDecl, block *ast.BlockStmt, variableCaptured, presenceCaptured map[string]string) map[string]token.Pos {
 	restores := map[string]token.Pos{}
 	var inspect func(node ast.Node) bool
 	inspect = func(node ast.Node) bool {
@@ -1092,9 +1116,9 @@ func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCapture
 				}
 				return false
 			}
+			// An arbitrary conditional branch is not guaranteed to execute and
+			// cannot establish a restore for the enclosing function.
 			inspect(value.Init)
-			inspect(value.Body)
-			inspect(value.Else)
 			return false
 		case *ast.BlockStmt:
 			for _, statement := range value.List {
@@ -1106,15 +1130,11 @@ func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCapture
 			return false
 		case *ast.ForStmt:
 			inspect(value.Init)
-			inspect(value.Post)
-			inspect(value.Body)
 			return false
 		case *ast.RangeStmt:
-			inspect(value.Body)
 			return false
 		case *ast.SwitchStmt:
 			inspect(value.Init)
-			inspect(value.Body)
 			return false
 		case *ast.CaseClause:
 			for _, body := range value.Body {
@@ -1123,10 +1143,8 @@ func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCapture
 			return false
 		case *ast.TypeSwitchStmt:
 			inspect(value.Assign)
-			inspect(value.Body)
 			return false
 		case *ast.SelectStmt:
-			inspect(value.Body)
 			return false
 		case *ast.CommClause:
 			inspect(value.Comm)
@@ -1177,7 +1195,7 @@ func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCapture
 		}
 		return true
 	}
-	inspect(decl.Body)
+	inspect(block)
 	return restores
 }
 
@@ -1961,4 +1979,94 @@ func environmentSnapshot() map[string]string {
 		values[key] = value
 	}
 	return values
+}
+
+func TestEnvironmentAuditRejectsConditionalRestoreOutsideScope(t *testing.T) {
+	for name, statement := range map[string]string{
+		"constant-false":       `if false { if present { defer os.Setenv("EXAMPLE", previous) } else { defer os.Unsetenv("EXAMPLE") } }`,
+		"conditional":          `if os.Getenv("ENABLE") == "1" { if present { defer os.Setenv("EXAMPLE", previous) } else { defer os.Unsetenv("EXAMPLE") } }`,
+		"loop":                 `for false { if present { defer os.Setenv("EXAMPLE", previous) } else { defer os.Unsetenv("EXAMPLE") } }`,
+		"deferred-conditional": `defer func(){ if os.Getenv("ENABLE") == "1" { if present { os.Setenv("EXAMPLE", previous) } else { os.Unsetenv("EXAMPLE") } } }()`,
+		"switch":               `switch os.Getenv("ENABLE") { case "yes": if present { defer os.Setenv("EXAMPLE", previous) } else { defer os.Unsetenv("EXAMPLE") } }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := `package fixture
+import("os";"testing")
+func TestUnrestored(t *testing.T) { previous,present:=os.LookupEnv("EXAMPLE"); ` + statement + `; os.Setenv("EXAMPLE","changed") }`
+			r := &recordingT{}
+			assertRawSetenvCallsInSourceHaveRestores(r, "unreachable_test.go", source)
+			if r.errorCount == 0 {
+				t.Fatal("audit accepted a potentially unreachable restore")
+			}
+		})
+	}
+}
+func TestEnvironmentAuditAcceptsConditionalScopedRestore(t *testing.T) {
+	const source = `package fixture
+import("os";"testing")
+func TestScoped(t *testing.T) {
+ if os.Getenv("ENABLE") == "1" {
+  previous,present:=os.LookupEnv("EXAMPLE")
+  if present { defer os.Setenv("EXAMPLE",previous) } else { defer os.Unsetenv("EXAMPLE") }
+  os.Setenv("EXAMPLE","changed")
+ }
+}`
+	r := &recordingT{}
+	assertRawSetenvCallsInSourceHaveRestores(r, "scoped_test.go", source)
+	if r.errorCount > 0 {
+		t.Fatalf("valid scoped restore rejected: %v", r.messages)
+	}
+}
+func TestEnvironmentAuditAcceptsLoopScopedRestore(t *testing.T) {
+	const source = `package fixture
+import("os";"testing")
+func TestScoped(t *testing.T) {
+ for i:=0;i<1;i++ {
+  previous,present:=os.LookupEnv("EXAMPLE")
+  if present { defer os.Setenv("EXAMPLE",previous) } else { defer os.Unsetenv("EXAMPLE") }
+  os.Setenv("EXAMPLE","changed")
+ }
+}`
+	r := &recordingT{}
+	assertRawSetenvCallsInSourceHaveRestores(r, "loop_scoped_test.go", source)
+	if r.errorCount > 0 {
+		t.Fatalf("valid loop restore rejected: %v", r.messages)
+	}
+}
+
+func TestEnvironmentAuditAcceptsClosureScopedRestore(t *testing.T) {
+	const source = `package fixture
+import("os";"testing")
+func TestClosureLocalRestore(t *testing.T) {
+ mutate := func() {
+  if os.Getenv("ENABLE") == "1" {
+   previous,present:=os.LookupEnv("EXAMPLE")
+   if present { defer os.Setenv("EXAMPLE",previous) } else { defer os.Unsetenv("EXAMPLE") }
+   os.Setenv("EXAMPLE","changed")
+  }
+ }
+ mutate()
+}`
+	r := &recordingT{}
+	assertRawSetenvCallsInSourceHaveRestores(r, "closure_scoped_test.go", source)
+	if r.errorCount > 0 {
+		t.Fatalf("valid closure-scoped restore rejected: %v", r.messages)
+	}
+}
+
+func TestEnvironmentAuditRejectsSiblingCaseRestore(t *testing.T) {
+	const source = `package fixture
+import("os";"testing")
+func TestSwitchCasesNotCoexecuted(t *testing.T) {
+ previous,present:=os.LookupEnv("EXAMPLE")
+ switch os.Getenv("MODE") {
+ case "restore": if present { defer os.Setenv("EXAMPLE",previous) } else { defer os.Unsetenv("EXAMPLE") }
+ case "mutate": os.Setenv("EXAMPLE","changed")
+ }
+}`
+	r := &recordingT{}
+	assertRawSetenvCallsInSourceHaveRestores(r, "sibling_cases_test.go", source)
+	if r.errorCount == 0 {
+		t.Fatal("audit accepted a restore from a different case")
+	}
 }
