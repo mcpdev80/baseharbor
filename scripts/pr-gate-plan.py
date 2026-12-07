@@ -500,6 +500,15 @@ APPLICATION_PENDING_OWNER_REVIEWED = frozenset({
     'internal/application/provider_registry_pending.go',
     'internal/application/provider_registry_pending_test.go',
 })
+# 0428-288's external OTLP resolution fix is limited to this exact production
+# source and its paired package regression. Both execute under the application
+# package check; the trusted source catalog binds them to the existing native
+# coreless-lifecycle gates (the OTLP handoff and lifecycle tests run there).
+# Any other application path remains fail-closed below.
+APPLICATION_EXTERNAL_OTLP_RESOLUTION_FILES = frozenset({
+    'internal/application/external_provider_resolution.go',
+    'internal/application/external_provider_target_registration_test.go',
+})
 PROJECTION_CHECKS = CODE_CHECKS
 OPENBAO_CHECKS = [
     {'id': 'openbao-package-tests', 'owner': 'internal/openbao',
@@ -1702,6 +1711,16 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('pending provider-owner source/test status needs exact review: ' + path)
+        elif path in APPLICATION_EXTERNAL_OTLP_RESOLUTION_FILES:
+            # 0428-288: the external OTLP target-registry resolution fix and
+            # its exact regression. Bind to the existing coreless-lifecycle
+            # integration gates, which natively execute the OTLP handoff and
+            # the coreless lifecycle tests on Docker and rootless Podman.
+            area = 'application-external-otlp-resolution'
+            require(CODE_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append('external OTLP resolution source/test status needs exact review: ' + path)
+            selected.update(CORELESS_LIFECYCLE_GATES)
         elif path in {'internal/application/manifest_validation.go',
                       'internal/application/runtime_identity_workload_test.go'}:
             # Runtime permission manifest validation is a pure application
