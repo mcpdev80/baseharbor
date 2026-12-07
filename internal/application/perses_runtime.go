@@ -248,9 +248,31 @@ func splicePersesDatasourceMounts(rendered *string, contextDir, resourceProject 
 		return errors.New("the rendered Perses service carries no volumes list to mount the datasource into")
 	}
 	// The extra_hosts entry maps the gateway service name (the datasource
-	// endpoint host, F2) for the Perses container; it goes at the end of the
-	// Perses service block (before the next two-space service key).
-	insertAt := blockEnd
+	// endpoint host, F2) so the Perses container resolves the Prometheus
+	// provider gateway through the host-gateway address. It MUST NOT go on the
+	// Perses service itself: that service joins the gateway namespace through
+	// network_mode: service:perses-ui-access, and Docker Compose forbids a
+	// host-to-IP extra_hosts alongside a network_mode on the same service. The
+	// gateway service owns that namespace and Perses shares its /etc/hosts, so
+	// the mapping belongs on the gateway block instead (before the next
+	// two-space service key). The mounts stay on the Perses service, which has
+	// no network_mode restriction on volumes.
+	gatewayName := strings.TrimSpace(runtimeServiceName(serviceaccess.PersesGatewayServiceName, defaultServiceInstance))
+	gatewayAt, gatewayBlockEnd := -1, len(lines)
+	for i, line := range lines {
+		if line == "  "+gatewayName+":" {
+			gatewayAt = i
+			continue
+		}
+		if gatewayAt >= 0 && i > gatewayAt && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "    ") {
+			gatewayBlockEnd = i
+			break
+		}
+	}
+	if gatewayAt < 0 {
+		return errors.New("the Perses datasource extra_hosts requires the gateway service block in the gateway rendering")
+	}
+	insertAt := gatewayBlockEnd
 	block := []string{"    extra_hosts:", "      - \"" + ProviderGatewayHostMapping() + "\""}
 	out = append(out[:insertAt], append(block, out[insertAt:]...)...)
 	*rendered = strings.Join(out, "\n") + "\n"
