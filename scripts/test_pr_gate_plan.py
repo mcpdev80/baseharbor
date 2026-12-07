@@ -37,6 +37,7 @@ GATES = ['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
 REQ = {'releases': ['v0.4.26'],
        'gates': [{'id': g, 'required_for': ['v0.4.26']} for g in GATES]}
 REQ_CURRENT = json.loads((ROOT / 'release-requirements.json').read_text())
+REQ_27 = dict(REQ_CURRENT, releases=['v0.4.27'])
 
 
 def diff(changes, broad=False):
@@ -2023,6 +2024,66 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
         unrelated = planner.plan(diff(paths('internal/application/provider_union.go')), REQ, MAP_26)
         self.assertEqual('unresolved', unrelated['coverage_status'])
         self.assertNotEqual(['atomic/docker/observability'], unrelated['selected_gates'])
+
+    def test_exact_perses_consumer_pr_diffs_resolve_with_existing_gates(self):
+        # Replay the actual changed-path/status sets from #1816, #1810, and
+        # #1809 against the v0.4.27 catalog. These assertions guard both the
+        # exact native gate routes and the narrow Perses planner exceptions.
+        cases = (
+            (1816, [
+                ('cmd/baha/app_status_collect.go', 'modified'),
+                ('cmd/baha/app_status_perses_alert_evaluator_0428_152_test.go', 'added'),
+                ('cmd/baha/perses_lifecycle.go', 'modified'),
+            ], {'atomic/docker/data-capabilities',
+                'atomic/podman/data-capabilities'}),
+            (1810, [
+                ('cmd/baha/app_perses_cli_test.go', 'modified'),
+                ('cmd/baha/app_status_result.go', 'modified'),
+                ('internal/application/perses_lifecycle.go', 'modified'),
+                ('internal/application/perses_lifecycle_test.go', 'modified'),
+                ('internal/application/perses_runtime_test.go', 'modified'),
+                ('internal/capability/perses.go', 'modified'),
+                ('internal/capability/perses_test.go', 'modified'),
+                ('internal/metrics/perses_backend_status.go', 'added'),
+                ('internal/metrics/perses_backend_status_test.go', 'added'),
+            ], {'atomic/docker/data-capabilities',
+                'atomic/podman/data-capabilities',
+                'atomic/docker/observability',
+                'atomic/podman/observability',
+                'integration/static/public-contracts'}),
+            (1809, [
+                ('cmd/baha/env_destroy.go', 'modified'),
+                ('cmd/baha/environment_operations.go', 'modified'),
+                ('cmd/baha/secret_audit_test.go', 'added'),
+                ('cmd/baha/secret_operations.go', 'modified'),
+                ('internal/operatorauth/context.go', 'modified'),
+            ], {'atomic/docker/data-capabilities',
+                'atomic/podman/data-capabilities',
+                'integration/docker/coreless-lifecycle'}),
+        )
+        for pull_number, changes, expected_gates in cases:
+            with self.subTest(pull_number=pull_number):
+                candidate_diff = diff([
+                    {'path': path, 'status': status}
+                    for path, status in changes
+                ])
+                result = planner.plan(candidate_diff, REQ_27, MAP)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertFalse(result['unresolved_coverage'], result)
+                self.assertEqual(expected_gates, set(result['selected_gates']), result)
+                if pull_number == 1810:
+                    validations = {check['id']
+                                  for check in result['required_validation_checks']}
+                    self.assertTrue({'source-contracts', 'cli-package-tests',
+                                     'capability-package-tests'} <= validations)
+
+    def test_exact_perses_routes_do_not_resolve_other_application_or_capability_paths(self):
+        for path in ('internal/application/unreviewed_perses_lifecycle.go',
+                     'internal/capability/unreviewed_perses_status.go'):
+            with self.subTest(path=path):
+                result = planner.targeted_plan(diff(paths(path)), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'])
+                self.assertTrue(result['unresolved_coverage'])
 
     def test_app_observability_acceptance_bundled_with_unreviewed_stays_unresolved(self):
         # fail-closed: resolved observability test + an unreviewed second file
