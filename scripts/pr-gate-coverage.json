@@ -188,6 +188,14 @@
       ]
     },
     {
+      "id": "source.internal.runtime.repository_volume_inventory_go",
+      "path": "internal/runtime/repository_volume_inventory.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.internal_metrics_perses_backend_status_go",
       "path": "internal/metrics/perses_backend_status.go",
       "surfaces": [
@@ -4902,7 +4910,8 @@
         "source.cmd.baha.dev_access_go",
         "source.internal.apierror.scrub_go",
         "source.internal.runtime.compose_command_go",
-        "source.internal.runtime.compose_files_go"
+        "source.internal.runtime.compose_files_go",
+        "source.internal.runtime.repository_volume_inventory_go"
       ],
       "selection_scope": "focused"
     },
@@ -4944,7 +4953,8 @@
         "source.cmd.baha.dev_access_go",
         "source.internal.apierror.scrub_go",
         "source.internal.runtime.compose_command_go",
-        "source.internal.runtime.compose_files_go"
+        "source.internal.runtime.compose_files_go",
+        "source.internal.runtime.repository_volume_inventory_go"
       ],
       "selection_scope": "focused"
     },
