@@ -976,7 +976,7 @@ func createRuntimeIntegrationBootstrapTarget(t *testing.T, ctx context.Context, 
 	// Clear it while target.create resolves its authorization preflight against
 	// the currently configured selection, then select the new target below.
 	previousTarget, hadTarget := os.LookupEnv("BASEHARBOR_TARGET")
-	defer func() {
+	t.Cleanup(func() {
 		var err error
 		if hadTarget {
 			err = os.Setenv("BASEHARBOR_TARGET", previousTarget)
@@ -986,7 +986,7 @@ func createRuntimeIntegrationBootstrapTarget(t *testing.T, ctx context.Context, 
 		if err != nil {
 			t.Errorf("restore bootstrap Target selection: %v", err)
 		}
-	}()
+	})
 	if err := os.Unsetenv("BASEHARBOR_TARGET"); err != nil {
 		return err
 	}
@@ -1001,10 +1001,13 @@ func TestRuntimeIntegrationBootstrapTargetSelectsAfterCreate(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	target := "w169-ci-bootstrap-ordering"
-	t.Setenv("BASEHARBOR_TARGET", target)
+	t.Setenv("BASEHARBOR_TARGET", "")
 	var out bytes.Buffer
 	if err := createRuntimeIntegrationBootstrapTarget(t, context.Background(), target, "docker", &out); err != nil {
 		t.Fatalf("create bootstrap Target before selecting it: %v\n%s", err, out.String())
+	}
+	if selected := os.Getenv("BASEHARBOR_TARGET"); selected != target {
+		t.Fatalf("bootstrap environment selection = %q, want %q", selected, target)
 	}
 	resolved, err := effectiveTarget(context.Background())
 	if err != nil {
