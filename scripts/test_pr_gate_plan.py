@@ -3587,6 +3587,32 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
         self.assertIn('application lifecycle/provider resolution impact needs targeted qualification',
                       ' '.join(result['unresolved_coverage']))
 
+    def test_0428_423_identity_attachment_exact_pair_uses_existing_checks(self):
+        result = planner.plan(diff(paths(
+            'internal/application/identity_resolution.go',
+            'internal/application/app_binding_contract_test.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertEqual({'atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'},
+                         set(result['selected_gates']))
+        self.assertEqual({'source-contracts'}, self.check_ids(result))
+
+    def test_0428_423_identity_attachment_requires_exact_live_pair(self):
+        for rows in (
+                [{'status': 'modified',
+                  'path': 'internal/application/identity_resolution.go'}],
+                [{'status': 'modified',
+                  'path': 'internal/application/identity_resolution.go'},
+                 {'status': 'deleted',
+                  'path': 'internal/application/app_binding_contract_test.go'}]):
+            with self.subTest(rows=rows):
+                result = planner.plan(diff(rows), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(any('identity attachment' in reason
+                                    for reason in result['unresolved_coverage']))
+
     def test_0428_288_external_otlp_resolution_routes_to_coreless_gates(self):
         gate_ids = ['integration/docker/coreless-lifecycle',
                     'integration/podman/coreless-lifecycle']
