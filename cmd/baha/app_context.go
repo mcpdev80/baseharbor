@@ -225,8 +225,35 @@ func resolveApplicationEnvironment(ctx context.Context, _ application.Store, arg
 	if len(nameArgs) == 1 {
 		positionalName = nameArgs[0]
 	}
+	
+	// When a name is provided, first try to resolve from the registry.
+	// If that fails with "not found", check if we're in a repository with a manifest.
+	// This gives better diagnostics: "you asked for 'j-commerce' but the repository
+	// contains 'demo'" instead of just "no registered deployment".
 	resolved, err = resolveRegisteredApplication(ctx, target, targetRoot, positionalName, environment, command, selectionUUID)
 	if err != nil {
+		// If the named application wasn't found and we're inside a repository,
+		// provide a better error message that mentions the repository manifest.
+		if positionalName != "" {
+			var machineErr *machine.Error
+			if errors.As(err, &machineErr) && machineErr.CauseCode == "application_deployment_not_found" {
+				// Check if there's a manifest in the current repository
+				cwd, cwdErr := os.Getwd()
+				if cwdErr == nil {
+					selection, manifestErr := application.ResolveRepositoryEnvironment(cwd, environment)
+					if manifestErr == nil {
+						// A manifest exists in the repository! Provide better diagnostics.
+						return resolvedApplication{}, &machine.Error{
+							Code:      machine.ErrorNotFound,
+							CauseCode: "application_name_mismatch_in_repository",
+							Message: fmt.Sprintf("application %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, target.Name, selection.Manifest.Name),
+							Resource: target.Name + "/" + positionalName,
+							Next:     fmt.Sprintf("Run 'baha app apply' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", selection.Manifest.Name, target.Name),
+						}
+					}
+				}
+			}
+		}
 		return resolvedApplication{}, err
 	}
 	if err := ensureOperatorAuthForBoundary(ctx, resolved.Target.Name, resolved.Manifest.Environment); err != nil {

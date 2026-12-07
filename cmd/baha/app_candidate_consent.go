@@ -95,7 +95,8 @@ func promptConfirmCandidateSubmission(ctx context.Context, resolved resolvedAppl
 	fmt.Fprintf(out, "  target.name %s\n", submission.TargetName)
 	fmt.Fprintf(out, "  source %s\n", current)
 	fmt.Fprintf(out, "  confirm-hash %s\n", digest)
-	fmt.Fprintf(out, "Re-run with --confirm-candidate %s to acknowledge this exact submission.\n", digest)
+	fmt.Fprintf(out, "\nThis candidate requires explicit confirmation before deployment.\n")
+	fmt.Fprintf(out, "To proceed, re-run with --confirm-candidate %s to acknowledge this exact submission.\n", digest)
 }
 
 // candidateSubmissionForResolved builds the repository-owned CandidateSubmission
