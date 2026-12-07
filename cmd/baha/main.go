@@ -15,6 +15,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/development"
 	"github.com/mcpdev80/baseharbor/internal/localhosts"
 	"github.com/mcpdev80/baseharbor/internal/machine"
@@ -54,6 +55,7 @@ func main() {
 		_ = os.Setenv("BASEHARBOR_RUNTIME_IMAGE", defaultRuntimeImage(version))
 	}
 
+	deployment.SetConfigWriterRelease(version)
 	err := runWithIO(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	if err == nil {
 		return
