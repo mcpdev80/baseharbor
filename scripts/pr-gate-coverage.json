@@ -3041,15 +3041,6 @@
       "runtime_specific": true
     },
     {
-      "id": "source.internal_application_app_binding_contract_test_go",
-      "path": "internal/application/app_binding_contract_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "source.internal_application_external_provider_resolution_go",
       "path": "internal/application/external_provider_resolution.go",
       "surfaces": [
@@ -4931,8 +4922,7 @@
         "source.internal.runtime.compose_command_go",
         "source.internal.runtime.compose_files_go",
         "source.internal.runtime.repository_volume_inventory_go",
-        "source.internal_application_identity_resolution_go",
-        "source.internal_application_app_binding_contract_test_go"
+        "source.internal_application_identity_resolution_go"
       ],
       "selection_scope": "focused"
     },
@@ -4976,8 +4966,7 @@
         "source.internal.runtime.compose_command_go",
         "source.internal.runtime.compose_files_go",
         "source.internal.runtime.repository_volume_inventory_go",
-        "source.internal_application_identity_resolution_go",
-        "source.internal_application_app_binding_contract_test_go"
+        "source.internal_application_identity_resolution_go"
       ],
       "selection_scope": "focused"
     },
