@@ -70,10 +70,17 @@ func (c Compose) InventoryRepositoryVolumes(ctx context.Context, project string,
 		if volume.Project == "" {
 			volume.Reason = "mounted volume without verified Compose ownership"
 		}
-		for key, value := range metadata.Labels {
-			if strings.Contains(strings.ToLower(key), "recovery") || strings.Contains(strings.ToLower(key), "backup") || strings.Contains(strings.ToLower(value), "recovery") {
-				volume.Shared = true
-				volume.Reason = "recovery/backup data; preserved"
+		// Recovery/backup label detection: exact label-key match.
+		// Foreign volumes with recovery/backup labels are preserved.
+		// Own volumes (installation scope) with recovery/backup labels are deletable.
+		isForeign := (docker != "" && docker != project) || (podman != "" && podman != project)
+		if isForeign {
+			for key := range metadata.Labels {
+				if key == "io.baseharbor.recovery" || key == "io.baseharbor.backup" {
+					volume.Shared = true
+					volume.Reason = "foreign recovery/backup data; preserved"
+					break
+				}
 			}
 		}
 		result = append(result, volume)
