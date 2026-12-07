@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
@@ -310,12 +309,6 @@ func writePersesDashboardFile(path string, data []byte) error {
 	return os.Chmod(path, 0o644)
 }
 
-// persesDashboardProvisioner is the lifecycle seam to the metrics-side dashboard
-// provisioner. It has the same signature as the datasource materializer: the
-// lifecycle holds the real runtime dir, the metrics provisioner derives the
-// sibling-of-runtime projection root through the ONE application-side formula.
-var persesDashboardProvisioner atomic.Pointer[func(m application.Manifest, runtimeDir, namespace string) error]
-
 // persesBackendProbe is the lifecycle-visible seam to the per-target Perses
 // backend probe of the metrics package. It defaults to the real HTTP series
 // probe; tests override it with a stub that answers "verified" (or not) without
@@ -323,13 +316,21 @@ var persesDashboardProvisioner atomic.Pointer[func(m application.Manifest, runti
 var persesBackendProbe func() persesInfraProbe = realPersesBackendProbe
 
 // RegisterPersesDashboardProvisioner registers the metrics-side dashboard
-// provisioner with the application lifecycle seam. It is called once from the
-// metrics package init; the seam exists because internal/metrics imports
-// internal/application, so the lifecycle cannot carry a static edge in the other
-// direction without an import cycle.
+// provisioner with the application lifecycle seam (0428-181). It is called once
+// from the metrics package init. internal/metrics imports internal/application,
+// never the other way round, so the metrics package cannot store into the
+// application-side seam variable directly (that edge would be an import cycle).
+// It therefore delegates to application.RegisterPersesDashboardProvisioner, which
+// writes into application.persesDashboardProvisioner — the exact variable the
+// lifecycle (ensurePersesDashboardRuntime) loads. Storing into a package-private
+// metrics copy instead would leave the seam permanently nil: the lifecycle would
+// fall back to an empty dashboards folder and the verified export would never
+// reach the running Perses (fail closed, 0428-181). This delegation is the fix
+// for the latent seam split: two identically named persesDashboardProvisioner
+// atomic.Pointers used to live in the two packages, and the metrics init wrote
+// into the wrong one.
 func RegisterPersesDashboardProvisioner(fn func(m application.Manifest, runtimeDir, namespace string) error) {
-	prov := fn
-	persesDashboardProvisioner.Store(&prov)
+	application.RegisterPersesDashboardProvisioner(fn)
 }
 
 func init() {

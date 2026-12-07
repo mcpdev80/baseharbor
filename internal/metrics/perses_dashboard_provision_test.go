@@ -307,6 +307,29 @@ func TestPersesDashboardProvisionUnverifiedWritesNothing(t *testing.T) {
 	}
 }
 
+// TestPersesDashboardProvisionerRegistersOnApplicationSeam is the 0428-181
+// regression for the latent seam split: the metrics package and the application
+// lifecycle used to each hold an identically named persesDashboardProvisioner
+// atomic.Pointer, and the metrics init wrote into the wrong (metrics-private)
+// one, so ensurePersesDashboardRuntime always saw a nil seam and fell back to an
+// empty dashboards folder, exporting the verified identity dashboard to no one.
+// The registration must land in application.persesDashboardProvisioner — the
+// variable ensurePersesDashboardRuntime actually loads — so a selected, verified
+// surface projects its dashboards through the real lifecycle path, not the
+// no-seam fallback.
+func TestPersesDashboardProvisionerRegistersOnApplicationSeam(t *testing.T) {
+	if application.PersesDashboardProvisionerLoaded() {
+		// A prior test in this binary may have already registered; the init runs
+		// once per package, so the seam is expected loaded here too.
+		return
+	}
+	// The metrics init (RegisterPersesDashboardProvisioner)
+	// must have wired the application-side seam during package init.
+	if !application.PersesDashboardProvisionerLoaded() {
+		t.Fatalf("the metrics provisioner did not register on the application seam (0428-181 seam split): ensurePersesDashboardRuntime would fall back to an empty dashboards folder")
+	}
+}
+
 // persesInfraProbe stub answering "verified" for every panel series.
 type verifiedPersesInfraProbe struct{}
 

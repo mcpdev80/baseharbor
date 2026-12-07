@@ -403,6 +403,16 @@ var persesDashboardProvisioner atomic.Pointer[persesDashboardProvisionerFunc]
 // error.
 type persesDashboardProvisionerFunc func(m Manifest, runtimeDir, namespace string) error
 
+// PersesDashboardProvisionerLoaded reports
+// the metrics-side dashboard
+// provisioner has registered on this application-side seam. It is the
+// regression probe for the 0428-181 seam split: the metrics package must write
+// into this variable (the one ensurePersesDashboardRuntime loads), never a
+// package-private copy elsewhere. Exported only for the metrics test binary.
+func PersesDashboardProvisionerLoaded() bool {
+	return persesDashboardProvisioner.Load() != nil
+}
+
 // PersesDashboardRuntimeRoot resolves the dashboard projection root of a
 // deployment addressed by its runtime dir: the
 // providers/management-ui/perses sibling of the runtime dir, the SAME root the
