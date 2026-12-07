@@ -42,7 +42,12 @@ esac
 				if volume.Name == "foreign" || volume.Reason == "" || volume.Owner != "not recorded" {
 					t.Fatalf("unsafe provenance %+v", volume)
 				}
-				if (volume.Name == "shared" || volume.Name == "conflict" || volume.Name == "recovery") && !volume.Shared {
+				// Own volumes with recovery labels are deletable (not Shared).
+				// Foreign volumes with recovery labels are preserved (Shared).
+				if volume.Name == "recovery" && volume.Shared {
+					t.Fatalf("own recovery volume incorrectly preserved: %+v", volume)
+				}
+				if (volume.Name == "shared" || volume.Name == "conflict") && !volume.Shared {
 					t.Fatalf("missing protection %+v", volume)
 				}
 				if volume.Name == "external" && volume.Project != "" {
