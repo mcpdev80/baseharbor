@@ -367,6 +367,85 @@ func TestTSetenv(t *testing.T) {
 	}
 }
 
+// TestEnvironmentAuditHandlesAliasedOSImport proves the audit resolves the
+// local identifier of the "os" import instead of trusting the literal name. A
+// file that imports the standard library under a different alias (for example
+// `import env "os"` and `env.Setenv(...)`) must be treated exactly like the
+// unaliased form: an unpaired alias-qualified Setenv is rejected and a paired
+// one is accepted.
+func TestEnvironmentAuditHandlesAliasedOSImport(t *testing.T) {
+	root := t.TempDir()
+
+	aliasedUnpaired := filepath.Join(root, "aliased_unpaired_test.go")
+	const aliasedUnpairedSource = `package fixture
+
+import env "os"
+
+func TestAliasedUnpaired(t *testing.T) {
+	env.Setenv("BASEHARBOR_ALIASED_UNPAIRED", "value")
+}
+`
+	aliasedUnpairedGuarded := filepath.Join(root, "aliased_unpaired_guarded_test.go")
+	const aliasedUnpairedGuardedSource = `package fixture
+
+import env "os"
+
+func TestAliasedUnpairedGuarded(t *testing.T) {
+	if err := env.Setenv("BASEHARBOR_ALIASED_UNPAIDED_GUARDED", "value"); err != nil {
+		t.Fatal(err)
+	}
+}
+`
+	aliasedPaired := filepath.Join(root, "aliased_paired_test.go")
+	const aliasedPairedSource = `package fixture
+
+import env "os"
+
+func TestAliasedPaired(t *testing.T) {
+	env.Setenv("BASEHARBOR_ALIASED_PAIRED", "value")
+	defer env.Unsetenv("BASEHARBOR_ALIASED_PAIRED")
+}
+`
+	aliasedPairedLookupEnv := filepath.Join(root, "aliased_paired_lookupenv_test.go")
+	const aliasedPairedLookupEnvSource = `package fixture
+
+import env "os"
+
+func TestAliasedPairedLookupEnv(t *testing.T) {
+	previous, present := env.LookupEnv("BASEHARBOR_ALIASED_LOOKUP")
+	env.Setenv("BASEHARBOR_ALIASED_LOOKUP", "value")
+	if present {
+		defer env.Setenv("BASEHARBOR_ALIASED_LOOKUP", previous)
+	} else {
+		defer env.Unsetenv("BASEHARBOR_ALIASED_LOOKUP")
+	}
+}
+`
+	cases := []struct {
+		path      string
+		source    string
+		expectErr bool
+	}{
+		{aliasedUnpaired, aliasedUnpairedSource, true},
+		{aliasedUnpairedGuarded, aliasedUnpairedGuardedSource, true},
+		{aliasedPaired, aliasedPairedSource, false},
+		{aliasedPairedLookupEnv, aliasedPairedLookupEnvSource, false},
+	}
+	for _, c := range cases {
+		if err := os.WriteFile(c.path, []byte(c.source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		recorder := &recordingT{}
+		assertRawSetenvCallsInSourceHaveRestores(recorder, filepath.Base(c.path), c.source)
+		if c.expectErr && recorder.errorCount == 0 {
+			t.Errorf("the audit accepted an unpaired aliased os.Setenv in %s: %v", filepath.Base(c.path), recorder.messages)
+		}
+		if !c.expectErr && recorder.errorCount != 0 {
+			t.Errorf("the audit rejected an already paired aliased os.Setenv in %s: %v", filepath.Base(c.path), recorder.messages)
+		}
+	}
+}
+
 func TestRuntimeIntegrationTrustPlaneOncePreservesOnlyTestMainRestoreProof(t *testing.T) {
 	files := cmdBahaTestFiles(t)
 	sources := make(map[string]string, len(files))
@@ -542,21 +621,22 @@ func assertRawSetenvCallsInSourceHaveRestoresWithInherited(t testReporter, path 
 		return
 	}
 	fileCaptured := capturedFileVariables(parsed)
+	osAlias := osPackageAlias(parsed)
 	for _, fn := range parsed.Decls {
 		decl, ok := fn.(*ast.FuncDecl)
 		if !ok || decl.Body == nil {
 			continue
 		}
-		variableCaptured := localCapturedKeys(decl)
-		presenceCaptured := localLookupPresenceKeys(decl)
-		restores := restoreKeysInFunction(decl, variableCaptured, presenceCaptured)
+		variableCaptured := localCapturedKeys(decl, osAlias)
+		presenceCaptured := localLookupPresenceKeys(decl, osAlias)
+		restores := restoreKeysInFunction(decl, variableCaptured, presenceCaptured, osAlias)
 		for key := range inherited[decl.Name.Name] {
 			if _, ok := restores[key]; !ok {
 				restores[key] = token.NoPos
 			}
 			restores[packageLifecycleRestoreSentinel+key] = token.NoPos
 		}
-		checkRawSetenvCallsInBlock(t, fileSet, path, decl.Body, restores, false, nil, decl, fileCaptured)
+		checkRawSetenvCallsInBlock(t, fileSet, path, decl.Body, restores, false, nil, decl, osAlias, fileCaptured)
 	}
 }
 
@@ -581,7 +661,9 @@ func packageLifecycleRestoreKeys(files []string, sources map[string]string) map[
 	if testMain == nil || runner == nil || !functionCalls(testMain, "runRuntimeIntegrationTestMain") || !functionCalls(runner, "Run") {
 		return nil
 	}
-	runnerKeys := restoreKeysInFunction(runner, localCapturedKeys(runner), localLookupPresenceKeys(runner))
+	// The TestMain / runner fixtures always use the literal os package, never an
+	// import alias, so pass "os" directly here.
+	runnerKeys := restoreKeysInFunction(runner, localCapturedKeys(runner, "os"), localLookupPresenceKeys(runner, "os"), "os")
 	finalRun := lastSelectorCall(runner, "Run")
 	for key := range runnerKeys {
 		if !hasRestoreBranchBefore(runner, key, finalRun) {
@@ -660,13 +742,13 @@ func hasRestoreBranchBefore(decl *ast.FuncDecl, key string, before token.Pos) bo
 		return false
 	}
 	found := false
-	presence := localLookupPresenceKeys(decl)
-	values := localCapturedKeys(decl)
+	presence := localLookupPresenceKeys(decl, "os")
+	values := localCapturedKeys(decl, "os")
 	inspectLexicalScope(decl.Body, func(node ast.Node) bool {
 		branch, ok := node.(*ast.IfStmt)
 		if ok && branch.Pos() < before {
-			branchKey, valid := lookupEnvRestoreBranch(branch, values, presence, true)
-			captureAt := lookupEnvCapturePositionForBranch(decl, branch, true)
+			branchKey, valid := lookupEnvRestoreBranch(branch, values, presence, true, "os")
+			captureAt := lookupEnvCapturePositionForBranch(decl, branch, true, "os")
 			found = found || valid && branchKey == key && captureAt != token.NoPos && captureAt < branch.Pos()
 		}
 		return true
@@ -772,21 +854,21 @@ func inspectLexicalScope(root ast.Node, visit func(ast.Node) bool) {
 // checkRawSetenvCalls walks a block for raw os.Setenv mutations. The inRestore
 // flag marks whether the block sits inside a deferred or cleanup closure: a
 // call there is the restore itself rather than a mutation needing one.
-func checkRawSetenvCalls(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]token.Pos, inRestore bool, decl *ast.FuncDecl, fileCaptured map[string]string) {
+func checkRawSetenvCalls(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]token.Pos, inRestore bool, decl *ast.FuncDecl, osAlias string, fileCaptured map[string]string) {
 	t.Helper()
-	checkRawSetenvCallsInBlock(t, fileSet, path, block, restores, inRestore, nil, decl, fileCaptured)
+	checkRawSetenvCallsInBlock(t, fileSet, path, block, restores, inRestore, nil, decl, osAlias, fileCaptured)
 }
 
 // checkRawSetenvCallsInBlock walks a block; closure records the innermost
 // enclosing function literal so a captured-variable restore can be resolved.
-func checkRawSetenvCallsInBlock(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]token.Pos, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
+func checkRawSetenvCallsInBlock(t testReporter, fileSet *token.FileSet, path string, block *ast.BlockStmt, restores map[string]token.Pos, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, osAlias string, fileCaptured map[string]string) {
 	t.Helper()
 	for _, statement := range block.List {
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, statement, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, statement, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	}
 }
 
-func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, path string, stmt ast.Stmt, restores map[string]token.Pos, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
+func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, path string, stmt ast.Stmt, restores map[string]token.Pos, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, osAlias string, fileCaptured map[string]string) {
 	t.Helper()
 	if stmt == nil {
 		return
@@ -800,7 +882,7 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 		if closure != nil {
 			scopeDecl = &ast.FuncDecl{Body: closure.Body}
 		}
-		for key, pos := range restoreKeysInBlock(scopeDecl, block, localCapturedKeys(scopeDecl), localLookupPresenceKeys(scopeDecl)) {
+		for key, pos := range restoreKeysInBlock(scopeDecl, block, localCapturedKeys(scopeDecl, osAlias), localLookupPresenceKeys(scopeDecl, osAlias), osAlias) {
 			scoped[key] = pos
 		}
 		return scoped
@@ -810,13 +892,13 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 		return
 	case *ast.AssignStmt:
 		for _, expr := range value.Rhs {
-			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, fileCaptured)
+			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, osAlias, fileCaptured)
 		}
 	case *ast.ExprStmt:
 		if call, ok := value.X.(*ast.CallExpr); ok && closure == nil && !inRestore {
 			if lit := runtimeIntegrationTrustPlaneOnceClosure(call, decl); lit != nil {
 				scope := &ast.FuncDecl{Body: lit.Body}
-				scopeRestores := restoreKeysInFunction(scope, localCapturedKeys(scope), localLookupPresenceKeys(scope))
+				scopeRestores := restoreKeysInFunction(scope, localCapturedKeys(scope, osAlias), localLookupPresenceKeys(scope, osAlias), osAlias)
 				for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
 					if _, hasLocalRestore := scopeRestores[key]; hasLocalRestore {
 						continue
@@ -826,57 +908,57 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 						scopeRestores[packageLifecycleRestoreSentinel+key] = token.NoPos
 					}
 				}
-				checkRawSetenvCallsInBlock(t, fileSet, path, lit.Body, scopeRestores, false, lit, decl, fileCaptured)
+				checkRawSetenvCallsInBlock(t, fileSet, path, lit.Body, scopeRestores, false, lit, decl, osAlias, fileCaptured)
 				return
 			}
 		}
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.IncDecStmt:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.IfStmt:
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Cond, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, branchRestores(value.Body), inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Cond, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, branchRestores(value.Body), inRestore, closure, decl, osAlias, fileCaptured)
 		if block, ok := value.Else.(*ast.BlockStmt); ok {
-			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, block, branchRestores(block), inRestore, closure, decl, fileCaptured)
+			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, block, branchRestores(block), inRestore, closure, decl, osAlias, fileCaptured)
 		} else {
-			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Else, restores, inRestore, closure, decl, fileCaptured)
+			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Else, restores, inRestore, closure, decl, osAlias, fileCaptured)
 		}
 	case *ast.BlockStmt:
-		checkRawSetenvCallsInBlock(t, fileSet, path, value, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInBlock(t, fileSet, path, value, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.LabeledStmt:
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Stmt, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Stmt, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.ForStmt:
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Cond, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Post, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, branchRestores(value.Body), inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Cond, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Post, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, branchRestores(value.Body), inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.RangeStmt:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, branchRestores(value.Body), inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, branchRestores(value.Body), inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.SwitchStmt:
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Tag, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Tag, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.CaseClause:
 		for _, expr := range value.List {
-			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, fileCaptured)
+			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, osAlias, fileCaptured)
 		}
 		scoped := branchRestores(&ast.BlockStmt{List: value.Body})
 		for _, body := range value.Body {
-			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, body, scoped, inRestore, closure, decl, fileCaptured)
+			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, body, scoped, inRestore, closure, decl, osAlias, fileCaptured)
 		}
 	case *ast.TypeSwitchStmt:
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Assign, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Init, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Assign, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.SelectStmt:
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Body, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.CommClause:
-		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Comm, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInStmtInClosure(t, fileSet, path, value.Comm, restores, inRestore, closure, decl, osAlias, fileCaptured)
 		scoped := branchRestores(&ast.BlockStmt{List: value.Body})
 		for _, body := range value.Body {
-			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, body, scoped, inRestore, closure, decl, fileCaptured)
+			checkRawSetenvCallsInStmtInClosure(t, fileSet, path, body, scoped, inRestore, closure, decl, osAlias, fileCaptured)
 		}
 	case *ast.GoStmt:
 		// A goroutine body mutates the shared process environment concurrently:
@@ -885,8 +967,8 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 		// lexical restore proof.
 		if literal, ok := value.Call.Fun.(*ast.FuncLit); ok {
 			scope := &ast.FuncDecl{Body: literal.Body}
-			scopeRestores := restoreKeysInFunction(scope, localCapturedKeys(scope), localLookupPresenceKeys(scope))
-			checkRawSetenvCallsInBlock(t, fileSet, path, literal.Body, scopeRestores, false, literal, decl, fileCaptured)
+			scopeRestores := restoreKeysInFunction(scope, localCapturedKeys(scope, osAlias), localLookupPresenceKeys(scope, osAlias), osAlias)
+			checkRawSetenvCallsInBlock(t, fileSet, path, literal.Body, scopeRestores, false, literal, decl, osAlias, fileCaptured)
 			return
 		}
 		goRestores := maps.Clone(restores)
@@ -897,17 +979,17 @@ func checkRawSetenvCallsInStmtInClosure(t testReporter, fileSet *token.FileSet, 
 				delete(goRestores, inheritedKey)
 			}
 		}
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, goRestores, false, nil, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, goRestores, false, nil, decl, osAlias, fileCaptured)
 	case *ast.DeferStmt:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, true, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Call, restores, true, closure, decl, osAlias, fileCaptured)
 	case *ast.ReturnStmt:
 		for _, expr := range value.Results {
-			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, fileCaptured)
+			checkRawSetenvCallsInExpr(t, fileSet, path, expr, restores, inRestore, closure, decl, osAlias, fileCaptured)
 		}
 	}
 }
 
-func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path string, expr ast.Expr, restores map[string]token.Pos, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, fileCaptured map[string]string) {
+func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path string, expr ast.Expr, restores map[string]token.Pos, inRestore bool, closure *ast.FuncLit, decl *ast.FuncDecl, osAlias string, fileCaptured map[string]string) {
 	t.Helper()
 	if expr == nil {
 		return
@@ -919,11 +1001,11 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 		scopeRestores := restores
 		if !inRestore {
 			scope := &ast.FuncDecl{Body: value.Body}
-			scopeRestores = restoreKeysInFunction(scope, localCapturedKeys(scope), localLookupPresenceKeys(scope))
+			scopeRestores = restoreKeysInFunction(scope, localCapturedKeys(scope, osAlias), localLookupPresenceKeys(scope, osAlias), osAlias)
 		}
-		checkRawSetenvCallsInBlock(t, fileSet, path, value.Body, scopeRestores, inRestore, value, decl, fileCaptured)
+		checkRawSetenvCallsInBlock(t, fileSet, path, value.Body, scopeRestores, inRestore, value, decl, osAlias, fileCaptured)
 	case *ast.CallExpr:
-		if isRawSetenvCall(value) {
+		if isRawSetenvCall(value, osAlias) {
 			position := fileSet.Position(value.Pos())
 			key := environmentKeyLiteral(value)
 			if key == "" {
@@ -933,7 +1015,7 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 			// A well-formed restore call is only the restore itself when the
 			// walk reached it through defer; anywhere else it is a mutation
 			// that still needs its pair.
-			if !directEnvironmentSelector(value) {
+			if !directEnvironmentSelector(value, osAlias) {
 				t.Errorf("%s:%d: raw os.Setenv through an indirect function value cannot be paired", path, position.Line)
 				return
 			}
@@ -948,7 +1030,7 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 			}
 			restoreAt, paired := restores[key]
 			if inRestore {
-				if wellFormedRestore(value) || (paired && restoresPreviousValue(value, closure, decl, fileCaptured)) {
+				if wellFormedRestore(value, osAlias) || (paired && restoresPreviousValue(value, closure, decl, fileCaptured)) {
 					return
 				}
 				t.Errorf("%s:%d: deferred os.Setenv(%q, ...) does not preserve prior presence; use a LookupEnv Setenv/Unsetenv restore branch", path, position.Line, key)
@@ -961,35 +1043,35 @@ func checkRawSetenvCallsInExpr(t testReporter, fileSet *token.FileSet, path stri
 			}
 			// A validated restore call has no nested mutation to inspect. A
 			// constant-valued Setenv is a mutation, so walk its arguments too.
-			if wellFormedRestore(value) {
+			if wellFormedRestore(value, osAlias) {
 				return
 			}
 			for _, arg := range value.Args[1:] {
-				checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, false, closure, decl, fileCaptured)
+				checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, false, closure, decl, osAlias, fileCaptured)
 			}
 			return
 		}
 		if isCleanupCall(value) {
 			for _, arg := range value.Args {
-				checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, true, closure, decl, fileCaptured)
+				checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, true, closure, decl, osAlias, fileCaptured)
 			}
 			return
 		}
 		for _, arg := range value.Args {
-			checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, inRestore, closure, decl, fileCaptured)
+			checkRawSetenvCallsInExpr(t, fileSet, path, arg, restores, inRestore, closure, decl, osAlias, fileCaptured)
 		}
 	case *ast.BinaryExpr:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Y, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Y, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.ParenExpr:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.UnaryExpr:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.SelectorExpr:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	case *ast.IndexExpr:
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, fileCaptured)
-		checkRawSetenvCallsInExpr(t, fileSet, path, value.Index, restores, inRestore, closure, decl, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.X, restores, inRestore, closure, decl, osAlias, fileCaptured)
+		checkRawSetenvCallsInExpr(t, fileSet, path, value.Index, restores, inRestore, closure, decl, osAlias, fileCaptured)
 	}
 }
 
@@ -1018,7 +1100,7 @@ func runtimeIntegrationTrustPlaneOnceClosure(call *ast.CallExpr, decl *ast.FuncD
 // localCapturedKeys maps captures in this lexical function scope, excluding
 // nested function literals, to the environment key. Callers must still prove
 // the presence bit selects the matching Setenv/Unsetenv restore branch.
-func localCapturedKeys(decl *ast.FuncDecl) map[string]string {
+func localCapturedKeys(decl *ast.FuncDecl, osAlias string) map[string]string {
 	captured := map[string]string{}
 	if decl.Body == nil {
 		return captured
@@ -1048,7 +1130,7 @@ func localCapturedKeys(decl *ast.FuncDecl) map[string]string {
 	return captured
 }
 
-func localLookupPresenceKeys(decl *ast.FuncDecl) map[string]string {
+func localLookupPresenceKeys(decl *ast.FuncDecl, osAlias string) map[string]string {
 	captured := map[string]string{}
 	if decl.Body == nil {
 		return captured
@@ -1080,17 +1162,17 @@ func localLookupPresenceKeys(decl *ast.FuncDecl) map[string]string {
 
 // restoreKeysInFunction collects environment keys restored within this
 // function through t.Setenv or a LookupEnv presence branch.
-func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCaptured map[string]string) map[string]token.Pos {
-	return restoreKeysInBlock(decl, decl.Body, variableCaptured, presenceCaptured)
+func restoreKeysInFunction(decl *ast.FuncDecl, variableCaptured, presenceCaptured map[string]string, osAlias string) map[string]token.Pos {
+	return restoreKeysInBlock(decl, decl.Body, variableCaptured, presenceCaptured, osAlias)
 }
 
-func restoreKeysInBlock(decl *ast.FuncDecl, block *ast.BlockStmt, variableCaptured, presenceCaptured map[string]string) map[string]token.Pos {
+func restoreKeysInBlock(decl *ast.FuncDecl, block *ast.BlockStmt, variableCaptured, presenceCaptured map[string]string, osAlias string) map[string]token.Pos {
 	restores := map[string]token.Pos{}
 	var inspect func(node ast.Node) bool
 	inspect = func(node ast.Node) bool {
 		switch value := node.(type) {
 		case *ast.DeferStmt:
-			if isSetenvNamedCall(value.Call, "os", "Unsetenv") {
+			if isSetenvNamedCall(value.Call, osAlias, "Unsetenv") {
 				key := stringLiteral(value.Call.Args[0])
 				if !hasLookupEnvPresence(presenceCaptured, key) {
 					markUncapturedRestore(restores, key)
@@ -1103,16 +1185,16 @@ func restoreKeysInBlock(decl *ast.FuncDecl, block *ast.BlockStmt, variableCaptur
 				// other teardown logic the closure performs. An inline bare
 				// mutation like func() { os.Setenv(k, "value"); os.Exit(0) }()
 				// is not a capture and never counts.
-				markRestoreClosureKeys(restores, lit, decl, variableCaptured, presenceCaptured)
+				markRestoreClosureKeys(restores, lit, decl, variableCaptured, presenceCaptured, osAlias)
 				return false
 			}
 			// A deferred closure with any other shape is not a paired restore;
 			// its body is not inspected for restore claims at all.
 			return false
 		case *ast.IfStmt:
-			if key, valid := lookupEnvRestoreBranch(value, variableCaptured, presenceCaptured, true); valid {
-				if captureAt := lookupEnvCapturePositionForBranch(decl, value, true); captureAt != token.NoPos {
-					markRestorePosition(restores, key, captureAt)
+			if foundKey, valid := lookupEnvRestoreBranch(value, variableCaptured, presenceCaptured, true, osAlias); valid {
+				if captureAt := lookupEnvCapturePositionForBranch(decl, value, true, osAlias); captureAt != token.NoPos {
+					markRestorePosition(restores, foundKey, captureAt)
 				}
 				return false
 			}
@@ -1183,7 +1265,7 @@ func restoreKeysInBlock(decl *ast.FuncDecl, block *ast.BlockStmt, variableCaptur
 				// closure rule above. Uncaptured inline mutations never count.
 				for _, arg := range value.Args {
 					if lit, ok := arg.(*ast.FuncLit); ok {
-						markRestoreClosureKeys(restores, lit, decl, variableCaptured, presenceCaptured)
+						markRestoreClosureKeys(restores, lit, decl, variableCaptured, presenceCaptured, osAlias)
 					}
 				}
 				return false
@@ -1529,19 +1611,40 @@ func restoreValueArgument(expr ast.Expr) bool {
 
 // directEnvironmentSelector reports whether the call's function expression is
 // the literal os.Setenv / os.Unsetenv selector, not an aliased function value.
-func directEnvironmentSelector(call *ast.CallExpr) bool {
+// osPackageAlias resolves the local identifier that imports the "os" package,
+// defaulting to "os" when no import alias is in effect. It resolves the import
+// path of every import in the file instead of trusting the identifier name, so
+// an aliased import (for example `import env "os"; env.Setenv(...)`) is still
+// treated as the standard-library os package by the Setenv audit. A third-party
+// package named identically to "os" can never shadow the standard library here,
+// because the path comparison is against the literal "os" import path.
+func osPackageAlias(parsed *ast.File) string {
+	for _, imp := range parsed.Imports {
+		if imp.Path != nil && imp.Path.Kind == token.STRING && imp.Path.Value == `"os"` {
+			if imp.Name != nil && imp.Name.Name != "" {
+				return imp.Name.Name
+			}
+			return "os"
+		}
+	}
+	return "os"
+}
+
+// directEnvironmentSelector reports whether the call's function expression is
+// the literal os.Setenv / os.Unsetenv selector, not an aliased function value.
+func directEnvironmentSelector(call *ast.CallExpr, osAlias string) bool {
 	selector, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
 	ident, ok := selector.X.(*ast.Ident)
-	return ok && ident.Name == "os"
+	return ok && ident.Name == osAlias
 }
 
 // wellFormedRestore reports whether the call is an explicit restore of an
 // originally absent key. Setenv(Getenv(key)) cannot preserve absence.
-func wellFormedRestore(call *ast.CallExpr) bool {
-	if isSetenvNamedCall(call, "os", "Unsetenv") {
+func wellFormedRestore(call *ast.CallExpr, osAlias string) bool {
+	if isSetenvNamedCall(call, osAlias, "Unsetenv") {
 		return len(call.Args) == 1 && stringLiteral(call.Args[0]) != ""
 	}
 	return false
@@ -1725,21 +1828,21 @@ func isCleanupCall(call *ast.CallExpr) bool {
 // markRestoreClosureKeys recognizes LookupEnv presence branches in deferred or
 // cleanup closures. A captured value by itself is insufficient because it
 // cannot distinguish an absent variable from an empty one.
-func markRestoreClosureKeys(restores map[string]token.Pos, lit *ast.FuncLit, decl *ast.FuncDecl, variableCaptured, presenceCaptured map[string]string) {
+func markRestoreClosureKeys(restores map[string]token.Pos, lit *ast.FuncLit, decl *ast.FuncDecl, variableCaptured, presenceCaptured map[string]string, osAlias string) {
 	closureScope := &ast.FuncDecl{Body: lit.Body}
-	closureValues := localCapturedKeys(closureScope)
-	closurePresence := localLookupPresenceKeys(closureScope)
+	closureValues := localCapturedKeys(closureScope, osAlias)
+	closurePresence := localLookupPresenceKeys(closureScope, osAlias)
 	// A closure restore is accepted only when presence selects Setenv(previous)
 	// or Unsetenv. LookupEnv executed in this callback runs at cleanup time,
 	// after the enclosing mutation, so it cannot prove the original state.
 	for _, statement := range lit.Body.List {
 		if conditional, ok := statement.(*ast.IfStmt); ok {
-			previous, present := restoreBranchCaptureNames(conditional, false)
+			previous, present := restoreBranchCaptureNames(conditional, false, osAlias)
 			if previous == "" || present == "" || closureValues[previous] != "" || closurePresence[present] != "" {
 				continue
 			}
-			if key, valid := lookupEnvRestoreBranch(conditional, variableCaptured, presenceCaptured, false); valid {
-				if captureAt := lookupEnvCapturePositionForBranch(decl, conditional, false); captureAt != token.NoPos {
+			if key, valid := lookupEnvRestoreBranch(conditional, variableCaptured, presenceCaptured, false, osAlias); valid {
+				if captureAt := lookupEnvCapturePositionForBranch(decl, conditional, false, osAlias); captureAt != token.NoPos {
 					markRestorePosition(restores, key, captureAt)
 				}
 			}
@@ -1747,7 +1850,7 @@ func markRestoreClosureKeys(restores map[string]token.Pos, lit *ast.FuncLit, dec
 	}
 }
 
-func restoreBranchCaptureNames(branch *ast.IfStmt, deferred bool) (string, string) {
+func restoreBranchCaptureNames(branch *ast.IfStmt, deferred bool, osAlias string) (string, string) {
 	if branch == nil {
 		return "", ""
 	}
@@ -1756,7 +1859,7 @@ func restoreBranchCaptureNames(branch *ast.IfStmt, deferred bool) (string, strin
 		return "", ""
 	}
 	setenv := restoreBranchCall(branch.Body.List[0], deferred)
-	if !isSetenvNamedCall(setenv, "os", "Setenv") || len(setenv.Args) != 2 {
+	if !isSetenvNamedCall(setenv, osAlias, "Setenv") || len(setenv.Args) != 2 {
 		return "", ""
 	}
 	previous, ok := setenv.Args[1].(*ast.Ident)
@@ -1766,7 +1869,7 @@ func restoreBranchCaptureNames(branch *ast.IfStmt, deferred bool) (string, strin
 	return previous.Name, present.Name
 }
 
-func lookupEnvCapturePositionForBranch(decl *ast.FuncDecl, branch *ast.IfStmt, deferred bool) token.Pos {
+func lookupEnvCapturePositionForBranch(decl *ast.FuncDecl, branch *ast.IfStmt, deferred bool, osAlias string) token.Pos {
 	if decl == nil || decl.Body == nil {
 		return token.NoPos
 	}
@@ -1777,7 +1880,7 @@ func lookupEnvCapturePositionForBranch(decl *ast.FuncDecl, branch *ast.IfStmt, d
 		return token.NoPos
 	}
 	setenv := restoreBranchCall(branch.Body.List[0], deferred)
-	if !isSetenvNamedCall(setenv, "os", "Setenv") || len(setenv.Args) != 2 {
+	if !isSetenvNamedCall(setenv, osAlias, "Setenv") || len(setenv.Args) != 2 {
 		return token.NoPos
 	}
 	previous, ok := setenv.Args[1].(*ast.Ident)
@@ -1839,7 +1942,7 @@ func hasLookupEnvPresence(captured map[string]string, key string) bool {
 	return false
 }
 
-func lookupEnvRestoreBranch(statement *ast.IfStmt, values, presence map[string]string, deferred bool) (string, bool) {
+func lookupEnvRestoreBranch(statement *ast.IfStmt, values, presence map[string]string, deferred bool, osAlias string) (string, bool) {
 	condition, ok := statement.Cond.(*ast.Ident)
 	if !ok || statement.Init != nil || statement.Else == nil {
 		return "", false
@@ -1857,8 +1960,8 @@ func lookupEnvRestoreBranch(statement *ast.IfStmt, values, presence map[string]s
 	}
 	setenv := restoreBranchCall(statement.Body.List[0], deferred)
 	unsetenv := restoreBranchCall(elseBlock.List[0], deferred)
-	if !isSetenvNamedCall(setenv, "os", "Setenv") || stringLiteral(setenv.Args[0]) != key ||
-		!isSetenvNamedCall(unsetenv, "os", "Unsetenv") || stringLiteral(unsetenv.Args[0]) != key {
+	if !isSetenvNamedCall(setenv, osAlias, "Setenv") || stringLiteral(setenv.Args[0]) != key ||
+		!isSetenvNamedCall(unsetenv, osAlias, "Unsetenv") || stringLiteral(unsetenv.Args[0]) != key {
 		return "", false
 	}
 	previous, ok := setenv.Args[1].(*ast.Ident)
@@ -1901,8 +2004,8 @@ func markKey(restores map[string]token.Pos, call *ast.CallExpr) {
 	}
 }
 
-func isRawSetenvCall(call *ast.CallExpr) bool {
-	return isSetenvNamedCall(call, "os", "Setenv")
+func isRawSetenvCall(call *ast.CallExpr, osAlias string) bool {
+	return isSetenvNamedCall(call, osAlias, "Setenv")
 }
 
 func isSetenvNamedCall(call *ast.CallExpr, packageAlias, method string) bool {
