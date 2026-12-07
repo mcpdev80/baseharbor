@@ -1,6 +1,15 @@
 package main
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"os"
+	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/application"
+	runtimecontract "github.com/mcpdev80/baseharbor/internal/runtime/contract"
+	runtimeresolver "github.com/mcpdev80/baseharbor/internal/runtime/resolver"
 	"reflect"
 	"testing"
 
@@ -71,5 +80,72 @@ func TestDestroyHandlesUnlabeledVolumes(t *testing.T) {
 
 	if got := exclusivelyOwnedRepositoryVolumes(volumes, "demo-workload"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("destroy selected volumes without explicit project ownership: got=%+v want=%+v", got, want)
+	}
+}
+
+// TestDestroyRealRecoveryVolumes checks the real runtime resource path using
+// uniquely named disposable volumes. Run once with each runtime explicitly.
+func TestDestroyRealRecoveryVolumes(t *testing.T) {
+	engine := os.Getenv("BASEHARBOR_REAL_VOLUME_REGRESSION")
+	if engine == "" {
+		t.Skip("set BASEHARBOR_REAL_VOLUME_REGRESSION to docker or podman")
+	}
+	if engine != "docker" && engine != "podman" {
+		t.Fatal("unsupported runtime")
+	}
+	var id [12]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		t.Fatal(err)
+	}
+	project := "bh-regression-" + hex.EncodeToString(id[:])
+	ownedRecovery, ownedBackup, foreign := project+"-recovery", project+"-backup", project+"-foreign"
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	provider, err := runtimeresolver.RuntimeProvider(ctx, runtimecontract.ProviderKind(engine))
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := bhruntime.NewCLIBackend(engine)
+	if selected := bhruntime.DockerEngineForProvider(provider); selected != nil {
+		backend = bhruntime.NewDockerCLIBackend(engine, *selected)
+	}
+	created := []string{}
+	t.Cleanup(func() {
+		for _, name := range created {
+			if exists, err := backend.ContainerVolumeExists(context.Background(), name); err != nil {
+				t.Errorf("inspect cleanup %s: %v", name, err)
+			} else if exists {
+				if _, err := backend.DirectOutput(context.Background(), "volume", "rm", name); err != nil {
+					t.Errorf("cleanup %s: %v", name, err)
+				}
+			}
+		}
+	})
+	for _, item := range []struct{ name, owner, label string }{
+		{ownedRecovery, project, "io.baseharbor.recovery=true"},
+		{ownedBackup, project, "io.baseharbor.backup=true"},
+		{foreign, project + "-other", "example.note=recovery-backup"},
+	} {
+		args := []string{"volume", "create", "--label", "com.docker.compose.project=" + item.owner, "--label", "io.podman.compose.project=" + item.owner, "--label", item.label, item.name}
+		if _, err := backend.DirectOutput(ctx, args...); err != nil {
+			t.Fatalf("create disposable volume: %v", err)
+		}
+		created = append(created, item.name)
+	}
+	volumes, err := backend.InventoryRepositoryVolumes(ctx, project, foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := applicationDestroyExecution{files: application.RuntimeFiles{Project: project}, compose: provider, repositoryVolumes: volumes}
+	if err := execution.destroyRepositoryDataVolumes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{ownedRecovery, ownedBackup} {
+		if exists, err := backend.ContainerVolumeExists(ctx, name); err != nil || exists {
+			t.Fatalf("owned volume %s still exists=%v: %v", name, exists, err)
+		}
+	}
+	if exists, err := backend.ContainerVolumeExists(ctx, foreign); err != nil || !exists {
+		t.Fatalf("foreign volume preserved=%v: %v", exists, err)
 	}
 }
