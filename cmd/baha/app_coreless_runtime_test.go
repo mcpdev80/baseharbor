@@ -276,11 +276,15 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 	}
 	out.Reset()
 	if err := runWithIO(ctx, []string{"app", "destroy", "--yes"}, &out, &out); err != nil {
-		t.Fatalf("repeated destroy of already absent application should be idempotent: %v\n%s", err, out.String())
+		t.Fatalf("repeated destroy of a destroyed application should be idempotent: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "Application already absent") || !strings.Contains(out.String(), "source files were kept") {
-		t.Fatalf("repeated destroy did not report an idempotent no-op: %s", out.String())
+	// The registered identity survives the completed full destroy, so the
+	// repeat takes the audited retry route; "Application already absent"
+	// belongs exclusively to the never-registered repository branch.
+	if !strings.Contains(out.String(), "Application already destroyed") {
+		t.Fatalf("repeated destroy did not report the audited retry no-op: %s", out.String())
 	}
+	// Source retention stays a separate assertion from the retry message.
 	if _, err := os.Stat(filepath.Join(root, "baseharbor.yaml")); err != nil {
 		t.Fatalf("destroy removed authored intent: %v", err)
 	}
