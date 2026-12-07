@@ -455,10 +455,10 @@ func persesMaterializeProviderAtRoot(t *testing.T, m application.Manifest, dataR
 			Class:            observability.SourceApplication,
 			Scope:            capability.ScopeApplication,
 			OwnerApplication: m.Name,
-			Network:        application.MetricsProviderNetworkNameForNamespace(m, namespace),
-			Target:         application.MetricsTargetAlias(m, "api"),
-			Path:           "/metrics",
-			Scheme:         "http",
+			Network:          application.MetricsProviderNetworkNameForNamespace(m, namespace),
+			Target:           application.MetricsTargetAlias(m, "api"),
+			Path:             "/metrics",
+			Scheme:           "http",
 			Verification:     capability.ObservabilityVerifyBackend,
 		}}
 	}
