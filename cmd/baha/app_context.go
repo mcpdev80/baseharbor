@@ -225,7 +225,7 @@ func resolveApplicationEnvironment(ctx context.Context, _ application.Store, arg
 	if len(nameArgs) == 1 {
 		positionalName = nameArgs[0]
 	}
-	
+
 	// When a name is provided, first try to resolve from the registry.
 	// If that fails with "not found", check if we're in a repository with a manifest.
 	// This gives better diagnostics: "you asked for 'j-commerce' but the repository
@@ -246,9 +246,9 @@ func resolveApplicationEnvironment(ctx context.Context, _ application.Store, arg
 						return resolvedApplication{}, &machine.Error{
 							Code:      machine.ErrorNotFound,
 							CauseCode: "application_name_mismatch_in_repository",
-							Message: fmt.Sprintf("application %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, target.Name, selection.Manifest.Name),
-							Resource: target.Name + "/" + positionalName,
-							Next:     fmt.Sprintf("Run 'baha app apply' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", selection.Manifest.Name, target.Name),
+							Message:   fmt.Sprintf("application %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, target.Name, selection.Manifest.Name),
+							Resource:  target.Name + "/" + positionalName,
+							Next:      fmt.Sprintf("Run 'baha app apply' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", selection.Manifest.Name, target.Name),
 						}
 					}
 				}
