@@ -95,3 +95,12 @@ does not have.
   worker (API PATCH returns 200 but leaves `draft=false`); set it in the UI.
 - Do not run the full smoke gate on this branch until the read boundary is
   resolved — `go test ./internal/metrics/` cannot reproduce it locally (no Docker).
+
+## Follow-up: PR draft status (open)
+
+PR #1820 is currently **not** Draft. The GitHub REST (`PATCH /pulls/{n}` with
+`is_draft`) and GraphQL (`updatePullRequest`) both refuse the draft flip via the
+token available to this worker: REST returns HTTP 200 but leaves `draft=false`
+(the token can modify the title but not the draft flag); GraphQL rejects
+`isDraft` as an unknown input field on `UpdatePullRequestInput`. GitHub only
+allows the draft flag to be toggled in the web UI. Set #1820 to Draft manually.
