@@ -509,6 +509,16 @@ APPLICATION_EXTERNAL_OTLP_RESOLUTION_FILES = frozenset({
     'internal/application/external_provider_resolution.go',
     'internal/application/external_provider_target_registration_test.go',
 })
+# 0428-423: the exact explicit-attachment implementation and its paired
+# contract regression are qualified by the application package check and the
+# existing Docker/Podman data-capabilities gates. Require the exact pair so a
+# future standalone edit to either path remains fail-closed.
+APPLICATION_IDENTITY_ATTACHMENT_REVIEWED = frozenset({
+    'internal/application/identity_resolution.go',
+    'internal/application/app_binding_contract_test.go',
+})
+APPLICATION_IDENTITY_ATTACHMENT_SOURCE = 'internal/application/identity_resolution.go'
+APPLICATION_IDENTITY_ATTACHMENT_TEST = 'internal/application/app_binding_contract_test.go'
 PROJECTION_CHECKS = CODE_CHECKS
 OPENBAO_CHECKS = [
     {'id': 'openbao-package-tests', 'owner': 'internal/openbao',
@@ -1721,6 +1731,24 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('external OTLP resolution source/test status needs exact review: ' + path)
             selected.update(CORELESS_LIFECYCLE_GATES)
+        elif path in APPLICATION_IDENTITY_ATTACHMENT_REVIEWED:
+            # 0428-423: the explicit attachment resolver is qualified only
+            # with its exact application contract regression. The package
+            # check executes all focused assertions; the existing data-
+            # capabilities gates cover the native identity-resolution source.
+            # A source or test change without the exact pair stays fail-closed.
+            area = 'application-identity-attachment-reviewed-pair'
+            require(CODE_CHECKS)
+            if not APPLICATION_IDENTITY_ATTACHMENT_REVIEWED <= set(paths):
+                unresolved.append(
+                    'identity attachment source/test need exact paired qualification: ' + path)
+            elif (path_status.get(APPLICATION_IDENTITY_ATTACHMENT_SOURCE) != 'modified' or
+                  path_status.get(APPLICATION_IDENTITY_ATTACHMENT_TEST) not in ('added', 'modified')):
+                unresolved.append(
+                    'identity attachment source/test status needs exact review: ' + path)
+            if path == APPLICATION_IDENTITY_ATTACHMENT_SOURCE:
+                selected.update(('atomic/docker/data-capabilities',
+                                 'atomic/podman/data-capabilities'))
         elif path in {'internal/application/manifest_validation.go',
                       'internal/application/runtime_identity_workload_test.go'}:
             # Runtime permission manifest validation is a pure application
