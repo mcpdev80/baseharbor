@@ -3112,6 +3112,14 @@
       ]
     },
     {
+      "id": "source.internal.application.app.binding.contract.test.go",
+      "path": "internal/application/app_binding_contract_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.cmd_baha_config_version_two_status_test_go",
       "path": "cmd/baha/config_version_two_status_test.go",
       "surfaces": [
