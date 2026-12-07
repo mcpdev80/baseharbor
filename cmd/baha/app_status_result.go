@@ -306,16 +306,21 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 	// configured_unverified | verified. Pin validation alone can never map into
 	// verified — only the real per-target health probe
 	// BuildPersesInfraDashboardWithProbe, used by PersesBackendAnswersStatusNow,
-	// can. VerifyPersesInfraDashboard uses this same per-panel builder. Computed before the remote-target early
+	// can. VerifyPersesInfraDashboard uses this same per-panel builder.
+	//
+	// The two status faces derive from ONE shared probe render (card 0428-264):
+	// PersesStatusFaces runs BuildPersesInfraDashboardWithProbe exactly once for
+	// this resolved manifest and derives BOTH perses.status and the
+	// infrastructure_dashboards availability map from that single result, so the
+	// two faces can no longer disagree. Computed before the remote-target early
 	// return below so remote-status --json also carries it. The probe runs
 	// against this resolved manifest's selected Perses surface and materialized
 	// Prometheus sources: an answering target promotes to verified (so the
 	// 0428-078 identity_dashboard_eligible=true case becomes reachable), a
 	// silent/not-probed target fails closed to configured_unverified.
-	persesStatus := metricsprovider.PersesBackendAnswersStatusNow(ctx, resolved.Manifest)
+	persesStatus, infrastructureDashboardStatus := metricsprovider.PersesStatusFaces(ctx, resolved.Manifest)
 	resolvedHostSignalStatus := capability.ResolveHostDashboardSignalStatus(
 		resolved.Manifest.Services.ObservabilityManagementUI, resolved.Manifest.Services.Perses)
-	infrastructureDashboardStatus := metricsprovider.PersesInfraDashboardAvailability(ctx, resolved.Manifest)
 	databaseDashboards := metricsprovider.PersesDashboardAvailability(resolved.Manifest)
 	earlyVersions, earlyVersionWarnings := collectAppStatusVersions(resolved)
 	if hasRemoteApplicationTarget(resolved) {
