@@ -99,6 +99,7 @@ func TestDestroyRealRecoveryVolumes(t *testing.T) {
 	}
 	project := "bh-regression-" + hex.EncodeToString(id[:])
 	ownedRecovery, ownedBackup, foreign := project+"-recovery", project+"-backup", project+"-foreign"
+	foreignWithRecoveryLabel := project + "-foreign-recovery-labeled"
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	provider, err := runtimeresolver.RuntimeProvider(ctx, runtimecontract.ProviderKind(engine))
@@ -125,6 +126,7 @@ func TestDestroyRealRecoveryVolumes(t *testing.T) {
 		{ownedRecovery, project, "io.baseharbor.recovery=true"},
 		{ownedBackup, project, "io.baseharbor.backup=true"},
 		{foreign, project + "-other", "example.note=recovery-backup"},
+		{foreignWithRecoveryLabel, project + "-other", "io.baseharbor.recovery=true"},
 	} {
 		args := []string{"volume", "create", "--label", "com.docker.compose.project=" + item.owner, "--label", "io.podman.compose.project=" + item.owner, "--label", item.label, item.name}
 		if _, err := backend.DirectOutput(ctx, args...); err != nil {
@@ -132,7 +134,7 @@ func TestDestroyRealRecoveryVolumes(t *testing.T) {
 		}
 		created = append(created, item.name)
 	}
-	volumes, err := backend.InventoryRepositoryVolumes(ctx, project, foreign)
+	volumes, err := backend.InventoryRepositoryVolumes(ctx, project, foreign, foreignWithRecoveryLabel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,5 +149,10 @@ func TestDestroyRealRecoveryVolumes(t *testing.T) {
 	}
 	if exists, err := backend.ContainerVolumeExists(ctx, foreign); err != nil || !exists {
 		t.Fatalf("foreign volume preserved=%v: %v", exists, err)
+	}
+	// Verify foreign volume with exact io.baseharbor.recovery label is preserved
+	// through the recovery/backup label detection path in InventoryRepositoryVolumes.
+	if exists, err := backend.ContainerVolumeExists(ctx, foreignWithRecoveryLabel); err != nil || !exists {
+		t.Fatalf("foreign recovery-labeled volume preserved=%v: %v", exists, err)
 	}
 }
