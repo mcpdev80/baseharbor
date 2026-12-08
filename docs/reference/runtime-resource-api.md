@@ -52,6 +52,33 @@ A create request is provider-neutral:
 
 The application does not request SeaweedFS, AWS S3, Ceph RGW or another concrete product. For `object-storage.s3/v1`, the current local reference path resolves to SeaweedFS behind the provider boundary. Docker uses Docker Compose; Podman renders the same definition as Quadlet.
 
+## List pagination
+
+`GET /runtime/v1/capabilities` answers a bounded page and always carries the
+shared pagination envelope next to its collection. It accepts the optional
+`page` (one-based, default `1`, minimum `1`) and `page_size` (default `100`,
+maximum `100`) query parameters:
+
+```json
+{
+  "capabilities": [ … ],
+  "pagination": {
+    "page": 1,
+    "page_size": 100,
+    "total": 1,
+    "total_pages": 1,
+    "next_page": null
+  }
+}
+```
+
+A malformed or out-of-range parameter fails closed with the canonical
+`bad_request` envelope and HTTP 400; the server never clamps a malformed
+request. A page beyond the last page answers the last page. A consumer follows
+`next_page` until it is `null` and must not treat the first page as complete
+while `next_page` is present. The normative contract is
+[Runtime list pagination v1](../spec/runtime-list-pagination-v1.md).
+
 ## Authorization
 
 Repository inspection and runtime authorization are deliberately separate. Source evidence such as an S3 `CreateBucket` call may indicate that `runtime.create` is needed, but it never grants the operation.

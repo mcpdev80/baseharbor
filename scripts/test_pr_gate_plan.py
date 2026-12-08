@@ -3305,6 +3305,48 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
             self.assertEqual(['atomic/docker/lifecycle'], result['selected_gates'])
             self.assertEqual([], result['unresolved_coverage'])
 
+            validator = planner._coverage_module()
+            new_path = 'internal/unmapped/publisher.go'
+            new_surfaces = ['source.gate.atomic.podman.lifecycle']
+            approved = {**validator.load_native_source_minima(), new_path: new_surfaces}
+            same_pr = planner.plan(plan_diff, active_requirements, MAP,
+                                  repository=str(root), candidate_coverage=bound_candidate,
+                                  candidate_native_minima=approved)
+            self.assertEqual('resolved', same_pr['coverage_status'])
+            self.assertEqual({new_path: new_surfaces}, same_pr['approved_native_minima_additions'])
+            native_code = ROOT / 'pr-native-gate-plan.py'
+            paths = Path(temporary) / 'paths.txt'
+            paths.write_text(new_path + '\n')
+            artifact = Path(temporary) / 'plan.json'
+            artifact.write_text(json.dumps(same_pr))
+            proposed = Path(temporary) / 'candidate.json'
+            proposed.write_text(json.dumps(bound_candidate))
+            trusted_coverage = Path(temporary) / 'coverage.json'
+            trusted_coverage.write_text(json.dumps(trusted))
+            command = [sys.executable, str(native_code), '--changed-paths-file', str(paths),
+                       '--coverage', str(trusted_coverage), '--requirements',
+                       str(ROOT / 'release-requirements.json'), '--candidate-coverage', str(proposed),
+                       '--trusted-plan', str(artifact), '--target-base-sha', base,
+                       '--head-sha', head, '--integration-sha', head]
+            selected = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(0, selected.returncode, selected.stderr)
+            self.assertIn('native/podman/service-stop', selected.stdout)
+            command[-1] = 'f' * 40
+            replay = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(0, replay.returncode)
+            self.assertIn('stale or unresolved', replay.stderr)
+
+            trusted_minima = validator.load_native_source_minima()
+            changed = next(path for path, surfaces in trusted_minima.items() if surfaces)
+            with self.assertRaisesRegex(ValueError, 'remove or change trusted native minima'):
+                planner.plan(plan_diff, active_requirements, MAP, repository=str(root),
+                             candidate_coverage=bound_candidate,
+                             candidate_native_minima={**approved, changed: []})
+            with self.assertRaisesRegex(ValueError, 'non-empty'):
+                planner.plan(plan_diff, active_requirements, MAP, repository=str(root),
+                             candidate_coverage=bound_candidate,
+                             candidate_native_minima={**trusted_minima, new_path: []})
+
     def test_1860_forward_registered_workload_recovery_test_keeps_trusted_routes(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
         mapping = json.loads((ROOT / 'pr-gate-map-v1.json').read_text())
