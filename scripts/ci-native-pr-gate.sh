@@ -60,10 +60,6 @@ PY
 }
 
 case "$gate_id" in
-  native/docker/runtime-smoke|native/podman/runtime-smoke)
-    [[ "$gate_id" == "native/$runtime/runtime-smoke" ]]
-    bash scripts/ci-pr-runtime-smoke.sh "$(git rev-parse HEAD)"
-    ;;
   native/docker/installation-destroy|native/podman/installation-destroy)
     export BASEHARBOR_INSTALLATION_DESTROY_ACCEPTANCE=1
     run_exact_test TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry 16m

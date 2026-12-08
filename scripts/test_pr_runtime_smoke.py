@@ -56,10 +56,21 @@ class RuntimeSmokeTests(unittest.TestCase):
     def test_exact_smoke_source_only_selects_smoke(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = Path(tmp) / "paths"
-            paths.write_text("scripts/ci-pr-runtime-smoke.sh\n")
+            paths.write_text("internal/runtime/test_runtime_smoke_probe.go\n")
+            coverage = json.loads((ROOT / "scripts/pr-gate-coverage.json").read_text())
+            coverage["components"].append({
+                "id": "test.smoke-only", "path": paths.read_text().strip(),
+                "surfaces": ["gate.docker-runtime-smoke", "gate.podman-runtime-smoke"],
+                "runtime_specific": True,
+            })
+            for check in coverage["native_checks"]:
+                if check["id"].endswith("/runtime-smoke"):
+                    check["source_components"].append("test.smoke-only")
+            catalog = Path(tmp) / "coverage.json"
+            catalog.write_text(json.dumps(coverage))
             result = subprocess.check_output(
                 ["python3", "-B", "scripts/pr-native-gate-plan.py",
-                 "--changed-paths-file", str(paths)], cwd=ROOT, text=True,
+                 "--changed-paths-file", str(paths), "--coverage", str(catalog)], cwd=ROOT, text=True,
             )
         self.assertEqual([r["id"] for r in json.loads(result)["include"]],
                          ["native/docker/runtime-smoke", "native/podman/runtime-smoke"])

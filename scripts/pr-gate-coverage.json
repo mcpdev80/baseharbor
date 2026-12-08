@@ -158,15 +158,6 @@
   ],
   "components": [
     {
-      "id": "source.ci.pr-runtime-smoke",
-      "path": "scripts/ci-pr-runtime-smoke.sh",
-      "surfaces": [
-        "gate.docker-runtime-smoke",
-        "gate.podman-runtime-smoke"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "source.cmd_baha_app_status_collect_go",
       "path": "cmd/baha/app_status_collect.go",
       "runtime_specific": true,
@@ -4821,14 +4812,14 @@
       "id": "native/docker/runtime-smoke",
       "runtime": "docker",
       "covers": ["gate.docker-runtime-smoke"],
-      "source_components": ["source.ci.pr-runtime-smoke"],
+      "source_components": ["source.scripts.ci.fast.check"],
       "selection_scope": "focused"
     },
     {
       "id": "native/podman/runtime-smoke",
       "runtime": "podman",
       "covers": ["gate.podman-runtime-smoke"],
-      "source_components": ["source.ci.pr-runtime-smoke"],
+      "source_components": ["source.scripts.ci.fast.check"],
       "selection_scope": "focused"
     },
     {

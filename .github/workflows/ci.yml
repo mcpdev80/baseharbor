@@ -603,7 +603,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          bash scripts/ci-native-pr-gate.sh "$NATIVE_GATE_ID"
+          if [[ "$NATIVE_GATE_ID" == "native/$BASEHARBOR_TEST_RUNTIME/runtime-smoke" ]]; then
+            bash scripts/ci-pr-runtime-smoke.sh "$GITHUB_SHA"
+          else
+            bash scripts/ci-native-pr-gate.sh "$NATIVE_GATE_ID"
+          fi
       - name: Cleanup native runtime
         if: always()
         run: bash scripts/ci-runtime-reset.sh "${{ matrix.runtime }}"
@@ -1251,6 +1255,54 @@ jobs:
           jq -c '[.[] | select(. != "candidate_docker_data_capabilities" and . != "candidate_podman_lifecycle_gate" and . != "candidate_podman_data_capabilities" and . != "pr_runtime_selected" and . != "pr_native_selected")]' \
             "$RUNNER_TEMP/candidate-workflow-jobs.json" > "$RUNNER_TEMP/legacy-candidate-workflow-jobs.json"
           printf 'legacy_workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/legacy-candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
+
+  candidate_docker_runtime_smoke:
+    name: Candidate gate · candidate_docker_runtime_smoke
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_docker_runtime_smoke')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${ github.sha }
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        run: bash scripts/ci-pr-runtime-smoke.sh "$GITHUB_SHA"
+
+  candidate_podman_runtime_smoke:
+    name: Candidate gate · candidate_podman_runtime_smoke
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_podman_runtime_smoke')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: podman
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${ github.sha }
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        run: bash scripts/ci-pr-runtime-smoke.sh "$GITHUB_SHA"
 
   candidate_same_pr_gate_contract:
     name: Candidate gate · candidate_same_pr_gate_contract
