@@ -2,6 +2,15 @@
   "schema": "baseharbor.pr-candidate-gate-checks/v1",
   "gates": [
     {
+      "id": "ci/minimal-runtime-smoke-executor",
+      "runtime": "workflow_job",
+      "paths": ["scripts/ci-pr-runtime-smoke.sh"],
+      "checks": [
+        {"kind": "workflow_job", "target": "candidate_docker_runtime_smoke"},
+        {"kind": "workflow_job", "target": "candidate_podman_runtime_smoke"}
+      ]
+    },
+    {
       "id": "ci/same-pr-gate-contract",
       "runtime": "workflow_job",
       "paths": [

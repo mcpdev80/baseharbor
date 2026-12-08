@@ -2347,6 +2347,32 @@ def candidate_source_additions(coverage, candidate, unowned, requirements, paths
         coverage, candidate, unowned, requirements, paths, **kwargs)
 
 
+def exact_repository_inspection_reasons(mapped, changed_statuses, approved_minima,
+                                        validated_package_tests):
+    """Only retire known legacy reasons after the corresponding route is verified."""
+    reasons = set()
+    for path in mapped:
+        status = changed_statuses.get(path)
+        if not (path.startswith('internal/repositoryinspect/') and
+                path.endswith('.go') and status in ('added', 'modified')):
+            continue
+        if path.endswith('_test.go'):
+            # Tests must have passed the exact, ordinary package test mapping
+            # and candidate-tree presence checks. Do not waive integration tests.
+            if path not in validated_package_tests:
+                continue
+        elif not approved_minima.get(path):
+            # Production requires the protected, exact candidate approval.
+            # Candidate coverage by itself can never retire the finding.
+            continue
+        if path in INSPECT_IMPORT_CANDIDATE_FILES:
+            if status == INSPECT_IMPORT_CANDIDATE_FILES[path]:
+                reasons.add('import detector requires independent immutable source binding: ' + path)
+        else:
+            reasons.add('unreviewed repository inspection file needs targeted qualification: ' + path)
+    return reasons
+
+
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
          context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None,
          candidate_native_minima=None):
@@ -2431,6 +2457,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # here. The catalog owns source code; docs, release pins and other
             # legacy-handled paths stay out of this guard.
             source_unowned = _coverage_module().runtime_unowned(unowned)
+            candidate_test_sources = []
             if candidate_coverage is not None:
                 # Candidate additions may offer routes only for sources that
                 # have no trusted-base owner; they cannot extend or replace
@@ -2512,6 +2539,8 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 for prefix in ('unknown impact for ',
                                'CLI runtime impact needs qualified targeted native coverage: ')
             }
+            legacy_path_reasons.update(exact_repository_inspection_reasons(
+                mapped, changed_statuses, approved_additions, candidate_test_sources))
             remaining = [reason for reason in result['unresolved_coverage']
                          if reason not in legacy_path_reasons]
             if remaining != result['unresolved_coverage']:

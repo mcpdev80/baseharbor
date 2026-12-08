@@ -77,6 +77,8 @@
     "gate.mcp",
     "gate.mongodb-runtime",
     "gate.observability",
+    "gate.docker-runtime-smoke",
+    "gate.podman-runtime-smoke",
     "gate.perses-runtime-smoke",
     "gate.policy",
     "gate.rabbitmq-runtime",
@@ -3206,30 +3208,6 @@
       ]
     },
     {
-      "id": "source.scripts.pr.planner.coverage",
-      "path": "scripts/pr-gate-coverage.json",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.scripts.pr.planner.plan",
-      "path": "scripts/pr-gate-plan.py",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.scripts.pr.planner.test.plan",
-      "path": "scripts/test_pr_gate_plan.py",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "id": "source.cmd.baha.app.runtime.retirement.go",
       "path": "cmd/baha/app_runtime_retirement.go",
       "surfaces": [
@@ -4851,6 +4829,20 @@
     }
   ],
   "native_checks": [
+    {
+      "id": "native/docker/runtime-smoke",
+      "runtime": "docker",
+      "covers": ["gate.docker-runtime-smoke"],
+      "source_components": ["source.scripts.ci.fast.check"],
+      "selection_scope": "focused"
+    },
+    {
+      "id": "native/podman/runtime-smoke",
+      "runtime": "podman",
+      "covers": ["gate.podman-runtime-smoke"],
+      "source_components": ["source.scripts.ci.fast.check"],
+      "selection_scope": "focused"
+    },
     {
       "id": "native/podman/installation-destroy",
       "runtime": "podman",
