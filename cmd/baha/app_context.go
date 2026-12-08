@@ -244,6 +244,17 @@ func resolveApplicationEnvironment(ctx context.Context, _ application.Store, arg
 				cwd, cwdErr := os.Getwd()
 				if cwdErr == nil {
 					selection, manifestErr := application.ResolveRepositoryEnvironment(cwd, environment)
+					// Only an absent repository manifest leaves the diagnosis
+					// unchanged. A manifest that exists but cannot be resolved
+					// (malformed, or several environment manifests without an
+					// explicit -e/--environment) carries its own actionable
+					// repair, so it must reach the operator instead of being
+					// flattened into a plain not-found. This mirrors the
+					// no-NAME discovery path below, which propagates every
+					// error except ErrRepositoryManifestNotFound.
+					if manifestErr != nil && !errors.Is(manifestErr, application.ErrRepositoryManifestNotFound) {
+						return resolvedApplication{}, manifestErr
+					}
 					if manifestErr == nil {
 						// A manifest exists in the repository! Provide better diagnostics.
 						// The "Next" suggestion depends on the operation type.

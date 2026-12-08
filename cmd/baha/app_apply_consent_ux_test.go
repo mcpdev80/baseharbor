@@ -218,6 +218,83 @@ func TestApplyWithNameInsideRepositorySuggestsCorrectName(t *testing.T) {
 	}
 }
 
+// TestApplyDiagnosisPropagatesRepositoryManifestError tests that the
+// name-mismatch diagnosis never turns a real repository-manifest problem into a
+// plain "not found".
+//
+// The diagnosis probe calls application.ResolveRepositoryEnvironment only to
+// enrich a "not found" with the manifest name the repository actually carries.
+// That probe can itself fail for reasons unrelated to the requested NAME — a
+// malformed manifest, or several environment manifests with no explicit
+// environment selected. Treating every probe failure as "no manifest here"
+// reports a misleading plain not-found and hides the actionable repair, which
+// is the same class of wrong diagnosis this card removes. Only
+// ErrRepositoryManifestNotFound may fall through to the original error; every
+// other probe failure must reach the operator.
+func TestApplyDiagnosisPropagatesRepositoryManifestError(t *testing.T) {
+	configureTestTarget(t)
+
+	// An unusable repository manifest: it exists, but cannot be parsed. A
+	// plain not-found here would hide that the manifest is broken.
+	const brokenManifest = "name: demo\n\tbad-indent: true\n"
+
+	t.Run("malformed manifest", func(t *testing.T) {
+		repoDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repoDir, application.RepositoryManifestName), []byte(brokenManifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(repoDir)
+		t.Setenv("BASEHARBOR_ENVIRONMENT", "")
+
+		_, err := resolveApplication(context.Background(), application.DefaultStore(), []string{"j-commerce"}, "apply")
+		if err == nil {
+			t.Fatal("expected error when the repository manifest is malformed")
+		}
+
+		// A repository manifest exists, so this must never be presented as a
+		// plain "no registered deployment" not-found.
+		var machineErr *machine.Error
+		if errors.As(err, &machineErr) && machineErr.CauseCode == "application_deployment_not_found" {
+			t.Fatalf("malformed repository manifest reported as plain not-found: %v", err)
+		}
+
+		// The operator must be told the manifest is unreadable.
+		if !strings.Contains(err.Error(), "baseharbor.yaml") {
+			t.Fatalf("error should name the unreadable repository manifest, got: %v", err)
+		}
+	})
+
+	t.Run("ambiguous environment manifests", func(t *testing.T) {
+		repoDir := t.TempDir()
+		for _, env := range []string{"dev", "prod"} {
+			envDir := filepath.Join(repoDir, "envs", env)
+			if err := os.MkdirAll(envDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			m := application.WithWorkloadComponents(
+				application.New("demo-"+env, env, false, false, false),
+				"demo-app",
+			)
+			mustWriteInitializedAuthoredManifest(t, filepath.Join(envDir, application.RepositoryManifestName), m)
+		}
+		t.Chdir(repoDir)
+		t.Setenv("BASEHARBOR_ENVIRONMENT", "")
+
+		_, err := resolveApplication(context.Background(), application.DefaultStore(), []string{"j-commerce"}, "apply")
+		if err == nil {
+			t.Fatal("expected error when no environment selects one of several manifests")
+		}
+
+		// The repair is actionable and must survive: which environment to pick.
+		if !strings.Contains(err.Error(), "multiple environment manifests") {
+			t.Fatalf("ambiguous environment manifests were swallowed, got: %v", err)
+		}
+		if !strings.Contains(err.Error(), "--environment") {
+			t.Fatalf("error should carry the -e/--environment repair, got: %v", err)
+		}
+	})
+}
+
 // TestShowPlanPreflightDiagnosisDoesNotPushDeployment tests that when a user
 // runs `baha app show`, `baha app plan`, or `baha app preflight` with a name
 // that doesn't match any registered deployment, but a repository manifest
