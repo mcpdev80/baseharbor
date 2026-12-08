@@ -1252,7 +1252,7 @@ jobs:
           python3 "$driver" --base-plan pr-plan.json --diff pr-diff.json --repository . \
             --summary "$GITHUB_STEP_SUMMARY" --workflow-jobs "$RUNNER_TEMP/candidate-workflow-jobs.json"
           printf 'workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
-          jq -c '[.[] | select(. != "candidate_docker_data_capabilities" and . != "candidate_podman_lifecycle_gate" and . != "candidate_podman_data_capabilities" and . != "pr_runtime_selected" and . != "pr_native_selected")]' \
+          jq -c '[.[] | select(. != "candidate_docker_data_capabilities" and . != "candidate_podman_lifecycle_gate" and . != "candidate_podman_data_capabilities" and . != "pr_runtime_selected" and . != "pr_native_selected" and . != "candidate_docker_runtime_smoke" and . != "candidate_podman_runtime_smoke" and . != "candidate_same_pr_gate_contract")]' \
             "$RUNNER_TEMP/candidate-workflow-jobs.json" > "$RUNNER_TEMP/legacy-candidate-workflow-jobs.json"
           printf 'legacy_workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/legacy-candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
 
@@ -1922,7 +1922,7 @@ jobs:
   # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, pr_candidate_workflows, pr_affected_go]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go]
     if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1948,6 +1948,9 @@ jobs:
           DOCKER_DATA_CAPABILITIES_RESULT: ${{ needs.candidate_docker_data_capabilities.result }}
           PODMAN_LIFECYCLE_RESULT: ${{ needs.candidate_podman_lifecycle_gate.result }}
           PODMAN_DATA_CAPABILITIES_RESULT: ${{ needs.candidate_podman_data_capabilities.result }}
+          DOCKER_RUNTIME_SMOKE_RESULT: ${{ needs.candidate_docker_runtime_smoke.result }}
+          PODMAN_RUNTIME_SMOKE_RESULT: ${{ needs.candidate_podman_runtime_smoke.result }}
+          SAME_PR_GATE_CONTRACT_RESULT: ${{ needs.candidate_same_pr_gate_contract.result }}
           GO_REQUIRED: ${{ needs.pr_plan.outputs.go_changed }}
           GO_RESULT: ${{ needs.pr_affected_go.result }}
         run: |
@@ -1966,6 +1969,16 @@ jobs:
               if jq -e 'index("candidate_podman_data_capabilities") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
                 test "$PODMAN_DATA_CAPABILITIES_RESULT" = success
               else test "$PODMAN_DATA_CAPABILITIES_RESULT" = skipped; fi
+              # Use exact in-run dependencies for these fixed job IDs, not the jobs API.
+              if jq -e 'index("candidate_docker_runtime_smoke") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
+                test "$DOCKER_RUNTIME_SMOKE_RESULT" = success
+              else test "$DOCKER_RUNTIME_SMOKE_RESULT" = skipped; fi
+              if jq -e 'index("candidate_podman_runtime_smoke") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
+                test "$PODMAN_RUNTIME_SMOKE_RESULT" = success
+              else test "$PODMAN_RUNTIME_SMOKE_RESULT" = skipped; fi
+              if jq -e 'index("candidate_same_pr_gate_contract") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
+                test "$SAME_PR_GATE_CONTRACT_RESULT" = success
+              else test "$SAME_PR_GATE_CONTRACT_RESULT" = skipped; fi
               if [[ "$LEGACY_CANDIDATE_WORKFLOWS" == '[]' ]]; then
                 test "$CANDIDATE_WORKFLOW_RESULT" = skipped
               else
@@ -1977,7 +1990,10 @@ jobs:
               test "$CANDIDATE_WORKFLOW_RESULT" = skipped
               test "$DOCKER_DATA_CAPABILITIES_RESULT" = skipped
               test "$PODMAN_LIFECYCLE_RESULT" = skipped
-              test "$PODMAN_DATA_CAPABILITIES_RESULT" = skipped ;;
+              test "$PODMAN_DATA_CAPABILITIES_RESULT" = skipped
+              test "$DOCKER_RUNTIME_SMOKE_RESULT" = skipped
+              test "$PODMAN_RUNTIME_SMOKE_RESULT" = skipped
+              test "$SAME_PR_GATE_CONTRACT_RESULT" = skipped ;;
             *) exit 1 ;;
           esac
           case "$GO_REQUIRED" in

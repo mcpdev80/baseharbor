@@ -61,6 +61,47 @@ class RuntimeSmokeTests(unittest.TestCase):
             self.assertIn("ref: " + chr(36) + "{{ github.sha }}", block)
             self.assertIn('bash scripts/ci-pr-runtime-smoke.sh "$GITHUB_SHA"', block)
 
+    def test_fixed_candidate_results_use_same_run_dependencies_and_fail_closed(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        final = workflow.split("\n  pr_selected_final:\n", 1)[1]
+        dependency_line = final.splitlines()[1]
+        step = final.split("      - name: Require additive candidate checks and affected Go tests", 1)[1]
+        step = step.split("      - name:", 1)[0]
+        script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
+        ids = {
+            "candidate_docker_runtime_smoke": "DOCKER_RUNTIME_SMOKE_RESULT",
+            "candidate_podman_runtime_smoke": "PODMAN_RUNTIME_SMOKE_RESULT",
+            "candidate_same_pr_gate_contract": "SAME_PR_GATE_CONTRACT_RESULT",
+        }
+        for job, variable in ids.items():
+            self.assertIn(job + ",", dependency_line)
+            self.assertIn(f"{variable}: " + chr(36) + "{{ needs." + job + ".result }}", step)
+            job_block = workflow.split(f"\n  {job}:\n", 1)[1].split("\n  candidate_", 1)[0]
+            self.assertIn("- name: Run candidate gate\n", job_block)
+            self.assertNotIn("continue-on-error", job_block)
+            self.assertNotIn("\n        if:", job_block)
+        base = dict(os.environ, GO_REQUIRED="false", GO_RESULT="skipped",
+                    CANDIDATE_WORKFLOW_RESULT="skipped", LEGACY_CANDIDATE_WORKFLOWS="[]",
+                    DOCKER_DATA_CAPABILITIES_RESULT="skipped", PODMAN_LIFECYCLE_RESULT="skipped",
+                    PODMAN_DATA_CAPABILITIES_RESULT="skipped")
+        def verify(required, selected, **changes):
+            env = dict(base, CANDIDATE_REQUIRED="true" if required else "false",
+                       CANDIDATE_RESULT="success" if required else "skipped",
+                       CANDIDATE_WORKFLOWS=json.dumps(selected))
+            env.update({var: "success" if job in selected else "skipped" for job, var in ids.items()})
+            env.update(changes)
+            return subprocess.run(["bash", "-c", script], env=env, capture_output=True).returncode
+        self.assertEqual(0, verify(True, list(ids)))
+        self.assertEqual(0, verify(True, []))
+        self.assertEqual(0, verify(False, []))
+        for job, variable in ids.items():
+            self.assertEqual(0, verify(True, [job]))
+            for invalid in ("failure", "cancelled", "skipped", ""):
+                with self.subTest(job=job, invalid=invalid):
+                    self.assertNotEqual(0, verify(True, [job], **{variable: invalid}))
+            self.assertNotEqual(0, verify(True, [], **{variable: "success"}))
+            self.assertNotEqual(0, verify(False, [], **{variable: "success"}))
+
     def test_expensive_jobs_wait_for_successful_native_planning(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         jobs = ("pr_runtime_selected", "pr_selected_integration",

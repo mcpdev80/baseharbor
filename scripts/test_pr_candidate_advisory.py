@@ -97,6 +97,8 @@ class CandidateGateTests(unittest.TestCase):
                            if "jq -c '[.[] | select(" in line)
         expression = filter_line.split("jq -c '", 1)[1].split("'", 1)[0]
         targets = ["candidate_same_pr_gate_contract",
+                   "candidate_docker_runtime_smoke",
+                   "candidate_podman_runtime_smoke",
                    "candidate_docker_data_capabilities",
                    "candidate_podman_lifecycle_gate",
                    "candidate_podman_data_capabilities",
@@ -106,7 +108,7 @@ class CandidateGateTests(unittest.TestCase):
                                 text=True, capture_output=True, check=False)
         self.assertEqual(0, result.returncode, result.stderr)
         legacy = json.loads(result.stdout)
-        self.assertEqual(["candidate_same_pr_gate_contract", "candidate_future_check"],
+        self.assertEqual(["candidate_future_check"],
                          legacy)
 
         # Both trusted route IDs still reach their existing direct normal
