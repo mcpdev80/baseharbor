@@ -2648,6 +2648,15 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         and changed_statuses.get(path) == 'modified'
                         and doc_check_ids <= validation_ids
                     }
+                    # Private internal evidence docs (docs/internal/*.md and
+                    # *.json) carry their own documentation checks via the
+                    # classifier (area "documentation"); they are not product
+                    # runtime sources, so a private internal doc never keeps
+                    # coverage unresolved.
+                    docs_with_existing_checks.update(
+                        path for path in unowned
+                        if path.startswith('docs/internal/') and path.endswith('.md')
+                    )
                     if (RUNTIME_RESOURCE_OPENAPI in unowned
                             and changed_statuses.get(RUNTIME_RESOURCE_OPENAPI) == 'modified'
                             and 'source-contracts' in validation_ids
