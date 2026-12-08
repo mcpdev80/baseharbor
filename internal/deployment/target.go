@@ -44,11 +44,6 @@ var (
 	ErrConfigEmpty = apierror.ErrConfigEmpty
 )
 
-var (
-	configWriterRelease string
-	configReleaseTag    = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
-)
-
 var targetTenantID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 var targetSlug = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$`)
@@ -350,29 +345,9 @@ func decodeConfig(data []byte) (Config, error) {
 	return cfg, nil
 }
 
-// SetConfigWriterRelease registers the binary's build version at process start.
-func SetConfigWriterRelease(buildVersion string) {
-	configWriterRelease = normalizeConfigWriterRelease(buildVersion)
-}
-
-func normalizeConfigWriterRelease(value string) string {
-	value = strings.TrimSpace(value)
-	if !strings.HasPrefix(value, "v") {
-		value = "v" + value
-	}
-	if len(value) > 80 || !configReleaseTag.MatchString(value) {
-		return ""
-	}
-	return value
-}
-
 func (c Config) versionMismatch() error {
-	writer := normalizeConfigWriterRelease(c.WrittenBy)
-	if writer == "" {
-		writer = "unrecorded"
-	}
 	mismatch := shared.NewVersionMismatch("BaseHarbor config", c.Version, ConfigVersion)
-	return fmt.Errorf("%w (writer release: %s)", mismatch, writer)
+	return shared.WithStateWriterRelease(mismatch, c.WrittenBy)
 }
 
 func (c Config) Save() error {
@@ -386,7 +361,7 @@ func (c Config) saveAt(path string, revalidate func() error) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	c.WrittenBy = configWriterRelease
+	c.WrittenBy = shared.WriterRelease()
 	data, err := yaml.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("encode BaseHarbor config: %w", err)

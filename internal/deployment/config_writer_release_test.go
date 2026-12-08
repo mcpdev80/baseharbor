@@ -11,9 +11,9 @@ import (
 
 func TestConfigWriterReleaseRoundTrip(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
-	previous := configWriterRelease
-	t.Cleanup(func() { SetConfigWriterRelease(previous) })
-	SetConfigWriterRelease("0.4.28-rc.2")
+	previous := shared.WriterRelease()
+	t.Cleanup(func() { shared.SetWriterRelease(previous) })
+	shared.SetWriterRelease("0.4.28-rc.2")
 
 	config := Config{Version: ConfigVersion, WrittenBy: "v0.4.21"}
 	if err := config.Save(); err != nil {
@@ -27,7 +27,7 @@ func TestConfigWriterReleaseRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected saved metadata: schema %d, writer %q", saved.Version, saved.WrittenBy)
 	}
 
-	SetConfigWriterRelease("dev")
+	shared.SetWriterRelease("dev")
 	if err := saved.Save(); err != nil {
 		t.Fatal(err)
 	}
