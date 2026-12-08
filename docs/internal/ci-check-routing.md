@@ -244,3 +244,21 @@ selected-gate dispatch/final handling and complete release-catalog classificatio
 rejection and the Draft/ready workflow cadence without a duplicate develop push.
 `test_pr_runtime_source.py` exercises the native source guard with real temporary
 Git histories, including advanced bases and rejected foreign/stale identities.
+
+## Same-PR native minima for a newly mapped production source
+
+Keep the implementation, tests, exact source row, existing native-check
+bindings, and new minimum entry together in one PR. An independent maintainer
+reviews the proposed minimum and records one exact PR/base/head approval in the
+protected repository variable `BASEHARBOR_SAME_PR_MINIMA`. Each line is
+`PR_NUMBER:EFFECTIVE_DEVELOP_BASE_SHA:PR_HEAD_SHA`. Do not copy approvals to
+another candidate, and do not self-approve. Rerun the normal PR checks after
+recording the approval; an updated base or head requires a fresh approval.
+
+This authorizes additions only. The rule does not allow removing or changing
+existing minima, empty additions, unrelated paths, new gate implementations,
+or skipping an engine required by the approved minimum. The trusted main
+planner sends the accepted additions to the native planner in the existing
+artifact tied to the exact base, head, and integration commit. Both stages
+use their trusted base code. This authorization is not a merge approval and
+must not use the CI-only controller-migration override on a product PR.
