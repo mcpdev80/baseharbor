@@ -266,6 +266,10 @@ must not use the CI-only controller-migration override on a product PR.
 ## Choose the smallest sufficient runtime proof
 
 - Use the selected Go package or contract tests for changes that do not exercise an engine.
+- For CI planner, planner tests, and source catalog changes, start with the
+  planner, policy and CI executor regressions. Do not select Data-Capabilities
+  just because those files changed; real product paths retain their trusted
+  checks. Changes to the smoke executor itself run both candidate smoke jobs.
 - When the contract only requires that the exact candidate starts inside a Docker
   or Podman container, bind the specific changed source to the focused native
   `runtime-smoke` check for the relevant engine(s). The smoke runs one

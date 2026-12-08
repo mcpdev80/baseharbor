@@ -2619,6 +2619,28 @@ class OpenBaoValidationTests(unittest.TestCase):
                 self.assertEqual('unresolved', result['coverage_status'])
                 self.assertTrue(result['unresolved_coverage'])
 
+class CIPlannerLowDefaultTests(unittest.TestCase):
+    def test_planner_policy_files_use_ci_checks_without_full_runtime(self):
+        for path in ('scripts/pr-gate-plan.py', 'scripts/test_pr_gate_plan.py',
+                     'scripts/pr-gate-coverage.json'):
+            with self.subTest(path=path):
+                result = planner.plan(diff(paths(path)), REQ_CURRENT, MAP)
+                self.assertEqual('resolved', result['coverage_status'])
+                self.assertFalse(result['broad_required'])
+                self.assertEqual([], result['selected_gates'])
+                self.assertTrue({'pr-planner-tests', 'ci-policy', 'ci-executor-tests'}
+                                <= {check['id'] for check in result['required_validation_checks']})
+
+    def test_policy_edit_does_not_remove_product_runtime_selection(self):
+        product = 'internal/deployment/target_id.go'
+        ordinary = planner.plan(diff(paths(product)), REQ_CURRENT, MAP)
+        mixed = planner.plan(diff(paths(product, 'scripts/pr-gate-plan.py')), REQ_CURRENT, MAP)
+        self.assertEqual('resolved', mixed['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities'],
+                         ordinary['selected_gates'])
+        self.assertEqual(ordinary['selected_gates'], mixed['selected_gates'])
+
+
 class ApprovedCIMigrationTests(unittest.TestCase):
     def test_preserves_affected_ci_and_docs_without_runtime_fallback(self):
         checks = [{'id': name} for name in
