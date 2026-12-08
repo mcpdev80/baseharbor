@@ -1079,6 +1079,15 @@
       ]
     },
     {
+      "id": "source.internal_deployment_deployment_version_mismatch_go",
+      "path": "internal/deployment/deployment_version_mismatch.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
       "id": "source.internal.deployment.operator.auth.go",
       "path": "internal/deployment/operator_auth.go",
       "surfaces": [
@@ -3102,6 +3111,15 @@
     {
       "id": "source.internal_shared_version_mismatch_go",
       "path": "internal/shared/version_mismatch.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
+      "id": "source.internal_shared_writer_release_go",
+      "path": "internal/shared/writer_release.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
