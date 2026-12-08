@@ -4953,7 +4953,8 @@
         "source.internal_application_perses_lifecycle_go",
         "source.internal_metrics_perses_backend_status_go",
         "source.internal_metrics_perses_backend_status_test_go",
-        "source.cmd_baha_environment_operations_go"
+        "source.cmd_baha_environment_operations_go",
+        "source.internal_deployment_target_id_go"
       ],
       "selection_scope": "focused"
     },
@@ -5003,7 +5004,8 @@
         "source.internal_application_perses_lifecycle_go",
         "source.internal_metrics_perses_backend_status_go",
         "source.internal_metrics_perses_backend_status_test_go",
-        "source.cmd_baha_environment_operations_go"
+        "source.cmd_baha_environment_operations_go",
+        "source.internal_deployment_target_id_go"
       ],
       "selection_scope": "focused"
     },
