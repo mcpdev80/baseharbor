@@ -263,6 +263,25 @@ artifact tied to the exact base, head, and integration commit. Both stages
 use their trusted base code. This authorization is not a merge approval and
 must not use the CI-only controller-migration override on a product PR.
 
+## Choose the smallest sufficient runtime proof
+
+- Use the selected Go package or contract tests for changes that do not exercise an engine.
+- For CI planner, planner tests, and source catalog changes, start with the
+  planner, policy and CI executor regressions. Do not select Data-Capabilities
+  just because those files changed; real product paths retain their trusted
+  checks. Changes to the smoke executor itself run both candidate smoke jobs.
+- When the contract only requires that the exact candidate starts inside a Docker
+  or Podman container, bind the specific changed source to the focused native
+  `runtime-smoke` check for the relevant engine(s). The smoke runs one
+  non-networked container and checks the candidate commit. It never installs Core.
+- A smoke is not evidence for data services, lifecycle, persistence, or provider
+  capability behavior. When the contract changes such behavior, bind the smallest
+  suitable focused check; use Data-Capabilities only for data capability behavior
+  not proven by a smaller focused test.
+- Do not infer native proof from an engine name, remove existing trusted obligations
+  in an ordinary product PR, or run two jobs merely because definitions have
+  similar labels. Only deduplicate with proof they check the same contract.
+
 ## Repair check wiring in the same PR
 
 A missing typed test, missing path-to-check association, or unchanged test moved
