@@ -53,6 +53,14 @@ class RuntimeSmokeTests(unittest.TestCase):
             self.assertNotEqual(self.run_smoke("docker", **kwargs)[0].returncode, 0)
         self.assertNotEqual(self.run_smoke("unknown")[0].returncode, 0)
 
+    def test_smoke_jobs_checkout_exact_github_candidate(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for engine in ("docker", "podman"):
+            block = workflow.split(f"\n  candidate_{engine}_runtime_smoke:\n", 1)[1]
+            block = block.split("\n  candidate_", 1)[0]
+            self.assertIn("ref: " + chr(36) + "{{ github.sha }}", block)
+            self.assertIn('bash scripts/ci-pr-runtime-smoke.sh "$GITHUB_SHA"', block)
+
     def test_exact_smoke_source_only_selects_smoke(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = Path(tmp) / "paths"
