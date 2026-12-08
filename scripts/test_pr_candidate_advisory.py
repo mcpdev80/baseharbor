@@ -40,6 +40,56 @@ class CandidateGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing executable"):
             dispatch.required_gates({}, {}, [], ["new-regression"])
 
+    def test_same_pr_adds_missing_wiring_without_losing_existing_routes(self):
+        previous = descriptor()
+        proposed = descriptor()
+        proposed["paths"].append("internal/other/")
+        proposed["checks"].append({"kind": "go_test", "target": "./internal/example", "name": "TestNew"})
+        rows = dispatch.required_gates(self.load(previous), self.load(proposed), [dispatch.MANIFEST], [])
+        self.assertEqual([proposed], rows)
+        proposed["paths"] = ["internal/other/"]
+        with self.assertRaisesRegex(ValueError, "removed or changed"):
+            dispatch.required_gates(self.load(previous), self.load(proposed), [dispatch.MANIFEST], [])
+
+    def test_same_pr_repairs_exact_moved_test_but_rejects_replacement(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args], text=True,
+                                               stderr=subprocess.DEVNULL).strip()
+            git("init", "-q")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@localhost")
+            old = root / "internal/example/example_test.go"
+            new = root / "internal/other/example_test.go"
+            old.parent.mkdir(parents=True)
+            new.parent.mkdir(parents=True)
+            content = "package fixture\nimport \"testing\"\nfunc TestExact(t *testing.T) {}\n"
+            old.write_text(content)
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            old.rename(new)
+            git("add", "-A")
+            git("commit", "-qm", "relocate unchanged")
+            moved = git("rev-parse", "HEAD")
+            previous = descriptor()
+            proposed = descriptor()
+            proposed["paths"].append("internal/other/")
+            proposed["checks"][0]["target"] = "./internal/other"
+            def plan(head):
+                return dispatch.required_gates(self.load(previous), self.load(proposed),
+                                               [dispatch.MANIFEST], [], base_sha=base,
+                                               root=root, integration_sha=head)
+            self.assertEqual([proposed], plan(moved))
+            with self.assertRaisesRegex(ValueError, "removed or changed"):
+                plan(base)
+            new.write_text(content.replace("{}", "{ t.Skip() }"))
+            git("add", ".")
+            git("commit", "-qm", "modify moved test")
+            with self.assertRaisesRegex(ValueError, "removed or changed"):
+                plan(git("rev-parse", "HEAD"))
+
     def test_legacy_candidate_poller_excludes_only_trusted_executor_ids(self):
         workflow = (Path(__file__).resolve().parent.parent /
                     ".github/workflows/ci.yml").read_text()

@@ -262,3 +262,19 @@ planner sends the accepted additions to the native planner in the existing
 artifact tied to the exact base, head, and integration commit. Both stages
 use their trusted base code. This authorization is not a merge approval and
 must not use the CI-only controller-migration override on a product PR.
+
+## Repair check wiring in the same PR
+
+A missing typed test, missing path-to-check association, or unchanged test moved
+to a different verified target is repaired on the existing product branch.
+The normal candidate check job runs the repaired gate even when the changed
+manifest is the only file that selects it. No preparatory PR or extra approval
+is needed for these non-weakening changes.
+
+Additions retain the trusted paths and checks. A typed destination change is
+allowed only when the exact integrated tree contains the same test bytes at
+the new destination and the old target no longer contains that test. The
+existing workflow still requires proof that the named test ran and passed; a
+skip is not success. Trusted native executors retain precedence. Removing a
+requirement, replacing test contents under an existing check, or changing the
+protected native executor is not treated as an ordinary wiring repair.
