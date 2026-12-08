@@ -3505,13 +3505,31 @@
       "runtime_specific": true
     },
     {
-      "id": "source.cmd_baha_runtime_destroy_report_go",
-      "path": "cmd/baha/runtime_destroy_report.go",
+      "id": "source.internal_deployment_config_mutation_readpath_parity_test_go",
+      "path": "internal/deployment/config_mutation_readpath_parity_test.go",
+      "runtime_specific": true,
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
+      ]
+    },
+    {
+      "id": "source.internal_deployment_config_mutation_test_go",
+      "path": "internal/deployment/config_mutation_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_deployment_target_id_go",
+      "path": "internal/deployment/target_id.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ],
   "gates": [
