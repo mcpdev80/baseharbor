@@ -2338,14 +2338,18 @@ def _pr1927_runtime_specific_coverage(coverage, candidate_coverage,
     return adjusted
 
 
-def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None):
+def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None,
+                               approved_native_additions=None):
     """Add exact source and native associations, preserving trusted policy."""
+    kwargs = ({'approved_native_additions': approved_native_additions}
+              if approved_native_additions else {})
     return _coverage_module().additive_candidate_coverage(
-        coverage, candidate, unowned, requirements, paths)
+        coverage, candidate, unowned, requirements, paths, **kwargs)
 
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
-         context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None):
+         context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None,
+         candidate_native_minima=None):
     """Select only classified impact; leave unknown impact unresolved."""
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
@@ -2354,6 +2358,15 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
     # trusted package fallback below are eligible; catalog-owned and
     # path-specific sources remain in the native planner's normal route.
     result.setdefault('trusted_package_fallback_sources', [])
+    approved_additions = {}
+    if candidate_native_minima is not None:
+        if candidate_coverage is None:
+            raise ValueError('approved candidate native minima require candidate coverage')
+        validator = _coverage_module()
+        approved_additions = validator.approved_candidate_minima(
+            validator.load_native_source_minima(), candidate_native_minima,
+            [row['path'] for row in diff['changes'] if isinstance(row.get('path'), str)])
+        result['approved_native_minima_additions'] = approved_additions
     coverage_path = ROOT / 'pr-gate-coverage.json'
     if coverage_path.is_file():
         coverage = json.loads(coverage_path.read_text())
@@ -2431,7 +2444,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # apply only to newly registered ordinary Go test mappings.
                 coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements,
-                    candidate_sources)
+                    candidate_sources, approved_additions)
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
@@ -2683,6 +2696,8 @@ def main():
     parser.add_argument('--mapping', type=Path, default=ROOT / 'pr-gate-map-v1.json')
     parser.add_argument('--candidate-coverage', type=Path, help='Verified integration candidate catalog additions')
     parser.add_argument('--approved-ci-migration', action='store_true')
+    parser.add_argument('--approved-candidate-native-minima', type=Path,
+                        help='candidate snapshot admitted by protected exact-PR approval')
     args = parser.parse_args()
     diff = json.loads(args.diff.read_text())
     requirements = json.loads(args.requirements.read_text())
@@ -2704,7 +2719,9 @@ def main():
     result = plan(diff, requirements, mapping,
                   context_repository=context_repository,
                   context_target_branch=context_target_branch, conservative_fallback=True,
-                  candidate_coverage=candidate)
+                  candidate_coverage=candidate,
+                  candidate_native_minima=_coverage_module().load_native_source_minima(
+                      args.approved_candidate_native_minima) if args.approved_candidate_native_minima else None)
     if args.approved_ci_migration:
         result = ci_only_migration(diff, result)
     print(json.dumps(result, indent=2, sort_keys=True))
