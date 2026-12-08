@@ -113,8 +113,8 @@ func TestLoadConfigForMutationFailsClosedOnCollision(t *testing.T) {
 	}
 
 	_, _, err = LoadConfigForMutation()
-	if !errors.Is(err, ErrTargetUIDCollisionError) {
-		t.Fatalf("mutation read must fail closed on UID collision with ErrTargetUIDCollisionError: %v", err)
+	if !errors.Is(err, ErrTargetUIDCollision) {
+		t.Fatalf("mutation read must fail closed on UID collision with ErrTargetUIDCollision: %v", err)
 	}
 
 	// The collision must not have mutated the persisted configuration.

@@ -15,14 +15,10 @@ const TargetIdentityKind = "target"
 // distinct Target names to one UID, or a caller tries to assign an existing
 // UID to another name. The identity model keeps the UID canonical and the name
 // addressable, so a collision fails closed rather than silently re-binding.
+// Every collision-producing seam (the read path, the mutation read path and
+// Validate) wraps this single sentinel, so callers match the collision with
+// errors.Is regardless of how the concrete message was formatted.
 var ErrTargetUIDCollision = fmt.Errorf("target uid collision")
-
-// ErrTargetUIDCollisionError is the named form of ErrTargetUIDCollision used by
-// the collision messages produced during UID resolution (both the read and the
-// mutation read path). Naming the sentinel lets callers match the collision
-// with errors.Is through any wrapping, so a legacy configuration that collides
-// is refused identically on every seam that resolves Target UIDs.
-var ErrTargetUIDCollisionError = fmt.Errorf("target uid collision")
 
 // ValidateTargetUID enforces that a Target UID is a lowercase UUIDv4 and never
 // conflates the three distinct identity roles: the stable Target UID is a
@@ -175,7 +171,7 @@ func validateTargetUIDUniqueness(cfg Config) error {
 		}
 		uid = strings.ToLower(uid)
 		if existing, ok := seen[uid]; ok {
-			return fmt.Errorf("%w: %q and %q resolve to the same stable target uid %q", ErrTargetUIDCollisionError, existing, name, uid)
+			return fmt.Errorf("%w: %q and %q resolve to the same stable target uid %q", ErrTargetUIDCollision, existing, name, uid)
 		}
 		seen[uid] = name
 	}
