@@ -345,14 +345,159 @@ func TestShowPlanPreflightDiagnosisDoesNotPushDeployment(t *testing.T) {
 				t.Errorf("%s error should explain manifest/repository context: %s", cmd, machineErr.Message)
 			}
 
-			// Should NOT push deployment: no "apply" suggestion in Next
-			if strings.Contains(machineErr.Next, "Run 'baha app apply'") {
+			// Should NOT push deployment: no "apply" suggestion in Next.
+			// Check case-insensitively so "or run 'baha app apply'" is also caught.
+			if strings.Contains(strings.ToLower(machineErr.Next), "baha app apply") {
 				t.Errorf("%s diagnosis should not push deployment, got Next: %s", cmd, machineErr.Next)
 			}
 
 			// Should still be helpful: mention the repository manifest name
 			if !strings.Contains(machineErr.Next, "demo") && !strings.Contains(machineErr.Message, "demo") {
 				t.Errorf("%s error should help user understand available manifests, got: %s / Next: %s", cmd, machineErr.Message, machineErr.Next)
+			}
+		})
+	}
+}
+
+// TestApplyWithNameMatchingManifestNotMisreportedAsMismatch tests that when a
+// user runs `baha app apply demo` inside a repository whose manifest is also
+// named "demo" (but no deployment is registered on the target), the error does
+// NOT claim a name mismatch. The name is correct; the application simply has
+// not been deployed yet.
+func TestApplyWithNameMatchingManifestNotMisreportedAsMismatch(t *testing.T) {
+	configureTestTarget(t)
+
+	repoDir := t.TempDir()
+	manifestPath := filepath.Join(repoDir, application.RepositoryManifestName)
+	m := application.WithWorkloadComponents(
+		application.New("demo", "dev", false, false, false),
+		"demo-app",
+	)
+	mustWriteInitializedAuthoredManifest(t, manifestPath, m)
+
+	t.Chdir(repoDir)
+	t.Setenv("BASEHARBOR_ENVIRONMENT", "")
+
+	ctx := context.Background()
+
+	_, err := resolveApplication(ctx, application.DefaultStore(), []string{"demo"}, "apply")
+	if err == nil {
+		t.Fatal("expected error when applying a named app that has no registered deployment")
+	}
+
+	var machineErr *machine.Error
+	if !errors.As(err, &machineErr) {
+		t.Fatalf("expected machine.Error, got %T: %v", err, err)
+	}
+
+	// The cause must be plain not-found, NOT a name mismatch.
+	if machineErr.CauseCode == "application_name_mismatch_in_repository" {
+		t.Errorf("name %q matches the repository manifest, so the error must not claim a mismatch: %+v", "demo", machineErr)
+	}
+	if machineErr.CauseCode != "application_deployment_not_found" {
+		t.Errorf("expected application_deployment_not_found, got %q", machineErr.CauseCode)
+	}
+
+	// The message should still be informative: mention that the repository has
+	// a manifest.
+	if !strings.Contains(machineErr.Message, "repository") && !strings.Contains(machineErr.Message, "manifest") {
+		t.Errorf("error should mention the repository manifest, got: %s", machineErr.Message)
+	}
+
+	// For apply, the guidance should suggest deployment.
+	if !strings.Contains(machineErr.Next, "apply") {
+		t.Errorf("apply diagnosis should suggest deployment via apply, got Next: %s", machineErr.Next)
+	}
+
+	// Resource must include the environment when set.
+	if machineErr.Resource == "" {
+		t.Error("expected non-empty Resource in the error")
+	}
+}
+
+// TestApplyWithNameMatchingManifestAndEnvironment tests the same name-matches
+// case with an explicit environment, verifying the Resource includes it.
+func TestApplyWithNameMatchingManifestAndEnvironment(t *testing.T) {
+	configureTestTarget(t)
+
+	repoDir := t.TempDir()
+	manifestPath := filepath.Join(repoDir, application.RepositoryManifestName)
+	m := application.WithWorkloadComponents(
+		application.New("demo", "dev", false, false, false),
+		"demo-app",
+	)
+	mustWriteInitializedAuthoredManifest(t, manifestPath, m)
+
+	t.Chdir(repoDir)
+	t.Setenv("BASEHARBOR_ENVIRONMENT", "dev")
+
+	ctx := context.Background()
+
+	_, err := resolveApplication(ctx, application.DefaultStore(), []string{"demo"}, "apply")
+	if err == nil {
+		t.Fatal("expected error when applying a named app that has no registered deployment")
+	}
+
+	var machineErr *machine.Error
+	if !errors.As(err, &machineErr) {
+		t.Fatalf("expected machine.Error, got %T: %v", err, err)
+	}
+
+	// Must not claim a name mismatch.
+	if machineErr.CauseCode == "application_name_mismatch_in_repository" {
+		t.Errorf("name %q matches the manifest, must not claim mismatch: %+v", "demo", machineErr)
+	}
+
+	// Resource should include the environment.
+	if !strings.Contains(machineErr.Resource, "dev") {
+		t.Errorf("Resource should include the environment when set, got: %s", machineErr.Resource)
+	}
+
+	// Message should mention the environment.
+	if !strings.Contains(machineErr.Message, "dev") {
+		t.Errorf("Message should mention the environment, got: %s", machineErr.Message)
+	}
+}
+
+// TestShowWithNameMatchingManifestDoesNotPushDeployment verifies that
+// inspection commands (show/plan/preflight) with a name that matches the
+// repository manifest get a neutral diagnostic without suggesting deployment.
+func TestShowWithNameMatchingManifestDoesNotPushDeployment(t *testing.T) {
+	configureTestTarget(t)
+
+	repoDir := t.TempDir()
+	manifestPath := filepath.Join(repoDir, application.RepositoryManifestName)
+	m := application.WithWorkloadComponents(
+		application.New("demo", "dev", false, false, false),
+		"demo-app",
+	)
+	mustWriteInitializedAuthoredManifest(t, manifestPath, m)
+
+	t.Chdir(repoDir)
+	t.Setenv("BASEHARBOR_ENVIRONMENT", "")
+
+	ctx := context.Background()
+
+	for _, cmd := range []string{"show", "plan", "preflight"} {
+		t.Run(cmd, func(t *testing.T) {
+			_, err := resolveApplication(ctx, application.DefaultStore(), []string{"demo"}, cmd)
+			if err == nil {
+				t.Fatalf("expected error for %s with unregistered app name", cmd)
+			}
+
+			var machineErr *machine.Error
+			if !errors.As(err, &machineErr) {
+				t.Fatalf("expected machine.Error, got %T: %v", err, err)
+			}
+
+			// Must not claim a name mismatch.
+			if machineErr.CauseCode == "application_name_mismatch_in_repository" {
+				t.Errorf("%s: name matches manifest, must not claim mismatch: %+v", cmd, machineErr)
+			}
+
+			// Must NOT push deployment.
+			if strings.Contains(strings.ToLower(machineErr.Next), "baha app apply") {
+				t.Errorf("%s diagnosis should not push deployment, got Next: %s", cmd, machineErr.Next)
 			}
 		})
 	}

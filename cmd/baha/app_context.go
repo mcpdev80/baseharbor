@@ -256,18 +256,66 @@ func resolveApplicationEnvironment(ctx context.Context, _ application.Store, arg
 						return resolvedApplication{}, manifestErr
 					}
 					if manifestErr == nil {
-						// A manifest exists in the repository! Provide better diagnostics.
-						// The "Next" suggestion depends on the operation type.
-						// Only apply pushes deployment; inspection commands stay neutral.
-						nextSuggestion := fmt.Sprintf("The repository contains a manifest for %q. Pass a NAME that matches a registered application on target %q, or run 'baha app apply' if you intend to deploy the repository manifest.", selection.Manifest.Name, target.Name)
+						// A manifest exists in the repository.
+						if positionalName == selection.Manifest.Name {
+							// The name matches the repository manifest but has no
+							// registered deployment yet. This is not a mismatch: the
+							// user named the right application; it just has not been
+							// deployed on this target. Propose apply for apply and a
+							// neutral diagnostic for inspection commands.
+							var resource string
+							if environment != "" {
+								resource = target.Name + "/" + positionalName + "/" + environment
+							} else {
+								resource = target.Name + "/" + positionalName
+							}
+							var next string
+							if command == "apply" {
+								next = fmt.Sprintf("Application %q exists in the repository but has no registered deployment on target %q. Run 'baha app apply' to deploy it.", positionalName, target.Name)
+							} else {
+								next = fmt.Sprintf("Application %q exists in the repository but has no registered deployment on target %q.", positionalName, target.Name)
+							}
+							var msg string
+							if environment != "" {
+								msg = fmt.Sprintf("application %q environment %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, environment, target.Name, selection.Manifest.Name)
+							} else {
+								msg = fmt.Sprintf("application %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, target.Name, selection.Manifest.Name)
+							}
+							return resolvedApplication{}, &machine.Error{
+								Code:      machine.ErrorNotFound,
+								CauseCode: "application_deployment_not_found",
+								Message:   msg,
+								Resource:  resource,
+								Next:      next,
+							}
+						}
+						// The name differs from the repository manifest: provide
+						// name-mismatch diagnostics. The "Next" suggestion depends on
+						// the operation type. Only apply pushes deployment; inspection
+						// commands stay neutral.
+						var resource string
+						if environment != "" {
+							resource = target.Name + "/" + positionalName + "/" + environment
+						} else {
+							resource = target.Name + "/" + positionalName
+						}
+						var nextSuggestion string
 						if command == "apply" {
 							nextSuggestion = fmt.Sprintf("Run 'baha app apply' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", selection.Manifest.Name, target.Name)
+						} else {
+							nextSuggestion = fmt.Sprintf("The repository contains a manifest for %q. Pass a NAME that matches a registered application on target %q.", selection.Manifest.Name, target.Name)
+						}
+						var msg string
+						if environment != "" {
+							msg = fmt.Sprintf("application %q environment %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, environment, target.Name, selection.Manifest.Name)
+						} else {
+							msg = fmt.Sprintf("application %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, target.Name, selection.Manifest.Name)
 						}
 						return resolvedApplication{}, &machine.Error{
 							Code:      machine.ErrorNotFound,
 							CauseCode: "application_name_mismatch_in_repository",
-							Message:   fmt.Sprintf("application %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, target.Name, selection.Manifest.Name),
-							Resource:  target.Name + "/" + positionalName,
+							Message:   msg,
+							Resource:  resource,
 							Next:      nextSuggestion,
 						}
 					}
