@@ -21,6 +21,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -467,6 +468,39 @@ func TestRepositoryFixtureMandatoryNativeScopeIsPreserved(t *testing.T) {
 	}
 }
 
+// TestComposeIsolationGatePreservesApplicationScopedBackends pins the
+// compose-isolation gate's provider placement policy. The repository lifecycle
+// tests it executes prove the default destroy retains an owned SQL persistent
+// volume, which requires application-scoped PostgreSQL/Valkey. Without the
+// explicit scope policy these providers default to the shared environment
+// backend, the owned-volume inventory stays empty, and the gate fails closed on
+// unchanged develop for both runtimes. Keep it aligned with the Docker/Podman
+// lifecycle gates that run the same tests.
+func TestComposeIsolationGatePreservesApplicationScopedBackends(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "targeted-integration.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Env map[string]string `yaml:"env"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := workflow.Jobs["compose_isolation_exact"]
+	if !ok {
+		t.Fatal("compose isolation gate job is missing")
+	}
+	for _, provider := range []capability.ProviderKind{capability.ProviderPostgreSQL, capability.ProviderValkey} {
+		name := application.ProviderScopeEnv(provider)
+		if got := strings.TrimSpace(job.Env[name]); got != string(capability.ScopeApplication) {
+			t.Fatalf("compose isolation gate %s = %q, want %q", name, got, capability.ScopeApplication)
+		}
+	}
+}
+
 func TestRepositoryFixtureStateAllowsOnlyIdentityMetadata(t *testing.T) {
 	configureTestTarget(t)
 	root := t.TempDir()
@@ -755,6 +789,7 @@ func TestGuidedRepositoryRuntimeFixtureRegressionSuite(t *testing.T) {
 		{"fresh-authority-and-stale-rejection", TestRepositoryFixtureApplyUsesActualFreshAuthorityAndDoesNotRefreshStalePlan},
 		{"invalid-and-wrong-operation-rejection", TestRepositoryFixtureApplyRejectsUnknownInvalidDestructiveAndWrongOperations},
 		{"mandatory-native-eight-test-scope", TestRepositoryFixtureMandatoryNativeScopeIsPreserved},
+		{"compose-isolation-application-scoped-backends", TestComposeIsolationGatePreservesApplicationScopedBackends},
 		{"canonical-state-and-repository-material-isolation", TestRepositoryFixtureStateAllowsOnlyIdentityMetadata},
 		{"independent-unallocated-sql-cache-proposals", TestRepositoryFixtureApplyReResolvesUnallocatedSQLCacheProposal},
 		{"identifier-only-stale-diagnostic", TestRepositoryFixtureStaleDiagnosticPreservesCauseAndOnlyHashIdentifiers},

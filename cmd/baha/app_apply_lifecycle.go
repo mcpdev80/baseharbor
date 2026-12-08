@@ -525,10 +525,29 @@ func (e *applicationApplyExecution) recordVerifiedDeployment(ctx context.Context
 	if err := recordRepositoryAppliedFingerprint(ctx, e.resolved, e.files); err != nil {
 		return fmt.Errorf("record successfully applied repository desired state: %w", err)
 	}
-	status, _, err := collectResolvedApplicationStatus(ctx, e.resolved)
-	if err != nil {
-		return fmt.Errorf("observe application after convergence: %w", err)
+
+	// Poll for application readiness with a bounded timeout. Podman/Quadlet
+	// services can take longer to become ready than Docker, and the initial
+	// status check may observe services still starting up. This preserves
+	// fail-closed semantics while giving services time to complete initialization.
+	maxWait := 10 * time.Second
+	pollInterval := 500 * time.Millisecond
+	deadline := time.Now().Add(maxWait)
+
+	var status application.StatusResult
+	var err error
+
+	for time.Now().Before(deadline) {
+		status, _, err = collectResolvedApplicationStatus(ctx, e.resolved)
+		if err != nil {
+			return fmt.Errorf("observe application after convergence: %w", err)
+		}
+		if status.Ready {
+			break
+		}
+		time.Sleep(pollInterval)
 	}
+
 	if err := recordAppliedDeploymentObservation(ctx, e.resolved, e.files, observedApplicationState(status), status.Ready); err != nil {
 		return fmt.Errorf("record verified target deployment: %w", err)
 	}

@@ -19,6 +19,7 @@ const StoreVersion = 1
 
 type Document struct {
 	Version       int            `json:"version"`
+	WrittenBy     string         `json:"written_by,omitempty"`
 	Registrations []Registration `json:"registrations,omitempty"`
 }
 
@@ -46,7 +47,8 @@ func (s Store) Load() (Document, error) {
 		return Document{}, errors.New("external provider registry contains trailing data")
 	}
 	if doc.Version != StoreVersion {
-		return Document{}, shared.NewVersionMismatch("external provider registry", doc.Version, StoreVersion)
+		mismatch := shared.NewVersionMismatch("external provider registry", doc.Version, StoreVersion)
+		return Document{}, shared.WithStateWriterRelease(mismatch, doc.WrittenBy)
 	}
 	if err := validateStoreRegistrations(doc.Registrations); err != nil {
 		return Document{}, err
@@ -59,6 +61,7 @@ func (s Store) Save(doc Document) error {
 		return errors.New("external provider registry path is required")
 	}
 	doc.Version = StoreVersion
+	doc.WrittenBy = shared.WriterRelease()
 	if err := validateStoreRegistrations(doc.Registrations); err != nil {
 		return err
 	}

@@ -500,6 +500,15 @@ APPLICATION_PENDING_OWNER_REVIEWED = frozenset({
     'internal/application/provider_registry_pending.go',
     'internal/application/provider_registry_pending_test.go',
 })
+# 0428-288's external OTLP resolution fix is limited to this exact production
+# source and its paired package regression. Both execute under the application
+# package check; the trusted source catalog binds them to the existing native
+# coreless-lifecycle gates (the OTLP handoff and lifecycle tests run there).
+# Any other application path remains fail-closed below.
+APPLICATION_EXTERNAL_OTLP_RESOLUTION_FILES = frozenset({
+    'internal/application/external_provider_resolution.go',
+    'internal/application/external_provider_target_registration_test.go',
+})
 PROJECTION_CHECKS = CODE_CHECKS
 OPENBAO_CHECKS = [
     {'id': 'openbao-package-tests', 'owner': 'internal/openbao',
@@ -1463,6 +1472,15 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CLI_CHECKS)
             selected.add('atomic/docker/lifecycle')
             selected.add('atomic/podman/lifecycle')
+        elif path == 'cmd/baha/app_status_result.go':
+            # Perses backend status is exposed in local and remote application
+            # status JSON. The exact source is cataloged on both existing
+            # observability gates; keep unrelated CLI runtime sources on the
+            # fail-closed branch below.
+            area = 'cli-perses-status-observability'
+            require(CODE_CHECKS + CLI_CHECKS + CLI_PACKAGE_CHECKS)
+            selected.update(('atomic/docker/observability',
+                             'atomic/podman/observability'))
         elif path in ('cmd/baha/app_repository_integration_test.go',
                       'cmd/baha/app_workload_integration_test.go',
                       'internal/application/runtime_multi_integration_test.go'):
@@ -1532,6 +1550,16 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'capability-implementation-resolved'
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
+            selected.add('integration/static/public-contracts')
+        elif path in ('internal/capability/perses.go',
+                      'internal/capability/perses_test.go'):
+            # The exact Perses public status contract and its regression are
+            # package-level capability definitions. Their existing package
+            # tests and public-contracts gate qualify this surface; native
+            # status behavior is qualified by the cataloged application and
+            # metrics sources, not by a directory-wide capability exemption.
+            area = 'capability-perses-status-contract'
+            require(CODE_CHECKS + CAPABILITY_CHECKS)
             selected.add('integration/static/public-contracts')
         elif path == 'internal/capability/registry.go':
             # 0428-351: the provider registry version loader is qualified by
@@ -1637,6 +1665,22 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'application-perses-runtime-smoke'
             require(CODE_CHECKS)
             selected.add('atomic/docker/observability')
+        elif path == 'internal/application/perses_lifecycle.go':
+            # The lifecycle status source is cataloged on both existing data-
+            # capabilities gates. Keep this exact Perses source separate from
+            # the application/provider-resolution catch-all.
+            area = 'application-perses-status-lifecycle'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
+        elif path == 'internal/application/perses_lifecycle_test.go':
+            # The Perses lifecycle regression is cataloged on both existing
+            # observability gates, which exercise the real Docker and rootless
+            # Podman surfaces. No broader application path is exempted.
+            area = 'application-perses-lifecycle-regression'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/observability',
+                             'atomic/podman/observability'))
         elif path in ('internal/application/runtime_observability.go',
                       'internal/application/runtime_observability_trace_source_test.go'):
             # The reviewed application observability emission and source
@@ -1702,6 +1746,16 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('pending provider-owner source/test status needs exact review: ' + path)
+        elif path in APPLICATION_EXTERNAL_OTLP_RESOLUTION_FILES:
+            # 0428-288: the external OTLP target-registry resolution fix and
+            # its exact regression. Bind to the existing coreless-lifecycle
+            # integration gates, which natively execute the OTLP handoff and
+            # the coreless lifecycle tests on Docker and rootless Podman.
+            area = 'application-external-otlp-resolution'
+            require(CODE_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append('external OTLP resolution source/test status needs exact review: ' + path)
+            selected.update(CORELESS_LIFECYCLE_GATES)
         elif path in {'internal/application/manifest_validation.go',
                       'internal/application/runtime_identity_workload_test.go'}:
             # Runtime permission manifest validation is a pure application
@@ -2284,14 +2338,18 @@ def _pr1927_runtime_specific_coverage(coverage, candidate_coverage,
     return adjusted
 
 
-def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None):
+def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None,
+                               approved_native_additions=None):
     """Add exact source and native associations, preserving trusted policy."""
+    kwargs = ({'approved_native_additions': approved_native_additions}
+              if approved_native_additions else {})
     return _coverage_module().additive_candidate_coverage(
-        coverage, candidate, unowned, requirements, paths)
+        coverage, candidate, unowned, requirements, paths, **kwargs)
 
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
-         context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None):
+         context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None,
+         candidate_native_minima=None):
     """Select only classified impact; leave unknown impact unresolved."""
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
@@ -2300,6 +2358,15 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
     # trusted package fallback below are eligible; catalog-owned and
     # path-specific sources remain in the native planner's normal route.
     result.setdefault('trusted_package_fallback_sources', [])
+    approved_additions = {}
+    if candidate_native_minima is not None:
+        if candidate_coverage is None:
+            raise ValueError('approved candidate native minima require candidate coverage')
+        validator = _coverage_module()
+        approved_additions = validator.approved_candidate_minima(
+            validator.load_native_source_minima(), candidate_native_minima,
+            [row['path'] for row in diff['changes'] if isinstance(row.get('path'), str)])
+        result['approved_native_minima_additions'] = approved_additions
     coverage_path = ROOT / 'pr-gate-coverage.json'
     if coverage_path.is_file():
         coverage = json.loads(coverage_path.read_text())
@@ -2377,7 +2444,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # apply only to newly registered ordinary Go test mappings.
                 coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements,
-                    candidate_sources)
+                    candidate_sources, approved_additions)
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
@@ -2629,6 +2696,8 @@ def main():
     parser.add_argument('--mapping', type=Path, default=ROOT / 'pr-gate-map-v1.json')
     parser.add_argument('--candidate-coverage', type=Path, help='Verified integration candidate catalog additions')
     parser.add_argument('--approved-ci-migration', action='store_true')
+    parser.add_argument('--approved-candidate-native-minima', type=Path,
+                        help='candidate snapshot admitted by protected exact-PR approval')
     args = parser.parse_args()
     diff = json.loads(args.diff.read_text())
     requirements = json.loads(args.requirements.read_text())
@@ -2650,7 +2719,9 @@ def main():
     result = plan(diff, requirements, mapping,
                   context_repository=context_repository,
                   context_target_branch=context_target_branch, conservative_fallback=True,
-                  candidate_coverage=candidate)
+                  candidate_coverage=candidate,
+                  candidate_native_minima=_coverage_module().load_native_source_minima(
+                      args.approved_candidate_native_minima) if args.approved_candidate_native_minima else None)
     if args.approved_ci_migration:
         result = ci_only_migration(diff, result)
     print(json.dumps(result, indent=2, sort_keys=True))
