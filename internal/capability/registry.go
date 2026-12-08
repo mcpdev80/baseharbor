@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/mcpdev80/baseharbor/internal/shared"
 	"github.com/mcpdev80/baseharbor/internal/stableid"
 )
 
@@ -54,6 +55,7 @@ type ProviderBinding struct {
 
 type Registry struct {
 	Version   int                `json:"version"`
+	WrittenBy string             `json:"written_by,omitempty"`
 	Instances []ProviderInstance `json:"instances,omitempty"`
 	Bindings  []ProviderBinding  `json:"bindings,omitempty"`
 }
@@ -393,7 +395,8 @@ func (r *Registry) removeUnboundOwnedInstances(applicationID string) {
 
 func (r Registry) Validate() error {
 	if r.Version != RegistryVersion {
-		return fmt.Errorf("unsupported provider registry version %d", r.Version)
+		mismatch := shared.NewVersionMismatch("provider registry", r.Version, RegistryVersion)
+		return shared.WithStateWriterRelease(mismatch, r.WrittenBy)
 	}
 	seenIDs := map[string]struct{}{}
 	shared := map[string]string{}
@@ -500,6 +503,7 @@ func (s RegistryStore) Save(registry Registry) error {
 	if err := registry.Validate(); err != nil {
 		return err
 	}
+	registry.WrittenBy = shared.WriterRelease()
 	sort.Slice(registry.Instances, func(i, j int) bool { return registry.Instances[i].ID < registry.Instances[j].ID })
 	sort.Slice(registry.Bindings, func(i, j int) bool {
 		a, b := registry.Bindings[i].Resource, registry.Bindings[j].Resource

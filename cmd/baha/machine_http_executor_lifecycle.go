@@ -254,7 +254,7 @@ func (e *bahaMachineExecutor) executeHTTPApply(
 			CauseCode:   "post_apply_status_not_ready",
 			Message:     "Application apply completed but the verified application status is not READY.",
 			Resource:    status.Application,
-			Remediation: "manual/admin action required",
+			Remediation: string(machine.RemediationOperatorReview),
 			Next:        "Run doctor and resolve degraded checks before retrying.",
 		}
 	}
@@ -297,7 +297,7 @@ func (e *bahaMachineExecutor) executeHTTPUpdate(
 			CauseCode:   "recovery_choice_required",
 			Message:     "Updating an application with durable managed state requires an explicit recovery choice.",
 			Resource:    resolved.Manifest.Name,
-			Remediation: "requires operator approval",
+			Remediation: string(machine.RemediationRequiresOperatorApproval),
 			Next:        "Provide backup_password_file or explicitly set no_backup=true.",
 		}
 	}

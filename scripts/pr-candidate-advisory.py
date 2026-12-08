@@ -133,7 +133,11 @@ def main(argv=None):
         candidate_manifest = dispatch.load_manifest((root / dispatch.MANIFEST).read_text())
         changed = {row[key] for row in diff['changes']
                    for key in ('path', 'old_path', 'new_path') if key in row}
-        selected = dispatch.required_gates(base_manifest, candidate_manifest, changed, gates)
+        selected = dispatch.required_gates(
+            base_manifest, candidate_manifest, changed, gates,
+            base_sha=base_plan.get("target_base_sha", ""),
+            base_selected=base_gates, root=root,
+            integration_sha=base_plan.get("integration_sha", ""))
         workflow_jobs = sorted({check['target'] for gate in selected for check in gate['checks']
                                 if check['kind'] == 'workflow_job'})
         args.workflow_jobs.write_text(json.dumps(workflow_jobs))

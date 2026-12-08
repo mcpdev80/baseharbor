@@ -331,6 +331,155 @@ networks:
 	if _, err := os.Stat(filepath.Join(root, "baseharbor.yaml")); err != nil {
 		t.Fatalf("repository manifest not preserved: %v", err)
 	}
+
+	// 0428-288 journey: an underscore Compose service key must survive the
+	// repository authoring path as the literal runtime identity. The manifest
+	// keeps the detected logical presentation id (vector-db); preflight,
+	// materialization and the real runtime must address the raw Compose key
+	// vector_db exactly. Before the fix, exact-equality matching failed this
+	// journey with "workload service \"vector-db\" is not present in the
+	// application Compose file".
+	journeyCtx, journeyCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer journeyCancel()
+
+	// Explicit component authoring persists the literal service id verbatim:
+	// no hyphen transformation into workload.components.
+	explicitRoot := t.TempDir()
+	if err := os.Chdir(explicitRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("compose.yaml", []byte(`services:
+  vector_db:
+    image: alpine:3.22
+    command: ["sh", "-ec", "sleep infinity"]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runWithIOAsTestOperator(journeyCtx, []string{
+		"app", "init", "vectordb-explicit-ci",
+		"--workload-source", "compose:compose.yaml",
+		"--workload-component", "vector_db",
+	}, &out, &out); err != nil {
+		t.Fatalf("init vector_db workload application: %v\n%s", err, out.String())
+	}
+	explicitManifest, err := application.LoadManifestFile("baseharbor.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicitComponents := application.WorkloadComponentNames(explicitManifest)
+	if len(explicitComponents) != 1 || explicitComponents[0] != "vector_db" {
+		t.Fatalf("explicit vector_db component was transformed: %#v", explicitComponents)
+	}
+	explicitSelected, _, _, err := application.SelectedWorkloadServices(explicitRoot, explicitManifest)
+	if err != nil || len(explicitSelected) != 1 || explicitSelected[0] != "vector_db" {
+		t.Fatalf("explicit vector_db preflight: selected=%#v err=%v", explicitSelected, err)
+	}
+
+	// Detection journey: the J-Commerce reproduction path. Repository init
+	// detects the underscore Compose service and persists the logical
+	// presentation id; preflight must resolve it to the literal raw key.
+	journeyRoot := t.TempDir()
+	if err := os.Chdir(journeyRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("compose.yaml", []byte(`services:
+  vector_db:
+    image: alpine:3.22
+    command: ["sh", "-ec", "sleep infinity"]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runWithIOAsTestOperator(journeyCtx, []string{
+		"app", "init", "vectordb-journey-ci",
+		"--workload-source", "compose:compose.yaml",
+	}, &out, &out); err != nil {
+		t.Fatalf("init detected vector_db workload application: %v\n%s", err, out.String())
+	}
+	journeyManifest, err := application.LoadManifestFile("baseharbor.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if components := application.WorkloadComponentNames(journeyManifest); len(components) != 1 || components[0] != "vector-db" {
+		t.Fatalf("detected vector_db component contract changed: %#v", components)
+	}
+	selectedServices, _, _, err := application.SelectedWorkloadServices(journeyRoot, journeyManifest)
+	if err != nil {
+		t.Fatalf("vector_db preflight regressed to the legacy failure: %v", err)
+	}
+	if len(selectedServices) != 1 || selectedServices[0] != "vector_db" {
+		t.Fatalf("preflight did not preserve the literal Compose key: %#v", selectedServices)
+	}
+
+	// Negative: a genuinely absent service still fails closed with the exact
+	// legacy error; the fix only unblocked the canonical-equivalent pair.
+	absentManifest := application.WithWorkloadComponents(journeyManifest, "analytics_db")
+	_, _, _, err = application.SelectedWorkloadServices(journeyRoot, absentManifest)
+	if err == nil || !strings.Contains(err.Error(), `workload service "analytics_db" is not present in the application Compose file`) {
+		t.Fatalf("absent service preflight did not fail closed with the legacy error: %v", err)
+	}
+
+	// Real apply/probe/teardown path on exactly the raw-key service.
+	out.Reset()
+	if err := runRepositoryFixtureApply(journeyCtx, []string{"app", "apply"}, &out); err != nil {
+		t.Fatalf("apply vector_db journey application: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "workload") {
+		t.Fatalf("vector_db apply did not report workload readiness:\n%s", out.String())
+	}
+	journeyResolved, err := resolveApplication(journeyCtx, application.Store{}, nil, "vector_db journey verification")
+	if err != nil {
+		t.Fatal(err)
+	}
+	journeyFiles, err := application.ExistingRuntimeFiles(journeyResolved.Store, journeyResolved.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journeyWorkload, found, err := application.MaterializeWorkload(journeyRoot, journeyResolved.Manifest, journeyFiles)
+	if err != nil || !found {
+		t.Fatalf("materialize vector_db journey: found=%v err=%v", found, err)
+	}
+	overrideText, err := os.ReadFile(journeyWorkload.Override)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(overrideText), "vector_db") || strings.Contains(string(overrideText), "vector-db") {
+		t.Fatalf("materialized override lost the literal vector_db key:\n%s", string(overrideText))
+	}
+	journeyComposeFiles := []string{journeyWorkload.Compose, journeyWorkload.Override}
+	probe, err = compose.ExecProjectFiles(journeyCtx, journeyWorkload.Project, journeyRoot, "vector_db", journeyComposeFiles, "sh", "-ec", `echo ok`)
+	if err != nil || strings.TrimSpace(probe) != "ok" {
+		t.Fatalf("vector_db runtime probe failed: result=%q err=%v", probe, err)
+	}
+
+	out.Reset()
+	if err := stopSelectiveApplicationWithConsent(journeyCtx, &out); err != nil {
+		t.Fatalf("down vector_db journey application: %v\n%s", err, out.String())
+	}
+	running, err = compose.RunningServicesProjectFiles(journeyCtx, journeyWorkload.Project, journeyRoot, journeyComposeFiles...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(running) != 0 {
+		t.Fatalf("vector_db journey services remain after down: %v", running)
+	}
+	out.Reset()
+	if err := destroySelectiveApplicationWithConsent(journeyCtx); err != nil {
+		t.Fatalf("destroy vector_db journey application: %v\n%s", err, out.String())
+	}
+	containers, err = compose.ListRuntimeContainers(journeyCtx)
+	if err != nil {
+		t.Fatal("inspect vector_db journey retirement", err)
+	}
+	for _, container := range containers {
+		if container.Project == journeyWorkload.Project {
+			t.Fatalf("vector_db journey container remains after retirement: state=%s running=%t", container.State, container.Running)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(journeyRoot, "baseharbor.yaml")); err != nil {
+		t.Fatalf("vector_db journey manifest not preserved: %v", err)
+	}
 }
 
 // TestRepositoryComposePinnedWorkloadLifecycleInCI proves 0427-128 on the native

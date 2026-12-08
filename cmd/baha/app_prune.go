@@ -110,7 +110,7 @@ func executeApplicationPruneResolved(ctx context.Context, store application.Stor
 			Message:     "source repository for " + resolved.ResourceLabel() + " is still present",
 			Resource:    resolved.ResourceLabel(),
 			Next:        "The deployment is recoverable: run it through the lifecycle command (e.g. 'baha up' or 'baha app destroy'), not prune.",
-			Remediation: "operator_review",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 
@@ -124,7 +124,7 @@ func executeApplicationPruneResolved(ctx context.Context, store application.Stor
 			Message:     resolved.ResourceLabel() + " has an applied intent snapshot",
 			Resource:    resolved.ResourceLabel(),
 			Next:        "This is a real deployment: use 'baha app destroy' to retire it, not prune.",
-			Remediation: "operator_review",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 
@@ -156,7 +156,7 @@ func executeApplicationPruneResolved(ctx context.Context, store application.Stor
 				Message:     "resolved identity no longer matches the authorized deployment for " + resolved.ResourceLabel(),
 				Resource:    resolved.ResourceLabel(),
 				Next:        "The deployment record changed between authorization and deletion; re-run to authorize the current record.",
-				Remediation: "operator_review",
+				Remediation: string(machine.RemediationOperatorReview),
 			}
 		}
 		if err := deployment.DeleteDeploymentRecord(*authorizedIdentity); err != nil {
@@ -209,7 +209,7 @@ func pruneDeletionError(resolved resolvedApplication, err error) *machine.Error 
 		Message:     fmt.Sprintf("remove dangling deployment record %s: %v", resource, err),
 		Resource:    resource,
 		Next:        "Re-run to retry; if the record changed between authorization and deletion the cause is IDENTITY_DRIFT.",
-		Remediation: "operator_review",
+		Remediation: string(machine.RemediationOperatorReview),
 	}
 }
 
@@ -246,7 +246,7 @@ func deletionGuard(resolved resolvedApplication) error {
 			Message:     "source repository for " + resolved.ResourceLabel() + " is still present",
 			Resource:    resolved.ResourceLabel(),
 			Next:        "The deployment is recoverable: run it through the lifecycle command (e.g. 'baha up' or 'baha app destroy'), not prune.",
-			Remediation: "operator_review",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 	// An applied intent snapshot is a real deployment that an owner command must
@@ -258,7 +258,7 @@ func deletionGuard(resolved resolvedApplication) error {
 			Message:     resolved.ResourceLabel() + " has an applied intent snapshot",
 			Resource:    resolved.ResourceLabel(),
 			Next:        "This is a real deployment: use 'baha app destroy' to retire it, not prune.",
-			Remediation: "operator_review",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 	return nil
@@ -375,7 +375,7 @@ func resolvePruneByName(ctx context.Context, name string) (resolvedApplication, 
 			Message:     fmt.Sprintf("application %q has multiple registered deployments on target %q: %v", name, target.Name, strings.Join(perEnvironment, "; ")),
 			Resource:    target.Name + "/" + name,
 			Next:        "baha app prune refuses an ambiguous name until it selects exactly one deployment; inspect 'baha app list --all-targets' to see the matches.",
-			Remediation: "operator_review",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 	return prunedResolved(target, targetRoot, matches[0]), nil

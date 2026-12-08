@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	"github.com/mcpdev80/baseharbor/internal/preflight"
@@ -408,11 +410,21 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	}
 	// destroy takes priority over concurrent up/apply so it cannot be starved
 	// by a continuous stream of writers on the same target.
-	unlock, err := lockApplicationTargetLifecycle(execution.resolved, true)
+	unlock, err := lockApplicationDestroyLifecycle(execution.resolved, execution.fullReset)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	if execution.fullReset {
+		completed, err := applicationDestroyAuditCompletesNoRecord(ctx, execution)
+		if err != nil {
+			return err
+		}
+		if completed {
+			fmt.Fprintln(out, "Application already destroyed. No changes were made.")
+			return nil
+		}
+	}
 	if !execution.fullReset {
 		return execution.retireRuntimePreservingData(ctx, out)
 	}
@@ -432,7 +444,18 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 		if err := execution.removeApplicationState(); err != nil {
 			return err
 		}
-		return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "never delivered; local state removed", "never-deployed application and its BaseHarbor registration were permanently removed")
+		if err := recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "never delivered; local state removed", "never-deployed application and its BaseHarbor registration were permanently removed"); err != nil {
+			return err
+		}
+		// The never-delivered proof is an ownership witness until both the
+		// full-reset cleanup and its durable success audit have completed. This
+		// branch holds the Target-wide lifecycle lock because no deployment
+		// record exists, so another registration cannot race this exact proof.
+		if err := deployment.ConsumeNeverDeliveredProof(execution.resolved.DeploymentIdentity); err != nil {
+			return fmt.Errorf("application was fully reset but never-delivered proof cleanup failed: %w", err)
+		}
+		removeEmptyNeverDeliveredDir(execution.resolved.TargetStateRoot, execution.resolved.DeploymentIdentity.ApplicationID)
+		return nil
 	}
 	initialPlan, err := buildApplicationDestructionPlan(ctx, execution.resolved, true)
 	if err != nil {
@@ -477,6 +500,15 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	if err := execution.assertSelectionResolvedIdentity(); err != nil {
 		return err
 	}
+	if !execution.incompleteInventory {
+		// Plan and preflight are read-only. Repeat the ownership proof only
+		// after exact destruction consent, while the target lifecycle lock is
+		// held, then reclaim verified never-realized owners under the registry
+		// store lock before any runtime or provider cleanup begins.
+		if err := reconcileRetainedApplicationProviderOwnership(ctx, execution.resolved, true); err != nil {
+			return err
+		}
+	}
 	if err := execution.cleanupDevelopmentCanonicalRoutes(ctx); err != nil {
 		return err
 	}
@@ -495,6 +527,28 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	}
 	if err := execution.removeApplicationState(); err != nil {
 		return err
+	}
+	if !execution.incompleteInventory && retireProviders {
+		registryPath := filepath.Join(execution.resolved.TargetStateRoot, "provider-registry.json")
+		if _, registryErr := loadRequiredProviderRegistry(registryPath); registryErr == nil {
+			return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "full cleanup verified", "all selected application runtime and provider resources removed; application state and deployment registration removed")
+		} else if !errors.Is(registryErr, os.ErrNotExist) {
+			return fmt.Errorf("verify application cleanup receipt: %w", registryErr)
+		}
+		// A missing registry does not retroactively fail the completed destroy,
+		// but it cannot authorize a later no-op receipt either.
+		return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
+	}
+	if !execution.incompleteInventory || destructionPlan.unmaterializedApplyFallback {
+		absent, verifyErr := applicationDestroyCurrentOwnersAbsent(ctx, execution.resolved)
+		if verifyErr != nil && !errors.Is(verifyErr, os.ErrNotExist) {
+			if !execution.incompleteInventory {
+				return fmt.Errorf("verify application cleanup receipt: %w", verifyErr)
+			}
+		}
+		if verifyErr == nil && absent {
+			return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", applicationDestroyReceiptVerification, applicationDestroyReceiptDetail)
+		}
 	}
 	return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
 }
@@ -529,6 +583,25 @@ func parseDestroyArgs(args []string) (string, bool, bool, error) {
 		}
 	}
 	return name, confirmed, fullReset, nil
+}
+
+// removeEmptyNeverDeliveredDir uses the already resolved, proof-validated
+// owner path. It removes only the directory after ConsumeNeverDeliveredProof
+// has removed that owner's proof file.
+func removeEmptyNeverDeliveredDir(targetStateRoot, applicationID string) {
+	if targetStateRoot == "" || applicationID == "" {
+		return
+	}
+	dir := filepath.Join(targetStateRoot, "never-delivered", applicationID)
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		return
+	}
+	_ = os.Remove(dir)
 }
 
 func openBaoDestroyScopeRequired(state openbao.State) (bool, error) {

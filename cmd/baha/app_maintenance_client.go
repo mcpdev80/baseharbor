@@ -677,7 +677,7 @@ func applicationMaintenanceRecoveryChoiceRequired(resolved resolvedApplication) 
 		CauseCode:   "recovery_choice_required",
 		Message:     "Updating an application with durable managed state requires an explicit recovery choice.",
 		Resource:    resolved.Manifest.Name,
-		Remediation: "requires operator approval",
+		Remediation: string(machine.RemediationRequiresOperatorApproval),
 		Next:        "Provide --password-file for an encrypted recovery point or set --no-backup to accept the risk explicitly.",
 	}
 }
@@ -688,7 +688,7 @@ func applicationMaintenanceApprovalRequired(resolved resolvedApplication, operat
 		CauseCode:   "destructive_approval_required",
 		Message:     fmt.Sprintf("Maintenance operation %s is destructive and requires explicit approval.", operation),
 		Resource:    resolved.Manifest.Name,
-		Remediation: "requires operator approval",
+		Remediation: string(machine.RemediationRequiresOperatorApproval),
 		Next:        "Re-submit with --yes after reviewing the concrete consequence plan.",
 	}
 }

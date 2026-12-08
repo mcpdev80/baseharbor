@@ -15,6 +15,16 @@ spec.loader.exec_module(integration)
 
 
 class ContractCheckTests(unittest.TestCase):
+    def test_runtime_candidate_survives_skipped_optional_ancestors_but_requires_source(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        workflow = (root / '.github/workflows/pre-release.yml').read_text()
+        job = workflow.split('  runtime_candidate:\n', 1)[1].split('\n    runs-on:', 1)[0]
+        self.assertIn('always()', job)
+        self.assertIn('!cancelled()', job)
+        self.assertIn("needs.source.result == 'success'", job)
+        self.assertIn('heavy_docker_execute_count', job)
+        self.assertIn('heavy_podman_execute_count', job)
+
     def test_coreless_baseline_test_anchor_is_bound_to_both_runtime_executors(self):
         anchors = {
             'cmd/baha/app_backend_selective_runtime_test.go':
