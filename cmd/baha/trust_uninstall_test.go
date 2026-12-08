@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,6 +112,32 @@ func TestTrustUninstallWizardDeclinePreservesOwnedState(t *testing.T) {
 	}
 }
 
+// trustEOFOutcomeProblem is test-only. Both the real command tests and the
+// synthetic negative controls use the same acceptance predicate.
+func trustEOFOutcomeProblem(runErr error, output, prompt string, stateErr error, stateUnchanged bool) string {
+	switch {
+	case runErr != nil:
+		return "unexpected error instead of clean EOF abort"
+	case !strings.Contains(prompt, "[y/N]: "):
+		return "interactive prompt was not reached"
+	case !strings.Contains(output, "Host trust unchanged."):
+		return "clean EOF abort notice missing"
+	case stateErr != nil || !stateUnchanged:
+		return "host trust ownership changed after EOF"
+	}
+	return ""
+}
+
+func assertTrustEOFOutcome(t *testing.T, runErr error, out, errOut *bytes.Buffer, root, original string) {
+	t.Helper()
+	got, stateErr := os.ReadFile(filepath.Join(root, "host-trust.json"))
+	if problem := trustEOFOutcomeProblem(runErr, out.String(), errOut.String(), stateErr,
+		bytes.Equal(got, []byte(original))); problem != "" {
+		t.Fatalf("%s (command error: %v; state read error: %v; output: %q; prompt: %q)",
+			problem, runErr, stateErr, out.String(), errOut.String())
+	}
+}
+
 // TestTrustUninstallPromptUnterminatedAffirmativeEOFRejects covers the BF-26
 // restbefund: an aborted affirmative such as "y" WITHOUT a trailing newline
 // yields bufio Reader.ReadString '\n' as ("y", io.EOF). The reader must treat
@@ -134,19 +161,8 @@ func TestTrustUninstallPromptUnterminatedAffirmativeEOFRejects(t *testing.T) {
 	guidedTrustInput = strings.NewReader("y") // no newline -> EOF with partial "y"
 	defer func() { guidedTrustInput = saved }()
 	var out, errOut bytes.Buffer
-	if err := trustUninstallCommand().Run(testOperatorContext(context.Background()), nil, &out, &errOut); err != nil {
-		t.Fatalf("EOF surfaced raw read error instead of clean abort: %v", err)
-	}
-	errOutStr := errOut.String()
-	if !strings.Contains(errOutStr, "[y/N]: ") {
-		t.Fatalf("EOF abort path not taken: removal prompt not shown: %s", errOutStr)
-	}
-	if !strings.Contains(out.String(), "Host trust unchanged.") {
-		t.Fatalf("EOF did not abort cleanly, abort notice missing: %s", out.String())
-	}
-	if _, err := os.Stat(filepath.Join(root, "host-trust.json")); err != nil {
-		t.Fatalf("aborted affirmative removed host trust ownership: %v", err)
-	}
+	runErr := trustUninstallCommand().Run(testOperatorContext(context.Background()), nil, &out, &errOut)
+	assertTrustEOFOutcome(t, runErr, &out, &errOut, root, record)
 }
 
 // TestTrustUninstallPromptEOFRejects covers reines EOF / Strg-D at the prompt:
@@ -163,14 +179,29 @@ func TestTrustUninstallPromptEOFRejects(t *testing.T) {
 	guidedTrustInput = strings.NewReader("") // immediate EOF
 	defer func() { guidedTrustInput = saved }()
 	var out, errOut bytes.Buffer
-	if err := trustUninstallCommand().Run(testOperatorContext(context.Background()), nil, &out, &errOut); err != nil {
-		t.Fatalf("EOF surfaced raw read error instead of clean abort: %v", err)
-	}
-	if !strings.Contains(out.String(), "Host trust unchanged.") {
-		t.Fatalf("missing clean EOF abort notice: %s", out.String())
-	}
-	if _, err := os.Stat(filepath.Join(root, "host-trust.json")); err != nil {
-		t.Fatalf("EOF abort mutated host trust ownership: %v", err)
+	runErr := trustUninstallCommand().Run(testOperatorContext(context.Background()), nil, &out, &errOut)
+	assertTrustEOFOutcome(t, runErr, &out, &errOut, root, record)
+
+	// Keep the counterexamples in this same hosted shard. These are synthetic
+	// observations, not mutations of the command or its authorization.
+	for _, tc := range []struct {
+		name      string
+		runErr    error
+		output    string
+		prompt    string
+		unchanged bool
+		want      string
+	}{
+		{"rejects-unrelated-error", errors.New("synthetic unrelated error"), "Host trust unchanged.", "[y/N]: ", true, "unexpected error instead of clean EOF abort"},
+		{"rejects-unreached-prompt", nil, "Host trust unchanged.", "", true, "interactive prompt was not reached"},
+		{"rejects-missing-abort-notice", nil, "", "[y/N]: ", true, "clean EOF abort notice missing"},
+		{"rejects-changed-state", nil, "Host trust unchanged.", "[y/N]: ", false, "host trust ownership changed after EOF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := trustEOFOutcomeProblem(tc.runErr, tc.output, tc.prompt, nil, tc.unchanged); got != tc.want {
+				t.Fatalf("negative control: got %q; want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -238,17 +269,6 @@ func TestTrustUninstallPromptEOFAbortsCleanly(t *testing.T) {
 	guidedTrustInput = strings.NewReader("") // immediate EOF / Strg-D
 	defer func() { guidedTrustInput = saved }()
 	var out, errOut bytes.Buffer
-	if err := trustUninstallCommand().Run(testOperatorContext(context.Background()), nil, &out, &errOut); err != nil {
-		t.Fatalf("EOF surfaced raw read error instead of clean abort: %v", err)
-	}
-	errOutStr := errOut.String()
-	if !strings.Contains(errOutStr, "[y/N]: ") {
-		t.Fatalf("EOF abort path not taken: removal prompt not shown: %s", errOutStr)
-	}
-	if !strings.Contains(out.String(), "Host trust unchanged.") {
-		t.Fatalf("EOF did not abort cleanly, abort notice missing: %s", out.String())
-	}
-	if _, err := os.Stat(filepath.Join(root, "host-trust.json")); err != nil {
-		t.Fatalf("EOF abort mutated host trust ownership: %v", err)
-	}
+	runErr := trustUninstallCommand().Run(testOperatorContext(context.Background()), nil, &out, &errOut)
+	assertTrustEOFOutcome(t, runErr, &out, &errOut, root, record)
 }
