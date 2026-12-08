@@ -77,6 +77,8 @@
     "gate.mcp",
     "gate.mongodb-runtime",
     "gate.observability",
+    "gate.docker-runtime-smoke",
+    "gate.podman-runtime-smoke",
     "gate.perses-runtime-smoke",
     "gate.policy",
     "gate.rabbitmq-runtime",
@@ -155,6 +157,15 @@
     }
   ],
   "components": [
+    {
+      "id": "source.ci.pr-runtime-smoke",
+      "path": "scripts/ci-pr-runtime-smoke.sh",
+      "surfaces": [
+        "gate.docker-runtime-smoke",
+        "gate.podman-runtime-smoke"
+      ],
+      "runtime_specific": true
+    },
     {
       "id": "source.cmd_baha_app_status_collect_go",
       "path": "cmd/baha/app_status_collect.go",
@@ -4806,6 +4817,20 @@
     }
   ],
   "native_checks": [
+    {
+      "id": "native/docker/runtime-smoke",
+      "runtime": "docker",
+      "covers": ["gate.docker-runtime-smoke"],
+      "source_components": ["source.ci.pr-runtime-smoke"],
+      "selection_scope": "focused"
+    },
+    {
+      "id": "native/podman/runtime-smoke",
+      "runtime": "podman",
+      "covers": ["gate.podman-runtime-smoke"],
+      "source_components": ["source.ci.pr-runtime-smoke"],
+      "selection_scope": "focused"
+    },
     {
       "id": "native/podman/installation-destroy",
       "runtime": "podman",

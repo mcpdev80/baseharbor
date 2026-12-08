@@ -1,0 +1,69 @@
+"""Contract tests for the smallest runtime proof, without requiring an engine."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SHA = "a" * 40
+
+
+class RuntimeSmokeTests(unittest.TestCase):
+    def run_smoke(self, runtime, *, actual=SHA, return_code=0):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "go").write_text('#!/bin/sh\nexit 0\n')
+            stub = root / runtime
+            stub.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$SMOKE_LOG"\n'
+                'case "$1" in\n'
+                'pull) exit 0;;\n'
+                'image) printf "%s\\n" "alpine@sha256:' + "b" * 64 + '";;\n'
+                'run) printf "%s\\n" "$SMOKE_VERSION"; exit "$SMOKE_EXIT";;\n'
+                '*) exit 7;;\nesac\n'
+            )
+            for p in (root / "go", stub):
+                p.chmod(0o700)
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/ci-pr-runtime-smoke.sh"), SHA],
+                cwd=ROOT, capture_output=True, text=True, timeout=10,
+                env=dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}',
+                         RUNNER_TEMP=tmp, BASEHARBOR_TEST_RUNTIME=runtime,
+                         SMOKE_LOG=str(root / "calls"),
+                         SMOKE_VERSION=json.dumps({"commit": actual}),
+                         SMOKE_EXIT=str(return_code)),
+            )
+            calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
+            return result, calls
+
+    def test_both_engines_run_one_exact_binary_without_network(self):
+        for runtime in ("docker", "podman"):
+            with self.subTest(runtime=runtime):
+                result, calls = self.run_smoke(runtime)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([x.split()[0] for x in calls], ["pull", "image", "run"])
+                self.assertIn("--rm --network=none --cap-drop=ALL", calls[-1])
+                self.assertIn(":/baha:ro", calls[-1])
+                self.assertTrue(calls[-1].endswith("/baha version -o json"))
+
+    def test_wrong_candidate_and_engine_failure_fail_closed(self):
+        for kwargs in ({"actual": "b" * 40}, {"return_code": 9}):
+            self.assertNotEqual(self.run_smoke("docker", **kwargs)[0].returncode, 0)
+        self.assertNotEqual(self.run_smoke("unknown")[0].returncode, 0)
+
+    def test_exact_smoke_source_only_selects_smoke(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = Path(tmp) / "paths"
+            paths.write_text("scripts/ci-pr-runtime-smoke.sh\n")
+            result = subprocess.check_output(
+                ["python3", "-B", "scripts/pr-native-gate-plan.py",
+                 "--changed-paths-file", str(paths)], cwd=ROOT, text=True,
+            )
+        self.assertEqual([r["id"] for r in json.loads(result)["include"]],
+                         ["native/docker/runtime-smoke", "native/podman/runtime-smoke"])
+
+
+if __name__ == "__main__":
+    unittest.main()
