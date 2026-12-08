@@ -86,7 +86,7 @@ func runtimeDownWithResult(parent context.Context, out io.Writer) (controlPlaneS
 	var receiptErr error
 	result.ProviderChangeResult, receiptErr = application.RecordProviderImpactScopeResult(plan.Scope, owner, nil)
 	if err != nil || !verified || receiptErr != nil || !result.Runtime.Verified {
-		return result, &machine.Error{Code: machine.ErrorConflict, CauseCode: "control_plane_stop_partial", Message: "Core stop is incomplete; inspect the actual services and retained recovery ownership before retrying.", Details: result, Cause: errors.Join(err, receiptErr)}
+		return result, &machine.Error{Code: machine.ErrorConflict, CauseCode: "control_plane_stop_partial", Message: "Core stop is incomplete; inspect the actual services and retained recovery ownership before retrying.", Next: "Inspect the actual services and retained recovery owners in Details, then retry 'baha control-plane stop'; retained data is never removed by a stop.", Details: result, Cause: errors.Join(err, receiptErr)}
 	}
 	result.State = "stopped"
 	return result, nil

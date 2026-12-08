@@ -73,6 +73,14 @@ func removeExternalProviderWithImpact(ctx context.Context, id string, in io.Read
 	return result, nil
 }
 
+// providerExternalRemovalConsumerAuthorityError is the ownership-conflict
+// refusal of the external-provider removal guard, extracted as a pure
+// constructor so the F7 surface regression pins its actionable contract
+// directly instead of only through the source scan.
+func providerExternalRemovalConsumerAuthorityError() error {
+	return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "provider_consumer_authority_unverifiable", Message: "An affected provider consumer has no verified application/environment authority.", Next: "Inspect the consumer registrations on the Target and re-run 'baha provider remove' once every affected consumer resolves to an application/environment authority; ambiguous ownership is never inferred."}
+}
+
 func authorizeExternalProviderRemovalScope(ctx context.Context, scope application.ProviderImpactScope) error {
 	// The existing global registration owner contains no tenant ownership.
 	// A tenant role cannot manufacture authority over that global record.
@@ -85,7 +93,7 @@ func authorizeExternalProviderRemovalScope(ctx context.Context, scope applicatio
 			for _, function := range impact.Functions {
 				parts := strings.Split(function.Consumer, "/")
 				if len(parts) != 3 || parts[0] != "application" || parts[2] == "" {
-					return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "provider_consumer_authority_unverifiable", Message: "An affected provider consumer has no verified application/environment authority."}
+					return providerExternalRemovalConsumerAuthorityError()
 				}
 				key := target.Target + "/" + function.Consumer
 				if seen[key] {

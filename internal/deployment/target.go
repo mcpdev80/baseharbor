@@ -12,6 +12,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/apierror"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 	"github.com/mcpdev80/baseharbor/internal/targetaccess"
 	"go.yaml.in/yaml/v3"
 )
@@ -108,6 +109,7 @@ type PromptConfig struct {
 
 type Config struct {
 	Version       int                         `yaml:"version" json:"version"`
+	WrittenBy     string                      `yaml:"written_by,omitempty" json:"written_by,omitempty"`
 	DefaultTarget string                      `yaml:"default-target,omitempty" json:"default_target,omitempty"`
 	Access        map[string]AccessDefinition `yaml:"access,omitempty" json:"access,omitempty"`
 	Targets       map[string]TargetDefinition `yaml:"targets,omitempty" json:"targets,omitempty"`
@@ -329,7 +331,7 @@ func decodeConfig(data []byte) (Config, error) {
 		return Config{}, fmt.Errorf("parse BaseHarbor config: %w", err)
 	}
 	if cfg.Version != ConfigVersion {
-		return Config{}, fmt.Errorf("unsupported BaseHarbor config version %d", cfg.Version)
+		return Config{}, cfg.versionMismatch()
 	}
 	if cfg.Access == nil {
 		cfg.Access = map[string]AccessDefinition{}
@@ -343,6 +345,11 @@ func decodeConfig(data []byte) (Config, error) {
 	return cfg, nil
 }
 
+func (c Config) versionMismatch() error {
+	mismatch := shared.NewVersionMismatch("BaseHarbor config", c.Version, ConfigVersion)
+	return shared.WithStateWriterRelease(mismatch, c.WrittenBy)
+}
+
 func (c Config) Save() error {
 	return c.saveWithExpected(nil, false)
 }
@@ -354,6 +361,7 @@ func (c Config) saveAt(path string, revalidate func() error) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
+	c.WrittenBy = shared.WriterRelease()
 	data, err := yaml.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("encode BaseHarbor config: %w", err)
@@ -395,7 +403,7 @@ func (c Config) saveAt(path string, revalidate func() error) error {
 
 func (c Config) Validate() error {
 	if c.Version != ConfigVersion {
-		return fmt.Errorf("unsupported BaseHarbor config version %d", c.Version)
+		return c.versionMismatch()
 	}
 	for name, access := range c.Access {
 		if err := ValidateTargetName(name); err != nil {

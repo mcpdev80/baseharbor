@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 const (
@@ -19,6 +21,7 @@ var ErrNoUpdateMetadata = errors.New("no application update metadata recorded")
 
 type UpdateMetadata struct {
 	Version         int       `json:"version"`
+	WrittenBy       string    `json:"written_by,omitempty"`
 	Application     string    `json:"application"`
 	Environment     string    `json:"environment"`
 	UpdatedAt       time.Time `json:"updated_at"`
@@ -33,7 +36,8 @@ type UpdateMetadata struct {
 
 func (m UpdateMetadata) Validate() error {
 	if m.Version != LastUpdateMetadataVersion {
-		return fmt.Errorf("unsupported update metadata version %d", m.Version)
+		mismatch := shared.NewVersionMismatch("update metadata", m.Version, LastUpdateMetadataVersion)
+		return shared.WithStateWriterRelease(mismatch, m.WrittenBy)
 	}
 	if err := validateSlug("application name", m.Application); err != nil {
 		return err
@@ -68,6 +72,7 @@ func (s Store) RecordLastUpdate(metadata UpdateMetadata) error {
 	if err := metadata.Validate(); err != nil {
 		return err
 	}
+	metadata.WrittenBy = shared.WriterRelease()
 	appDir := filepath.Join(s.Root, metadata.Application)
 	if err := os.MkdirAll(appDir, 0o700); err != nil {
 		return fmt.Errorf("create application state directory for update metadata: %w", err)

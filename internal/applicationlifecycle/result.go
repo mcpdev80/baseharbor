@@ -46,7 +46,7 @@ func RequireApproval(operation string, approved bool) error {
 		Code:        machine.ErrorApprovalRequired,
 		CauseCode:   "explicit_approval_required",
 		Message:     "Explicit approval is required before " + operation + ".",
-		Remediation: "requires operator approval",
+		Remediation: string(machine.RemediationRequiresOperatorApproval),
 		Next:        "Retry the operation with approval=true after reviewing the destructive or risk-bearing action.",
 	}
 }

@@ -32,7 +32,7 @@ func requiredSecretInputIsTerminal(input io.Reader) bool {
 }
 
 func requiredSecretInputError(name string) error {
-	return &machine.Error{Code: machine.ErrorRequiredSecretMissing, CauseCode: "required_secret_missing", Message: "Required application secret " + name + " is missing.", Resource: name, Remediation: "requires developer input", Next: "Run 'baha app secret set " + name + "' interactively or use --stdin for automation."}
+	return &machine.Error{Code: machine.ErrorRequiredSecretMissing, CauseCode: "required_secret_missing", Message: "Required application secret " + name + " is missing.", Resource: name, Remediation: string(machine.RemediationRequiresDeveloperInput), Next: "Run 'baha app secret set " + name + "' interactively or use --stdin for automation."}
 }
 
 func appApplyCommand(store application.Store) *cli.Command {
@@ -324,7 +324,7 @@ func promptAndStoreMissingRequiredSecrets(
 			CauseCode:   "required_secret_missing",
 			Message:     "Required application secret " + missing[0].Name + " remains unresolved.",
 			Resource:    missing[0].Name,
-			Remediation: "requires developer input",
+			Remediation: string(machine.RemediationRequiresDeveloperInput),
 			Next:        "Run 'baha app secret set " + missing[0].Name + "' and retry.",
 		}
 	}
@@ -454,7 +454,6 @@ func renderRuntimeReady(term *cli.Terminal, m application.Manifest) {
 	}
 	if m.Services.Secrets {
 		term.Result("VERIFIED", "secrets", "isolated OpenBao application scope")
-		term.Result("READY", "runtime-broker", "mTLS identity verified")
 		if len(m.Secrets.Required) > 0 {
 			term.Result("VERIFIED", "required-secrets", fmt.Sprintf("%d declared secret(s) present", len(m.Secrets.Required)))
 		}

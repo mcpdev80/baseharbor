@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 // DefaultObservationMaxAge is the single, authoritative freshness bound for an
@@ -48,6 +50,7 @@ type staticPKIState struct {
 
 type managedPKIState struct {
 	Version         int       `json:"version"`
+	WrittenBy       string    `json:"written_by,omitempty"`
 	Source          PKISource `json:"source"`
 	IssuerReference string    `json:"issuer_reference"`
 	LifecycleOwner  string    `json:"lifecycle_owner"`
@@ -441,6 +444,7 @@ func ensureIssuerMaterial(ctx context.Context, issuer Issuer, policy Policy, dir
 		ServerExpiresAt: server.ExpiresAt,
 		TrustOverlap:    trustOverlap,
 	}
+	state.WrittenBy = shared.WriterRelease()
 	if requireClient {
 		state.ClientSerial = client.Serial
 		state.ClientExpiresAt = client.ExpiresAt
@@ -505,6 +509,7 @@ func RetireTLSOverlap(ctx context.Context, issuer Issuer, policy Policy, dir str
 		return fmt.Errorf("retire previous service CA: %w", err)
 	}
 	state.TrustOverlap = false
+	state.WrittenBy = shared.WriterRelease()
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
@@ -523,7 +528,8 @@ func readManagedPKIState(path string) (managedPKIState, error) {
 		return managedPKIState{}, err
 	}
 	if state.Version != 2 {
-		return managedPKIState{}, fmt.Errorf("unsupported managed PKI state version %d", state.Version)
+		mismatch := shared.NewVersionMismatch("managed PKI state", state.Version, 2)
+		return managedPKIState{}, shared.WithStateWriterRelease(mismatch, state.WrittenBy)
 	}
 	return state, nil
 }

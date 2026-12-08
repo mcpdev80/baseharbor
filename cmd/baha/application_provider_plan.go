@@ -143,7 +143,7 @@ func invalidProviderConsumerInventory(err error) error {
 			Code:        machine.ErrorOwnershipAmbiguous,
 			CauseCode:   "provider_consumer_inventory_invalid",
 			Message:     conflict.Error(),
-			Remediation: "retire the duplicate application_id registrations on the Target",
+			Remediation: string(machine.RemediationOperatorReview),
 			Next:        "Retire every colliding deployment by uuid, then verify the Target with 'baha app list': " + conflict.Error(),
 			Details:     details,
 			Cause:       err,

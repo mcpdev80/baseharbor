@@ -23,7 +23,7 @@ func remoteSetApplicationSecret(ctx context.Context, target deployment.ResolvedT
 	core, err := dialVerifiedRemoteCore(ctx, target.Name, target.RuntimeProvider, target.TenantID)
 	if err != nil {
 		return secretMutationResult{}, machine.Wrap(machine.ErrorAuthenticationFailed, err,
-			"Configure and authenticate the pinned remote Core connection for this Target.", false)
+			"Configure the pinned remote Core connection profile for this Target, then "+machine.CanonicalAuthenticationNext(), false)
 	}
 	input, err := json.Marshal(machineHTTPApplicationSecretInput{
 		Target: target.Name, Application: application, Environment: environment, Key: key,

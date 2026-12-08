@@ -65,7 +65,7 @@ func checkRequiredApplicationSecrets(
 				CauseCode:   "required_secret_missing",
 				Message:     fmt.Sprintf("Required application secret %s is missing or unusable.", status.Name),
 				Resource:    status.Name,
-				Remediation: "requires developer input",
+				Remediation: string(machine.RemediationRequiresDeveloperInput),
 				Next:        "Run 'baha app secret set " + status.Name + "' interactively or use --stdin for automation.",
 				Cause:       err,
 			}

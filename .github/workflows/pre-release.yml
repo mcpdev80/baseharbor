@@ -612,8 +612,8 @@ jobs:
     needs: source
     outputs:
       archive_sha256: ${{ steps.oci.outputs.archive_sha256 }}
-    if: inputs.qualify == true || needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count
-      != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0'
+    if: ${{ always() && !cancelled() && needs.source.result == 'success' && (inputs.qualify == true || needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count
+      != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -772,7 +772,8 @@ jobs:
   static_gates:
     name: Static · ${{ matrix.gate }}
     needs: source
-    if: ${{ needs.source.result == 'success' && needs.source.outputs.static_count != '0' }}
+    # Source can pass after the optional release snapshot was skipped.
+    if: ${{ !cancelled() && needs.source.result == 'success' && fromJSON(needs.source.outputs.static_count) > 0 }}
     strategy:
       fail-fast: false
       max-parallel: 5

@@ -409,9 +409,7 @@ func validateCoreURL(raw string) error {
 func requestNodeAuthorization(ctx context.Context, coreTarget, environment, coreURL, caFile, targetID, nodeID string, grantLifetime, certificateLifetime time.Duration) (targetenrollment.Bootstrap, error) {
 	session, err := operatorauth.LoadSession(coreTarget, environment)
 	if err != nil || !session.ValidAt(time.Now()) {
-		return targetenrollment.Bootstrap{}, machine.NewError(machine.ErrorAuthenticationFailed,
-			"node enrollment requires a valid Core operator session",
-			"Run 'baha login' for the selected Core Target/environment and retry.", false)
+		return targetenrollment.Bootstrap{}, machine.NewAuthenticationDenied("node enrollment requires a valid Core operator session")
 	}
 	client, err := nodeHTTPSClient(caFile)
 	if err != nil {
@@ -440,7 +438,7 @@ func requestNodeAuthorization(ctx context.Context, coreTarget, environment, core
 	if resp.StatusCode != http.StatusCreated {
 		return targetenrollment.Bootstrap{}, machine.NewError(machine.ErrorAuthenticationFailed,
 			fmt.Sprintf("Core rejected node enrollment authorization (HTTP %d)", resp.StatusCode),
-			"Verify operator permissions, tenant ownership and Target scope.", false)
+			"Verify operator permissions, tenant ownership and Target scope, then "+machine.CanonicalAuthenticationNext(), false)
 	}
 	var grant targetenrollment.Bootstrap
 	if json.Unmarshal(data, &grant) != nil || grant.Token == "" || grant.Nonce == "" || !grant.ExpiresAt.After(time.Now()) {

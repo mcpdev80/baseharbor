@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 // LifecycleObservation is the secret-safe, provider-neutral certificate
@@ -32,7 +34,8 @@ func InspectLifecycle(dir string) (LifecycleObservation, error) {
 			return LifecycleObservation{}, fmt.Errorf("decode managed service PKI lifecycle: %w", err)
 		}
 		if state.Version != 2 {
-			return LifecycleObservation{}, fmt.Errorf("unsupported managed PKI state version %d", state.Version)
+			mismatch := shared.NewVersionMismatch("managed service PKI state", state.Version, 2)
+			return LifecycleObservation{}, shared.WithStateWriterRelease(mismatch, state.WrittenBy)
 		}
 		source := state.Source
 		if source == "" {

@@ -20,6 +20,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/orgconfig"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 var (
@@ -54,22 +55,28 @@ func main() {
 		_ = os.Setenv("BASEHARBOR_RUNTIME_IMAGE", defaultRuntimeImage(version))
 	}
 
+	shared.SetWriterRelease(version)
 	err := runWithIO(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	if err == nil {
 		return
 	}
 	if errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "Interrupted.")
-		os.Exit(130)
+		os.Exit(cli.ResolveProcessExitCode(err))
 	}
 	if requestsJSONOutput(os.Args[1:]) && !cli.IsPresented(err) {
 		_ = writeJSON(os.Stderr, machine.ResultError(classifyMachineCLIError(err)))
-		os.Exit(cli.ExitCode(err))
+		os.Exit(cli.ResolveProcessExitCode(err))
 	}
 	formatCLIErrorVerbose(os.Stderr, err, hasVerboseArgument(os.Args[1:]))
-	os.Exit(cli.ExitCode(err))
+	os.Exit(cli.ResolveProcessExitCode(err))
 }
 
+// interruptibleProcessContext cancels the command on the first registered
+// signal. If the command returns from that cancellation, main maps
+// context.Canceled through cli.ResolveProcessExitCode to 130. If the command
+// does not return before the grace timer or another signal arrives, the handler
+// uses cli.ResolveSignalExitCode for that escalation path.
 func interruptibleProcessContext() (context.Context, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 2)
@@ -80,10 +87,7 @@ func interruptibleProcessContext() (context.Context, func()) {
 	go func() {
 		seen := false
 		for sig := range signals {
-			exitCode := 130
-			if sig == syscall.SIGTERM {
-				exitCode = 143
-			}
+			exitCode := cli.ResolveSignalExitCode(sig)
 			if !seen {
 				seen = true
 				cancel()
@@ -275,7 +279,7 @@ func formatCLIErrorVerbose(w io.Writer, err error, verbose bool) {
 	if errors.As(err, &usage) {
 		if strings.TrimSpace(usage.Hint) != "" {
 			fmt.Fprintln(w, "\nNext:")
-			fmt.Fprintf(w, "  %s\n", usage.Hint)
+			fmt.Fprintf(w, "  %s\n", strings.TrimSpace(usage.Hint))
 		}
 		return
 	}
@@ -310,7 +314,7 @@ func classifyMachineCLIError(err error) error {
 			Code:        machine.ErrorSourceMissing,
 			CauseCode:   "workspace_not_initialized",
 			Message:     "No workspace source model is configured for this application.",
-			Remediation: "initialize the application workspace source model",
+			Remediation: string(machine.RemediationRequiresDeveloperInput),
 			Next:        "Run 'baha app workspace init --source ID=REPOSITORY --component NAME=ID' and retry.",
 			Cause:       err,
 		}
@@ -320,7 +324,7 @@ func classifyMachineCLIError(err error) error {
 			Code:        machine.ErrorSourceMissing,
 			CauseCode:   "workspace_source_missing",
 			Message:     err.Error(),
-			Remediation: "map the existing local repository/worktree for the declared source identity",
+			Remediation: string(machine.RemediationRequiresDeveloperInput),
 			Next:        "Run 'baha app workspace map SOURCE PATH' and retry. BaseHarbor will not clone or mutate Git state in v0.4.18.",
 			Cause:       err,
 		}
@@ -352,6 +356,14 @@ func classifyMachineCLIError(err error) error {
 			Cause:     err,
 		}
 	}
+	// The public-default policy sentinel is deliberately wrapped together with
+	// ErrSourceUnavailable by orgconfig. Resolve that specific policy first so
+	// the broader outage arm below cannot turn a configuration denial into a
+	// retryable provider failure. The central registry owns its canonical
+	// policy code and remediation.
+	if errors.Is(err, orgconfig.ErrOrgSourceRegistryDefault) {
+		return machine.Classify(err)
+	}
 	if errors.Is(err, orgconfig.ErrSourceUnavailable) {
 		return &machine.Error{
 			Code:      machine.ErrorProviderUnavailable,
@@ -372,5 +384,17 @@ func classifyMachineCLIError(err error) error {
 	if errors.As(err, &machineErr) {
 		return classifyAppMachineError(machineErr)
 	}
-	return machine.Classify(err)
+	// The machine-command surface authenticates through the operatorauth
+	// session/authorization boundary (LoadSession, AuthorizeMachineOperation);
+	// their sentinel denials reach the CLI JSON surface only from these
+	// classified entry points. The registry in error_surface.go already maps
+	// them; error_surface_sentinel_test.go proves that reachability set.
+	classified := machine.Classify(err)
+	// Canonicalize operator-auth denials at the CLI/JSON/MCP boundary. Keeping
+	// this here preserves transport-specific guidance on machine HTTP routes.
+	if classified != nil && classified.Code == machine.ErrorAuthenticationFailed &&
+		classified.CauseCode == "operator_authentication_required" {
+		classified.Next = machine.CanonicalAuthenticationNext()
+	}
+	return classified
 }

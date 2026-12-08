@@ -10,6 +10,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 SCHEMA = "baseharbor.pr-gate-coverage/v1"
+NATIVE_MINIMA_SCHEMA = "baseharbor.pr-native-source-minima/v1"
+NATIVE_MINIMA_FILENAME = "pr-native-source-minima.json"
 SURFACE_RE = re.compile(r"^[a-z][a-z0-9_.-]*$")
 TEST_NAME_RE = re.compile(r"^Test[A-Za-z0-9_]+$")
 
@@ -160,9 +162,153 @@ def runtime_unowned(paths: list[str]) -> list[str]:
                  or path.endswith(("_native_test.go", "_integration_test.go", "_acceptance_test.go")))]
 
 
+def native_minimum_production_path(path: str) -> bool:
+    """True for an ordinary non-test production source under cmd/ or internal/.
+
+    These are the paths the additive candidate flow may register without a
+    trusted catalog row. Review finding 0428-356 requires a trusted per-source
+    native minimum for exactly this class; ordinary ``_test.go`` files stay
+    package-discovered and native-suffixed tests keep their own routing.
+    """
+    return (isinstance(path, str) and path.startswith(("cmd/", "internal/"))
+            and not path.endswith("_test.go"))
+
+
+def native_minima_default_path() -> Path:
+    """Locate the trusted native minima file for this validator instance.
+
+    The primary location is beside this validator: the repository checkout in
+    CLI mode and fixture trees in tests. Hosted CI extracts the trusted
+    validator alone into a temporary directory; there the planner runs with the
+    pinned trusted base checkout as working directory, so the same trusted
+    file resolves from ``scripts/`` beneath the cwd. A candidate tree is never
+    consulted; an unreadable or missing file fails closed at load time.
+    """
+    beside = ROOT / NATIVE_MINIMA_FILENAME
+    if beside.is_file():
+        return beside
+    return Path.cwd() / "scripts" / NATIVE_MINIMA_FILENAME
+
+
+def load_native_source_minima(path: str | Path | None = None) -> dict[str, list[str]]:
+    """Load the trusted per-source minimum mapping of native surfaces.
+
+    Owner-managed trusted data with exact production paths only — no glob or
+    pattern invariants. Candidate declarations may satisfy a minimum but never
+    shrink it. An empty ``surfaces`` list is an explicit Owner declaration that
+    the source carries no native minimum. Any malformed entry fails closed.
+    """
+    source = Path(path) if path is not None else native_minima_default_path()
+    try:
+        data = json.loads(source.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"unreadable trusted native source minima {source}: {exc}") from exc
+    if not isinstance(data, dict) or data.get("schema") != NATIVE_MINIMA_SCHEMA:
+        raise ValueError(
+            f"invalid trusted native source minima {source}: "
+            f"schema must be {NATIVE_MINIMA_SCHEMA}")
+    minima = data.get("minima")
+    if not isinstance(minima, list):
+        raise ValueError(
+            f"invalid trusted native source minima {source}: minima must be an array")
+    result: dict[str, list[str]] = {}
+    for index, entry in enumerate(minima):
+        if not isinstance(entry, dict):
+            raise ValueError(f"native source minima[{index}] must be an object")
+        entry_path = entry.get("path")
+        surfaces = entry.get("surfaces")
+        if (not isinstance(entry_path, str)
+                or not native_minimum_production_path(entry_path)
+                or any(ch in entry_path for ch in "*?[")
+                or entry_path in result):
+            raise ValueError(
+                "native source minima[%d] must name a unique ordinary production "
+                "path under cmd/ or internal/ (no _test.go, no patterns)" % index)
+        if (not isinstance(surfaces, list)
+                or any(not isinstance(surface, str) or not surface for surface in surfaces)
+                or len(surfaces) != len(set(surfaces))):
+            raise ValueError(
+                f"native source minima[{index}].surfaces must be unique non-empty strings")
+        result[entry_path] = list(surfaces)
+    return result
+
+
+def approved_candidate_minima(trusted: dict[str, list[str]], candidate: dict[str, list[str]],
+                               changed_paths: list[str]) -> dict[str, list[str]]:
+    """Allow only exact, non-empty minima for newly mapped changed sources."""
+    if any(path not in candidate or set(candidate[path]) != set(surfaces)
+           for path, surfaces in trusted.items()):
+        raise ValueError("candidate cannot remove or change trusted native minima")
+    additions = {path: surfaces for path, surfaces in candidate.items() if path not in trusted}
+    if any(path not in changed_paths or not surfaces for path, surfaces in additions.items()):
+        raise ValueError("candidate minimum must be non-empty and for a changed production source")
+    return additions
+
+
+def enforce_native_source_minimum(row: dict, merged: dict,
+                                  minima: dict[str, list[str]], *,
+                                  require_all_runtimes: bool = False) -> None:
+    """Fail closed when a newly registered production source misses its minimum.
+
+    A candidate may add a native binding but never remove a trusted minimum:
+    the declared surfaces must include every required native surface, every
+    required surface must be backed by a trusted native check, and the focused
+    native checks covering the required surfaces must actually resolve for the
+    new source after the merge.
+    """
+    path = row["path"]
+    if not native_minimum_production_path(path):
+        return
+    if path not in minima:
+        raise ValueError(
+            "missing trusted native minimum mapping for new production source "
+            + path + ": add an exact entry with its required native surfaces to "
+            "scripts/pr-native-source-minima.json before registering the source")
+    required = minima[path]
+    declared = {surface for surface in row.get("surfaces", [])
+                if isinstance(surface, str)}
+    missing = sorted(set(required) - declared)
+    if missing:
+        raise ValueError(
+            "candidate source surfaces shrink the trusted native minimum for "
+            + path + ": missing " + ", ".join(missing))
+    if not required:
+        return
+    covered = {surface for check in merged.get("native_checks", [])
+               if isinstance(check, dict)
+               for surface in check.get("covers", []) if isinstance(surface, str)}
+    unbacked = sorted(set(required) - covered)
+    if unbacked:
+        raise ValueError(
+            "trusted native minimum for " + path + " references surfaces no native "
+            "check covers: " + ", ".join(unbacked))
+    expected = {check["id"] for check in merged.get("native_checks", [])
+                if isinstance(check, dict)
+                and check.get("selection_scope", "focused") == "focused"
+                and isinstance(check.get("id"), str)
+                and set(check.get("covers", [])) & set(required)}
+    # Mirror the resolve_native_checks representative rule: a shared component
+    # uses Docker when both engine siblings cover the same minimum.
+    if not require_all_runtimes and row.get("runtime_specific") is not True:
+        for check_id in list(expected):
+            parts = check_id.split("/")
+            if len(parts) == 3 and parts[0] == "native" and parts[1] == "podman":
+                if f"native/docker/{parts[2]}" in expected:
+                    expected.discard(check_id)
+    selected = set(resolve_native_checks([path], merged))
+    omitted = sorted(expected - selected)
+    if omitted:
+        raise ValueError(
+            "candidate source omits required native check binding for " + path
+            + ": " + ", ".join(omitted))
+
+
 def additive_candidate_coverage(coverage: dict, candidate: dict,
                                 unowned: list[str], requirements: dict,
-                                changed_paths: list[str] | None = None) -> dict:
+                                changed_paths: list[str] | None = None,
+                                native_minima: dict[str, list[str]] | None = None, *,
+                                approved_native_additions: dict[str, list[str]] | None = None) -> dict:
     """Add exact changed source mappings and their native links; retain trusted policy."""
     if (not isinstance(candidate, dict) or candidate.get("schema") != coverage.get("schema")
             or candidate.get("release") != coverage.get("release")
@@ -218,6 +364,23 @@ def additive_candidate_coverage(coverage: dict, candidate: dict,
         selected, missing = resolve_covered_gates([row["path"]], merged)
         if missing or (not selected and not resolve_native_checks([row["path"]], merged)):
             raise ValueError("candidate source has no trusted focused gate: " + row["path"])
+    # Review finding 0428-356: newly registered production sources are compared
+    # against the trusted per-source native minimum. Candidate data may satisfy
+    # it but never shrink it; a missing or incomplete minimum fails closed.
+    production_additions = [row for row in added
+                            if native_minimum_production_path(row["path"])]
+    approved_native_additions = approved_native_additions or {}
+    if set(approved_native_additions) - {row["path"] for row in production_additions}:
+        raise ValueError("approved minimum has no newly registered production mapping")
+    if production_additions:
+        if native_minima is None:
+            native_minima = load_native_source_minima()
+        if native_minima.keys() & approved_native_additions.keys():
+            raise ValueError("candidate cannot overwrite trusted native minima")
+        combined = {**native_minima, **approved_native_additions}
+        for row in production_additions:
+            enforce_native_source_minimum(row, merged, combined,
+                                          require_all_runtimes=row["path"] in approved_native_additions)
     return merged
 
 
