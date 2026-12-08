@@ -3012,15 +3012,6 @@
       "runtime_specific": false
     },
     {
-      "id": "source.internal_application_state_writer_release_test_go",
-      "path": "internal/application/state_writer_release_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": false
-    },
-    {
       "id": "source.internal_application_update_metadata_go",
       "path": "internal/application/update_metadata.go",
       "surfaces": [
@@ -3032,15 +3023,6 @@
     {
       "id": "source.internal_capability_registry_go",
       "path": "internal/capability/registry.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": false
-    },
-    {
-      "id": "source.internal_capability_registry_writer_release_test_go",
-      "path": "internal/capability/registry_writer_release_test.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
