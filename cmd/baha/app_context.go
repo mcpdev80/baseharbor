@@ -234,6 +234,9 @@ func resolveApplicationEnvironment(ctx context.Context, _ application.Store, arg
 	if err != nil {
 		// If the named application wasn't found and we're inside a repository,
 		// provide a better error message that mentions the repository manifest.
+		// The suggestion is tailored to the operation: only apply gets a deployment
+		// suggestion; plan/preflight/show/status get inspection guidance without
+		// pushing deployment.
 		if positionalName != "" {
 			var machineErr *machine.Error
 			if errors.As(err, &machineErr) && machineErr.CauseCode == "application_deployment_not_found" {
@@ -243,12 +246,18 @@ func resolveApplicationEnvironment(ctx context.Context, _ application.Store, arg
 					selection, manifestErr := application.ResolveRepositoryEnvironment(cwd, environment)
 					if manifestErr == nil {
 						// A manifest exists in the repository! Provide better diagnostics.
+						// The "Next" suggestion depends on the operation type.
+						// Only apply pushes deployment; inspection commands stay neutral.
+						nextSuggestion := fmt.Sprintf("The repository contains a manifest for %q. Pass a NAME that matches a registered application on target %q, or run 'baha app apply' if you intend to deploy the repository manifest.", selection.Manifest.Name, target.Name)
+						if command == "apply" {
+							nextSuggestion = fmt.Sprintf("Run 'baha app apply' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", selection.Manifest.Name, target.Name)
+						}
 						return resolvedApplication{}, &machine.Error{
 							Code:      machine.ErrorNotFound,
 							CauseCode: "application_name_mismatch_in_repository",
 							Message:   fmt.Sprintf("application %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, target.Name, selection.Manifest.Name),
 							Resource:  target.Name + "/" + positionalName,
-							Next:      fmt.Sprintf("Run 'baha app apply' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", selection.Manifest.Name, target.Name),
+							Next:      nextSuggestion,
 						}
 					}
 				}
@@ -495,7 +504,7 @@ func resolveRegisteredApplication(ctx context.Context, target deployment.Resolve
 				CauseCode: "application_deployment_not_found",
 				Message:   fmt.Sprintf("application %q has no registered deployment on target %q", name, target.Name),
 				Resource:  target.Name + "/" + name,
-				Next:      "Run 'baha app list' to inspect registered applications, or run the command inside the application repository.",
+				Next:      applicationNotRegisteredNext(command),
 			}
 		}
 		return resolvedApplication{}, &machine.Error{
@@ -503,7 +512,7 @@ func resolveRegisteredApplication(ctx context.Context, target deployment.Resolve
 			CauseCode: "application_deployment_not_found",
 			Message:   fmt.Sprintf("application %q environment %q has no registered deployment on target %q", name, environment, target.Name),
 			Resource:  target.Name + "/" + name + "/" + environment,
-			Next:      "Run 'baha app list' to inspect registered applications and environments.",
+			Next:      applicationNotRegisteredNext(command),
 		}
 	}
 	if len(matches) > 1 {
@@ -621,6 +630,17 @@ func incompleteError(id deployment.DeploymentIdentity, causeCode, messageSuffix 
 		Remediation: string(machine.RemediationOperatorReview),
 		Cause:       cause,
 	}
+}
+
+// applicationNotRegisteredNext returns the "Next:" guidance for a
+// "no registered deployment" error. Only apply receives an explicit
+// deployment suggestion; other operations get neutral guidance that
+// describes the state without pushing deployment.
+func applicationNotRegisteredNext(command string) string {
+	if command == "apply" {
+		return "Run 'baha app list' to inspect registered applications, or run the command inside the application repository to deploy it."
+	}
+	return "Run 'baha app list' to inspect registered applications, or run the command inside the application repository."
 }
 
 func commandRequiresLiveSource(command string) bool {

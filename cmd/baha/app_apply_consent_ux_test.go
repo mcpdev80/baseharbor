@@ -76,6 +76,11 @@ func TestApplyFromRepositoryWithNameShowsBetterDiagnosis(t *testing.T) {
 	if !strings.Contains(machineErr.Next, "demo") {
 		t.Errorf("error should suggest available manifests, got Next: %s", machineErr.Next)
 	}
+
+	// Apply-specific check: the guidance should suggest deployment
+	if !strings.Contains(machineErr.Next, "apply") {
+		t.Errorf("apply diagnosis should suggest deployment via apply, got Next: %s", machineErr.Next)
+	}
 }
 
 // TestApplyWithoutNameResolvesRepositoryManifest tests the baseline behavior:
@@ -210,5 +215,68 @@ func TestApplyWithNameInsideRepositorySuggestsCorrectName(t *testing.T) {
 	// Should suggest the correct name or show what's available
 	if !strings.Contains(machineErr.Next, "demo") && !strings.Contains(machineErr.Message, "demo") {
 		t.Errorf("error should help user find correct name, got: %s / Next: %s", machineErr.Message, machineErr.Next)
+	}
+}
+
+// TestShowPlanPreflightDiagnosisDoesNotPushDeployment tests that when a user
+// runs `baha app show`, `baha app plan`, or `baha app preflight` with a name
+// that doesn't match any registered deployment, but a repository manifest
+// exists with a different name, the diagnosis does not push deployment.
+// Only apply should receive explicit deployment suggestions.
+func TestShowPlanPreflightDiagnosisDoesNotPushDeployment(t *testing.T) {
+	configureTestTarget(t)
+
+	repoDir := t.TempDir()
+	manifestPath := filepath.Join(repoDir, application.RepositoryManifestName)
+	m := application.WithWorkloadComponents(
+		application.New("demo", "dev", false, false, false),
+		"demo-app",
+	)
+	mustWriteInitializedAuthoredManifest(t, manifestPath, m)
+
+	originalDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(originalDir)
+
+	if err := os.Chdir(repoDir); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	commands := []string{"show", "plan", "preflight"}
+
+	for _, cmd := range commands {
+		t.Run(cmd, func(t *testing.T) {
+			_, err := resolveApplication(ctx, application.DefaultStore(), []string{"wrong-name"}, cmd)
+			if err == nil {
+				t.Fatalf("expected error for %s with wrong application name", cmd)
+			}
+
+			var machineErr *machine.Error
+			if !errors.As(err, &machineErr) {
+				t.Fatalf("expected machine.Error, got %T: %v", err, err)
+			}
+
+			if machineErr.Code != machine.ErrorNotFound {
+				t.Fatalf("expected ErrorNotFound for %s, got %s", cmd, machineErr.Code)
+			}
+
+			// Should mention the manifest/repository context
+			if !strings.Contains(machineErr.Message, "manifest") && !strings.Contains(machineErr.Message, "repository") {
+				t.Errorf("%s error should explain manifest/repository context: %s", cmd, machineErr.Message)
+			}
+
+			// Should NOT push deployment: no "apply" suggestion in Next
+			if strings.Contains(machineErr.Next, "Run 'baha app apply'") {
+				t.Errorf("%s diagnosis should not push deployment, got Next: %s", cmd, machineErr.Next)
+			}
+
+			// Should still be helpful: mention the repository manifest name
+			if !strings.Contains(machineErr.Next, "demo") && !strings.Contains(machineErr.Message, "demo") {
+				t.Errorf("%s error should help user understand available manifests, got: %s / Next: %s", cmd, machineErr.Message, machineErr.Next)
+			}
+		})
 	}
 }
