@@ -2309,6 +2309,14 @@
       ]
     },
     {
+      "id": "source.cmd_baha_trust_go",
+      "path": "cmd/baha/trust.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "cmd.baha.ci_integration_operator_enabled",
       "path": "cmd/baha/ci_integration_operator_enabled.go",
       "runtime_specific": true,
