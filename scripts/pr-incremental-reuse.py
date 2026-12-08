@@ -42,7 +42,9 @@ GO_CHECK_TARGETS = {
 }
 SENSITIVE_PREFIXES = ("scripts/", ".github/", "deploy/", "testdata/", "spec/", "contracts/")
 SENSITIVE_EXACT = {"go.mod", "go.sum", "Makefile"}
+SENSITIVE_COMPONENTS = {"testdata", "fixture", "fixtures", "golden", "goldens"}
 DOC_PREFIXES = ("docs/", "docs/de/")
+PROSE_EXACT = {"README.md", "CONTRIBUTING.md"}
 DOC_EXACT = {"mkdocs.yml", "mkdocs.de.yml", "requirements-docs.txt", "README.md",
              "CONTRIBUTING.md"}
 
@@ -252,13 +254,19 @@ def all_jobs(repo, run_id, token):
 
 def path_classification(paths):
     """Only known Go and documentation changes can reuse old green results."""
-    if any(not p or p.startswith("/") or "/../" in "/" + p or
-           p in SENSITIVE_EXACT or p.startswith(SENSITIVE_PREFIXES) for p in paths):
-        return None
     for path in paths:
-        if path.endswith(".go") or path.startswith(DOC_PREFIXES) or path in DOC_EXACT:
-            continue
-        return None
+        components = path.split("/")
+        if (any(p in {"", ".", ".."} for p in components)
+                or path in SENSITIVE_EXACT or path.startswith(SENSITIVE_PREFIXES)
+                or SENSITIVE_COMPONENTS.intersection(components)):
+            return None
+        # A documentation tree can also contain machine inputs. Reuse only
+        # explicitly recognizable prose there, never config/templates/samples.
+        if path.startswith(DOC_PREFIXES):
+            if not path.endswith(".md"):
+                return None
+        elif not (path.endswith(".go") or path in PROSE_EXACT):
+            return None
     return True
 
 

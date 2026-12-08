@@ -112,8 +112,11 @@ The trusted planner can reuse successful validations and selected runtime jobs
 from an authenticated run of the same PR within seven days. A branch refresh
 does not by itself invalidate results: first prove the exact PR delta is
 unchanged and disjoint from the base update. Then invalidate checks whose
-inputs changed between the tested and new integration trees. A completely
-identical integration tree can also reuse the complete green Go shard set.
+inputs changed between the tested and new integration trees. Changed fixtures,
+test data, machine-readable content under docs, build configuration, or unknown
+paths force normal checks rather than reusing results. Plain Markdown outside
+fixture folders can still qualify as prose. A completely identical integration
+tree can also reuse an actually executed, complete green Go shard set.
 Missing or ambiguous proof uses the normal jobs. The current workflow still
 uploads a new trusted plan and reports the normal `PR Selected Checks`
 for the current candidate; no branch protection or approval is bypassed.
