@@ -108,7 +108,15 @@ the required selection again for the new source. Converting back to Draft stops
 expensive PR selection. Ready-PR completion requires source format and every other
 required job to succeed. The automatic develop-push duplicate has been removed;
 explicit validation branches and manual workflow dispatch retain their own checks.
-No completed-run lookup or evidence reuse is used to avoid duplicate work.
+The trusted planner can reuse successful validations and selected runtime jobs
+from an authenticated run of the same PR within seven days. A branch refresh
+does not by itself invalidate results: first prove the exact PR delta is
+unchanged and disjoint from the base update. Then invalidate checks whose
+inputs changed between the tested and new integration trees. A completely
+identical integration tree can also reuse the complete green Go shard set.
+Missing or ambiguous proof uses the normal jobs. The current workflow still
+uploads a new trusted plan and reports the normal `PR Selected Checks`
+for the current candidate; no branch protection or approval is bypassed.
 
 ## Complete tracked-path projection
 
