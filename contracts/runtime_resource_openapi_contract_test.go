@@ -138,8 +138,12 @@ func TestRuntimeCapabilitiesPaginationOpenAPIContract(t *testing.T) {
 	if got := refAt(t, objectAt(t, listSchema, "properties"), "pagination"); got != "#/components/schemas/Pagination" {
 		t.Fatalf("CapabilityListResponse pagination ref = %q", got)
 	}
-	if got := refAt(t, objectAt(t, listSchema, "properties"), "capabilities"); got != "#/components/schemas/Capability" {
-		t.Fatalf("CapabilityListResponse capabilities ref = %q", got)
+	capabilities := objectAt(t, objectAt(t, listSchema, "properties"), "capabilities")
+	if got := capabilities["type"]; got != "array" {
+		t.Fatalf("CapabilityListResponse capabilities type = %v", got)
+	}
+	if got := refAt(t, capabilities, "items"); got != "#/components/schemas/Capability" {
+		t.Fatalf("CapabilityListResponse capabilities items ref = %q", got)
 	}
 
 	pagination := objectAt(t, objectAt(t, objectAt(t, document, "components"), "schemas"), "Pagination")

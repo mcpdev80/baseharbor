@@ -78,7 +78,7 @@ der Server kürzt eine fehlerhafte Anfrage niemals zusammen. Eine Seite jenseits
 der letzten Seite beantwortet die letzte Seite. Ein Consumer folgt
 `next_page`, bis es `null` ist, und darf die erste Seite nicht als
 vollständig behandeln, solange `next_page` vorhanden ist. Der normative
-Vertrag ist [Runtime list pagination v1](../de/spec/runtime-list-pagination-v1.md).
+Vertrag ist [Runtime list pagination v1](../spec/runtime-list-pagination-v1.md).
 
 ## Genehmigung
 
