@@ -1472,6 +1472,15 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CLI_CHECKS)
             selected.add('atomic/docker/lifecycle')
             selected.add('atomic/podman/lifecycle')
+        elif path == 'cmd/baha/app_status_result.go':
+            # Perses backend status is exposed in local and remote application
+            # status JSON. The exact source is cataloged on both existing
+            # observability gates; keep unrelated CLI runtime sources on the
+            # fail-closed branch below.
+            area = 'cli-perses-status-observability'
+            require(CODE_CHECKS + CLI_CHECKS + CLI_PACKAGE_CHECKS)
+            selected.update(('atomic/docker/observability',
+                             'atomic/podman/observability'))
         elif path in ('cmd/baha/app_repository_integration_test.go',
                       'cmd/baha/app_workload_integration_test.go',
                       'internal/application/runtime_multi_integration_test.go'):
@@ -1541,6 +1550,16 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'capability-implementation-resolved'
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
+            selected.add('integration/static/public-contracts')
+        elif path in ('internal/capability/perses.go',
+                      'internal/capability/perses_test.go'):
+            # The exact Perses public status contract and its regression are
+            # package-level capability definitions. Their existing package
+            # tests and public-contracts gate qualify this surface; native
+            # status behavior is qualified by the cataloged application and
+            # metrics sources, not by a directory-wide capability exemption.
+            area = 'capability-perses-status-contract'
+            require(CODE_CHECKS + CAPABILITY_CHECKS)
             selected.add('integration/static/public-contracts')
         elif path == 'internal/capability/registry.go':
             # 0428-351: the provider registry version loader is qualified by
@@ -1646,6 +1665,22 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'application-perses-runtime-smoke'
             require(CODE_CHECKS)
             selected.add('atomic/docker/observability')
+        elif path == 'internal/application/perses_lifecycle.go':
+            # The lifecycle status source is cataloged on both existing data-
+            # capabilities gates. Keep this exact Perses source separate from
+            # the application/provider-resolution catch-all.
+            area = 'application-perses-status-lifecycle'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
+        elif path == 'internal/application/perses_lifecycle_test.go':
+            # The Perses lifecycle regression is cataloged on both existing
+            # observability gates, which exercise the real Docker and rootless
+            # Podman surfaces. No broader application path is exempted.
+            area = 'application-perses-lifecycle-regression'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/observability',
+                             'atomic/podman/observability'))
         elif path in ('internal/application/runtime_observability.go',
                       'internal/application/runtime_observability_trace_source_test.go'):
             # The reviewed application observability emission and source

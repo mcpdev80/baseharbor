@@ -479,3 +479,55 @@ func persesInfraCoFillReport(t *testing.T, ctx context.Context) infraReport {
 	}
 	return report
 }
+
+// TestBahaStatusTwoFacesShareOneProbeSelfConsistent is the 0428-264 cmd/baha
+// regression for the shared single probe behind the two Perses status faces in
+// one `baha app status --json` render. The production status path now derives
+// BOTH faces (perses.status and infrastructure_dashboards) from ONE probe via
+// metricsprovider.PersesStatusFaces, so in a single render:
+//   - both faces are present and self-consistent (verified never coexists with
+//     an all-unavailable availability face for the same manifest);
+//   - the availability face is the complete four-panel inventory.
+//
+// This pins the production wiring (one PersesStatusFaces call) rather than the
+// per-panel derivation, which the metrics-package partial-gap regression
+// covers.
+func TestBahaStatusTwoFacesShareOneProbeSelfConsistent(t *testing.T) {
+	ctx := context.Background()
+	report := persesInfraCoFillReport(t, ctx)
+
+	// Both faces are present in the SAME result: the three-state perses.status
+	// and the four-panel infrastructure_dashboards inventory.
+	if report.Perses == nil {
+		t.Fatal("perses.status must be present in the shared status render")
+	}
+	if len(report.InfrastructureDashboards) != 4 {
+		t.Fatalf("infrastructure_dashboards must expose all four infra panels in the shared render, got %d: %+v", len(report.InfrastructureDashboards), report.InfrastructureDashboards)
+	}
+	for _, key := range []string{"cpu", "memory", "disk", "network"} {
+		if _, ok := report.InfrastructureDashboards[key]; !ok {
+			t.Fatalf("infrastructure_dashboards must expose %q in the shared render, missing", key)
+		}
+	}
+
+	// Self-consistency invariant: a verified perses.status must never coexist
+	// with an all-unavailable availability face for the same manifest, because
+	// both faces derive from the SAME single probe execution.
+	if *report.Perses == "verified" {
+		for key, entry := range report.InfrastructureDashboards {
+			if entry.Available != "available" {
+				t.Fatalf("a verified perses.status must not coexist with an unavailable panel %q in the shared render, got %+v", key, entry)
+			}
+		}
+	}
+
+	// The complete inventory carries the two-verdict contract on every panel.
+	for key, entry := range report.InfrastructureDashboards {
+		if entry.Backend != string(capability.ProviderPrometheus) {
+			t.Fatalf("shared availability panel %q backend = %q, want the Prometheus data owner", key, entry.Backend)
+		}
+		if entry.Available != "available" && entry.Available != "unavailable" {
+			t.Fatalf("shared availability panel %q availability = %q, not the two-verdict contract", key, entry.Available)
+		}
+	}
+}
