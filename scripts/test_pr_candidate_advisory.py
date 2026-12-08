@@ -1133,6 +1133,9 @@ class CandidateGateTests(unittest.TestCase):
 
         cases = {
             "exact_success": ({"jobs": [job()]}, 0, ""),
+            "step_still_updating": ({"jobs": [job(steps=[
+                {"name": "Run candidate gate", "status": "in_progress", "conclusion": None}])]},
+                1, "Missing required candidate job result"),
             "absent_timeout": ({"jobs": []}, 1, "Missing required candidate job result"),
             "skipped": ({"jobs": [job(conclusion="skipped", steps=[
                 {"name": "Run candidate gate", "conclusion": "skipped"}])]},

@@ -61,6 +61,18 @@ class RuntimeSmokeTests(unittest.TestCase):
             self.assertIn("ref: " + chr(36) + "{{ github.sha }}", block)
             self.assertIn('bash scripts/ci-pr-runtime-smoke.sh "$GITHUB_SHA"', block)
 
+    def test_expensive_jobs_wait_for_successful_native_planning(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        jobs = ("pr_runtime_selected", "pr_selected_integration",
+                "candidate_docker_data_capabilities",
+                "candidate_podman_lifecycle_gate", "candidate_podman_data_capabilities")
+        for job in jobs:
+            with self.subTest(job=job):
+                block = workflow.split(f"\n  {job}:\n", 1)[1]
+                header = block.split("\n    strategy:", 1)[0].split("\n    uses:", 1)[0]
+                self.assertIn("needs: [pr_native_impact,", header)
+                self.assertIn("needs.pr_native_impact.result == 'success'", header)
+
     def test_exact_smoke_source_only_selects_smoke(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = Path(tmp) / "paths"
