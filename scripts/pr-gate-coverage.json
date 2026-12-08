@@ -2412,7 +2412,8 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
-      ]
+      ],
+      "runtime_specific": true
     },
     {
       "id": "cmd.baha.ci_integration_operator_enabled",
