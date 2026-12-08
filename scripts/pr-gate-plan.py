@@ -2493,11 +2493,25 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # The verified catalog owns runtime routing. The workflow discovers
             # ordinary Go tests by package. Preserve unrelated diff/catalog errors.
             resolved_paths = mapped | package_tests | auto_sources
+            # A path the trusted catalog already owns is resolved; its package
+            # test is discovered by the ordinary Go unit lane. Both cases clear
+            # the planner's per-path fail-closed reason, because that reason only
+            # reports the *unqualified* state of the path at targeted_plan time.
+            # The two "needs targeted qualification" surfaces name an area-wide
+            # impact (application lifecycle/provider resolution and capability
+            # registry/lifecycle); they stay unresolved for their production
+            # sources and only yield once the exact changed file is catalog-owned
+            # or is an ordinary package-discovered test.
+            qualification_prefixes = (
+                'unknown impact for ',
+                'CLI runtime impact needs qualified targeted native coverage: ',
+                'application lifecycle/provider resolution impact needs targeted qualification: ',
+                'provider/capability registry or lifecycle impact needs targeted qualification: ',
+            )
             legacy_path_reasons = {
                 prefix + path
                 for path in resolved_paths
-                for prefix in ('unknown impact for ',
-                               'CLI runtime impact needs qualified targeted native coverage: ')
+                for prefix in qualification_prefixes
             }
             remaining = [reason for reason in result['unresolved_coverage']
                          if reason not in legacy_path_reasons]
