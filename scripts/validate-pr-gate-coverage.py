@@ -234,8 +234,21 @@ def load_native_source_minima(path: str | Path | None = None) -> dict[str, list[
     return result
 
 
+def approved_candidate_minima(trusted: dict[str, list[str]], candidate: dict[str, list[str]],
+                               changed_paths: list[str]) -> dict[str, list[str]]:
+    """Allow only exact, non-empty minima for newly mapped changed sources."""
+    if any(path not in candidate or set(candidate[path]) != set(surfaces)
+           for path, surfaces in trusted.items()):
+        raise ValueError("candidate cannot remove or change trusted native minima")
+    additions = {path: surfaces for path, surfaces in candidate.items() if path not in trusted}
+    if any(path not in changed_paths or not surfaces for path, surfaces in additions.items()):
+        raise ValueError("candidate minimum must be non-empty and for a changed production source")
+    return additions
+
+
 def enforce_native_source_minimum(row: dict, merged: dict,
-                                  minima: dict[str, list[str]]) -> None:
+                                  minima: dict[str, list[str]], *,
+                                  require_all_runtimes: bool = False) -> None:
     """Fail closed when a newly registered production source misses its minimum.
 
     A candidate may add a native binding but never remove a trusted minimum:
@@ -277,7 +290,7 @@ def enforce_native_source_minimum(row: dict, merged: dict,
                 and set(check.get("covers", [])) & set(required)}
     # Mirror the resolve_native_checks representative rule: a shared component
     # uses Docker when both engine siblings cover the same minimum.
-    if row.get("runtime_specific") is not True:
+    if not require_all_runtimes and row.get("runtime_specific") is not True:
         for check_id in list(expected):
             parts = check_id.split("/")
             if len(parts) == 3 and parts[0] == "native" and parts[1] == "podman":
@@ -294,7 +307,8 @@ def enforce_native_source_minimum(row: dict, merged: dict,
 def additive_candidate_coverage(coverage: dict, candidate: dict,
                                 unowned: list[str], requirements: dict,
                                 changed_paths: list[str] | None = None,
-                                native_minima: dict[str, list[str]] | None = None) -> dict:
+                                native_minima: dict[str, list[str]] | None = None, *,
+                                approved_native_additions: dict[str, list[str]] | None = None) -> dict:
     """Add exact changed source mappings and their native links; retain trusted policy."""
     if (not isinstance(candidate, dict) or candidate.get("schema") != coverage.get("schema")
             or candidate.get("release") != coverage.get("release")
@@ -355,11 +369,18 @@ def additive_candidate_coverage(coverage: dict, candidate: dict,
     # it but never shrink it; a missing or incomplete minimum fails closed.
     production_additions = [row for row in added
                             if native_minimum_production_path(row["path"])]
+    approved_native_additions = approved_native_additions or {}
+    if set(approved_native_additions) - {row["path"] for row in production_additions}:
+        raise ValueError("approved minimum has no newly registered production mapping")
     if production_additions:
         if native_minima is None:
             native_minima = load_native_source_minima()
+        if native_minima.keys() & approved_native_additions.keys():
+            raise ValueError("candidate cannot overwrite trusted native minima")
+        combined = {**native_minima, **approved_native_additions}
         for row in production_additions:
-            enforce_native_source_minimum(row, merged, native_minima)
+            enforce_native_source_minimum(row, merged, combined,
+                                          require_all_runtimes=row["path"] in approved_native_additions)
     return merged
 
 
