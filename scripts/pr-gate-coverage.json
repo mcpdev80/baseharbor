@@ -1081,6 +1081,15 @@
       ]
     },
     {
+      "id": "source.internal_deployment_deployment_version_mismatch_go",
+      "path": "internal/deployment/deployment_version_mismatch.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
       "id": "source.internal.deployment.operator.auth.go",
       "path": "internal/deployment/operator_auth.go",
       "surfaces": [
@@ -3111,6 +3120,15 @@
       "runtime_specific": false
     },
     {
+      "id": "source.internal_shared_writer_release_go",
+      "path": "internal/shared/writer_release.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": false
+    },
+    {
       "id": "source.internal_application_provider_registry_test_go",
       "path": "internal/application/provider_registry_test.go",
       "surfaces": [
@@ -3514,6 +3532,33 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.internal_deployment_config_mutation_readpath_parity_test_go",
+      "path": "internal/deployment/config_mutation_readpath_parity_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_deployment_config_mutation_test_go",
+      "path": "internal/deployment/config_mutation_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_deployment_target_id_go",
+      "path": "internal/deployment/target_id.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ],
   "gates": [
@@ -4942,7 +4987,8 @@
         "source.internal_application_perses_lifecycle_go",
         "source.internal_metrics_perses_backend_status_go",
         "source.internal_metrics_perses_backend_status_test_go",
-        "source.cmd_baha_environment_operations_go"
+        "source.cmd_baha_environment_operations_go",
+        "source.internal_deployment_target_id_go"
       ],
       "selection_scope": "focused"
     },
@@ -4992,7 +5038,8 @@
         "source.internal_application_perses_lifecycle_go",
         "source.internal_metrics_perses_backend_status_go",
         "source.internal_metrics_perses_backend_status_test_go",
-        "source.cmd_baha_environment_operations_go"
+        "source.cmd_baha_environment_operations_go",
+        "source.internal_deployment_target_id_go"
       ],
       "selection_scope": "focused"
     },

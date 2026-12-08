@@ -287,3 +287,61 @@ func TestSaveRouteXDGGhostStillRejected(t *testing.T) {
 		t.Fatalf("XDG ghost must still be rejected on save route, got: %v", err)
 	}
 }
+
+// TestLoadConfigForMutationOwnerBytesPreservedOutsideWrite proves the mutation
+// read's documented transaction contract: the in-memory UID resolution never
+// touches the owner, the returned owner bytes stay byte-identical to the
+// on-disk owner (preserved outside the existing write transaction), and the
+// caller persists the resolved configuration exactly once through the existing
+// compare-and-swap write. After that CAS write the resolution is idempotent: a
+// second mutation read observes the same UID and the new owner bytes.
+func TestLoadConfigForMutationOwnerBytesPreservedOutsideWrite(t *testing.T) {
+	_, path, raw := configMutationFixture(t)
+
+	// The fixture Target carries no UID: the mutation read resolves it in
+	// memory while the raw owner bytes stay untouched on disk.
+	mutCfg, owner, err := LoadConfigForMutation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(owner, raw) {
+		t.Fatal("mutation read changed the raw owner bytes")
+	}
+	uid := mutCfg.Targets["first"].TargetUID
+	if uid == "" {
+		t.Fatal("mutation read must resolve the legacy Target UID")
+	}
+	onDisk, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(onDisk, raw) {
+		t.Fatalf("mutation read persisted state: %v", err)
+	}
+
+	// The caller persists the resolved configuration exactly once through the
+	// CAS write, acknowledging the original owner bytes.
+	if err := mutCfg.SaveExpected(owner); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Targets["first"].TargetUID != uid {
+		t.Fatalf("CAS write persisted a different UID: got %q want %q",
+			saved.Targets["first"].TargetUID, uid)
+	}
+
+	// Idempotence: a second mutation read observes the same UID, its owner
+	// bytes are the new on-disk owner, and no further state is allocated.
+	mutCfg2, owner2, err := LoadConfigForMutation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mutCfg2.Targets["first"].TargetUID != uid {
+		t.Fatalf("second mutation read must be idempotent: got %q want %q",
+			mutCfg2.Targets["first"].TargetUID, uid)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(owner2, current) {
+		t.Fatalf("owner bytes must match the persisted owner after the CAS write: %v", err)
+	}
+}
