@@ -2766,6 +2766,7 @@
     {
       "id": "source.internal_repositoryinspect_capability_detection_runtime_go",
       "path": "internal/repositoryinspect/capability_detection_runtime.go",
+      "runtime_specific": true,
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -2774,6 +2775,7 @@
     {
       "id": "source.internal_repositoryinspect_compose_analysis_go",
       "path": "internal/repositoryinspect/compose_analysis.go",
+      "runtime_specific": true,
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -2782,6 +2784,7 @@
     {
       "id": "source.internal_repositoryinspect_compose_detection_go",
       "path": "internal/repositoryinspect/compose_detection.go",
+      "runtime_specific": true,
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -5004,7 +5007,10 @@
         "source.internal_metrics_perses_backend_status_go",
         "source.internal_metrics_perses_backend_status_test_go",
         "source.cmd_baha_environment_operations_go",
-        "source.internal_deployment_target_id_go"
+        "source.internal_deployment_target_id_go",
+        "source.internal_repositoryinspect_capability_detection_runtime_go",
+        "source.internal_repositoryinspect_compose_analysis_go",
+        "source.internal_repositoryinspect_compose_detection_go"
       ],
       "selection_scope": "focused"
     },
@@ -5055,7 +5061,10 @@
         "source.internal_metrics_perses_backend_status_go",
         "source.internal_metrics_perses_backend_status_test_go",
         "source.cmd_baha_environment_operations_go",
-        "source.internal_deployment_target_id_go"
+        "source.internal_deployment_target_id_go",
+        "source.internal_repositoryinspect_capability_detection_runtime_go",
+        "source.internal_repositoryinspect_compose_analysis_go",
+        "source.internal_repositoryinspect_compose_detection_go"
       ],
       "selection_scope": "focused"
     },
