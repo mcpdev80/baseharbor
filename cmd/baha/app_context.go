@@ -226,108 +226,54 @@ func resolveApplicationEnvironment(ctx context.Context, _ application.Store, arg
 		positionalName = nameArgs[0]
 	}
 
-	// When a name is provided, first try to resolve from the registry.
-	// If that fails with "not found", check if we're in a repository with a manifest.
-	// This gives better diagnostics: "you asked for 'j-commerce' but the repository
-	// contains 'demo'" instead of just "no registered deployment".
 	resolved, err = resolveRegisteredApplication(ctx, target, targetRoot, positionalName, environment, command, selectionUUID)
 	if err != nil {
-		// If the named application wasn't found and we're inside a repository,
-		// provide a better error message that mentions the repository manifest.
-		// The suggestion is tailored to the operation: only apply gets a deployment
-		// suggestion; plan/preflight/show/status get inspection guidance without
-		// pushing deployment.
-		if positionalName != "" {
-			var machineErr *machine.Error
-			if errors.As(err, &machineErr) && machineErr.CauseCode == "application_deployment_not_found" {
-				// Check if there's a manifest in the current repository
-				cwd, cwdErr := os.Getwd()
-				if cwdErr == nil {
-					selection, manifestErr := application.ResolveRepositoryEnvironment(cwd, environment)
-					// Only an absent repository manifest leaves the diagnosis
-					// unchanged. A manifest that exists but cannot be resolved
-					// (malformed, or several environment manifests without an
-					// explicit -e/--environment) carries its own actionable
-					// repair, so it must reach the operator instead of being
-					// flattened into a plain not-found. This mirrors the
-					// no-NAME discovery path below, which propagates every
-					// error except ErrRepositoryManifestNotFound.
-					if manifestErr != nil && !errors.Is(manifestErr, application.ErrRepositoryManifestNotFound) {
-						return resolvedApplication{}, manifestErr
-					}
-					if manifestErr == nil {
-						// A manifest exists in the repository.
-						if positionalName == selection.Manifest.Name {
-							// The name matches the repository manifest but has no
-							// registered deployment yet. This is not a mismatch: the
-							// user named the right application; it just has not been
-							// deployed on this target. Propose apply for apply and a
-							// neutral diagnostic for inspection commands.
-							var resource string
-							if environment != "" {
-								resource = target.Name + "/" + positionalName + "/" + environment
-							} else {
-								resource = target.Name + "/" + positionalName
-							}
-							var next string
-							if command == "apply" {
-								next = fmt.Sprintf("Application %q exists in the repository but has no registered deployment on target %q. Run 'baha app apply' to deploy it.", positionalName, target.Name)
-							} else {
-								next = fmt.Sprintf("Application %q exists in the repository but has no registered deployment on target %q.", positionalName, target.Name)
-							}
-							var msg string
-							if environment != "" {
-								msg = fmt.Sprintf("application %q environment %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, environment, target.Name, selection.Manifest.Name)
-							} else {
-								msg = fmt.Sprintf("application %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, target.Name, selection.Manifest.Name)
-							}
-							return resolvedApplication{}, &machine.Error{
-								Code:      machine.ErrorNotFound,
-								CauseCode: "application_deployment_not_found",
-								Message:   msg,
-								Resource:  resource,
-								Next:      next,
-							}
-						}
-						// The name differs from the repository manifest: provide
-						// name-mismatch diagnostics. The "Next" suggestion depends on
-						// the operation type. Only apply pushes deployment; inspection
-						// commands stay neutral.
-						var resource string
-						if environment != "" {
-							resource = target.Name + "/" + positionalName + "/" + environment
-						} else {
-							resource = target.Name + "/" + positionalName
-						}
-						var nextSuggestion string
-						if command == "apply" {
-							nextSuggestion = fmt.Sprintf("Run 'baha app apply' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", selection.Manifest.Name, target.Name)
-						} else {
-							nextSuggestion = fmt.Sprintf("The repository contains a manifest for %q. Pass a NAME that matches a registered application on target %q.", selection.Manifest.Name, target.Name)
-						}
-						var msg string
-						if environment != "" {
-							msg = fmt.Sprintf("application %q environment %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, environment, target.Name, selection.Manifest.Name)
-						} else {
-							msg = fmt.Sprintf("application %q has no registered deployment on target %q, but the current repository contains a manifest for %q", positionalName, target.Name, selection.Manifest.Name)
-						}
-						return resolvedApplication{}, &machine.Error{
-							Code:      machine.ErrorNotFound,
-							CauseCode: "application_name_mismatch_in_repository",
-							Message:   msg,
-							Resource:  resource,
-							Next:      nextSuggestion,
-						}
-					}
-				}
-			}
-		}
-		return resolvedApplication{}, err
+		return resolvedApplication{}, diagnoseNamedRepositoryApplication(err, target.Name, positionalName, environment, command)
 	}
 	if err := ensureOperatorAuthForBoundary(ctx, resolved.Target.Name, resolved.Manifest.Environment); err != nil {
 		return resolvedApplication{}, err
 	}
 	return resolved, nil
+}
+
+// Diagnose a missing registration without suggesting deployment for inspection commands.
+func diagnoseNamedRepositoryApplication(err error, target, name, environment, command string) error {
+	var machineErr *machine.Error
+	if name == "" || !errors.As(err, &machineErr) || machineErr.CauseCode != "application_deployment_not_found" {
+		return err
+	}
+	cwd, cwdErr := os.Getwd()
+	if cwdErr != nil {
+		return err
+	}
+	selection, manifestErr := application.ResolveRepositoryEnvironment(cwd, environment)
+	if errors.Is(manifestErr, application.ErrRepositoryManifestNotFound) {
+		return err
+	}
+	if manifestErr != nil {
+		return manifestErr
+	}
+	manifestName := selection.Manifest.Name
+	resource, subject := target+"/"+name, fmt.Sprintf("application %q", name)
+	if environment != "" {
+		resource += "/" + environment
+		subject += fmt.Sprintf(" environment %q", environment)
+	}
+	cause := "application_name_mismatch_in_repository"
+	next := fmt.Sprintf("The repository contains a manifest for %q. Pass a NAME that matches a registered application on target %q.", manifestName, target)
+	if name == manifestName {
+		cause = "application_deployment_not_found"
+		next = fmt.Sprintf("Application %q exists in the repository but has no registered deployment on target %q.", name, target)
+		if command == "apply" {
+			next += " Run 'baha app apply' to deploy it."
+		}
+	} else if command == "apply" {
+		next = fmt.Sprintf("Run 'baha app apply' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", manifestName, target)
+	}
+	return &machine.Error{
+		Code: machine.ErrorNotFound, CauseCode: cause, Resource: resource, Next: next,
+		Message: fmt.Sprintf("%s has no registered deployment on target %q, but the current repository contains a manifest for %q", subject, target, manifestName),
+	}
 }
 
 func resolvedRepositoryApplication(ctx context.Context, target deployment.ResolvedTarget, targetRoot string, selection application.RepositoryEnvironmentSelection, command ...string) (resolvedApplication, error) {
