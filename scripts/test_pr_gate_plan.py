@@ -2619,6 +2619,28 @@ class OpenBaoValidationTests(unittest.TestCase):
                 self.assertEqual('unresolved', result['coverage_status'])
                 self.assertTrue(result['unresolved_coverage'])
 
+class CIPlannerLowDefaultTests(unittest.TestCase):
+    def test_planner_policy_files_use_ci_checks_without_full_runtime(self):
+        for path in ('scripts/pr-gate-plan.py', 'scripts/test_pr_gate_plan.py',
+                     'scripts/pr-gate-coverage.json'):
+            with self.subTest(path=path):
+                result = planner.plan(diff(paths(path)), REQ_CURRENT, MAP)
+                self.assertEqual('resolved', result['coverage_status'])
+                self.assertFalse(result['broad_required'])
+                self.assertEqual([], result['selected_gates'])
+                self.assertTrue({'pr-planner-tests', 'ci-policy', 'ci-executor-tests'}
+                                <= {check['id'] for check in result['required_validation_checks']})
+
+    def test_policy_edit_does_not_remove_product_runtime_selection(self):
+        product = 'internal/deployment/target_id.go'
+        ordinary = planner.plan(diff(paths(product)), REQ_CURRENT, MAP)
+        mixed = planner.plan(diff(paths(product, 'scripts/pr-gate-plan.py')), REQ_CURRENT, MAP)
+        self.assertEqual('resolved', mixed['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities'],
+                         ordinary['selected_gates'])
+        self.assertEqual(ordinary['selected_gates'], mixed['selected_gates'])
+
+
 class ApprovedCIMigrationTests(unittest.TestCase):
     def test_preserves_affected_ci_and_docs_without_runtime_fallback(self):
         checks = [{'id': name} for name in
@@ -4403,5 +4425,48 @@ class PRGateCoverageGuardianDiscoveryTests(unittest.TestCase):
                          "errors: " + str(result.errors))
 
 
-if __name__ == "__main__":
+class ExactRepositoryInspectionRoutingTests(unittest.TestCase):
+    def test_candidate_only_cannot_clear_production(self):
+        path = 'internal/repositoryinspect/compose_analysis.go'
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: 'modified'}, {}, []), set())
+
+    def test_exact_approved_and_mapped_only(self):
+        path = 'internal/repositoryinspect/compose_analysis.go'
+        other = 'internal/repositoryinspect/compose_detection.go'
+        approved_but_unmapped = 'internal/repositoryinspect/not_mapped.go'
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path, other}, {path: 'modified', other: 'added'},
+            {path: ['atomic/docker/data-capabilities'],
+             approved_but_unmapped: ['atomic/docker/data-capabilities']}, []),
+            {'unreviewed repository inspection file needs targeted qualification: ' + path})
+
+    def test_import_only_when_exact_status_matches(self):
+        path = 'internal/repositoryinspect/capability_detection_runtime.go'
+        expected = planner.INSPECT_IMPORT_CANDIDATE_FILES[path]
+        approved = {path: ['atomic/docker/data-capabilities']}
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: expected}, approved, []),
+            {'import detector requires independent immutable source binding: ' + path})
+        wrong = 'modified' if expected == 'added' else 'added'
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: wrong}, approved, []), set())
+
+    def test_test_route_does_not_exempt_unvalidated_or_deleted_paths(self):
+        path = 'internal/repositoryinspect/w399_provider_discovery_repro_test.go'
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: 'modified'}, {}, [path]),
+            {'unreviewed repository inspection file needs targeted qualification: ' + path})
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: 'modified'}, {}, []), set())
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: 'deleted'}, {}, [path]), set())
+
+    def test_no_other_area_or_unrelated_reason_is_cleared(self):
+        path = 'internal/application/runtime_example.go'
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: 'modified'}, {path: ['atomic/docker/data-capabilities']}, []), set())
+
+
+if __name__ == '__main__':
     unittest.main()
