@@ -3870,6 +3870,50 @@ class NormalCISelectionTests(unittest.TestCase):
         self.assertIn('authority-package-tests', {row['id'] for row in result['required_validation_checks']})
         self.assertEqual([], result['selected_gates'])
 
+class AdvisoryReceiptTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.diff_file = Path(tmp.name) / 'pr-diff.json'
+        self.diff = dict(target_base_sha='a'*40, head_sha='b'*40, integration_sha='c'*40)
+        self.env = dict(GITHUB_JOB='pr_candidate_advisory', BASE_SHA='a'*40,
+                        HEAD_SHA='b'*40, INTEGRATION_SHA='c'*40)
+        self.catalog = ROOT / 'pr-gate-coverage.json'
+        self.receipt = dict(self.diff, schema='baseharbor.pr-gate-plan/v1',
+                            coverage_status='resolved', approved_native_minima_additions={})
+
+    def receive(self):
+        self.diff_file.with_name('pr-plan.json').write_text(json.dumps(self.receipt))
+        with patch.dict(os.environ, self.env):
+            return planner.advisory_receipt(self.diff_file, self.diff, self.catalog)
+
+    def test_controller_cannot_consume_advisory_receipt(self):
+        self.env['GITHUB_JOB'] = 'pr_plan'
+        self.receipt['head_sha'] = 'd'*40
+        self.assertIsNone(self.receive())
+
+    def test_stale_or_unresolved_receipt_is_rejected(self):
+        for field, value in (('head_sha','d'*40), ('coverage_status','unresolved')):
+            with self.subTest(field=field), patch.dict(self.receipt,{field:value}):
+                with self.assertRaisesRegex(ValueError, 'does not match'):
+                    self.receive()
+
+    def test_empty_approval_does_not_authorize_any_native_addition(self):
+        self.assertIsNone(self.receive())
+
+    def test_approved_exact_delta_uses_base_catalog_and_base_minima(self):
+        delta = {'internal/repositoryinspect/example.go':['native-surface']}
+        self.receipt['approved_native_minima_additions'] = delta
+        catalog = {'components':[{'path':'internal/existing.go'}]}
+        native = json.dumps({'schema':planner._coverage_module().NATIVE_MINIMA_SCHEMA,
+                             'minima':[{'path':'internal/existing.go','surfaces':[]}]}).encode()
+        with patch.object(planner, '_base_catalog_document', return_value=catalog), \
+                patch.object(planner.subprocess, 'check_output', return_value=native) as read_base:
+            self.assertEqual(self.receive(), (catalog, {'internal/existing.go':[]}, delta))
+        self.assertIn(self.diff['target_base_sha']+':scripts/pr-native-source-minima.json',
+                      read_base.call_args.args[0])
+
+
 if __name__ == '__main__':
     unittest.main()
 
