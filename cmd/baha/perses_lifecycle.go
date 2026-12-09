@@ -138,11 +138,13 @@ type persesStatusResult struct {
 	State   string `json:"state"`
 	Enabled bool   `json:"enabled"`
 	Version string `json:"version"`
-	// BackendWitness names, per observability backend, the manifest-only
-	// three-state witness (configured / not-configured) with its source-id, so
-	// the operator sees which source is declared rather than a blanket
-	// "unavailable". Shared with app_status_result.go (persesBackendSignalWitness
-	// / persesBackendSignalWitnessFromManifest). Never asserts a verified backend.
+	// BackendWitness names, per observability backend, the three-state witness
+	// (not_configured / configured_unverified / verified — the canonical
+	// management-access vocabulary) with its source-id, so the operator sees
+	// which source is declared rather than a blanket "unavailable". Shared with
+	// app_status_result.go (persesBackendSignalWitness
+	// / persesBackendSignalWitnessFromManifest). A "verified" verdict only ever
+	// follows a real, proven backend answer, never a manifest flag.
 	BackendWitness []persesBackendSignalVerdict `json:"backend_witness,omitempty"`
 	// AlertEvaluator carries the Target-scoped live rule-health result,
 	// separately from the backend signal witness.
@@ -230,15 +232,17 @@ func executePersesLifecycle(ctx context.Context, store application.Store, args [
 
 // persesAlertEvaluatorStateNotConfigured is the user-visible state when the
 // Perses alert evaluator is not selected in the manifest, and
-// persesAlertEvaluatorStateUnavailable is the state when it IS selected but
-// the owner-gated real evaluator contract is missing (card 0428-152). These
-// are the only two fail-closed states the consumer may show; a
-// "healthy"/"verified" claim requires the Owner-approved real contract in
-// internal/metrics and can never be produced here.
+// persesAlertEvaluatorStateConfiguredUnverified is the state when it IS
+// selected but the owner-gated real evaluator contract is missing (card
+// 0428-152) or the live probe fails closed. Both are the canonical
+// management-access vocabulary (docs/spec/management-access-v1.md); they are
+// the only two fail-closed states the consumer may show. A "verified" claim
+// requires the Owner-approved real contract in internal/metrics and can never
+// be produced by the fail-closed branches here.
 const (
-	persesAlertEvaluatorStateNotConfigured = "not configured"
-	persesAlertEvaluatorStateUnavailable   = "unavailable"
-	persesAlertEvaluatorObservationName    = "management-ui/perses/alert-evaluator"
+	persesAlertEvaluatorStateNotConfigured        = "not_configured"
+	persesAlertEvaluatorStateConfiguredUnverified = "configured_unverified"
+	persesAlertEvaluatorObservationName           = "management-ui/perses/alert-evaluator"
 )
 
 // persesAlertEvaluatorReachabilityVerified is emitted only when the live
@@ -248,7 +252,7 @@ const persesAlertEvaluatorReachabilityVerified = "verified"
 // persesAlertEvaluatorObservationWithVerifier maps the live evaluator probe to
 // the one status observation shared by CLI and MCP. Missing deployment is not
 // configured; a live healthy rule is verified; every other probe outcome is
-// unavailable with the verifier's concrete fail-closed reason.
+// configured_unverified with the verifier's concrete fail-closed reason.
 func persesAlertEvaluatorObservationWithVerifier(ctx context.Context, m application.Manifest, applied bool, notAppliedReason string, verify func(context.Context, application.Manifest) error) application.StatusCheck {
 	if !applied {
 		if notAppliedReason == "" {
@@ -261,7 +265,7 @@ func persesAlertEvaluatorObservationWithVerifier(ctx context.Context, m applicat
 		}
 	}
 	if err := verify(ctx, m); err != nil {
-		state := persesAlertEvaluatorStateUnavailable
+		state := persesAlertEvaluatorStateConfiguredUnverified
 		if strings.Contains(err.Error(), "Perses is not selected") {
 			state = persesAlertEvaluatorStateNotConfigured
 		}
@@ -402,11 +406,12 @@ func cliInvocationTransport(ctx context.Context) string {
 }
 
 // renderPersesBackendWitness prints the per-observability-signal three-state
-// backend-witness the card mandates for `perses status` (configured /
-// unreachable / not-configured), each line carrying its source-id. It never
-// asserts a "healthy"/"verified" backend from a manifest flag; a real probe is
-// card 0428-143. The machine `app status` host-containers JSON renders the
-// identical witness through the shared persesBackendSignalWitnessFromManifest
+// backend-witness the card mandates for `perses status` (not_configured /
+// configured_unverified / verified — the canonical management-access
+// vocabulary), each line carrying its source-id. A "verified" verdict only
+// ever follows a real, proven backend answer, never a manifest flag; a real
+// probe is card 0428-143. The machine `app status` host-containers JSON renders
+// the identical witness through the shared persesBackendSignalWitnessFromManifest
 // helper, so the two faces never drift.
 func renderPersesBackendWitness(out io.Writer, witness []persesBackendSignalVerdict) {
 	for _, verdict := range witness {

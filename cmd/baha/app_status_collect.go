@@ -485,7 +485,7 @@ func (c *applicationStatusCollection) collectManagementUICheck(ctx context.Conte
 	c.result.AddCheck("management-ui", ready == selected, fmt.Sprintf("%d/%d selected management UI surface(s) reachable", ready, selected))
 }
 
-// persesAlertEvaluatorStateNotConfigured, persesAlertEvaluatorStateUnavailable,
+// persesAlertEvaluatorStateNotConfigured, persesAlertEvaluatorStateConfiguredUnverified,
 // persesAlertEvaluatorReachabilityVerified, persesAlertEvaluatorObservationName
 // and the consumer itself (persesAlertEvaluatorObservation) live in
 // perses_lifecycle.go, where the 'baha app perses status' seam produces its
@@ -496,10 +496,10 @@ func (c *applicationStatusCollection) collectManagementUICheck(ctx context.Conte
 // from the manifest:
 //
 //   - The runtime was never applied (no deployment wires an evaluator) =>
-//     "not configured", whatever the manifest selects.
+//     "not_configured", whatever the manifest selects.
 //   - The verifier fails closed with "Perses is not selected" => the alert
-//     evaluator is "not configured" (the manifest does not select it).
-//   - Any live probe error => "unavailable" with its concrete reason.
+//     evaluator is "not_configured" (the manifest does not select it).
+//   - Any live probe error => "configured_unverified" with its concrete reason.
 //   - A successful live probe => "verified".
 //
 // The observation is added through AddObservation, so it never folds into
