@@ -193,10 +193,7 @@ func composeAmbiguousInfrastructureMarker(value string) bool {
 
 func composeObjectStorageMarker(value string) bool {
 	value = strings.ToLower(strings.TrimSpace(value))
-	for _, marker := range []string{
-		"minio/minio", "seaweedfs", "chrislusf/seaweedfs", "radosgw", "ceph-rgw",
-		"localstack", "moto", "zenko", "storageos",
-	} {
+	for _, marker := range []string{"minio/minio", "seaweedfs", "chrislusf/seaweedfs", "radosgw", "ceph-rgw"} {
 		if strings.Contains(value, marker) {
 			return true
 		}
