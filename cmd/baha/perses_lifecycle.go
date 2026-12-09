@@ -322,11 +322,12 @@ func reportPersesSurfaceStatus(ctx context.Context, store application.Store, arg
 		resolved.Manifest.Services.ObservabilityManagementUI, resolved.Manifest.Services.Perses)
 	applied, notAppliedReason := deploymentApplied(resolved)
 	alertEvaluator := persesAlertEvaluatorObservation(ctx, resolved.Manifest, applied, notAppliedReason)
+	witness := metricsprovider.PersesBackendSignalWitnessFromRuntime(ctx, resolved.Manifest)
 	return persesStatusResult{
 		State:          application.PersesLifecycleStatus(resolved.Manifest),
 		Enabled:        application.PersesLifecycleEnabled(resolved.Manifest),
 		Version:        capability.PersesDefaultRelease.Version,
-		BackendWitness: persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, metricsprovider.PersesBackendSignalWitness{}),
+		BackendWitness: persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, witness),
 		AlertEvaluator: &alertEvaluator,
 	}, nil
 }
