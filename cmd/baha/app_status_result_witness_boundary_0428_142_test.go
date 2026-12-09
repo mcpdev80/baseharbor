@@ -169,3 +169,56 @@ func TestPersesStatusWitnessEmptyResolvedSignalNeverResolvedProves(t *testing.T)
 		t.Fatalf("prometheus witness for the supported signal with empty provenance must be exactly %q, got %q: %+v", persesBackendUnreachable, prom.State, witness)
 	}
 }
+
+// TestPersesStatusWitnessProducerBoundaryConfiguredVsUnreachable is the CLI
+// boundary the card mandates: the CLI-facing witness is driven by the producer's
+// non-empty/empty distinction. A non-empty witness (a backend with a real,
+// authorized source) resolves to "configured"; the empty producer witness (no
+// materialized source) resolves to "unreachable". The CLI surface never infers
+// "configured" from the manifest flag alone.
+func TestPersesStatusWitnessProducerBoundaryConfiguredVsUnreachable(t *testing.T) {
+	m := application.New("perses-witness-producer-boundary", "dev", false, false, false)
+	m = application.WithWorkloadComponents(m, "api")
+	m = application.WithMetricsSource(m, "application", "api", 8080, "/metrics")
+	m = application.WithLogsCollection(m, "application")
+	m = application.WithOTLPTelemetry(m, "traces")
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = true
+
+	// The empty producer witness: no materialized backend source, so every
+	// declared backend is unreachable, never configured.
+	empty := persesBackendSignalWitnessFromManifest(m, capability.ObservabilitySupported, metricsprovider.PersesBackendSignalWitness{})
+	for _, v := range empty {
+		if v.State == persesBackendConfigured {
+			t.Fatalf("the empty producer witness must never resolve configured, got:\n%+v", empty)
+		}
+	}
+	var emptyUnreachable int
+	for _, v := range empty {
+		if v.State == persesBackendUnreachable {
+			emptyUnreachable++
+		}
+	}
+	if emptyUnreachable == 0 {
+		t.Fatalf("the empty producer witness must resolve every declared backend to unreachable, got:\n%+v", empty)
+	}
+
+	// The non-empty producer witness: every declared backend carries a real,
+	// authorized source, so each resolves to configured.
+	proven := persesBackendSignalWitnessFromManifest(m, capability.ObservabilitySupported, metricsprovider.PersesBackendSignalWitness{
+		PrometheusProven: true, LokiProven: true, TempoProven: true,
+	})
+	byBackend := map[string]persesBackendSignalVerdict{}
+	for _, v := range proven {
+		byBackend[v.Backend] = v
+	}
+	for _, backend := range []string{"prometheus", "loki", "tempo"} {
+		v, ok := byBackend[backend]
+		if !ok {
+			t.Fatalf("the non-empty producer witness must name %q explicitly, got:\n%+v", backend, proven)
+		}
+		if v.State != persesBackendConfigured {
+			t.Fatalf("the non-empty producer witness for %q must resolve configured, got %q: %+v", backend, v.State, proven)
+		}
+	}
+}

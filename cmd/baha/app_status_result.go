@@ -319,6 +319,7 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 	// 0428-078 identity_dashboard_eligible=true case becomes reachable), a
 	// silent/not-probed target fails closed to configured_unverified.
 	persesStatus, infrastructureDashboardStatus := metricsprovider.PersesStatusFaces(ctx, resolved.Manifest)
+	witness := metricsprovider.PersesBackendSignalWitnessFromRuntime(ctx, resolved.Manifest)
 	resolvedHostSignalStatus := capability.ResolveHostDashboardSignalStatus(
 		resolved.Manifest.Services.ObservabilityManagementUI, resolved.Manifest.Services.Perses)
 	databaseDashboards := metricsprovider.PersesDashboardAvailability(resolved.Manifest)
@@ -329,9 +330,9 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 			OperatorAuth:       collectOperatorAuthObservation(ctx, resolved.Target.Name, resolved.Manifest.Environment),
 			Perses:             persesStatus,
 			DatabaseDashboards: databaseDashboards,
-			HostContainersDashboards: metricsprovider.PersesHostDashboardAvailability(
-				resolvedHostSignalStatus),
-			PersesBackendWitness:     persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, metricsprovider.PersesBackendSignalWitness{}),
+			HostContainersDashboards: metricsprovider.PersesHostDashboardAvailabilityWitnessed(
+				resolvedHostSignalStatus, witness),
+			PersesBackendWitness:     persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, witness),
 			InfrastructureDashboards: infrastructureDashboardStatus,
 			Versions:                 earlyVersions,
 			VersionWarnings:          earlyVersionWarnings}, nil
@@ -425,21 +426,22 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 	}
 	versions, versionWarnings := collectAppStatusVersions(resolved)
 	return applicationStatusResult{
-		StatusResult:             result,
-		ApplicationID:            resolved.Manifest.ApplicationID,
-		DeploymentID:             resolved.DeploymentIdentity.DeploymentID,
-		OperatorAuth:             collectOperatorAuthObservation(ctx, resolved.Target.Name, resolved.Manifest.Environment),
-		Availability:             availabilityResults,
-		TLS:                      tlsObservation,
-		ServiceTLS:               serviceTLS,
-		RuntimeArtifact:          runtimeArtifact,
-		RuntimeDocsURL:           runtimeDocsURL,
-		ApplicationURLs:          applicationAccessURLs(resolved, result.Ready),
-		ManagementUI:             managementUI,
-		Perses:                   persesStatus,
-		DatabaseDashboards:       databaseDashboards,
-		HostContainersDashboards: metricsprovider.PersesHostDashboardAvailability(resolvedHostSignalStatus),
-		PersesBackendWitness:     persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, metricsprovider.PersesBackendSignalWitness{}),
+		StatusResult:       result,
+		ApplicationID:      resolved.Manifest.ApplicationID,
+		DeploymentID:       resolved.DeploymentIdentity.DeploymentID,
+		OperatorAuth:       collectOperatorAuthObservation(ctx, resolved.Target.Name, resolved.Manifest.Environment),
+		Availability:       availabilityResults,
+		TLS:                tlsObservation,
+		ServiceTLS:         serviceTLS,
+		RuntimeArtifact:    runtimeArtifact,
+		RuntimeDocsURL:     runtimeDocsURL,
+		ApplicationURLs:    applicationAccessURLs(resolved, result.Ready),
+		ManagementUI:       managementUI,
+		Perses:             persesStatus,
+		DatabaseDashboards: databaseDashboards,
+		HostContainersDashboards: metricsprovider.PersesHostDashboardAvailabilityWitnessed(
+			resolvedHostSignalStatus, witness),
+		PersesBackendWitness:     persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, witness),
 		InfrastructureDashboards: infrastructureDashboardStatus,
 		Versions:                 versions,
 		VersionWarnings:          versionWarnings,
