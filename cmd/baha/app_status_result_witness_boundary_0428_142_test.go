@@ -23,8 +23,8 @@ import (
 // owner boundary on the machine face: a manifest that declares the observability
 // backend signals, but whose resolved host/provider-metrics signal is empty and
 // whose Loki/Tempo provenance is absent (the only state reachable in production
-// at this head), resolves every declared backend to UNREACHABLE and NEVER to
-// configured. An empty witness must not be rendered as configured.
+// at this head), resolves every declared backend to CONFIGURED_UNVERIFIED and
+// NEVER to verified. An empty witness must not be rendered as verified.
 func TestPersesStatusWitnessNeverClaimsConfiguredFromEmptyWitness(t *testing.T) {
 	ctx := t.Context()
 	report := persesWitnessProbeAppReport(t, ctx, persesWitnessAppName(t), func(m application.Manifest) application.Manifest {
@@ -32,20 +32,20 @@ func TestPersesStatusWitnessNeverClaimsConfiguredFromEmptyWitness(t *testing.T) 
 		// source persesWitnessProbeApp already authors. The metrics source is
 		// declared, but the resolved host/provider-metrics signal is empty in
 		// this Coreless target and Loki/Tempo provenance is absent, so no
-		// declared backend may resolve to configured.
+		// declared backend may resolve to verified.
 		m = application.WithLogsCollection(m, "application")
 		m = application.WithOTLPTelemetry(m, "traces")
 		return m
 	})
 
 	// The owner's open (a)/(b) boundary: a declared-but-unverified backend may
-	// be "unreachable" or "not-configured", never "configured". "configured"
-	// here would be an over-claim from the manifest flag / static capability
-	// catalog, not from a real backend answer. With the empty production
-	// witness every declared backend must now resolve unreachable, never
-	// configured.
+	// be "configured_unverified" or "not_configured", never "verified".
+	// "verified" here would be an over-claim from the manifest flag / static
+	// capability catalog, not from a real backend answer. With the empty
+	// production witness every declared backend must resolve
+	// configured_unverified, never verified.
 	for _, v := range report.PersesBackendWitness {
-		if v.State == persesBackendConfigured {
+		if v.State == persesBackendVerified {
 			t.Fatalf("%s witness must never be %q from an empty resolved signal; got:\n%+v", v.Backend, v.State, report.PersesBackendWitness)
 		}
 	}
@@ -53,9 +53,9 @@ func TestPersesStatusWitnessNeverClaimsConfiguredFromEmptyWitness(t *testing.T) 
 
 // TestPersesStatusWitnessVerificationNoneClaimsNoPositiveFact pins the exact
 // owner boundary for a source whose Verification policy is none: the witness
-// declares no verification assertion, so its output must never name "configured"
+// declares no verification assertion, so its output must never name "verified"
 // (a positive fact). The negative witness helper proves that an empty resolved
-// signal never renders configured for a declared backend.
+// signal never renders verified for a declared backend.
 func TestPersesStatusWitnessVerificationNoneClaimsNoPositiveFact(t *testing.T) {
 	m := application.New("perses-witness-verification-none", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
@@ -67,12 +67,12 @@ func TestPersesStatusWitnessVerificationNoneClaimsNoPositiveFact(t *testing.T) {
 
 	// The production boundary at this head: an empty resolved-host signal
 	// ("" == not reachable) and an empty Loki/Tempo witness. This is the exact
-	// input production supplies; it must never resolve configured.
+	// input production supplies; it must never resolve verified.
 	witness := persesBackendSignalWitnessFromManifest(
 		m, "", metricsprovider.PersesBackendSignalWitness{})
 
 	for _, v := range witness {
-		if v.State == persesBackendConfigured {
+		if v.State == persesBackendVerified {
 			t.Fatalf("%s witness must not claim %q when the resolved signal is empty and provenance is absent; got:\n%+v", v.Backend, v.State, witness)
 		}
 		// Every declared backend must carry a concrete source-id so the
@@ -85,8 +85,8 @@ func TestPersesStatusWitnessVerificationNoneClaimsNoPositiveFact(t *testing.T) {
 
 // TestPersesStatusWitnessRemovingSourceWitnessMakesUnreachableRed proves the
 // source-to-witness wiring is what makes the declared-but-unresolved backend
-// "unreachable" (the negative emission path the card mandates). With the
-// production source->witness wiring removed the per-backend loop must not run
+// "configured_unverified" (the negative emission path the card mandates). With
+// the production source->witness wiring removed the per-backend loop must not run
 // (the witness must not even be emitted from a manifest flag), so the command
 // test turns red. This is the mutation the reviewer requires.
 func TestPersesStatusWitnessRemovingSourceWitnessMakesUnreachableRed(t *testing.T) {
@@ -97,18 +97,18 @@ func TestPersesStatusWitnessRemovingSourceWitnessMakesUnreachableRed(t *testing.
 		return m
 	})
 
-	// In the wired state every declared backend is emitted as unreachable
-	// (declared, but the resolved host/provider-metrics signal is empty and
-	// Loki/Tempo provenance is absent). At least one unreachable verdict must
-	// be present.
+	// In the wired state every declared backend is emitted as
+	// configured_unverified (declared, but the resolved host/provider-metrics
+	// signal is empty and Loki/Tempo provenance is absent). At least one
+	// configured_unverified verdict must be present.
 	var unreachableCount int
 	for _, v := range report.PersesBackendWitness {
-		if v.State == persesBackendUnreachable {
+		if v.State == persesBackendConfiguredUnverified {
 			unreachableCount++
 		}
 	}
 	if unreachableCount == 0 {
-		t.Fatalf("the wired witness must emit at least one unreachable declared backend; got:\n%+v", report.PersesBackendWitness)
+		t.Fatalf("the wired witness must emit at least one configured_unverified declared backend; got:\n%+v", report.PersesBackendWitness)
 	}
 
 	// The mutation proof runs in a child that would drop the production
@@ -123,11 +123,11 @@ func TestPersesStatusWitnessRemovingSourceWitnessMakesUnreachableRed(t *testing.
 }
 
 // TestPersesStatusWitnessEmptyResolvedSignalNeverResolvedProves it cannot be
-// driven to configured by the static capability resolver alone: even the unit
-// helper with the resolved-host status passed through still yields unreachable
-// for a declared backend, because the witness provenance is absent. This pins
-// that configured requires BOTH a reachable signal AND provenance, not the
-// manifest flag or the static catalog.
+// driven to verified by the static capability resolver alone: even the unit
+// helper with the resolved-host status passed through still yields
+// configured_unverified for a declared backend, because the witness provenance
+// is absent. This pins that verified requires BOTH a reachable signal AND
+// provenance, not the manifest flag or the static catalog.
 func TestPersesStatusWitnessEmptyResolvedSignalNeverResolvedProves(t *testing.T) {
 	m := application.New("perses-witness-empty-resolved", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
@@ -137,7 +137,7 @@ func TestPersesStatusWitnessEmptyResolvedSignalNeverResolvedProves(t *testing.T)
 
 	// The static resolver returns ObservabilitySupported only when the shipped
 	// catalog validates; here we pass it directly to prove that a supported
-	// signal WITHOUT prometheus provenance still cannot yield configured for a
+	// signal WITHOUT prometheus provenance still cannot yield verified for a
 	// source that never reports a backend answer.
 	witness := persesBackendSignalWitnessFromManifest(
 		m, capability.ObservabilitySupported, metricsprovider.PersesBackendSignalWitness{})
@@ -153,29 +153,29 @@ func TestPersesStatusWitnessEmptyResolvedSignalNeverResolvedProves(t *testing.T)
 	// leaves to the upstream 0428-143 provider-witness production path. The
 	// owner's hard line is that NO output face may assert a positive fact from
 	// the static catalog alone at this head; this test records that boundary by
-	// refusing to claim configured on a source that carries no proven answer.
+	// refusing to claim verified on a source that carries no proven answer.
 	// BEFUND 1 (0428-142 r9, reviewer REQUEST CHANGES): the previous version
-	// only logged inside a `prom.State == configured` branch and passed
+	// only logged inside a `prom.State == verified` branch and passed
 	// regardless of the actual verdict. A negative test that only records a
 	// wrong state, not fails on it, proves nothing. Require the production
-	// witness for the supported signal to be present and exactly unreachable
-	// (a supported signal with an empty provenance cannot yield configured on
-	// either face until a real upstream 0428-143 witness exists); any missing
-	// or different verdict is a hard failure.
+	// witness for the supported signal to be present and exactly
+	// configured_unverified (a supported signal with an empty provenance cannot
+	// yield verified on either face until a real upstream 0428-143 witness
+	// exists); any missing or different verdict is a hard failure.
 	if prom == nil {
 		t.Fatalf("prometheus witness must be present for the supported signal, got none: %+v", witness)
 	}
-	if prom.State != persesBackendUnreachable {
-		t.Fatalf("prometheus witness for the supported signal with empty provenance must be exactly %q, got %q: %+v", persesBackendUnreachable, prom.State, witness)
+	if prom.State != persesBackendConfiguredUnverified {
+		t.Fatalf("prometheus witness for the supported signal with empty provenance must be exactly %q, got %q: %+v", persesBackendConfiguredUnverified, prom.State, witness)
 	}
 }
 
 // TestPersesStatusWitnessProducerBoundaryConfiguredVsUnreachable is the CLI
 // boundary the card mandates: the CLI-facing witness is driven by the producer's
 // non-empty/empty distinction. A non-empty witness (a backend with a real,
-// authorized source) resolves to "configured"; the empty producer witness (no
-// materialized source) resolves to "unreachable". The CLI surface never infers
-// "configured" from the manifest flag alone.
+// authorized source) resolves to "verified"; the empty producer witness (no
+// materialized source) resolves to "configured_unverified". The CLI surface
+// never infers "verified" from the manifest flag alone.
 func TestPersesStatusWitnessProducerBoundaryConfiguredVsUnreachable(t *testing.T) {
 	m := application.New("perses-witness-producer-boundary", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
@@ -186,25 +186,25 @@ func TestPersesStatusWitnessProducerBoundaryConfiguredVsUnreachable(t *testing.T
 	m.Services.Perses = true
 
 	// The empty producer witness: no materialized backend source, so every
-	// declared backend is unreachable, never configured.
+	// declared backend is configured_unverified, never verified.
 	empty := persesBackendSignalWitnessFromManifest(m, capability.ObservabilitySupported, metricsprovider.PersesBackendSignalWitness{})
 	for _, v := range empty {
-		if v.State == persesBackendConfigured {
-			t.Fatalf("the empty producer witness must never resolve configured, got:\n%+v", empty)
+		if v.State == persesBackendVerified {
+			t.Fatalf("the empty producer witness must never resolve verified, got:\n%+v", empty)
 		}
 	}
 	var emptyUnreachable int
 	for _, v := range empty {
-		if v.State == persesBackendUnreachable {
+		if v.State == persesBackendConfiguredUnverified {
 			emptyUnreachable++
 		}
 	}
 	if emptyUnreachable == 0 {
-		t.Fatalf("the empty producer witness must resolve every declared backend to unreachable, got:\n%+v", empty)
+		t.Fatalf("the empty producer witness must resolve every declared backend to configured_unverified, got:\n%+v", empty)
 	}
 
 	// The non-empty producer witness: every declared backend carries a real,
-	// authorized source, so each resolves to configured.
+	// authorized source, so each resolves to verified.
 	proven := persesBackendSignalWitnessFromManifest(m, capability.ObservabilitySupported, metricsprovider.PersesBackendSignalWitness{
 		PrometheusProven: true, LokiProven: true, TempoProven: true,
 	})
@@ -217,8 +217,8 @@ func TestPersesStatusWitnessProducerBoundaryConfiguredVsUnreachable(t *testing.T
 		if !ok {
 			t.Fatalf("the non-empty producer witness must name %q explicitly, got:\n%+v", backend, proven)
 		}
-		if v.State != persesBackendConfigured {
-			t.Fatalf("the non-empty producer witness for %q must resolve configured, got %q: %+v", backend, v.State, proven)
+		if v.State != persesBackendVerified {
+			t.Fatalf("the non-empty producer witness for %q must resolve verified, got %q: %+v", backend, v.State, proven)
 		}
 	}
 }
