@@ -368,7 +368,7 @@ func persesComposeServices(ctx context.Context, plan PersesGatewayPlan, files HT
 	if err != nil {
 		return "", err
 	}
-	if expected, err := RenderPersesConfig(plan.Policy, serviceAddressOf(plan)); err != nil {
+	if expected, err := RenderPersesConfigWithProvisioningFolders(plan.Policy, serviceAddressOf(plan), plan.ProvisioningFolders); err != nil {
 		return "", err
 	} else if configured.Contents != expected {
 		return "", fmt.Errorf("the registered Perses configuration renderer did not produce the deterministic rendering of the validated policy for %s; refusing to mount it", configured.HostPath)
@@ -514,7 +514,7 @@ func validatePersesRenderedConfig(plan PersesGatewayPlan, configured PersesRende
 	if string(contents) != configured.Contents {
 		return fmt.Errorf("Perses configuration at %s does not match the renderer output; the mounted file must be the deterministic rendering", configured.HostPath)
 	}
-	if expected, err := RenderPersesConfig(plan.Policy, serviceAddressOf(plan)); err != nil {
+	if expected, err := RenderPersesConfigWithProvisioningFolders(plan.Policy, serviceAddressOf(plan), plan.ProvisioningFolders); err != nil {
 		return err
 	} else if string(contents) != expected {
 		return fmt.Errorf("Perses configuration at %s is not the deterministic rendering of the validated policy", configured.HostPath)
