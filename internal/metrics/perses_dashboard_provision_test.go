@@ -1,0 +1,345 @@
+package metrics
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/observability"
+)
+
+// TestPersesDashboardProvisionWritesEligibleDashboard proves the export
+// CONSUMER of card 0428-181 (P4 of review 1650): a selected, VERIFIED Perses
+// surface with a non-forgeable identity witness exports its eligible dashboard
+// JSON under providers/management-ui/perses/provisioning/dashboards/ — the same
+// sibling-of-runtime projection root the datasource materializer writes beside
+// (0428-083 F1) — and the written resource is a kind-loaded Perses Dashboard.
+//
+// This is the "ZERO production consumers" fix: the catalog was built and unit
+// tested, but never wrote a single dashboard. The gate is the REAL per-target
+// probe (overridden to "verified" here) plus the identity witness, so the
+// positive case exercises the real provision path end to end.
+func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", state)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+	m := application.New("perses-identity", "dev", true, false, false)
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = true
+	m.Services.Identity = true
+
+	runtimeDir := filepath.Join(filepath.Clean(state), m.Name, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// The gate: a "verified" backend probe AND a non-forgeable identity
+	// witness. Both seams are stubbed so the positive path is deterministic
+	// and probe-observable without a live backend.
+	originalProbe := persesBackendProbe
+	originalWitness := identitySelectionWitness
+	t.Cleanup(func() {
+		persesBackendProbe = originalProbe
+		identitySelectionWitness = originalWitness
+	})
+	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
+	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
+		return capability.NewIdentitySelectionWitness(true, true, true, true)
+	}
+	foreign := m
+	foreign.Name = "foreign-perses-target"
+	seedPersesKeycloakSignal(t, m, "keycloak:bh-own-target-core")
+	seedPersesKeycloakSignal(t, foreign, "keycloak:bh-foreign-target-core")
+	// The per-target probe gates on a VERIFIED Prometheus datasource, so the
+	// fail-closed dashboard build requires a materialized Prometheus provider
+	// (BuildPersesPrometheusDatasource + persesPrometheusDatasourceEndpoint read
+	// the materialized provider from BASEHARBOR_STATE_DIR). Seed one here with an
+	// authorized source, exactly like TestPersesBackendAnswersStatusAnswering
+	//TargetReportsVerified, so the verified probe path resolves instead of
+	// failing closed to configured_unverified.
+	persesMaterializeProvider(t, m, persesProviderSource("tempo:runtime", capability.ProviderTempo))
+	if got := keycloakMetricsSourceID(m); got != "keycloak:bh-own-target-core" {
+		t.Fatalf("resolved Keycloak source ID = %q, want the actual target-owned registration ID", got)
+	}
+
+	root := datasourceProjectionRoot(runtimeDir)
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, ""); err != nil {
+		t.Fatalf("persesDashboardProvisionForLifecycle: %v", err)
+	}
+
+	// The dashboard JSON must sit at the derivation the seam owns, and the
+	// writer/reader must agree on the path (F1).
+	dir := filepath.Join(root, persesDatasourceProvisioningDir, persesDashboardProvisioningFolder)
+	path := filepath.Join(dir, "keycloak-identity.json")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("eligible dashboard not exported: %v", err)
+	}
+
+	// The written resource is a kind-loaded Perses Dashboard: kind + metadata
+	// resolve by name, exactly the loader's resolution key.
+	projectPath := filepath.Join(root, persesDatasourceProvisioningDir, "project-"+PersesInfraProject+".json")
+	projectRaw, err := os.ReadFile(projectPath)
+	if err != nil {
+		t.Fatalf("qualified dashboard must provision its parent Perses project: %v", err)
+	}
+	var project struct {
+		Kind     string `json:"kind"`
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(projectRaw, &project); err != nil {
+		t.Fatalf("decode provisioned Perses project: %v", err)
+	}
+	if project.Kind != "Project" || project.Metadata.Name != PersesInfraProject {
+		t.Fatalf("provisioned Perses project = kind %q name %q, want Project %q", project.Kind, project.Metadata.Name, PersesInfraProject)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resource PersesDashboard
+	if err := json.Unmarshal(raw, &resource); err != nil {
+		t.Fatalf("exported dashboard is not valid Perses JSON: %v", err)
+	}
+	if resource.Kind != PersesDashboardKind {
+		t.Fatalf("exported dashboard kind = %q, want %q", resource.Kind, PersesDashboardKind)
+	}
+	if resource.Metadata.Name != "keycloak-identity" {
+		t.Fatalf("exported dashboard name = %q, want %q", resource.Metadata.Name, "keycloak-identity")
+	}
+	// The projected resource pins its parent project (0428-181 REVISE F2): the
+	// provisioning loader refuses a project-scoped resource whose project does
+	// not exist, and the Gateway API read path is project-scoped, so the
+	// resource must carry the project explicitly.
+	if resource.Metadata.Project != PersesInfraProject {
+		t.Fatalf("exported dashboard project = %q, want %q", resource.Metadata.Project, PersesInfraProject)
+	}
+	panel, ok := resource.Spec.Panels["keycloak-request-rate"]
+	if !ok {
+		t.Fatal("exported dashboard lacks the Keycloak request-rate panel")
+	}
+	if len(panel.Spec.Queries) != 1 {
+		t.Fatalf("Keycloak request-rate query count = %d, want 1", len(panel.Spec.Queries))
+	}
+	querySpec := panel.Spec.Queries[0].Spec.Plugin.Spec
+	var query struct {
+		Query string `json:"query"`
+	}
+	if err := json.Unmarshal(querySpec, &query); err != nil {
+		t.Fatalf("decode identity query: %v", err)
+	}
+	wantQuery := `sum(rate(http_server_requests_seconds_count{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="keycloak:bh-own-target-core"}[5m]))`
+	if query.Query != wantQuery {
+		t.Fatalf("identity query = %q, want target-bound query %q", query.Query, wantQuery)
+	}
+	foreignQuery := keycloakIdentityRequestRateQuery(foreign)
+	if query.Query == foreignQuery || strings.Contains(query.Query, keycloakMetricsSourceID(foreign)) {
+		t.Fatalf("identity query for %q leaked onto foreign target %q: %q", m.Name, foreign.Name, query.Query)
+	}
+}
+
+func seedPersesKeycloakSignal(t *testing.T, m application.Manifest, id string) {
+	seedPersesKeycloakSignalAt(t, m, id, "keycloak:9000", "/metrics")
+}
+
+func seedPersesKeycloakSignalAt(t *testing.T, m application.Manifest, id, target, path string) {
+	t.Helper()
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve canonical Keycloak provider placement: %v", err)
+	}
+	network, err := application.IdentityProviderNetworkNameForPlacement(m, "", placement)
+	if err != nil {
+		t.Fatalf("resolve canonical Keycloak provider network: %v", err)
+	}
+	if err := observability.Update(observability.MetricsSource{
+		ID: id, Provider: capability.ProviderKeycloak, Class: observability.SourcePlatformProvider,
+		Scope: capability.ScopeShared, OwnerApplication: m.Name, Network: network, Target: target, Path: path,
+	}); err != nil {
+		t.Fatalf("seed target-owned Keycloak signal: %v", err)
+	}
+}
+
+func TestPersesDashboardSourceReducerFailsClosed(t *testing.T) {
+	cases := []struct {
+		name    string
+		sources []struct{ id, target, path string }
+	}{
+		{name: "missing"},
+		{name: "wrong target", sources: []struct{ id, target, path string }{{"keycloak:wrong-target", "foreign-keycloak:9000", "/metrics"}}},
+		{name: "multiple owner sources", sources: []struct{ id, target, path string }{
+			{"keycloak:own-target", "keycloak:9000", "/metrics"},
+			{"keycloak:second-target", "foreign-keycloak:9000", "/metrics"},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+			t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+			m := application.New("perses-reducer-"+strings.ReplaceAll(tc.name, " ", "-"), "dev", true, false, false)
+			for _, source := range tc.sources {
+				seedPersesKeycloakSignalAt(t, m, source.id, source.target, source.path)
+			}
+			if got := keycloakMetricsSourceID(m); got != "" {
+				t.Fatalf("source reducer = %q, want fail-closed empty result for %s", got, tc.name)
+			}
+		})
+	}
+}
+
+func TestPersesDashboardProvisionWithoutIdentityWitnessWritesNothing(t *testing.T) {
+	state := t.TempDir()
+	m := application.New("perses-no-identity-witness", "dev", true, false, false)
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = true
+	m.Services.Identity = true
+	runtimeDir := filepath.Join(state, m.Name, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	originalProbe := persesBackendProbe
+	originalWitness := identitySelectionWitness
+	t.Cleanup(func() {
+		persesBackendProbe = originalProbe
+		identitySelectionWitness = originalWitness
+	})
+	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
+	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
+		return capability.NewIdentitySelectionWitness(true, true, true, false)
+	}
+
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, ""); err != nil {
+		t.Fatalf("persesDashboardProvisionForLifecycle: %v", err)
+	}
+	path := filepath.Join(datasourceProjectionRoot(runtimeDir), persesDatasourceProvisioningDir, persesDashboardProvisioningFolder, "keycloak-identity.json")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("identity dashboard without target authorization must not be exported, stat err = %v", err)
+	}
+}
+
+// TestPersesDashboardProvisionDeselectedWritesNothing proves the fail-closed
+// selection axis: a deselected Perses surface exports no dashboard and clears
+// any stale dashboard (a dropped-but-unverified dashboard must never reach
+// Perses).
+func TestPersesDashboardProvisionDeselectedWritesNothing(t *testing.T) {
+	state := t.TempDir()
+	m := application.New("perses-deselect", "dev", false, false, false)
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = false
+
+	runtimeDir := filepath.Join(filepath.Clean(state), m.Name, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed a stale dashboard to prove the deselected surface clears it.
+	root := datasourceProjectionRoot(runtimeDir)
+	staleDir := filepath.Join(root, persesDatasourceProvisioningDir, persesDashboardProvisioningFolder)
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleDir, "keycloak-identity.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalProbe := persesBackendProbe
+	originalWitness := identitySelectionWitness
+	t.Cleanup(func() {
+		persesBackendProbe = originalProbe
+		identitySelectionWitness = originalWitness
+	})
+	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
+	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
+		return capability.NewIdentitySelectionWitness(true, true, true, true)
+	}
+
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, ""); err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(staleDir, "keycloak-identity.json")); !os.IsNotExist(err) {
+		t.Fatalf("deselected surface must clear stale dashboard, file still present: %v", err)
+	}
+}
+
+// TestPersesDashboardProvisionUnverifiedWritesNothing proves the fail-closed
+// probe axis: a selected but UNVERIFIED Perses surface (the real per-target
+// probe answers no rows) exports no dashboard and clears any stale dashboard —
+// "verified" is a probe result only, never an assumed exporter.
+func TestPersesDashboardProvisionUnverifiedWritesNothing(t *testing.T) {
+	state := t.TempDir()
+	m := application.New("perses-unverified", "dev", true, false, false)
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = true
+	m.Services.Identity = true
+
+	runtimeDir := filepath.Join(filepath.Clean(state), m.Name, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	root := datasourceProjectionRoot(runtimeDir)
+	staleDir := filepath.Join(root, persesDatasourceProvisioningDir, persesDashboardProvisioningFolder)
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleDir, "prometheus-targets.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalProbe := persesBackendProbe
+	originalWitness := identitySelectionWitness
+	t.Cleanup(func() {
+		persesBackendProbe = originalProbe
+		identitySelectionWitness = originalWitness
+	})
+	// "unverified" probe: every panel series answers no rows, so the surface
+	// never reports verified and exports nothing.
+	persesBackendProbe = func() persesInfraProbe { return unavailablePersesInfraProbe{} }
+	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
+		return capability.NewIdentitySelectionWitness(true, true, true, true)
+	}
+
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, ""); err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(staleDir, "prometheus-targets.json")); !os.IsNotExist(err) {
+		t.Fatalf("unverified surface must clear stale dashboard, file still present: %v", err)
+	}
+}
+
+// TestPersesDashboardProvisionerRegistersOnApplicationSeam is the 0428-181
+// regression for the latent seam split: the metrics package and the application
+// lifecycle used to each hold an identically named persesDashboardProvisioner
+// atomic.Pointer, and the metrics init wrote into the wrong (metrics-private)
+// one, so ensurePersesDashboardRuntime always saw a nil seam and fell back to an
+// empty dashboards folder, exporting the verified identity dashboard to no one.
+// The registration must land in application.persesDashboardProvisioner — the
+// variable ensurePersesDashboardRuntime actually loads — so a selected, verified
+// surface projects its dashboards through the real lifecycle path, not the
+// no-seam fallback.
+func TestPersesDashboardProvisionerRegistersOnApplicationSeam(t *testing.T) {
+	if application.PersesDashboardProvisionerLoaded() {
+		// A prior test in this binary may have already registered; the init runs
+		// once per package, so the seam is expected loaded here too.
+		return
+	}
+	// The metrics init (RegisterPersesDashboardProvisioner)
+	// must have wired the application-side seam during package init.
+	if !application.PersesDashboardProvisionerLoaded() {
+		t.Fatalf("the metrics provisioner did not register on the application seam (0428-181 seam split): ensurePersesDashboardRuntime would fall back to an empty dashboards folder")
+	}
+}
+
+// persesInfraProbe stub answering "verified" for every panel series.
+type verifiedPersesInfraProbe struct{}
+
+func (verifiedPersesInfraProbe) querySeries(context.Context, string, string) (bool, error) {
+	return true, nil
+}

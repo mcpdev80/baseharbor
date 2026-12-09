@@ -188,8 +188,14 @@ type PersesDashboard struct {
 }
 
 // PersesDashboardMetadata is the metadata section of a Perses dashboard.
+// Project is the Perses project the dashboard resource belongs to: the
+// provisioning loader resolves a project-scoped resource only when its parent
+// project exists (the provisioner writes it beside the dashboards folder), and
+// the Gateway API read path is project-scoped, so the projected resource pins
+// it explicitly (0428-181 REVISE F2).
 type PersesDashboardMetadata struct {
 	Name    string `json:"name"`
+	Project string `json:"project,omitempty"`
 	Version int    `json:"version"`
 }
 
