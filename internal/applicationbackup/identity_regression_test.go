@@ -1,6 +1,7 @@
 package applicationbackup
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,12 +13,23 @@ import (
 // -> restore round trip, and its recovery contributor must be discovered with a
 // portable classification. The manifest round trip is the restore boundary;
 // application.metadata is the only source the reconstructed identity reads from.
+// Every portable identity attribute must survive: callback/logout paths,
+// scopes (including the WithIdentity defaults), claims and the full
+// authentication requirement.
 func TestIdentityBindingSurvivesRestoreCycle(t *testing.T) {
 	m := application.New("demo", "dev", true, false, true)
 	m = application.WithIdentity(m)
 	m = application.WithIdentityCallbackPath(m, "/auth/callback")
 	m = application.WithIdentityLogoutPath(m, "/auth/logout")
-	m = application.WithIdentityAuthentication(m, "optional", []string{"totp", "webauthn"}, false)
+	m = application.WithIdentityAuthentication(m, "optional", []string{"totp", "webauthn"}, true)
+	// Scopes and claims are authored directly (pattern from
+	// internal/application/plan_identity_test.go). The scope list extends the
+	// WithIdentity defaults (openid, profile, email) with a non-default scope;
+	// all of them must survive the round trip. Canonical YAML renders string
+	// lists in sorted order (writeStringListYAML), so the restore boundary
+	// preserves every attribute exactly, in canonical order.
+	m.Identity.Scopes = []string{"openid", "profile", "email", "offline_access"}
+	m.Identity.Claims = []string{"groups", "email_verified"}
 
 	if !application.HasIdentity(m) {
 		t.Fatal("test setup: identity must be declared")
@@ -66,14 +78,26 @@ func TestIdentityBindingSurvivesRestoreCycle(t *testing.T) {
 	if !application.HasIdentity(restored) {
 		t.Fatal("regression: identity binding intent lost across restore round trip")
 	}
-	if len(restored.Identity.CallbackPaths) != 1 || restored.Identity.CallbackPaths[0] != "/auth/callback" {
+	if !slices.Equal(restored.Identity.CallbackPaths, []string{"/auth/callback"}) {
 		t.Fatalf("restore: callback paths not preserved: %#v", restored.Identity.CallbackPaths)
+	}
+	if !slices.Equal(restored.Identity.LogoutPaths, []string{"/auth/logout"}) {
+		t.Fatalf("restore: logout paths not preserved: %#v", restored.Identity.LogoutPaths)
+	}
+	if !slices.Equal(restored.Identity.Scopes, []string{"email", "offline_access", "openid", "profile"}) {
+		t.Fatalf("restore: scopes (including the WithIdentity defaults openid/profile/email) not preserved in canonical order: %#v", restored.Identity.Scopes)
+	}
+	if !slices.Equal(restored.Identity.Claims, []string{"email_verified", "groups"}) {
+		t.Fatalf("restore: claims not preserved in canonical order: %#v", restored.Identity.Claims)
 	}
 	if restored.Identity.Authentication.MFA != "optional" {
 		t.Fatalf("restore: MFA requirement not preserved: %q", restored.Identity.Authentication.MFA)
 	}
-	if len(restored.Identity.Authentication.Methods) != 2 {
+	if !slices.Equal(restored.Identity.Authentication.Methods, []string{"totp", "webauthn"}) {
 		t.Fatalf("restore: auth methods not preserved: %#v", restored.Identity.Authentication.Methods)
+	}
+	if !restored.Identity.Authentication.Passwordless {
+		t.Fatal("restore: passwordless authentication not preserved")
 	}
 }
 
