@@ -35,6 +35,31 @@ Der öffentliche Status (`baha status --json`, `baha app status --json`) meldet 
 
 ## Management-Rollen
 
+### Operator-Berechtigung der Perses-Prüfung auf `app status`
+
+Die Perses-Verfassung `verified` und die Live-Ereichbarkeit des Backends, die
+sie andeutet, entsteht durch EINE gemeinsame pro-Ziel-Gesundheitsprüfung (die
+Nahtstelle `metrics.PersesStatusFaces`, die beide Gesichter von `perses.status`
+und `infrastructure_dashboards` auf der maschinenlesbaren Oberfläche von
+`baha app status --json` speist. Diese Prüfung sendet echte HTTP-Anfragen an
+das materialisierte Prometheus-Backend und MUSS daher nur für einen
+authentifizierten und autorisierten Operator laufen.
+
+**Entscheidung (anonymous read erlaubt: verneint).** Keine anonyme oder
+nicht autorisierte Lesezugriffe erlaubt: Ein `baha app status --json`-Aufruf,
+der nicht derselben Operator-Berechtigung Nahtstelle unterliegt wie die
+Oberfläche von `baha app perses status` (`reportPersesSurfaceStatus`), MUSS
+fail-closed laufen. Die Gesichts-Funktion liefert das dokumentierte
+`configured_unverified`-Ergebnis, ohne die live Perses-HTTP-Prüfung auszulösen;
+die zwei Gesichter weichen damit nicht mehr voneinander ab. Ein nicht
+autorisierter Aufruf kann auf der maschinenlesbaren Oberfläche weder
+`verified` noch eine echte Backend-Ereichbarkeit beobachten. Die
+Operator-Berechtigung Nahtstelle selbst ist Eigentum der Operator-Auth-Karten;
+Diese Karten alignet nur die Perses-Prüfung auf `app status` zu dieser Nahtstelle
+und dokumentiert diese Entscheidung hier.
+
+## Management-Rollen
+
 Das providerneutrale Profil lautet:
 
 ```text
