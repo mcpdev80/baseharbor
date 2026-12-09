@@ -39,10 +39,18 @@ func TestPersesStatusFacesGatesForUnauthorizedContext(t *testing.T) {
 			capability.PersesStatusConfiguredUnverified, *unauthorizedStatus)
 	}
 	// The availability face fails closed too: an unauthorized caller never gets
-	// an "available" panel for the live backend.
+	// an "available" panel for the live backend, but still exposes the full
+	// four-panel inventory (card 0428-142) with every panel explicitly
+	// unavailable.
+	if len(unauthorizedInfra) != len(infraPanelKeys()) {
+		t.Fatalf("an unauthorized Perses probe must still expose the full per-panel infrastructure_dashboards inventory, got %d entries", len(unauthorizedInfra))
+	}
 	for key, entry := range unauthorizedInfra {
 		if entry.Available == PersesInfraDashboardAvailable {
 			t.Fatalf("an unauthorized Perses probe must not expose an available panel (%q), fail closed", key)
+		}
+		if entry.Reason == "" {
+			t.Fatalf("an unauthorized Perses probe must name a fail-closed reason for panel %q", key)
 		}
 	}
 

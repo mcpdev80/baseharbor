@@ -193,9 +193,12 @@ func PersesStatusFaces(ctx context.Context, m application.Manifest) (persesStatu
 	// before any observation, so this probe seam MUST gate the same way: an
 	// unauthorized caller fails closed to the documented configured_unverified
 	// verdict with no live HTTP, never discloses live-backend reachability and
-	// never reports verified.
+	// never reports verified. The availability face still exposes the full
+	// per-panel inventory (card 0428-142 / infrastructure_dashboards), all
+	// explicitly unavailable with a fail-closed reason — never a fabricated
+	// available panel from a live backend an unauthorized caller could not reach.
 	if _, ok := operatorauth.PrincipalFromContext(ctx); !ok {
-		return persesStatusConfiguredUnverified(), nil
+		return persesStatusConfiguredUnverified(), failClosedInfraDashboards("operator authentication required: the Perses probe runs only for an authenticated, authorized operator")
 	}
 	res, err := persesStatusProbeOnce(ctx, m)
 	return derivePersesStatusFaces(res, err)
@@ -544,6 +547,25 @@ func infraPanelKeys() []infraPanelKey {
 		{Key: "disk", Title: "Samples stored", Axis: "disk"},
 		{Key: "network", Title: "Scrape latency", Axis: "network"},
 	}
+}
+
+// failClosedInfraDashboards builds the full four-panel infrastructure dashboards
+// inventory with every panel explicitly unavailable and a concrete fail-closed
+// reason. It is the availability-map shape the shared probe returns on a
+// shared-probe error, and the operator-auth gate reuses it so the
+// infrastructure_dashboards face stays the complete per-panel inventory (card
+// 0428-142) even when the live Perses probe must not run for an unauthorized
+// caller — an unauthorized caller never sees an "available" panel from a
+// backend it could not reach.
+func failClosedInfraDashboards(reason string) map[string]PersesInfraDashboardAvailabilityEntry {
+	out := make(map[string]PersesInfraDashboardAvailabilityEntry, len(infraPanelKeys()))
+	for _, key := range infraPanelKeys() {
+		out[key.Key] = PersesInfraDashboardAvailabilityEntry{
+			Key: key.Key, Backend: string(capability.ProviderPrometheus),
+			Available: PersesInfraDashboardUnavailable, Reason: reason,
+		}
+	}
+	return out
 }
 
 // infraQueryFor is the exact PromQL a panel consumes, built from the REAL
