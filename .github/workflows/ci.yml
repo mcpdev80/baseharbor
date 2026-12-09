@@ -691,6 +691,7 @@ jobs:
       matrix: ${{ steps.unit_split.outputs.validation_matrix }}
       unit_scope: ${{ steps.unit_split.outputs.unit_scope }}
       unit_matrix: ${{ steps.unit_split.outputs.unit_matrix }}
+      unit_reuse_from: ${{ steps.incremental.outputs.unit_reuse_from }}
       consumer_mode: ${{ steps.plan.outputs.consumer_mode }}
       runtime_matrix: ${{ steps.incremental.outputs.runtime_matrix || steps.plan.outputs.runtime_matrix }}
       runtime_required: ${{ steps.plan.outputs.runtime_required }}
@@ -1003,6 +1004,7 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           SELECTED_MATRIX: ${{ steps.incremental.outputs.matrix || steps.plan.outputs.matrix }}
+          UNIT_REUSE_FROM: ${{ steps.incremental.outputs.unit_reuse_from }}
         run: |
           set -euo pipefail
           # Use the same event base, integration commit, and paths as workflow_policy.
@@ -1044,6 +1046,12 @@ jobs:
           shards = ['cli-0', 'cli-1', 'cli-2', 'cli-3']
           if scope == 'full':
               shards.extend(('packages', 'owner'))
+          reuse_from = os.environ.get('UNIT_REUSE_FROM', '')
+          if reuse_from:
+              if not reuse_from.isascii() or not reuse_from.isdecimal() or scope == 'none':
+                  raise SystemExit('invalid trusted Go shard evidence')
+              shards = ['reuse']
+
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('validation_matrix=' + json.dumps(
                   {'include': remaining}, separators=(',', ':')) + '\n')
@@ -1668,10 +1676,21 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Confirm trusted previous Go shard evidence
+        if: matrix.shard == 'reuse'
+        env:
+          REUSE_FROM: ${{ needs.pr_plan.outputs.unit_reuse_from }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REUSE_FROM" =~ ^[0-9]+$ ]]
+          echo "Go shards: reused same-PR green results from run $REUSE_FROM; tested integration tree is unchanged." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.shard != 'reuse'
         with:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        if: matrix.shard != 'reuse'
         with:
           go-version-file: go.mod
           cache: false
@@ -1685,6 +1704,7 @@ jobs:
           echo "zsh: $(command -v zsh)"
           echo "fish: $(command -v fish)"
       - name: Execute selected Go tests with isolated PostgreSQL
+        if: matrix.shard != 'reuse'
         shell: bash
         run: bash scripts/pr-unit-database.sh "${{ matrix.shard }}"
 
