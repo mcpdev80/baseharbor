@@ -53,12 +53,6 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	foreign := m
 	foreign.Name = "foreign-perses-target"
 
-	// The Keycloak identity dashboard's backend signal is a non-forgeable
-	// identity-selection witness: a real Keycloak native metrics signal registered
-	// for this deployment. Seed it so the witness attests availability and the
-	// identity dashboard becomes eligible for export.
-	seedPersesKeycloakSignal(t, m, "keycloak:bh-own-target-core")
-
 	// The deploy path provisions the shared Prometheus provider (the metrics
 	// driver) BEFORE EnsureRuntime; EnsureRuntime itself does NOT materialize it.
 	// So the datasource materializer and the dashboard probe find a real
@@ -76,6 +70,17 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	// gate removes the projected dashboards — the pre-0428-181 flakiness, which
 	// depended on an unrelated test having left a provider at the default root.
 	t.Setenv("BASEHARBOR_STATE_DIR", store.Root)
+	// The Keycloak identity dashboard's backend signal is a non-forgeable
+	// identity-selection witness: real Keycloak native metrics signals
+	// registered in the SAME state root the lifecycle reads. Seed both
+	// deployments so the readback has a real target/foreign distinction.
+	seedPersesKeycloakSignal(t, m, "keycloak:bh-own-target-core")
+	seedPersesKeycloakSignal(t, foreign, "keycloak:bh-foreign-target-core")
+	targetSourceID := keycloakMetricsSourceID(m)
+	foreignSourceID := keycloakMetricsSourceID(foreign)
+	if targetSourceID == "" || foreignSourceID == "" || targetSourceID == foreignSourceID {
+		t.Fatalf("fixture must resolve distinct target and foreign Keycloak source IDs: target=%q foreign=%q", targetSourceID, foreignSourceID)
+	}
 	persesMaterializeProviderAtRoot(t, m, store.Root, "")
 	issuer := serviceissuer.New(t)
 
@@ -385,7 +390,6 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	}
 	query := panel.Spec.Queries[0].Spec.Plugin.Spec.Query
 	wantQuery := keycloakIdentityRequestRateQuery(m)
-	foreignSourceID := keycloakMetricsSourceID(foreign)
 	if query != wantQuery || query == keycloakIdentityRequestRateQuery(foreign) || strings.Contains(query, foreignSourceID) {
 		t.Fatalf("imported query is not bound to target %q (foreign source %q): got %q want %q", m.Name, foreignSourceID, query, wantQuery)
 	}
