@@ -2339,10 +2339,12 @@ def _pr1927_runtime_specific_coverage(coverage, candidate_coverage,
 
 
 def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None,
-                               approved_native_additions=None):
+                               approved_native_additions=None, *, native_minima=None):
     """Add exact source and native associations, preserving trusted policy."""
     kwargs = ({'approved_native_additions': approved_native_additions}
               if approved_native_additions else {})
+    if native_minima is not None:
+        kwargs['native_minima'] = native_minima
     return _coverage_module().additive_candidate_coverage(
         coverage, candidate, unowned, requirements, paths, **kwargs)
 
@@ -2375,7 +2377,7 @@ def exact_repository_inspection_reasons(mapped, changed_statuses, approved_minim
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
          context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None,
-         candidate_native_minima=None):
+         candidate_native_minima=None, advisory_baseline=None):
     """Select only classified impact; leave unknown impact unresolved."""
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
@@ -2389,13 +2391,18 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
         if candidate_coverage is None:
             raise ValueError('approved candidate native minima require candidate coverage')
         validator = _coverage_module()
+        trusted_minima = (advisory_baseline[1] if advisory_baseline is not None
+                          else validator.load_native_source_minima())
         approved_additions = validator.approved_candidate_minima(
-            validator.load_native_source_minima(), candidate_native_minima,
+            trusted_minima, candidate_native_minima,
             [row['path'] for row in diff['changes'] if isinstance(row.get('path'), str)])
+        if advisory_baseline is not None and approved_additions != advisory_baseline[2]:
+            raise ValueError('candidate native minima differ from the verified advisory receipt')
         result['approved_native_minima_additions'] = approved_additions
     coverage_path = ROOT / 'pr-gate-coverage.json'
     if coverage_path.is_file():
-        coverage = json.loads(coverage_path.read_text())
+        coverage = (advisory_baseline[0] if advisory_baseline is not None
+                    else json.loads(coverage_path.read_text()))
         if coverage.get('release') == result['release']:
             paths = [change[key] for change in diff.get('changes', [])
                      for key in ('path', 'old_path', 'new_path') if key in change]
@@ -2471,7 +2478,8 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # apply only to newly registered ordinary Go test mappings.
                 coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements,
-                    candidate_sources, approved_additions)
+                    candidate_sources, approved_additions,
+                    native_minima=advisory_baseline[1] if advisory_baseline is not None else None)
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
@@ -2718,6 +2726,48 @@ def ci_only_migration(diff, result):
                 ])
 
 
+def advisory_receipt(diff_file, diff, candidate_catalog, repository='.'):
+    """Reproduce already-reviewed mappings in the additive-only candidate job.
+
+    The base controller does not use this path. Its protected admission and
+    required runtime/validation jobs still run independently and cannot be
+    replaced by candidate output.
+    """
+    if (os.environ.get('GITHUB_JOB') != 'pr_candidate_advisory'
+            or candidate_catalog is None
+            or candidate_catalog.resolve() != (ROOT / 'pr-gate-coverage.json').resolve()):
+        return None
+    ids = {'target_base_sha': 'BASE_SHA', 'head_sha': 'HEAD_SHA',
+           'integration_sha': 'INTEGRATION_SHA'}
+    if any(not isinstance(diff.get(key), str) or not re.fullmatch('[0-9a-f]{40}', diff[key])
+           or diff[key] != os.environ.get(env) for key, env in ids.items()):
+        raise ValueError('candidate advisory identities do not match the verified diff')
+    receipt = json.loads(diff_file.resolve().with_name('pr-plan.json').read_text())
+    if (receipt.get('schema') != 'baseharbor.pr-gate-plan/v1'
+            or receipt.get('coverage_status') != 'resolved'
+            or any(receipt.get(key) != diff[key] for key in ids)):
+        raise ValueError('candidate advisory receipt does not match the resolved trusted plan')
+    additions = receipt.get('approved_native_minima_additions')
+    if not additions:
+        return None
+    if not isinstance(additions, dict):
+        raise ValueError('invalid native additions in advisory receipt')
+    base = diff['target_base_sha']
+    catalog = _base_catalog_document(base, repository)
+    if not isinstance(catalog, dict) or not catalog.get('components'):
+        raise ValueError('candidate advisory requires the verified base catalog')
+    # Reuse the canonical minima validator; only the trusted base commit can
+    # supply the baseline. Verify the complete approved delta in plan().
+    import tempfile
+    validator = _coverage_module()
+    with tempfile.TemporaryDirectory() as t:
+        path = Path(t) / 'base-minima.json'
+        path.write_bytes(subprocess.check_output(
+            ['git', '-C', str(repository), 'show', base + ':scripts/pr-native-source-minima.json']))
+        trusted_minima = validator.load_native_source_minima(path)
+    return catalog, trusted_minima, additions
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--diff', type=Path, required=True, help='JSON output from scripts/pr-diff-base.py')
@@ -2745,12 +2795,18 @@ def main():
             'refusing to qualify without authenticated runner context: '
             'GITHUB_REPOSITORY=%r GITHUB_BASE_REF=%r'
             % (context_repository, context_target_branch))
+    advisory = advisory_receipt(args.diff, diff, args.candidate_coverage)
+    if advisory is not None and args.approved_candidate_native_minima:
+        raise ValueError('candidate advisory cannot issue native minima approvals')
+    minima = (_coverage_module().load_native_source_minima(ROOT / 'pr-native-source-minima.json')
+              if advisory is not None else
+              _coverage_module().load_native_source_minima(args.approved_candidate_native_minima)
+              if args.approved_candidate_native_minima else None)
     result = plan(diff, requirements, mapping,
                   context_repository=context_repository,
                   context_target_branch=context_target_branch, conservative_fallback=True,
-                  candidate_coverage=candidate,
-                  candidate_native_minima=_coverage_module().load_native_source_minima(
-                      args.approved_candidate_native_minima) if args.approved_candidate_native_minima else None)
+                  candidate_coverage=candidate, candidate_native_minima=minima,
+                  advisory_baseline=advisory)
     if args.approved_ci_migration:
         result = ci_only_migration(diff, result)
     print(json.dumps(result, indent=2, sort_keys=True))
