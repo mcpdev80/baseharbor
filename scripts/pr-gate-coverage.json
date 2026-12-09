@@ -203,6 +203,15 @@
       ]
     },
     {
+      "id": "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
+      "path": "cmd/baha/app_destroy_volumes_recovery_backup_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.internal_metrics_perses_backend_status_go",
       "path": "internal/metrics/perses_backend_status.go",
       "runtime_specific": true,
@@ -5005,7 +5014,8 @@
         "source.internal_metrics_perses_backend_status_go",
         "source.internal_metrics_perses_backend_status_test_go",
         "source.cmd_baha_environment_operations_go",
-        "source.internal_deployment_target_id_go"
+        "source.internal_deployment_target_id_go",
+        "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go"
       ],
       "selection_scope": "focused"
     },
@@ -5056,7 +5066,8 @@
         "source.internal_metrics_perses_backend_status_go",
         "source.internal_metrics_perses_backend_status_test_go",
         "source.cmd_baha_environment_operations_go",
-        "source.internal_deployment_target_id_go"
+        "source.internal_deployment_target_id_go",
+        "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go"
       ],
       "selection_scope": "focused"
     },
