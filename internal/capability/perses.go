@@ -210,7 +210,7 @@ const PersesReachabilityUnverified = "unverified"
 //
 //   - "not_configured":    manifest without a selected Perses surface.
 //   - "configured_unverified": selected AND pinned release validated, but the
-//     per-target probe (metrics.PersesBackendAnswers) observed no live answer
+//     per-target probe (metrics.PersesBackendAnswersStatusNow) observed no live answer
 //     for this selection, so reachability stays unverified. Fail-closed: a
 //     silent / absent / unpinned / denied target resolves here, never a static
 //     "verified".
@@ -249,7 +249,7 @@ func persesStatusNotConfiguredInstance() *PersesStatus {
 // boolean), so it cannot itself run that probe and returns the fail-closed
 // "configured_unverified" for a selected, pinned surface; the manifest+probe
 // aware status entry that runs the real per-target probe lives in the metrics
-// package (metrics.PersesBackendAnswers) and is the only path that can promote
+// package (metrics.PersesBackendAnswersStatusNow) and is the only path that can promote
 // a selected, pinned, answering surface to "verified". A static
 // reference-catalog scan is NOT a probe: ReferenceIntegrations() has no
 // selection target or provider input and cannot decide whether this Target

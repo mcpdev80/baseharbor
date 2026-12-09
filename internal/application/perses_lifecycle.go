@@ -159,7 +159,7 @@ func ResolvePersesLifecycle(m Manifest, action PersesLifecycleAction, setPerses 
 // Perses surface from manifest truth, reusing the seam's three-state mapper.
 // It returns the exact state string (not_configured |
 // configured_unverified) and never "verified": this lifecycle read surfaces the
-// post-transition state; the runtime status probe (metrics.PersesBackendAnswers
+// post-transition state; the runtime status probe (metrics.PersesBackendAnswersStatusNow
 // status entry) is the only path that can promote a selected, pinned,
 // answering surface to "verified". Enable/disable/remove never run a health
 // probe, so they fail closed to configured_unverified for a selected surface.
