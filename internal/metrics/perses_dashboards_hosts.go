@@ -612,6 +612,15 @@ func PersesHostDashboardAvailability(resolvedHostSignalStatus capability.Observa
 	return persesHostDashboardAvailabilityWitnessed(resolvedHostSignalStatus, PersesBackendSignalWitness{})
 }
 
+// PersesHostDashboardAvailabilityWitnessed is the same verdict under an
+// explicit per-backend signal witness, so the CLI host/container face can feed
+// the witness the surfaces consume (card 0428-265) instead of the fail-closed
+// zero witness. Each backend answers from its OWN signal only; no backend
+// inherits another backend's health.
+func PersesHostDashboardAvailabilityWitnessed(resolvedHostSignalStatus capability.ObservabilitySupportStatus, witness PersesBackendSignalWitness) map[string]PersesHostDashboardAvailabilityEntry {
+	return persesHostDashboardAvailabilityWitnessed(resolvedHostSignalStatus, witness)
+}
+
 // persesHostDashboardAvailabilityWitnessed returns the same verdict under an
 // explicit per-backend signal witness. Each backend answers from its OWN
 // signal only; no backend inherits another backend's health.

@@ -203,6 +203,15 @@
       ]
     },
     {
+      "id": "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
+      "path": "cmd/baha/app_destroy_volumes_recovery_backup_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.internal_metrics_perses_backend_status_go",
       "path": "internal/metrics/perses_backend_status.go",
       "runtime_specific": true,
@@ -3570,6 +3579,39 @@
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
       ]
+    },
+    {
+      "id": "source.internal_metrics_perses_backend_witness_go",
+      "path": "internal/metrics/perses_backend_witness.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_metrics_perses_backend_witness_test_go",
+      "path": "internal/metrics/perses_backend_witness_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_metrics_perses_dashboards_hosts_go",
+      "path": "internal/metrics/perses_dashboards_hosts.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
     }
   ],
   "gates": [
@@ -4867,15 +4909,23 @@
     {
       "id": "native/docker/runtime-smoke",
       "runtime": "docker",
-      "covers": ["gate.docker-runtime-smoke"],
-      "source_components": ["source.scripts.ci.fast.check"],
+      "covers": [
+        "gate.docker-runtime-smoke"
+      ],
+      "source_components": [
+        "source.scripts.ci.fast.check"
+      ],
       "selection_scope": "focused"
     },
     {
       "id": "native/podman/runtime-smoke",
       "runtime": "podman",
-      "covers": ["gate.podman-runtime-smoke"],
-      "source_components": ["source.scripts.ci.fast.check"],
+      "covers": [
+        "gate.podman-runtime-smoke"
+      ],
+      "source_components": [
+        "source.scripts.ci.fast.check"
+      ],
       "selection_scope": "focused"
     },
     {
@@ -5002,7 +5052,8 @@
         "source.internal_deployment_target_id_go",
         "source.internal_repositoryinspect_capability_detection_runtime_go",
         "source.internal_repositoryinspect_compose_analysis_go",
-        "source.internal_repositoryinspect_compose_detection_go"
+        "source.internal_repositoryinspect_compose_detection_go",
+        "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go"
       ],
       "selection_scope": "focused"
     },
@@ -5056,7 +5107,8 @@
         "source.internal_deployment_target_id_go",
         "source.internal_repositoryinspect_capability_detection_runtime_go",
         "source.internal_repositoryinspect_compose_analysis_go",
-        "source.internal_repositoryinspect_compose_detection_go"
+        "source.internal_repositoryinspect_compose_detection_go",
+        "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go"
       ],
       "selection_scope": "focused"
     },
