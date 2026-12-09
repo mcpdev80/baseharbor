@@ -39,22 +39,19 @@
     {
       "path": "internal/repositoryinspect/capability_detection_runtime.go",
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.data.capabilities"
       ]
     },
     {
       "path": "internal/repositoryinspect/compose_analysis.go",
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.data.capabilities"
       ]
     },
     {
       "path": "internal/repositoryinspect/compose_detection.go",
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.data.capabilities"
       ]
     }
   ]

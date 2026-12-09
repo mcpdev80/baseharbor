@@ -2761,36 +2761,29 @@
     {
       "id": "source.internal_repositoryinspect_capability_detection_runtime_go",
       "path": "internal/repositoryinspect/capability_detection_runtime.go",
-      "runtime_specific": true,
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.data.capabilities"
       ]
     },
     {
       "id": "source.internal_repositoryinspect_compose_analysis_go",
       "path": "internal/repositoryinspect/compose_analysis.go",
-      "runtime_specific": true,
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.data.capabilities"
       ]
     },
     {
       "id": "source.internal_repositoryinspect_compose_detection_go",
       "path": "internal/repositoryinspect/compose_detection.go",
-      "runtime_specific": true,
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.data.capabilities"
       ]
     },
     {
       "id": "source.internal_repositoryinspect_w399_provider_discovery_repro_test_go",
       "path": "internal/repositoryinspect/w399_provider_discovery_repro_test.go",
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.data.capabilities"
       ]
     },
     {
@@ -5105,10 +5098,7 @@
         "source.internal_metrics_perses_backend_status_test_go",
         "source.cmd_baha_environment_operations_go",
         "source.internal_deployment_target_id_go",
-        "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
-        "source.internal_repositoryinspect_capability_detection_runtime_go",
-        "source.internal_repositoryinspect_compose_analysis_go",
-        "source.internal_repositoryinspect_compose_detection_go"
+        "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go"
       ],
       "selection_scope": "focused"
     },
