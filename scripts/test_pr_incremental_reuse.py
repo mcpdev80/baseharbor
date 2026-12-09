@@ -2,6 +2,9 @@
 from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
+import os
+import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -26,7 +29,7 @@ class EphemeralReuseTests(unittest.TestCase):
         self.jobs = [job("PR · Validation · go-unit-tests"),
                      job("PR · Validation · go-build"),
                      job("PR · Validation · cli-package-tests", "failure"),
-                     job("PR · Selected Runtime (atomic/docker/lifecycle, docker, lifecycle) / docker · lifecycle")]
+                     job("PR · Selected Runtime (atomic/docker/lifecycle, docker, lifecycle) / Executed docker · lifecycle")]
 
     def decide(self, paths, dependencies=None, demo=False):
         return reuse.filter_selected(
@@ -80,7 +83,9 @@ class EphemeralReuseTests(unittest.TestCase):
         for path in (".github/workflows/ci.yml", "scripts/pr-gate-plan.py",
                      "go.mod", "go.sum", "deploy/control-plane/Dockerfile.binary",
                      "contracts/application.json", "testdata/fixture.json",
-                     "assets/generated.json"):
+                     "assets/generated.json", "docs/fixtures/scenario.md",
+                     "docs/reference/schema.yaml", "docs/_templates/example.go",
+                     "internal/inspect/testdata/runtime.go", "mkdocs.yml"):
             with self.subTest(path=path):
                 self.assertIsNone(reuse.path_classification([path]))
 
@@ -123,6 +128,11 @@ class EphemeralReuseTests(unittest.TestCase):
         result = self.decide(["internal/deployment/state.go"], demo=True)
         self.assertEqual("", result["runtime_matrix"]["include"][0]["reuse_from"])
 
+    def test_reused_runtime_job_does_not_extend_original_evidence_lifetime(self):
+        self.jobs[-1] = job(self.jobs[-1]["name"].replace("Executed ", "Reused "))
+        result = self.decide(["docs/guide.md"], demo=True)
+        self.assertEqual("", result["runtime_matrix"]["include"][0]["reuse_from"])
+
     def test_failed_native_gate_is_never_reused(self):
         self.jobs[-1] = job(self.jobs[-1]["name"], "failure")
         result = self.decide(["docs/guide.md"], demo=True)
@@ -159,7 +169,7 @@ class EphemeralReuseTests(unittest.TestCase):
         self.jobs = [
             job("PR · Validation · go-build-looks-good"),
             job("PR · Validation · go-unit-tests", "failure"),
-            job("PR · Selected Runtime (atomic/docker/lifecycle-fake, docker, lifecycle) / docker · lifecycle")
+            job("PR · Selected Runtime (atomic/docker/lifecycle-fake, docker, lifecycle) / Executed docker · lifecycle")
         ]
         result = self.decide(["docs/guide.md"], demo=True)
         self.assertEqual({"go-build", "go-unit-tests", "cli-package-tests"},
@@ -170,6 +180,122 @@ class EphemeralReuseTests(unittest.TestCase):
         self.checks["include"] = [{"check": "go-build"}]
         result = self.decide(["docs/guide.md"])
         self.assertEqual([{"check": "not-required"}], result["matrix"]["include"])
+
+
+class RefreshContractTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        old_cwd = Path.cwd()
+        os.chdir(tmp.name)
+        self.addCleanup(os.chdir, old_cwd)
+        self.git("init", "-q")
+        self.git("config", "user.name", "CI fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("remote", "add", "origin", ".")
+        self.write("internal/feature/source.go", "old")
+        self.write("docs/guide.md", "old")
+        self.git("add", ".")
+        self.git("commit", "-qm", "base")
+        self.base = self.git("rev-parse", "HEAD")
+        self.write("internal/feature/source.go", "candidate")
+        self.git("add", ".")
+        self.git("commit", "-qm", "candidate")
+        self.old = self.plan(self.base)
+
+    def git(self, *args):
+        return subprocess.check_output(("git", *args), text=True, stderr=subprocess.PIPE).strip()
+
+    def write(self, name, data):
+        p = Path(name)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(data)
+
+    def plan(self, base):
+        head = self.git("rev-parse", "HEAD")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        integration = self.git("commit-tree", tree, "-p", base, "-p", head, "-m", "integration")
+        return {"head_sha": head, "target_base_sha": base, "integration_sha": integration}
+
+    def refresh(self, files=(), candidate="candidate"):
+        self.git("checkout", "-q", "--detach", self.base)
+        for path, data in files:
+            self.write(path, data)
+        self.git("add", ".")
+        self.git("commit", "--allow-empty", "-qm", "advanced base")
+        base = self.git("rev-parse", "HEAD")
+        self.write("internal/feature/source.go", candidate)
+        self.git("add", ".")
+        self.git("commit", "--allow-empty", "-qm", "rebased candidate")
+        return self.plan(base)
+
+    def prove(self, new):
+        return reuse.qualified_refresh(self.old, new, new["head_sha"], new["integration_sha"])
+
+    def test_disjoint_base_change_reports_actual_integration_delta(self):
+        new = self.refresh([("docs/guide.md", "new guide")])
+        self.assertEqual(["docs/guide.md"], self.prove(new))
+
+    def test_disjoint_refresh_still_rejects_changed_test_inputs(self):
+        for path in ("go.mod", "go.sum", "Makefile", "deploy/control-plane/Dockerfile.binary",
+                     "docs/reference/expected.json", "docs/fixtures/expectation.md",
+                     "internal/feature/testdata/example.go"):
+            with self.subTest(path=path):
+                new = self.refresh([(path, "changed input")])
+                paths = self.prove(new)
+                self.assertEqual([path], paths)
+                self.assertIsNone(reuse.path_classification(paths))
+                self.assertEqual("", reuse.reusable_unit_run(
+                    [{"id": "cli-package-tests"}], [], paths,
+                    {"id": 42, "conclusion": "success"}))
+
+    def test_metadata_only_update_keeps_entire_integration_tree(self):
+        new = self.refresh()
+        self.assertEqual([], self.prove(new))
+
+    def test_overlap_or_product_edit_must_not_reuse(self):
+        self.assertIsNone(self.prove(self.refresh([("internal/feature/source.go", "changed upstream")])))
+        self.assertIsNone(self.prove(self.refresh(candidate="different candidate")))
+
+    def test_policy_change_never_reuses_previous_execution(self):
+        self.assertIsNone(self.prove(self.refresh([(".github/workflows/ci.yml", "changed workflow")])))
+
+    def test_prior_artifact_must_match_authenticated_head(self):
+        run = {"id": 42, "head_sha": "a" * 40}
+        rows = {"artifacts": [{"id": 7, "name": "trusted-pr-plan", "expired": False,
+                               "workflow_run": {"id": 42, "head_sha": run["head_sha"]}}]}
+        forged = b'{"schema":"baseharbor.pr-gate-plan/v1","coverage_status":"resolved","unresolved_coverage":[],"head_sha":"other"}'
+        with mock.patch.object(reuse, "request_json", return_value=rows), \
+             mock.patch.object(reuse, "artifact_member", return_value=forged):
+            with self.assertRaisesRegex(ValueError, "different candidate"):
+                reuse.prior_plan("mcpdev80/baseharbor", run, "token")
+
+    def test_duplicate_or_expired_trusted_plan_refuses_reuse(self):
+        run = {"id": 42, "head_sha": "a" * 40}
+        row = {"id": 7, "name": "trusted-pr-plan", "expired": False,
+               "workflow_run": {"id": 42, "head_sha": run["head_sha"]}}
+        for artifacts in ([row, {**row, "id": 8}], [{**row, "expired": True}]):
+            with self.subTest(artifacts=artifacts), \
+                 mock.patch.object(reuse, "request_json", return_value={"artifacts": artifacts}), \
+                 mock.patch.object(reuse, "artifact_member") as read:
+                with self.assertRaisesRegex(ValueError, "missing authenticated prior plan"):
+                    reuse.prior_plan("mcpdev80/baseharbor", run, "token")
+                read.assert_not_called()
+
+    def test_shard_reuse_checks_all_expected_jobs_and_exact_tree(self):
+        checks = [{"id": "cli-package-tests"}]
+        jobs = [job("PR Selected Checks")] + [job("PR · Go unit · cli-" + str(i)) for i in range(4)]
+        previous = {"id": 42, "conclusion": "success"}
+        self.assertEqual("42", reuse.reusable_unit_run(checks, jobs, [], previous))
+        self.assertEqual("", reuse.reusable_unit_run(
+            [{"id": "go-unit-tests"}], jobs, [], previous))
+        self.assertEqual("", reuse.reusable_unit_run(
+            checks, [job("PR Selected Checks"), job("PR · Go unit · reuse")], [], previous))
+        self.assertEqual("", reuse.reusable_unit_run(checks, jobs[:-1], [], previous))
+        self.assertEqual("", reuse.reusable_unit_run(checks, jobs, ["docs/guide.md"], previous))
+        self.assertEqual("", reuse.reusable_unit_run(checks, jobs + jobs[-1:], [], previous))
+        self.assertEqual("", reuse.reusable_unit_run(checks, jobs, [], {**previous, "conclusion": "failure"}))
 
 
 if __name__ == "__main__":

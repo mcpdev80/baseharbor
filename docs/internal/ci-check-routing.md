@@ -108,7 +108,18 @@ the required selection again for the new source. Converting back to Draft stops
 expensive PR selection. Ready-PR completion requires source format and every other
 required job to succeed. The automatic develop-push duplicate has been removed;
 explicit validation branches and manual workflow dispatch retain their own checks.
-No completed-run lookup or evidence reuse is used to avoid duplicate work.
+The trusted planner can reuse successful validations and selected runtime jobs
+from an authenticated run of the same PR within seven days. A branch refresh
+does not by itself invalidate results: first prove the exact PR delta is
+unchanged and disjoint from the base update. Then invalidate checks whose
+inputs changed between the tested and new integration trees. Changed fixtures,
+test data, machine-readable content under docs, build configuration, or unknown
+paths force normal checks rather than reusing results. Plain Markdown outside
+fixture folders can still qualify as prose. A completely identical integration
+tree can also reuse an actually executed, complete green Go shard set.
+Missing or ambiguous proof uses the normal jobs. The current workflow still
+uploads a new trusted plan and reports the normal `PR Selected Checks`
+for the current candidate; no branch protection or approval is bypassed.
 
 ## Complete tracked-path projection
 
@@ -262,6 +273,25 @@ planner sends the accepted additions to the native planner in the existing
 artifact tied to the exact base, head, and integration commit. Both stages
 use their trusted base code. This authorization is not a merge approval and
 must not use the CI-only controller-migration override on a product PR.
+
+## Choose the smallest sufficient runtime proof
+
+- Use the selected Go package or contract tests for changes that do not exercise an engine.
+- For CI planner, planner tests, and source catalog changes, start with the
+  planner, policy and CI executor regressions. Do not select Data-Capabilities
+  just because those files changed; real product paths retain their trusted
+  checks. Changes to the smoke executor itself run both candidate smoke jobs.
+- When the contract only requires that the exact candidate starts inside a Docker
+  or Podman container, bind the specific changed source to the focused native
+  `runtime-smoke` check for the relevant engine(s). The smoke runs one
+  non-networked container and checks the candidate commit. It never installs Core.
+- A smoke is not evidence for data services, lifecycle, persistence, or provider
+  capability behavior. When the contract changes such behavior, bind the smallest
+  suitable focused check; use Data-Capabilities only for data capability behavior
+  not proven by a smaller focused test.
+- Do not infer native proof from an engine name, remove existing trusted obligations
+  in an ordinary product PR, or run two jobs merely because definitions have
+  similar labels. Only deduplicate with proof they check the same contract.
 
 ## Repair check wiring in the same PR
 
