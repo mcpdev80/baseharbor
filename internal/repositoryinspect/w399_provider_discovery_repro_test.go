@@ -95,3 +95,67 @@ func TestComposeDetectionKeepsPostgresProviderMarkers(t *testing.T) {
 		}
 	}
 }
+
+// TestComposeMongoDBMarkerExcludesScrapers is the narrow regression for the
+// broad "mongo" substring detection: a scraping consumer whose name or image
+// contains "mongo" is not a MongoDB server, while real MongoDB providers and
+// the J-Commerce binding names still classify.
+func TestComposeMongoDBMarkerExcludesScrapers(t *testing.T) {
+	for _, provider := range []string{
+		"mongo:7",
+		"docker.io/library/mongo:7",
+		"product-mongo",
+		"mongodb-cluster",
+	} {
+		if !composeMongoDBMarker(strings.ToLower(provider)) {
+			t.Fatalf("MongoDB provider %q must classify as a document database", provider)
+		}
+	}
+	for _, consumer := range []string{
+		"mongo-scraper",
+		"someorg/mongo-scraper:2",
+	} {
+		value := strings.ToLower(consumer)
+		if !composeMongoDBMarker(value) || !composeScraperMarker(value) {
+			t.Fatalf("consumer %q must carry both the mongo and scraper word for the guard", consumer)
+		}
+	}
+}
+
+// TestComposeDetectionSeparatesMongoProvidersFromScrapers asserts the
+// end-to-end classification: a real MongoDB service stays a document-database
+// instance, while a scraping service whose name or image contains "mongo"
+// stays a consumer and never inflates the document-database inventory.
+func TestComposeDetectionSeparatesMongoProvidersFromScrapers(t *testing.T) {
+	root := t.TempDir()
+	data := []byte(`services:
+    product_db:
+      image: mongo:7
+    mongo-scraper:
+      image: someorg/mongo-scraper:2
+    stats-db:
+      image: jcommerce/stats-db:1
+`)
+	// Name-only scraper: build-only service named "...-scraper" has no image
+	// classification at all (build-only services are application source).
+	if err := os.WriteFile(filepath.Join(root, "compose.yaml"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	analysis, err := AnalyzeComposeFile(root, "compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(analysis.DocumentDatabaseInstances, "product-db") {
+		t.Fatalf("mongo provider not identified as document database: DOC=%v", analysis.DocumentDatabaseInstances)
+	}
+	for _, consumer := range []string{"mongo-scraper", "stats-db"} {
+		if slices.Contains(analysis.DocumentDatabaseInstances, consumer) {
+			t.Fatalf("consumer service %q must not be classified as a document-database provider: DOC=%v",
+				consumer, analysis.DocumentDatabaseInstances)
+		}
+		if slices.Contains(analysis.InfrastructureServices, consumer) {
+			t.Fatalf("consumer service %q must not be classified as infrastructure: INFRA=%v",
+				consumer, analysis.InfrastructureServices)
+		}
+	}
+}

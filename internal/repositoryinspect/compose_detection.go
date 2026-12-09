@@ -85,7 +85,10 @@ func detectComposeServices(data []byte) ([]composeService, error) {
 		}
 		item.Postgres = composePostgresMarker(semanticName)
 		item.Redis = strings.Contains(semanticName, "redis") || strings.Contains(semanticName, "valkey")
-		item.MongoDB = composeMongoDBMarker(semanticName)
+		// A service that is a scraping tool is a database consumer, never a
+		// document-database provider: "mongo-scraper" must not be counted as
+		// MongoDB evidence. The image below may still establish the marker.
+		item.MongoDB = composeMongoDBMarker(semanticName) && !composeScraperMarker(semanticName)
 		item.RabbitMQ = strings.Contains(semanticName, "rabbitmq")
 		item.ObjectStorage = composeObjectStorageMarker(semanticName)
 		item.ScrapingService = composeScraperMarker(lowerName)
@@ -101,13 +104,16 @@ func detectComposeServices(data []byte) ([]composeService, error) {
 				lowerImage := strings.ToLower(image)
 				item.Postgres = item.Postgres || composePostgresMarker(lowerImage)
 				item.Redis = item.Redis || strings.Contains(lowerImage, "redis") || strings.Contains(lowerImage, "valkey")
-				item.MongoDB = item.MongoDB || composeMongoDBMarker(lowerImage)
+				// Same consumer rule for the image word: a scraping image such
+				// as "someorg/mongo-scraper" is not a MongoDB server.
+				item.MongoDB = item.MongoDB || (composeMongoDBMarker(lowerImage) && !composeScraperMarker(lowerImage))
 				item.RabbitMQ = item.RabbitMQ || strings.Contains(lowerImage, "rabbitmq")
 				item.ObjectStorage = item.ObjectStorage || composeObjectStorageMarker(lowerImage)
 				// An image word alone ("*-scraper") is not Postgres evidence:
 				// drop the name-derived SQL marker when the image only shows a
-				// scraping tool. Object-storage and MongoDB markers stay set
-				// because they come from the image, never from the name.
+				// scraping tool. The MongoDB marker follows the same consumer
+				// rule as above; object storage still stays set because it is
+				// never a scraper-image marker.
 				if !composePostgresMarker(lowerImage) && composeScraperMarker(lowerImage) {
 					item.Postgres = false
 				}
