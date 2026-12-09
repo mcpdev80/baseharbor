@@ -76,6 +76,26 @@ func TestBuildPersesGatewayDeniesDatasourceProxy(t *testing.T) {
 	}
 }
 
+func TestPersesGatewayPlanPersistsProvisioningFolders(t *testing.T) {
+	plan, err := BuildPersesGateway(persesRequirements(AuthenticationMTLS))
+	if err != nil {
+		t.Fatalf("build plan: %v", err)
+	}
+	plan.ProvisioningFolders = []string{"/etc/perses/provisioning"}
+	stateDir := t.TempDir()
+	if err := PersistPersesGatewayPlan(stateDir, plan); err != nil {
+		t.Fatalf("persist plan: %v", err)
+	}
+
+	got, err := ReadPersesGatewayPlan(stateDir)
+	if err != nil {
+		t.Fatalf("read plan: %v", err)
+	}
+	if strings.Join(got.ProvisioningFolders, "\x00") != strings.Join(plan.ProvisioningFolders, "\x00") {
+		t.Fatalf("provisioning folders round-trip = %v, want %v", got.ProvisioningFolders, plan.ProvisioningFolders)
+	}
+}
+
 func TestBuildPersesGatewayRendersProxyRefusalWithoutLeakingSecrets(t *testing.T) {
 	plan, err := BuildPersesGateway(persesRequirements(AuthenticationToken))
 	if err != nil {

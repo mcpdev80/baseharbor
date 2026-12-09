@@ -146,6 +146,7 @@ type PersesGatewayPlanRecord struct {
 	UpstreamBindAddress   string                          `json:"upstream_bind_address"`
 	SharedGatewayNetwork  bool                            `json:"shared_gateway_network"`
 	ServiceAddress        string                          `json:"service_address,omitempty"`
+	ProvisioningFolders   []string                        `json:"provisioning_folders,omitempty"`
 	EncryptionKeyFile     string                          `json:"encryption_key_file,omitempty"`
 }
 
@@ -162,6 +163,7 @@ func PersistPersesGatewayPlan(stateDir string, plan PersesGatewayPlan) error {
 		UpstreamBindAddress:   plan.UpstreamBindAddress,
 		SharedGatewayNetwork:  plan.SharedGatewayNetwork,
 		ServiceAddress:        plan.ServiceAddress,
+		ProvisioningFolders:   append([]string(nil), plan.ProvisioningFolders...),
 		EncryptionKeyFile:     plan.EncryptionKeyFile,
 	}
 	// The bearer token path is resolution-time state, not plan truth, and a
@@ -248,6 +250,7 @@ func ReadPersesGatewayPlan(stateDir string) (PersesGatewayPlan, error) {
 		UpstreamBindAddress:   record.UpstreamBindAddress,
 		SharedGatewayNetwork:  record.SharedGatewayNetwork,
 		ServiceAddress:        record.ServiceAddress,
+		ProvisioningFolders:   append([]string(nil), record.ProvisioningFolders...),
 		EncryptionKeyFile:     record.EncryptionKeyFile,
 	}, nil
 }
