@@ -127,19 +127,17 @@ type PersesPanelPlugin struct {
 }
 
 // PersesQueryWrapper is one Perses query (go/dashboard: Query). The plugin is
-// nested under spec.plugin; the query-level fields (query string, datasource
-// selector) live at the spec level, matching the v0.55.1 example dashboards.
+// nested under spec.plugin; the query string and datasource selector live in
+// the plugin spec, matching the v0.55.1 dashboard schema.
 type PersesQueryWrapper struct {
 	Kind string          `json:"kind"`
 	Spec PersesQuerySpec `json:"spec"`
 }
 
 // PersesQuerySpec is the spec section of a Perses query. The nested plugin
-// carries the query kind; the datasource selector references a local
-// dashboard datasource by kind + name.
+// carries the query kind and its plugin spec carries the datasource selector.
 type PersesQuerySpec struct {
-	Plugin     PersesQueryPlugin    `json:"plugin"`
-	Datasource *PersesDatasourceRef `json:"datasource,omitempty"`
+	Plugin PersesQueryPlugin `json:"plugin"`
 }
 
 // PersesQueryPlugin is the nested query plugin of a Perses query spec
@@ -153,6 +151,13 @@ type PersesQueryPlugin struct {
 type PersesDatasourceRef struct {
 	Kind string `json:"kind"`
 	Name string `json:"name"`
+}
+
+func persesQueryPluginSpec(query string, datasource PersesDatasourceRef) json.RawMessage {
+	return mustJSON(map[string]any{
+		"query":      query,
+		"datasource": datasource,
+	})
 }
 
 // PersesLayout is a minimal Perses grid layout item.
@@ -333,9 +338,11 @@ func persesPanelPrometheus() PersesPanel {
 				Spec: PersesQuerySpec{
 					Plugin: PersesQueryPlugin{
 						Kind: PersesQueryPrometheus,
-						Spec: mustJSON(map[string]any{"query": `up{job="baseharbor-applications",baseharbor_application="$application",baseharbor_environment="$env"}`}),
+						Spec: persesQueryPluginSpec(
+							`up{job="baseharbor-applications",baseharbor_application="$application",baseharbor_environment="$env"}`,
+							PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "prometheus"},
+						),
 					},
-					Datasource: &PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "prometheus"},
 				},
 			}},
 		},
@@ -356,9 +363,11 @@ func persesPanelLoki() PersesPanel {
 				Spec: PersesQuerySpec{
 					Plugin: PersesQueryPlugin{
 						Kind: PersesQueryLoki,
-						Spec: mustJSON(map[string]any{"query": `{baseharbor_source_class="application",baseharbor_application="$application",baseharbor_environment="$env"} |= "error"`}),
+						Spec: persesQueryPluginSpec(
+							`{baseharbor_source_class="application",baseharbor_application="$application",baseharbor_environment="$env"} |= "error"`,
+							PersesDatasourceRef{Kind: PersesDatasourceLoki, Name: "loki"},
+						),
 					},
-					Datasource: &PersesDatasourceRef{Kind: PersesDatasourceLoki, Name: "loki"},
 				},
 			}},
 		},
@@ -378,9 +387,11 @@ func persesPanelTempo() PersesPanel {
 				Spec: PersesQuerySpec{
 					Plugin: PersesQueryPlugin{
 						Kind: PersesQueryTempo,
-						Spec: mustJSON(map[string]any{"query": `{resource.service.namespace="$application" && resource.deployment.environment.name="$env"}`}),
+						Spec: persesQueryPluginSpec(
+							`{resource.service.namespace="$application" && resource.deployment.environment.name="$env"}`,
+							PersesDatasourceRef{Kind: PersesDatasourceTempo, Name: "tempo"},
+						),
 					},
-					Datasource: &PersesDatasourceRef{Kind: PersesDatasourceTempo, Name: "tempo"},
 				},
 			}},
 		},

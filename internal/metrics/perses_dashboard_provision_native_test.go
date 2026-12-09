@@ -367,7 +367,8 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 						Plugin struct {
 							Kind string `json:"kind"`
 							Spec struct {
-								Query string `json:"query"`
+								Query      string              `json:"query"`
+								Datasource PersesDatasourceRef `json:"datasource"`
 							} `json:"spec"`
 						} `json:"plugin"`
 					} `json:"spec"`
@@ -387,6 +388,10 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	foreignSourceID := keycloakMetricsSourceID(foreign)
 	if query != wantQuery || query == keycloakIdentityRequestRateQuery(foreign) || strings.Contains(query, foreignSourceID) {
 		t.Fatalf("imported query is not bound to target %q (foreign source %q): got %q want %q", m.Name, foreignSourceID, query, wantQuery)
+	}
+	datasource := panel.Spec.Queries[0].Spec.Plugin.Spec.Datasource
+	if datasource.Kind != PersesDatasourcePrometheus || datasource.Name != PersesDatasourceProvisioningResourceName {
+		t.Fatalf("imported query datasource = %#v, want global %q", datasource, PersesDatasourceProvisioningResourceName)
 	}
 }
 

@@ -137,10 +137,15 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	if err := json.Unmarshal(querySpec, &query); err != nil {
 		t.Fatalf("decode identity query: %v", err)
 	}
-	if got := panel.Spec.Queries[0].Spec.Datasource; got == nil ||
-		got.Kind != PersesDatasourcePrometheus ||
-		got.Name != PersesDatasourceProvisioningResourceName {
-		t.Fatalf("identity datasource = %#v, want global %q", got, PersesDatasourceProvisioningResourceName)
+	var pluginSpec struct {
+		Datasource PersesDatasourceRef `json:"datasource"`
+	}
+	if err := json.Unmarshal(panel.Spec.Queries[0].Spec.Plugin.Spec, &pluginSpec); err != nil {
+		t.Fatalf("decode identity plugin spec: %v", err)
+	}
+	if pluginSpec.Datasource.Kind != PersesDatasourcePrometheus ||
+		pluginSpec.Datasource.Name != PersesDatasourceProvisioningResourceName {
+		t.Fatalf("identity datasource = %#v, want global %q", pluginSpec.Datasource, PersesDatasourceProvisioningResourceName)
 	}
 	wantQuery := `sum(rate(http_server_requests_seconds_count{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="keycloak:bh-own-target-core"}[5m]))`
 	if query.Query != wantQuery {

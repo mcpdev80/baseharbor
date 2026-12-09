@@ -388,8 +388,13 @@ func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 						Queries: []PersesQueryWrapper{{
 							Kind: PersesQueryWrapperTimeSeries,
 							Spec: PersesQuerySpec{
-								Plugin:     PersesQueryPlugin{Kind: PersesQueryPrometheus, Spec: mustJSON(map[string]any{"query": keycloakIdentityRequestRateQuery(m)})},
-								Datasource: &PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: PersesDatasourceProvisioningResourceName},
+								Plugin: PersesQueryPlugin{
+									Kind: PersesQueryPrometheus,
+									Spec: persesQueryPluginSpec(
+										keycloakIdentityRequestRateQuery(m),
+										PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: PersesDatasourceProvisioningResourceName},
+									),
+								},
 							},
 						}},
 					},
