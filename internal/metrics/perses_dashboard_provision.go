@@ -379,11 +379,6 @@ func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 				Name:        "BaseHarbor Keycloak identity",
 				Description: "Request rate for the Keycloak provider resolved for this deployment.",
 			},
-			Datasources: map[string]PersesDatasource{
-				// The observability backend the identity surface is observable
-				// through (Prometheus, the pinned Perses + Prometheus backend).
-				"prometheus": {Default: true, Plugin: PersesDatasourcePlugin{Kind: PersesDatasourcePrometheus, Spec: mustJSON(map[string]any{})}},
-			},
 			Panels: map[string]PersesPanel{
 				"keycloak-request-rate": {
 					Kind: PersesPanelKind,
@@ -394,7 +389,7 @@ func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 							Kind: PersesQueryWrapperTimeSeries,
 							Spec: PersesQuerySpec{
 								Plugin:     PersesQueryPlugin{Kind: PersesQueryPrometheus, Spec: mustJSON(map[string]any{"query": keycloakIdentityRequestRateQuery(m)})},
-								Datasource: &PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "prometheus"},
+								Datasource: &PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: PersesDatasourceProvisioningResourceName},
 							},
 						}},
 					},

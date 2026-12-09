@@ -120,6 +120,9 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	if resource.Metadata.Project != PersesInfraProject {
 		t.Fatalf("exported dashboard project = %q, want %q", resource.Metadata.Project, PersesInfraProject)
 	}
+	if len(resource.Spec.Datasources) != 0 {
+		t.Fatalf("exported dashboard must not define local datasources when Perses local datasources are disabled")
+	}
 	panel, ok := resource.Spec.Panels["keycloak-request-rate"]
 	if !ok {
 		t.Fatal("exported dashboard lacks the Keycloak request-rate panel")
@@ -133,6 +136,11 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	}
 	if err := json.Unmarshal(querySpec, &query); err != nil {
 		t.Fatalf("decode identity query: %v", err)
+	}
+	if got := panel.Spec.Queries[0].Spec.Datasource; got == nil ||
+		got.Kind != PersesDatasourcePrometheus ||
+		got.Name != PersesDatasourceProvisioningResourceName {
+		t.Fatalf("identity datasource = %#v, want global %q", got, PersesDatasourceProvisioningResourceName)
 	}
 	wantQuery := `sum(rate(http_server_requests_seconds_count{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="keycloak:bh-own-target-core"}[5m]))`
 	if query.Query != wantQuery {
