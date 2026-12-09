@@ -1247,6 +1247,7 @@ jobs:
         id: candidate
         env:
           BASE_SHA: ${{ needs.pr_plan.outputs.trusted_base_sha }}
+          BASEHARBOR_ADVISORY_TRUSTED_PLAN: pr-plan.json
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/candidate-checks"

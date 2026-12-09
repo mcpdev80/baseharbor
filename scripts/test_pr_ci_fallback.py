@@ -383,5 +383,35 @@ class ConservativeFallbackTests(unittest.TestCase):
         self.assertIn('source_format', ci['jobs']['pr_selected_final']['needs'])
 
 
+
+
+class ApprovedSamePRAdvisoryContract(unittest.TestCase):
+    def test_workflow_feeds_the_downloaded_trusted_plan_to_additive_checks(self):
+        workflow = (ROOT.parent / '.github/workflows/ci.yml').read_text()
+        job = workflow.split('  pr_candidate_advisory:\n', 1)[1].split(
+            '\n  candidate_docker_runtime_smoke:', 1)[0]
+        self.assertIn('name: trusted-pr-plan', job)
+        self.assertIn('BASEHARBOR_ADVISORY_TRUSTED_PLAN: pr-plan.json', job)
+        self.assertIn('git show "$BASE_SHA:scripts/$script"', job)
+
+    def test_advisory_rejects_divergent_trusted_head_before_reading_sources(self):
+        spec = importlib.util.spec_from_file_location('advisory_planner', ROOT / 'pr-gate-plan.py')
+        planner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(planner)
+        fields = {'target_base_sha': 'a' * 40, 'head_sha': 'b' * 40,
+                  'integration_sha': 'c' * 40}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'pr-plan.json'
+            path.write_text(json.dumps({**fields, 'head_sha': 'd' * 40,
+                                        'schema': 'baseharbor.pr-gate-plan/v1',
+                                        'coverage_status': 'resolved'}))
+            with self.assertRaisesRegex(ValueError, 'trusted identity mismatch: head_sha'):
+                from unittest.mock import patch
+                with patch.dict(os.environ, {'BASE_SHA': fields['target_base_sha'],
+                                             'HEAD_SHA': fields['head_sha'],
+                                             'INTEGRATION_SHA': fields['integration_sha']}):
+                    planner.advisory_native_minima(path, fields, {})
+
+
 if __name__ == '__main__':
     unittest.main()
