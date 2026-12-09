@@ -10,6 +10,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 )
 
 // Perses infrastructure dashboard layer (0428-082).
@@ -179,6 +180,22 @@ func PersesStatusFaces(ctx context.Context, m application.Manifest) (persesStatu
 	// both contracts.
 	if !m.Services.ObservabilityManagementUI || !m.Services.Perses {
 		return persesStatusNotConfigured(), nil
+	}
+	// Operator-authentication gate BEFORE the live per-target Perses probe. The
+	// three-state contract (internal/capability/perses.go:213-214) says a
+	// "verified" verdict, and the live backend reachability it implies, is
+	// produced only by an authenticated, authorized operator. PersesStatusFaces
+	// is the ONE shared probe behind BOTH the perses.status face and the
+	// infrastructure_dashboards availability face on the `baha app status
+	// --json` machine-JSON render, and it issues real HTTP against the
+	// materialized Prometheus backend. The `perses status` face
+	// (reportPersesSurfaceStatus) already gates on exactly this operator seam
+	// before any observation, so this probe seam MUST gate the same way: an
+	// unauthorized caller fails closed to the documented configured_unverified
+	// verdict with no live HTTP, never discloses live-backend reachability and
+	// never reports verified.
+	if _, ok := operatorauth.PrincipalFromContext(ctx); !ok {
+		return persesStatusConfiguredUnverified(), nil
 	}
 	res, err := persesStatusProbeOnce(ctx, m)
 	return derivePersesStatusFaces(res, err)
