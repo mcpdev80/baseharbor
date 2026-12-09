@@ -15,8 +15,15 @@ import (
 var ErrConfigurationChanged = errors.New("Target configuration changed; reload and review the current operation before retrying")
 
 // LoadConfigForMutation captures the protected existing owner bytes and uses
-// the normal configuration parser. Pair it with SaveExpected; a separate read
-// followed by Save cannot acknowledge concurrent Target changes.
+// the normal configuration parser, then resolves the stable Target UIDs in
+// memory so the mutation read observes the SAME post-migration configuration as
+// LoadConfig. The read path (LoadConfig) migrates any missing TargetUID and
+// fails closed on a UID collision via MigrateLegacyTargetUIDs; the mutation
+// read must resolve identically, so a legacy configuration that the read path
+// would accept or refuse is treated the same on the mutation seam. The
+// migration is in memory only: it never persists, the raw owner bytes stay
+// byte-identical for a stable content-derived scope, and a caller persists the
+// resolved configuration exactly once through SaveExpected.
 func LoadConfigForMutation() (Config, []byte, error) {
 	path, err := ConfigPath()
 	if err != nil {
@@ -36,7 +43,18 @@ func LoadConfigForMutation() (Config, []byte, error) {
 		return Config{Version: ConfigVersion, Access: map[string]AccessDefinition{}, Targets: map[string]TargetDefinition{}}, nil, nil
 	}
 	cfg, err := decodeConfig(raw)
-	return cfg, raw, err
+	if err != nil {
+		return Config{}, raw, err
+	}
+	// Resolve the stable Target UIDs in memory so the mutation read matches the
+	// read path: fill any missing TargetUID and fail closed on a collision,
+	// without persisting. A second call with an already-migrated configuration
+	// performs no write and returns an empty changed set.
+	migrated, _, migrateErr := MigrateLegacyTargetUIDs(cfg)
+	if migrateErr != nil {
+		return Config{}, raw, migrateErr
+	}
+	return migrated, raw, nil
 }
 
 // SaveExpected replaces the existing owner only if the exact acknowledged

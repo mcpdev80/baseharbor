@@ -37,6 +37,7 @@ GATES = ['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
 REQ = {'releases': ['v0.4.26'],
        'gates': [{'id': g, 'required_for': ['v0.4.26']} for g in GATES]}
 REQ_CURRENT = json.loads((ROOT / 'release-requirements.json').read_text())
+REQ_27 = dict(REQ_CURRENT, releases=['v0.4.27'])
 
 
 def diff(changes, broad=False):
@@ -2024,6 +2025,66 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
         self.assertEqual('unresolved', unrelated['coverage_status'])
         self.assertNotEqual(['atomic/docker/observability'], unrelated['selected_gates'])
 
+    def test_exact_perses_consumer_pr_diffs_resolve_with_existing_gates(self):
+        # Replay the actual changed-path/status sets from #1816, #1810, and
+        # #1809 against the v0.4.27 catalog. These assertions guard both the
+        # exact native gate routes and the narrow Perses planner exceptions.
+        cases = (
+            (1816, [
+                ('cmd/baha/app_status_collect.go', 'modified'),
+                ('cmd/baha/app_status_perses_alert_evaluator_0428_152_test.go', 'added'),
+                ('cmd/baha/perses_lifecycle.go', 'modified'),
+            ], {'atomic/docker/data-capabilities',
+                'atomic/podman/data-capabilities'}),
+            (1810, [
+                ('cmd/baha/app_perses_cli_test.go', 'modified'),
+                ('cmd/baha/app_status_result.go', 'modified'),
+                ('internal/application/perses_lifecycle.go', 'modified'),
+                ('internal/application/perses_lifecycle_test.go', 'modified'),
+                ('internal/application/perses_runtime_test.go', 'modified'),
+                ('internal/capability/perses.go', 'modified'),
+                ('internal/capability/perses_test.go', 'modified'),
+                ('internal/metrics/perses_backend_status.go', 'added'),
+                ('internal/metrics/perses_backend_status_test.go', 'added'),
+            ], {'atomic/docker/data-capabilities',
+                'atomic/podman/data-capabilities',
+                'atomic/docker/observability',
+                'atomic/podman/observability',
+                'integration/static/public-contracts'}),
+            (1809, [
+                ('cmd/baha/env_destroy.go', 'modified'),
+                ('cmd/baha/environment_operations.go', 'modified'),
+                ('cmd/baha/secret_audit_test.go', 'added'),
+                ('cmd/baha/secret_operations.go', 'modified'),
+                ('internal/operatorauth/context.go', 'modified'),
+            ], {'atomic/docker/data-capabilities',
+                'atomic/podman/data-capabilities',
+                'integration/docker/coreless-lifecycle'}),
+        )
+        for pull_number, changes, expected_gates in cases:
+            with self.subTest(pull_number=pull_number):
+                candidate_diff = diff([
+                    {'path': path, 'status': status}
+                    for path, status in changes
+                ])
+                result = planner.plan(candidate_diff, REQ_27, MAP)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertFalse(result['unresolved_coverage'], result)
+                self.assertEqual(expected_gates, set(result['selected_gates']), result)
+                if pull_number == 1810:
+                    validations = {check['id']
+                                  for check in result['required_validation_checks']}
+                    self.assertTrue({'source-contracts', 'cli-package-tests',
+                                     'capability-package-tests'} <= validations)
+
+    def test_exact_perses_routes_do_not_resolve_other_application_or_capability_paths(self):
+        for path in ('internal/application/unreviewed_perses_lifecycle.go',
+                     'internal/capability/unreviewed_perses_status.go'):
+            with self.subTest(path=path):
+                result = planner.targeted_plan(diff(paths(path)), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'])
+                self.assertTrue(result['unresolved_coverage'])
+
     def test_app_observability_acceptance_bundled_with_unreviewed_stays_unresolved(self):
         # fail-closed: resolved observability test + an unreviewed second file
         # keeps the whole PR unresolved.
@@ -2557,6 +2618,28 @@ class OpenBaoValidationTests(unittest.TestCase):
                 result = planner.plan(diff(changes), REQ, MAP_26)
                 self.assertEqual('unresolved', result['coverage_status'])
                 self.assertTrue(result['unresolved_coverage'])
+
+class CIPlannerLowDefaultTests(unittest.TestCase):
+    def test_planner_policy_files_use_ci_checks_without_full_runtime(self):
+        for path in ('scripts/pr-gate-plan.py', 'scripts/test_pr_gate_plan.py',
+                     'scripts/pr-gate-coverage.json'):
+            with self.subTest(path=path):
+                result = planner.plan(diff(paths(path)), REQ_CURRENT, MAP)
+                self.assertEqual('resolved', result['coverage_status'])
+                self.assertFalse(result['broad_required'])
+                self.assertEqual([], result['selected_gates'])
+                self.assertTrue({'pr-planner-tests', 'ci-policy', 'ci-executor-tests'}
+                                <= {check['id'] for check in result['required_validation_checks']})
+
+    def test_policy_edit_does_not_remove_product_runtime_selection(self):
+        product = 'internal/deployment/target_id.go'
+        ordinary = planner.plan(diff(paths(product)), REQ_CURRENT, MAP)
+        mixed = planner.plan(diff(paths(product, 'scripts/pr-gate-plan.py')), REQ_CURRENT, MAP)
+        self.assertEqual('resolved', mixed['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities'],
+                         ordinary['selected_gates'])
+        self.assertEqual(ordinary['selected_gates'], mixed['selected_gates'])
+
 
 class ApprovedCIMigrationTests(unittest.TestCase):
     def test_preserves_affected_ci_and_docs_without_runtime_fallback(self):
@@ -3243,6 +3326,48 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
             self.assertTrue(result['package_validation_required'])
             self.assertEqual(['atomic/docker/lifecycle'], result['selected_gates'])
             self.assertEqual([], result['unresolved_coverage'])
+
+            validator = planner._coverage_module()
+            new_path = 'internal/unmapped/publisher.go'
+            new_surfaces = ['source.gate.atomic.podman.lifecycle']
+            approved = {**validator.load_native_source_minima(), new_path: new_surfaces}
+            same_pr = planner.plan(plan_diff, active_requirements, MAP,
+                                  repository=str(root), candidate_coverage=bound_candidate,
+                                  candidate_native_minima=approved)
+            self.assertEqual('resolved', same_pr['coverage_status'])
+            self.assertEqual({new_path: new_surfaces}, same_pr['approved_native_minima_additions'])
+            native_code = ROOT / 'pr-native-gate-plan.py'
+            paths = Path(temporary) / 'paths.txt'
+            paths.write_text(new_path + '\n')
+            artifact = Path(temporary) / 'plan.json'
+            artifact.write_text(json.dumps(same_pr))
+            proposed = Path(temporary) / 'candidate.json'
+            proposed.write_text(json.dumps(bound_candidate))
+            trusted_coverage = Path(temporary) / 'coverage.json'
+            trusted_coverage.write_text(json.dumps(trusted))
+            command = [sys.executable, str(native_code), '--changed-paths-file', str(paths),
+                       '--coverage', str(trusted_coverage), '--requirements',
+                       str(ROOT / 'release-requirements.json'), '--candidate-coverage', str(proposed),
+                       '--trusted-plan', str(artifact), '--target-base-sha', base,
+                       '--head-sha', head, '--integration-sha', head]
+            selected = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(0, selected.returncode, selected.stderr)
+            self.assertIn('native/podman/service-stop', selected.stdout)
+            command[-1] = 'f' * 40
+            replay = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(0, replay.returncode)
+            self.assertIn('stale or unresolved', replay.stderr)
+
+            trusted_minima = validator.load_native_source_minima()
+            changed = next(path for path, surfaces in trusted_minima.items() if surfaces)
+            with self.assertRaisesRegex(ValueError, 'remove or change trusted native minima'):
+                planner.plan(plan_diff, active_requirements, MAP, repository=str(root),
+                             candidate_coverage=bound_candidate,
+                             candidate_native_minima={**approved, changed: []})
+            with self.assertRaisesRegex(ValueError, 'non-empty'):
+                planner.plan(plan_diff, active_requirements, MAP, repository=str(root),
+                             candidate_coverage=bound_candidate,
+                             candidate_native_minima={**trusted_minima, new_path: []})
 
     def test_1860_forward_registered_workload_recovery_test_keeps_trusted_routes(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
@@ -4300,5 +4425,48 @@ class PRGateCoverageGuardianDiscoveryTests(unittest.TestCase):
                          "errors: " + str(result.errors))
 
 
-if __name__ == "__main__":
+class ExactRepositoryInspectionRoutingTests(unittest.TestCase):
+    def test_candidate_only_cannot_clear_production(self):
+        path = 'internal/repositoryinspect/compose_analysis.go'
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: 'modified'}, {}, []), set())
+
+    def test_exact_approved_and_mapped_only(self):
+        path = 'internal/repositoryinspect/compose_analysis.go'
+        other = 'internal/repositoryinspect/compose_detection.go'
+        approved_but_unmapped = 'internal/repositoryinspect/not_mapped.go'
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path, other}, {path: 'modified', other: 'added'},
+            {path: ['atomic/docker/data-capabilities'],
+             approved_but_unmapped: ['atomic/docker/data-capabilities']}, []),
+            {'unreviewed repository inspection file needs targeted qualification: ' + path})
+
+    def test_import_only_when_exact_status_matches(self):
+        path = 'internal/repositoryinspect/capability_detection_runtime.go'
+        expected = planner.INSPECT_IMPORT_CANDIDATE_FILES[path]
+        approved = {path: ['atomic/docker/data-capabilities']}
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: expected}, approved, []),
+            {'import detector requires independent immutable source binding: ' + path})
+        wrong = 'modified' if expected == 'added' else 'added'
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: wrong}, approved, []), set())
+
+    def test_test_route_does_not_exempt_unvalidated_or_deleted_paths(self):
+        path = 'internal/repositoryinspect/w399_provider_discovery_repro_test.go'
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: 'modified'}, {}, [path]),
+            {'unreviewed repository inspection file needs targeted qualification: ' + path})
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: 'modified'}, {}, []), set())
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: 'deleted'}, {}, [path]), set())
+
+    def test_no_other_area_or_unrelated_reason_is_cleared(self):
+        path = 'internal/application/runtime_example.go'
+        self.assertEqual(planner.exact_repository_inspection_reasons(
+            {path}, {path: 'modified'}, {path: ['atomic/docker/data-capabilities']}, []), set())
+
+
+if __name__ == '__main__':
     unittest.main()
