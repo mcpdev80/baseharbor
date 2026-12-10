@@ -102,25 +102,43 @@ func detectComposeServices(data []byte) ([]composeService, error) {
 				item.HasImage = true
 				item.Image = image
 				lowerImage := strings.ToLower(image)
-				item.Postgres = item.Postgres || composePostgresMarker(lowerImage)
-				item.Redis = item.Redis || strings.Contains(lowerImage, "redis") || strings.Contains(lowerImage, "valkey")
+				// Provider detection evaluates the repository identity only.
+				// A tag or digest suffix is not repository evidence: "moto" or
+				// "postgres" inside a tag must never establish a provider.
+				repositoryImage := composeImageRepositoryIdentity(lowerImage)
+				imagePostgres := composePostgresMarker(repositoryImage)
+				imageRedis := strings.Contains(repositoryImage, "redis") || strings.Contains(repositoryImage, "valkey")
+				imageMongo := composeMongoDBMarker(repositoryImage) && !composeScraperMarker(repositoryImage)
+				imageRabbitMQ := strings.Contains(repositoryImage, "rabbitmq")
+				imageObjectStorage := composeObjectStorageMarker(repositoryImage)
+				imageScraping := composeScraperMarker(lowerImage)
+				item.Postgres = item.Postgres || imagePostgres
+				item.Redis = item.Redis || imageRedis
 				// Same consumer rule for the image word: a scraping image such
 				// as "someorg/mongo-scraper" is not a MongoDB server.
-				item.MongoDB = item.MongoDB || (composeMongoDBMarker(lowerImage) && !composeScraperMarker(lowerImage))
-				item.RabbitMQ = item.RabbitMQ || strings.Contains(lowerImage, "rabbitmq")
-				item.ObjectStorage = item.ObjectStorage || composeObjectStorageMarker(lowerImage)
-				item.ScrapingService = item.ScrapingService || composeScraperMarker(lowerImage)
+				item.MongoDB = item.MongoDB || imageMongo
+				item.RabbitMQ = item.RabbitMQ || imageRabbitMQ
+				item.ObjectStorage = item.ObjectStorage || imageObjectStorage
+				item.ScrapingService = item.ScrapingService || imageScraping
 				// An image word alone ("*-scraper") is not Postgres or MongoDB
 				// evidence: drop the name-derived provider marker when the image
-				// only shows a scraping tool. Object storage still stays set
-				// because it is never a scraper-image marker.
-				if !composePostgresMarker(lowerImage) && composeScraperMarker(lowerImage) {
+				// only shows a scraping tool. Record the contradiction as
+				// ambiguity BEFORE the provider flags are cleared below, so the
+				// conflicting name evidence still reaches the confirmation
+				// prompt instead of vanishing silently.
+				if imageScraping && !imagePostgres && item.Postgres {
+					item.AmbiguousInfrastructure = true
+				}
+				if imageScraping {
 					item.Postgres = false
 				}
-				if !composeMongoDBMarker(lowerImage) && composeScraperMarker(lowerImage) {
+				if imageScraping && !imageMongo && item.MongoDB {
+					item.AmbiguousInfrastructure = true
+				}
+				if imageScraping {
 					item.MongoDB = false
 				}
-				if !item.Postgres && !item.Redis && !item.MongoDB && !item.RabbitMQ && !item.ObjectStorage && composeUnsupportedDatabaseMarker(lowerImage) {
+				if !item.Postgres && !item.Redis && !item.MongoDB && !item.RabbitMQ && !item.ObjectStorage && composeUnsupportedDatabaseMarker(repositoryImage) {
 					item.AmbiguousInfrastructure = true
 				}
 			}

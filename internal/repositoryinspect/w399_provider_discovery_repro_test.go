@@ -216,6 +216,79 @@ func TestNormalizeComposeSourceKeepsMixedProvidersAndConsumers(t *testing.T) {
 // fragment guard: only a bounded moto repository token or the bare name is S3
 // emulator evidence, never an arbitrary substring of an unrelated service or
 // image name.
+// TestComposeDetectionKeepsScraperContradictionAmbiguous is the 0428-289
+// review follow-up (P1): when a provider-like service name ("mongo-db",
+// "postgres-db") is contradicted by a generic scraper image
+// ("someorg/db-scraper:2"), the contradiction must be recorded as ambiguity
+// BEFORE the scraper rule clears the provider flags. Otherwise the service
+// loses every provider marker silently, is not ambiguous, and the wizard
+// adopts it as workload without the explicit ambiguous-service confirmation.
+func TestComposeDetectionKeepsScraperContradictionAmbiguous(t *testing.T) {
+	root := t.TempDir()
+	data := []byte(`services:
+  app:
+    image: example/app:1
+  mongo-db:
+    image: someorg/db-scraper:2
+  postgres-db:
+    image: someorg/db-scraper:2
+`)
+	if err := os.WriteFile(filepath.Join(root, "compose.yaml"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	analysis, err := AnalyzeComposeFile(root, "compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, consumer := range []string{"mongo-db", "postgres-db"} {
+		if !slices.Contains(analysis.AmbiguousServices, consumer) {
+			t.Fatalf("contradictory %q must stay ambiguous for confirmation: AMBIG=%v WORKLOAD=%v",
+				consumer, analysis.AmbiguousServices, analysis.WorkloadServices)
+		}
+		if slices.Contains(analysis.WorkloadServices, consumer) {
+			t.Fatalf("contradictory %q must not be auto-adopted as workload: WORKLOAD=%v",
+				consumer, analysis.WorkloadServices)
+		}
+		if slices.Contains(analysis.InfrastructureServices, consumer) {
+			t.Fatalf("contradictory %q must not be classified as infrastructure: INFRA=%v",
+				consumer, analysis.InfrastructureServices)
+		}
+	}
+	if slices.Contains(analysis.SQLInstances, "postgres-db") || slices.Contains(analysis.DocumentDatabaseInstances, "mongo-db") {
+		t.Fatalf("scraper images must not inflate provider inventories: SQL=%v DOC=%v",
+			analysis.SQLInstances, analysis.DocumentDatabaseInstances)
+	}
+}
+
+// TestComposeImageRepositoryIdentityStripsTagAndDigest pins that provider
+// detection evaluates repository evidence only: a tag or digest suffix never
+// establishes a provider (the 0428-289 review follow-up P2), while registry
+// hosts with ports keep their path.
+func TestComposeImageRepositoryIdentityStripsTagAndDigest(t *testing.T) {
+	for _, tc := range []struct{ image, want string }{
+		{"postgres:17", "postgres"},
+		{"example/api:moto", "example/api"},
+		{"valkey/valkey:8@sha256:640c5e62", "valkey/valkey"},
+		{"quay.io/minio/minio:latest", "quay.io/minio/minio"},
+		{"localhost:5000/moto", "localhost:5000/moto"},
+		{"localhost:5000/moto:2", "localhost:5000/moto"},
+		{"mongo:7", "mongo"},
+		{"someorg/mongo-scraper:2", "someorg/mongo-scraper"},
+		{"example/api", "example/api"},
+	} {
+		if got := composeImageRepositoryIdentity(tc.image); got != tc.want {
+			t.Fatalf("composeImageRepositoryIdentity(%q) = %q, want %q", tc.image, got, tc.want)
+		}
+	}
+	// A tag word that matches a provider or emulator marker is not evidence.
+	if composeObjectStorageMarker(composeImageRepositoryIdentity("example/api:moto")) {
+		t.Fatal("tag 'moto' must not classify example/api:moto as object storage")
+	}
+	if composePostgresMarker(composeImageRepositoryIdentity("example/api:postgres")) {
+		t.Fatal("tag 'postgres' must not classify example/api:postgres as Postgres")
+	}
+}
+
 func TestComposeObjectStorageMarkerRequiresBoundedEmulatorProof(t *testing.T) {
 	for _, provider := range []string{
 		"moto", "moto/server", "someorg/moto:5", "moto-s3", "moto_localstack",

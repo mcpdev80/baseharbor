@@ -205,7 +205,10 @@ func composeObjectStorageMarker(value string) bool {
 	// path token or as the exact bare name: the bare substring "moto" also
 	// occurs inside unrelated words such as "motor-api"/"example/motor-api:1",
 	// which must stay consumer/workload services without any S3 evidence.
-	for _, token := range strings.FieldsFunc(value, func(r rune) bool {
+	// Only the repository identity is examined (composeImageRepositoryIdentity
+	// strips tag/digest), so a tag like ":moto" is never emulator evidence.
+	repository := composeImageRepositoryIdentity(value)
+	for _, token := range strings.FieldsFunc(repository, func(r rune) bool {
 		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.')
 	}) {
 		for _, part := range strings.FieldsFunc(token, func(r rune) bool {
@@ -216,7 +219,30 @@ func composeObjectStorageMarker(value string) bool {
 			}
 		}
 	}
-	return value == "minio" || value == "seaweedfs" || value == "radosgw"
+	return repository == "minio" || repository == "seaweedfs" || repository == "radosgw"
+}
+
+// composeImageRepositoryIdentity strips the tag and digest from a normalized
+// image reference so provider detection only evaluates repository evidence:
+// "example/api:moto" and "example/api@sha256:..." reduce to "example/api".
+// The last colon/digest separator wins because a registry host may carry a
+// port ("localhost:5000/moto") and digests use "@sha256:".
+func composeImageRepositoryIdentity(image string) string {
+	image = strings.TrimSpace(image)
+	if at := strings.Index(image, "@"); at >= 0 {
+		image = image[:at]
+	}
+	// A tag separator is a colon that follows the first path separator ("/"):
+	// a registry port precedes the path ("localhost:5000/org/img:2"), so that
+	// colon is not a tag. A bare repository name ("postgres:17") has no path
+	// separator at all and its only colon is the tag separator. Any other
+	// colon stays part of the repository identity.
+	slash := strings.Index(image, "/")
+	colon := strings.LastIndex(image, ":")
+	if colon >= 0 && (slash < 0 || colon > slash) {
+		image = image[:colon]
+	}
+	return image
 }
 
 func readEnvNames(data []byte) []string {
