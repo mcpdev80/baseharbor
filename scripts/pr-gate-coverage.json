@@ -5053,7 +5053,8 @@
         "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
         "source.internal_repositoryinspect_capability_detection_runtime_go",
         "source.internal_repositoryinspect_compose_analysis_go",
-        "source.internal_repositoryinspect_compose_detection_go"
+        "source.internal_repositoryinspect_compose_detection_go",
+        "source.internal_repositoryinspect_workload_source_go"
       ],
       "selection_scope": "focused"
     },

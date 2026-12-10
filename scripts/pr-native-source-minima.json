@@ -53,6 +53,12 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities"
       ]
+    },
+    {
+      "path": "internal/repositoryinspect/workload_source.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
     }
   ]
 }
