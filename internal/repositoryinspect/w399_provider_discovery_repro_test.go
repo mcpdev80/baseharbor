@@ -165,6 +165,75 @@ func TestComposeDetectionSeparatesMongoProvidersFromScrapers(t *testing.T) {
 	}
 }
 
+// TestNormalizeComposeSourceKeepsMixedProvidersAndConsumers covers the
+// consumer path the wizard actually walks (0428-289 review P1): guided init
+// re-normalizes the selected workload source and drops every component that
+// carries an InfrastructureClass (cmd/baha/app_init_selection.go). A scraper
+// that merely reads MongoDB, or an unrelated image whose name contains the
+// "moto" fragment ("example/motor-api:1"), must stay a consumer: normalizeComposeSource
+// must not re-classify it as infrastructure through classifyInfrastructure
+// after detectComposeServices already excluded it.
+func TestNormalizeComposeSourceKeepsMixedProvidersAndConsumers(t *testing.T) {
+	snapshot := Snapshot{Files: map[string][]byte{
+		"compose.yaml": []byte(`services:
+  app:
+    image: example/app:1
+  product_db:
+    image: mongo:7
+  vector_db:
+    image: pgvector/pgvector:pg16
+  floci:
+    image: "localstack/localstack:3"
+  mongo-scraper:
+    image: someorg/mongo-scraper:2
+  motor-api:
+    image: example/motor-api:1
+`),
+	}}
+	components, err := normalizeComposeSource(snapshot, WorkloadSourceCandidate{Path: "compose.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]string{}
+	for _, component := range components {
+		byID[component.ID] = component.InfrastructureClass
+	}
+	for id, class := range map[string]string{
+		"product-db":    "database.document",
+		"vector-db":     "database.sql",
+		"floci":         "storage.object",
+		"app":           "",
+		"mongo-scraper": "",
+		"motor-api":     "",
+	} {
+		if byID[id] != class {
+			t.Fatalf("component %q infrastructure class = %q, want %q (all: %#v)", id, byID[id], class, byID)
+		}
+	}
+}
+
+// TestComposeObjectStorageMarkerRequiresBoundedEmulatorProof pins the moto
+// fragment guard: only a bounded moto repository token or the bare name is S3
+// emulator evidence, never an arbitrary substring of an unrelated service or
+// image name.
+func TestComposeObjectStorageMarkerRequiresBoundedEmulatorProof(t *testing.T) {
+	for _, provider := range []string{
+		"moto", "moto/server", "someorg/moto:5", "moto-s3", "moto_localstack",
+		"minio/minio", "localstack/localstack:3", "seaweedfs", "zenko",
+	} {
+		if !composeObjectStorageMarker(strings.ToLower(provider)) {
+			t.Fatalf("object storage provider %q must classify", provider)
+		}
+	}
+	for _, consumer := range []string{
+		"motor-api", "example/motor-api:1", "demotone", "motormq",
+	} {
+		if composeObjectStorageMarker(strings.ToLower(consumer)) {
+			t.Fatalf("consumer %q must not classify as object storage without emulator proof", consumer)
+		}
+	}
+}
+
 func TestReclaimableReplacedInfrastructureVolumesPreservesScraperConsumer(t *testing.T) {
 	rendered := []byte(`{
 	  "services": {

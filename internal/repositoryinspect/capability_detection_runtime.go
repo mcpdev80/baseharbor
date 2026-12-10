@@ -195,10 +195,25 @@ func composeObjectStorageMarker(value string) bool {
 	value = strings.ToLower(strings.TrimSpace(value))
 	for _, marker := range []string{
 		"minio/minio", "seaweedfs", "chrislusf/seaweedfs", "radosgw", "ceph-rgw",
-		"localstack", "moto", "zenko", "storageos",
+		"localstack", "zenko", "storageos",
 	} {
 		if strings.Contains(value, marker) {
 			return true
+		}
+	}
+	// "moto" (the AWS S3 emulator) is accepted only as a bounded repository
+	// path token or as the exact bare name: the bare substring "moto" also
+	// occurs inside unrelated words such as "motor-api"/"example/motor-api:1",
+	// which must stay consumer/workload services without any S3 evidence.
+	for _, token := range strings.FieldsFunc(value, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.')
+	}) {
+		for _, part := range strings.FieldsFunc(token, func(r rune) bool {
+			return r == '.'
+		}) {
+			if part == "moto" || strings.HasPrefix(part, "moto-") || strings.HasPrefix(part, "moto_") {
+				return true
+			}
 		}
 	}
 	return value == "minio" || value == "seaweedfs" || value == "radosgw"

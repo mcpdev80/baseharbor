@@ -641,18 +641,30 @@ func fingerprintSourcePaths(snapshot Snapshot, candidate WorkloadSourceCandidate
 	return paths
 }
 
+// classifyInfrastructure maps a normalized workload component name or image to
+// a replaceable-infrastructure class. It returns "" (the consumer/workload
+// side) whenever the name or image only carries consumer evidence: a scraping
+// tool that merely reads a provider (for example "mongo-scraper" or
+// "someorg/mongo-scraper:2"), or an unrelated word that happens to contain an
+// infrastructure marker as a substring (for example "motor-api" with
+// "example/motor-api:1", whose "moto" fragment is not the moto S3 emulator).
+// Only a positive, marker-bounded provider identity classifies as infrastructure.
 func classifyInfrastructure(name, image string) string {
+	if composeScraperMarker(name) || composeScraperMarker(image) {
+		return ""
+	}
 	value := strings.ToLower(name + " " + image)
 	switch {
-	case strings.Contains(value, "postgres"), strings.Contains(value, "mysql"), strings.Contains(value, "mariadb"):
+	case composePostgresMarker(value),
+		strings.Contains(value, "mysql"), strings.Contains(value, "mariadb"):
 		return "database.sql"
 	case strings.Contains(value, "redis"), strings.Contains(value, "valkey"):
 		return "cache.key-value"
-	case strings.Contains(value, "mongo"):
+	case composeMongoDBMarker(value):
 		return "database.document"
 	case strings.Contains(value, "rabbitmq"):
 		return "messaging"
-	case strings.Contains(value, "minio"), strings.Contains(value, "seaweedfs"):
+	case composeObjectStorageMarker(name), composeObjectStorageMarker(image):
 		return "storage.object"
 	default:
 		return ""
