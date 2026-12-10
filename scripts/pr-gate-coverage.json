@@ -786,6 +786,33 @@
       ]
     },
     {
+      "id": "source.internal_serviceaccess_perses_gateway_go",
+      "path": "internal/serviceaccess/perses_gateway.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_serviceaccess_perses_compose_realization_go",
+      "path": "internal/serviceaccess/perses_compose_realization.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_serviceaccess_perses_config_render_go",
+      "path": "internal/serviceaccess/perses_config_render.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal.application.shared.backend.dependency.go",
       "path": "internal/application/shared_backend_dependency.go",
       "surfaces": [
@@ -3519,6 +3546,17 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal_metrics_perses_dashboard_provision_native_test_go",
+      "path": "internal/metrics/perses_dashboard_provision_native_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.observability"
+      ],
+      "required_test_names": [
+        "TestPersesDashboardImportDockerIsolated"
+      ]
+    },
+    {
       "id": "source.internal_deployment_config_mutation_readpath_parity_test_go",
       "path": "internal/deployment/config_mutation_readpath_parity_test.go",
       "runtime_specific": true,
@@ -3869,7 +3907,12 @@
         "guided_selection": "1,2,8,9",
         "management_ui": "none"
       },
-      "selection_scope": "focused"
+      "selection_scope": "focused",
+      "source_components": [
+        "source.internal_serviceaccess_perses_gateway_go",
+        "source.internal_serviceaccess_perses_compose_realization_go",
+        "source.internal_serviceaccess_perses_config_render_go"
+      ]
     },
     {
       "id": "atomic/docker/observability",
@@ -4317,7 +4360,12 @@
         "guided_selection": "1,2,8,9",
         "management_ui": "none"
       },
-      "selection_scope": "focused"
+      "selection_scope": "focused",
+      "source_components": [
+        "source.internal_serviceaccess_perses_gateway_go",
+        "source.internal_serviceaccess_perses_compose_realization_go",
+        "source.internal_serviceaccess_perses_config_render_go"
+      ]
     },
     {
       "id": "atomic/podman/observability",
@@ -4951,8 +4999,12 @@
         "gate.perses-runtime-smoke"
       ],
       "source_components": [
+        "source.internal_application_runtime_postgres_go",
         "source.internal.application.perses.runtime.go",
-        "source.internal.application.perses.runtime.test.go"
+        "source.internal.application.perses.runtime.test.go",
+        "source.internal_metrics_perses_dashboard_provision_go",
+        "source.internal_metrics_perses_dashboard_provision_test_go",
+        "source.internal_metrics_perses_dashboard_provision_native_test_go"
       ],
       "selection_scope": "focused"
     },
@@ -5015,7 +5067,10 @@
         "source.internal_metrics_perses_backend_status_test_go",
         "source.cmd_baha_environment_operations_go",
         "source.internal_deployment_target_id_go",
-        "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go"
+        "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
+        "source.internal_serviceaccess_perses_gateway_go",
+        "source.internal_serviceaccess_perses_compose_realization_go",
+        "source.internal_serviceaccess_perses_config_render_go"
       ],
       "selection_scope": "focused"
     },
@@ -5067,7 +5122,10 @@
         "source.internal_metrics_perses_backend_status_test_go",
         "source.cmd_baha_environment_operations_go",
         "source.internal_deployment_target_id_go",
-        "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go"
+        "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
+        "source.internal_serviceaccess_perses_gateway_go",
+        "source.internal_serviceaccess_perses_compose_realization_go",
+        "source.internal_serviceaccess_perses_config_render_go"
       ],
       "selection_scope": "focused"
     },

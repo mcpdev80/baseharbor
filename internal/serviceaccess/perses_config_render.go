@@ -54,8 +54,20 @@ const (
 // deployment-scoped backend alias the routes reach (empty omits the
 // statement); it belongs to the plan, never to the security posture.
 func RenderPersesConfig(policy capability.PersesSecurityPolicy, serviceAddress string) (string, error) {
+	return RenderPersesConfigWithProvisioningFolders(policy, serviceAddress, nil)
+}
+
+// RenderPersesConfigWithProvisioningFolders renders the Perses configuration
+// file for one validated security policy and optional provisioning folders.
+// Each provisioning folder must be an absolute path.
+func RenderPersesConfigWithProvisioningFolders(policy capability.PersesSecurityPolicy, serviceAddress string, provisioningFolders []string) (string, error) {
 	if err := capability.ValidatePersesSecurityPolicy(policy); err != nil {
 		return "", err
+	}
+	for _, folder := range provisioningFolders {
+		if !strings.HasPrefix(strings.TrimSpace(folder), "/") {
+			return "", fmt.Errorf("Perses provisioning folder %q must be an absolute path", folder)
+		}
 	}
 	bind := strings.TrimSpace(policy.BindAddress)
 	if bind == "" {
@@ -108,7 +120,21 @@ func RenderPersesConfig(policy capability.PersesSecurityPolicy, serviceAddress s
 			fmt.Fprintf(&b, "    - %s\n", strconv.Quote(directory))
 		}
 	}
-	b.WriteString("provisioning:\n  folders: []\n")
+	// The provisioning folders are declared ONLY when the application confirmed
+	// BaseHarbor-owned provisioning is actually prepared and mounted for the
+	// regular start (0428-181). Empty renders the historical `folders: []`, so a
+	// surface whose provisioning folder is not mounted is never told to provision
+	// a path its container does not carry. enable_watch matches the datasource
+	// provisioning contract so a reconciled folder is re-applied without restart.
+	if len(provisioningFolders) == 0 {
+		b.WriteString("provisioning:\n  folders: []\n")
+	} else {
+		b.WriteString("provisioning:\n  folders:\n")
+		for _, folder := range sortedUnique(provisioningFolders) {
+			b.WriteString("    - " + strconv.Quote(folder) + "\n")
+		}
+		b.WriteString("  enable_watch: true\n")
+	}
 	b.WriteString("datasource:\n  disable_local: true\n  proxy:\n")
 	if len(policy.AllowedHosts) > 0 {
 		b.WriteString("    allowed_hosts:\n")
