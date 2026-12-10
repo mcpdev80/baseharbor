@@ -671,6 +671,14 @@ func classifyInfrastructure(name, image string) string {
 	}
 }
 
+// NormalizeWorkloadComponentID maps a Compose service name to the logical
+// workload component ID used in normalized workload evidence, so consumers
+// (for example the guided wizard) can match ambiguous Compose services
+// against normalized components.
+func NormalizeWorkloadComponentID(value string) string {
+	return normalizeLogicalComponentID(value)
+}
+
 func normalizeLogicalComponentID(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	value = strings.ReplaceAll(value, "_", "-")

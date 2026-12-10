@@ -70,3 +70,85 @@ func TestGuidedWorkloadSelectionKeepsMixedProviderConsumers(t *testing.T) {
 		}
 	}
 }
+
+// TestGuidedWorkloadSelectionRequiresConfirmationForAmbiguousContradiction
+// covers the 0428-289 review follow-up (P1): a service whose provider-like
+// name is contradicted by consumer evidence ("mongo-db" with image
+// someorg/mongo-scraper:2) is detected as ambiguous, but its normalized
+// component carries no InfrastructureClass. The wizard must not adopt it as a
+// workload implicitly: only the explicit ambiguous-services confirmation may
+// select it. Both selection cases are asserted — "Enter = none" keeps it out
+// of the selection, and an explicit confirmation selects it exactly once.
+func TestGuidedWorkloadSelectionRequiresConfirmationForAmbiguousContradiction(t *testing.T) {
+	root := t.TempDir()
+	mustWriteWizardTestFile(t, filepath.Join(root, "compose.yaml"), `services:
+  app:
+    image: example/app:1
+    ports:
+      - "8080:8080"
+  product_db:
+    image: mongo:7
+  mongo-db:
+    image: someorg/mongo-scraper:2
+`)
+	withWizardTestDir(t, root)
+
+	detection := appProjectDetection{
+		Name: "demo",
+		WorkloadSourceCandidates: []repositoryinspect.WorkloadSourceCandidate{{
+			Kind:       repositoryinspect.WorkloadSourceCompose,
+			Path:       "compose.yaml",
+			Confidence: repositoryinspect.ConfidenceDetected,
+			Evidence:   []string{"compose.yaml"},
+		}},
+	}
+
+	// The contradiction is genuinely detected as ambiguous before selection.
+	analysis, err := repositoryinspect.AnalyzeComposeFile(root, "compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(analysis.AmbiguousServices, "mongo-db") {
+		t.Fatalf("fixture must keep mongo-db ambiguous: AMBIG=%v", analysis.AmbiguousServices)
+	}
+
+	// Case 1: "Enter = none" at the ambiguous prompt — mongo-db must stay out.
+	// The single newline answers the ambiguous-services prompt (the workload
+	// source is already unambiguously selected in the detection fixture).
+	noneReader := bufio.NewReader(strings.NewReader("\n"))
+	var noneOut bytes.Buffer
+	_, _, _, noneWorkload, _, _, err := guidedWorkloadSelection(noneReader, &noneOut, detection)
+	if err != nil {
+		t.Fatalf("guidedWorkloadSelection (none): %v", err)
+	}
+	if !slices.Contains(noneWorkload, "app") {
+		t.Fatalf("unambiguous services lost: %q (output: %s)", noneWorkload, noneOut.String())
+	}
+	if slices.Contains(noneWorkload, "product-db") {
+		t.Fatalf("genuine mongo provider must stay infrastructure: %q", noneWorkload)
+	}
+	if slices.Contains(noneWorkload, "mongo-db") {
+		t.Fatalf("unconfirmed ambiguous service mongo-db must not be adopted as workload: %q", noneWorkload)
+	}
+
+	// Case 2: explicit confirmation of mongo-db — it is selected exactly once,
+	// under its logical component ID.
+	confirmReader := bufio.NewReader(strings.NewReader("1\n"))
+	var confirmOut bytes.Buffer
+	_, _, _, confirmWorkload, _, _, err := guidedWorkloadSelection(confirmReader, &confirmOut, detection)
+	if err != nil {
+		t.Fatalf("guidedWorkloadSelection (confirmed): %v", err)
+	}
+	if !slices.Contains(confirmWorkload, "mongo-db") {
+		t.Fatalf("confirmed ambiguous service must be selected: %q (output: %s)", confirmWorkload, confirmOut.String())
+	}
+	count := 0
+	for _, service := range confirmWorkload {
+		if service == "mongo-db" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("confirmed ambiguous service must appear exactly once: %q", confirmWorkload)
+	}
+}
