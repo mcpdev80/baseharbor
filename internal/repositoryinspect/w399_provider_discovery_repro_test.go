@@ -419,3 +419,167 @@ func TestNormalizeComposeSourceExcludesTagWordProviders(t *testing.T) {
 		}
 	}
 }
+
+// TestComposeDetectionExcludesMongoConsumersByServiceName is the 0428-289
+// review P1 regression: a service named "mongo-express" or "mongoui" (consumer
+// names) must not be classified as a document-database provider through the
+// name-derived marker, even when the service name carries "mongo". The
+// end-to-end path AnalyzeComposeFile -> normalizeComposeSource ->
+// guidedWorkloadSelection must keep these as workload (not infrastructure).
+func TestComposeDetectionExcludesMongoConsumersByServiceName(t *testing.T) {
+	root := t.TempDir()
+	data := []byte(`services:
+  app:
+    image: example/app:1
+  mongo-express:
+    image: mongo-express:1
+  mongoui:
+    image: mongoui:latest
+  product_db:
+    image: mongo:7
+`)
+	if err := os.WriteFile(filepath.Join(root, "compose.yaml"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	analysis, err := AnalyzeComposeFile(root, "compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Consumer names must not be document-database instances.
+	for _, consumer := range []string{"mongo-express", "mongoui"} {
+		if slices.Contains(analysis.DocumentDatabaseInstances, consumer) {
+			t.Fatalf("consumer service %q must not be document-database instance: DOC=%v",
+				consumer, analysis.DocumentDatabaseInstances)
+		}
+		if slices.Contains(analysis.InfrastructureServices, consumer) {
+			t.Fatalf("consumer service %q must not be infrastructure: INFRA=%v",
+				consumer, analysis.InfrastructureServices)
+		}
+	}
+	// Consumer names with their own image must stay workload.
+	snapshot := Snapshot{Files: map[string][]byte{"compose.yaml": data}}
+	components, err := normalizeComposeSource(snapshot, WorkloadSourceCandidate{Path: "compose.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]string{}
+	for _, component := range components {
+		byID[component.ID] = component.InfrastructureClass
+	}
+	for id, class := range map[string]string{
+		"app":           "",
+		"mongo-express": "",
+		"mongoui":       "",
+		"product-db":    "database.document",
+	} {
+		if byID[id] != class {
+			t.Fatalf("component %q infrastructure class = %q, want %q (all: %#v)", id, byID[id], class, byID)
+		}
+	}
+}
+
+// TestComposeDetectionMongoDBContradictedNameWithConsumerImage is the
+// 0428-289 review P1 regression: a service named "mongo-db" with a consumer
+// image ("mongo-express:1") must be ambiguous, not a confirmed document
+// database. The contradiction (name says provider, image says consumer) must
+// keep the service ambiguous so the wizard asks the user before adoption.
+func TestComposeDetectionMongoDBContradictedNameWithConsumerImage(t *testing.T) {
+	root := t.TempDir()
+	data := []byte(`services:
+  app:
+    image: example/app:1
+  mongo-db:
+    image: mongo-express:1
+  product_db:
+    image: mongo:7
+`)
+	if err := os.WriteFile(filepath.Join(root, "compose.yaml"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	analysis, err := AnalyzeComposeFile(root, "compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(analysis.AmbiguousServices, "mongo-db") {
+		t.Fatalf("contradicted 'mongo-db' with consumer image must be ambiguous: AMBIG=%v WORKLOAD=%v",
+			analysis.AmbiguousServices, analysis.WorkloadServices)
+	}
+	if slices.Contains(analysis.WorkloadServices, "mongo-db") {
+		t.Fatalf("contradicted 'mongo-db' must not be auto-adopted as workload: WORKLOAD=%v",
+			analysis.WorkloadServices)
+	}
+	if slices.Contains(analysis.DocumentDatabaseInstances, "mongo-db") {
+		t.Fatalf("contradicted 'mongo-db' must not be document-database instance: DOC=%v",
+			analysis.DocumentDatabaseInstances)
+	}
+}
+
+// TestComposeMongoDBServerMarkerRejectsOrgNamespace is the 0428-289 review
+// P2 negative regression: composeMongoDBServerMarker must inspect only the
+// final repository name segment, so org/registry namespaces like
+// "example/mongo-backup:1", "mongo-org/api:1", "mongodb/atlas-cli:1", or
+// "percona/mongodb_exporter:0.40" do not classify as document-database
+// providers. These must stay workload (not infrastructure) end-to-end.
+func TestComposeMongoDBServerMarkerRejectsOrgNamespace(t *testing.T) {
+	for _, image := range []string{
+		"example/mongo-backup:1",
+		"mongo-org/api:1",
+		"mongodb/atlas-cli:1",
+		"percona/mongodb_exporter:0.40",
+	} {
+		if composeMongoDBServerMarker(composeImageRepositoryIdentity(image)) {
+			t.Fatalf("org namespace in %q must not establish MongoDB server evidence", image)
+		}
+	}
+	// End-to-end: these services must stay workload, not infrastructure.
+	snapshot := Snapshot{Files: map[string][]byte{
+		"compose.yaml": []byte(`services:
+  backup:
+    image: example/mongo-backup:1
+  api:
+    image: mongo-org/api:1
+  atlas-cli:
+    image: mongodb/atlas-cli:1
+  exporter:
+    image: percona/mongodb_exporter:0.40
+  product_db:
+    image: mongo:7
+`),
+	}}
+	components, err := normalizeComposeSource(snapshot, WorkloadSourceCandidate{Path: "compose.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]string{}
+	for _, component := range components {
+		byID[component.ID] = component.InfrastructureClass
+	}
+	for id, class := range map[string]string{
+		"backup":     "",
+		"api":        "",
+		"atlas-cli":  "",
+		"exporter":   "",
+		"product-db": "database.document",
+	} {
+		if byID[id] != class {
+			t.Fatalf("component %q infrastructure class = %q, want %q (all: %#v)", id, byID[id], class, byID)
+		}
+	}
+}
+
+// TestComposeObjectStorageMarkerRejectsTagWords is the 0428-289 review P2
+// regression: composeObjectStorageMarker must evaluate markers against the
+// repository identity only, so a tag like ":localstack" is never provider
+// evidence. "example/api:localstack" must stay workload, not infrastructure.
+func TestComposeObjectStorageMarkerRejectsTagWords(t *testing.T) {
+	for _, image := range []string{
+		"example/api:localstack",
+		"example/api:zenko",
+		"example/api:storageos",
+	} {
+		repository := composeImageRepositoryIdentity(image)
+		if composeObjectStorageMarker(image) {
+			t.Fatalf("tag word in %q must not classify as object storage (raw=%q)", image, repository)
+		}
+	}
+}

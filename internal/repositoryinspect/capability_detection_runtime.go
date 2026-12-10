@@ -193,11 +193,14 @@ func composeAmbiguousInfrastructureMarker(value string) bool {
 
 func composeObjectStorageMarker(value string) bool {
 	value = strings.ToLower(strings.TrimSpace(value))
+	// Evaluate all markers against the repository identity only, so a tag
+	// like ":localstack" is never provider evidence.
+	repository := composeImageRepositoryIdentity(value)
 	for _, marker := range []string{
 		"minio/minio", "seaweedfs", "chrislusf/seaweedfs", "radosgw", "ceph-rgw",
 		"localstack", "zenko", "storageos",
 	} {
-		if strings.Contains(value, marker) {
+		if strings.Contains(repository, marker) {
 			return true
 		}
 	}
@@ -207,7 +210,6 @@ func composeObjectStorageMarker(value string) bool {
 	// which must stay consumer/workload services without any S3 evidence.
 	// Only the repository identity is examined (composeImageRepositoryIdentity
 	// strips tag/digest), so a tag like ":moto" is never emulator evidence.
-	repository := composeImageRepositoryIdentity(value)
 	for _, token := range strings.FieldsFunc(repository, func(r rune) bool {
 		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.')
 	}) {

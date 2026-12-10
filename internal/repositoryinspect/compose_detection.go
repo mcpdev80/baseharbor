@@ -85,10 +85,10 @@ func detectComposeServices(data []byte) ([]composeService, error) {
 		}
 		item.Postgres = composePostgresMarker(semanticName)
 		item.Redis = strings.Contains(semanticName, "redis") || strings.Contains(semanticName, "valkey")
-		// A service that is a scraping tool is a database consumer, never a
-		// document-database provider: "mongo-scraper" must not be counted as
-		// MongoDB evidence. The image below may still establish the marker.
-		item.MongoDB = composeMongoDBMarker(semanticName) && !composeScraperMarker(semanticName)
+		// A service that is a scraping tool or MongoDB consumer (mongo-express,
+		// mongoui, etc.) is a database client, never a document-database provider.
+		// The image below may still establish the marker.
+		item.MongoDB = composeMongoDBMarker(semanticName) && !composeScraperMarker(semanticName) && !composeMongoDBConsumerMarker(semanticName)
 		item.RabbitMQ = strings.Contains(semanticName, "rabbitmq")
 		item.ObjectStorage = composeObjectStorageMarker(semanticName)
 		item.ScrapingService = composeScraperMarker(lowerName)
@@ -143,11 +143,12 @@ func detectComposeServices(data []byte) ([]composeService, error) {
 				// ("mongo-express", "someorg/mongo-scraper") is not server
 				// evidence: when the image carries the "mongo" word without a
 				// bounded server token, a name-derived MongoDB claim is
-				// contradicted. Record the contradiction as ambiguity before the
-				// claim is cleared, so it reaches the confirmation prompt instead
-				// of vanishing silently (0428-289 P2: admin with mongo-express).
+				// contradicted. Record the contradiction as ambiguity and clear
+				// the MongoDB flag so it does not override the ambiguity below.
+				// The contradiction still reaches the confirmation prompt.
 				if !imageScraping && !imageMongo && composeMongoDBMarker(repositoryImage) && item.MongoDB {
 					item.AmbiguousInfrastructure = true
+					item.MongoDB = false
 				}
 				if imageScraping {
 					item.MongoDB = false
@@ -612,21 +613,31 @@ func composeMongoDBMarker(value string) bool {
 }
 
 // composeMongoDBServerMarker reports whether an image reference selects a
-// MongoDB document database server. Provider evidence must be a bounded
-// repository token: "mongo", "mongodb", or a compound built from them with
-// "-" / "_" separators ("mongo-cluster", "mongodb-server", "product-mongo").
-// Administration clients and consumer tools ("mongo-express", "mongoui",
-// "mongo-scraper") carry the word while merely connecting to a server and are
-// excluded; an unrelated word that contains "mongo" ("mongrel-api") is not a
-// provider either. Callers reduce image references to their repository
-// identity first (composeImageRepositoryIdentity), so tag words such as
-// ":mongo" are never server evidence.
+// MongoDB document database server. Only the final repository name segment is
+// inspected (the part after the last "/") so that org/registry namespaces such
+// as "example/mongo-backup" or "mongo-org/api" never establish server evidence.
+// Provider evidence must be a bounded repository token in that final segment:
+// "mongo", "mongodb", or a compound built from them with "-" / "_" separators
+// ("mongo-cluster", "mongodb-server", "product-mongo"). Administration clients
+// and consumer tools ("mongo-express", "mongoui", "mongo-scraper") carry the
+// word while merely connecting to a server and are excluded; an unrelated word
+// that contains "mongo" ("mongrel-api") is not a provider either. Callers
+// reduce image references to their repository identity first
+// (composeImageRepositoryIdentity), so tag words such as ":mongo" are never
+// server evidence.
 func composeMongoDBServerMarker(value string) bool {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if composeMongoDBConsumerMarker(value) {
 		return false
 	}
-	for _, token := range strings.FieldsFunc(value, func(r rune) bool {
+	// Only inspect the final repository name segment (after the last "/")
+	// so that "example/mongo-backup:1", "mongo-org/api:1", or
+	// "percona/mongodb_exporter:0.40" do not match on their org/namespace.
+	finalSegment := value
+	if slash := strings.LastIndex(value, "/"); slash >= 0 {
+		finalSegment = value[slash+1:]
+	}
+	for _, token := range strings.FieldsFunc(finalSegment, func(r rune) bool {
 		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.')
 	}) {
 		for _, part := range strings.FieldsFunc(token, func(r rune) bool {

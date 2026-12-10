@@ -641,16 +641,11 @@ func fingerprintSourcePaths(snapshot Snapshot, candidate WorkloadSourceCandidate
 	return paths
 }
 
-// classifyInfrastructure maps a normalized workload component name or image to
-// a replaceable-infrastructure class. It returns "" (the consumer/workload
-// side) whenever the name or image only carries consumer evidence: a scraping
-// tool that merely reads a provider (for example "mongo-scraper"), or an
-// unrelated word containing an infrastructure marker as a substring (for
-// example "motor-api" with "example/motor-api:1"). Only a positive,
-// marker-bounded provider identity classifies as infrastructure. Image
-// evidence is the repository identity only: tag and digest are stripped before
-// every provider check, so "example/api:pgvector" or "example/api:localstack"
-// never classify from their tag words (0428-289 review P2).
+// classifyInfrastructure maps a workload component to a replaceable-infrastructure
+// class, or "" for consumers: scrapers, unrelated substrings ("motor-api"), or
+// tag-only words ("example/api:localstack"). Only the final repository name
+// segment (after last "/") is inspected for MongoDB server evidence so org
+// namespaces never establish server markers.
 func classifyInfrastructure(name, image string) string {
 	if composeScraperMarker(name) || composeScraperMarker(image) {
 		return ""
@@ -664,6 +659,10 @@ func classifyInfrastructure(name, image string) string {
 	case strings.Contains(value, "redis"), strings.Contains(value, "valkey"):
 		return "cache.key-value"
 	case composeMongoDBMarker(name) || composeMongoDBServerMarker(repository):
+		if composeMongoDBConsumerMarker(name) ||
+			(composeMongoDBMarker(repository) && !composeMongoDBServerMarker(repository)) {
+			return ""
+		}
 		return "database.document"
 	case strings.Contains(value, "rabbitmq"):
 		return "messaging"
