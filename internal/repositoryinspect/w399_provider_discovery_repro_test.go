@@ -133,6 +133,8 @@ func TestComposeDetectionSeparatesMongoProvidersFromScrapers(t *testing.T) {
       image: mongo:7
     mongo-scraper:
       image: someorg/mongo-scraper:2
+    mongo-db:
+      image: someorg/mongo-scraper:2
     stats-db:
       image: jcommerce/stats-db:1
 `)
@@ -148,7 +150,10 @@ func TestComposeDetectionSeparatesMongoProvidersFromScrapers(t *testing.T) {
 	if !slices.Contains(analysis.DocumentDatabaseInstances, "product-db") {
 		t.Fatalf("mongo provider not identified as document database: DOC=%v", analysis.DocumentDatabaseInstances)
 	}
-	for _, consumer := range []string{"mongo-scraper", "stats-db"} {
+	if !slices.Contains(analysis.AmbiguousServices, "mongo-db") {
+		t.Fatalf("conflicting mongo provider-name and scraper-image evidence must remain ambiguous: AMBIG=%v", analysis.AmbiguousServices)
+	}
+	for _, consumer := range []string{"mongo-scraper", "mongo-db", "stats-db"} {
 		if slices.Contains(analysis.DocumentDatabaseInstances, consumer) {
 			t.Fatalf("consumer service %q must not be classified as a document-database provider: DOC=%v",
 				consumer, analysis.DocumentDatabaseInstances)
@@ -157,5 +162,25 @@ func TestComposeDetectionSeparatesMongoProvidersFromScrapers(t *testing.T) {
 			t.Fatalf("consumer service %q must not be classified as infrastructure: INFRA=%v",
 				consumer, analysis.InfrastructureServices)
 		}
+	}
+}
+
+func TestReclaimableReplacedInfrastructureVolumesPreservesScraperConsumer(t *testing.T) {
+	rendered := []byte(`{
+	  "services": {
+	    "app": {"image":"example/app"},
+	    "postgres-scraper": {
+	      "image":"someorg/postgres-scraper:2",
+	      "volumes":[{"type":"volume","source":"scraper-data","target":"/data"}]
+	    }
+	  },
+	  "volumes":{"scraper-data":{"name":"bh-demo_scraper-data"}}
+	}`)
+	got, err := ReclaimableReplacedInfrastructureVolumes(rendered, []string{"app"}, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("consumer volume must not be reclaimed, got %#v", got)
 	}
 }

@@ -109,18 +109,34 @@ func detectComposeServices(data []byte) ([]composeService, error) {
 				item.MongoDB = item.MongoDB || (composeMongoDBMarker(lowerImage) && !composeScraperMarker(lowerImage))
 				item.RabbitMQ = item.RabbitMQ || strings.Contains(lowerImage, "rabbitmq")
 				item.ObjectStorage = item.ObjectStorage || composeObjectStorageMarker(lowerImage)
-				// An image word alone ("*-scraper") is not Postgres evidence:
-				// drop the name-derived SQL marker when the image only shows a
-				// scraping tool. The MongoDB marker follows the same consumer
-				// rule as above; object storage still stays set because it is
-				// never a scraper-image marker.
+				item.ScrapingService = item.ScrapingService || composeScraperMarker(lowerImage)
+				// An image word alone ("*-scraper") is not Postgres or MongoDB
+				// evidence: drop the name-derived provider marker when the image
+				// only shows a scraping tool. Object storage still stays set
+				// because it is never a scraper-image marker.
 				if !composePostgresMarker(lowerImage) && composeScraperMarker(lowerImage) {
 					item.Postgres = false
+				}
+				if !composeMongoDBMarker(lowerImage) && composeScraperMarker(lowerImage) {
+					item.MongoDB = false
 				}
 				if !item.Postgres && !item.Redis && !item.MongoDB && !item.RabbitMQ && !item.ObjectStorage && composeUnsupportedDatabaseMarker(lowerImage) {
 					item.AmbiguousInfrastructure = true
 				}
 			}
+		}
+		if item.ScrapingService {
+			providerEvidence := item.Postgres || item.Redis || item.MongoDB || item.RabbitMQ || item.ObjectStorage
+			if providerEvidence {
+				// Conflicting provider-like names/images and scraper evidence are
+				// insufficient to claim this service as replaceable infrastructure.
+				item.AmbiguousInfrastructure = true
+			}
+			item.Postgres = false
+			item.Redis = false
+			item.MongoDB = false
+			item.RabbitMQ = false
+			item.ObjectStorage = false
 		}
 		if raw, ok := definition["build"]; ok && raw != nil {
 			item.HasBuild = true
@@ -461,6 +477,9 @@ func ReclaimableReplacedInfrastructureVolumes(rendered []byte, selected []string
 		}
 		name := strings.ToLower(strings.TrimSpace(service))
 		image := strings.ToLower(strings.TrimSpace(definition.Image))
+		if composeScraperMarker(name) || composeScraperMarker(image) {
+			continue
+		}
 		postgres := strings.Contains(name, "postgres") || strings.Contains(name, "postgresql") ||
 			strings.Contains(image, "postgres") || strings.Contains(image, "postgresql")
 		redis := strings.Contains(name, "redis") || strings.Contains(name, "valkey") ||
