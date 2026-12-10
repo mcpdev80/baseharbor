@@ -132,6 +132,11 @@ type PersesGatewayPlan struct {
 	// lives on the plan in this package — the capability security policy is
 	// the accepted 0428-084 contract surface and stays deployment-free.
 	ServiceAddress string
+	// ProvisioningFolders are the in-container folders the rendered config
+	// declares under `provisioning.folders`. The application sets them ONLY when
+	// BaseHarbor-owned provisioning is actually prepared and mounted for the
+	// regular start (0428-181); empty renders `provisioning: folders: []`.
+	ProvisioningFolders []string
 	// EncryptionKeyFile is the host path the realization materializes the
 	// datasource encryption key at, container-readable. A reference only,
 	// never a value; an empty path fails rendering closed.
