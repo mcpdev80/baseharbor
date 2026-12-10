@@ -2780,6 +2780,13 @@
       ]
     },
     {
+      "id": "source.internal_repositoryinspect_workload_source_go",
+      "path": "internal/repositoryinspect/workload_source.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
       "id": "source.internal_repositoryinspect_w399_provider_discovery_repro_test_go",
       "path": "internal/repositoryinspect/w399_provider_discovery_repro_test.go",
       "surfaces": [
