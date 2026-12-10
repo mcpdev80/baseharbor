@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location(
@@ -137,16 +138,33 @@ class CoverageCatalogTests(unittest.TestCase):
     def test_perses_runtime_smoke_selects_only_its_docker_native_check(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         paths = ("internal/application/perses_runtime.go",
-                 "internal/application/perses_runtime_test.go")
+                 "internal/application/perses_runtime_test.go",
+                 "internal/metrics/perses_dashboard_provision_native_test.go")
         for path in paths:
             with self.subTest(path=path):
                 selected = coverage_module.resolve_native_checks([path], current)
                 self.assertEqual(["native/docker/perses-runtime-smoke"], selected)
                 component = next(row for row in current["components"] if row["path"] == path)
-                self.assertEqual(["TestPersesRuntimeSmokeDockerIsolated"],
+                expected_test = ("TestPersesDashboardImportDockerIsolated" if path.endswith("native_test.go")
+                                 else "TestPersesRuntimeSmokeDockerIsolated")
+                self.assertEqual([expected_test],
                                  component["required_test_names"])
         self.assertEqual([], coverage_module.resolve_native_checks(
             ["internal/application/manifest.go"], current))
+
+    def test_perses_dashboard_producer_selects_runtime_import_gate(self):
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        for path in ("internal/application/runtime_postgres.go",
+                     "internal/metrics/perses_dashboard_provision.go",
+                     "internal/metrics/perses_dashboard_provision_test.go",
+                     "internal/metrics/perses_dashboard_provision_native_test.go"):
+            with self.subTest(path=path):
+                self.assertEqual(["native/docker/perses-runtime-smoke"],
+                                 coverage_module.resolve_native_checks([path], current))
+        component = next(row for row in current["components"]
+                         if row["path"] == "internal/metrics/perses_dashboard_provision_native_test.go")
+        self.assertEqual(["TestPersesDashboardImportDockerIsolated"],
+                         component["required_test_names"])
 
     def test_application_observability_source_and_test_select_both_gates(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
@@ -526,13 +544,20 @@ class CoverageCatalogTests(unittest.TestCase):
         legacy = json.loads((ROOT / "pre-release-runtime-impact.json").read_text())
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         requirements = json.loads((ROOT / "release-requirements.json").read_text())
-        active_release_gates = {
-            gate["id"] for gate in requirements["gates"]
-            if current["release"] in gate.get("required_for", [])
-        }
+        release_spec = importlib.util.spec_from_file_location(
+            "release_planner", ROOT / "pre-release-check-plan.py")
+        release_planner = importlib.util.module_from_spec(release_spec)
+        release_spec.loader.exec_module(release_planner)
+        active_release_gates = release_planner.available_gates(requirements, current["release"])
         for path, expected in legacy["core"].items():
             with self.subTest(path=path):
                 selected, _ = coverage_module.resolve_covered_gates([path], current)
+                if path == "cmd/baha/core_installation_runtime_test.go":
+                    release_selected = release_planner.affected_gates(
+                        [path], [], requirements, current["release"], current, legacy)
+                    self.assertIn("integration/docker/core-bootstrap", release_selected)
+                    self.assertNotIn("integration/docker/core-bootstrap", selected)
+                    continue
                 # The release impact map can include gates introduced by a newer
                 # release. PR coverage remains pinned to its declared release,
                 # so only require gates active for that coverage version here.
@@ -654,7 +679,9 @@ class CoverageCatalogTests(unittest.TestCase):
             "changes": [{"status": "modified", "path": "cmd/baha/app_core_requirement.go"}],
         }
         result = planner.plan(diff, requirements, mapping)
-        self.assertEqual("unresolved", result["coverage_status"])
+        self.assertEqual("resolved", result["coverage_status"])
+        self.assertFalse(result["broad_required"])
+        self.assertEqual([], result["unresolved_coverage"])
         self.assertEqual([
             "atomic/docker/data-capabilities", "atomic/docker/guided",
         ], result["selected_gates"])
@@ -745,9 +772,7 @@ class CoverageCatalogTests(unittest.TestCase):
             "broad_required": False, "reasons": [],
             "changes": [{"status": "modified", "path": "cmd/baha/app_broker.go"}],
         }
-        # CI authenticates the runner context, which enables the conservative
-        # fallback that adds the broad Go vet/build/unit checks for a CLI source
-        # whose runtime impact is not otherwise targeted.
+        # The declarative catalog provides the runtime route for this CLI source.
         result = planner.plan(diff, requirements, mapping, conservative_fallback=True)
         self.assertEqual("resolved", result["coverage_status"])
         self.assertEqual([], result["unresolved_coverage"])
@@ -771,6 +796,129 @@ class CoverageCatalogTests(unittest.TestCase):
         self.assertIn("scripts/pr-gate-coverage.json", message)
         self.assertIn("source.internal_runtime_new_feature_go", message)
         self.assertIn("atomic.docker.data.capabilities", message)
+
+    def test_ghost_source_absent_from_candidate_tree_fails_loud(self):
+        # card 0428-278: a coverage row whose declared component path matches a
+        # changed path but whose file is ABSENT from the candidate tree must
+        # fail loud with the path and source id, never select its gate by
+        # longest-prefix absorption. The Perses paths are registered for the
+        # candidate. Keep this check independent of checkout state: an
+        # explicitly empty synthetic tree must still reject them as ghosts.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        for path in ("internal/metrics/perses_dashboard_provision.go",
+                     "internal/metrics/perses_dashboard_provision_test.go"):
+            with self.subTest(path=path):
+                self.assertEqual([path],
+                                 coverage_module.candidate_source_missing([path], current, tree=set()))
+
+    def test_present_source_in_candidate_tree_does_not_fail(self):
+        # The same rows are valid forward-registration when their declared
+        # source is present in the same candidate; the guard then selects the
+        # gate as before.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/metrics/perses_dashboard_provision.go"
+        self.assertEqual([],
+                         coverage_module.candidate_source_missing([path], current, tree={path}))
+        selected, unresolved = coverage_module.resolve_covered_gates([path], current)
+        self.assertEqual(["atomic/docker/data-capabilities"], selected)
+        self.assertEqual([], unresolved)
+
+    def test_real_existing_source_flagged_absent_when_tree_omits_it(self):
+        # A source present on develop that a candidate tree would omit is a
+        # genuine ghost too: the guard reports it.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/metrics/perses_backend_status.go"
+        self.assertTrue((ROOT.parent / "internal/metrics" / "perses_backend_status.go").exists())
+        self.assertEqual([path],
+                         coverage_module.candidate_source_missing([path], current, tree=set()))
+
+    def test_ghost_source_absent_fails_loud_through_planner(self):
+        # End-to-end: the trusted planner aborts a ghost source row with a
+        # message naming the path and source id. A second immutable candidate
+        # commit adds that same forward-registered source and must resolve it,
+        # even though the planner checkout remains on the base tree.
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        mapping = json.loads((ROOT / "pr-gate-map-v1.json").read_text())
+        diff = {
+            "target_base_sha": "6944e8761af6f07b801f55e39bb9a5409226c10b",
+            "head_sha": "b" * 40, "merge_base_sha": "c" * 40,
+            "integration_sha": "d" * 40, "broad_required": False, "reasons": [],
+            "changes": [{"status": "modified",
+                         "path": "internal/metrics/perses_dashboard_provision.go"}],
+        }
+        work = str((ROOT.parent).resolve())
+        base_coverage = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        self.assertTrue(any(row.get("path") ==
+                            "internal/metrics/perses_dashboard_provision.go"
+                            for row in base_coverage.get("components", [])))
+
+        def candidate_checkout(parent, *, present):
+            dst = str(Path(parent) / "checkout")
+            base_head = subprocess.check_output(
+                ["git", "-C", work, "rev-parse", "HEAD"], text=True).strip()
+            # Use a shared clone with its own refs and .git directory. Copying
+            # a linked worktree's .git pointer would let fixture commits move
+            # the real lane branch while this test runs locally.
+            subprocess.run(["git", "clone", "--shared", "--no-checkout", work, dst],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "-C", dst, "checkout", "--detach", base_head],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            source = Path(dst) / "internal" / "metrics" / "perses_dashboard_provision.go"
+            if present:
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text("// candidate forward-registration source\n")
+                add_args = ["add", "--", "internal/metrics/perses_dashboard_provision.go"]
+            else:
+                if source.exists():
+                    source.unlink()
+                    add_args = ["add", "-u", "--", "internal/metrics/perses_dashboard_provision.go"]
+                else:
+                    add_args = None
+            if add_args:
+                subprocess.run(["git", "-C", dst, *add_args], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            staged = subprocess.run(["git", "-C", dst, "diff", "--cached", "--quiet"])
+            if staged.returncode:
+                subprocess.run(["git", "-C", dst, "-c", "user.name=Test",
+                                "-c", "user.email=test@example.invalid", "commit",
+                                "-m", "set candidate source presence"], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            candidate_sha = subprocess.check_output(
+                ["git", "-C", dst, "rev-parse", "HEAD"], text=True).strip()
+            # The trusted planner executes from the base checkout while it
+            # inspects the candidate tree by immutable SHA.
+            subprocess.run(["git", "-C", dst, "checkout", "--detach", base_head],
+                           check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            return dst, candidate_sha
+        with tempfile.TemporaryDirectory() as absent:
+            dst, candidate_sha = candidate_checkout(absent, present=False)
+            absent_diff = dict(diff, head_sha=candidate_sha)
+            with patch.object(planner, "_base_catalog_document",
+                              return_value=base_coverage):
+                with self.assertRaises(ValueError) as ctx:
+                    planner.plan(absent_diff, requirements, mapping,
+                                 repository=dst, conservative_fallback=True)
+            message = str(ctx.exception)
+            self.assertIn("internal/metrics/perses_dashboard_provision.go", message)
+            self.assertIn("source.internal_metrics_perses_dashboard_provision_go", message)
+            self.assertIn("scripts/pr-gate-coverage.json", message)
+        with tempfile.TemporaryDirectory() as present:
+            dst, candidate_sha = candidate_checkout(present, present=True)
+            present_diff = dict(diff, head_sha=candidate_sha)
+            with patch.object(planner, "_base_catalog_document",
+                              return_value=base_coverage):
+                result = planner.plan(present_diff, requirements, mapping,
+                                      repository=dst, conservative_fallback=True)
+            self.assertEqual("resolved", result["coverage_status"])
+            self.assertIn("atomic/docker/data-capabilities", result["selected_gates"])
+
+    def test_unrelated_docs_change_is_not_ghost(self):
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        self.assertEqual([],
+                         coverage_module.candidate_source_missing(["docs/guide.md"], current, tree=set()))
 
 
 class ReleaseDemoPinSelectionTests(unittest.TestCase):
@@ -933,6 +1081,196 @@ class ReleaseDemoPinSelectionRegression(unittest.TestCase):
         self.assertEqual("unresolved", result["coverage_status"])
         self.assertTrue(
             any("v0.4.27 Demo source pin" in m for m in result["unresolved_coverage"]))
+
+
+class TrustedNativeMinimumTests(unittest.TestCase):
+    """Review finding 0428-356: trusted per-source native minimum, fail-closed.
+
+    A candidate may register a new production source only when the trusted
+    minima file declares its native minimum, the candidate declares at least
+    those native surfaces, and the focused native checks covering the minimum
+    actually resolve for the source. An omitted required runtime stays
+    required: the additive flow rejects the candidate instead of silently
+    under-selecting.
+    """
+
+    SOURCE = "cmd/baha/trusted_minimum_repro.go"
+    COMPONENT = "candidate.trusted_minimum_repro"
+    NATIVE_SURFACE = "installation.destroy-retry"
+    OTHER_NATIVE_SURFACE = "installation.second-target-conflict"
+    FOCUSED_SURFACE = "runtime.container-ownership"
+
+    def candidate(self, surfaces, *, runtime_specific=None, native_bindings=()):
+        row = {"id": self.COMPONENT, "path": self.SOURCE, "surfaces": list(surfaces)}
+        if runtime_specific is not None:
+            row["runtime_specific"] = runtime_specific
+        return {
+            "schema": coverage_module.SCHEMA,
+            "release": "v0.4.27",
+            "components": [row],
+            "native_checks": [
+                {"id": check_id, "source_components": [self.COMPONENT]}
+                for check_id in native_bindings
+            ],
+        }
+
+    def additive(self, candidate, minima):
+        return coverage_module.additive_candidate_coverage(
+            catalog(), candidate, [self.SOURCE], requirements(),
+            [self.SOURCE], native_minima=minima)
+
+    def test_omitted_native_surface_fails_closed(self):
+        # The review repro: a focused PR-gate surface without any
+        # native-relevant surface must not satisfy the additive flow.
+        candidate = self.candidate([self.FOCUSED_SURFACE])
+        with self.assertRaisesRegex(
+                ValueError,
+                "shrink the trusted native minimum for cmd/baha/trusted_minimum_repro\\.go"
+                ": missing installation\\.destroy-retry"):
+            self.additive(candidate, {self.SOURCE: [self.NATIVE_SURFACE]})
+
+    def test_omitted_native_check_binding_fails_closed(self):
+        # The native surface is declared, but the source is left out of the
+        # source_components of the matching native check: the omitted native
+        # check must stay required and the candidate must be rejected.
+        candidate = self.candidate([self.FOCUSED_SURFACE, self.NATIVE_SURFACE])
+        with self.assertRaisesRegex(
+                ValueError,
+                "omits required native check binding for "
+                "cmd/baha/trusted_minimum_repro\\.go: "
+                "native/podman/installation-destroy"):
+            self.additive(candidate, {self.SOURCE: [self.NATIVE_SURFACE]})
+
+    def test_missing_trusted_minimum_entry_fails_closed(self):
+        candidate = self.candidate(
+            [self.FOCUSED_SURFACE, self.NATIVE_SURFACE],
+            native_bindings=["native/podman/installation-destroy"])
+        with self.assertRaisesRegex(
+                ValueError,
+                "missing trusted native minimum mapping for new production source "
+                "cmd/baha/trusted_minimum_repro\\.go"):
+            self.additive(candidate, {})
+
+    def test_satisfied_minimum_resolves_and_binds_native_check(self):
+        candidate = self.candidate(
+            [self.NATIVE_SURFACE],
+            native_bindings=["native/podman/installation-destroy"])
+        merged = self.additive(candidate, {self.SOURCE: [self.NATIVE_SURFACE]})
+        self.assertEqual(
+            ["native/podman/installation-destroy"],
+            coverage_module.resolve_native_checks([self.SOURCE], merged))
+        row = next(row for row in merged["components"] if row["path"] == self.SOURCE)
+        self.assertIn(self.NATIVE_SURFACE, row["surfaces"])
+
+    def test_runtime_specific_minimum_requires_both_native_bindings(self):
+        minima = {self.SOURCE: [self.NATIVE_SURFACE, self.OTHER_NATIVE_SURFACE]}
+        one_side = self.candidate(
+            [self.NATIVE_SURFACE, self.OTHER_NATIVE_SURFACE], runtime_specific=True,
+            native_bindings=["native/podman/installation-destroy"])
+        with self.assertRaisesRegex(
+                ValueError,
+                "omits required native check binding for "
+                "cmd/baha/trusted_minimum_repro\\.go: "
+                "native/podman/second-target-conflict"):
+            self.additive(one_side, minima)
+        both = self.candidate(
+            [self.NATIVE_SURFACE, self.OTHER_NATIVE_SURFACE], runtime_specific=True,
+            native_bindings=["native/podman/installation-destroy",
+                             "native/podman/second-target-conflict"])
+        merged = self.additive(both, minima)
+        self.assertEqual(
+            ["native/podman/installation-destroy",
+             "native/podman/second-target-conflict"],
+            coverage_module.resolve_native_checks([self.SOURCE], merged))
+
+    def test_empty_minimum_is_an_explicit_owner_declaration(self):
+        candidate = self.candidate([self.FOCUSED_SURFACE])
+        merged = self.additive(candidate, {self.SOURCE: []})
+        row = next(row for row in merged["components"] if row["path"] == self.SOURCE)
+        self.assertEqual([self.FOCUSED_SURFACE], row["surfaces"])
+
+    def test_minimum_surface_without_native_owner_fails_closed(self):
+        # An Owner minimum may only name surfaces a trusted native check
+        # covers; an unbacked entry is invalid trusted data, not a free pass.
+        candidate = self.candidate([self.FOCUSED_SURFACE, "application.lifecycle"])
+        with self.assertRaisesRegex(
+                ValueError,
+                "references surfaces no native check covers: "
+                "application\\.lifecycle"):
+            self.additive(candidate, {self.SOURCE: ["application.lifecycle"]})
+
+    def test_non_production_additions_stay_outside_the_minimum(self):
+        row = {"id": "candidate.tools_helper", "path": "scripts/tools/helper.py",
+               "surfaces": [self.FOCUSED_SURFACE]}
+        candidate = {"schema": coverage_module.SCHEMA, "release": "v0.4.27",
+                     "components": [row], "native_checks": []}
+        merged = coverage_module.additive_candidate_coverage(
+            catalog(), candidate, ["scripts/tools/helper.py"], requirements(),
+            ["scripts/tools/helper.py"], native_minima={})
+        self.assertTrue(any(entry["path"] == "scripts/tools/helper.py"
+                            for entry in merged["components"]))
+
+    def test_ordinary_go_test_additions_stay_outside_the_minimum(self):
+        path = "cmd/baha/trusted_minimum_repro_test.go"
+        row = {"id": "candidate.trusted_minimum_repro_test", "path": path,
+               "surfaces": [self.FOCUSED_SURFACE]}
+        candidate = {"schema": coverage_module.SCHEMA, "release": "v0.4.27",
+                     "components": [row], "native_checks": []}
+        merged = coverage_module.additive_candidate_coverage(
+            catalog(), candidate, [path], requirements(), [path], native_minima={})
+        self.assertTrue(any(entry["path"] == path for entry in merged["components"]))
+
+    def test_lazy_default_load_fails_closed_without_a_minima_entry(self):
+        # Without an injected mapping the validator loads the trusted file
+        # beside it; the repository file declares no entry for this source.
+        with self.assertRaisesRegex(
+                ValueError,
+                "missing trusted native minimum mapping for new production source "
+                "cmd/baha/trusted_minimum_repro\\.go"):
+            coverage_module.additive_candidate_coverage(
+                catalog(), self.candidate([self.FOCUSED_SURFACE]),
+                [self.SOURCE], requirements(), [self.SOURCE])
+
+    def test_repository_minima_file_is_valid_trusted_data(self):
+        self.assertTrue(coverage_module.native_minima_default_path().is_file())
+        # 0428-288 registers the external OTLP resolution source with the two
+        # coreless-lifecycle surfaces its fix qualifies on; validate the
+        # declared contract instead of an empty mapping.
+        minima = coverage_module.load_native_source_minima()
+        self.assertIn("internal/application/external_provider_resolution.go", minima)
+        self.assertEqual(
+            ["source.gate.integration.docker.coreless.lifecycle",
+             "source.gate.integration.podman.coreless.lifecycle"],
+            minima["internal/application/external_provider_resolution.go"])
+
+    def test_malformed_minima_files_fail_closed(self):
+        cases = [
+            {"schema": "wrong", "minima": []},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA, "minima": {}},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": ["cmd/baha/x.go"]},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": [{"path": "docs/x.md", "surfaces": [self.NATIVE_SURFACE]}]},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": [{"path": "cmd/baha/x_test.go", "surfaces": [self.NATIVE_SURFACE]}]},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": [{"path": "cmd/*/x.go", "surfaces": [self.NATIVE_SURFACE]}]},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": [{"path": "cmd/baha/x.go", "surfaces": ["", self.NATIVE_SURFACE]}]},
+            {"schema": coverage_module.NATIVE_MINIMA_SCHEMA,
+             "minima": [{"path": "cmd/baha/x.go", "surfaces": [self.NATIVE_SURFACE]},
+                        {"path": "cmd/baha/x.go", "surfaces": []}]},
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for index, payload in enumerate(cases):
+                source = directory / f"minima-{index}.json"
+                source.write_text(json.dumps(payload))
+                with self.subTest(payload=payload), self.assertRaises(ValueError):
+                    coverage_module.load_native_source_minima(source)
+            missing = directory / "absent.json"
+            with self.assertRaisesRegex(ValueError, "unreadable trusted native source minima"):
+                coverage_module.load_native_source_minima(missing)
 
 
 if __name__ == "__main__":

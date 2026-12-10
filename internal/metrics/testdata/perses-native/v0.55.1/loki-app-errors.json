@@ -36,12 +36,12 @@
                 "plugin": {
                   "kind": "LokiLogQuery",
                   "spec": {
+                    "datasource": {
+                      "kind": "LokiDatasource",
+                      "name": "loki"
+                    },
                     "query": "{baseharbor_source_class=\"application\",baseharbor_application=\"$application\",baseharbor_environment=\"$env\"} |= \"error\""
                   }
-                },
-                "datasource": {
-                  "kind": "LokiDatasource",
-                  "name": "loki"
                 }
               }
             }

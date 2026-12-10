@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -284,16 +285,24 @@ func DockerEngineForProvider(provider any) *DockerEngineObservation {
 func (c Compose) commandEnvironment(overrides map[string]string) ([]string, error) {
 	if c.dockerEngine == nil {
 		if overrides == nil {
+			// Direct runtime probes (container ls/inspect/stop/rm, volume
+			// inventory, ...). These never expand compose ${VAR} values, so they
+			// keep BaseHarbor's ambient environment exactly as before (only the
+			// XDG isolation knobs are stripped). The documented ambient-secret
+			// bound is the COMPOSE EXPANSION SINK below: the compose config/up
+			// children are assembled with composeRuntimeCommandEnv, which fails
+			// closed for unapproved inherited values (card 0428-316, hunt H-V43
+			// FUND-B).
 			return runtimeCommandEnv(c.command), nil
 		}
-		return mergeProcessEnvironment(overrides)
+		return mergeProcessEnvironment(overrides, true)
 	}
 	for key := range overrides {
 		if strings.HasPrefix(key, "DOCKER_") {
 			return nil, fmt.Errorf("application environment cannot override the selected Docker engine: %s", key)
 		}
 	}
-	base := runtimeCommandEnv(c.command)
+	base := composeRuntimeCommandEnv(c.command)
 	result := make([]string, 0, len(base)+len(overrides))
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
@@ -308,4 +317,53 @@ func (c Compose) commandEnvironment(overrides map[string]string) ([]string, erro
 		result = append(result, key+"="+value)
 	}
 	return dockerBoundEnvironment(result, c.dockerEngine.Endpoint), nil
+}
+
+// composeChildEnvironment is the fail-closed environment for the Docker Compose
+// EXPANSION SINK: the compose config/up/ps/build/exec children that expand
+// ${VAR} references in the compose model or run containers (card 0428-316,
+// hunt H-V43 FUND-B). It keeps only BaseHarbor's own XDG isolation knobs and the
+// documented, explicitly supported runtime inputs; every other ambient variable
+// is an unapproved inherited secret or config value that is dropped instead of
+// expanded into a rendered Compose value or passed to a container. Overrides are
+// applied last (an explicitly supported override always wins). This path is
+// deliberately separate from the direct runtime-probe environment, which never
+// expands compose values and keeps BaseHarbor's ambient unchanged.
+func (c Compose) composeChildEnvironment(environment map[string]string) ([]string, error) {
+	base := composeRuntimeCommandEnv(c.command)
+	if len(environment) == 0 {
+		return base, nil
+	}
+	for key, value := range environment {
+		if key == "" || strings.ContainsRune(key, '=') || strings.ContainsRune(value, 0) {
+			return nil, errors.New("invalid compose process environment")
+		}
+	}
+	merged := make([]string, 0, len(base)+len(environment))
+	seen := make(map[string]struct{}, len(environment))
+	for _, entry := range base {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok {
+			if _, replaced := environment[key]; replaced {
+				seen[key] = struct{}{}
+				continue
+			}
+		}
+		merged = append(merged, entry)
+	}
+	for key, value := range environment {
+		if _, skip := seen[key]; skip {
+			continue
+		}
+		merged = append(merged, key+"="+value)
+	}
+	if c.dockerEngine != nil {
+		for key := range environment {
+			if strings.HasPrefix(key, "DOCKER_") {
+				return nil, fmt.Errorf("application environment cannot override the selected Docker engine: %s", key)
+			}
+		}
+		return dockerBoundEnvironment(merged, c.dockerEngine.Endpoint), nil
+	}
+	return merged, nil
 }

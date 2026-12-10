@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/mcpdev80/baseharbor/internal/objectstorage"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
@@ -20,6 +23,50 @@ const (
 	ExecutorURL        = "https://baseharbor-runtime-executor:9443"
 	DefaultImage       = "ghcr.io/mcpdev80/baseharbor-runtime:edge"
 )
+
+// runtimeImageRegex accepts conventional OCI/Docker image references, including
+// DNS or bracketed IPv6 registries and optional ports, tags, or sha256 digests.
+// Repository components are lowercase; tags follow Docker's reference syntax.
+var runtimeImageRegex = regexp.MustCompile(`^(?:(?:[a-z0-9]+(?:[.-][a-z0-9]+)*|\[[a-fA-F0-9:]+\])(?::[0-9]+)?/)?[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
+
+func runtimeImageFromEnvironment(value string) (string, error) {
+	if strings.ContainsAny(value, "\r\n\x00") {
+		return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
+	}
+	image := strings.TrimSpace(value)
+	if image == "" {
+		return DefaultImage, nil
+	}
+	if !runtimeImageRegex.MatchString(image) {
+		return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
+	}
+	if slash := strings.IndexByte(image, '/'); slash >= 0 {
+		registry := image[:slash]
+		portText := ""
+		if strings.HasPrefix(registry, "[") {
+			end := strings.IndexByte(registry, ']')
+			if end < 0 {
+				return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
+			}
+			addr, err := netip.ParseAddr(registry[1:end])
+			if err != nil || !addr.Is6() || addr.Is4In6() {
+				return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
+			}
+			if end+1 < len(registry) {
+				portText = registry[end+2:]
+			}
+		} else if colon := strings.LastIndexByte(registry, ':'); colon >= 0 {
+			portText = registry[colon+1:]
+		}
+		if portText != "" {
+			port, err := strconv.ParseUint(portText, 10, 16)
+			if err != nil || port == 0 {
+				return "", errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
+			}
+		}
+	}
+	return image, nil
+}
 
 type Files struct {
 	Dir            string
@@ -49,6 +96,13 @@ func EnsureFilesAt(dataDir, namespace string, identity openbao.RuntimeExecutorMT
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
 		return Files{}, errors.New("BaseHarbor data directory is required for runtime executor")
+	}
+	image, err := runtimeImageFromEnvironment(os.Getenv("BASEHARBOR_RUNTIME_IMAGE"))
+	if err != nil {
+		return Files{}, err
+	}
+	if _, err := objectstorage.LoadAdminCredentials(adminCredentialsPath); err != nil {
+		return Files{}, fmt.Errorf("validate S3 admin credentials: %w", err)
 	}
 	dir := filepath.Join(dataDir, "runtime-executor")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -118,14 +172,6 @@ func EnsureFilesAt(dataDir, namespace string, identity openbao.RuntimeExecutorMT
 	s3TrustProjection, err := projectContainerReadablePublicFile(dir, s3TrustPath, "s3-ca.pem", "S3 trust bundle")
 	if err != nil {
 		return Files{}, err
-	}
-
-	image := strings.TrimSpace(os.Getenv("BASEHARBOR_RUNTIME_IMAGE"))
-	if image == "" {
-		image = DefaultImage
-	}
-	if strings.ContainsAny(image, "\r\n\x00") {
-		return Files{}, errors.New("BASEHARBOR_RUNTIME_IMAGE is invalid")
 	}
 
 	composePath := filepath.Join(dir, "compose.yaml")

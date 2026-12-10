@@ -10,6 +10,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 )
 
 // Perses infrastructure dashboard layer (0428-082).
@@ -127,15 +128,7 @@ func (p httpClientSeriesProbe) querySeries(ctx context.Context, endpoint, query 
 // result against the live backend; unmaterialized endpoints and denied
 // sources fail closed exactly like the build path.
 func VerifyPersesInfraDashboard(ctx context.Context, m application.Manifest) (PersesInfraDashboardResult, error) {
-	files, _, err := persesPrometheusDatasourceEndpoint(m)
-	if err != nil {
-		return PersesInfraDashboardResult{}, &PersesInfraDashboardError{Detail: err.Error()}
-	}
-	client, err := providerHTTPClient(m, files)
-	if err != nil {
-		return PersesInfraDashboardResult{}, &PersesInfraDashboardError{Detail: err.Error()}
-	}
-	res, err := BuildPersesInfraDashboardWithProbe(m, httpClientSeriesProbe{client: client})
+	res, err := persesStatusProbeOnce(ctx, m)
 	if err != nil {
 		return PersesInfraDashboardResult{}, err
 	}
@@ -146,6 +139,118 @@ func VerifyPersesInfraDashboard(ctx context.Context, m application.Manifest) (Pe
 		return res, &PersesInfraDashboardError{Detail: "no infrastructure panel series answered on the live Prometheus backend (all visible gaps)"}
 	}
 	return res, nil
+}
+
+// persesStatusProbeOnce resolves the materialized Prometheus endpoint and the
+// per-target HTTP client for m and runs the SINGLE per-panel probe exactly
+// once, returning the shared PersesInfraDashboardResult. Both the three-state
+// perses.status face and the infrastructure_dashboards availability face derive
+// from this one result inside a single render, so the two faces cannot probe
+// twice and drift (card 0428-264). The production CLI infra-dashboards entry
+// point routes through VerifyPersesInfraDashboard, which uses the same builder,
+// so it also lands on this one round-trip path.
+func persesStatusProbeOnce(ctx context.Context, m application.Manifest) (PersesInfraDashboardResult, error) {
+	files, _, err := persesPrometheusDatasourceEndpoint(m)
+	if err != nil {
+		return PersesInfraDashboardResult{}, &PersesInfraDashboardError{Detail: err.Error()}
+	}
+	client, err := providerHTTPClient(m, files)
+	if err != nil {
+		return PersesInfraDashboardResult{}, &PersesInfraDashboardError{Detail: err.Error()}
+	}
+	return BuildPersesInfraDashboardWithProbe(m, httpClientSeriesProbe{client: client})
+}
+
+// PersesStatusFaces derives the three-state perses.status AND the
+// infrastructure_dashboards availability map from ONE probe execution for m, so
+// both status faces in a single render read the same per-panel result and
+// cannot disagree (card 0428-264). The returned persesStatus is the
+// three-state contract derived from the shared result — a selected+pinned
+// surface with at least one answered panel maps to verified, a silent or
+// denied backend maps to configured_unverified, an unselected surface maps to
+// not_configured. The returned availability map mirrors the shared result's
+// per-panel verdicts (answered -> available, unanswered -> unavailable); a
+// verified status therefore never coexists with an all-unavailable availability
+// face for the same manifest. When the shared probe fails closed (unselected,
+// unpinned, missing/denied datasource), both faces fail closed together:
+// persesStatus names the three-state verdict and every panel becomes an
+// explicit unavailable entry, never a fabricated availability.
+func PersesStatusFaces(ctx context.Context, m application.Manifest) (persesStatus *capability.PersesStatus, infrastructureDashboards map[string]PersesInfraDashboardAvailabilityEntry) {
+	// Unselected surface exposes neither face — the shared manifest gate of
+	// both contracts.
+	if !m.Services.ObservabilityManagementUI || !m.Services.Perses {
+		return persesStatusNotConfigured(), nil
+	}
+	// Operator-authentication gate BEFORE the live per-target Perses probe. The
+	// three-state contract (internal/capability/perses.go:213-214) says a
+	// "verified" verdict, and the live backend reachability it implies, is
+	// produced only by an authenticated, authorized operator. PersesStatusFaces
+	// is the ONE shared probe behind BOTH the perses.status face and the
+	// infrastructure_dashboards availability face on the `baha app status
+	// --json` machine-JSON render, and it issues real HTTP against the
+	// materialized Prometheus backend. The `perses status` face
+	// (reportPersesSurfaceStatus) already gates on exactly this operator seam
+	// before any observation, so this probe seam MUST gate the same way: an
+	// unauthorized caller fails closed to the documented configured_unverified
+	// verdict with no live HTTP, never discloses live-backend reachability and
+	// never reports verified. The availability face still exposes the full
+	// per-panel inventory (card 0428-142 / infrastructure_dashboards), all
+	// explicitly unavailable with a fail-closed reason — never a fabricated
+	// available panel from a live backend an unauthorized caller could not reach.
+	if _, ok := operatorauth.PrincipalFromContext(ctx); !ok {
+		return persesStatusConfiguredUnverified(), failClosedInfraDashboards("operator authentication required: the Perses probe runs only for an authenticated, authorized operator")
+	}
+	res, err := persesStatusProbeOnce(ctx, m)
+	return derivePersesStatusFaces(res, err)
+}
+
+// derivePersesStatusFaces maps a SINGLE shared probe result onto BOTH status
+// faces so they can never disagree (card 0428-264). The three-state status and
+// the availability map are derived from the same res/err in one step:
+//   - a shared-probe error fails both closed — perses.status to
+//     configured_unverified and every panel to an explicit unavailable entry;
+//   - a result with any missing panel (or no panels) resolves perses.status to
+//     configured_unverified; only a result with no missing panels resolves it
+//     to verified;
+//   - the availability face mirrors every panel's per-panel verdict from the
+//     SAME result, so a verified status never coexists with an all-unavailable
+//     availability face for the same manifest.
+func derivePersesStatusFaces(res PersesInfraDashboardResult, err error) (persesStatus *capability.PersesStatus, infrastructureDashboards map[string]PersesInfraDashboardAvailabilityEntry) {
+	if err != nil {
+		// Fail closed on every shared-probe error: the three-state face names
+		// the configured_unverified verdict and every panel becomes an explicit
+		// unavailable entry with the concrete reason.
+		reason := err.Error()
+		infraOut := make(map[string]PersesInfraDashboardAvailabilityEntry, len(infraPanelKeys()))
+		for _, key := range infraPanelKeys() {
+			infraOut[key.Key] = PersesInfraDashboardAvailabilityEntry{
+				Key: key.Key, Backend: string(capability.ProviderPrometheus),
+				Available: PersesInfraDashboardUnavailable, Reason: reason,
+			}
+		}
+		return persesStatusConfiguredUnverified(), infraOut
+	}
+	// The shared single probe result: the three-state status derives from it,
+	// and the availability face mirrors every panel's per-panel verdict.
+	if res.MissingSignalCount() != 0 || len(res.Signals) == 0 {
+		persesStatus = persesStatusConfiguredUnverified()
+	} else {
+		persesStatus = persesStatusVerified()
+	}
+	infraOut := make(map[string]PersesInfraDashboardAvailabilityEntry, len(res.Signals))
+	for _, signal := range res.Signals {
+		entry := PersesInfraDashboardAvailabilityEntry{
+			Key: signal.Panel, Backend: string(capability.ProviderPrometheus),
+			Available: PersesInfraDashboardAvailable, Query: signal.Query,
+			Datasource: PersesInfraDatasourceName,
+		}
+		if signal.MissingSignal {
+			entry.Available = PersesInfraDashboardUnavailable
+			entry.Reason = "the panel's own series query answered no rows on the materialized Prometheus backend (explicit per-panel gap, never a silent 0)"
+		}
+		infraOut[entry.Key] = entry
+	}
+	return persesStatus, infraOut
 }
 
 // Signal-source bridge (production evidence): every panel query family is
@@ -442,6 +547,25 @@ func infraPanelKeys() []infraPanelKey {
 		{Key: "disk", Title: "Samples stored", Axis: "disk"},
 		{Key: "network", Title: "Scrape latency", Axis: "network"},
 	}
+}
+
+// failClosedInfraDashboards builds the full four-panel infrastructure dashboards
+// inventory with every panel explicitly unavailable and a concrete fail-closed
+// reason. It is the availability-map shape the shared probe returns on a
+// shared-probe error, and the operator-auth gate reuses it so the
+// infrastructure_dashboards face stays the complete per-panel inventory (card
+// 0428-142) even when the live Perses probe must not run for an unauthorized
+// caller — an unauthorized caller never sees an "available" panel from a
+// backend it could not reach.
+func failClosedInfraDashboards(reason string) map[string]PersesInfraDashboardAvailabilityEntry {
+	out := make(map[string]PersesInfraDashboardAvailabilityEntry, len(infraPanelKeys()))
+	for _, key := range infraPanelKeys() {
+		out[key.Key] = PersesInfraDashboardAvailabilityEntry{
+			Key: key.Key, Backend: string(capability.ProviderPrometheus),
+			Available: PersesInfraDashboardUnavailable, Reason: reason,
+		}
+	}
+	return out
 }
 
 // infraQueryFor is the exact PromQL a panel consumes, built from the REAL

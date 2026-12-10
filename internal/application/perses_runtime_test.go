@@ -409,6 +409,181 @@ func TestPersesUITLSRequiredIsFailClosed(t *testing.T) {
 	}
 }
 
+// TestRemovePersesDashboardProjectionIsFailClosedForDeselected is the 0428-181
+// REVISE F1 regression: the no-seam dashboard teardown must actually remove the
+// dashboards folder of a DESELECTED surface (the inverted guard of the former
+// condition returned nil exactly when the teardown was needed). A selected
+// surface keeps its projection (the provisioner owns it), so the teardown is a
+// no-op there.
+func TestRemovePersesDashboardProjectionIsFailClosedForDeselected(t *testing.T) {
+	m := persesRuntimeManifest(t, false)
+	files := persesRuntimeFiles(t, m)
+	root := PersesDashboardRuntimeRoot(files.Dir)
+	staleDir := filepath.Join(root, "provisioning", "dashboards")
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(staleDir, "keycloak-identity.json")
+	if err := os.WriteFile(stale, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemovePersesDashboardProjection(files, m); err != nil {
+		t.Fatalf("deselected teardown must succeed: %v", err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("deselected surface must clear its stale dashboards folder, file still present: %v", err)
+	}
+
+	// A selected surface owns its projection: the teardown must not touch it.
+	selected := persesRuntimeManifest(t, true)
+	selectedFiles := persesRuntimeFiles(t, selected)
+	selectedRoot := PersesDashboardRuntimeRoot(selectedFiles.Dir)
+	selectedStale := filepath.Join(selectedRoot, "provisioning", "dashboards", "keycloak-identity.json")
+	if err := os.MkdirAll(filepath.Dir(selectedStale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(selectedStale, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemovePersesDashboardProjection(selectedFiles, selected); err != nil {
+		t.Fatalf("selected teardown must be a no-op: %v", err)
+	}
+	if _, err := os.Stat(selectedStale); err != nil {
+		t.Fatalf("selected surface must keep its projection: %v", err)
+	}
+}
+
+// TestSplicePersesDatasourceMountsStaysInsideGatewayBlock is the 0428-181
+// REVISE F3 regression: the gateway host mapping (extra_hosts) must land INSIDE
+// the gateway service block even when that block is the LAST service before the
+// top-level "volumes:" key. The former block-end scan only recognised the next
+// two-space service key, so a trailing top-level key was never a boundary and
+// the mapping was appended after "volumes:" — outside every service block, an
+// invalid compose document. The Perses service keeps its datasource mounts; the
+// gateway keeps its own content.
+func TestSplicePersesDatasourceMountsStaysInsideGatewayBlock(t *testing.T) {
+	rendered := `services:
+  perses-ui-access:
+    image: caddy:alpine
+    volumes:
+      - "./providers/perses-management/gateway/service-access/config:/etc/caddy:ro"
+  perses:
+    image: perses:latest
+    network_mode: "service:perses-ui-access"
+    volumes:
+      - "perses-data:/persistence"
+
+volumes:
+  perses-data:
+    name: perses_runtime_perses-data
+
+networks:
+  default:
+    name: bh-runtime
+`
+	if err := splicePersesDatasourceMounts(&rendered, t.TempDir(), "baseharbor-perses-runtime"); err != nil {
+		t.Fatalf("the splice must succeed even without materialized datasource artifacts: %v", err)
+	}
+	// Without artifacts the splice is a no-op (mounts absent): the document is
+	// untouched. The F3 boundary bug only manifests WITH mounts, so drive the
+	// same function through a document that carries them by materializing a
+	// minimal datasource projection under the compose context dir.
+	contextDir := t.TempDir()
+	projectionRoot := PersesDatasourceRuntimeRoot(filepath.Join(contextDir, "runtime"))
+	if err := os.MkdirAll(filepath.Join(projectionRoot, "provisioning"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectionRoot, "config.yaml"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectionRoot, "provisioning", "globaldatasource-baseharbor-prometheus.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	renderedWithMounts := rendered
+	if err := splicePersesDatasourceMounts(&renderedWithMounts, filepath.Join(contextDir, "runtime"), "baseharbor-perses-runtime"); err != nil {
+		t.Fatalf("the splice must succeed with materialized datasource artifacts: %v", err)
+	}
+	lines := strings.Split(renderedWithMounts, "\n")
+	gatewayAt, persesAt, volumesAt := -1, -1, -1
+	for i, line := range lines {
+		switch {
+		case line == "  perses-ui-access:":
+			gatewayAt = i
+		case line == "  perses:":
+			persesAt = i
+		case line == "volumes:":
+			volumesAt = i
+		}
+	}
+	if gatewayAt < 0 || persesAt < 0 || volumesAt < 0 {
+		t.Fatalf("the spliced document must keep both service blocks and the volumes key:\n%s", renderedWithMounts)
+	}
+	// The extra_hosts mapping must sit between the gateway block and the
+	// next service key (perses), never after the top-level "volumes:" key.
+	extraHostsAt := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "extra_hosts:" {
+			extraHostsAt = i
+			break
+		}
+	}
+	if extraHostsAt < 0 {
+		t.Fatalf("the gateway host mapping must be spliced into the gateway block:\n%s", renderedWithMounts)
+	}
+	if !(gatewayAt < extraHostsAt && extraHostsAt < persesAt) {
+		t.Fatalf("extra_hosts must land inside the gateway service block (gateway=%d extra_hosts=%d perses=%d):\n%s", gatewayAt, extraHostsAt, persesAt, renderedWithMounts)
+	}
+	if extraHostsAt > volumesAt {
+		t.Fatalf("extra_hosts must never be appended after the top-level volumes key (extra_hosts=%d volumes=%d):\n%s", extraHostsAt, volumesAt, renderedWithMounts)
+	}
+	// The datasource mounts land on the Perses service block, not the gateway.
+	mountAt := -1
+	for i, line := range lines {
+		if strings.Contains(line, "/etc/perses/provisioning") {
+			mountAt = i
+			break
+		}
+	}
+	if mountAt < 0 || !(persesAt < mountAt) {
+		t.Fatalf("the datasource provisioning mount must land on the Perses service block:\n%s", renderedWithMounts)
+	}
+}
+
+// TestPersesProvisioningFoldersForRenderIsConditional is the 0428-181 mit/ohne
+// Mount regression for the conditional dashboard provisioning.
+func TestPersesProvisioningFoldersForRenderIsConditional(t *testing.T) {
+	selected := Manifest{}
+	selected.Services.Perses = true
+	selected.Services.ObservabilityManagementUI = true
+
+	if PersesDashboardProvisionerLoaded() {
+		t.Skip("the metrics provisioning seam is unexpectedly registered in this binary")
+	}
+	if got := persesProvisioningFoldersForRender(selected); got != nil {
+		t.Fatalf("the no-seam fallback must not declare provisioning folders, got %v", got)
+	}
+
+	original := persesDashboardProvisioner.Load()
+	stub := persesDashboardProvisionerFunc(func(_ Manifest, _ string, _ string) error { return nil })
+	persesDashboardProvisioner.Store(&stub)
+	t.Cleanup(func() { persesDashboardProvisioner.Store(original) })
+
+	if got := persesProvisioningFoldersForRender(selected); len(got) != 1 || got[0] != PersesDatasourceContainerProvisioningPath {
+		t.Fatalf("the mounted posture must declare %q, got %v", PersesDatasourceContainerProvisioningPath, got)
+	}
+
+	noObs := selected
+	noObs.Services.ObservabilityManagementUI = false
+	if got := persesProvisioningFoldersForRender(noObs); got != nil {
+		t.Fatalf("observability off must not declare provisioning folders, got %v", got)
+	}
+	noPerses := selected
+	noPerses.Services.Perses = false
+	if got := persesProvisioningFoldersForRender(noPerses); got != nil {
+		t.Fatalf("Perses off must not declare provisioning folders, got %v", got)
+	}
+}
+
 // TestPersesRuntimeSmokeDockerIsolated is a real-container smoke test for the
 // Perses lifecycle. It is OFF by default (no container in ordinary CI): set
 // BASEHARBOR_PERSES_RUNTIME_SMOKE=1 to run it against an isolated Docker project.

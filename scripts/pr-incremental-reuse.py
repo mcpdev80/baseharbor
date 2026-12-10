@@ -3,8 +3,8 @@
 
 The normal trusted PR planner remains authoritative for the required check set.
 Only exact successful jobs from a previous run of the same PR may be reused.
-The previous and current synthetic merge commits must share an identical base,
-and the previous PR head must be an ancestor of the new head.
+A pure branch refresh also qualifies when the exact PR delta is unchanged,
+the target advances without overlapping files, and the trusted inputs prove reuse.
 """
 import argparse
 from datetime import datetime
@@ -42,7 +42,9 @@ GO_CHECK_TARGETS = {
 }
 SENSITIVE_PREFIXES = ("scripts/", ".github/", "deploy/", "testdata/", "spec/", "contracts/")
 SENSITIVE_EXACT = {"go.mod", "go.sum", "Makefile"}
+SENSITIVE_COMPONENTS = {"testdata", "fixture", "fixtures", "golden", "goldens"}
 DOC_PREFIXES = ("docs/", "docs/de/")
+PROSE_EXACT = {"README.md", "CONTRIBUTING.md"}
 DOC_EXACT = {"mkdocs.yml", "mkdocs.de.yml", "requirements-docs.txt", "README.md",
              "CONTRIBUTING.md"}
 
@@ -60,7 +62,7 @@ def request_json(repo, path, token):
         return json.load(response)
 
 
-def artifact_zip(repo, artifact_id, token):
+def artifact_member(repo, artifact_id, token, member):
     """Follow GitHub's authenticated 302 to a short-lived signed blob WITHOUT the token."""
     url = "https://api.github.com/repos/" + repo + "/actions/artifacts/" + str(artifact_id) + "/zip"
     class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -84,14 +86,33 @@ def artifact_zip(repo, artifact_id, token):
     if len(data) > 1024 * 1024:
         raise ValueError("oversized demo proof")
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        members = [name for name in archive.namelist() if name.endswith("/verified-demo.sha")
-                   or name == "verified-demo.sha"]
-        if len(members) != 1:
-            raise ValueError("missing unique demo revision in prior proof")
-        value = archive.read(members[0]).decode("ascii").strip()
-        if not SHA.fullmatch(value):
-            raise ValueError("invalid demo revision")
-        return value
+        members = [name for name in archive.namelist() if name == member]
+        if len(members) != 1 or archive.getinfo(member).file_size > 1024 * 1024:
+            raise ValueError("missing, ambiguous or oversized proof member")
+        return archive.read(member)
+
+
+def artifact_zip(repo, artifact_id, token):
+    value = artifact_member(repo, artifact_id, token, "verified-demo.sha").decode("ascii").strip()
+    if not SHA.fullmatch(value):
+        raise ValueError("invalid demo revision")
+    return value
+
+
+def prior_plan(repo, run, token):
+    run_id = run["id"]
+    artifacts = request_json(repo, f"actions/runs/{run_id}/artifacts?per_page=100", token)
+    rows = [r for r in artifacts.get("artifacts", [])
+            if r.get("name") == "trusted-pr-plan" and r.get("expired") is False
+            and (r.get("workflow_run") or {}).get("id") == run_id
+            and (r.get("workflow_run") or {}).get("head_sha") == run["head_sha"]]
+    if len(rows) != 1:
+        raise ValueError("missing authenticated prior plan")
+    plan = json.loads(artifact_member(repo, rows[0]["id"], token, "pr-plan.json"))
+    if (plan.get("schema") != "baseharbor.pr-gate-plan/v1" or plan.get("coverage_status") != "resolved"
+        or plan.get("unresolved_coverage") != [] or plan.get("head_sha") != run["head_sha"]):
+        raise ValueError("prior plan belongs to a different candidate")
+    return plan
 
 
 def prior_demo(repo, run_id, token):
@@ -154,6 +175,68 @@ def qualified_ancestry(previous_merge, current_merge, current_head):
     return paths
 
 
+def diff_paths(old, new):
+    raw = subprocess.check_output(("git", "diff", "--no-renames", "--name-only", "-z",
+                                   old, new, "--"), timeout=20)
+    return [p.decode("utf-8") for p in raw.split(b"\0") if p]
+
+
+def same_delta(base, integration):
+    return subprocess.check_output(("git", "diff", "--raw", "--no-abbrev", "--no-renames",
+                                    "-z", base, integration, "--"), timeout=20)
+
+
+def is_ancestor(old, new):
+    return subprocess.run(("git", "merge-base", "--is-ancestor", old, new), check=False,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          timeout=20).returncode == 0
+
+
+def qualified_refresh(old_plan, new_plan, current_head, current_integration):
+    """Return all changed integration paths, not just paths touched by the PR."""
+    ob, oh, oi = (old_plan.get(k, "") for k in ("target_base_sha", "head_sha", "integration_sha"))
+    nb, nh, ni = (new_plan.get(k, "") for k in ("target_base_sha", "head_sha", "integration_sha"))
+    if ((nh, ni) != (current_head, current_integration) or oh == nh
+        or not all(isinstance(s, str) and SHA.fullmatch(s) for s in (ob,oh,oi,nb,nh,ni))):
+        return None
+    subprocess.run(("git", "fetch", "--no-tags", "origin", oi), check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40)
+    def bound(base, head, integration):
+        revs = git("rev-list", "--parents", "-n", "1", integration).split()
+        return revs == [integration, base, head] or (integration == head and is_ancestor(base, head))
+    if not bound(ob, oh, oi) or not bound(nb, nh, ni) or not is_ancestor(ob, nb):
+        return None
+    # Compare complete modes and blob object IDs on both sides, not lossy patch-id.
+    touched = set(diff_paths(ob, oi))
+    if not touched or touched & set(diff_paths(ob, nb)) or same_delta(ob, oi) != same_delta(nb, ni):
+        return None
+    # A previous candidate-modified workflow cannot attest its own reusable evidence.
+    for source in (oi, ni):
+        if subprocess.run(("git", "diff", "--quiet", nb, source, "--", ".github", "scripts"),
+                          check=False, timeout=20).returncode:
+            return None
+    return diff_paths(oi, ni)
+
+
+def reusable_unit_run(checks, jobs, paths, previous):
+    """Only reuse whole Go shards when the entire tested integration tree matches."""
+    if paths or previous.get("conclusion") != "success":
+        return ""
+    requested = {row["id"] for row in checks}
+    if not requested & {"go-unit-tests", "cli-package-tests"}:
+        return ""
+    shards = ["cli-0", "cli-1", "cli-2", "cli-3"]
+    if "go-unit-tests" in requested:
+        shards.extend(("packages", "owner"))
+    required = ["PR Selected Checks", *("PR · Go unit · " + s for s in shards)]
+    for name in required:
+        matches = [j for j in jobs if j.get("name") == name]
+        if len(matches) != 1 or matches[0].get("status") != "completed" or matches[0].get("conclusion") != "success":
+            return ""
+    run_id = previous.get("id")
+    return str(run_id) if type(run_id) is int and run_id > 0 else ""
+
+
 def all_jobs(repo, run_id, token):
     jobs = []
     for page in range(1, 6):
@@ -171,13 +254,19 @@ def all_jobs(repo, run_id, token):
 
 def path_classification(paths):
     """Only known Go and documentation changes can reuse old green results."""
-    if any(not p or p.startswith("/") or "/../" in "/" + p or
-           p in SENSITIVE_EXACT or p.startswith(SENSITIVE_PREFIXES) for p in paths):
-        return None
     for path in paths:
-        if path.endswith(".go") or path.startswith(DOC_PREFIXES) or path in DOC_EXACT:
-            continue
-        return None
+        components = path.split("/")
+        if (any(p in {"", ".", ".."} for p in components)
+                or path in SENSITIVE_EXACT or path.startswith(SENSITIVE_PREFIXES)
+                or SENSITIVE_COMPONENTS.intersection(components)):
+            return None
+        # A documentation tree can also contain machine inputs. Reuse only
+        # explicitly recognizable prose there, never config/templates/samples.
+        if path.startswith(DOC_PREFIXES):
+            if not path.endswith(".md"):
+                return None
+        elif not (path.endswith(".go") or path in PROSE_EXACT):
+            return None
     return True
 
 
@@ -251,8 +340,9 @@ def filter_selected(matrix, runtime_matrix, jobs, paths, *, previous_run, demo_m
             retained_checks.append(row)
     for row in gates:
         gate = row["id"]
-        success = any(name and name.startswith("PR · Selected Runtime (" + gate + ",")
-                      for name in succeeded)
+        label = (f"PR · Selected Runtime ({gate}, {row['runtime']}, {row['gate']})"
+                 f" / Executed {row['runtime']} · {row['gate']}")
+        success = sum(job.get("name") == label for job in jobs) == 1 and label in succeeded
         # Runtime provenance includes the immutable demo revision, not merely source ancestry.
         if gate != "not-required" and success and demo_matches and not any(p.endswith(".go") for p in paths):
             retained_gates.append({**row, "reuse_from": str(previous_run)})
@@ -293,13 +383,14 @@ def main():
     runtime_matrix = strategy_runtime_matrix(json.loads(Path(a.runtime_matrix).read_text()))
     result = {"matrix": matrix, "runtime_matrix": runtime_matrix,
               "reused_checks": [], "reused_gates": [], "previous_run": None,
-              "reason": "no qualified previous run"}
+              "reason": "no qualified previous run", "unit_reuse_from": ""}
     try:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", a.repo):
             raise ValueError("invalid repository")
         current = request_json(a.repo, "actions/runs/" + str(int(a.run_id)), a.token)
         workflow_id = current.get("workflow_id")
         if (current.get("event") != "pull_request" or
+                current.get("path") != ".github/workflows/ci.yml" or
                 not isinstance(workflow_id, int) or workflow_id <= 0):
             raise ValueError("current run is not an authenticated PR workflow")
         previous = completed_previous(a.repo, workflow_id, a.branch,
@@ -307,9 +398,25 @@ def main():
         if previous and not within_7_days(previous, current):
             result["reason"] = "previous run is outside the 7-day window"
         elif previous:
-            paths = qualified_ancestry(previous["head_sha"], a.integration, a.head)
+            old_plan = prior_plan(a.repo, previous, a.token)
+            if not all(SHA.fullmatch(old_plan.get(k) or "")
+                       for k in ("head_sha", "integration_sha", "target_base_sha")):
+                raise ValueError("invalid prior commit identifiers")
+            same_base = old_plan.get("target_base_sha") == plan.get("target_base_sha")
+            paths = (qualified_ancestry(old_plan["integration_sha"], a.integration, a.head)
+                     if same_base else None)
+            pure_refresh = paths is None
+            if pure_refresh and previous.get("conclusion") == "success":
+                paths = qualified_refresh(old_plan, plan, a.head, a.integration)
+            if paths is not None and not pure_refresh:
+                trusted = plan["target_base_sha"]
+                for source in (old_plan["integration_sha"], a.integration):
+                    if subprocess.run(("git", "diff", "--quiet", trusted, source, "--", ".github", "scripts"),
+                                      check=False, timeout=20).returncode:
+                        paths = None
+                        break
             if paths is None:
-                result["reason"] = "previous source/base ancestry not proven"
+                result["reason"] = "previous source or exact branch refresh not proven"
             elif path_classification(paths) is None:
                 result["reason"] = "unknown or sensitive changed path: full checks"
             else:
@@ -336,6 +443,8 @@ def main():
                                           demo_matches=demo_matches,
                                           dependencies=dependencies)
                 result.update(decided)
+                if pure_refresh:
+                    result["unit_reuse_from"] = reusable_unit_run(checks, jobs, paths, previous)
                 result["previous_run"] = previous["id"]
                 result["reason"] = "prior successful checks reused only where sources and inputs unchanged"
                 result["changed_files"] = paths
@@ -350,6 +459,7 @@ def main():
     with output.open("a") as stream:
         for key in ("matrix", "runtime_matrix"):
             stream.write(key + "=" + json.dumps(result[key], separators=(",", ":")) + "\n")
+        stream.write("unit_reuse_from=" + result["unit_reuse_from"] + "\n")
     print(json.dumps(result, sort_keys=True))
     print("::notice::Incremental PR checks: " + result["reason"] +
           "; reused validations=" + str(len(result["reused_checks"])) +

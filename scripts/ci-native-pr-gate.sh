@@ -105,6 +105,7 @@ PY
   native/docker/perses-runtime-smoke)
     export BASEHARBOR_PERSES_RUNTIME_SMOKE=1
     run_exact_test TestPersesRuntimeSmokeDockerIsolated 5m ./internal/application
+    run_exact_test TestPersesDashboardImportDockerIsolated 5m ./internal/metrics
     ;;
   native/docker/data-capabilities|native/podman/data-capabilities)
     prepare_exact_runtime_image
@@ -112,6 +113,13 @@ PY
       BASEHARBOR_CORELESS_ACCEPTANCE=1
     run_exact_test TestApplicationCapabilityLifecycleFootprintShowDigestConsent 20m ./cmd/baha \
       BASEHARBOR_CORELESS_ACCEPTANCE=1
+    if [[ "$gate_id" == native/docker/data-capabilities ]]; then
+      recovery_engine=docker
+    else
+      recovery_engine=podman
+    fi
+    run_exact_test TestDestroyRealRecoveryVolumes 5m ./cmd/baha \
+      "BASEHARBOR_REAL_VOLUME_REGRESSION=$recovery_engine"
     ;;
   native/docker/coreless-lifecycle|native/podman/coreless-lifecycle)
     prepare_exact_runtime_image

@@ -17,6 +17,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 const (
@@ -57,6 +58,7 @@ type OwnerRoutes struct {
 
 type state struct {
 	Version         int     `json:"version"`
+	WrittenBy       string  `json:"written_by,omitempty"`
 	HostPort        int     `json:"host_port,omitempty"`
 	IPAccessAddress string  `json:"ip_access_address,omitempty"`
 	BindAddress     string  `json:"bind_address,omitempty"`
@@ -616,7 +618,8 @@ func loadState(path string) (state, error) {
 		return state{}, errors.New("development gateway route owner contains trailing data")
 	}
 	if value.Version != stateVersion {
-		return state{}, fmt.Errorf("unsupported development gateway route state version %d", value.Version)
+		mismatch := shared.NewVersionMismatch("development gateway route state", value.Version, stateVersion)
+		return state{}, shared.WithStateWriterRelease(mismatch, value.WrittenBy)
 	}
 	value.Routes = normalizedRoutes(value.Routes)
 	return value, nil
@@ -624,6 +627,7 @@ func loadState(path string) (state, error) {
 
 func saveState(path string, value state) error {
 	value.Version = stateVersion
+	value.WrittenBy = shared.WriterRelease()
 	value.Routes = normalizedRoutes(value.Routes)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

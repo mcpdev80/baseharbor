@@ -52,11 +52,71 @@ Eine Create-Anfrage ist anbieterneutral:
 
 Die Anwendung beantragt keine SeaweedFS, AWS S3, Ceph RGW oder ein anderes Betonprodukt.`object-storage.s3/v1`, der aktuelle lokale Referenzpfad löst sich auf SeaweedFS hinter der Provider-Grenze. Docker verwendet Docker Compose; Podman gibt die gleiche Definition wie Quadlet.
 
+## Seitennummerierung von Listen
+
+`GET /runtime/v1/capabilities` beantwortet eine begrenzte Seite und trägt
+immer das gemeinsame Seitennummerierungs-Objekt neben der Sammlung. Der
+Endpunkt akzeptiert die optionalen Query-Parameter `page` (one-based,
+Standard `1`, Minimum `1`) und `page_size` (Standard `100`, Maximum `100`):
+
+```json
+{
+  "capabilities": [ … ],
+  "pagination": {
+    "page": 1,
+    "page_size": 100,
+    "total": 1,
+    "total_pages": 1,
+    "next_page": null
+  }
+}
+```
+
+Ein fehlerhafter oder außerhalb des gültigen Bereichs liegender Parameter
+scheitert fail-closed mit der kanonischen `bad_request`-Struktur und HTTP 400;
+der Server kürzt eine fehlerhafte Anfrage niemals zusammen. Eine Seite jenseits
+der letzten Seite beantwortet die letzte Seite. Ein Consumer folgt
+`next_page`, bis es `null` ist, und darf die erste Seite nicht als
+vollständig behandeln, solange `next_page` vorhanden ist. Der normative
+Vertrag ist [Runtime list pagination v1](../spec/runtime-list-pagination-v1.md).
+
 ## Genehmigung
 
 Repository-Inspektion und Laufzeitgenehmigung sind bewusst getrennt. Quellennachweise wie ein S3 `CreateBucket` Anruf kann darauf hindeuten, dass `runtime.create` Es ist notwendig, aber es gewährt die Operation nie.
 
 Eine Laufzeitanfrage wird nur akzeptiert, wenn die authentifizierte Workload-Identität explizit für die angeforderte Funktion und den gewünschten Betrieb autorisiert ist.
+
+## Fehlerantworten
+
+Synchrone Fehler, die der Runtime-Resource-Handler zurückgibt, verwenden die kanonische BaseHarbor-Fehlerstruktur:
+
+```json
+{
+  "code": "forbidden",
+  "message": "runtime operation not allowed"
+}
+```
+
+Der `code` ist ein stabiler, maschinenlesbarer Wert aus der Taxonomie von `internal/apierror`
+(`bad_request`, `forbidden`, `not_found`, `unprocessable`, `internal_error`); die `message`
+ist sicher für Clients und enthält niemals interne Ursachen, Zugangsdaten oder anbieterspezifische
+Details. HTTP-Statuscode und öffentliche Bedeutung bleiben erhalten, der Statuscode selbst und
+interne Ursachen werden jedoch nicht im Antworttext serialisiert. Authentifizierungsfehler aus
+vorgelagerter Middleware behalten ihren bestehenden Antwortvertrag.
+
+Fehlerantworten lassen sich nach Klasse zuordnen:
+
+| Bedingung | Code | HTTP-Status |
+| --- | --- | --- |
+| Fehlender Idempotency-Key, fehlerhafte Anfrage, ungültige Identifikation | `bad_request` | 400 |
+| Nicht für die Funktion/Operation autorisiert | `forbidden` | 403 |
+| Nicht unterstützte Fähigkeit-Operation | `unprocessable` | 422 |
+| Ressource oder Operation nicht gefunden | `not_found` | 404 |
+| Interner Zustand konnte nicht geladen werden | `internal_error` | 500 |
+
+Das Feld `Operation.error` bleibt das vorhandene verschachtelte Problem-Objekt mit den Feldern
+`type`, `title`, `status` und `detail`. Es beschreibt ein asynchrones Operationsergebnis und ist
+getrennt von der synchronen HTTP-Fehlerantwort oben.
 
 ## Idempotenz und asynchrone Operationen
 

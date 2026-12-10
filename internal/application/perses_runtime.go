@@ -217,7 +217,7 @@ func splicePersesDatasourceMounts(rendered *string, contextDir, resourceProject 
 			persesAt = i
 			continue
 		}
-		if persesAt >= 0 && i > persesAt && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "    ") {
+		if persesAt >= 0 && i > persesAt && persesComposeBlockEndsHere(line) {
 			blockEnd = i
 			break
 		}
@@ -248,13 +248,53 @@ func splicePersesDatasourceMounts(rendered *string, contextDir, resourceProject 
 		return errors.New("the rendered Perses service carries no volumes list to mount the datasource into")
 	}
 	// The extra_hosts entry maps the gateway service name (the datasource
-	// endpoint host, F2) for the Perses container; it goes at the end of the
-	// Perses service block (before the next two-space service key).
-	insertAt := blockEnd
+	// endpoint host, F2) so the Perses container resolves the Prometheus
+	// provider gateway through the host-gateway address. It MUST NOT go on the
+	// Perses service itself: that service joins the gateway namespace through
+	// network_mode: service:perses-ui-access, and Docker Compose forbids a
+	// host-to-IP extra_hosts alongside a network_mode on the same service. The
+	// gateway service owns that namespace and Perses shares its /etc/hosts, so
+	// the mapping belongs on the gateway block instead (before the next service
+	// key OR the end of the services mapping). The mounts stay on the Perses
+	// service, which has no network_mode restriction on volumes.
+	gatewayName := strings.TrimSpace(runtimeServiceName(serviceaccess.PersesGatewayServiceName, defaultServiceInstance))
+	gatewayAt, gatewayBlockEnd := -1, len(lines)
+	for i, line := range lines {
+		if line == "  "+gatewayName+":" {
+			gatewayAt = i
+			continue
+		}
+		if gatewayAt >= 0 && i > gatewayAt && persesComposeBlockEndsHere(line) {
+			gatewayBlockEnd = i
+			break
+		}
+	}
+	if gatewayAt < 0 {
+		return errors.New("the Perses datasource extra_hosts requires the gateway service block in the gateway rendering")
+	}
+	insertAt := gatewayBlockEnd
 	block := []string{"    extra_hosts:", "      - \"" + ProviderGatewayHostMapping() + "\""}
 	out = append(out[:insertAt], append(block, out[insertAt:]...)...)
 	*rendered = strings.Join(out, "\n") + "\n"
 	return nil
+}
+
+// persesComposeBlockEndsHere reports whether a rendered compose line terminates
+// the service block the splice is walking: the next service key at the two-space
+// indentation level, OR the end of the whole services mapping (a top-level key
+// such as "volumes:" or "networks:" at column 0). Without the top-level case a
+// gateway block that is the LAST service before "volumes:" would never find its
+// end, and the extra_hosts mapping would be appended AFTER the top-level key —
+// outside every service block, an invalid compose document (0428-181 REVISE F3).
+func persesComposeBlockEndsHere(line string) bool {
+	if strings.TrimSpace(line) == "" {
+		return false
+	}
+	if !strings.HasPrefix(line, " ") {
+		// A non-indented line ends the services mapping entirely.
+		return true
+	}
+	return strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "    ")
 }
 
 // persesComposeInput builds the production rendering input: the projected
@@ -299,7 +339,7 @@ func persesComposeInput(files RuntimeFiles, plan serviceaccess.PersesGatewayPlan
 			// materialized. The projection's effective policy is pure
 			// contract state (no manifest-derived fields), so rendering it is
 			// deterministic in the persisted plan alone.
-			contents, err := serviceaccess.RenderPersesConfig(current.Policy, current.ServiceAddress)
+			contents, err := serviceaccess.RenderPersesConfigWithProvisioningFolders(current.Policy, current.ServiceAddress, current.ProvisioningFolders)
 			if err != nil {
 				return serviceaccess.PersesRenderedConfig{}, err
 			}
@@ -458,7 +498,13 @@ func EnsurePersesManagementUI(ctx context.Context, issuer serviceaccess.Issuer, 
 	// bytes the compose-time drift check re-derives from the persisted plan.
 	// The placeholder rendering below only proves the posture validates.
 	security := capability.DefaultPersesSecurityPolicy()
-	if _, err := serviceaccess.RenderPersesConfig(security, ""); err != nil {
+	// 0428-181 conditional dashboard provisioning: declare the provisioning
+	// folder in the rendered config ONLY when it is actually prepared and
+	// mounted for the regular start (persesProvisioningFoldersForRender).
+	// Authentication, encryption, the trust directories and the proxy/network
+	// posture (including the loopback denies) are untouched.
+	provisioningFolders := persesProvisioningFoldersForRender(m)
+	if _, err := serviceaccess.RenderPersesConfigWithProvisioningFolders(security, "", provisioningFolders); err != nil {
 		return err
 	}
 	// its container-readable projection here: the rendered configuration
@@ -495,7 +541,8 @@ func EnsurePersesManagementUI(ctx context.Context, issuer serviceaccess.Issuer, 
 	// rendering derive from one record and stay byte-identical.
 	plan.Spec.Networks = []string{"default"}
 	plan.Spec.NetworkAliases = []string{plan.ServiceAddress}
-	contents, err := serviceaccess.RenderPersesConfig(plan.Policy, plan.ServiceAddress)
+	plan.ProvisioningFolders = provisioningFolders
+	contents, err := serviceaccess.RenderPersesConfigWithProvisioningFolders(plan.Policy, plan.ServiceAddress, plan.ProvisioningFolders)
 	if err != nil {
 		return err
 	}
@@ -564,7 +611,7 @@ func PersesManagementUIPath(files RuntimeFiles) string {
 // the relative bind sources point.
 func persesRenderingProver(files RuntimeFiles) serviceaccess.PersesConfigRenderer {
 	return func(_ context.Context, current serviceaccess.PersesGatewayPlan) (serviceaccess.PersesRenderedConfig, error) {
-		contents, err := serviceaccess.RenderPersesConfig(current.Policy, current.ServiceAddress)
+		contents, err := serviceaccess.RenderPersesConfigWithProvisioningFolders(current.Policy, current.ServiceAddress, current.ProvisioningFolders)
 		if err != nil {
 			return serviceaccess.PersesRenderedConfig{}, err
 		}

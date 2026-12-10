@@ -108,7 +108,18 @@ the required selection again for the new source. Converting back to Draft stops
 expensive PR selection. Ready-PR completion requires source format and every other
 required job to succeed. The automatic develop-push duplicate has been removed;
 explicit validation branches and manual workflow dispatch retain their own checks.
-No completed-run lookup or evidence reuse is used to avoid duplicate work.
+The trusted planner can reuse successful validations and selected runtime jobs
+from an authenticated run of the same PR within seven days. A branch refresh
+does not by itself invalidate results: first prove the exact PR delta is
+unchanged and disjoint from the base update. Then invalidate checks whose
+inputs changed between the tested and new integration trees. Changed fixtures,
+test data, machine-readable content under docs, build configuration, or unknown
+paths force normal checks rather than reusing results. Plain Markdown outside
+fixture folders can still qualify as prose. A completely identical integration
+tree can also reuse an actually executed, complete green Go shard set.
+Missing or ambiguous proof uses the normal jobs. The current workflow still
+uploads a new trusted plan and reports the normal `PR Selected Checks`
+for the current candidate; no branch protection or approval is bypassed.
 
 ## Complete tracked-path projection
 
@@ -244,3 +255,56 @@ selected-gate dispatch/final handling and complete release-catalog classificatio
 rejection and the Draft/ready workflow cadence without a duplicate develop push.
 `test_pr_runtime_source.py` exercises the native source guard with real temporary
 Git histories, including advanced bases and rejected foreign/stale identities.
+
+## Same-PR native minima for a newly mapped production source
+
+Keep the implementation, tests, exact source row, existing native-check
+bindings, and new minimum entry together in one PR. An independent maintainer
+reviews the proposed minimum and records one exact PR/base/head approval in the
+protected repository variable `BASEHARBOR_SAME_PR_MINIMA`. Each line is
+`PR_NUMBER:EFFECTIVE_DEVELOP_BASE_SHA:PR_HEAD_SHA`. Do not copy approvals to
+another candidate, and do not self-approve. Rerun the normal PR checks after
+recording the approval; an updated base or head requires a fresh approval.
+
+This authorizes additions only. The rule does not allow removing or changing
+existing minima, empty additions, unrelated paths, new gate implementations,
+or skipping an engine required by the approved minimum. The trusted main
+planner sends the accepted additions to the native planner in the existing
+artifact tied to the exact base, head, and integration commit. Both stages
+use their trusted base code. This authorization is not a merge approval and
+must not use the CI-only controller-migration override on a product PR.
+
+## Choose the smallest sufficient runtime proof
+
+- Use the selected Go package or contract tests for changes that do not exercise an engine.
+- For CI planner, planner tests, and source catalog changes, start with the
+  planner, policy and CI executor regressions. Do not select Data-Capabilities
+  just because those files changed; real product paths retain their trusted
+  checks. Changes to the smoke executor itself run both candidate smoke jobs.
+- When the contract only requires that the exact candidate starts inside a Docker
+  or Podman container, bind the specific changed source to the focused native
+  `runtime-smoke` check for the relevant engine(s). The smoke runs one
+  non-networked container and checks the candidate commit. It never installs Core.
+- A smoke is not evidence for data services, lifecycle, persistence, or provider
+  capability behavior. When the contract changes such behavior, bind the smallest
+  suitable focused check; use Data-Capabilities only for data capability behavior
+  not proven by a smaller focused test.
+- Do not infer native proof from an engine name, remove existing trusted obligations
+  in an ordinary product PR, or run two jobs merely because definitions have
+  similar labels. Only deduplicate with proof they check the same contract.
+
+## Repair check wiring in the same PR
+
+A missing typed test, missing path-to-check association, or unchanged test moved
+to a different verified target is repaired on the existing product branch.
+The normal candidate check job runs the repaired gate even when the changed
+manifest is the only file that selects it. No preparatory PR or extra approval
+is needed for these non-weakening changes.
+
+Additions retain the trusted paths and checks. A typed destination change is
+allowed only when the exact integrated tree contains the same test bytes at
+the new destination and the old target no longer contains that test. The
+existing workflow still requires proof that the named test ran and passed; a
+skip is not success. Trusted native executors retain precedence. Removing a
+requirement, replacing test contents under an existing check, or changing the
+protected native executor is not treated as an ordinary wiring repair.

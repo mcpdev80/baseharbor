@@ -100,19 +100,16 @@ paths:
       tags: [Capabilities]
       operationId: listRuntimeCapabilities
       summary: List runtime capabilities available to the authenticated application
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
           description: Available runtime capabilities and allowed operations.
           content:
             application/json:
               schema:
-                type: object
-                required: [capabilities]
-                properties:
-                  capabilities:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Capability'
+                $ref: '#/components/schemas/CapabilityListResponse'
         default:
           $ref: '#/components/responses/Problem'
   /runtime/v1/resources:
@@ -141,8 +138,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Operation'
-        default:
+        '401':
           $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/RuntimeResourceError'
   /runtime/v1/resources/{resourceId}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -157,8 +156,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Resource'
-        default:
+        '401':
           $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/RuntimeResourceError'
     delete:
       tags: [Resources]
       operationId: deleteRuntimeResource
@@ -178,8 +179,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Operation'
-        default:
+        '401':
           $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/RuntimeResourceError'
   /runtime/v1/resources/{resourceId}/binding:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -194,8 +197,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RuntimeBindingResponse'
-        default:
+        '401':
           $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/RuntimeResourceError'
   /runtime/v1/operations/{operationId}:
     parameters:
       - name: operationId
@@ -215,8 +220,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Operation'
-        default:
+        '401':
           $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/RuntimeResourceError'
 components:
   securitySchemes:
     runtimeMTLS:
@@ -244,6 +251,32 @@ components:
       schema:
         type: string
         minLength: 1
+    Page:
+      name: page
+      in: query
+      required: false
+      description: |
+        One-based page number of a runtime list request. Absent selects page 1.
+        A malformed or out-of-range value fails closed with the canonical
+        bad_request envelope and HTTP 400; it is never clamped.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      description: |
+        Maximum number of items per page of a runtime list request. Absent
+        selects the default page size. A malformed or out-of-range value fails
+        closed with the canonical bad_request envelope and HTTP 400; it is
+        never clamped.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 100
   responses:
     Problem:
       description: Request failed.
@@ -251,6 +284,12 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    RuntimeResourceError:
+      description: Synchronous runtime-resource handler request failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RuntimeResourceError'
   schemas:
     SecretValueRequest:
       type: object
@@ -326,6 +365,44 @@ components:
           items:
             type: string
             enum: [runtime.create, runtime.get, runtime.delete, runtime.rotate]
+    Pagination:
+      description: |
+        Bounded list pagination envelope. See
+        docs/spec/runtime-list-pagination-v1.md. `page`/`page_size` describe the
+        answered window, `total` counts the items across all pages,
+        `total_pages` is `ceil(total / page_size)` and at least 1, and
+        `next_page` is the following page number or null on the last page.
+      type: object
+      additionalProperties: false
+      required: [page, page_size, total, total_pages, next_page]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        total_pages:
+          type: integer
+          minimum: 1
+        next_page:
+          type: [integer, "null"]
+          minimum: 1
+    CapabilityListResponse:
+      type: object
+      additionalProperties: false
+      required: [capabilities, pagination]
+      properties:
+        capabilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/Capability'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
     CreateResourceRequest:
       type: object
       additionalProperties: false
@@ -435,3 +512,16 @@ components:
         instance:
           type: string
           format: uri-reference
+    RuntimeResourceError:
+      description: >-
+        Canonical synchronous runtime-resource handler error. The HTTP status is
+        carried by the response; internal causes are not serialized.
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [bad_request, forbidden, not_found, unprocessable, internal_error]
+        message:
+          type: string

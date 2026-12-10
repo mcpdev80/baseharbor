@@ -12,45 +12,18 @@ import (
 
 func TestClassifyExpectedMachinePreconditions(t *testing.T) {
 	tests := []struct {
-		name string
-		err  error
-		code ErrorCode
+		name        string
+		err         error
+		code        ErrorCode
+		remediation string
 	}{
-		{
-			name: "os not exist",
-			err:  os.ErrNotExist,
-			code: ErrorNotFound,
-		},
-		{
-			name: "api not found",
-			err:  apierror.New(apierror.CodeNotFound, "missing", 0),
-			code: ErrorNotFound,
-		},
-		{
-			name: "api bad request",
-			err:  apierror.New(apierror.CodeBadRequest, "bad", 0),
-			code: ErrorValidationFailed,
-		},
-		{
-			name: "api conflict",
-			err:  apierror.New(apierror.CodeConflict, "conflict", 0),
-			code: ErrorConflict,
-		},
-		{
-			name: "unexpected remains internal",
-			err:  errors.New("unexpected"),
-			code: ErrorInternal,
-		},
-		{
-			name: "config missing classifies to source_missing",
-			err:  fmt.Errorf("%w: /root/config/config.yaml", apierror.ErrConfigMissing),
-			code: ErrorSourceMissing,
-		},
-		{
-			name: "config empty classifies to source_missing",
-			err:  fmt.Errorf("%w: /root/config/config.yaml", apierror.ErrConfigEmpty),
-			code: ErrorSourceMissing,
-		},
+		{"os not exist", os.ErrNotExist, ErrorNotFound, ""},
+		{"api not found", apierror.New(apierror.CodeNotFound, "missing", 0), ErrorNotFound, ""},
+		{"api bad request", apierror.New(apierror.CodeBadRequest, "bad", 0), ErrorValidationFailed, ""},
+		{"api conflict", apierror.New(apierror.CodeConflict, "conflict", 0), ErrorConflict, ""},
+		{"unexpected remains internal", errors.New("unexpected"), ErrorInternal, ""},
+		{"config missing classifies to source_missing", fmt.Errorf("%w: /root/config/config.yaml", apierror.ErrConfigMissing), ErrorSourceMissing, ""},
+		{"config empty classifies to source_missing", fmt.Errorf("%w: /root/config/config.yaml", apierror.ErrConfigEmpty), ErrorSourceMissing, ""},
 	}
 
 	for _, tc := range tests {
@@ -59,8 +32,28 @@ func TestClassifyExpectedMachinePreconditions(t *testing.T) {
 			if got == nil || got.Code != tc.code {
 				t.Fatalf("Classify(%v) = %#v, want code %q", tc.err, got, tc.code)
 			}
+			if tc.remediation != "" && got.Remediation != tc.remediation {
+				t.Fatalf("Classify(%v) remediation = %q, want %q", tc.err, got.Remediation, tc.remediation)
+			}
+			if !validRemediationClass(got.Remediation) {
+				t.Fatalf("Classify(%v) remediation %q is outside the declared enum", tc.err, got.Remediation)
+			}
 		})
 	}
+}
+
+func validRemediationClass(value string) bool {
+	switch value {
+	case "",
+		string(RemediationRequiresDeveloperInput),
+		string(RemediationRequiresOperatorAction),
+		string(RemediationRequiresOperatorApproval),
+		string(RemediationRequiresHostCapacity),
+		string(RemediationRequiresRuntimeProviderWork),
+		string(RemediationOperatorReview):
+		return true
+	}
+	return false
 }
 
 // TestClassifyKeepsConfigMessage ensures the concrete config-error mapping does

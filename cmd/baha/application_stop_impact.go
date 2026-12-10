@@ -169,7 +169,7 @@ func stopApplicationRuntimeWithResult(ctx context.Context, resolved resolvedAppl
 		result.State, result.Verified, result.DataPreserved = "stopped", true, true
 	}
 	if operationErr != nil || !verified || receiptErr != nil || result.State != "stopped" {
-		return result, &machine.Error{Code: machine.ErrorConflict, CauseCode: "application_stop_partial", Message: "Application stop is incomplete; inspect actual runtime and retained recovery ownership before retrying.", Details: result, Cause: errors.Join(operationErr, receiptErr, recordErr, readErr)}
+		return result, &machine.Error{Code: machine.ErrorConflict, CauseCode: "application_stop_partial", Message: "Application stop is incomplete; inspect actual runtime and retained recovery ownership before retrying.", Next: "Inspect the actual runtime and retained recovery owners in Details, then retry the stop; retained data owners are never deleted by a partial stop.", Details: result, Cause: errors.Join(operationErr, receiptErr, recordErr, readErr)}
 	}
 	return result, nil
 }

@@ -34,16 +34,74 @@ def resolve_matrix(changed_paths: list[str], coverage: dict) -> dict:
     return {'include': include}
 
 
+def trusted_package_fallback_paths(changed_paths: list[str], trusted_plan: dict,
+                                  *, target_base_sha: str,
+                                  head_sha: str, integration_sha: str) -> set[str]:
+    """Return only paths classified by the exact trusted main planner.
+
+    The native planner must not maintain a second package-source policy. It
+    accepts package-only routing only from the same-run trusted plan, bound to
+    the target base, PR head and integration commit. Unknown or stale plans
+    fail closed; candidate coverage cannot populate this set.
+    """
+    if (not isinstance(trusted_plan, dict) or
+            trusted_plan.get('target_base_sha') != target_base_sha or
+            trusted_plan.get('head_sha') != head_sha or
+            trusted_plan.get('integration_sha') != integration_sha or
+            trusted_plan.get('coverage_status') != 'resolved' or
+            trusted_plan.get('broad_required') is not False):
+        raise ValueError('trusted planner artifact is stale or unresolved')
+    sources = trusted_plan.get('trusted_package_fallback_sources')
+    if (not isinstance(sources, list) or
+            any(not isinstance(path, str) or not path for path in sources) or
+            len(sources) != len(set(sources))):
+        raise ValueError('trusted planner artifact has invalid package fallback sources')
+    if sources and trusted_plan.get('package_validation_required') is not True:
+        raise ValueError('trusted planner package fallback lacks package validation')
+    changed = set(changed_paths)
+    if any(path not in changed or not path.endswith('.go') or
+           not path.startswith(('cmd/', 'internal/')) for path in sources):
+        raise ValueError('trusted planner package fallback source is outside the changed Go paths')
+    return set(sources)
+
+
+def plan_native_impact(changed_paths: list[str], coverage: dict,
+                       requirements: dict, candidate: dict | None = None,
+                       trusted_package_sources: set[str] | None = None,
+                       approved_native_additions: dict[str, list[str]] | None = None) -> dict:
+    """Resolve native gates after the trusted planner's package-only paths."""
+    trusted_package_sources = trusted_package_sources or set()
+    native_paths = [path for path in changed_paths if path not in trusted_package_sources]
+    validator = load_validator()
+    _, unowned = validator.resolve_covered_gates(native_paths, coverage)
+    new_sources = validator.runtime_unowned(unowned)
+    if candidate is not None:
+        coverage = validator.additive_candidate_coverage(
+            coverage, candidate, new_sources, requirements, native_paths,
+            approved_native_additions=approved_native_additions)
+    elif new_sources:
+        raise ValueError(validator.unresolved_source_error(new_sources))
+    return resolve_matrix(native_paths, coverage)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('--changed-paths-file', type=Path, required=True)
     parser.add_argument('--coverage', type=Path, default=ROOT / 'pr-gate-coverage.json')
     parser.add_argument('--requirements', type=Path, default=ROOT / 'release-requirements.json')
+    parser.add_argument('--candidate-coverage', type=Path)
+    parser.add_argument('--trusted-plan', type=Path,
+                        help='same-run artifact emitted by the trusted main PR planner')
+    parser.add_argument('--target-base-sha')
+    parser.add_argument('--head-sha')
+    parser.add_argument('--integration-sha')
     args = parser.parse_args()
     try:
         coverage = json.loads(args.coverage.read_text())
         requirements = json.loads(args.requirements.read_text())
         changed_paths = args.changed_paths_file.read_text().splitlines()
+        candidate = json.loads(args.candidate_coverage.read_text()) if args.candidate_coverage else None
+        trusted_plan = json.loads(args.trusted_plan.read_text()) if args.trusted_plan else None
     except (OSError, json.JSONDecodeError) as exc:
         print(f'invalid native gate plan input: {exc}', file=sys.stderr)
         return 2
@@ -52,7 +110,30 @@ def main() -> int:
         print('\n'.join(errors), file=sys.stderr)
         return 1
     try:
-        print(json.dumps(resolve_matrix(changed_paths, coverage), separators=(',', ':')))
+        trusted_package_sources = set()
+        approved_native_additions = {}
+        if trusted_plan is not None:
+            if not all((args.target_base_sha, args.head_sha, args.integration_sha)):
+                raise ValueError('trusted planner artifact requires exact base, head and integration SHAs')
+            trusted_package_sources = trusted_package_fallback_paths(
+                changed_paths, trusted_plan,
+                target_base_sha=args.target_base_sha,
+                head_sha=args.head_sha,
+                integration_sha=args.integration_sha)
+            approved_native_additions = trusted_plan.get('approved_native_minima_additions', {})
+            if (not isinstance(approved_native_additions, dict)
+                    or any(path not in changed_paths or not isinstance(surfaces, list)
+                           or not surfaces or any(not isinstance(surface, str) or not surface for surface in surfaces)
+                           or len(set(surfaces)) != len(surfaces)
+                           for path, surfaces in approved_native_additions.items())):
+                raise ValueError('trusted planner artifact has invalid approved native minima')
+            if approved_native_additions and candidate is None:
+                raise ValueError('approved native minima require candidate coverage')
+        elif any((args.target_base_sha, args.head_sha, args.integration_sha)):
+            raise ValueError('exact plan SHAs require a trusted planner artifact')
+        print(json.dumps(plan_native_impact(
+            changed_paths, coverage, requirements, candidate,
+            trusted_package_sources, approved_native_additions), separators=(',', ':')))
     except (KeyError, ValueError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

@@ -1,15 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
@@ -17,6 +21,51 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/development"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 )
+
+func TestFirstSIGTERMUsesCancellationExit130(t *testing.T) {
+	const helperEnv = "BASEHARBOR_TEST_FIRST_SIGTERM_HELPER"
+	if os.Getenv(helperEnv) == "1" {
+		ctx, stop := interruptibleProcessContext()
+		_, _ = io.WriteString(os.Stdout, "signal handler ready\n")
+		<-ctx.Done()
+		err := ctx.Err()
+		stop()
+		if !errors.Is(err, context.Canceled) {
+			os.Exit(1)
+		}
+		os.Exit(cli.ResolveProcessExitCode(err))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestFirstSIGTERMUsesCancellationExit130$")
+	cmd.Env = append(os.Environ(), helperEnv+"=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || line != "signal handler ready\n" {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("helper did not become ready: line=%q err=%v stderr=%s", line, err, stderr.String())
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatal(err)
+	}
+	err = cmd.Wait()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 130 {
+		t.Fatalf("first SIGTERM exit = %v, want 130; stderr=%s", err, stderr.String())
+	}
+}
 
 func TestCanonicalInitHelpUsesApplicationInitialization(t *testing.T) {
 	var out bytes.Buffer
@@ -135,6 +184,46 @@ func TestBrokenPipeErrorIsSilent(t *testing.T) {
 	formatCLIError(&out, syscall.EPIPE)
 	if out.Len() != 0 {
 		t.Fatalf("broken pipe produced user-facing noise: %q", out.String())
+	}
+}
+
+func TestUnknownCommandUnderRunnableParentFailsExit2(t *testing.T) {
+	// baha <garbage> must still fail with exit code 2 plus guidance even though the
+	// real root carries a Run func alongside children.
+	var out bytes.Buffer
+	err := runWithIOAsTestOperator(context.Background(), []string{"garbage-not-here"}, &out, &out)
+	var usage *cli.UsageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("expected UsageError, got %T: %v", err, err)
+	}
+	if cli.ExitCode(err) != 2 {
+		t.Fatalf("expected exit code 2, got %d", cli.ExitCode(err))
+	}
+}
+
+func TestRootHasRunAndChildrenContractSatisfied(t *testing.T) {
+	// The runnable-parent guard rejects a Command with both children and a Run
+	// func. The real root carries both, so its dispatch must route through the
+	// guard rather than being treated as a leaf. This test asserts that the
+	// root's unknown-command path still yields a UsageError (exit 2), not a
+	// direct-run panic or a generic "does not accept arguments" message.
+	var out bytes.Buffer
+	err := runWithIOAsTestOperator(context.Background(), []string{"nope-not-real"}, &out, &out)
+	var usage *cli.UsageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("expected UsageError under runnable root, got %T: %v", err, err)
+	}
+	if strings.Contains(err.Error(), "does not accept arguments") {
+		t.Fatalf("runnable-parent unknown command fell through to generic argument error: %v", err)
+	}
+}
+
+func TestBlankUsageHintDoesNotReachRendererSilently(t *testing.T) {
+	// A trimmed-empty UsageError hint must never render as visible "Next:" noise.
+	var out bytes.Buffer
+	formatCLIError(&out, &cli.UsageError{Message: "unknown command", Hint: "   "})
+	if strings.Contains(out.String(), "Next:") {
+		t.Fatalf("whitespace-only hint reached the renderer: %q", out.String())
 	}
 }
 

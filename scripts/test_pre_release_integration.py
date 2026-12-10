@@ -15,6 +15,16 @@ spec.loader.exec_module(integration)
 
 
 class ContractCheckTests(unittest.TestCase):
+    def test_runtime_candidate_survives_skipped_optional_ancestors_but_requires_source(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        workflow = (root / '.github/workflows/pre-release.yml').read_text()
+        job = workflow.split('  runtime_candidate:\n', 1)[1].split('\n    runs-on:', 1)[0]
+        self.assertIn('always()', job)
+        self.assertIn('!cancelled()', job)
+        self.assertIn("needs.source.result == 'success'", job)
+        self.assertIn('heavy_docker_execute_count', job)
+        self.assertIn('heavy_podman_execute_count', job)
+
     def test_coreless_baseline_test_anchor_is_bound_to_both_runtime_executors(self):
         anchors = {
             'cmd/baha/app_backend_selective_runtime_test.go':
@@ -261,8 +271,12 @@ class ContractCheckTests(unittest.TestCase):
             shard = workflow.split(f'  {shard_id}:\n', 1)[1].split('\n  integration_coreless_', 1)[0]
             aggregate = workflow.split(f'  {aggregate_id}:\n', 1)[1].split('\n  integration_coreless_', 1)[0]
             self.assertIn('fail-fast: false', shard)
-            self.assertIn('shard: [foundation, identity-backend, application, core-capability]', shard)
-            self.assertIn('--shard "${{ matrix.shard }}"', shard)
+            matrix = 'include: $' + '{{ fromJSON(needs.source.outputs.coreless_' + runtime + ') }}'
+            self.assertIn(matrix, shard)
+            self.assertIn('PROFILE_SHARD: $' + '{{ matrix.scope }}', shard)
+            self.assertIn('PROFILE_TESTS: $' + '{{ matrix.tests }}', shard)
+            self.assertNotIn('shard: [foundation, identity-backend, application, core-capability]', shard)
+            self.assertIn('--shard "$PROFILE_SHARD" --tests "$PROFILE_TESTS"', shard)
             self.assertIn(f'needs: [source, {shard_id}]', aggregate)
             self.assertIn(f'needs.{shard_id}.result', aggregate)
             requirement = next(row for row in requirements['gates'] if row['id'] == gate)

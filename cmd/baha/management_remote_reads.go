@@ -61,7 +61,7 @@ func remoteMachineRead(ctx context.Context, target deployment.ResolvedTarget, op
 	}
 	core, err := dialVerifiedRemoteCore(ctx, target.Name, target.RuntimeProvider, target.TenantID)
 	if err != nil {
-		return nil, machine.Wrap(machine.ErrorAuthenticationFailed, err, "Configure and authenticate the pinned remote Core profile for this Target.", false)
+		return nil, machine.Wrap(machine.ErrorAuthenticationFailed, err, "Configure the pinned remote Core connection profile for this Target, then "+machine.CanonicalAuthenticationNext(), false)
 	}
 	key := make([]byte, 16)
 	if _, err := rand.Read(key); err != nil {

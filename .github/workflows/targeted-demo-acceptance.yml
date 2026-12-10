@@ -44,9 +44,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: baseharbor-release-qualification
+  group: targeted-atomic-${{ github.ref }}-${{ inputs.gate }}-${{ inputs.runtime }}
   cancel-in-progress: false
 
 jobs:

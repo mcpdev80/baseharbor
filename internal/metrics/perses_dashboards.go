@@ -126,20 +126,18 @@ type PersesPanelPlugin struct {
 	Spec json.RawMessage `json:"spec"`
 }
 
-// PersesQueryWrapper is one Perses query (go/dashboard: Query). The plugin is
-// nested under spec.plugin; the query-level fields (query string, datasource
-// selector) live at the spec level, matching the v0.55.1 example dashboards.
+// PersesQueryWrapper is one Perses query (go/dashboard: Query). The plugin
+// sits under spec.plugin and carries the query string and datasource selector
+// in its own spec (persesQueryPluginSpec), matching the v0.55.1 schema.
 type PersesQueryWrapper struct {
 	Kind string          `json:"kind"`
 	Spec PersesQuerySpec `json:"spec"`
 }
 
-// PersesQuerySpec is the spec section of a Perses query. The nested plugin
-// carries the query kind; the datasource selector references a local
-// dashboard datasource by kind + name.
+// PersesQuerySpec is the spec section of a Perses query; the nested plugin
+// carries the query kind and its datasource selector.
 type PersesQuerySpec struct {
-	Plugin     PersesQueryPlugin    `json:"plugin"`
-	Datasource *PersesDatasourceRef `json:"datasource,omitempty"`
+	Plugin PersesQueryPlugin `json:"plugin"`
 }
 
 // PersesQueryPlugin is the nested query plugin of a Perses query spec
@@ -153,6 +151,13 @@ type PersesQueryPlugin struct {
 type PersesDatasourceRef struct {
 	Kind string `json:"kind"`
 	Name string `json:"name"`
+}
+
+func persesQueryPluginSpec(query string, datasource PersesDatasourceRef) json.RawMessage {
+	return mustJSON(map[string]any{
+		"query":      query,
+		"datasource": datasource,
+	})
 }
 
 // PersesLayout is a minimal Perses grid layout item.
@@ -188,8 +193,14 @@ type PersesDashboard struct {
 }
 
 // PersesDashboardMetadata is the metadata section of a Perses dashboard.
+// Project is the Perses project the dashboard resource belongs to: the
+// provisioning loader resolves a project-scoped resource only when its parent
+// project exists (the provisioner writes it beside the dashboards folder), and
+// the Gateway API read path is project-scoped, so the projected resource pins
+// it explicitly (0428-181 REVISE F2).
 type PersesDashboardMetadata struct {
 	Name    string `json:"name"`
+	Project string `json:"project,omitempty"`
 	Version int    `json:"version"`
 }
 
@@ -317,23 +328,9 @@ func persesDashboardVariables(m application.Manifest) []PersesDashboardVariable 
 // (prometheus.go:345). The query references the DEFINED dashboard variables
 // ($application, $env) so the selector carries no undefined placeholder.
 func persesPanelPrometheus() PersesPanel {
-	return PersesPanel{
-		Kind: PersesPanelKind,
-		Spec: PersesPanelSpec{
-			Display: PersesDisplay{Name: "BaseHarbor application up"},
-			Plugin:  PersesPanelPlugin{Kind: PersesPanelPluginStatChart, Spec: mustJSON(map[string]any{})},
-			Queries: []PersesQueryWrapper{{
-				Kind: PersesQueryWrapperTimeSeries,
-				Spec: PersesQuerySpec{
-					Plugin: PersesQueryPlugin{
-						Kind: PersesQueryPrometheus,
-						Spec: mustJSON(map[string]any{"query": `up{job="baseharbor-applications",baseharbor_application="$application",baseharbor_environment="$env"}`}),
-					},
-					Datasource: &PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "prometheus"},
-				},
-			}},
-		},
-	}
+	return persesStatChartPanel("BaseHarbor application up",
+		`up{job="baseharbor-applications",baseharbor_application="$application",baseharbor_environment="$env"}`,
+		PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "prometheus"})
 }
 
 // persesPanelLoki is the BaseHarbor Loki dashboard panel set. It queries the
@@ -350,9 +347,11 @@ func persesPanelLoki() PersesPanel {
 				Spec: PersesQuerySpec{
 					Plugin: PersesQueryPlugin{
 						Kind: PersesQueryLoki,
-						Spec: mustJSON(map[string]any{"query": `{baseharbor_source_class="application",baseharbor_application="$application",baseharbor_environment="$env"} |= "error"`}),
+						Spec: persesQueryPluginSpec(
+							`{baseharbor_source_class="application",baseharbor_application="$application",baseharbor_environment="$env"} |= "error"`,
+							PersesDatasourceRef{Kind: PersesDatasourceLoki, Name: "loki"},
+						),
 					},
-					Datasource: &PersesDatasourceRef{Kind: PersesDatasourceLoki, Name: "loki"},
 				},
 			}},
 		},
@@ -372,9 +371,33 @@ func persesPanelTempo() PersesPanel {
 				Spec: PersesQuerySpec{
 					Plugin: PersesQueryPlugin{
 						Kind: PersesQueryTempo,
-						Spec: mustJSON(map[string]any{"query": `{resource.service.namespace="$application" && resource.deployment.environment.name="$env"}`}),
+						Spec: persesQueryPluginSpec(
+							`{resource.service.namespace="$application" && resource.deployment.environment.name="$env"}`,
+							PersesDatasourceRef{Kind: PersesDatasourceTempo, Name: "tempo"},
+						),
 					},
-					Datasource: &PersesDatasourceRef{Kind: PersesDatasourceTempo, Name: "tempo"},
+				},
+			}},
+		},
+	}
+}
+
+// persesStatChartPanel builds the shared StatChart panel shape of the native
+// dashboard panels: one query whose plugin spec carries the query string and
+// the datasource selector (persesQueryPluginSpec), rendered as JSON.
+func persesStatChartPanel(displayName, query string, datasource PersesDatasourceRef) PersesPanel {
+	return PersesPanel{
+		Kind: PersesPanelKind,
+		Spec: PersesPanelSpec{
+			Display: PersesDisplay{Name: displayName},
+			Plugin:  PersesPanelPlugin{Kind: PersesPanelPluginStatChart, Spec: mustJSON(map[string]any{})},
+			Queries: []PersesQueryWrapper{{
+				Kind: PersesQueryWrapperTimeSeries,
+				Spec: PersesQuerySpec{
+					Plugin: PersesQueryPlugin{
+						Kind: PersesQueryPrometheus,
+						Spec: persesQueryPluginSpec(query, datasource),
+					},
 				},
 			}},
 		},
@@ -387,23 +410,9 @@ func persesPanelTempo() PersesPanel {
 // panel queries Prometheus, so the identity dashboard stays a native Perses
 // OpenMetrics panel for the identity provider — never a Grafana-API assumption.
 func persesPanelKeycloakIdentity() PersesPanel {
-	return PersesPanel{
-		Kind: PersesPanelKind,
-		Spec: PersesPanelSpec{
-			Display: PersesDisplay{Name: "BaseHarbor Keycloak identity"},
-			Plugin:  PersesPanelPlugin{Kind: PersesPanelPluginStatChart, Spec: mustJSON(map[string]any{})},
-			Queries: []PersesQueryWrapper{{
-				Kind: PersesQueryWrapperTimeSeries,
-				Spec: PersesQuerySpec{
-					Plugin: PersesQueryPlugin{
-						Kind: PersesQueryPrometheus,
-						Spec: mustJSON(map[string]any{"query": `up{job="baseharbor-identity",baseharbor_application="$application",baseharbor_environment="$env"}`}),
-					},
-					Datasource: &PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "keycloak"},
-				},
-			}},
-		},
-	}
+	return persesStatChartPanel("BaseHarbor Keycloak identity",
+		`up{job="baseharbor-identity",baseharbor_application="$application",baseharbor_environment="$env"}`,
+		PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "keycloak"})
 }
 
 // persesUnavailableEntry builds the explicit UNAVAILABLE entry for a database
@@ -491,14 +500,6 @@ func backendHasNativeMetricsSignal(backend capability.ProviderKind) bool {
 	return false
 }
 
-// persesDashboardCatalog builds the shipped Perses panel catalog for the pinned
-// release. It contains one entry per real backend (prometheus, loki, tempo)
-// with its real dashboard shape and one explicit UNAVAILABLE entry per database
-// with no native metrics signal (PostgreSQL, MongoDB). No entry ships a
-// fabricated panel or installs an exporter. This is the fixed catalog shape
-// (what ships); the per-target availability VERDICT (available vs unavailable)
-// is derived separately in PersesDashboardAvailability from the resolved
-// manifest signal.
 // persesDashboardCatalog builds the shipped Perses panel catalog for the pinned
 // release against a resolved manifest (application name + environment) so the
 // real-backend dashboards define their dashboard-level Perses variables with
