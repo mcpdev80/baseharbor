@@ -152,3 +152,85 @@ func TestGuidedWorkloadSelectionRequiresConfirmationForAmbiguousContradiction(t 
 		t.Fatalf("confirmed ambiguous service must appear exactly once: %q", confirmWorkload)
 	}
 }
+
+// TestGuidedWorkloadSelectionExcludesMongoAdminClients covers the 0428-289
+// review P2 negative regression at the wizard level: an "admin" service running
+// mongo-express is an administration client, not a MongoDB server. The wizard
+// must keep it as selectable workload, never drop it as replaceable
+// infrastructure.
+func TestGuidedWorkloadSelectionExcludesMongoAdminClients(t *testing.T) {
+	root := t.TempDir()
+	mustWriteWizardTestFile(t, filepath.Join(root, "compose.yaml"), `services:
+  app:
+    image: example/app:1
+  admin:
+    image: mongo-express:1
+  product_db:
+    image: mongo:7
+`)
+	withWizardTestDir(t, root)
+
+	detection := appProjectDetection{
+		Name: "demo",
+		WorkloadSourceCandidates: []repositoryinspect.WorkloadSourceCandidate{{
+			Kind:       repositoryinspect.WorkloadSourceCompose,
+			Path:       "compose.yaml",
+			Confidence: repositoryinspect.ConfidenceDetected,
+			Evidence:   []string{"compose.yaml"},
+		}},
+	}
+	reader := bufio.NewReader(strings.NewReader("\n"))
+	var out bytes.Buffer
+	_, _, _, workloadServices, _, _, err := guidedWorkloadSelection(reader, &out, detection)
+	if err != nil {
+		t.Fatalf("guidedWorkloadSelection: %v", err)
+	}
+	if !slices.Contains(workloadServices, "admin") {
+		t.Fatalf("mongo-express admin client must stay workload: %q (output: %s)", workloadServices, out.String())
+	}
+	if slices.Contains(workloadServices, "product-db") {
+		t.Fatalf("genuine mongo server must stay infrastructure: %q", workloadServices)
+	}
+}
+
+// TestGuidedWorkloadSelectionStripsTagWordsBeforeProviders covers the 0428-289
+// review P2 negative regression at the wizard level: the normalize fallback
+// must strip tag and digest before provider checks, so "api" with image
+// "example/api:pgvector" or "example/api:localstack" stays selectable workload
+// instead of being silently dropped as database.sql / storage.object.
+func TestGuidedWorkloadSelectionStripsTagWordsBeforeProviders(t *testing.T) {
+	root := t.TempDir()
+	mustWriteWizardTestFile(t, filepath.Join(root, "compose.yaml"), `services:
+  api:
+    image: example/api:pgvector
+  floci:
+    image: localstack/localstack:3
+  product_db:
+    image: mongo:7
+`)
+	withWizardTestDir(t, root)
+
+	detection := appProjectDetection{
+		Name: "demo",
+		WorkloadSourceCandidates: []repositoryinspect.WorkloadSourceCandidate{{
+			Kind:       repositoryinspect.WorkloadSourceCompose,
+			Path:       "compose.yaml",
+			Confidence: repositoryinspect.ConfidenceDetected,
+			Evidence:   []string{"compose.yaml"},
+		}},
+	}
+	reader := bufio.NewReader(strings.NewReader("\n"))
+	var out bytes.Buffer
+	_, _, _, workloadServices, _, _, err := guidedWorkloadSelection(reader, &out, detection)
+	if err != nil {
+		t.Fatalf("guidedWorkloadSelection: %v", err)
+	}
+	if !slices.Contains(workloadServices, "api") {
+		t.Fatalf("api with tag :pgvector must stay workload: %q (output: %s)", workloadServices, out.String())
+	}
+	for _, provider := range []string{"floci", "product-db"} {
+		if slices.Contains(workloadServices, provider) {
+			t.Fatalf("genuine provider %q must stay infrastructure: %q", provider, workloadServices)
+		}
+	}
+}

@@ -108,7 +108,11 @@ func detectComposeServices(data []byte) ([]composeService, error) {
 				repositoryImage := composeImageRepositoryIdentity(lowerImage)
 				imagePostgres := composePostgresMarker(repositoryImage)
 				imageRedis := strings.Contains(repositoryImage, "redis") || strings.Contains(repositoryImage, "valkey")
-				imageMongo := composeMongoDBMarker(repositoryImage) && !composeScraperMarker(repositoryImage)
+				// Image evidence for MongoDB requires bounded server tokens:
+				// administration clients ("mongo-express") and consumer scrapers
+				// ("someorg/mongo-scraper") carry the word without replacing a
+				// server, so only composeMongoDBServerMarker qualifies.
+				imageMongo := composeMongoDBServerMarker(repositoryImage)
 				imageRabbitMQ := strings.Contains(repositoryImage, "rabbitmq")
 				imageObjectStorage := composeObjectStorageMarker(repositoryImage)
 				imageScraping := composeScraperMarker(lowerImage)
@@ -135,7 +139,21 @@ func detectComposeServices(data []byte) ([]composeService, error) {
 				if imageScraping && !imageMongo && item.MongoDB {
 					item.AmbiguousInfrastructure = true
 				}
+				// A MongoDB administration client or consumer image
+				// ("mongo-express", "someorg/mongo-scraper") is not server
+				// evidence: when the image carries the "mongo" word without a
+				// bounded server token, a name-derived MongoDB claim is
+				// contradicted. Record the contradiction as ambiguity before the
+				// claim is cleared, so it reaches the confirmation prompt instead
+				// of vanishing silently (0428-289 P2: admin with mongo-express).
+				if !imageScraping && !imageMongo && composeMongoDBMarker(repositoryImage) && item.MongoDB {
+					item.AmbiguousInfrastructure = true
+				}
 				if imageScraping {
+					item.MongoDB = false
+				} else if !imageMongo && !composeMongoDBMarker(semanticName) {
+					// The image established no server evidence and the service
+					// name carries no provider intent either: nothing qualifies.
 					item.MongoDB = false
 				}
 				if !item.Postgres && !item.Redis && !item.MongoDB && !item.RabbitMQ && !item.ObjectStorage && composeUnsupportedDatabaseMarker(repositoryImage) {
@@ -580,11 +598,69 @@ func composePostgresMarker(value string) bool {
 	return false
 }
 
-// composeMongoDBMarker reports whether a normalized service name or image
-// reference selects a MongoDB document database.
+// composeMongoDBMarker reports whether a value selects a MongoDB document
+// database. Name values ("product-mongo", "mongodb-cluster") use the broad
+// "mongo" word: a provider-like service name is binding intent, and even when
+// it is contradicted by consumer image evidence the contradiction must reach
+// the ambiguous-confirmation prompt (0428-289 P1). Image values must carry
+// bounded server evidence instead (see composeMongoDBServerMarker), because
+// administration clients ("mongo-express", "mongoui") connect to a server
+// without replacing it and must never classify as infrastructure.
 func composeMongoDBMarker(value string) bool {
 	value = strings.ToLower(strings.TrimSpace(value))
 	return strings.Contains(value, "mongo")
+}
+
+// composeMongoDBServerMarker reports whether an image reference selects a
+// MongoDB document database server. Provider evidence must be a bounded
+// repository token: "mongo", "mongodb", or a compound built from them with
+// "-" / "_" separators ("mongo-cluster", "mongodb-server", "product-mongo").
+// Administration clients and consumer tools ("mongo-express", "mongoui",
+// "mongo-scraper") carry the word while merely connecting to a server and are
+// excluded; an unrelated word that contains "mongo" ("mongrel-api") is not a
+// provider either. Callers reduce image references to their repository
+// identity first (composeImageRepositoryIdentity), so tag words such as
+// ":mongo" are never server evidence.
+func composeMongoDBServerMarker(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if composeMongoDBConsumerMarker(value) {
+		return false
+	}
+	for _, token := range strings.FieldsFunc(value, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.')
+	}) {
+		for _, part := range strings.FieldsFunc(token, func(r rune) bool {
+			return r == '.'
+		}) {
+			if part == "mongo" || part == "mongodb" ||
+				strings.HasPrefix(part, "mongo-") || strings.HasPrefix(part, "mongo_") ||
+				strings.HasSuffix(part, "-mongo") || strings.HasSuffix(part, "_mongo") ||
+				strings.HasPrefix(part, "mongodb-") || strings.HasPrefix(part, "mongodb_") ||
+				strings.HasSuffix(part, "-mongodb") || strings.HasSuffix(part, "_mongodb") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// composeMongoDBConsumerMarker reports whether a value names a MongoDB
+// administration client or consumer tool (for example "mongo-express",
+// "mongoui" or "mongo-scraper") that connects to a database server without
+// replacing it. Such services are consumers, never document-database
+// providers (0428-289 P2: an "admin" service running mongo-express is not a
+// MongoDB server).
+func composeMongoDBConsumerMarker(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	for _, marker := range []string{
+		"mongo-express", "mongoui", "mongo-web", "mongo-gui", "mongo-ui",
+		"mongo-scraper", "mongo-client", "mongo-tools", "mongo-shell",
+	} {
+		if strings.Contains(value, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // composeScraperMarker reports whether a service name or image is a scraping

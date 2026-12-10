@@ -326,3 +326,96 @@ func TestReclaimableReplacedInfrastructureVolumesPreservesScraperConsumer(t *tes
 		t.Fatalf("consumer volume must not be reclaimed, got %#v", got)
 	}
 }
+
+// TestComposeDetectionExcludesMongoAdminClients is the 0428-289 review P2
+// negative regression: an administration client image ("mongo-express") must
+// never classify as a MongoDB document-database provider, even when the
+// service name carries provider intent. The client is a consumer that connects
+// to a server, not a replaceable infrastructure instance.
+func TestComposeDetectionExcludesMongoAdminClients(t *testing.T) {
+	root := t.TempDir()
+	data := []byte(`services:
+  app:
+    image: example/app:1
+  admin:
+    image: mongo-express:1
+  product_db:
+    image: mongo:7
+`)
+	if err := os.WriteFile(filepath.Join(root, "compose.yaml"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	analysis, err := AnalyzeComposeFile(root, "compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(analysis.DocumentDatabaseInstances, "admin") {
+		t.Fatalf("mongo-express admin client must not be a document-database instance: DOC=%v",
+			analysis.DocumentDatabaseInstances)
+	}
+	if slices.Contains(analysis.InfrastructureServices, "admin") {
+		t.Fatalf("mongo-express admin client must not be infrastructure: INFRA=%v",
+			analysis.InfrastructureServices)
+	}
+	if !slices.Contains(analysis.DocumentDatabaseInstances, "product-db") {
+		t.Fatalf("genuine mongo server must stay a document-database instance: DOC=%v",
+			analysis.DocumentDatabaseInstances)
+	}
+}
+
+// TestClassifyInfrastructureStripsTagBeforeProviderChecks is the 0428-289
+// review P2 negative regression for the shared classification path: the
+// normalize fallback must strip tag and digest from the image before any
+// provider check, so "example/api:pgvector" never classifies as database.sql
+// and "example/api:localstack" never classifies as storage.object.
+func TestClassifyInfrastructureStripsTagBeforeProviderChecks(t *testing.T) {
+	for _, tc := range []struct{ name, image, want string }{
+		{"api", "example/api:pgvector", ""},
+		{"api", "example/api:localstack", ""},
+		{"api", "example/api:moto", ""},
+		{"api", "example/api:postgres", ""},
+		{"api", "example/api@sha256:640c5e62", ""},
+		{"product_db", "mongo:7", "database.document"},
+		{"vector_db", "pgvector/pgvector:pg16", "database.sql"},
+		{"floci", "localstack/localstack:3", "storage.object"},
+		{"admin", "mongo-express:1", ""},
+	} {
+		if got := classifyInfrastructure(tc.name, tc.image); got != tc.want {
+			t.Fatalf("classifyInfrastructure(%q, %q) = %q, want %q", tc.name, tc.image, got, tc.want)
+		}
+	}
+}
+
+// TestNormalizeComposeSourceExcludesTagWordProviders proves the full
+// normalize path the wizard walks: a service whose image tag carries a
+// provider word ("example/api:pgvector", "example/api:localstack") stays a
+// workload component, while genuine providers still classify.
+func TestNormalizeComposeSourceExcludesTagWordProviders(t *testing.T) {
+	snapshot := Snapshot{Files: map[string][]byte{
+		"compose.yaml": []byte(`services:
+  api:
+    image: example/api:pgvector
+  floci:
+    image: localstack/localstack:3
+  product_db:
+    image: mongo:7
+`),
+	}}
+	components, err := normalizeComposeSource(snapshot, WorkloadSourceCandidate{Path: "compose.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]string{}
+	for _, component := range components {
+		byID[component.ID] = component.InfrastructureClass
+	}
+	for id, class := range map[string]string{
+		"api":        "",
+		"floci":      "storage.object",
+		"product-db": "database.document",
+	} {
+		if byID[id] != class {
+			t.Fatalf("component %q infrastructure class = %q, want %q (all: %#v)", id, byID[id], class, byID)
+		}
+	}
+}

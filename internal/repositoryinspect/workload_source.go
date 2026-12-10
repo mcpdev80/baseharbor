@@ -644,27 +644,30 @@ func fingerprintSourcePaths(snapshot Snapshot, candidate WorkloadSourceCandidate
 // classifyInfrastructure maps a normalized workload component name or image to
 // a replaceable-infrastructure class. It returns "" (the consumer/workload
 // side) whenever the name or image only carries consumer evidence: a scraping
-// tool that merely reads a provider (for example "mongo-scraper" or
-// "someorg/mongo-scraper:2"), or an unrelated word that happens to contain an
-// infrastructure marker as a substring (for example "motor-api" with
-// "example/motor-api:1", whose "moto" fragment is not the moto S3 emulator).
-// Only a positive, marker-bounded provider identity classifies as infrastructure.
+// tool that merely reads a provider (for example "mongo-scraper"), or an
+// unrelated word containing an infrastructure marker as a substring (for
+// example "motor-api" with "example/motor-api:1"). Only a positive,
+// marker-bounded provider identity classifies as infrastructure. Image
+// evidence is the repository identity only: tag and digest are stripped before
+// every provider check, so "example/api:pgvector" or "example/api:localstack"
+// never classify from their tag words (0428-289 review P2).
 func classifyInfrastructure(name, image string) string {
 	if composeScraperMarker(name) || composeScraperMarker(image) {
 		return ""
 	}
-	value := strings.ToLower(name + " " + image)
+	repository := strings.ToLower(composeImageRepositoryIdentity(strings.TrimSpace(image)))
+	value := strings.ToLower(name + " " + repository)
 	switch {
 	case composePostgresMarker(value),
 		strings.Contains(value, "mysql"), strings.Contains(value, "mariadb"):
 		return "database.sql"
 	case strings.Contains(value, "redis"), strings.Contains(value, "valkey"):
 		return "cache.key-value"
-	case composeMongoDBMarker(value):
+	case composeMongoDBMarker(name) || composeMongoDBServerMarker(repository):
 		return "database.document"
 	case strings.Contains(value, "rabbitmq"):
 		return "messaging"
-	case composeObjectStorageMarker(name), composeObjectStorageMarker(image):
+	case composeObjectStorageMarker(name), composeObjectStorageMarker(repository):
 		return "storage.object"
 	default:
 		return ""
