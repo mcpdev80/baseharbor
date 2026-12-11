@@ -234,3 +234,47 @@ func TestGuidedWorkloadSelectionStripsTagWordsBeforeProviders(t *testing.T) {
 		}
 	}
 }
+
+// TestDetectAppProjectFiltersAmbiguousFromWorkload is the 0428-289 review
+// regression: detectAppProject must filter normalized AmbiguousServices out of
+// WorkloadServices and Ports. A contradicted service (e.g., "mongo-db" with
+// image "someorg/mongo-scraper:2") must NOT appear in confirmed workload
+// before the user has seen and confirmed the ambiguity.
+func TestDetectAppProjectFiltersAmbiguousFromWorkload(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteWizardTestFile(t, filepath.Join(dir, "compose.yaml"), `services:
+  app:
+    image: example/app:1
+    ports:
+      - "8080:8080"
+  product_db:
+    image: mongo:7
+  mongo-db:
+    image: someorg/mongo-scraper:2
+  vector_db:
+    image: pgvector/pgvector:pg16
+`)
+	mustWriteWizardTestFile(t, filepath.Join(dir, ".env.example"), `DATABASE_URL=
+REDIS_URL=
+`)
+
+	d, err := detectAppProject(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "mongo-db" is ambiguous (scraper image contradicts the mongo name).
+	// It must not appear in WorkloadServices.
+	if slices.Contains(d.WorkloadServices, "mongo-db") {
+		t.Fatalf("ambiguous service 'mongo-db' must be filtered from WorkloadServices: %v", d.WorkloadServices)
+	}
+	// Genuine workload services must still appear.
+	if !slices.Contains(d.WorkloadServices, "app") {
+		t.Fatalf("genuine workload 'app' must appear: %v", d.WorkloadServices)
+	}
+	// Ports from the ambiguous service must also be filtered out.
+	for _, port := range d.Ports {
+		if port.Service == "mongo-db" {
+			t.Fatalf("port from ambiguous service 'mongo-db' must be filtered: %+v", d.Ports)
+		}
+	}
+}
