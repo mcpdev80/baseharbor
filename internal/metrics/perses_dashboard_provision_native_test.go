@@ -70,6 +70,7 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	// gate removes the projected dashboards — the pre-0428-181 flakiness, which
 	// depended on an unrelated test having left a provider at the default root.
 	t.Setenv("BASEHARBOR_STATE_DIR", store.Root)
+	store.Namespace = "docker-dev"
 	// The Keycloak identity dashboard's backend signal is a non-forgeable
 	// identity-selection witness: real Keycloak native metrics signals
 	// registered in the SAME state root the lifecycle reads. Seed both
@@ -81,7 +82,7 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	if targetSourceID == "" || foreignSourceID == "" || targetSourceID == foreignSourceID {
 		t.Fatalf("fixture must resolve distinct target and foreign Keycloak source IDs: target=%q foreign=%q", targetSourceID, foreignSourceID)
 	}
-	persesMaterializeProviderAtRoot(t, m, store.Root, "")
+	persesMaterializeProviderAtRoot(t, m, store.Root, store.Namespace)
 	issuer := serviceissuer.New(t)
 
 	// The export gate gates on the REAL per-target probe answering "verified" and
@@ -98,7 +99,7 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 		identitySelectionWitness = originalWitness
 	})
 	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
-	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
+	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, true)
 	}
 

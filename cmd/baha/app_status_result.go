@@ -335,7 +335,11 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 	witness := metricsprovider.PersesBackendSignalWitnessFromRuntime(ctx, resolved.Manifest)
 	resolvedHostSignalStatus := capability.ResolveHostDashboardSignalStatus(
 		resolved.Manifest.Services.ObservabilityManagementUI, resolved.Manifest.Services.Perses)
-	databaseDashboards := metricsprovider.PersesDashboardAvailability(resolved.Manifest)
+	databaseDashboards := metricsprovider.PersesDashboardAvailabilityAt(
+		resolved.Manifest,
+		resolved.TargetStateRoot,
+		resolved.Target.Name,
+	)
 	earlyVersions, earlyVersionWarnings := collectAppStatusVersions(resolved)
 	// The identity-keycloak dashboard is derived from the SAME verified Perses
 	// three-state surface the probe above resolved: eligible ONLY when Perses is
@@ -360,7 +364,7 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 			PersesBackendWitness:     persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, witness),
 			InfrastructureDashboards: infrastructureDashboardStatus,
 			Versions:                 earlyVersions,
-			VersionWarnings:          earlyVersionWarnings}, persesStatus, identityDashboardEligible), nil
+			VersionWarnings:          earlyVersionWarnings}, identityDashboardEligible), nil
 	}
 	tlsStatus, tlsObservation, tlsErr := collectApplicationTLSObservation(resolved)
 	if tlsErr != nil || (tlsObservation != nil && !tlsObservation.Healthy) {
@@ -466,15 +470,14 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 		DatabaseDashboards: databaseDashboards,
 		HostContainersDashboards: metricsprovider.PersesHostDashboardAvailabilityWitnessed(
 			resolvedHostSignalStatus, witness),
-		PersesBackendWitness:      persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, witness),
-		InfrastructureDashboards:  infrastructureDashboardStatus,
-		Versions:                  versions,
-		VersionWarnings:           versionWarnings,
-		IdentityDashboardEligible: identityDashboardEligible,
-		tlsStatus:                 tlsStatus,
-		tlsErr:                    tlsErr,
-		serviceTLSErr:             serviceTLSErr,
-	}, persesStatus, identityDashboardEligible), nil
+		PersesBackendWitness:     persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, witness),
+		InfrastructureDashboards: infrastructureDashboardStatus,
+		Versions:                 versions,
+		VersionWarnings:          versionWarnings,
+		tlsStatus:                tlsStatus,
+		tlsErr:                   tlsErr,
+		serviceTLSErr:            serviceTLSErr,
+	}, identityDashboardEligible), nil
 }
 
 // withIdentityDashboardStatus sets the derived identity-keycloak dashboard
@@ -483,7 +486,7 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 // the manifest declares a verified Perses management UI and the real, target-
 // bound Keycloak metric signal is non-forgeably available. A caller-supplied
 // status or a signal for another Target leaves it false.
-func withIdentityDashboardStatus(result applicationStatusResult, persesStatus *capability.PersesStatus, eligible bool) applicationStatusResult {
+func withIdentityDashboardStatus(result applicationStatusResult, eligible bool) applicationStatusResult {
 	result.IdentityDashboardEligible = eligible
 	return result
 }

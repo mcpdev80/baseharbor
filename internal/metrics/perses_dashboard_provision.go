@@ -8,10 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/observability"
 )
 
@@ -101,11 +101,14 @@ func persesDashboardProvisionForLifecycle(m application.Manifest, runtimeDir, na
 		return removePersesDashboardProjection(root)
 	}
 	// The surface is verified: Prometheus dashboards use the probe result. The
-	// identity dashboard uses the manifest-scoped Keycloak source and its
-	// non-forgeable witness as its backend signal; it cannot inherit another
-	// target's metrics. Loki and Tempo remain ineligible because this probe does
-	// not establish signals for them.
-	witness := identitySelectionWitness(m)
+	// identity dashboard uses the same target-bound, non-forgeable witness as the
+	// status face; it cannot inherit another target's metrics. Loki and Tempo
+	// remain ineligible because this probe does not establish signals for them.
+	targetStateRoot, err := deployment.TargetStateRoot(namespace)
+	if err != nil {
+		return err
+	}
+	witness := identitySelectionWitness(m, targetStateRoot, namespace)
 	backendSignals := map[capability.DashboardBackend]bool{
 		capability.DashboardBackendPrometheus: true,
 		capability.DashboardBackendIdentity:   witness.NonForgeableAvailable(),
@@ -119,60 +122,22 @@ func persesDashboardProvisionForLifecycle(m application.Manifest, runtimeDir, na
 	return writePersesDashboardProjection(m, eligible, root)
 }
 
-// identitySelectionWitness builds the authoritative identity-selection witness
-// for the resolved manifest. Availability is DERIVED from real material only,
-// never a caller boolean: the identity provider is confirmed selected when the
-// manifest declares it, the Keycloak native metrics signal is present and pinned
-// to the current release when it is registered in the observability signal
-// registry, and the Target is authorized when a real Keycloak provider placement
-// exists for the deployment. Every missing flag fails closed to unavailable, so
-// keycloak-identity can never export without real evidence.
-// identitySelectionWitness is the lifecycle-visible seam to the identity
-// witness resolver of the metrics package. It defaults to the real resolver
-// (derived from real manifest + observability registry + provider placement);
-// tests override it with a stub so the export witness is deterministic.
-var identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
-	selectionConfirmed := m.Services.Identity || m.Services.IdentityManagementUI
-	metricPresent, metricCurrent, targetAuthorized := false, false, false
-	if selectionConfirmed {
-		metricPresent, metricCurrent = keycloakMetricsSignalPresent(m)
-		targetAuthorized = keycloakTargetAuthorized(m)
-	}
-	return capability.NewIdentitySelectionWitness(selectionConfirmed, metricPresent, metricCurrent, targetAuthorized)
-}
-
-// keycloakMetricsSignalPresent reports whether a real Keycloak native metrics
-// signal is registered for this deployment (metric present) and pinned to the
-// current accepted Perses release (metric current). An absent registration is
-// the fail-closed "no real signal" verdict, so the identity dashboard stays
-// ineligible.
-//
-// The Keycloak realization registers its source as "keycloak:" + the actual
-// runtime project. Resolve that ID from the target-filtered registry rather
-// than reconstructing it from a different application-source naming scheme.
-func keycloakMetricsSignalPresent(m application.Manifest) (present, current bool) {
-	if strings.TrimSpace(m.Name) == "" {
-		return false, false
-	}
-	id := keycloakMetricsSourceID(m)
-	if id == "" {
-		return false, false
-	}
-	has, err := observability.RegistryHasSignal(id, capability.ProviderKeycloak, observability.SignalMetrics)
+// identitySelectionWitness is the lifecycle-visible seam to the target-bound
+// identity witness used by both dashboard export and status availability. It
+// defaults to the real resolver so the two paths cannot drift; tests override it
+// only to make an otherwise live backend deterministic.
+var identitySelectionWitness = func(m application.Manifest, targetStateRoot, targetName string) capability.IdentitySelectionWitness {
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
 	if err != nil {
-		return false, false
+		return capability.NewIdentitySelectionWitness(false, false, false, false)
 	}
-	if !has {
-		return false, false
-	}
-	// metric current: the pinned release is valid; an unpinned Perses release
-	// carries no real backend signal, so the identity dashboard stays
-	// ineligible (the verified-only predicate in perses_selection.go stays
-	// untouched). The pinned release is the manifest's single release, so
-	// manifest truth == pinned-release validity here.
-	return true, capability.ValidatePersesRelease(capability.PersesDefaultRelease) == nil
+	return IdentityDashboardWitnessAt(m, placement, targetStateRoot, targetName)
 }
 
+// keycloakMetricsSourceID resolves the one Keycloak metrics source owned by the
+// manifest for the dashboard query. The recorded target may carry the canonical
+// runtime:// attribution; keycloakScrapeTarget resolves it through the same
+// dialable endpoint used by file_sd projection.
 func keycloakMetricsSourceID(m application.Manifest) string {
 	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
 	if err != nil {
@@ -193,20 +158,14 @@ func keycloakMetricsSourceID(m application.Manifest) string {
 		candidate := source
 		match = &candidate
 	}
-	if match == nil || match.Target != "keycloak:9000" || match.Path != "/metrics" {
+	if match == nil || match.Path != "/metrics" {
+		return ""
+	}
+	target, ok := keycloakScrapeTarget(match.Target)
+	if !ok || target != "keycloak:9000" {
 		return ""
 	}
 	return match.ID
-}
-
-// keycloakTargetAuthorized reports whether a real Keycloak provider placement
-// exists for the deployment (the Target-authorization evidence of the witness).
-// A deployment with no resolved Keycloak placement carries no authorization, so
-// the witness fails closed. The resolution is the canonical single-call
-// application-side lookup, the SAME one the Keycloak realization uses.
-func keycloakTargetAuthorized(m application.Manifest) bool {
-	_, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
-	return err == nil
 }
 
 // removePersesDashboardProjection tears down the dashboards subfolder of a
@@ -256,13 +215,17 @@ func writePersesDashboardProjection(m application.Manifest, eligible []string, r
 		return err
 	}
 	for _, key := range eligible {
-		// The data/DB dashboards live in perses_dashboards.go (metrics
-		// same-package accessor). The Keycloak identity dashboard is built in
-		// THIS file (0428-181): its JSON content is identity-excluded from
-		// perses_dashboards.go by design, so a catalog lookup would miss it.
+		// The observability dashboards live in perses_dashboards.go. The
+		// Keycloak identity dashboard is built only in THIS file (0428-181);
+		// the capability catalog supplies its selection key, not a second
+		// dashboard definition.
 		entry := persesDashboardCatalog()[key]
 		if key == "keycloak-identity" {
-			entry.Dashboard = persesKeycloakIdentityDashboard(m)
+			entry = PersesPanelCatalogEntry{
+				Key:       key,
+				Backend:   string(capability.ProviderKeycloak),
+				Dashboard: persesKeycloakIdentityDashboard(m),
+			}
 		}
 		raw, err := persesPanelJSON(entry)
 		if err != nil {

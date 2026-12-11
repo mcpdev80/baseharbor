@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	metricsprovider "github.com/mcpdev80/baseharbor/internal/metrics"
 )
 
@@ -113,12 +114,22 @@ func TestIdentityDashboardEligiblePinnedUnverifiedFailsClosed(t *testing.T) {
 // the production availability path. Absent catalog entry means the dashboard
 // definition is missing.
 func TestIdentityDashboardCatalogShipsKeycloakIdentity(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	const targetName = "docker-dev"
+	targetStateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
 	m := application.New("perses-identity", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
 	m.Services.ObservabilityManagementUI = true
 	m.Services.Perses = true
-	avail := metricsprovider.PersesDashboardAvailability(m)
-	if _, ok := avail["keycloak-identity"]; !ok {
+	avail := metricsprovider.PersesDashboardAvailabilityAt(m, targetStateRoot, targetName)
+	entry, ok := avail["keycloak-identity"]
+	if !ok {
 		t.Fatalf("the shipped Perses catalog must ship the identity-keycloak dashboard via the production availability path, missing keycloak-identity")
+	}
+	if entry.Available != metricsprovider.PersesDashboardUnavailable {
+		t.Fatalf("a manifest without an identity provider must report the identity dashboard unavailable, got %+v", entry)
 	}
 }

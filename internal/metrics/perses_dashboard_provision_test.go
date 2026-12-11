@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 // TestPersesDashboardProvisionWritesEligibleDashboard proves the export
@@ -28,33 +31,38 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("BASEHARBOR_STATE_DIR", state)
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+	t.Setenv(application.ProviderSharingBoundaryEnv(capability.ProviderKeycloak), "core")
+	const targetName = "docker-dev"
+	targetStateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
 	m := application.New("perses-identity", "dev", true, false, false)
 	m.Services.ObservabilityManagementUI = true
 	m.Services.Perses = true
 	m.Services.Identity = true
+	foreign := m
+	foreign.Name = "foreign-perses-target"
 
 	runtimeDir := filepath.Join(filepath.Clean(state), m.Name, "runtime")
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	// The gate: a "verified" backend probe AND a non-forgeable identity
-	// witness. Both seams are stubbed so the positive path is deterministic
-	// and probe-observable without a live backend.
+	// The gate: a "verified" backend probe AND the real target-bound identity
+	// witness. Only the live backend probe is stubbed; the identity path proves
+	// the production record shape used by export and status.
 	originalProbe := persesBackendProbe
-	originalWitness := identitySelectionWitness
-	t.Cleanup(func() {
-		persesBackendProbe = originalProbe
-		identitySelectionWitness = originalWitness
-	})
+	t.Cleanup(func() { persesBackendProbe = originalProbe })
 	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
-	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
-		return capability.NewIdentitySelectionWitness(true, true, true, true)
+	ownProject := bhruntime.TargetInstallationProject(targetName)
+	foreignProject := bhruntime.TargetInstallationProject("other-dev")
+	foreignStateRoot, err := deployment.TargetStateRoot("other-dev")
+	if err != nil {
+		t.Fatalf("resolve foreign target state root: %v", err)
 	}
-	foreign := m
-	foreign.Name = "foreign-perses-target"
-	seedPersesKeycloakSignal(t, m, "keycloak:bh-own-target-core")
-	seedPersesKeycloakSignal(t, foreign, "keycloak:bh-foreign-target-core")
+	seedKeycloakMetricsSourceForTarget(t, m.Name, ownProject, targetStateRoot, targetName)
+	seedKeycloakMetricsSourceForTarget(t, foreign.Name, foreignProject, foreignStateRoot, "other-dev")
 	// The per-target probe gates on a VERIFIED Prometheus datasource, so the
 	// fail-closed dashboard build requires a materialized Prometheus provider
 	// (BuildPersesPrometheusDatasource + persesPrometheusDatasourceEndpoint read
@@ -63,12 +71,14 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	//TargetReportsVerified, so the verified probe path resolves instead of
 	// failing closed to configured_unverified.
 	persesMaterializeProvider(t, m, persesProviderSource("tempo:runtime", capability.ProviderTempo))
-	if got := keycloakMetricsSourceID(m); got != "keycloak:bh-own-target-core" {
-		t.Fatalf("resolved Keycloak source ID = %q, want the actual target-owned registration ID", got)
+	ownSourceID := keycloakMetricsSourceID(m)
+	foreignSourceID := keycloakMetricsSourceID(foreign)
+	if ownSourceID != "keycloak:"+ownProject || foreignSourceID != "keycloak:"+foreignProject || ownSourceID == foreignSourceID {
+		t.Fatalf("resolved Keycloak source IDs = own %q foreign %q, want target-owned IDs", ownSourceID, foreignSourceID)
 	}
 
 	root := datasourceProjectionRoot(runtimeDir)
-	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, ""); err != nil {
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, targetName); err != nil {
 		t.Fatalf("persesDashboardProvisionForLifecycle: %v", err)
 	}
 
@@ -147,12 +157,12 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 		pluginSpec.Datasource.Name != PersesDatasourceProvisioningResourceName {
 		t.Fatalf("identity datasource = %#v, want global %q", pluginSpec.Datasource, PersesDatasourceProvisioningResourceName)
 	}
-	wantQuery := `sum(rate(http_server_requests_seconds_count{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="keycloak:bh-own-target-core"}[5m]))`
+	wantQuery := `sum(rate(http_server_requests_seconds_count{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source=` + strconv.Quote(ownSourceID) + `}[5m]))`
 	if query.Query != wantQuery {
 		t.Fatalf("identity query = %q, want target-bound query %q", query.Query, wantQuery)
 	}
 	foreignQuery := keycloakIdentityRequestRateQuery(foreign)
-	if query.Query == foreignQuery || strings.Contains(query.Query, keycloakMetricsSourceID(foreign)) {
+	if query.Query == foreignQuery || strings.Contains(query.Query, foreignSourceID) {
 		t.Fatalf("identity query for %q leaked onto foreign target %q: %q", m.Name, foreign.Name, query.Query)
 	}
 }
@@ -206,8 +216,110 @@ func TestPersesDashboardSourceReducerFailsClosed(t *testing.T) {
 	}
 }
 
+// TestKeycloakProducerTargetResolvesForExportAndFileSD feeds the production
+// runtime:// record shape through both consumers that must agree on the dialable
+// endpoint: the identity-dashboard source reducer and Prometheus file_sd.
+func TestKeycloakProducerTargetResolvesForExportAndFileSD(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+	t.Setenv(application.ProviderSharingBoundaryEnv(capability.ProviderKeycloak), "core")
+	const targetName = "docker-dev"
+	targetStateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	m := application.New("perses-scrape-target", "dev", true, false, false)
+	project := bhruntime.TargetInstallationProject(targetName)
+	seedKeycloakMetricsSourceForTarget(t, m.Name, project, targetStateRoot, targetName)
+
+	wantID := "keycloak:" + project
+	if got := keycloakMetricsSourceID(m); got != wantID {
+		t.Fatalf("export source reducer = %q, want producer record %q", got, wantID)
+	}
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve Keycloak placement: %v", err)
+	}
+	sources, err := observability.ListMetrics(placement, []string{m.Name}, true, true, m.Environment)
+	if err != nil {
+		t.Fatalf("list metrics sources: %v", err)
+	}
+	var found *observability.MetricsSource
+	for _, source := range sources {
+		if source.ID == wantID {
+			candidate := source
+			found = &candidate
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("producer record %q was not listed for export", wantID)
+	}
+	payload, err := targetGroupPayload(*found)
+	if err != nil {
+		t.Fatalf("project file_sd target: %v", err)
+	}
+	var groups []targetGroup
+	if err := json.Unmarshal(payload, &groups); err != nil {
+		t.Fatalf("decode file_sd payload: %v", err)
+	}
+	if len(groups) != 1 || len(groups[0].Targets) != 1 || groups[0].Targets[0] != "keycloak:9000" {
+		t.Fatalf("file_sd targets = %#v, want the dialable Keycloak endpoint", groups)
+	}
+	if groups[0].Labels["baseharbor_source"] != wantID || groups[0].Labels["job"] != "baseharbor-providers" {
+		t.Fatalf("file_sd labels = %#v, want the producer source in the provider job", groups[0].Labels)
+	}
+}
+
+// TestPersesDashboardProvisionForeignTargetWitnessWritesNothing proves export
+// uses the target-bound witness: a valid signal for another Target cannot make
+// this deployment's identity dashboard eligible.
+func TestPersesDashboardProvisionForeignTargetWitnessWritesNothing(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", state)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+	t.Setenv(application.ProviderSharingBoundaryEnv(capability.ProviderKeycloak), "core")
+	const targetName = "docker-dev"
+	if _, err := deployment.TargetStateRoot(targetName); err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	foreignRoot, err := deployment.TargetStateRoot("other-dev")
+	if err != nil {
+		t.Fatalf("resolve foreign target state root: %v", err)
+	}
+	m := application.New("perses-foreign-target", "dev", true, false, false)
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = true
+	m.Services.Identity = true
+	runtimeDir := filepath.Join(state, m.Name, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	originalProbe := persesBackendProbe
+	t.Cleanup(func() { persesBackendProbe = originalProbe })
+	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
+	seedKeycloakMetricsSourceForTarget(
+		t,
+		m.Name,
+		bhruntime.TargetInstallationProject("other-dev"),
+		foreignRoot,
+		"other-dev",
+	)
+	persesMaterializeProvider(t, m, persesProviderSource("tempo:runtime", capability.ProviderTempo))
+
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, targetName); err != nil {
+		t.Fatalf("provision foreign-target case: %v", err)
+	}
+	path := filepath.Join(datasourceProjectionRoot(runtimeDir), persesDatasourceProvisioningDir, persesDashboardProvisioningFolder, "keycloak-identity.json")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("foreign Target signal must not export this Target's identity dashboard, stat err = %v", err)
+	}
+}
+
 func TestPersesDashboardProvisionWithoutIdentityWitnessWritesNothing(t *testing.T) {
 	state := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", state)
 	m := application.New("perses-no-identity-witness", "dev", true, false, false)
 	m.Services.ObservabilityManagementUI = true
 	m.Services.Perses = true
@@ -224,11 +336,11 @@ func TestPersesDashboardProvisionWithoutIdentityWitnessWritesNothing(t *testing.
 		identitySelectionWitness = originalWitness
 	})
 	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
-	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
+	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, false)
 	}
 
-	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, ""); err != nil {
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, "docker-dev"); err != nil {
 		t.Fatalf("persesDashboardProvisionForLifecycle: %v", err)
 	}
 	path := filepath.Join(datasourceProjectionRoot(runtimeDir), persesDatasourceProvisioningDir, persesDashboardProvisioningFolder, "keycloak-identity.json")
@@ -269,7 +381,7 @@ func TestPersesDashboardProvisionDeselectedWritesNothing(t *testing.T) {
 		identitySelectionWitness = originalWitness
 	})
 	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
-	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
+	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, true)
 	}
 
@@ -315,7 +427,7 @@ func TestPersesDashboardProvisionUnverifiedWritesNothing(t *testing.T) {
 	// "unverified" probe: every panel series answers no rows, so the surface
 	// never reports verified and exports nothing.
 	persesBackendProbe = func() persesInfraProbe { return unavailablePersesInfraProbe{} }
-	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
+	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, true)
 	}
 

@@ -404,17 +404,6 @@ func persesStatChartPanel(displayName, query string, datasource PersesDatasource
 	}
 }
 
-// persesPanelKeycloakIdentity is the minimal Perses-native dashboard panel for
-// the identity-keycloak dashboard. It queries the verified current Keycloak
-// native metrics signal (openmetrics, port 9000) the same way the prometheus
-// panel queries Prometheus, so the identity dashboard stays a native Perses
-// OpenMetrics panel for the identity provider — never a Grafana-API assumption.
-func persesPanelKeycloakIdentity() PersesPanel {
-	return persesStatChartPanel("BaseHarbor Keycloak identity",
-		`up{job="baseharbor-identity",baseharbor_application="$application",baseharbor_environment="$env"}`,
-		PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "keycloak"})
-}
-
 // persesUnavailableEntry builds the explicit UNAVAILABLE entry for a database
 // with no native metrics signal. It carries no panel/dashboard; Reason names
 // the missing signal so the CLI can expose it deterministically.
@@ -545,17 +534,6 @@ func persesDashboardCatalog() map[string]PersesPanelCatalogEntry {
 		// MongoDB has no native metrics signal at all. Explicitly UNAVAILABLE.
 		"mongodb-targets": persesUnavailableEntry("mongodb-targets", "mongodb",
 			"MongoDB has no metrics signal in BaseHarbor (no collector metrics signal in the pinned reference catalog); the dashboard is explicitly unavailable and no exporter is installed"),
-		// Identity keycloak dashboard: a real, native Keycloak metrics panel for
-		// the verified current Keycloak surface. Only shipped when observability
-		// is selected and Perses is pinned (persesDashboardCatalogWithResolved);
-		// otherwise the status face reports the identity dashboard unavailable.
-		"keycloak-identity": {
-			Key:            "keycloak-identity",
-			Backend:        "keycloak",
-			Datasource:     "keycloak",
-			DatasourceName: "keycloak",
-			Dashboard:      persesDashboardForBackend(resolved, "keycloak-identity"),
-		},
 	}
 }
 
@@ -591,8 +569,6 @@ func backendForKey(key string) capability.ProviderKind {
 		return capability.ProviderLoki
 	case "tempo-traces":
 		return capability.ProviderTempo
-	case "keycloak-identity":
-		return capability.ProviderKeycloak
 	default:
 		return ""
 	}
@@ -666,19 +642,6 @@ func persesDashboardForBackend(m application.Manifest, key string) PersesDashboa
 				Variables:   persesDashboardVariables(m),
 			},
 		}
-	case capability.ProviderKeycloak:
-		return PersesDashboard{
-			Kind:     PersesDashboardKind,
-			Metadata: PersesDashboardMetadata{Name: "keycloak-identity", Version: 0},
-			Spec: PersesDashboardSpec{
-				Display:     PersesDisplay{Name: "BaseHarbor Keycloak identity", Description: "Identity-provider panels for the verified current Keycloak surface."},
-				Datasources: map[string]PersesDatasource{"keycloak": {Default: true, Plugin: PersesDatasourcePlugin{Kind: PersesDatasourcePrometheus, Spec: mustJSON(map[string]any{})}}},
-				Panels:      map[string]PersesPanel{"keycloak-identity": persesPanelKeycloakIdentity()},
-				Layouts:     []PersesLayout{{Kind: PersesGridLayoutKind, Spec: PersesLayoutSpec{Items: []PersesGridItem{{X: 0, Y: 0, Width: 24, Height: 8, Content: PersesGridContent{Ref: "#/spec/panels/keycloak-identity"}}}}}},
-				Variables:   persesDashboardVariables(m),
-				Duration:    "5m",
-			},
-		}
 	default:
 		return PersesDashboard{}
 	}
@@ -729,26 +692,16 @@ func persesPanelJSON(entry PersesPanelCatalogEntry) ([]byte, error) {
 	return json.MarshalIndent(entry.Dashboard, "", "  ")
 }
 
-// PersesDashboardAvailability returns the availability verdict of every catalog
-// entry, keyed by catalog key, for the pinned release and the RESOLVED manifest.
-// Each backend answers from its OWN verified native metrics signal (pinned
-// reference catalog); a database with no native metrics signal returns
-// "unavailable" with the reason naming the missing signal. This is the
-// deterministic CLI witness that PostgreSQL/MongoDB remain explicitly
-// unavailable rather than silently omitted, and that a real backend is
-// "available" only when its signal is verified.
-func PersesDashboardAvailability(m application.Manifest) map[string]PersesDashboardAvailabilityEntry {
-	// The catalog shape is fixed (persesDashboardCatalog): three real backends
-	// with their dashboard shape + two databases always UNAVAILABLE. The
-	// per-target VERDICT (available vs unavailable) is derived from the RESOLVED
-	// manifest: a real backend is "available" only when observability is
-	// selected, Perses is pinned, and that backend's OWN native, backend-verified
-	// metrics signal resolves; every other resolved status (including the
-	// empty/absent status of an unselected manifest) reports every entry
-	// unavailable with a concrete reason naming the missing verified signal.
+// PersesDashboardAvailabilityAt returns the availability verdict of every
+// dashboard this package can report for one resolved Target. Observability
+// backends answer from their own verified native signal. The Keycloak identity
+// dashboard has no second catalog definition: its availability uses the same
+// target-bound, non-forgeable witness as dashboard provisioning, so a manifest
+// without a real identity provider or with a foreign Target stays unavailable.
+func PersesDashboardAvailabilityAt(m application.Manifest, targetStateRoot, targetName string) map[string]PersesDashboardAvailabilityEntry {
 	shape := persesDashboardCatalog()
 	selected := manifestPersesSelected(m)
-	out := make(map[string]PersesDashboardAvailabilityEntry, len(shape))
+	out := make(map[string]PersesDashboardAvailabilityEntry, len(shape)+1)
 	for key, entry := range shape {
 		if entry.Unavailable {
 			out[key] = PersesDashboardAvailabilityEntry{
@@ -773,6 +726,30 @@ func PersesDashboardAvailability(m application.Manifest) map[string]PersesDashbo
 			Datasource: entry.Datasource,
 			Reason:     reason,
 		}
+	}
+
+	witness := identitySelectionWitness(m, targetStateRoot, targetName)
+	available := selected && witness.NonForgeableAvailable()
+	reason := ""
+	if !available {
+		if !selected {
+			reason = "BaseHarbor observability management UI is not selected or Perses is not pinned for this target; the identity dashboard is explicitly unavailable and no exporter is installed"
+		} else {
+			reason = "BaseHarbor has no target-bound verified Keycloak identity witness for this deployment; the identity dashboard is explicitly unavailable and no exporter is installed"
+		}
+	}
+	out["keycloak-identity"] = PersesDashboardAvailabilityEntry{
+		Key:        "keycloak-identity",
+		Backend:    string(capability.ProviderKeycloak),
+		Available:  PersesDashboardUnavailable,
+		Datasource: "prometheus",
+		Reason:     reason,
+	}
+	if available {
+		entry := out["keycloak-identity"]
+		entry.Available = PersesDashboardAvailable
+		entry.Reason = ""
+		out["keycloak-identity"] = entry
 	}
 	return out
 }
