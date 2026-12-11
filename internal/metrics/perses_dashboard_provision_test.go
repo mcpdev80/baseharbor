@@ -71,8 +71,8 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	//TargetReportsVerified, so the verified probe path resolves instead of
 	// failing closed to configured_unverified.
 	persesMaterializeProvider(t, m, persesProviderSource("tempo:runtime", capability.ProviderTempo))
-	ownSourceID := keycloakMetricsSourceID(m)
-	foreignSourceID := keycloakMetricsSourceID(foreign)
+	ownSourceID := keycloakMetricsSourceID(m, targetStateRoot, targetName)
+	foreignSourceID := keycloakMetricsSourceID(foreign, foreignStateRoot, "other-dev")
 	if ownSourceID != "keycloak:"+ownProject || foreignSourceID != "keycloak:"+foreignProject || ownSourceID == foreignSourceID {
 		t.Fatalf("resolved Keycloak source IDs = own %q foreign %q, want target-owned IDs", ownSourceID, foreignSourceID)
 	}
@@ -161,7 +161,7 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	if query.Query != wantQuery {
 		t.Fatalf("identity query = %q, want target-bound query %q", query.Query, wantQuery)
 	}
-	foreignQuery := keycloakIdentityRequestRateQuery(foreign)
+	foreignQuery := keycloakIdentityRequestRateQuery(foreign, foreignStateRoot, "other-dev")
 	if query.Query == foreignQuery || strings.Contains(query.Query, foreignSourceID) {
 		t.Fatalf("identity query for %q leaked onto foreign target %q: %q", m.Name, foreign.Name, query.Query)
 	}
@@ -203,13 +203,19 @@ func TestPersesDashboardSourceReducerFailsClosed(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+			state := t.TempDir()
+			t.Setenv("BASEHARBOR_STATE_DIR", state)
 			t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+			const targetName = "docker-dev"
+			targetStateRoot, err := deployment.TargetStateRoot(targetName)
+			if err != nil {
+				t.Fatalf("resolve target state root: %v", err)
+			}
 			m := application.New("perses-reducer-"+strings.ReplaceAll(tc.name, " ", "-"), "dev", true, false, false)
 			for _, source := range tc.sources {
 				seedPersesKeycloakSignalAt(t, m, source.id, source.target, source.path)
 			}
-			if got := keycloakMetricsSourceID(m); got != "" {
+			if got := keycloakMetricsSourceID(m, targetStateRoot, targetName); got != "" {
 				t.Fatalf("source reducer = %q, want fail-closed empty result for %s", got, tc.name)
 			}
 		})
@@ -233,7 +239,7 @@ func TestKeycloakProducerTargetResolvesForExportAndFileSD(t *testing.T) {
 	seedKeycloakMetricsSourceForTarget(t, m.Name, project, targetStateRoot, targetName)
 
 	wantID := "keycloak:" + project
-	if got := keycloakMetricsSourceID(m); got != wantID {
+	if got := keycloakMetricsSourceID(m, targetStateRoot, targetName); got != wantID {
 		t.Fatalf("export source reducer = %q, want producer record %q", got, wantID)
 	}
 	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
@@ -268,6 +274,42 @@ func TestKeycloakProducerTargetResolvesForExportAndFileSD(t *testing.T) {
 	}
 	if groups[0].Labels["baseharbor_source"] != wantID || groups[0].Labels["job"] != "baseharbor-providers" {
 		t.Fatalf("file_sd labels = %#v, want the producer source in the provider job", groups[0].Labels)
+	}
+}
+
+// TestKeycloakMetricsSourceIDSelectsSameAppAcrossTargets is the shared-Target
+// regression for the dashboard source reducer: the same application name and
+// environment can be deployed on several Targets, and each Target's query must
+// select its own registration rather than failing on an owner-only ambiguity.
+func TestKeycloakMetricsSourceIDSelectsSameAppAcrossTargets(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+	t.Setenv(application.ProviderSharingBoundaryEnv(capability.ProviderKeycloak), "core")
+	m := application.New("same-app-different-targets", "dev", true, false, false)
+
+	firstRoot, err := deployment.TargetStateRoot("docker-dev")
+	if err != nil {
+		t.Fatalf("resolve first target state root: %v", err)
+	}
+	secondRoot, err := deployment.TargetStateRoot("other-dev")
+	if err != nil {
+		t.Fatalf("resolve second target state root: %v", err)
+	}
+	firstProject := bhruntime.TargetInstallationProject("docker-dev")
+	secondProject := bhruntime.TargetInstallationProject("other-dev")
+	seedKeycloakMetricsSourceForTarget(t, m.Name, firstProject, firstRoot, "docker-dev")
+	seedKeycloakMetricsSourceForTarget(t, m.Name, secondProject, secondRoot, "other-dev")
+
+	firstID := keycloakMetricsSourceID(m, firstRoot, "docker-dev")
+	secondID := keycloakMetricsSourceID(m, secondRoot, "other-dev")
+	if firstID != "keycloak:"+firstProject || secondID != "keycloak:"+secondProject || firstID == secondID {
+		t.Fatalf("source IDs = first %q second %q, want distinct Target-bound IDs", firstID, secondID)
+	}
+	firstQuery := keycloakIdentityRequestRateQuery(m, firstRoot, "docker-dev")
+	secondQuery := keycloakIdentityRequestRateQuery(m, secondRoot, "other-dev")
+	if !strings.Contains(firstQuery, firstID) || strings.Contains(firstQuery, secondID) ||
+		!strings.Contains(secondQuery, secondID) || strings.Contains(secondQuery, firstID) {
+		t.Fatalf("queries leaked across Targets: first=%q second=%q", firstQuery, secondQuery)
 	}
 }
 

@@ -119,7 +119,7 @@ func persesDashboardProvisionForLifecycle(m application.Manifest, runtimeDir, na
 		// fail closed rather than export an unvalidated dashboard.
 		return err
 	}
-	return writePersesDashboardProjection(m, eligible, root)
+	return writePersesDashboardProjection(m, eligible, root, targetStateRoot, namespace)
 }
 
 // identitySelectionWitness is the lifecycle-visible seam to the target-bound
@@ -134,13 +134,19 @@ var identitySelectionWitness = func(m application.Manifest, targetStateRoot, tar
 	return IdentityDashboardWitnessAt(m, placement, targetStateRoot, targetName)
 }
 
-// keycloakMetricsSourceID resolves the one Keycloak metrics source owned by the
-// manifest for the dashboard query. The recorded target may carry the canonical
-// runtime:// attribution; keycloakScrapeTarget resolves it through the same
-// dialable endpoint used by file_sd projection.
-func keycloakMetricsSourceID(m application.Manifest) string {
+// keycloakMetricsSourceID resolves the Keycloak metrics source registered for
+// this exact Target. The same application can be deployed on several Targets,
+// so owner application alone is not a selector: require the Target's expected
+// registration ID and its injective runtime Target attribution. The recorded
+// target may carry that attribution; keycloakScrapeTarget resolves it through
+// the same dialable endpoint used by file_sd projection.
+func keycloakMetricsSourceID(m application.Manifest, targetStateRoot, targetName string) string {
 	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
 	if err != nil {
+		return ""
+	}
+	expectedID := keycloakMetricsRegistrationIDAt(m, placement, targetStateRoot, targetName)
+	if expectedID == "" {
 		return ""
 	}
 	sources, err := observability.ListMetrics(placement, []string{m.Name}, true, true, m.Environment)
@@ -149,7 +155,20 @@ func keycloakMetricsSourceID(m application.Manifest) string {
 	}
 	var match *observability.MetricsSource
 	for _, source := range sources {
-		if source.Provider != capability.ProviderKeycloak || source.OwnerApplication != m.Name {
+		if source.Provider != capability.ProviderKeycloak || source.ID != expectedID || source.OwnerApplication != m.Name {
+			continue
+		}
+		if source.Scope != placement.Scope {
+			continue
+		}
+		if placement.Scope == capability.ScopeShared && source.SharingBoundary != placement.SharingBoundary {
+			continue
+		}
+		if source.Path != "/metrics" {
+			continue
+		}
+		record := observability.SignalSource{Target: source.Target}
+		if keycloakRecordTargetRoot(record, targetStateRoot, targetName) == "" {
 			continue
 		}
 		if match != nil {
@@ -158,7 +177,7 @@ func keycloakMetricsSourceID(m application.Manifest) string {
 		candidate := source
 		match = &candidate
 	}
-	if match == nil || match.Path != "/metrics" {
+	if match == nil {
 		return ""
 	}
 	target, ok := keycloakScrapeTarget(match.Target)
@@ -184,7 +203,7 @@ func removePersesDashboardProjection(root string) error {
 // key so the loader resolves it by kind + name. It clears stale regular files of
 // the previous export first (the loader loads EVERY file, so two generations
 // must never coexist) and fails closed when the folder cannot be written.
-func writePersesDashboardProjection(m application.Manifest, eligible []string, root string) error {
+func writePersesDashboardProjection(m application.Manifest, eligible []string, root, targetStateRoot, targetName string) error {
 	dir := filepath.Join(root, persesDatasourceProvisioningDir, persesDashboardProvisioningFolder)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create perses dashboard provisioning folder: %w", err)
@@ -224,7 +243,7 @@ func writePersesDashboardProjection(m application.Manifest, eligible []string, r
 			entry = PersesPanelCatalogEntry{
 				Key:       key,
 				Backend:   string(capability.ProviderKeycloak),
-				Dashboard: persesKeycloakIdentityDashboard(m),
+				Dashboard: persesKeycloakIdentityDashboard(m, targetStateRoot, targetName),
 			}
 		}
 		raw, err := persesPanelJSON(entry)
@@ -329,7 +348,7 @@ func realPersesBackendProbe() persesInfraProbe {
 // The dashboard uses Keycloak's native HTTP request counter and filters it by
 // the manifest's registered Keycloak source ID. The per-target witness controls
 // whether the dashboard is exported. It writes no secret, credential or token.
-func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
+func persesKeycloakIdentityDashboard(m application.Manifest, targetStateRoot, targetName string) PersesDashboard {
 	return PersesDashboard{
 		Kind: PersesDashboardKind,
 		Metadata: PersesDashboardMetadata{
@@ -354,7 +373,7 @@ func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 								Plugin: PersesQueryPlugin{
 									Kind: PersesQueryPrometheus,
 									Spec: persesQueryPluginSpec(
-										keycloakIdentityRequestRateQuery(m),
+										keycloakIdentityRequestRateQuery(m, targetStateRoot, targetName),
 										PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: PersesDatasourceProvisioningResourceName},
 									),
 								},
@@ -379,8 +398,9 @@ func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 	}
 }
 
-func keycloakIdentityRequestRateQuery(m application.Manifest) string {
-	// Prometheus file_sd publishes this exact source ID as baseharbor_source,
-	// making the dashboard query specific to this app and environment.
-	return "sum(rate(http_server_requests_seconds_count{job=\"baseharbor-providers\",baseharbor_provider=\"keycloak\",baseharbor_source=" + strconv.Quote(keycloakMetricsSourceID(m)) + "}[5m]))"
+func keycloakIdentityRequestRateQuery(m application.Manifest, targetStateRoot, targetName string) string {
+	// Prometheus file_sd publishes this exact Target-bound source ID as
+	// baseharbor_source, so the dashboard query cannot select another deployment
+	// of the same application on a different Target.
+	return "sum(rate(http_server_requests_seconds_count{job=\"baseharbor-providers\",baseharbor_provider=\"keycloak\",baseharbor_source=" + strconv.Quote(keycloakMetricsSourceID(m, targetStateRoot, targetName)) + "}[5m]))"
 }

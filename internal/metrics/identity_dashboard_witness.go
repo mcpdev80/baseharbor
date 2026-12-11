@@ -438,17 +438,16 @@ func keycloakProjectNamesTarget(project, targetName string) bool {
 	if project == bhruntime.TargetInstallationProject(targetName) {
 		return true
 	}
-	// Application-scope installation project "bh-<token(target)>-<app>-<env>":
-	// the Target token is the first segment after the "bh-" prefix.
-	const prefix = "bh-"
-	if !strings.HasPrefix(project, prefix) {
+	// Application-scope installation project
+	// "bh-<token(target)>-<app>-<env>". The complete normalized Target token
+	// must match; cutting at the first hyphen would wrongly split hyphenated
+	// Target names such as docker-dev.
+	targetToken := projectTokenFor(targetName)
+	if targetToken == "" {
 		return false
 	}
-	token := strings.TrimPrefix(project, prefix)
-	if idx := strings.IndexByte(token, '-'); idx >= 0 {
-		token = token[:idx]
-	}
-	return token != "" && token == projectTokenFor(targetName)
+	prefix := "bh-" + targetToken + "-"
+	return strings.HasPrefix(project, prefix) && len(project) > len(prefix)
 }
 
 // projectTokenFor mirrors internal/runtime.projectToken (unexported):

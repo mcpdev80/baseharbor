@@ -399,6 +399,22 @@ func TestIdentityDashboardWitnessNonEmptyRegistrationIDIsTargetScoped(t *testing
 	}
 }
 
+// TestKeycloakProjectNamesTargetApplicationScopeHyphenated pins the
+// application-scope project grammar for a hyphenated Target: the complete
+// normalized Target token must match, not only the segment before its first
+// hyphen. A shorter Target prefix must still fail closed.
+func TestKeycloakProjectNamesTargetApplicationScopeHyphenated(t *testing.T) {
+	const targetName = "docker-dev"
+	project := bhruntime.ApplicationProjectName(targetName, "identity-provider-identity", "dev")
+	if !keycloakProjectNamesTarget(project, targetName) {
+		t.Fatalf("application-scope project %q must name hyphenated Target %q", project, targetName)
+	}
+	shorter := bhruntime.ApplicationProjectName("docker", "identity-provider-identity", "dev")
+	if keycloakProjectNamesTarget(shorter, targetName) {
+		t.Fatalf("application-scope project %q must not name Target %q", shorter, targetName)
+	}
+}
+
 // TestIdentityDashboardWitnessRootAttributionResolvers pins the collision
 // class w267 CHANGES (comment 7194027071) requires the attribution to
 // separate: "a.b" and "a-b" share one consumer-network token (the grammar
