@@ -69,6 +69,12 @@ elif [[ -n "${GITHUB_EVENT_PATH:-}" && -f "${GITHUB_EVENT_PATH:-}" ]]; then
     push)
       base_sha="$(jq -r '.before // empty' "$GITHUB_EVENT_PATH")"
       head_sha="${GITHUB_SHA:-HEAD}"
+      if [[ "$base_sha" =~ ^0{40}$ ]]; then
+        # A new branch has no previous commit; the push event carries the
+        # all-zero before SHA and there is nothing to compare against.
+        echo "Gate catalog consistency: skipped (new branch has no previous push base)."
+        exit 0
+      fi
       compare=true
       ;;
   esac
