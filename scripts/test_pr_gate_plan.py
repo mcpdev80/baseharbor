@@ -3742,6 +3742,70 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
         self.assertIn('external OTLP resolution source/test status needs exact review',
                       ' '.join(result['unresolved_coverage']))
 
+    def test_0428_430_impact_consent_env_destroy_sources_resolve_coreless_gates(self):
+        # 0428-430: each qualifying consent/preference source independently
+        # resolves the existing Docker and rootless Podman coreless-lifecycle
+        # gates; the trusted catalog binds them to the focused native
+        # environment-destroy checks on the exact PR head.
+        gate_ids = ['integration/docker/coreless-lifecycle',
+                    'integration/podman/coreless-lifecycle']
+        requirements = copy.deepcopy(REQ)
+        requirements['gates'].extend({'id': gate, 'required_for': ['v0.4.26']}
+                                     for gate in gate_ids)
+        for path in ('cmd/baha/application_provider_authorization.go',
+                     'internal/application/provider_preferences.go'):
+            with self.subTest(path=path):
+                result = planner.plan(
+                    diff([{'status': 'modified', 'path': path}]),
+                    requirements, MAP_26)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual([], result['unresolved_coverage'], result)
+                self.assertFalse(result['broad_required'])
+                self.assertEqual(gate_ids, result['selected_gates'])
+                self.assertIn('source-contracts',
+                              {check['id'] for check in result['required_validation_checks']})
+
+    def test_0428_430_impact_consent_env_destroy_rejects_non_modify_status(self):
+        # A deletion or rename of either exact source is not the qualifying
+        # change: the plan stays fail-closed (unresolved, broad_required) so
+        # final acceptance cannot pass it as a resolved selection.
+        requirements = copy.deepcopy(REQ)
+        requirements['gates'].extend(
+            {'id': gate, 'required_for': ['v0.4.26']}
+            for gate in ('integration/docker/coreless-lifecycle',
+                         'integration/podman/coreless-lifecycle'))
+        for path in ('cmd/baha/application_provider_authorization.go',
+                     'internal/application/provider_preferences.go'):
+            for status in ('deleted', 'renamed'):
+                changes = ([{'status': status, 'path': path}] if status == 'deleted'
+                           else [{'status': status, 'old_path': path,
+                                  'new_path': 'docs/moved/' + path.rsplit('/', 1)[-1]}])
+                with self.subTest(path=path, status=status):
+                    result = planner.plan(diff(changes), requirements, MAP_26)
+                    self.assertEqual('unresolved', result['coverage_status'], result)
+                    self.assertTrue(result['broad_required'])
+                    self.assertIn('impact-consent env-destroy source status needs exact review',
+                                  ' '.join(result['unresolved_coverage']))
+
+    def test_0428_430_unrelated_change_does_not_select_env_destroy_gates(self):
+        # A catalog-only or unrelated diff must not newly select the
+        # environment-destroy pair.
+        requirements = copy.deepcopy(REQ)
+        requirements['gates'].extend(
+            {'id': gate, 'required_for': ['v0.4.26']}
+            for gate in ('integration/docker/coreless-lifecycle',
+                         'integration/podman/coreless-lifecycle'))
+        for changes in ([{'status': 'modified', 'path': 'scripts/pr-gate-coverage.json'}],
+                        [{'status': 'modified', 'path': 'docs/how-to/example.md'}],
+                        [{'status': 'modified',
+                          'path': 'internal/application/provider_registry.go'}]):
+            with self.subTest(changes=changes):
+                result = planner.plan(diff(changes), requirements, MAP_26)
+                self.assertNotIn('integration/docker/coreless-lifecycle',
+                                 result['selected_gates'], result)
+                self.assertNotIn('integration/podman/coreless-lifecycle',
+                                 result['selected_gates'], result)
+
     def test_runtime_permission_manifest_validation_uses_package_tests_only(self):
         result = planner.plan(diff(paths(
             'internal/application/manifest_validation.go',

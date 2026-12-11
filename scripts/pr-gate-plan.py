@@ -509,6 +509,17 @@ APPLICATION_EXTERNAL_OTLP_RESOLUTION_FILES = frozenset({
     'internal/application/external_provider_resolution.go',
     'internal/application/external_provider_target_registration_test.go',
 })
+# 0428-430's impact-consent env-destroy source mapping qualifies exactly these
+# two production consent/preference sources. Both are real changed production
+# paths in the qualifying diff and are owned by the existing Docker and
+# rootless Podman coreless-lifecycle gates; the trusted source catalog binds
+# them to the focused native environment-destroy checks, which execute
+# TestEnvironmentDestroyNativeLifecycle on the exact PR head. Any other
+# application or cmd/baha consent path remains fail-closed below.
+IMPACT_CONSENT_ENV_DESTROY_FILES = frozenset({
+    'cmd/baha/application_provider_authorization.go',
+    'internal/application/provider_preferences.go',
+})
 PROJECTION_CHECKS = CODE_CHECKS
 OPENBAO_CHECKS = [
     {'id': 'openbao-package-tests', 'owner': 'internal/openbao',
@@ -1526,6 +1537,18 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS + CLI_CHECKS)
             selected.update(('integration/docker/coreless-lifecycle',
                              'integration/podman/coreless-lifecycle'))
+        elif path == 'cmd/baha/application_provider_authorization.go':
+            # 0428-430: the impact-consent env-destroy source mapping. This
+            # exact CLI consent adapter qualifies on the existing Docker and
+            # rootless Podman coreless-lifecycle gates; the trusted catalog
+            # binds it to the focused native environment-destroy checks that
+            # execute TestEnvironmentDestroyNativeLifecycle on the exact PR
+            # head. Any other cmd/baha consent path remains fail-closed below.
+            area = 'cli-impact-consent-env-destroy'
+            require(CODE_CHECKS + CLI_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append('impact-consent env-destroy source status needs exact review: ' + path)
+            selected.update(CORELESS_LIFECYCLE_GATES)
         elif path.startswith('cmd/baha/') and path.endswith('.go'):
             area = 'cli-unresolved-runtime-impact'
             require(CODE_CHECKS)
@@ -1755,6 +1778,18 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('external OTLP resolution source/test status needs exact review: ' + path)
+            selected.update(CORELESS_LIFECYCLE_GATES)
+        elif path in IMPACT_CONSENT_ENV_DESTROY_FILES:
+            # 0428-430: the impact-consent env-destroy source mapping. Both
+            # exact production consent/preference sources qualify on the
+            # existing Docker and rootless Podman coreless-lifecycle gates;
+            # the trusted catalog binds them to the focused native
+            # environment-destroy checks that execute
+            # TestEnvironmentDestroyNativeLifecycle on the exact PR head.
+            area = 'application-impact-consent-env-destroy'
+            require(CODE_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append('impact-consent env-destroy source status needs exact review: ' + path)
             selected.update(CORELESS_LIFECYCLE_GATES)
         elif path in {'internal/application/manifest_validation.go',
                       'internal/application/runtime_identity_workload_test.go'}:

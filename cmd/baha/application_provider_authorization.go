@@ -80,6 +80,11 @@ func authorizeApplicationProviderChanges(ctx context.Context, resolved resolvedA
 
 // manifestIntentEqual compares two manifests for identical deployment intent,
 // ignoring the deployment-only, never-serialized providerPreferences projection.
+// This is the consent boundary that authorizeApplicationProviderChanges re-runs
+// before any apply: a manifest whose deployment intent differs after a provider
+// change never reaches the consumer, so the stale-impact-consent check here is
+// what keeps the provider-consumer contract intact across an environment destroy.
+// See internal/application/provider_preferences.go for the preference side.
 // Nil (inherit) and an explicit empty selection are semantically identical
 // (both mean "automatic"); a strict reflect.DeepEqual would distinguish a nil
 // pointer from an empty non-nil one and reject an unchanged manifest as stale.

@@ -36,6 +36,9 @@ func (m Manifest) ProviderPreferencesIsNil() bool {
 // so that a nil (inherit) and an explicit empty selection compare equal. The
 // projection is never serialized, so this only affects in-memory manifest
 // identity (e.g. reflect.DeepEqual) used by revalidation compares.
+// Revalidation compares of these preferences are the provider-preference half
+// of the same consent boundary that authorizeApplicationProviderChanges enforces
+// on the cmd/baha side before an apply or environment destroy.
 func (m Manifest) CanonicalizeProviderPreferences() Manifest {
 	if m.providerPreferences != nil && len(*m.providerPreferences) == 0 {
 		m.providerPreferences = nil
