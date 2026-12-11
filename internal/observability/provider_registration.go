@@ -97,6 +97,17 @@ func RegisterProviderSignals(registration ProviderSignalRegistration) error {
 	err = mutate(path, func(sources []SignalSource) ([]SignalSource, error) {
 		if legacy := registration.Legacy; legacy != nil {
 			sources = RebookLegacySignals(*legacy, sources, registration.ID)
+			// 0428-078: converge the caller's OWN interim "<provider>:<project>"
+			// record of the superseding provider onto the registration identity
+			// in the SAME mutation. The pre-scoping pass above runs first and
+			// never books onto "<provider>:<project>" (its derived grammar
+			// carries a third segment), so the two passes cannot chase each
+			// other's output. The exact (ID, provider) match leaves a foreign
+			// installation's interim record verbatim; the owner guard below
+			// still rejects converging onto an ID a DIFFERENT owner holds.
+			if legacy.PreTarget != nil {
+				sources = RebookPreTargetSignals(*legacy.PreTarget, sources, registration.ID)
+			}
 		}
 		// Normalization-boundary guard (card 0428-166, review 20cb0051 P1):
 		// the Keycloak signal ID carries the installation project, whose

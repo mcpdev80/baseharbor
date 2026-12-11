@@ -250,6 +250,20 @@ func (r *localKeycloakRealization) registerKeycloakSignals() error {
 		Project:           r.files.Project,
 		CallerApplication: r.app.Name,
 		OwnerProjects:     ownerMaps,
+		// 0428-078 upgrade migration: the ID-scoping runtime (0428-168) wrote
+		// its source of record under the interim "keycloak:<project>" identity
+		// until the Target-injective "@<target>" suffix landed. Without this
+		// convergence the upgrade would leave that interim record beside the
+		// new target-scoped one — both visible, and no removal ever reaches
+		// the interim record (the (ID, provider) replacement keys on the new
+		// ID only). The exact-identity pass converges the caller's OWN interim
+		// record onto this registration inside the same locked mutation; a
+		// foreign installation's interim record stays verbatim for its own
+		// Target to converge when it next registers.
+		PreTarget: &observability.PreTargetReconciliation{
+			ID:       keycloakPreTargetRegistrationID(r.files.Project),
+			Provider: capability.ProviderKeycloak,
+		},
 	}
 	return observability.RegisterProviderSignals(registration)
 }
@@ -317,6 +331,19 @@ func keycloakSignalRegistrationTarget(namespace string) (string, error) {
 // grammar (no further colon) and from the runtime:// Target attribution.
 func keycloakRegistrationID(project, target string) string {
 	return string(capability.ProviderKeycloak) + ":" + strings.TrimSpace(project) + "@" + target
+}
+
+// keycloakPreTargetRegistrationID names the interim Keycloak registration
+// identity the ID-scoping runtime (0428-168) wrote before the Target-injective
+// "@<target>" suffix landed: "keycloak:<project>", exactly the grammar the
+// pre-suffix runtime built. The 0428-078 upgrade migration converges the
+// caller's OWN interim record onto keycloakRegistrationID's output in the
+// same locked registration mutation, so an upgrade never leaves the interim
+// source beside the target-scoped one and no removal can strand it. The
+// grammar is disjoint from the migrated-legacy "<provider>:<project>:<id>"
+// identity (no third segment) and from the target-scoped identity (no "@").
+func keycloakPreTargetRegistrationID(project string) string {
+	return string(capability.ProviderKeycloak) + ":" + strings.TrimSpace(project)
 }
 
 // keycloakSignalAttributedService composes the service half of the
