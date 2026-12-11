@@ -1,12 +1,14 @@
 package metrics
 
 import (
+	"context"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
@@ -51,7 +53,7 @@ func TestIdentityDashboardStatusFacesShareOneWitness(t *testing.T) {
 	var probeCalls int
 	original := keycloakCurrentSeriesProbe
 	t.Cleanup(func() { keycloakCurrentSeriesProbe = original })
-	keycloakCurrentSeriesProbe = func(_ application.Manifest, _ observability.SignalSource) (bool, error) {
+	keycloakCurrentSeriesProbe = func(_ context.Context, _ application.Manifest, _ observability.SignalSource, _, _ string) (bool, error) {
 		probeCalls++
 		return probeCalls == 1, nil
 	}
@@ -60,8 +62,9 @@ func TestIdentityDashboardStatusFacesShareOneWitness(t *testing.T) {
 	// live query — diverge on this fixture. This is proof the alternating probe
 	// really models the review scenario and the fixture is not vacuously
 	// consistent.
-	first := identitySelectionWitness(m, stateRoot, targetName)
-	second := identitySelectionWitness(m, stateRoot, targetName)
+	ctx := operatorauth.WithVerifiedTestOperator(t.Context())
+	first := identitySelectionWitness(ctx, m, stateRoot, targetName)
+	second := identitySelectionWitness(ctx, m, stateRoot, targetName)
 	if first.NonForgeableAvailable() == second.NonForgeableAvailable() {
 		t.Fatalf("fixture premise broken: alternating probe answers must make two independent witness computations disagree (%+v vs %+v)", first, second)
 	}
@@ -72,7 +75,7 @@ func TestIdentityDashboardStatusFacesShareOneWitness(t *testing.T) {
 	// the SAME answer, with no second query.
 	probeCalls = 0
 	verified := capability.PersesStatusVerified
-	witness := IdentityDashboardSelectionWitness(m, stateRoot, targetName)
+	witness := IdentityDashboardSelectionWitness(ctx, m, stateRoot, targetName)
 	if probeCalls != 1 {
 		t.Fatalf("the single-witness resolution must issue exactly one live probe, got %d", probeCalls)
 	}
@@ -92,7 +95,7 @@ func TestIdentityDashboardStatusFacesShareOneWitness(t *testing.T) {
 	// next status run resolves the witness once more; its single probe is now
 	// silent, so BOTH faces must fail closed together — one consistent
 	// unavailable/ineligible verdict, never a contradiction.
-	witness = IdentityDashboardSelectionWitness(m, stateRoot, targetName)
+	witness = IdentityDashboardSelectionWitness(ctx, m, stateRoot, targetName)
 	if probeCalls != 2 {
 		t.Fatalf("the second status run must issue exactly one further live probe, got %d total", probeCalls)
 	}

@@ -564,7 +564,7 @@ func TestPersesProvisioningFoldersForRenderIsConditional(t *testing.T) {
 	}
 
 	original := persesDashboardProvisioner.Load()
-	stub := persesDashboardProvisionerFunc(func(_ Manifest, _ string, _ string) error { return nil })
+	stub := persesDashboardProvisionerFunc(func(_ context.Context, _ Manifest, _ string, _ string) error { return nil })
 	persesDashboardProvisioner.Store(&stub)
 	t.Cleanup(func() { persesDashboardProvisioner.Store(original) })
 

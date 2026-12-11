@@ -175,7 +175,7 @@ func TestIdentityDashboardCatalogShipsKeycloakIdentity(t *testing.T) {
 	m.Services.ObservabilityManagementUI = true
 	m.Services.Perses = true
 	persesStatus := capability.PersesStatusConfiguredUnverified
-	avail := metricsprovider.PersesDashboardAvailabilityAt(m, targetStateRoot, targetName, &persesStatus)
+	avail := metricsprovider.PersesDashboardAvailabilityAt(t.Context(), m, targetStateRoot, targetName, &persesStatus)
 	entry, ok := avail["keycloak-identity"]
 	if !ok {
 		t.Fatalf("the shipped Perses catalog must ship the identity-keycloak dashboard via the production availability path, missing keycloak-identity")

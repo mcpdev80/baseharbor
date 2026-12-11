@@ -341,11 +341,14 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 	// gate — from that single instance (review PR #1855 MAJOR): two live queries
 	// could observe a state change between them and report the two public
 	// fields contradictorily.
-	identityWitness := metricsprovider.IdentityDashboardSelectionWitness(
-		resolved.Manifest,
-		resolved.TargetStateRoot,
-		resolved.Target.Name,
-	)
+	//
+	// The witness resolves ONLY for a selected, verified Perses surface under an
+	// authenticated operator (review PR #1855 MAJOR 2, card 0428-266): an
+	// unselected surface (not_configured), an unverified status
+	// (configured_unverified) or a context without a verified operator must
+	// never trigger the witness's live Prometheus HTTP query. Every other shape
+	// resolves the zero witness without any live HTTP.
+	identityWitness := resolveIdentityDashboardWitnessForStatus(ctx, resolved, persesStatus)
 	databaseDashboards := metricsprovider.PersesDashboardAvailabilityWithWitness(
 		resolved.Manifest,
 		resolved.TargetStateRoot,
@@ -503,4 +506,25 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 func withIdentityDashboardStatus(result applicationStatusResult, eligible bool) applicationStatusResult {
 	result.IdentityDashboardEligible = eligible
 	return result
+}
+
+// resolveIdentityDashboardWitnessForStatus resolves the status run's single
+// identity witness (review PR #1855 MAJOR/MAJOR-2). The witness carries a live
+// Prometheus query, so it resolves ONLY when the manifest selects the
+// observability management UI and Perses, the resolved Perses three-state
+// surface is verified, and the context carries a verified operator principal —
+// the same gate PersesStatusFaces applies before its own live probe. Every
+// other shape returns the zero witness WITHOUT any live HTTP, so an
+// unselected surface, an unverified status or an unauthorized caller never
+// triggers the witness's Prometheus round trip.
+func resolveIdentityDashboardWitnessForStatus(ctx context.Context, resolved resolvedApplication, persesStatus *capability.PersesStatus) capability.IdentitySelectionWitness {
+	if !metricsprovider.IdentityDashboardWitnessAuthorizedForStatus(ctx, resolved.Manifest, persesStatus) {
+		return capability.NewIdentitySelectionWitness(false, false, false, false)
+	}
+	return metricsprovider.IdentityDashboardSelectionWitness(
+		ctx,
+		resolved.Manifest,
+		resolved.TargetStateRoot,
+		resolved.Target.Name,
+	)
 }

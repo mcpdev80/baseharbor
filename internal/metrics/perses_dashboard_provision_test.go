@@ -13,6 +13,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
@@ -79,7 +80,7 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	}
 
 	root := datasourceProjectionRoot(runtimeDir)
-	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, targetName); err != nil {
+	if err := persesDashboardProvisionForLifecycle(t.Context(), m, runtimeDir, targetName); err != nil {
 		t.Fatalf("persesDashboardProvisionForLifecycle: %v", err)
 	}
 
@@ -192,7 +193,7 @@ func TestPersesDashboardAvailabilityRequiresVerifiedPerses(t *testing.T) {
 	}
 
 	unverified := capability.PersesStatusConfiguredUnverified
-	unverifiedEntry := PersesDashboardAvailabilityAt(m, targetStateRoot, targetName, &unverified)["keycloak-identity"]
+	unverifiedEntry := PersesDashboardAvailabilityAt(operatorauth.WithVerifiedTestOperator(t.Context()), m, targetStateRoot, targetName, &unverified)["keycloak-identity"]
 	if unverifiedEntry.Available != PersesDashboardUnavailable {
 		t.Fatalf("configured_unverified must report identity dashboard unavailable, got %+v", unverifiedEntry)
 	}
@@ -201,7 +202,7 @@ func TestPersesDashboardAvailabilityRequiresVerifiedPerses(t *testing.T) {
 	}
 
 	verified := capability.PersesStatusVerified
-	verifiedEntry := PersesDashboardAvailabilityAt(m, targetStateRoot, targetName, &verified)["keycloak-identity"]
+	verifiedEntry := PersesDashboardAvailabilityAt(operatorauth.WithVerifiedTestOperator(t.Context()), m, targetStateRoot, targetName, &verified)["keycloak-identity"]
 	if verifiedEntry.Available != PersesDashboardAvailable {
 		t.Fatalf("verified Perses with target-bound signal must report identity dashboard available, got %+v", verifiedEntry)
 	}
@@ -391,7 +392,7 @@ func TestPersesDashboardProvisionForeignTargetWitnessWritesNothing(t *testing.T)
 	)
 	persesMaterializeProvider(t, m, persesProviderSource("tempo:runtime", capability.ProviderTempo))
 
-	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, targetName); err != nil {
+	if err := persesDashboardProvisionForLifecycle(t.Context(), m, runtimeDir, targetName); err != nil {
 		t.Fatalf("provision foreign-target case: %v", err)
 	}
 	path := filepath.Join(datasourceProjectionRoot(runtimeDir), persesDatasourceProvisioningDir, persesDashboardProvisioningFolder, "keycloak-identity.json")
@@ -419,11 +420,11 @@ func TestPersesDashboardProvisionWithoutIdentityWitnessWritesNothing(t *testing.
 		identitySelectionWitness = originalWitness
 	})
 	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return verifiedPersesInfraProbe{}, nil }
-	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
+	identitySelectionWitness = func(_ context.Context, _ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, false)
 	}
 
-	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, "docker-dev"); err != nil {
+	if err := persesDashboardProvisionForLifecycle(t.Context(), m, runtimeDir, "docker-dev"); err != nil {
 		t.Fatalf("persesDashboardProvisionForLifecycle: %v", err)
 	}
 	path := filepath.Join(datasourceProjectionRoot(runtimeDir), persesDatasourceProvisioningDir, persesDashboardProvisioningFolder, "keycloak-identity.json")
@@ -464,11 +465,11 @@ func TestPersesDashboardProvisionDeselectedWritesNothing(t *testing.T) {
 		identitySelectionWitness = originalWitness
 	})
 	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return verifiedPersesInfraProbe{}, nil }
-	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
+	identitySelectionWitness = func(_ context.Context, _ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, true)
 	}
 
-	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, ""); err != nil {
+	if err := persesDashboardProvisionForLifecycle(t.Context(), m, runtimeDir, ""); err != nil {
 		t.Fatalf("provision: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(staleDir, "keycloak-identity.json")); !os.IsNotExist(err) {
@@ -510,11 +511,11 @@ func TestPersesDashboardProvisionUnverifiedWritesNothing(t *testing.T) {
 	// "unverified" probe: every panel series answers no rows, so the surface
 	// never reports verified and exports nothing.
 	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return unavailablePersesInfraProbe{}, nil }
-	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
+	identitySelectionWitness = func(_ context.Context, _ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, true)
 	}
 
-	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, ""); err != nil {
+	if err := persesDashboardProvisionForLifecycle(t.Context(), m, runtimeDir, ""); err != nil {
 		t.Fatalf("provision: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(staleDir, "prometheus-targets.json")); !os.IsNotExist(err) {
@@ -570,7 +571,7 @@ func TestPersesDashboardProvisionRealProbeWithoutStubFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, "docker-dev"); err != nil {
+	if err := persesDashboardProvisionForLifecycle(t.Context(), m, runtimeDir, "docker-dev"); err != nil {
 		t.Fatalf("the real probe must fail closed without crashing the provision path: %v", err)
 	}
 	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {
@@ -600,7 +601,7 @@ func TestPersesDashboardProvisionRealProbeWithoutProviderFailsClosed(t *testing.
 	t.Cleanup(func() { persesBackendProbe = originalProbe })
 	persesBackendProbe = realPersesBackendProbe
 
-	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, "docker-dev"); err != nil {
+	if err := persesDashboardProvisionForLifecycle(t.Context(), m, runtimeDir, "docker-dev"); err != nil {
 		t.Fatalf("the real probe without a materialized provider must fail closed: %v", err)
 	}
 	dir := filepath.Join(datasourceProjectionRoot(runtimeDir), persesDatasourceProvisioningDir, persesDashboardProvisioningFolder)
@@ -637,7 +638,7 @@ func TestPersesDashboardAvailabilityStaleEvidenceUnavailable(t *testing.T) {
 		t.Fatalf("test premise: the record must be present but not current, got %+v", witness)
 	}
 	verified := capability.PersesStatusVerified
-	entry := PersesDashboardAvailabilityAt(m, targetStateRoot, targetName, &verified)["keycloak-identity"]
+	entry := PersesDashboardAvailabilityAt(operatorauth.WithVerifiedTestOperator(t.Context()), m, targetStateRoot, targetName, &verified)["keycloak-identity"]
 	if entry.Available != PersesDashboardUnavailable {
 		t.Fatalf("a verified Perses surface with a stale Keycloak series must report the identity dashboard unavailable, got %+v", entry)
 	}
@@ -669,7 +670,7 @@ func TestPersesDashboardAvailabilityForeignTargetUnavailable(t *testing.T) {
 	// ONLY the foreign Target's record exists in the registry.
 	seedKeycloakMetricsSourceForPlacement(t, m.Name, bhruntime.TargetInstallationProject("other-dev"), foreignRoot, "other-dev", placement)
 	verified := capability.PersesStatusVerified
-	entry := PersesDashboardAvailabilityAt(m, targetStateRoot, targetName, &verified)["keycloak-identity"]
+	entry := PersesDashboardAvailabilityAt(operatorauth.WithVerifiedTestOperator(t.Context()), m, targetStateRoot, targetName, &verified)["keycloak-identity"]
 	if entry.Available != PersesDashboardUnavailable {
 		t.Fatalf("a foreign Target's Keycloak record must not make the identity dashboard available, got %+v", entry)
 	}
@@ -717,7 +718,7 @@ func TestPersesDashboardProvisionStaleEvidenceExportsNothing(t *testing.T) {
 	seedKeycloakMetricsSourceForTarget(t, m.Name, bhruntime.TargetInstallationProject(targetName), targetStateRoot, targetName)
 	persesMaterializeProvider(t, m, persesProviderSource("tempo:runtime", capability.ProviderTempo))
 
-	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, targetName); err != nil {
+	if err := persesDashboardProvisionForLifecycle(t.Context(), m, runtimeDir, targetName); err != nil {
 		t.Fatalf("persesDashboardProvisionForLifecycle: %v", err)
 	}
 	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {

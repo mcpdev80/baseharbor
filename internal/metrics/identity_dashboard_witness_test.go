@@ -1,12 +1,16 @@
 package metrics
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +21,8 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
+	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 )
 
 // seedKeycloakMetricsSourceForTarget registers the shared installation record
@@ -92,7 +98,7 @@ func stubKeycloakCurrentEvidence(t *testing.T, current bool, err error) {
 	t.Helper()
 	original := keycloakCurrentSeriesProbe
 	t.Cleanup(func() { keycloakCurrentSeriesProbe = original })
-	keycloakCurrentSeriesProbe = func(_ application.Manifest, _ observability.SignalSource) (bool, error) {
+	keycloakCurrentSeriesProbe = func(_ context.Context, _ application.Manifest, _ observability.SignalSource, _, _ string) (bool, error) {
 		return current, err
 	}
 }
@@ -696,9 +702,9 @@ func TestIdentityDashboardWitnessTargetUpWithoutRequestCounterFailsClosed(t *tes
 
 	original := keycloakCurrentSeriesProbe
 	t.Cleanup(func() { keycloakCurrentSeriesProbe = original })
-	keycloakCurrentSeriesProbe = func(_ application.Manifest, currentSource observability.SignalSource) (bool, error) {
+	keycloakCurrentSeriesProbe = func(ctx context.Context, _ application.Manifest, currentSource observability.SignalSource, _, _ string) (bool, error) {
 		return queryKeycloakCurrentSeries(
-			t.Context(),
+			ctx,
 			server.Client(),
 			server.URL,
 			keycloakIdentityRequestRateQueryForSourceID(currentSource.ID),
@@ -739,4 +745,218 @@ func TestIdentityDashboardWitnessTargetUpWithoutRequestCounterFailsClosed(t *tes
 			t.Fatalf("currency evidence must stay scoped to the concrete source %q, got %q", source.ID, query)
 		}
 	}
+}
+
+// TestRealKeycloakCurrentSeriesProbeUsesWitnessedTargetRoot is the review PR
+// #1855 MAJOR-1 regression for the REAL live-evidence probe (no seam stub):
+// the production deploy path materializes each Target's Prometheus provider
+// under deployment.TargetStateRoot(targetName) — <state-root>/targets/
+// <targetName>/providers/prometheus/... — so the real probe must resolve the
+// endpoint THERE, never under the unscoped global default root. The fixture
+// materializes a real provider (compose/runtime.env/prometheus.yml/targets/)
+// with a reconciled service-access gateway identity for the witnessed Target,
+// serves the Prometheus query API over TLS through the production
+// providerHTTPClient, and pins:
+//   - the witnessed Target's own record resolves MetricCurrent against its
+//     OWN Target-root provider (the old unscoped lookup failed with
+//     os.ErrNotExist on this exact shape);
+//   - a global default-root provider carrying a FOREIGN Target's record does
+//     NOT answer for the witnessed Target (fail-closed foreign binding).
+func TestRealKeycloakCurrentSeriesProbeUsesWitnessedTargetRoot(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", state)
+	t.Setenv("BASEHARBOR_TARGET", "")
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+	t.Setenv(application.ProviderSharingBoundaryEnv(capability.ProviderKeycloak), "core")
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderPrometheus), string(capability.ScopeShared))
+
+	const targetName = "docker-dev"
+	const foreignTargetName = "other-dev"
+	targetStateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	foreignStateRoot, err := deployment.TargetStateRoot(foreignTargetName)
+	if err != nil {
+		t.Fatalf("resolve foreign target state root: %v", err)
+	}
+
+	// The real provider HTTP client needs a resolvable service-access identity
+	// under the provider dir (service-access/pki). Reconcile the production
+	// prometheus-access gateway for the witnessed Target's placement.
+	issuer := serviceissuer.New(t)
+	policy, err := serviceaccess.Resolve("dev", "prometheus", serviceaccess.AuthenticationMTLS)
+	if err != nil {
+		t.Fatalf("resolve prometheus service-access policy: %v", err)
+	}
+	policy.ServerName = "prometheus"
+
+	// The TLS listener stands in for the Target's materialized Prometheus
+	// management gateway: it answers the identity panel's request-counter
+	// series and records every query that lands on it.
+	var mu sync.Mutex
+	var asked []string
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/query" {
+			http.NotFound(w, r)
+			return
+		}
+		query := r.URL.Query().Get("query")
+		mu.Lock()
+		asked = append(asked, query)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(query, "http_server_requests_seconds_count") {
+			fmt.Fprint(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"1"]}]}}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	gatewayFiles, err := serviceaccess.EnsureHTTPGateway(t.Context(), issuer, policy,
+		filepath.Join(targetStateRoot, "providers", "prometheus", "shared"), prometheusAccessSpec())
+	if err != nil {
+		t.Fatalf("reconcile the target-root prometheus-access gateway: %v", err)
+	}
+	serverPair, err := tls.LoadX509KeyPair(gatewayFiles.Material.ServerCertificate, gatewayFiles.Material.ServerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, err := os.ReadFile(gatewayFiles.Material.CA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(trust) {
+		t.Fatal("provider CA rejected")
+	}
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{serverPair}, ClientCAs: pool, MinVersion: tls.VersionTLS12}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	// Materialize the witnessed Target's provider UNDER its own state root,
+	// exactly where the production deploy path writes it (dataDir = the
+	// Target's own state root), with the listener's published port so
+	// ProviderEndpoint resolves to it.
+	m := manifestForIdentityDashboardWitness("real-target-root-probe", "real-target-root-probe")
+	targetPlacement, err := PlacementForAt(targetStateRoot, targetName, m)
+	if err != nil {
+		t.Fatalf("resolve target-root placement: %v", err)
+	}
+	targetFiles := writeTargetRootPrometheusProvider(t, targetPlacement, endpointPort(t, server.URL))
+
+	// The global default-root provider: a DIFFERENT Target's record. The old
+	// unscoped lookup resolved exactly this provider for every Target.
+	defaultPlacement, err := PlacementFor(m)
+	if err != nil {
+		t.Fatalf("resolve default-root placement: %v", err)
+	}
+	defaultFiles := writeDefaultRootPrometheusProvider(t, defaultPlacement, "39902")
+	_ = defaultFiles
+
+	// Seed the two registry records: the witnessed Target's own and a foreign
+	// Target's, both in the canonical production shape.
+	ownSource := seedKeycloakMetricsSourceForTarget(t, m.Name, bhruntime.TargetInstallationProject(targetName), targetStateRoot, targetName)
+	seedKeycloakMetricsSourceForTarget(t, m.Name, bhruntime.TargetInstallationProject(foreignTargetName), foreignStateRoot, foreignTargetName)
+
+	// (1) The witnessed Target's real probe must resolve its OWN target-root
+	// provider and its CURRENT series must answer — the pre-fix unscoped
+	// lookup failed here with os.ErrNotExist.
+	current, err := realKeycloakCurrentSeriesProbe(t.Context(), m, ownSource, targetStateRoot, targetName)
+	if err != nil {
+		t.Fatalf("the real target-root probe must resolve the witnessed Target's own provider: %v", err)
+	}
+	if !current {
+		t.Fatalf("the witnessed Target's answered request-counter series must make MetricCurrent true, got %t", current)
+	}
+	mu.Lock()
+	targetQueries := append([]string(nil), asked...)
+	mu.Unlock()
+	if len(targetQueries) == 0 {
+		t.Fatal("the real target-root probe must query the witnessed Target's own materialized Prometheus")
+	}
+	for _, query := range targetQueries {
+		if !strings.Contains(query, ownSource.ID) {
+			t.Fatalf("target-root query must stay scoped to the concrete source %q, got %q", ownSource.ID, query)
+		}
+	}
+
+	// (2) Fail-closed foreign binding: a foreign Target's record must NOT be
+	// answered by the witnessed Target's provider — the witness resolves the
+	// foreign record against the foreign Target's own root, which has no
+	// materialized provider, and fails closed.
+	foreignSource := observability.SignalSource{ID: "keycloak:" + bhruntime.TargetInstallationProject(foreignTargetName) + "@" + foreignTargetName}
+	_, err = realKeycloakCurrentSeriesProbe(t.Context(), m, foreignSource, foreignStateRoot, foreignTargetName)
+	if err == nil {
+		t.Fatal("a foreign Target's probe must fail closed without a materialized provider under its own target root")
+	}
+
+	// The provider files must sit at the Target-root derivation, not the
+	// default root: pin the layout the production deploy path writes.
+	if _, err := os.Stat(filepath.Join(targetFiles.Dir, "compose.yaml")); err != nil {
+		t.Fatalf("the witnessed Target's provider must be materialized under its own target state root: %v", err)
+	}
+	if !strings.Contains(filepath.Clean(targetFiles.Dir), filepath.Join("targets", targetName)) {
+		t.Fatalf("the witnessed Target's provider dir %q must live under targets/%s", targetFiles.Dir, targetName)
+	}
+}
+
+// writeTargetRootPrometheusProvider materializes a canonical Prometheus
+// provider directory at an EXPLICIT placement (the Target-root shape the
+// production deploy path writes under deployment.TargetStateRoot) and pins the
+// listener's published port into its runtime.env, so ProviderEndpoint resolves
+// to the test listener.
+func writeTargetRootPrometheusProvider(t *testing.T, placement Placement, port int) ProviderFiles {
+	t.Helper()
+	return writePrometheusProviderAt(t, placement, port)
+}
+
+// writeDefaultRootPrometheusProvider materializes the same canonical provider
+// shape at the global default-root placement (the shape the old unscoped
+// lookup resolved).
+func writeDefaultRootPrometheusProvider(t *testing.T, placement Placement, port string) ProviderFiles {
+	t.Helper()
+	files, err := writePrometheusProviderFiles(t, placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files.Env, []byte("BASEHARBOR_PROMETHEUS_PORT="+port+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func writePrometheusProviderAt(t *testing.T, placement Placement, port int) ProviderFiles {
+	t.Helper()
+	files, err := writePrometheusProviderFiles(t, placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files.Env, []byte("BASEHARBOR_PROMETHEUS_PORT="+strconv.Itoa(port)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func writePrometheusProviderFiles(t *testing.T, placement Placement) (ProviderFiles, error) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(placement.Dir, "targets"), 0o755); err != nil {
+		return ProviderFiles{}, err
+	}
+	files := ProviderFiles{
+		Dir:        placement.Dir,
+		Compose:    filepath.Join(placement.Dir, "compose.yaml"),
+		Env:        filepath.Join(placement.Dir, "runtime.env"),
+		Config:     filepath.Join(placement.Dir, "prometheus.yml"),
+		TargetsDir: filepath.Join(placement.Dir, "targets"),
+	}
+	if err := os.WriteFile(files.Compose, []byte("name: bh-local-shared\nservices:\n  prometheus:\n    image: quay.io/prometheus/prometheus:v3.5.0\n"), 0o600); err != nil {
+		return ProviderFiles{}, err
+	}
+	if err := os.WriteFile(files.Env, []byte("BASEHARBOR_PROMETHEUS_PORT=39901\n"), 0o600); err != nil {
+		return ProviderFiles{}, err
+	}
+	if err := os.WriteFile(files.Config, []byte("global:\n  scrape_interval: 30s\n"), 0o644); err != nil {
+		return ProviderFiles{}, err
+	}
+	return files, nil
 }

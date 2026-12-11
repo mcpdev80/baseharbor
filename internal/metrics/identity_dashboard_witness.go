@@ -15,6 +15,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
@@ -23,7 +24,7 @@ import (
 // identityDashboardWitnessAt (same four real-evidence flags, AND-derived
 // availability so a caller cannot make availability true by a status boolean).
 func IdentityDashboardWitnessAt(m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) capability.IdentitySelectionWitness {
-	return identityDashboardWitnessAt(m, placement, targetStateRoot, targetName)
+	return identityDashboardWitnessAt(context.Background(), m, placement, targetStateRoot, targetName)
 }
 
 // IdentityDashboardSelectionWitness resolves the target-bound identity
@@ -37,8 +38,48 @@ func IdentityDashboardWitnessAt(m application.Manifest, placement capability.Pro
 // resolves the Keycloak provider placement internally through the same
 // lifecycle seam the dashboard export uses and fails closed on a placement
 // error.
-func IdentityDashboardSelectionWitness(m application.Manifest, targetStateRoot, targetName string) capability.IdentitySelectionWitness {
-	return identitySelectionWitness(m, targetStateRoot, targetName)
+//
+// ctx is the status run's context: it bounds the witness's live Prometheus
+// query (keycloakCurrentSeriesProbe) instead of a detached background context
+// (review PR #1855 MAJOR 2), so a cancelled status run cancels the query with
+// it.
+func IdentityDashboardSelectionWitness(ctx context.Context, m application.Manifest, targetStateRoot, targetName string) capability.IdentitySelectionWitness {
+	return identitySelectionWitness(ctx, m, targetStateRoot, targetName)
+}
+
+// IdentityDashboardWitnessAuthorizedForStatus reports whether the status face
+// may resolve the identity witness's live Prometheus query for this manifest
+// at all (review PR #1855 MAJOR 2, card 0428-266). It is true ONLY when the
+// manifest declares the observability management UI and Perses, the resolved
+// Perses three-state surface is verified, AND the context carries a verified
+// operator principal — the SAME gate PersesStatusFaces applies before its own
+// live probe. Callers that resolve the witness themselves must consult this
+// predicate first and fall back to the zero witness otherwise, so an
+// unselected surface, an unverified status or an unauthorized context never
+// issues the witness's live HTTP query.
+func IdentityDashboardWitnessAuthorizedForStatus(ctx context.Context, m application.Manifest, persesStatus *capability.PersesStatus) bool {
+	if !m.Services.ObservabilityManagementUI || !m.Services.Perses {
+		return false
+	}
+	if persesStatus == nil || *persesStatus != capability.PersesStatusVerified {
+		return false
+	}
+	if _, ok := operatorauth.PrincipalFromContext(ctx); !ok {
+		return false
+	}
+	return true
+}
+
+// identityDashboardSelectionWitnessForStatus resolves the identity witness for
+// the status availability face under the 0428-266 operator-auth and
+// Perses-selection gate (review PR #1855 MAJOR 2): the witness's live
+// Prometheus query runs ONLY when IdentityDashboardWitnessAuthorizedForStatus
+// passes. Every other shape resolves the zero witness without any live HTTP.
+func identityDashboardSelectionWitnessForStatus(ctx context.Context, m application.Manifest, targetStateRoot, targetName string, persesStatus *capability.PersesStatus) capability.IdentitySelectionWitness {
+	if !IdentityDashboardWitnessAuthorizedForStatus(ctx, m, persesStatus) {
+		return capability.NewIdentitySelectionWitness(false, false, false, false)
+	}
+	return identitySelectionWitness(ctx, m, targetStateRoot, targetName)
 }
 
 // IdentityDashboardEligible is the verified-only, non-forgeable gate for the
@@ -81,7 +122,7 @@ func IdentityDashboardEligible(persesStatus *capability.PersesStatus, m applicat
 //     source's Keycloak series NOW (keycloakCurrentSeriesProbe, review
 //     20cb0051 P1). A stale, missing or unreachable series fails closed even
 //     when the registry record stands.
-func identityDashboardWitnessAt(m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) capability.IdentitySelectionWitness {
+func identityDashboardWitnessAt(ctx context.Context, m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) capability.IdentitySelectionWitness {
 	witness := capability.NewIdentitySelectionWitness(false, false, false, false)
 
 	if !application.HasIdentity(m) {
@@ -97,7 +138,7 @@ func identityDashboardWitnessAt(m application.Manifest, placement capability.Pro
 	}
 	witness.TargetAuthorized = true
 
-	metricPresent, metricCurrent := keycloakMetricSignals(m, placement, targetStateRoot, targetName)
+	metricPresent, metricCurrent := keycloakMetricSignals(ctx, m, placement, targetStateRoot, targetName)
 	witness.MetricPresent = metricPresent
 	witness.MetricCurrent = metricCurrent
 
@@ -120,7 +161,14 @@ func identityDashboardWitnessAt(m application.Manifest, placement capability.Pro
 // dashboard available although its own signal is not currently answered.
 // Missing (no record), stale (no current answer or a probe error) and foreign
 // (another Target's record never resolves here) series all fail closed.
-func keycloakMetricSignals(m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) (metricPresent, metricCurrent bool) {
+//
+// targetStateRoot and targetName are the witnessed Target's own coordinates:
+// they route the live-evidence probe to THIS Target's materialized Prometheus
+// provider root (review PR #1855 MAJOR 1 — the former shape queried the
+// unscoped default root, so a real Target deployment failed closed on
+// os.ErrNotExist and a global default-root Prometheus could answer for every
+// Target). ctx bounds the live query (review PR #1855 MAJOR 2).
+func keycloakMetricSignals(ctx context.Context, m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) (metricPresent, metricCurrent bool) {
 	source, found, err := keycloakTargetMetricSource(m, placement, targetStateRoot, targetName)
 	if err != nil || !found {
 		return false, false
@@ -128,7 +176,7 @@ func keycloakMetricSignals(m application.Manifest, placement capability.Provider
 	if source.ID == "" {
 		return false, false
 	}
-	current, err := keycloakCurrentSeriesProbe(m, source)
+	current, err := keycloakCurrentSeriesProbe(ctx, m, source, targetStateRoot, targetName)
 	if err != nil || !current {
 		return true, false
 	}
@@ -140,6 +188,9 @@ func keycloakMetricSignals(m application.Manifest, placement capability.Provider
 // CURRENTLY answered by the materialized Prometheus backend. The default runs
 // the real per-target query (realKeycloakCurrentSeriesProbe); tests script the
 // answer so a stale/missing backend stays deterministic and fail-closed.
+// targetStateRoot/targetName are the witnessed Target's own coordinates: the
+// probe must resolve the materialized Prometheus provider under THAT Target's
+// state root, never under the unscoped default root (review PR #1855 MAJOR 1).
 var keycloakCurrentSeriesProbe = realKeycloakCurrentSeriesProbe
 
 // realKeycloakCurrentSeriesProbe resolves the manifest's materialized
@@ -150,8 +201,15 @@ var keycloakCurrentSeriesProbe = realKeycloakCurrentSeriesProbe
 // HTTP error, no current series) resolves to (false, error) or (false, nil) —
 // never to a cached or assumed "current": an up scrape target without the
 // panel's request-counter series must fail closed.
-func realKeycloakCurrentSeriesProbe(m application.Manifest, source observability.SignalSource) (bool, error) {
-	files, endpoint, err := persesPrometheusDatasourceEndpoint(m)
+//
+// The provider resolves under the witnessed Target's OWN state root
+// (persesPrometheusDatasourceEndpointAt(targetStateRoot, targetName)), where
+// the production deploy path materializes the Target's Prometheus provider
+// (review PR #1855 MAJOR 1): the former unscoped persesPrometheusDatasourceEndpoint
+// searched the global default root, so a real Target deployment failed with
+// os.ErrNotExist and a default-root provider could answer for every Target.
+func realKeycloakCurrentSeriesProbe(ctx context.Context, m application.Manifest, source observability.SignalSource, targetStateRoot, targetName string) (bool, error) {
+	files, endpoint, err := persesPrometheusDatasourceEndpointAt(m, targetStateRoot, targetName)
 	if err != nil {
 		return false, err
 	}
@@ -160,7 +218,7 @@ func realKeycloakCurrentSeriesProbe(m application.Manifest, source observability
 		return false, err
 	}
 	return queryKeycloakCurrentSeries(
-		context.Background(),
+		ctx,
 		client,
 		endpoint,
 		keycloakIdentityRequestRateQueryForSourceID(source.ID),

@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -701,17 +702,19 @@ func persesPanelJSON(entry PersesPanelCatalogEntry) ([]byte, error) {
 // configured_unverified status therefore stays unavailable even when the
 // Keycloak signal itself matches.
 //
-// This convenience form resolves the identity witness itself. A caller that
-// reports MORE THAN ONE face derived from the identity witness (the
-// database_dashboards availability map AND the identity_dashboard_eligible
-// gate) must resolve it EXACTLY ONCE per status run and pass that single
+// This convenience form resolves the identity witness itself, but ONLY for a
+// selected, verified Perses surface under an authenticated operator (review PR
+// #1855 MAJOR 2 — see IdentityDashboardWitnessAuthorizedForStatus); any other
+// shape resolves the zero witness without a live query, and ctx bounds the
+// witness's live query. A caller reporting MORE THAN ONE identity-derived face
+// must resolve the witness EXACTLY ONCE per status run and pass that single
 // instance to PersesDashboardAvailabilityWithWitness and
 // IdentityDashboardEligible: the witness carries a live query, so resolving it
 // once per face could observe a state change between the two queries and make
 // the two public fields contradict each other (review PR #1855 MAJOR).
-func PersesDashboardAvailabilityAt(m application.Manifest, targetStateRoot, targetName string, persesStatus *capability.PersesStatus) map[string]PersesDashboardAvailabilityEntry {
+func PersesDashboardAvailabilityAt(ctx context.Context, m application.Manifest, targetStateRoot, targetName string, persesStatus *capability.PersesStatus) map[string]PersesDashboardAvailabilityEntry {
 	return PersesDashboardAvailabilityWithWitness(m, targetStateRoot, targetName, persesStatus,
-		identitySelectionWitness(m, targetStateRoot, targetName))
+		identityDashboardSelectionWitnessForStatus(ctx, m, targetStateRoot, targetName, persesStatus))
 }
 
 // PersesDashboardAvailabilityWithWitness is PersesDashboardAvailabilityAt with
