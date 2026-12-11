@@ -84,7 +84,7 @@ func envWizardShow(ctx context.Context, args []string, out, errOut io.Writer) er
 	filtered, _, err := parseReadOutputArgs(args, "env show")
 	if err != nil {
 		return err
-}
+	}
 	target, envName, err := resolveEnvSelectionFiltered(filtered)
 	if err != nil {
 		return err
