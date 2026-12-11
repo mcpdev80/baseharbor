@@ -71,6 +71,19 @@ starts the lifecycle.
 | `baha app update` | Update supported application source/state |
 | `baha app destroy NAME` | Remove one application and its owned resources |
 
+### `baha app pull`
+
+`baha app pull` is the unified guided path for updating a Git-backed application's source. It selects repository or local sources by component with `-c COMPONENT[,COMPONENT...]` and pulls each selected source as a strict fast-forward to its upstream. The working tree must be clean: a dirty, ahead or diverged source blocks that source without touching the others. `--check` previews the pull plan without changing source, and `--up` brings the application up using the same `baha app up` operation only after every selected source pulled successfully.
+
+```bash
+baha app pull --up
+baha app pull -c api --check
+```
+
+Non-interactive use treats a blocker as an actionable error rather than a prompt, and the command never prints secret values.
+
+`baha app pull` supersedes the legacy `baha workspace update`. Both fetch with native Git and update clean branches with a configured upstream only when a strict fast-forward is possible; `baha workspace update` operates on the workspace mapping, while `baha app pull` pulls the application's Git repository as a whole. Their fast-forward-only behavior is the same: BaseHarbor never stashes, resets, switches branches, rebases, merges divergent history or resolves conflicts.
+
 ## Operations
 
 Application operations also include:
