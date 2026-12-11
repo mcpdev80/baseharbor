@@ -2213,6 +2213,57 @@
       ]
     },
     {
+      "id": "source.cmd.baha.env.wizard.test",
+      "path": "cmd/baha/env_wizard_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestCLIEnvNewCreatesIdentity",
+        "TestCLIEnvNewNoInputRequiresName",
+        "TestCLIEnvNewBrownfieldReusesIdentity",
+        "TestCLIEnvEditPreservesIdentity",
+        "TestCLIEnvEditNoInputRequiresNewName",
+        "TestCLIEnvShowReportsIdentity",
+        "TestCLIEnvDeleteIsAliasForDestroy"
+      ]
+    },
+    {
+      "id": "source.cmd.baha.app.setup.env.test",
+      "path": "cmd/baha/app_setup_env_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestAppSetupEnvAttachCreatesEnvironment",
+        "TestAppSetupEnvDetachRemovesAssociation",
+        "TestAppSetupEnvJSONOutput",
+        "TestAppSetupEnvResultStructure"
+      ]
+    },
+    {
+      "id": "source.internal.deployment.environment.lifecycle.test",
+      "path": "internal/deployment/environment_lifecycle_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestCreateEnvironmentAllocatesIdentity",
+        "TestCreateEnvironmentBrownfieldReusesIdentity",
+        "TestEditEnvironmentPreservesIdentity",
+        "TestEditEnvironmentEmptyNameReturnsCurrent",
+        "TestEditEnvironmentSameNameReturnsCurrent",
+        "TestEnvironmentExists",
+        "TestEditEnvironmentInvalidNameFails"
+      ]
+    },
+    {
       "id": "cmd.baha.application_lifecycle_lock_test",
       "path": "cmd/baha/application_lifecycle_lock_test.go",
       "runtime_specific": true,
