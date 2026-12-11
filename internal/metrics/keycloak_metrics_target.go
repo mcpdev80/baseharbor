@@ -62,9 +62,18 @@ func keycloakTargetMetricSource(m application.Manifest, placement capability.Pro
 		return observability.SignalSource{}, false, errors.New("keycloak witness: unresolved Target network or state root")
 	}
 	expectedID := keycloakMetricsRegistrationIDAt(m, placement, targetStateRoot, targetName)
-	expectedProject, ok := strings.CutPrefix(expectedID, string(capability.ProviderKeycloak)+":")
-	if !ok || strings.TrimSpace(expectedProject) == "" {
-		return observability.SignalSource{}, false, errors.New("keycloak witness: unresolved registration project")
+	expectedScoped, ok := strings.CutPrefix(expectedID, string(capability.ProviderKeycloak)+":")
+	if !ok || strings.TrimSpace(expectedScoped) == "" {
+		return observability.SignalSource{}, false, errors.New("keycloak witness: unresolved registration identity")
+	}
+	// The Target-injective ID grammar "keycloak:<project>@<target>" (review
+	// 20cb0051 P1): the record's runtime:// project half is the BARE
+	// installation project, and the "@<target>" suffix scopes the ID to the
+	// witnessed Target — a mismatching suffix means the registry does not
+	// carry this Target's identity and fails closed.
+	expectedProject, expectedIDTarget, ok := strings.Cut(expectedScoped, "@")
+	if !ok || strings.TrimSpace(expectedProject) == "" || expectedIDTarget != targetName {
+		return observability.SignalSource{}, false, errors.New("keycloak witness: unresolved Target-scoped registration identity")
 	}
 	expectedSignal, err := keycloakNativeMetricsSignal()
 	if err != nil {

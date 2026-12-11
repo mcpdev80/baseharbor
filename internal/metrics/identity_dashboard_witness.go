@@ -1,8 +1,10 @@
 package metrics
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -33,11 +35,16 @@ func IdentityDashboardWitnessAt(m application.Manifest, placement capability.Pro
 //     this Target. An external OIDC placement fails closed — the identity
 //     dashboard realizes the BaseHarbor-owned provider, never an external
 //     reference.
-//   - metricPresent / metricCurrent: a real Keycloak native metrics signal
-//     registered for THIS concrete Target in the observability signal registry.
-//     The signal is bound to this concrete Target (see
-//     keycloakMetricsRegistrationIDAt) so a foreign Target's signal on the same
-//     sharing boundary cannot forge it.
+//   - metricPresent: a real Keycloak native metrics signal registered for
+//     THIS concrete Target in the observability signal registry. The signal
+//     is bound to this concrete Target (see keycloakMetricsRegistrationIDAt)
+//     so a foreign Target's signal on the same sharing boundary cannot forge
+//     it.
+//   - metricCurrent: real CURRENT evidence for that concrete Target's
+//     concrete source — the materialized Prometheus backend must answer the
+//     source's Keycloak series NOW (keycloakCurrentSeriesProbe, review
+//     20cb0051 P1). A stale, missing or unreachable series fails closed even
+//     when the registry record stands.
 func identityDashboardWitnessAt(m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) capability.IdentitySelectionWitness {
 	witness := capability.NewIdentitySelectionWitness(false, false, false, false)
 
@@ -65,39 +72,101 @@ func identityDashboardWitnessAt(m application.Manifest, placement capability.Pro
 // signal registered for this concrete Target satisfies the integration
 // descriptor. An obsolete key, non-native exporter, foreign Target or ambiguous
 // record fails closed.
+//
+// The two flags carry DIFFERENT evidence (review 20cb0051 P1): MetricPresent
+// is the registry record for this exact Target; MetricCurrent ADDITIONALLY
+// requires real CURRENT evidence — the concrete Target's concrete Keycloak
+// source series must be answered NOW by the materialized Prometheus backend
+// (keycloakCurrentSeriesProbe). Deriving both from `source.ID != ""` (the
+// former shape) let an old or no-longer-successful Keycloak scrape stay
+// eligible: the Perses status probe verifies the INFRASTRUCTURE panels, never
+// the Keycloak query, so status and export could report the identity
+// dashboard available although its own signal is not currently answered.
+// Missing (no record), stale (no current answer or a probe error) and foreign
+// (another Target's record never resolves here) series all fail closed.
 func keycloakMetricSignals(m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) (metricPresent, metricCurrent bool) {
 	source, found, err := keycloakTargetMetricSource(m, placement, targetStateRoot, targetName)
 	if err != nil || !found {
 		return false, false
 	}
-	return source.ID != "", source.ID != ""
+	if source.ID == "" {
+		return false, false
+	}
+	current, err := keycloakCurrentSeriesProbe(m, source)
+	if err != nil || !current {
+		return true, false
+	}
+	return true, true
+}
+
+// keycloakCurrentSeriesProbe is the live-evidence seam for MetricCurrent: it
+// answers whether the concrete Target's concrete Keycloak source series is
+// CURRENTLY answered by the materialized Prometheus backend. The default runs
+// the real per-target query (realKeycloakCurrentSeriesProbe); tests script the
+// answer so a stale/missing backend stays deterministic and fail-closed.
+var keycloakCurrentSeriesProbe = realKeycloakCurrentSeriesProbe
+
+// realKeycloakCurrentSeriesProbe resolves the manifest's materialized
+// Prometheus endpoint and authenticated management client EXACTLY like the
+// status probe path (persesStatusProbeOnce) and asks the backend whether this
+// source's Keycloak series is up RIGHT NOW. Every failure (no materialized
+// endpoint, no authorized client, transport error, HTTP error, no current
+// series) resolves to (false, error) or (false, nil) — never to a cached or
+// assumed "current": an old or no-longer-successful scrape must fail closed
+// (review 20cb0051 P1).
+func realKeycloakCurrentSeriesProbe(m application.Manifest, source observability.SignalSource) (bool, error) {
+	files, endpoint, err := persesPrometheusDatasourceEndpoint(m)
+	if err != nil {
+		return false, err
+	}
+	client, err := providerHTTPClient(m, files)
+	if err != nil {
+		return false, err
+	}
+	return queryUp(context.Background(), client, endpoint, keycloakCurrencyQuery(source.ID))
+}
+
+// keycloakCurrencyQuery is the per-source currency query: the Keycloak
+// scrape target of THIS EXACT source (the baseharbor_source label file_sd
+// projects from the source ID, prometheus_files.go targetGroupPayload) under
+// the real provider job. It is scoped to the concrete Target's concrete
+// source, so a foreign Target's or a foreign application's series can never
+// answer it; queryUp resolves "answered" as the established per-panel
+// contract (a result value of 1: the source's target is currently up).
+func keycloakCurrencyQuery(sourceID string) string {
+	return `max(up{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source=` + strconv.Quote(sourceID) + `})`
 }
 
 // keycloakMetricsRegistrationIDAt returns the registry identity the witness
 // expects the native keycloak-metrics signal under. Per the 0428-1707
 // scoping the registration id is "<provider>:<project>" (disjoint from the
-// legacy literal "keycloak-metrics"): the producer's id is "keycloak:" +
-// files.Project — the Target's shared identity installation project
-// (identityprovider keycloakStateIdentity → runtime
+// legacy literal "keycloak-metrics"), and per review 20cb0051 P1 it carries
+// the RAW validated Target name as a Target-injective "@<target>" suffix:
+// the producer's id is "keycloak:" + files.Project + "@" + <target>
+// (identityprovider keycloakRegistrationID) — the Target's shared identity
+// installation project (identityprovider keycloakStateIdentity → runtime
 // TargetInstallationProject(namespace), i.e. SharedProjectName("<target>-
 // core")) for the shared placement, and the application canonical project
-// for the application placement. The witness derives the same grammar from
+// for the application placement. The project half alone is NOT collision-
+// free (projectToken maps dots to hyphens: "a.b" and "a-b" collapse to one
+// project), so the witness derives the identical Target-scoped grammar from
 // the validated Target name; a name or root that does not resolve yields ""
 // and keycloakMetricSignals fails closed (see the expectedID == "" guard
-// above). The id itself is project-scoped and NOT the per-Target binding:
-// Target attribution is asserted in keycloakMetricSignals on the record's
-// Network (target-scoped lookup scope) AND the injective state-root
+// above). The id itself is Target-scoped by the suffix; the record's
+// attribution is additionally asserted in keycloakMetricSignals on the
+// record's Network (target-scoped lookup scope) AND the injective state-root
 // attribution token in the record's canonical runtime Target (w267 HOLD
-// 7192567805, CHANGES 7194027071 / 7196719214).
+// 7192567805, CHANGES 7194027071 / 7196719214, review 20cb0051 P1).
 func keycloakMetricsRegistrationIDAt(m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) string {
 	if err := deployment.ValidateTargetName(targetName); err != nil {
 		return ""
 	}
+	var project string
 	switch placement.Scope {
 	case capability.ScopeShared:
 		// The producer registers under the Target's installation project
 		// (identityprovider keycloakStateIdentity's shared branch).
-		return string(capability.ProviderKeycloak) + ":" + bhruntime.TargetInstallationProject(targetName)
+		project = bhruntime.TargetInstallationProject(targetName)
 	case capability.ScopeApplication:
 		// The app-scoped Keycloak installation registers under the OWNING
 		// application's canonical project whose Target token is the
@@ -109,10 +178,14 @@ func keycloakMetricsRegistrationIDAt(m application.Manifest, placement capabilit
 		// status face (cmd/baha/app_status_result.go passes
 		// resolved.Target.Name), which is where this placement's producer
 		// runs.
-		return string(capability.ProviderKeycloak) + ":" + bhruntime.ApplicationProjectName(targetName, m.Name+"-identity", m.Environment)
+		project = bhruntime.ApplicationProjectName(targetName, m.Name+"-identity", m.Environment)
 	default:
 		return ""
 	}
+	if strings.TrimSpace(project) == "" {
+		return ""
+	}
+	return string(capability.ProviderKeycloak) + ":" + project + "@" + targetName
 }
 
 // keycloakTargetConsumerNetwork derives the identity consumer network the

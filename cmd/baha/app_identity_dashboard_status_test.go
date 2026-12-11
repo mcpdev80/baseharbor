@@ -81,7 +81,7 @@ func identityDashboardStatusProbe(t *testing.T, ctx context.Context, perses bool
 		class = observability.SourceApplicationProvider
 	}
 	if err := observability.RegisterProviderSignals(observability.ProviderSignalRegistration{
-		ID:               "keycloak:" + project,
+		ID:               "keycloak:" + project + "@" + target.Name,
 		Descriptor:       capability.KeycloakIntegration,
 		Class:            class,
 		Scope:            placement.Scope,

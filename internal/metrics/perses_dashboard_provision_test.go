@@ -32,6 +32,7 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", state)
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
 	t.Setenv(application.ProviderSharingBoundaryEnv(capability.ProviderKeycloak), "core")
+	stubKeycloakCurrentEvidence(t, true, nil)
 	const targetName = "docker-dev"
 	targetStateRoot, err := deployment.TargetStateRoot(targetName)
 	if err != nil {
@@ -54,7 +55,7 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	// the production record shape used by export and status.
 	originalProbe := persesBackendProbe
 	t.Cleanup(func() { persesBackendProbe = originalProbe })
-	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
+	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return verifiedPersesInfraProbe{}, nil }
 	ownProject := bhruntime.TargetInstallationProject(targetName)
 	foreignProject := bhruntime.TargetInstallationProject("other-dev")
 	foreignStateRoot, err := deployment.TargetStateRoot("other-dev")
@@ -73,7 +74,7 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	persesMaterializeProvider(t, m, persesProviderSource("tempo:runtime", capability.ProviderTempo))
 	ownSourceID := keycloakMetricsSourceID(m, targetStateRoot, targetName)
 	foreignSourceID := keycloakMetricsSourceID(foreign, foreignStateRoot, "other-dev")
-	if ownSourceID != "keycloak:"+ownProject || foreignSourceID != "keycloak:"+foreignProject || ownSourceID == foreignSourceID {
+	if ownSourceID != "keycloak:"+ownProject+"@"+targetName || foreignSourceID != "keycloak:"+foreignProject+"@other-dev" || ownSourceID == foreignSourceID {
 		t.Fatalf("resolved Keycloak source IDs = own %q foreign %q, want target-owned IDs", ownSourceID, foreignSourceID)
 	}
 
@@ -173,6 +174,7 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 func TestPersesDashboardAvailabilityRequiresVerifiedPerses(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("BASEHARBOR_TARGET", "")
+	stubKeycloakCurrentEvidence(t, true, nil)
 	const targetName = "docker-dev"
 	targetStateRoot, err := deployment.TargetStateRoot(targetName)
 	if err != nil {
@@ -276,7 +278,7 @@ func TestKeycloakProducerTargetResolvesForExportAndFileSD(t *testing.T) {
 	project := bhruntime.TargetInstallationProject(targetName)
 	seedKeycloakMetricsSourceForTarget(t, m.Name, project, targetStateRoot, targetName)
 
-	wantID := "keycloak:" + project
+	wantID := "keycloak:" + project + "@" + targetName
 	if got := keycloakMetricsSourceID(m, targetStateRoot, targetName); got != wantID {
 		t.Fatalf("export source reducer = %q, want producer record %q", got, wantID)
 	}
@@ -340,7 +342,7 @@ func TestKeycloakMetricsSourceIDSelectsSameAppAcrossTargets(t *testing.T) {
 
 	firstID := keycloakMetricsSourceID(m, firstRoot, "docker-dev")
 	secondID := keycloakMetricsSourceID(m, secondRoot, "other-dev")
-	if firstID != "keycloak:"+firstProject || secondID != "keycloak:"+secondProject || firstID == secondID {
+	if firstID != "keycloak:"+firstProject+"@docker-dev" || secondID != "keycloak:"+secondProject+"@other-dev" || firstID == secondID {
 		t.Fatalf("source IDs = first %q second %q, want distinct Target-bound IDs", firstID, secondID)
 	}
 	firstQuery := keycloakIdentityRequestRateQuery(m, firstRoot, "docker-dev")
@@ -359,6 +361,7 @@ func TestPersesDashboardProvisionForeignTargetWitnessWritesNothing(t *testing.T)
 	t.Setenv("BASEHARBOR_STATE_DIR", state)
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
 	t.Setenv(application.ProviderSharingBoundaryEnv(capability.ProviderKeycloak), "core")
+	stubKeycloakCurrentEvidence(t, true, nil)
 	const targetName = "docker-dev"
 	if _, err := deployment.TargetStateRoot(targetName); err != nil {
 		t.Fatalf("resolve target state root: %v", err)
@@ -378,7 +381,7 @@ func TestPersesDashboardProvisionForeignTargetWitnessWritesNothing(t *testing.T)
 
 	originalProbe := persesBackendProbe
 	t.Cleanup(func() { persesBackendProbe = originalProbe })
-	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
+	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return verifiedPersesInfraProbe{}, nil }
 	seedKeycloakMetricsSourceForTarget(
 		t,
 		m.Name,
@@ -415,7 +418,7 @@ func TestPersesDashboardProvisionWithoutIdentityWitnessWritesNothing(t *testing.
 		persesBackendProbe = originalProbe
 		identitySelectionWitness = originalWitness
 	})
-	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
+	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return verifiedPersesInfraProbe{}, nil }
 	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, false)
 	}
@@ -460,7 +463,7 @@ func TestPersesDashboardProvisionDeselectedWritesNothing(t *testing.T) {
 		persesBackendProbe = originalProbe
 		identitySelectionWitness = originalWitness
 	})
-	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
+	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return verifiedPersesInfraProbe{}, nil }
 	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, true)
 	}
@@ -506,7 +509,7 @@ func TestPersesDashboardProvisionUnverifiedWritesNothing(t *testing.T) {
 	})
 	// "unverified" probe: every panel series answers no rows, so the surface
 	// never reports verified and exports nothing.
-	persesBackendProbe = func() persesInfraProbe { return unavailablePersesInfraProbe{} }
+	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return unavailablePersesInfraProbe{}, nil }
 	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, true)
 	}
@@ -516,6 +519,209 @@ func TestPersesDashboardProvisionUnverifiedWritesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(staleDir, "prometheus-targets.json")); !os.IsNotExist(err) {
 		t.Fatalf("unverified surface must clear stale dashboard, file still present: %v", err)
+	}
+}
+
+// TestPersesDashboardProvisionRealProbeWithoutStubFailsClosed is the
+// review-20cb0051 P1 regression: the lifecycle's REAL probe seam, NOT stubbed,
+// must never crash the production provision path. The former
+// realPersesBackendProbe returned a zero-value httpClientSeriesProbe with a
+// NIL client: once the fail-closed build gates passed (materialized provider +
+// authorized sources), the first panel query reached queryUp's client.Do and
+// dereferenced nil inside application.EnsureRuntime; the native test's stub
+// probe hid that shape. The real probe now resolves the manifest's OWN
+// authenticated management client like the status path; a deployment whose
+// service-access identity does not resolve in this process fails closed to the
+// unverified verdict (stale projection removed, nothing exported) — never a
+// panic, never a silent export.
+func TestPersesDashboardProvisionRealProbeWithoutStubFailsClosed(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", state)
+	t.Setenv(application.MetricsEnabledEnv, "true")
+	m := application.New("perses-real-probe", "dev", true, false, false)
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = true
+	m.Services.Identity = true
+	runtimeDir := filepath.Join(state, m.Name, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// The REAL probe seam — no stub. The old nil-client probe panicked on the
+	// first panel query for exactly this shape (materialized provider, no
+	// resolvable service-access identity in this process).
+	originalProbe := persesBackendProbe
+	t.Cleanup(func() { persesBackendProbe = originalProbe })
+	persesBackendProbe = realPersesBackendProbe
+
+	// A materialized Prometheus provider: the fail-closed build gates pass and
+	// the OLD probe would have reached queryUp with a nil client here.
+	persesMaterializeProvider(t, m, persesProviderSource("tempo:runtime", capability.ProviderTempo))
+
+	// A stale dashboard from a previous export must be torn down, never left
+	// behind an unverified surface.
+	root := datasourceProjectionRoot(runtimeDir)
+	staleDir := filepath.Join(root, persesDatasourceProvisioningDir, persesDashboardProvisioningFolder)
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stalePath := filepath.Join(staleDir, "keycloak-identity.json")
+	if err := os.WriteFile(stalePath, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, "docker-dev"); err != nil {
+		t.Fatalf("the real probe must fail closed without crashing the provision path: %v", err)
+	}
+	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {
+		t.Fatalf("the unresolvable real probe must clear the stale projection, stat err = %v", err)
+	}
+}
+
+// TestPersesDashboardProvisionRealProbeWithoutProviderFailsClosed pins the
+// same real seam for the unmaterialized shape: with no Prometheus provider at
+// all, the probe resolution fails closed to the unverified verdict (the
+// status path's endpoint-error mapping) — a controlled teardown, never a
+// panic and never an export.
+func TestPersesDashboardProvisionRealProbeWithoutProviderFailsClosed(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", state)
+	t.Setenv(application.MetricsEnabledEnv, "true")
+	m := application.New("perses-real-probe-nodata", "dev", true, false, false)
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = true
+	m.Services.Identity = true
+	runtimeDir := filepath.Join(state, m.Name, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	originalProbe := persesBackendProbe
+	t.Cleanup(func() { persesBackendProbe = originalProbe })
+	persesBackendProbe = realPersesBackendProbe
+
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, "docker-dev"); err != nil {
+		t.Fatalf("the real probe without a materialized provider must fail closed: %v", err)
+	}
+	dir := filepath.Join(datasourceProjectionRoot(runtimeDir), persesDatasourceProvisioningDir, persesDashboardProvisioningFolder)
+	if _, err := os.ReadDir(dir); !os.IsNotExist(err) {
+		t.Fatalf("the unverified real-probe surface must not provision any dashboard, read err = %v", err)
+	}
+}
+
+// TestPersesDashboardAvailabilityStaleEvidenceUnavailable is the review-20cb0051
+// P1 status-face regression: even with a VERIFIED Perses surface and the
+// Target's registry record standing, a Keycloak series that is not CURRENTLY
+// answered (stale or unreachable) must report the identity dashboard
+// unavailable — status may never claim an available identity dashboard whose
+// own signal is not currently answered.
+func TestPersesDashboardAvailabilityStaleEvidenceUnavailable(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("BASEHARBOR_TARGET", "")
+	stubKeycloakCurrentEvidence(t, false, nil)
+	const targetName = "docker-dev"
+	targetStateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	m := manifestForIdentityDashboardWitness("perses-stale-evidence", "perses-stale-evidence")
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve identity placement: %v", err)
+	}
+	project := bhruntime.TargetInstallationProject(targetName)
+	seedKeycloakMetricsSourceForPlacement(t, m.Name, project, targetStateRoot, targetName, placement)
+	// The premise: the registry record stands (present) but is not current.
+	witness := IdentityDashboardWitnessAt(m, placement, targetStateRoot, targetName)
+	if !witness.MetricPresent || witness.MetricCurrent {
+		t.Fatalf("test premise: the record must be present but not current, got %+v", witness)
+	}
+	verified := capability.PersesStatusVerified
+	entry := PersesDashboardAvailabilityAt(m, targetStateRoot, targetName, &verified)["keycloak-identity"]
+	if entry.Available != PersesDashboardUnavailable {
+		t.Fatalf("a verified Perses surface with a stale Keycloak series must report the identity dashboard unavailable, got %+v", entry)
+	}
+}
+
+// TestPersesDashboardAvailabilityForeignTargetUnavailable is the review-20cb0051
+// P1 foreign-series status regression: a verified Perses surface with ONLY a
+// foreign Target's Keycloak record must report the identity dashboard
+// unavailable — a foreign series never answers this Target's gate, on the
+// status face as much as on the export face.
+func TestPersesDashboardAvailabilityForeignTargetUnavailable(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("BASEHARBOR_TARGET", "")
+	stubKeycloakCurrentEvidence(t, true, nil)
+	const targetName = "docker-dev"
+	targetStateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	foreignRoot, err := deployment.TargetStateRoot("other-dev")
+	if err != nil {
+		t.Fatalf("resolve foreign target state root: %v", err)
+	}
+	m := manifestForIdentityDashboardWitness("perses-foreign-evidence", "perses-foreign-evidence")
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve identity placement: %v", err)
+	}
+	// ONLY the foreign Target's record exists in the registry.
+	seedKeycloakMetricsSourceForPlacement(t, m.Name, bhruntime.TargetInstallationProject("other-dev"), foreignRoot, "other-dev", placement)
+	verified := capability.PersesStatusVerified
+	entry := PersesDashboardAvailabilityAt(m, targetStateRoot, targetName, &verified)["keycloak-identity"]
+	if entry.Available != PersesDashboardUnavailable {
+		t.Fatalf("a foreign Target's Keycloak record must not make the identity dashboard available, got %+v", entry)
+	}
+}
+
+// TestPersesDashboardProvisionStaleEvidenceExportsNothing is the review-20cb0051
+// P1 export-face regression: the verified probe and the standing registry
+// record are not enough — when the concrete source's Keycloak series is not
+// CURRENTLY answered, the lifecycle must not export the identity dashboard
+// and must clear a stale one.
+func TestPersesDashboardProvisionStaleEvidenceExportsNothing(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", state)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+	t.Setenv(application.ProviderSharingBoundaryEnv(capability.ProviderKeycloak), "core")
+	stubKeycloakCurrentEvidence(t, false, nil)
+	const targetName = "docker-dev"
+	targetStateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	m := application.New("perses-stale-export", "dev", true, false, false)
+	m.Services.ObservabilityManagementUI = true
+	m.Services.Perses = true
+	m.Services.Identity = true
+	runtimeDir := filepath.Join(state, m.Name, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A stale dashboard from a previous export must be cleared, never left
+	// behind an unverified signal.
+	root := datasourceProjectionRoot(runtimeDir)
+	staleDir := filepath.Join(root, persesDatasourceProvisioningDir, persesDashboardProvisioningFolder)
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stalePath := filepath.Join(staleDir, "keycloak-identity.json")
+	if err := os.WriteFile(stalePath, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	originalProbe := persesBackendProbe
+	t.Cleanup(func() { persesBackendProbe = originalProbe })
+	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return verifiedPersesInfraProbe{}, nil }
+	seedKeycloakMetricsSourceForTarget(t, m.Name, bhruntime.TargetInstallationProject(targetName), targetStateRoot, targetName)
+	persesMaterializeProvider(t, m, persesProviderSource("tempo:runtime", capability.ProviderTempo))
+
+	if err := persesDashboardProvisionForLifecycle(m, runtimeDir, targetName); err != nil {
+		t.Fatalf("persesDashboardProvisionForLifecycle: %v", err)
+	}
+	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {
+		t.Fatalf("a stale identity dashboard must not survive a stale-evidence run, stat err = %v", err)
 	}
 }
 

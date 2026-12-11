@@ -95,7 +95,19 @@ func persesDashboardProvisionForLifecycle(m application.Manifest, runtimeDir, na
 	// validation alone cannot promote it (the verified-only predicate in
 	// perses_selection.go stays untouched). The dashboards subfolder is removed
 	// so a previously-verified surface that now stands silent exports nothing.
-	status := persesBackendAnswersStatusWithProbe(context.Background(), m, persesBackendProbe())
+	//
+	// The probe resolves its authenticated provider HTTP client from THIS
+	// manifest (review 20cb0051 P1): a probe that cannot be resolved — no
+	// materialized Prometheus endpoint, no authorized client — is the SAME
+	// controlled unverified verdict the status path maps an endpoint error to
+	// (perses_backend_status.go): the projection is torn down and no dashboard
+	// is exported. It is never a nil-client probe that panics on the first
+	// panel query inside the production provision path.
+	probe, err := persesBackendProbe(m)
+	if err != nil {
+		return removePersesDashboardProjection(root)
+	}
+	status := persesBackendAnswersStatusWithProbe(context.Background(), m, probe)
 	if status == nil || *status != capability.PersesStatusVerified {
 		return removePersesDashboardProjection(root)
 	}
@@ -259,10 +271,15 @@ func writePersesDashboardFile(path string, data []byte) error {
 }
 
 // persesBackendProbe is the lifecycle-visible seam to the per-target Perses
-// backend probe of the metrics package. It defaults to the real HTTP series
-// probe; tests override it with a stub that answers "verified" (or not) without
-// a live backend, so the export gate is deterministic and probe-observable.
-var persesBackendProbe func() persesInfraProbe = realPersesBackendProbe
+// backend probe of the metrics package. It takes the resolved manifest because
+// the real probe must resolve the manifest's own materialized endpoint and
+// authenticated provider HTTP client (review 20cb0051 P1). It defaults to the
+// real HTTP series probe; tests override it with a stub that answers
+// "verified" (or not) without a live backend, so the export gate is
+// deterministic and probe-observable. A non-nil error is a controlled
+// probe-resolution failure: the lifecycle treats it exactly like an
+// unverified surface (tear the projection down, export nothing).
+var persesBackendProbe func(m application.Manifest) (persesInfraProbe, error) = realPersesBackendProbe
 
 // RegisterPersesDashboardProvisioner registers the metrics-side dashboard
 // provisioner with the application lifecycle seam (0428-181). It is called once
@@ -295,11 +312,27 @@ func datasourceProjectionRoot(runtimeDir string) string {
 	return filepath.Join(filepath.Dir(filepath.Clean(runtimeDir)), filepath.FromSlash(application.PersesDatasourceRelativeRoot))
 }
 
-// realPersesBackendProbe is the production per-target Perses backend probe: the
-// HTTP series probe over the package's management TLS client. It is the only
-// real probe this package runs, mirroring the datasource verify lane.
-func realPersesBackendProbe() persesInfraProbe {
-	return httpClientSeriesProbe{}
+// realPersesBackendProbe is the production per-target Perses backend probe:
+// the HTTP series probe over the manifest's OWN authenticated management TLS
+// client, resolved exactly like the status path (PersesBackendAnswersStatusNow
+// → persesPrometheusDatasourceEndpoint + providerHTTPClient; review 20cb0051
+// P1). The former zero-value httpClientSeriesProbe{} carried a NIL client: the
+// first panel query reached queryUp's client.Do and crashed the production
+// provision path (application.EnsureRuntime) with a nil-pointer dereference,
+// while the native test's stub probe hid that shape. Resolution failures
+// (unmaterialized endpoint, missing service-access identity) return a
+// controlled error the lifecycle maps to the unverified verdict — never a
+// panic, never an export.
+func realPersesBackendProbe(m application.Manifest) (persesInfraProbe, error) {
+	files, _, err := persesPrometheusDatasourceEndpoint(m)
+	if err != nil {
+		return nil, err
+	}
+	client, err := providerHTTPClient(m, files)
+	if err != nil {
+		return nil, err
+	}
+	return httpClientSeriesProbe{client: client}, nil
 }
 
 // persesKeycloakIdentityDashboard is the Perses-native dashboard that realises

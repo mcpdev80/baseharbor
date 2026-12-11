@@ -132,9 +132,26 @@ func (r *localKeycloakRealization) Apply(ctx context.Context) (KeycloakInstance,
 // without metrics collection keeps every gate fail-closed (no regression of the
 // 080 non-forgeability invariant).
 func (r *localKeycloakRealization) registerKeycloakSignals() error {
+	// Target-injective registration identity (review 20cb0051 P1). The
+	// installation project ALONE is not collision-free: projectToken
+	// normalization maps dots to hyphens (project_names.go), so the valid
+	// Targets "a.b" and "a-b" build the SAME "keycloak:<project>" key — the
+	// second registration replaced the first under a shared owner (losing
+	// the first Target's signal) or was rejected against a foreign owner.
+	// The registration ID therefore carries the RAW validated Target name —
+	// the injective component deployment.TargetStateRoot keys the state-root
+	// directory on and the state-root attribution names (the same Target
+	// identity the metrics witness derives its expected ID from) — so
+	// normalization-colliding Targets keep DISTINCT registry identities,
+	// distinct baseharbor_source scrape labels and distinct dashboard
+	// queries, and both records survive a shared registry.
+	registrationTarget, err := keycloakSignalRegistrationTarget(r.namespace)
+	if err != nil {
+		return err
+	}
 	// Keep each Keycloak project's source distinct in the shared registry.
 	// Other providers include their compose project in the registration ID too.
-	registrationID := "keycloak:" + r.files.Project
+	registrationID := keycloakRegistrationID(r.files.Project, registrationTarget)
 	// w267 CHANGES 7196719214 (PR #1855): the signal's Target carries the
 	// observability registry's canonical attribution grammar
 	// runtime://<project>/<service> (observability.RuntimeTarget — the same
@@ -271,6 +288,35 @@ func keycloakSignalTargetRoot(dataDir string) (string, error) {
 		return "", err
 	}
 	return cleaned, nil
+}
+
+// keycloakSignalRegistrationTarget validates the raw Target name a Keycloak
+// registration identity is keyed on. The realization's namespace IS the
+// resolved Target name at every production call site (cmd/baha app_identity.go
+// passes resolved.Target.Name; app_destroy_lifecycle.go the same), the
+// injective identity deployment.TargetStateRoot keys the state-root directory
+// on — unlike the normalized project token it never collapses "a.b" and "a-b"
+// (review 20cb0051 P1). An empty or invalid name fails closed: a registration
+// that cannot name its Target must never book a colliding identity.
+func keycloakSignalRegistrationTarget(namespace string) (string, error) {
+	name := strings.TrimSpace(namespace)
+	if err := deployment.ValidateTargetName(name); err != nil {
+		return "", fmt.Errorf("keycloak metrics registration requires a resolvable target name: %w", err)
+	}
+	return name, nil
+}
+
+// keycloakRegistrationID builds the Target-injective Keycloak registration
+// identity "keycloak:<project>@<target>". The "@<target>" suffix is the
+// collision separator the normalized project grammar lacks: the metrics
+// witness derives the identical grammar (internal/metrics
+// keycloakMetricsRegistrationIDAt), the record's baseharbor_source scrape
+// label and the identity dashboard query all carry the same source ID, and
+// the legacy migration converges a caller's own record onto exactly this ID.
+// The suffix is disjoint from the migrated-legacy "<provider>:<project>:<id>"
+// grammar (no further colon) and from the runtime:// Target attribution.
+func keycloakRegistrationID(project, target string) string {
+	return string(capability.ProviderKeycloak) + ":" + strings.TrimSpace(project) + "@" + target
 }
 
 // keycloakSignalAttributedService composes the service half of the

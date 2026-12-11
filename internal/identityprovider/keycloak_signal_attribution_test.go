@@ -44,13 +44,13 @@ func TestKeycloakSignalRegistrationTargetProductionAttribution(t *testing.T) {
 	}
 	var found *observability.SignalSource
 	for i := range sources {
-		if sources[i].ID == "keycloak:"+project && sources[i].Provider == capability.ProviderKeycloak {
+		if sources[i].ID == keycloakMetricsSignalID(project, "docker-dev") && sources[i].Provider == capability.ProviderKeycloak {
 			found = &sources[i]
 			break
 		}
 	}
 	if found == nil {
-		t.Fatalf("producer registered no keycloak metrics record under %q", "keycloak:"+project)
+		t.Fatalf("producer registered no keycloak metrics record under %q", keycloakMetricsSignalID(project, "docker-dev"))
 	}
 	if found.Target == "keycloak:9000" || !strings.HasPrefix(found.Target, "runtime://") {
 		t.Fatalf("production record must carry the canonical runtime:// attribution grammar, got %q", found.Target)
@@ -77,11 +77,17 @@ func TestKeycloakSignalRegistrationTargetProductionAttribution(t *testing.T) {
 }
 
 // TestKeycloakSignalRegistrationDottedCollisionProductionShape is the dotted
-// collision class (w267 CHANGES 7194027071 / 7196719214) at the PRODUCER:
-// the two valid Targets "a.b" and "a-b" collapse to ONE installation project
-// and ONE consumer network (the grammars map dots to hyphens), yet their
-// production records — written through the real producer seam — must carry
-// distinct Target attributions: each names its OWN state root.
+// collision class (w267 CHANGES 7194027071 / 7196719214, review 20cb0051 P1)
+// at the PRODUCER: the two valid Targets "a.b" and "a-b" collapse to ONE
+// installation project and ONE consumer network (the grammars map dots to
+// hyphens), yet BOTH records must survive a shared registry. The former
+// project-only registration ID let the second registration REPLACE the first
+// under a shared owner — the first Target lost its signal — and reading each
+// record immediately after its own registration could never see the loss.
+// The Target-injective registration identity "keycloak:<project>@<target>"
+// separates the two Targets, so both production records — written through the
+// real producer seam — coexist with distinct registry identities, each
+// attributing to its OWN state root.
 func TestKeycloakSignalRegistrationDottedCollisionProductionShape(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	dottedRoot, err := deployment.TargetStateRoot("a.b")
@@ -101,37 +107,61 @@ func TestKeycloakSignalRegistrationDottedCollisionProductionShape(t *testing.T) 
 	}
 	app := keycloakSignalTestApp(t, "alpha", true)
 
-	register := func(target, root string) observability.SignalSource {
+	register := func(target, root string) {
 		t.Helper()
-		project := bhruntime.TargetInstallationProject(target)
 		r := &localKeycloakRealization{
 			app:       app,
 			namespace: target,
 			dataDir:   root,
-			files:     KeycloakFiles{Project: project, ConsumerNetwork: keycloakSignalTestNetwork(t, app, target)},
+			files:     KeycloakFiles{Project: bhruntime.TargetInstallationProject(target), ConsumerNetwork: keycloakSignalTestNetwork(t, app, target)},
 		}
 		if err := r.registerKeycloakSignals(); err != nil {
 			t.Fatalf("register %s: %v", target, err)
 		}
-		sources, err := observability.ListAll()
-		if err != nil {
-			t.Fatalf("ListAll: %v", err)
-		}
-		for _, source := range sources {
-			if source.ID == "keycloak:"+project && source.Provider == capability.ProviderKeycloak && source.OwnerApplication == app.Name {
-				return source
-			}
-		}
-		t.Fatalf("no record registered for %s", target)
-		return observability.SignalSource{}
 	}
 
-	dotted := register("a.b", dottedRoot)
-	hyphen := register("a-b", hyphenRoot)
+	// Register BOTH colliding Targets into the SAME registry BEFORE reading
+	// either record back: the old project-only ID lost the first record to the
+	// second registration, which a read-after-each-registration probe hides.
+	register("a.b", dottedRoot)
+	register("a-b", hyphenRoot)
+
+	sources, err := observability.ListAll()
+	if err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+	byTarget := map[string]observability.SignalSource{}
+	for _, source := range sources {
+		if source.Provider != capability.ProviderKeycloak || source.OwnerApplication != app.Name {
+			continue
+		}
+		for _, target := range []string{"a.b", "a-b"} {
+			if source.ID == keycloakMetricsSignalID(bhruntime.TargetInstallationProject(target), target) {
+				byTarget[target] = source
+			}
+		}
+	}
+	dotted, okDotted := byTarget["a.b"]
+	hyphen, okHyphen := byTarget["a-b"]
+	if !okDotted || !okHyphen {
+		t.Fatalf("both colliding Targets must keep their registry record simultaneously: a.b present=%v a-b present=%v (sources=%#v)", okDotted, okHyphen, sources)
+	}
+	if dotted.ID == hyphen.ID {
+		t.Fatalf("the two production records must carry distinct Target-injective registry identities, both %q", dotted.ID)
+	}
 	if dotted.Target == hyphen.Target {
 		t.Fatalf("the two production records must attribute differently, both %q", dotted.Target)
 	}
-	if dotted.ID != hyphen.ID || dotted.Network != hyphen.Network {
-		t.Fatalf("premise: the colliding names share ID grammar and network; got %q/%q %q/%q", dotted.ID, hyphen.ID, dotted.Network, hyphen.Network)
+	// Each record attributes to its OWN state-root directory name (the
+	// injective Target identity), in the canonical runtime:// grammar.
+	for target, source := range map[string]observability.SignalSource{"a.b": dotted, "a-b": hyphen} {
+		_, service, ok := observability.ParseRuntimeTarget(source.Target)
+		if !ok || !strings.HasPrefix(service, "keycloak@") || !strings.HasSuffix(service, ":9000") {
+			t.Fatalf("record for %q lacks the canonical attributed Target grammar: %q", target, source.Target)
+		}
+		token := strings.TrimSuffix(strings.TrimPrefix(service, "keycloak@"), ":9000")
+		if token != target {
+			t.Fatalf("record for %q attributes to token %q", target, token)
+		}
 	}
 }

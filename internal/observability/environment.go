@@ -171,6 +171,16 @@ func trailingProjectEnvironment(source SignalSource, value string) (string, bool
 		}
 		value = parts[1]
 	}
+	// The Keycloak registration ID carries the Target-injective "@<target>"
+	// suffix (review 20cb0051 P1; identityprovider keycloakRegistrationID):
+	// the environment lives in the PROJECT half of the identity, so the
+	// Target suffix is cut before the environment derivation and the
+	// ID-anchored derivation stays untouched. A validated Target name never
+	// carries "@" (lowercase letters, digits, dots, hyphens only), so the
+	// first "@" of the project segment is unambiguous.
+	if idx := strings.Index(value, "@"); idx >= 0 {
+		value = value[:idx]
+	}
 	app := strings.ToLower(strings.TrimSpace(source.OwnerApplication))
 	if app == "" {
 		// No owning application to anchor on — the project name cannot be tied

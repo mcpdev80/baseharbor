@@ -108,7 +108,7 @@ func TestRegisterKeycloakSignalsPreservesLegacySourceForOwner(t *testing.T) {
 			if appBMetricsEnabled {
 				// appB's registration stands beside appA's migrated entry,
 				// distinct identities.
-				newID := keycloakMetricsSignalID(bravoProject)
+				newID := keycloakMetricsSignalID(bravoProject, "target")
 				if newID == migratedID {
 					t.Fatalf("appA's migrated identity %q collapses onto appB's registration", newID)
 				}
@@ -457,7 +457,7 @@ func TestRegisterKeycloakSignalsCommitsLegacyRebookBeforeRejectingCollision(t *t
 	if err := rA.registerKeycloakSignals(); err != nil {
 		t.Fatalf("register initial scoped owner: %v", err)
 	}
-	scopedID := keycloakMetricsSignalID(projectA)
+	scopedID := keycloakMetricsSignalID(projectA, "target")
 	scopedBefore, err := sourceByIDAndProvider(scopedID, capability.ProviderKeycloak)
 	if err != nil {
 		t.Fatalf("capture scoped owner before collision: %v", err)
@@ -580,7 +580,7 @@ func TestRegisterKeycloakSignalsPreservesCanonicalLegacyOwnerOnCollision(t *test
 	if err != nil {
 		t.Fatalf("ListAll after rejected registration: %v", err)
 	}
-	registrationID := keycloakMetricsSignalID(projectA)
+	registrationID := keycloakMetricsSignalID(projectA, "target")
 	registrationSources := 0
 	for _, source := range sources {
 		if source.ID == registrationID && source.Provider == capability.ProviderKeycloak {

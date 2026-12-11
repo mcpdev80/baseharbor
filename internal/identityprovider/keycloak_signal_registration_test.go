@@ -10,10 +10,13 @@ import (
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
-// keycloakMetricsSignalID is the per-project registry identity for the native
-// OpenMetrics signal declared in capability/reference.go.
-func keycloakMetricsSignalID(project string) string {
-	return "keycloak:" + project
+// keycloakMetricsSignalID is the per-Target registry identity for the native
+// OpenMetrics signal declared in capability/reference.go: the production
+// grammar "keycloak:<project>@<target>" (identityprovider
+// keycloakRegistrationID, review 20cb0051 P1) — the Target-injective suffix
+// keeps normalization-colliding Targets ("a.b" vs "a-b") distinct.
+func keycloakMetricsSignalID(project string, target string) string {
+	return "keycloak:" + project + "@" + target
 }
 
 func keycloakSignalTestApp(t *testing.T, name string, metricsEnabled bool) application.Manifest {
@@ -83,7 +86,7 @@ func TestKeycloakSignalRegistrationRegistersNativeMetricsSignal(t *testing.T) {
 	}
 	found := false
 	for _, source := range sources {
-		if source.Provider != capability.ProviderKeycloak || source.ID != keycloakMetricsSignalID(r.files.Project) {
+		if source.Provider != capability.ProviderKeycloak || source.ID != keycloakMetricsSignalID(r.files.Project, r.namespace) {
 			continue
 		}
 		found = true
@@ -130,8 +133,8 @@ func TestKeycloakSignalRegistrationApplicationScopeEnvironmentIsolation(t *testi
 	if err != nil {
 		t.Fatalf("ListMetrics matching environment: %v", err)
 	}
-	if len(matching) != 1 || matching[0].ID != "keycloak:"+project || matching[0].Network != network {
-		t.Fatalf("matching environment sources = %#v, want one producer record %q on %q", matching, "keycloak:"+project, network)
+	if len(matching) != 1 || matching[0].ID != keycloakMetricsSignalID(project, targetName) || matching[0].Network != network {
+		t.Fatalf("matching environment sources = %#v, want one producer record %q on %q", matching, keycloakMetricsSignalID(project, targetName), network)
 	}
 	foreign, err := observability.ListMetrics(placement, []string{app.Name}, true, true, "prod")
 	if err != nil {
@@ -177,7 +180,7 @@ func TestKeycloakSignalRegistrationFailsClosedWithoutMetrics(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 	for _, source := range sources {
-		if source.Provider == capability.ProviderKeycloak && source.ID == keycloakMetricsSignalID(r.files.Project) {
+		if source.Provider == capability.ProviderKeycloak && source.ID == keycloakMetricsSignalID(r.files.Project, r.namespace) {
 			t.Fatalf("keycloak-metrics signal registered while metrics collection is disabled (fail-closed broken): %#v", source)
 		}
 	}
@@ -236,7 +239,7 @@ func TestKeycloakSignalRegistrationKeepsProjectsDistinct(t *testing.T) {
 		if err != nil {
 			t.Fatalf("List for %s: %v", app.Name, err)
 		}
-		wantID := keycloakMetricsSignalID(projects[i])
+		wantID := keycloakMetricsSignalID(projects[i], "target")
 		if ids[wantID] {
 			t.Fatalf("project IDs unexpectedly collide: %q", wantID)
 		}

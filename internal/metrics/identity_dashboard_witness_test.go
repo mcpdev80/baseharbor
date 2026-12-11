@@ -1,8 +1,10 @@
 package metrics
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -37,7 +39,7 @@ func seedKeycloakMetricsSourceForPlacement(t *testing.T, owner string, project s
 	}
 	network := witnessTargetNetwork(t, owner, targetName, placement)
 	registration := observability.ProviderSignalRegistration{
-		ID:               "keycloak:" + project,
+		ID:               "keycloak:" + project + "@" + targetName,
 		Descriptor:       capability.KeycloakIntegration,
 		Class:            class,
 		Scope:            placement.Scope,
@@ -59,7 +61,7 @@ func seedKeycloakMetricsSourceForPlacement(t *testing.T, owner string, project s
 		t.Fatalf("read back the registered keycloak metrics source: %v", err)
 	}
 	for _, source := range sources {
-		if source.ID == "keycloak:"+project && source.Provider == capability.ProviderKeycloak && source.Kind == observability.SignalMetrics {
+		if source.ID == "keycloak:"+project+"@"+targetName && source.Provider == capability.ProviderKeycloak && source.Kind == observability.SignalMetrics {
 			return source
 		}
 	}
@@ -73,6 +75,22 @@ func seedKeycloakMetricsSourceForPlacement(t *testing.T, owner string, project s
 // state root's directory name = the exact validated Target name.
 func witnessAttributedService(stateRoot string) string {
 	return "keycloak@" + filepath.Base(filepath.Clean(stateRoot)) + ":9000"
+}
+
+// stubKeycloakCurrentEvidence scripts the live-evidence seam (review 20cb0051
+// P1): MetricCurrent now requires a real CURRENT answer for the concrete
+// Target's concrete source, so the witness tests pin that answer
+// deterministically instead of depending on an unreachable backend.
+// current=false (or a non-nil err) models a stale, missing or unreachable
+// series and must fail closed; the default (real) probe stays untouched
+// outside these tests.
+func stubKeycloakCurrentEvidence(t *testing.T, current bool, err error) {
+	t.Helper()
+	original := keycloakCurrentSeriesProbe
+	t.Cleanup(func() { keycloakCurrentSeriesProbe = original })
+	keycloakCurrentSeriesProbe = func(_ application.Manifest, _ observability.SignalSource) (bool, error) {
+		return current, err
+	}
 }
 
 // witnessTargetNetwork uses the producer's network function with the resolved
@@ -114,6 +132,7 @@ func manifestForIdentityDashboardWitness(name, project string) application.Manif
 func TestIdentityDashboardWitnessPositiveMatchesConcreteTarget(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("BASEHARBOR_TARGET", "")
+	stubKeycloakCurrentEvidence(t, true, nil)
 	target := deployment.ResolvedTarget{Name: "docker-dev", RuntimeProvider: "docker"}
 	stateRoot, err := deployment.TargetStateRoot(target.Name)
 	if err != nil || stateRoot == "" {
@@ -149,6 +168,7 @@ func TestIdentityDashboardWitnessPositiveMatchesConcreteTarget(t *testing.T) {
 func TestIdentityDashboardWitnessSharedDefaultIsNotOwnerBound(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("BASEHARBOR_TARGET", "")
+	stubKeycloakCurrentEvidence(t, true, nil)
 	const targetName = "docker-dev"
 	stateRoot, err := deployment.TargetStateRoot(targetName)
 	if err != nil {
@@ -169,8 +189,8 @@ func TestIdentityDashboardWitnessSharedDefaultIsNotOwnerBound(t *testing.T) {
 	if witness := IdentityDashboardWitnessAt(beta, placement, stateRoot, targetName); !witness.NonForgeableAvailable() {
 		t.Fatalf("shared Target signal owned by alpha must remain available to beta, got %+v", witness)
 	}
-	if got := keycloakMetricsSourceID(beta, stateRoot, targetName); got != "keycloak:"+project {
-		t.Fatalf("beta source ID = %q, want shared Target source %q", got, "keycloak:"+project)
+	if got := keycloakMetricsSourceID(beta, stateRoot, targetName); got != "keycloak:"+project+"@"+targetName {
+		t.Fatalf("beta source ID = %q, want shared Target source %q", got, "keycloak:"+project+"@"+targetName)
 	}
 }
 
@@ -180,6 +200,7 @@ func TestIdentityDashboardWitnessApplicationScopeUsesOwnerAndNetwork(t *testing.
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("BASEHARBOR_TARGET", "")
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeApplication))
+	stubKeycloakCurrentEvidence(t, true, nil)
 	const targetName = "docker-dev"
 	stateRoot, err := deployment.TargetStateRoot(targetName)
 	if err != nil {
@@ -218,6 +239,7 @@ func TestIdentityDashboardWitnessApplicationScopeUsesOwnerAndNetwork(t *testing.
 func TestIdentityDashboardWitnessTwoValidTargetsIsolation(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("BASEHARBOR_TARGET", "")
+	stubKeycloakCurrentEvidence(t, true, nil)
 
 	owner := "identity-provider"
 	realRoot, err := deployment.TargetStateRoot("docker-dev")
@@ -279,6 +301,12 @@ func TestIdentityDashboardWitnessTwoValidTargetsIsolation(t *testing.T) {
 func TestIdentityDashboardWitnessTwoValidDottedTargetsIsolation(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("BASEHARBOR_TARGET", "")
+	// The shared placement axes the seeds register under, so the production
+	// placement resolver (used by keycloakMetricsSourceID) agrees with the
+	// explicit placement the witness is asked with.
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+	t.Setenv(application.ProviderSharingBoundaryEnv(capability.ProviderKeycloak), "core")
+	stubKeycloakCurrentEvidence(t, true, nil)
 
 	owner := "identity-provider"
 	dottedRoot, err := deployment.TargetStateRoot("a.b")
@@ -313,7 +341,7 @@ func TestIdentityDashboardWitnessTwoValidDottedTargetsIsolation(t *testing.T) {
 	m := manifestForIdentityDashboardWitness(owner, owner)
 
 	// The FOREIGN Target ("a-b") registers its signal: same installation-
-	// project ID grammar, same endpoint, colliding plain network. It must
+	// project grammar, same endpoint, colliding plain network. It must
 	// NOT make the dotted Target eligible.
 	seedKeycloakMetricsSourceForTarget(t, owner, bhruntime.TargetInstallationProject("a-b"), hyphenRoot, "a-b")
 	if w := IdentityDashboardWitnessAt(m, placement, dottedRoot, "a.b"); w.NonForgeableAvailable() {
@@ -324,6 +352,21 @@ func TestIdentityDashboardWitnessTwoValidDottedTargetsIsolation(t *testing.T) {
 	seedKeycloakMetricsSourceForTarget(t, owner, bhruntime.TargetInstallationProject("a.b"), dottedRoot, "a.b")
 	if w := IdentityDashboardWitnessAt(m, placement, dottedRoot, "a.b"); !w.NonForgeableAvailable() {
 		t.Fatalf("a.b's own signal must keep it eligible alongside the colliding foreign record, got %+v", w)
+	}
+	// Review 20cb0051 P1: the Target-injective registration identities let
+	// BOTH colliding Targets keep their record SIMULTANEOUSLY — under the
+	// former project-only ID the second registration replaced the first, so
+	// the foreign Target's record did not survive next to the matching one.
+	// Both witnesses must now be eligible side by side, and the two Targets
+	// must resolve DISTINCT non-empty source IDs (no shared
+	// baseharbor_source scrape identity).
+	if w := IdentityDashboardWitnessAt(m, placement, hyphenRoot, "a-b"); !w.NonForgeableAvailable() {
+		t.Fatalf("the colliding foreign Target must keep its own signal eligible alongside a.b's, got %+v", w)
+	}
+	dottedSourceID := keycloakMetricsSourceID(m, dottedRoot, "a.b")
+	hyphenSourceID := keycloakMetricsSourceID(m, hyphenRoot, "a-b")
+	if dottedSourceID == "" || hyphenSourceID == "" || dottedSourceID == hyphenSourceID {
+		t.Fatalf("the colliding Targets must resolve distinct non-empty source IDs: a.b=%q a-b=%q", dottedSourceID, hyphenSourceID)
 	}
 }
 
@@ -336,6 +379,7 @@ func TestIdentityDashboardWitnessTwoValidDottedTargetsIsolation(t *testing.T) {
 func TestIdentityDashboardWitnessForeignTargetFailsClosed(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("BASEHARBOR_TARGET", "")
+	stubKeycloakCurrentEvidence(t, true, nil)
 
 	owner := "identity-provider"
 	// Register for the real target's state root.
@@ -439,11 +483,14 @@ func TestIdentityDashboardWitnessNonEmptyRegistrationIDIsTargetScoped(t *testing
 		t.Fatalf("resolve target state root: %v", err)
 	}
 	// The production registration id is "keycloak:" + the producer's OWN
-	// installation project (identityprovider keycloakStateIdentity →
+	// installation project + "@" + the raw Target name (identityprovider
+	// keycloakRegistrationID, review 20cb0051 P1: the Target suffix is the
+	// collision separator the normalized project grammar lacks).
+	// (identityprovider keycloakStateIdentity →
 	// runtime TargetInstallationProject(namespace), w267 CHANGES
 	// 7196719214 item 1: the witness must expect the exact grammar the
 	// producer-to-registry path writes, not the consumer manifest's name).
-	wantID := "keycloak:" + bhruntime.TargetInstallationProject("docker-dev")
+	wantID := "keycloak:" + bhruntime.TargetInstallationProject("docker-dev") + "@docker-dev"
 	if id := keycloakMetricsRegistrationIDAt(m, placement, root, "docker-dev"); id != wantID {
 		t.Fatalf("registration id = %q, want the production installation-project id %q", id, wantID)
 	}
@@ -525,5 +572,72 @@ func TestIdentityDashboardWitnessRootAttributionResolvers(t *testing.T) {
 	// The unattributed plain-endpoint form resolves no root at all.
 	if got := keycloakRecordTargetRoot(observability.SignalSource{Target: "keycloak:9000"}, dottedRoot, "a.b"); got != "" {
 		t.Fatalf("unattributed record must resolve no root, got %q", got)
+	}
+}
+
+// TestIdentityDashboardWitnessStaleSeriesFailsClosed is the review-20cb0051
+// P1 regression for MetricCurrent: the registry record of the exact Target
+// stands (MetricPresent stays true), but the concrete source's Keycloak
+// series is NOT currently answered — a stale series (the probe answers no
+// current rows) or an unreachable/errored probe must fail the witness closed.
+// The former shape derived MetricCurrent from `source.ID != ""` alone, so an
+// old or no-longer-successful scrape stayed eligible and status/export could
+// report the identity dashboard available although its signal is not
+// currently answered.
+func TestIdentityDashboardWitnessStaleSeriesFailsClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		current bool
+		err     error
+	}{
+		{"stale series answers no current rows", false, nil},
+		{"unreachable probe errors", false, errors.New("prometheus query failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+			t.Setenv("BASEHARBOR_TARGET", "")
+			stubKeycloakCurrentEvidence(t, tc.current, tc.err)
+			const targetName = "docker-dev"
+			stateRoot, err := deployment.TargetStateRoot(targetName)
+			if err != nil {
+				t.Fatalf("resolve target state root: %v", err)
+			}
+			owner := "identity-provider"
+			seedKeycloakMetricsSourceForTarget(t, owner, bhruntime.TargetInstallationProject(targetName), stateRoot, targetName)
+			m := manifestForIdentityDashboardWitness(owner, owner)
+			placement := capability.ProviderPlacement{
+				Scope:           capability.ScopeShared,
+				Ownership:       capability.OwnershipBaseHarbor,
+				SharingBoundary: "core",
+			}
+			witness := IdentityDashboardWitnessAt(m, placement, stateRoot, targetName)
+			if !witness.MetricPresent {
+				t.Fatalf("the standing registry record must keep MetricPresent true: %+v", witness)
+			}
+			if witness.MetricCurrent {
+				t.Fatalf("a %s must fail MetricCurrent closed, got %+v", tc.name, witness)
+			}
+			if witness.NonForgeableAvailable() {
+				t.Fatalf("a %s must make the identity dashboard unavailable, got %+v", tc.name, witness)
+			}
+		})
+	}
+}
+
+// TestKeycloakCurrencyQueryIsSourceScoped pins the live-evidence query of
+// review 20cb0051 P1: it asks for the CONCRETE source's Keycloak series in
+// the real provider job, scoped by the exact baseharbor_source label file_sd
+// projects from the source ID — a foreign Target's or foreign application's
+// series can never answer it.
+func TestKeycloakCurrencyQueryIsSourceScoped(t *testing.T) {
+	ownID := "keycloak:bh-docker-dev-core-shared@docker-dev"
+	foreignID := "keycloak:bh-other-dev-core-shared@other-dev"
+	query := keycloakCurrencyQuery(ownID)
+	want := `max(up{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="` + ownID + `"})`
+	if query != want {
+		t.Fatalf("currency query = %q, want %q", query, want)
+	}
+	if strings.Contains(query, foreignID) {
+		t.Fatalf("currency query must not carry a foreign source ID: %q", query)
 	}
 }

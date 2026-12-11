@@ -127,7 +127,7 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 		persesBackendProbe = originalProbe
 		identitySelectionWitness = originalWitness
 	})
-	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
+	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return verifiedPersesInfraProbe{}, nil }
 	identitySelectionWitness = func(_ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, true)
 	}
