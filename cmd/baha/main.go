@@ -95,7 +95,7 @@ func runLaneHandoffEntry(args []string) int {
 	var endData []byte
 	var err error
 	if len(args) == 1 {
-		endData, err = os.ReadFile(args[0])
+		endData, err = readLaneHandoffEndFile(args[0])
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "lane handoff END data is missing or unreadable")
 			return 2
@@ -123,6 +123,24 @@ func runLaneHandoffEntry(args []string) int {
 	}
 	_, _ = os.Stdout.Write(result.ReceiptJSON)
 	return 0
+}
+
+// readLaneHandoffEndFile bounds the END packet file like the stdin path; an
+// END packet is a small bounded document and never reads more than 1 MiB.
+func readLaneHandoffEndFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return nil, errors.New("END packet file is not a regular bounded file")
+	}
+	return io.ReadAll(io.LimitReader(file, 1<<20))
 }
 
 // interruptibleProcessContext cancels the command on the first registered
