@@ -47,6 +47,9 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "--baseharbor-lane-handoff" {
+		os.Exit(runLaneHandoffEntry(os.Args[2:]))
+	}
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := interruptibleProcessContext()
 	defer stop()
@@ -70,6 +73,56 @@ func main() {
 	}
 	formatCLIErrorVerbose(os.Stderr, err, hasVerboseArgument(os.Args[1:]))
 	os.Exit(cli.ResolveProcessExitCode(err))
+}
+
+// runLaneHandoffEntry is the hidden machine entry for the lane handoff
+// (0428-354). It reads one END packet from a file argument or stdin, runs the
+// handoff against the current worktree and the coordinator-owned lane state
+// directory, and prints the canonical receipt on success. Exit codes: 0 for a
+// completed or idempotent handoff, 1 for a fail-closed rejection or state
+// failure, 2 for usage or configuration errors. The entry never mutates the
+// worktree and never waits for review or Hosted CI.
+func runLaneHandoffEntry(args []string) int {
+	if len(args) > 1 {
+		fmt.Fprintln(os.Stderr, "usage: baha --baseharbor-lane-handoff [END_FILE]")
+		return 2
+	}
+	stateDir := strings.TrimSpace(os.Getenv("BASEHARBOR_LANE_STATE_DIR"))
+	if stateDir == "" {
+		fmt.Fprintln(os.Stderr, "lane handoff requires BASEHARBOR_LANE_STATE_DIR")
+		return 2
+	}
+	var endData []byte
+	var err error
+	if len(args) == 1 {
+		endData, err = os.ReadFile(args[0])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "lane handoff END data is missing or unreadable")
+			return 2
+		}
+	} else {
+		endData, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+		if err != nil || len(strings.TrimSpace(string(endData))) == 0 {
+			fmt.Fprintln(os.Stderr, "lane handoff END data is missing")
+			return 2
+		}
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "lane handoff cannot resolve the current worktree")
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	result, err := shared.RunLaneHandoff(ctx, shared.LaneHandoffOptions{
+		Repository: cwd, StateDir: stateDir, Now: time.Now(),
+	}, endData)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	_, _ = os.Stdout.Write(result.ReceiptJSON)
+	return 0
 }
 
 // interruptibleProcessContext cancels the command on the first registered
