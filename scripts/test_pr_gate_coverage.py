@@ -1273,5 +1273,146 @@ class TrustedNativeMinimumTests(unittest.TestCase):
                 coverage_module.load_native_source_minima(missing)
 
 
+class TrustedNativeQualificationGroupTests(unittest.TestCase):
+    """Card 0428-429: explicit trusted-base native qualification signal.
+
+    The optional ``native_qualification_groups`` signal is verified trusted-
+    base policy only: it replaces the PR-head branch-name exception, requests
+    its groups for every PR planned against that trusted base, and fails
+    closed on any absent, duplicate, malformed or runtime-mismatched member.
+    An absent signal requests nothing and leaves existing routing unchanged.
+    """
+
+    DOCKER_MEMBER = {"id": "native/docker/data-capabilities", "runtime": "docker"}
+    PODMAN_MEMBER = {"id": "native/podman/data-capabilities", "runtime": "podman"}
+    SIGNAL = {"id": "compose-service-ids",
+              "members": [DOCKER_MEMBER, PODMAN_MEMBER]}
+
+    def qualification_catalog(self, signal=...):
+        data = catalog()
+        data["native_checks"] += [
+            {"id": "native/docker/data-capabilities", "runtime": "docker",
+             "covers": ["application.data-capabilities"],
+             "source_components": ["runtime.container-identity"],
+             "selection_scope": "focused"},
+            {"id": "native/podman/data-capabilities", "runtime": "podman",
+             "covers": ["application.data-capabilities"],
+             "source_components": ["runtime.container-identity"],
+             "selection_scope": "focused"},
+        ]
+        if signal is not ...:
+            data[coverage_module.NATIVE_QUALIFICATION_GROUPS_KEY] = signal
+        return data
+
+    def test_absent_signal_requests_nothing(self):
+        data = catalog()
+        self.assertNotIn(coverage_module.NATIVE_QUALIFICATION_GROUPS_KEY, data)
+        self.assertEqual([], coverage_module.validate(data, requirements()))
+        self.assertEqual([], coverage_module.resolve_native_qualification_groups(data))
+
+    def test_empty_signal_list_requests_nothing(self):
+        data = self.qualification_catalog([])
+        self.assertEqual([], coverage_module.validate(data, requirements()))
+        self.assertEqual([], coverage_module.resolve_native_qualification_groups(data))
+
+    def test_explicit_signal_resolves_both_members_with_their_trusted_runtimes(self):
+        data = self.qualification_catalog([self.SIGNAL])
+        self.assertEqual([], coverage_module.validate(data, requirements()))
+        self.assertEqual([self.DOCKER_MEMBER, self.PODMAN_MEMBER],
+                         coverage_module.resolve_native_qualification_groups(data))
+
+    def test_malformed_signals_fail_closed(self):
+        docker = self.DOCKER_MEMBER
+        podman = self.PODMAN_MEMBER
+        cases = [
+            ("non-array signal", "not-a-list", "must be an array"),
+            ("group not an object", ["compose-service-ids"], "must be an object"),
+            ("invalid group id",
+             [{"id": "Compose Service IDs", "members": [docker, podman]}],
+             "has invalid id"),
+            ("duplicate group id",
+             [self.SIGNAL, dict(self.SIGNAL, id="compose-service-ids")],
+             "duplicate native qualification group"),
+            ("members not an array",
+             [{"id": "compose-service-ids", "members": docker}],
+             "members must be a non-empty array"),
+            ("members empty",
+             [{"id": "compose-service-ids", "members": []}],
+             "members must be a non-empty array"),
+            ("member not an object",
+             [{"id": "compose-service-ids",
+               "members": ["native/docker/data-capabilities", podman]}],
+             "must be an object"),
+            ("member id invalid",
+             [{"id": "compose-service-ids", "members": [{"id": "", "runtime": "docker"}]}],
+             "has invalid id"),
+            ("duplicate member id",
+             [{"id": "compose-service-ids", "members": [docker, dict(docker)]}],
+             "duplicate native qualification member"),
+        ]
+        for label, signal, needle in cases:
+            data = self.qualification_catalog(signal)
+            with self.subTest(label):
+                problems = [error for error in coverage_module.validate(data, requirements())
+                            if needle in error]
+                self.assertTrue(problems, needle)
+                with self.assertRaises(ValueError) as raised:
+                    coverage_module.resolve_native_qualification_groups(data)
+                self.assertIn(needle, str(raised.exception))
+
+    def test_unknown_member_gate_fails_closed(self):
+        data = self.qualification_catalog(
+            [{"id": "compose-service-ids",
+              "members": [self.DOCKER_MEMBER, self.PODMAN_MEMBER]}])
+        data["native_checks"] = [
+            row for row in data["native_checks"]
+            if row["id"] != "native/podman/data-capabilities"]
+        errors = coverage_module.validate(data, requirements())
+        self.assertTrue(any("unknown native check" in error for error in errors), errors)
+        with self.assertRaisesRegex(ValueError, "unknown native check"):
+            coverage_module.resolve_native_qualification_groups(data)
+
+    def test_runtime_mismatch_fails_closed(self):
+        # Declared runtime differs from the trusted definition, and an
+        # unsupported runtime value, both fail closed.
+        mismatched = {"id": "compose-service-ids", "members": [
+            self.DOCKER_MEMBER, {"id": "native/podman/data-capabilities",
+                                 "runtime": "docker"}]}
+        data = self.qualification_catalog([mismatched])
+        errors = coverage_module.validate(data, requirements())
+        self.assertTrue(any("does not match its trusted definition" in error
+                            for error in errors), errors)
+        with self.assertRaisesRegex(ValueError, "does not match its trusted definition"):
+            coverage_module.resolve_native_qualification_groups(data)
+        unsupported = {"id": "compose-service-ids", "members": [
+            {"id": "native/docker/data-capabilities", "runtime": "kubernetes"}]}
+        data = self.qualification_catalog([unsupported])
+        self.assertTrue(any("does not match its trusted definition" in error
+                            for error in coverage_module.validate(data, requirements())))
+        with self.assertRaises(ValueError):
+            coverage_module.resolve_native_qualification_groups(data)
+
+    def test_release_only_member_cannot_be_required_for_pr_qualification(self):
+        data = self.qualification_catalog([self.SIGNAL])
+        for row in data["native_checks"]:
+            if row["id"] == "native/podman/data-capabilities":
+                row["selection_scope"] = "release-only"
+        errors = coverage_module.validate(data, requirements())
+        self.assertTrue(any("release-only" in error for error in errors), errors)
+        with self.assertRaisesRegex(ValueError, "release-only"):
+            coverage_module.resolve_native_qualification_groups(data)
+
+    def test_duplicate_trusted_definition_fails_closed(self):
+        data = self.qualification_catalog([self.SIGNAL])
+        duplicate = next(row for row in data["native_checks"]
+                         if row["id"] == "native/docker/data-capabilities")
+        data["native_checks"].append(dict(duplicate))
+        errors = coverage_module.validate(data, requirements())
+        self.assertTrue(any("duplicate trusted native definitions" in error
+                            for error in errors), errors)
+        with self.assertRaisesRegex(ValueError, "duplicate trusted native definitions"):
+            coverage_module.resolve_native_qualification_groups(data)
+
+
 if __name__ == "__main__":
     unittest.main()

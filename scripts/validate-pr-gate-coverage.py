@@ -12,7 +12,15 @@ ROOT = Path(__file__).resolve().parent
 SCHEMA = "baseharbor.pr-gate-coverage/v1"
 NATIVE_MINIMA_SCHEMA = "baseharbor.pr-native-source-minima/v1"
 NATIVE_MINIMA_FILENAME = "pr-native-source-minima.json"
+# Optional explicit trusted-base signal requesting a native qualification
+# group for every PR planned against the verified trusted base (card
+# 0428-429). Absent signal: no group is requested and existing routing is
+# unchanged. The signal is read only from the trusted catalog; candidate
+# coverage can neither add nor remove nor alter it.
+NATIVE_QUALIFICATION_GROUPS_KEY = "native_qualification_groups"
 SURFACE_RE = re.compile(r"^[a-z][a-z0-9_.-]*$")
+# Group identifiers use the same lowercase identifier shape as surfaces.
+QUALIFICATION_GROUP_RE = SURFACE_RE
 TEST_NAME_RE = re.compile(r"^Test[A-Za-z0-9_]+$")
 
 
@@ -414,6 +422,117 @@ def resolve_native_checks(changed_paths: list[str], coverage: dict) -> list[str]
     return sorted(selected)
 
 
+def _native_qualification_group_problems(coverage: dict) -> list[str]:
+    """Fail-closed validation of the explicit trusted native qualification signal.
+
+    Every declared member must resolve to exactly one trusted native check
+    definition whose runtime matches the declaration and whose scope remains
+    PR-focusable. An absent, duplicate, malformed or runtime-mismatched member
+    is a problem: the qualification group then fails closed instead of running
+    partially. An absent signal itself is valid and requests nothing.
+    """
+    problems: list[str] = []
+    if NATIVE_QUALIFICATION_GROUPS_KEY not in coverage:
+        return problems
+    groups = coverage[NATIVE_QUALIFICATION_GROUPS_KEY]
+    if not isinstance(groups, list):
+        return [f"{NATIVE_QUALIFICATION_GROUPS_KEY} must be an array"]
+    definitions: dict[str, dict] = {}
+    duplicated_definitions: set[str] = set()
+    native_checks = coverage.get("native_checks", [])
+    if not isinstance(native_checks, list):
+        # Malformed definitions resolve to no member at all: every declared
+        # member then fails as unknown instead of crashing the resolver.
+        native_checks = []
+    for row in native_checks:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            continue
+        if row["id"] in definitions:
+            duplicated_definitions.add(row["id"])
+        definitions[row["id"]] = row
+    seen_groups: set[str] = set()
+    for index, group in enumerate(groups):
+        if not isinstance(group, dict):
+            problems.append(f"native qualification group [{index}] must be an object")
+            continue
+        group_id = group.get("id")
+        if (not isinstance(group_id, str)
+                or not QUALIFICATION_GROUP_RE.fullmatch(group_id)):
+            problems.append(
+                f"native qualification group [{index}] has invalid id {group_id!r}")
+        elif group_id in seen_groups:
+            problems.append(f"duplicate native qualification group: {group_id}")
+        else:
+            seen_groups.add(group_id)
+        members = group.get("members")
+        if not isinstance(members, list) or not members:
+            problems.append(
+                f"native qualification group {group_id!r} members must be a non-empty array")
+            continue
+        seen_members: set[str] = set()
+        for member_index, member in enumerate(members):
+            if not isinstance(member, dict):
+                problems.append(
+                    f"native qualification group {group_id!r} member [{member_index}] "
+                    "must be an object")
+                continue
+            member_id = member.get("id")
+            runtime = member.get("runtime")
+            if not isinstance(member_id, str) or not member_id:
+                problems.append(
+                    f"native qualification group {group_id!r} member [{member_index}] "
+                    f"has invalid id {member_id!r}")
+                continue
+            if member_id in seen_members:
+                problems.append(
+                    f"duplicate native qualification member in group {group_id!r}: "
+                    f"{member_id}")
+                continue
+            seen_members.add(member_id)
+            definition = definitions.get(member_id)
+            if definition is None:
+                problems.append(
+                    f"native qualification group {group_id!r} requires unknown "
+                    f"native check {member_id!r}")
+                continue
+            if member_id in duplicated_definitions:
+                problems.append(
+                    f"native qualification member {member_id!r} has duplicate "
+                    "trusted native definitions")
+                continue
+            if runtime not in {"docker", "podman"} or definition.get("runtime") != runtime:
+                problems.append(
+                    f"native qualification member {member_id!r} runtime {runtime!r} "
+                    "does not match its trusted definition")
+            if definition.get("selection_scope") == "release-only":
+                problems.append(
+                    f"native qualification member {member_id!r} is release-only "
+                    "and cannot be required for PR qualification")
+    return problems
+
+
+def resolve_native_qualification_groups(coverage: dict) -> list[dict]:
+    """Return the exact members of every group the trusted signal requests.
+
+    The optional signal is verified trusted-base policy: an absent signal
+    requests nothing and leaves existing changed-path and trusted-plan
+    selection unchanged. A present signal must be complete and consistent;
+    every declared member exists exactly once among the trusted native
+    definitions with the declared runtime and a PR-focusable scope. Any
+    absent, duplicate, malformed or runtime-mismatched member fails closed;
+    there is no partial qualification group.
+    """
+    problems = _native_qualification_group_problems(coverage)
+    if problems:
+        raise ValueError(
+            "invalid trusted native qualification signal: " + "; ".join(problems))
+    members: list[dict] = []
+    for group in coverage.get(NATIVE_QUALIFICATION_GROUPS_KEY, []):
+        for member in group["members"]:
+            members.append({"id": member["id"], "runtime": member["runtime"]})
+    return members
+
+
 def validate(coverage: dict, requirements: dict) -> list[str]:
     errors: list[str] = []
     if coverage.get("schema") != SCHEMA:
@@ -598,6 +717,7 @@ def validate(coverage: dict, requirements: dict) -> list[str]:
             errors.append(f"native check {check_id} source_components must be non-empty")
         elif any(owner not in component_ids for owner in owners):
             errors.append(f"native check {check_id} references an unknown source component")
+    errors.extend(_native_qualification_group_problems(coverage))
     return errors
 
 
