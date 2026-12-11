@@ -3615,6 +3615,30 @@
         "source.gate.atomic.podman.observability"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_app_setup_env_go",
+      "path": "cmd/baha/app_setup_env.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_env_wizard_go",
+      "path": "cmd/baha/env_wizard.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_deployment_environment_lifecycle_go",
+      "path": "internal/deployment/environment_lifecycle.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ],
   "gates": [
