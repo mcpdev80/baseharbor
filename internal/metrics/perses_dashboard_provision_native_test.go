@@ -70,7 +70,11 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	// gate removes the projected dashboards — the pre-0428-181 flakiness, which
 	// depended on an unrelated test having left a provider at the default root.
 	t.Setenv("BASEHARBOR_STATE_DIR", store.Root)
-	store.Namespace = "docker-dev"
+	// The lifecycle requires a concrete Target name. "local" is the default
+	// Target grammar for an empty namespace and keeps the shared Prometheus
+	// provider project identical to the default provider path used by the
+	// dashboard backend status.
+	store.Namespace = "local"
 	// The Keycloak identity dashboard's backend signal is a non-forgeable
 	// identity-selection witness: real Keycloak native metrics signals
 	// registered in the SAME state root the lifecycle reads. Seed both
