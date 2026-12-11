@@ -33,7 +33,7 @@ func TestKeycloakSignalRegistrationTargetProductionAttribution(t *testing.T) {
 		app:       app,
 		namespace: "docker-dev",
 		dataDir:   stateRoot,
-		files:     KeycloakFiles{Project: project, ConsumerNetwork: "baseharbor-identity-core-baseharbor-docker-dev-core"},
+		files:     KeycloakFiles{Project: project, ConsumerNetwork: keycloakSignalTestNetwork(t, app, "docker-dev")},
 	}
 	if err := r.registerKeycloakSignals(); err != nil {
 		t.Fatalf("registerKeycloakSignals: %v", err)
@@ -108,7 +108,7 @@ func TestKeycloakSignalRegistrationDottedCollisionProductionShape(t *testing.T) 
 			app:       app,
 			namespace: target,
 			dataDir:   root,
-			files:     KeycloakFiles{Project: project, ConsumerNetwork: "baseharbor-identity-core-baseharbor-a-b-core"},
+			files:     KeycloakFiles{Project: project, ConsumerNetwork: keycloakSignalTestNetwork(t, app, target)},
 		}
 		if err := r.registerKeycloakSignals(); err != nil {
 			t.Fatalf("register %s: %v", target, err)

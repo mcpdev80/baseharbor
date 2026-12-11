@@ -61,184 +61,16 @@ func identityDashboardWitnessAt(m application.Manifest, placement capability.Pro
 	return witness
 }
 
-// keycloakMetricSignals reports whether a real Keycloak native metrics signal is
-// registered for THIS concrete Target. metricPresent is true when the
-// keycloak-metrics signal exists for this Target; metricCurrent additionally
-// requires the canonical native realization declared in the Keycloak
-// integration descriptor (capability/reference.go) — an obsolete key or
-// non-native exporter fails closed.
+// keycloakMetricSignals reports whether the one real native Keycloak metrics
+// signal registered for this concrete Target satisfies the integration
+// descriptor. An obsolete key, non-native exporter, foreign Target or ambiguous
+// record fails closed.
 func keycloakMetricSignals(m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) (metricPresent, metricCurrent bool) {
-	if strings.TrimSpace(targetStateRoot) == "" || strings.TrimSpace(targetName) == "" {
+	source, found, err := keycloakTargetMetricSource(m, placement, targetStateRoot, targetName)
+	if err != nil || !found {
 		return false, false
 	}
-	expectedRoot, err := deployment.TargetStateRoot(targetName)
-	if err != nil || filepath.Clean(targetStateRoot) != filepath.Clean(expectedRoot) {
-		return false, false
-	}
-	// w267 HOLD correction (comment 7192567805), collision class per the
-	// CHANGES round (comment 7194027071): the registration ID is project-
-	// scoped and identical for every Target; the endpoint is shared; and the
-	// consumer network is normalization-lossy ("a.b" and "a-b" map dots to
-	// hyphens identically, identity_network.go:40), so NONE of the three
-	// fields attributes a record to the concrete Target being witnessed. The
-	// witness binds the decision to the ACTUAL resolved Target through the
-	// root-derived compose project the observability registry attributes
-	// sources with (the runtime://<project>/<service> grammar its
-	// environment resolver keys on, internal/observability/environment.go):
-	// keycloakRecordTargetRoot restores the record's Target root — its state
-	// directory must exist under this installation (deployment.TargetStateRoot
-	// + providers/keycloak) — and the guard below requires it to equal the
-	// root THIS witness resolved from targetName. Roots are directory-unique
-	// per validated Target name, so the comparison is injective for dotted
-	// and hyphenated names alike; a foreign Target's signal can never make
-	// this Target eligible, the matching Target's attributed signal keeps it
-	// eligible, and unattributed records fail closed. The Network equality
-	// check stays in force as the real-network guard w267 requires. No product
-	// consent/auth behavior changes: this is a read-side registry attribution
-	// check.
-	expectedNetwork, expectedRoot, networkErr := keycloakTargetConsumerNetwork(m, placement, targetStateRoot, targetName)
-	if networkErr != nil || expectedNetwork == "" || expectedRoot == "" {
-		return false, false
-	}
-	expectedID := keycloakMetricsRegistrationIDAt(m, placement, targetStateRoot, targetName)
-	if expectedID == "" {
-		return false, false
-	}
-
-	reference, refErr := capability.ReferenceIntegration(capability.ProviderKeycloak)
-	if refErr != nil || expectedID == "" {
-		return false, false
-	}
-	var expectedSignal *capability.ProviderObservabilitySignal
-	for i := range reference.Observability.Signals {
-		signal := &reference.Observability.Signals[i]
-		if signal.Name == "keycloak-metrics" && signal.Kind == capability.ObservabilityMetrics &&
-			signal.Collectable() && signal.Mode == capability.ObservabilityNative {
-			expectedSignal = signal
-			break
-		}
-	}
-	if expectedSignal == nil {
-		return false, false
-	}
-
-	// Registry access and the placement axes (w267 CHANGES 7196719214 item 1,
-	// generalised): a SHARED placement's identity record is target-wide — the
-	// producer writes OwnerApplication "core" and SharingBoundary "core"
-	// regardless of which consumer app is witnessed, and the central List()
-	// environment filter would drop that record for every non-"prod" caller
-	// (the installation pins environment "prod", keycloak_files.go) — so the
-	// shared witness reads the registry directly and asserts the placement
-	// axes (Scope, SharingBoundary) explicitly below. An APPLICATION
-	// placement's record is owned by the application itself: the witness
-	// keeps the PRODUCTION list seam (observability.List with the owning
-	// application and the caller's environment, the same route the
-	// Prometheus composition and verification use), so the environment
-	// isolation card 0428-121 established stays exactly in force here.
-	var sources []observability.SignalSource
-	if placement.Scope == capability.ScopeShared {
-		all, allErr := observability.ListAll()
-		if allErr != nil {
-			return false, false
-		}
-		for _, source := range all {
-			if source.Kind == observability.SignalMetrics {
-				sources = append(sources, source)
-			}
-		}
-	} else {
-		policy, policyErr := application.MetricsPolicy(m)
-		if policyErr != nil {
-			return false, false
-		}
-		listed, listErr := observability.List(
-			observability.SignalMetrics,
-			placement,
-			[]string{m.Name},
-			false,
-			policy.Collect[application.MetricsSourceApplicationProvider],
-			policy.Collect[application.MetricsSourcePlatformProvider],
-			m.Environment,
-		)
-		if listErr != nil {
-			return false, false
-		}
-		sources = listed
-	}
-	for _, source := range sources {
-		if source.Kind != observability.SignalMetrics {
-			continue
-		}
-		// Registration-identity axis: the witness expects exactly the id the
-		// production producer writes for this placement and Target (see
-		// keycloakMetricsRegistrationIDAt; w267 CHANGES 7196719214 item 1).
-		// The per-Target binding itself is asserted on the injective state-
-		// root attribution below, never on this field alone.
-		if source.Provider != capability.ProviderKeycloak || source.ID != expectedID {
-			continue
-		}
-		// The producer writes OwnerApplication verbatim (identityprovider
-		// registerKeycloakSignals: r.app.Name). The shared placement's
-		// installation pins app.Name to "core" only on the FILES path
-		// (keycloak_files.go overrides a local copy for the network
-		// grammar); the REGISTRATION carries the caller's owning
-		// application (r.app.Name), so the witness pins exactly that —
-		// the same identity RegisterProviderSignals persists (w267
-		// CHANGES 7196719214 item 1: the guard must hold for actual
-		// production records; the seed mirrors this registration).
-		if source.Scope != placement.Scope || source.OwnerApplication != m.Name {
-			continue
-		}
-		if placement.Scope == capability.ScopeShared && source.SharingBoundary != placement.SharingBoundary {
-			continue
-		}
-		// Per-Target binding is asserted here, not only on the registration id
-		// (which is per-0428-1707 project-scoped): the matching Keycloak
-		// record must resolve to THIS concrete Target. The state root was
-		// pinned to TargetStateRoot(targetName) above, and the record's Target
-		// endpoint must be this Target's Keycloak runtime endpoint; a foreign
-		// Target cannot present this Target's signal. Target is a runtime
-		// endpoint (for Keycloak, keycloak:9000), not an application or tenant
-		// identifier. Require the production realization shape and descriptor
-		// verification mode instead of accepting legacy records that only
-		// happen to use the signal name.
-		if !keycloakRecordEndpoint(source.Target) ||
-			source.Mode != expectedSignal.Mode ||
-			source.Protocol != expectedSignal.Protocol ||
-			source.Path != expectedSignal.Path ||
-			source.Verification != expectedSignal.Verification {
-			continue
-		}
-		// Real-network check (kept from the HOLD round): the record's Network
-		// must equal this Target's installation consumer network.
-		if strings.TrimSpace(source.Network) != expectedNetwork || expectedNetwork == "" {
-			continue
-		}
-		// Target attribution check (w267 CHANGES 7194027071, collision class
-		// of 7196719214): besides the Network equality above, the record
-		// must carry the production attribution token — in the observability
-		// registry's canonical runtime://<project>/<service> grammar (the
-		// same grammar the environment resolver keys on, internal/
-		// observability/environment.go), the service half naming
-		// "keycloak@<state-root directory>:9000" exactly as the CURRENT
-		// producer registers it (internal/identityprovider
-		// keycloakSignalTargetAttribution). The state-root DIRECTORY is
-		// unique per validated Target name (deployment.TargetStateRoot keys
-		// the directory on the exact name), so the attribution is injective
-		// even for the names "a.b" and "a-b" whose projectToken and
-		// consumer-network forms normalize identically (dots to hyphens,
-		// identity_network.go:40, project_names.go:41-48): a foreign
-		// Target's signal can never satisfy this witness, while the
-		// matching Target's own attributed record stays eligible.
-		// Unattributed (plain endpoint, incl. stamped-legacy) or foreign-
-		// attributed records fail closed.
-		if recordRoot := keycloakRecordTargetRoot(source, expectedRoot, targetName); recordRoot == "" || filepath.Clean(recordRoot) != filepath.Clean(expectedRoot) {
-			continue
-		}
-		metricPresent = true
-		metricCurrent = true
-	}
-	return metricPresent, metricCurrent
+	return source.ID != "", source.ID != ""
 }
 
 // keycloakMetricsRegistrationIDAt returns the registry identity the witness
@@ -284,71 +116,33 @@ func keycloakMetricsRegistrationIDAt(m application.Manifest, placement capabilit
 }
 
 // keycloakTargetConsumerNetwork derives the identity consumer network the
-// production Keycloak realization registers the native metrics signal on for
-// THIS concrete Target — the per-Target attribution the w267 HOLD requires
-// and that the project-scoped ID plus the constant endpoint cannot express.
-//
-// Producer truth: the realization's namespace is the RESOLVED TARGET NAME it
-// was constructed with (the status face passes resolved.Target.Name,
-// cmd/baha/app_status_result.go:489 via identityDashboardBackendEligible;
-// the shared placement overrides app.Name to "core" but never the namespace,
-// internal/identityprovider/keycloak_files.go:133-137). The consumer network
-// the producer writes into the registry record's Network field therefore
-// carries the TARGET name as its namespace token:
-//
-//   - shared placement:       "baseharbor-identity-core-<target>"
-//   - application placement:  "baseharbor-identity-<app>-<env>-<target>"
-//
-// (application.IdentityProviderNetworkNameForPlacement, identity_network.go,
-// which normalizes dots in the namespace to hyphens.)
-//
-// The witness composes the SAME grammar from targetName directly, after the
-// caller pinned the supplied state root to deployment.TargetStateRoot
-// (targetName): a foreign Target's signal — same project-scoped ID, same
-// endpoint, registered under ITS OWN Target's network — can never match, and
-// a forged "foreign root + real name" pair is rejected by the state-root pin
-// and by the root-token equality asserted here. Unresolvable input fails
-// closed with an error. No product consent/auth behavior changes: this is a
-// read-side registry attribution check.
-func keycloakTargetConsumerNetwork(m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) (networkScope, targetRoot string, err error) {
+// production Keycloak realization registers for this concrete Target. It uses
+// the same application network function as the producer and passes the resolved
+// Target name as the namespace, so shared and application placements cannot
+// drift into different network grammars.
+func keycloakTargetConsumerNetwork(m application.Manifest, placement capability.ProviderPlacement, targetStateRoot, targetName string) (network, targetRoot string, err error) {
 	if err := deployment.ValidateTargetName(targetName); err != nil {
 		return "", "", err
 	}
-	// The state root's last token must equal the target name's directory
-	// form: the caller already pinned the root to
-	// deployment.TargetStateRoot(targetName); this is a second pin against
-	// name/path confusion.
 	cleanedRoot := filepath.Clean(strings.TrimSpace(targetStateRoot))
 	if got := filepath.Base(cleanedRoot); got != strings.TrimSpace(targetName) {
 		return "", "", errors.New("keycloak witness: target state root does not belong to the witnessed target name")
 	}
-	switch placement.Scope {
-	case capability.ScopeShared:
-		// The shared placement's lookup scope is the identity consumer
-		// network the producer registers with: the installation network
-		// "baseharbor-identity-core" extended with the Target's Core
-		// resource project "baseharbor-<token>-core"
-		// (runtime.SharedResourceProjectName). Distinct Targets get
-		// distinct networks EXCEPT for names that normalize to one token
-		// ("a.b" vs "a-b", identity_network.go:40 maps dots to hyphens).
-		// The state root is therefore returned as a SEPARATE, injective
-		// attribution half: the witness requires BOTH the record's Network
-		// equals this scope AND the record's canonical-project attribution
-		// (its runtime:// Target grammar, the same grammar the
-		// observability environment resolver keys on,
-		// internal/observability/environment.go:112+) names exactly THIS
-		// Target's installation project. Distinct roots always produce
-		// distinct installation projects, so the colliding names separate;
-		// unattributed or foreign-attributed records fail closed. No
-		// product consent/auth behavior changes.
-		scopeNetwork, scopeErr := application.IdentityProviderNetworkNameForPlacement(m, bhruntime.SharedResourceProjectName(strings.TrimSpace(targetName)+"-core"), placement)
-		if scopeErr != nil {
-			return "", "", scopeErr
-		}
-		return scopeNetwork, cleanedRoot, nil
-	default:
+	if placement.Scope != capability.ScopeShared && placement.Scope != capability.ScopeApplication {
 		return "", "", errors.New("keycloak witness: managed identity provider requires shared or application placement")
 	}
+	producer := m
+	if placement.Scope == capability.ScopeShared {
+		// match ensureKeycloakFilesForPlacement's installation-owned identity
+		// manifest before calling the producer's network function.
+		producer.Name = "core"
+		producer.Environment = "prod"
+	}
+	network, err = application.IdentityProviderNetworkNameForPlacement(producer, targetName, placement)
+	if err != nil {
+		return "", "", err
+	}
+	return network, cleanedRoot, nil
 }
 
 // keycloakRecordTargetRoot resolves the concrete Target state root a

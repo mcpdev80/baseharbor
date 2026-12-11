@@ -339,6 +339,7 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 		resolved.Manifest,
 		resolved.TargetStateRoot,
 		resolved.Target.Name,
+		persesStatus,
 	)
 	earlyVersions, earlyVersionWarnings := collectAppStatusVersions(resolved)
 	// The identity-keycloak dashboard is derived from the SAME verified Perses

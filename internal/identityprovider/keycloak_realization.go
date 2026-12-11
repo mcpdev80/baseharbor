@@ -176,16 +176,16 @@ func (r *localKeycloakRealization) registerKeycloakSignals() error {
 	} else {
 		metricsEnabled = metricsEnabled && metricsPolicy.Collect[application.MetricsSourcePlatformProvider]
 	}
-	targetRoot, err := keycloakSignalTargetRoot(r.dataDir)
-	if err != nil {
-		return err
-	}
-	attribution, err := keycloakSignalAttributedService(targetRoot)
-	if err != nil {
-		return err
-	}
 	signals := map[string]observability.ProviderSignalRuntime{}
 	if metricsEnabled {
+		targetRoot, err := keycloakSignalTargetRoot(r.dataDir)
+		if err != nil {
+			return err
+		}
+		attribution, err := keycloakSignalAttributedService(targetRoot)
+		if err != nil {
+			return err
+		}
 		signals["keycloak-metrics"] = observability.ProviderSignalRuntime{
 			Network: r.files.ConsumerNetwork,
 			Target:  observability.RuntimeTarget(r.files.Project, attribution),

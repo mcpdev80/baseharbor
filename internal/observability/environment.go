@@ -1,6 +1,10 @@
 package observability
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/mcpdev80/baseharbor/internal/capability"
+)
 
 // environment.go — route-2 (card 0428-121) environment derivation. These
 // helpers resolve the deployment environment of a registry entry from the
@@ -138,13 +142,13 @@ func projectTokenFromID(source SignalSource) (string, bool) {
 
 // trailingProjectEnvironment isolates the deployment environment of a canonical
 // application project name, tolerating a "<provider>:" identity prefix and a
-// "runtime://<project>/<service>" target. The application is the known anchor
-// (source.OwnerApplication); the environment is exactly the segment that follows
-// the first (and only) '-<application>-' occurrence in the project name. A name
-// with no anchor, with more than one anchor, or with an empty remainder after
-// the anchor fails closed so the caller fails closed instead of leaking; a
-// reserved-platform project (for example 'bh-local-prometheus') fails closed
-// because the anchor never matches the application.
+// "runtime://<project>/<service>" target. The canonical identity-provider
+// project "bh-<target>-<application>-identity-<environment>" uses its specific
+// identity grammar first. Other application projects use source.OwnerApplication
+// as the anchor and take the remainder after '-<application>-' as the
+// environment. A name with no anchor, with more than one anchor, or with an
+// empty or reserved remainder fails closed instead of leaking across
+// environments.
 func trailingProjectEnvironment(source SignalSource, value string) (string, bool) {
 	value = strings.TrimSpace(value)
 	value = strings.TrimPrefix(value, "runtime://")
@@ -173,6 +177,18 @@ func trailingProjectEnvironment(source SignalSource, value string) (string, bool
 		// to one environment and fails closed.
 		return "", false
 	}
+	// The Keycloak identity resource uses the canonical application-project
+	// grammar with "<application>-identity" as its project application. Resolve
+	// that more specific grammar before the generic owner anchor; otherwise the
+	// generic remainder would incorrectly include the literal "identity-" prefix.
+	if source.Provider == capability.ProviderKeycloak {
+		if environment, ok, matched := identityProjectEnvironment(value, app); matched {
+			if !ok {
+				return "", false
+			}
+			return environment, true
+		}
+	}
 	anchor := "-" + app + "-"
 	// Count anchors so a name holding the application name twice is ambiguous.
 	anchorCount := strings.Count(value, anchor)
@@ -196,6 +212,24 @@ func trailingProjectEnvironment(source SignalSource, value string) (string, bool
 		return "", false
 	}
 	return environmentToken(environment)
+}
+
+// identityProjectEnvironment resolves the environment of the canonical
+// identity-provider project "bh-<target>-<application>-identity-<environment>".
+// The third result distinguishes this specific grammar from an ordinary
+// application project, which keeps falling back to the generic owner anchor.
+func identityProjectEnvironment(project, application string) (environment string, ok, matched bool) {
+	anchor := "-" + application + "-identity-"
+	if strings.Count(project, anchor) != 1 {
+		return "", false, false
+	}
+	index := strings.Index(project, anchor)
+	remainder := strings.Trim(strings.ToLower(project[index+len(anchor):]), "-")
+	if remainder == "" {
+		return "", false, true
+	}
+	environment, ok = environmentToken(remainder)
+	return environment, ok, true
 }
 
 // environmentToken normalises a trailing project token into an environment:

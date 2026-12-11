@@ -13,39 +13,41 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/observability"
 )
 
-// seedKeycloakMetricsSourceForTarget registers, in an isolated observability
-// registry, the exact record shape the production Keycloak runtime writes:
-// the registration goes through the production seam
-// observability.RegisterProviderSignals with the same struct the realization
-// composes (internal/identityprovider keycloak_realization.go): ID
-// "keycloak:<installation project>", Network = the producer's consumer
-// network, Target = observability.RuntimeTarget(<installation project>,
-// "keycloak@<state root>:9000"), and the canonical descriptor fields
-// (capability/reference.go). The project-scoped ID grammar stays production
-// (0428-1707 scoping); the per-Target attribution lives in the record's
-// Target field. ScopeApplication keeps the match on OwnerApplication (the
-// witness asserts per-Target binding on the state root and the endpoint, not
-// on a shared-boundary), so the seed matches the same way the shared
-// production placement does.
+// seedKeycloakMetricsSourceForTarget registers the shared installation record
+// used by the existing witness fixtures. The generalized helper below derives
+// the network and source class from the same production placement inputs as the
+// Keycloak registration path.
 func seedKeycloakMetricsSourceForTarget(t *testing.T, owner string, project string, stateRoot string, targetName string) observability.SignalSource {
 	t.Helper()
-	network := witnessTargetNetwork(t, owner, stateRoot, targetName)
-	attribution := witnessAttributedService(stateRoot)
-	registration := observability.ProviderSignalRegistration{
-		ID:              "keycloak:" + project,
-		Descriptor:      capability.KeycloakIntegration,
-		Class:           observability.SourceApplicationProvider,
+	return seedKeycloakMetricsSourceForPlacement(t, owner, project, stateRoot, targetName, capability.ProviderPlacement{
 		Scope:           capability.ScopeShared,
+		Ownership:       capability.OwnershipBaseHarbor,
 		SharingBoundary: "core",
-		// The production registration carries the caller's owning
-		// application verbatim (registerKeycloakSignals: OwnerApplication
-		// r.app.Name); the witness pins the same identity.
+	})
+}
+
+func seedKeycloakMetricsSourceForPlacement(t *testing.T, owner string, project string, stateRoot string, targetName string, placement capability.ProviderPlacement) observability.SignalSource {
+	t.Helper()
+	if got := filepath.Base(filepath.Clean(stateRoot)); got != targetName {
+		t.Fatalf("seed state root %q does not belong to target %q", stateRoot, targetName)
+	}
+	class := observability.SourcePlatformProvider
+	if placement.Scope == capability.ScopeApplication {
+		class = observability.SourceApplicationProvider
+	}
+	network := witnessTargetNetwork(t, owner, targetName, placement)
+	registration := observability.ProviderSignalRegistration{
+		ID:               "keycloak:" + project,
+		Descriptor:       capability.KeycloakIntegration,
+		Class:            class,
+		Scope:            placement.Scope,
+		SharingBoundary:  placement.SharingBoundary,
 		OwnerApplication: owner,
 		Enabled:          map[observability.SignalKind]bool{observability.SignalMetrics: true},
 		Signals: map[string]observability.ProviderSignalRuntime{
 			"keycloak-metrics": {
 				Network: network,
-				Target:  observability.RuntimeTarget(project, attribution),
+				Target:  observability.RuntimeTarget(project, witnessAttributedService(stateRoot)),
 			},
 		},
 	}
@@ -73,26 +75,17 @@ func witnessAttributedService(stateRoot string) string {
 	return "keycloak@" + filepath.Base(filepath.Clean(stateRoot)) + ":9000"
 }
 
-// witnessTargetNetwork is the registration NETWORK the seed writes into a
-// record, mirroring the production producer (KeycloakFiles.ConsumerNetwork):
-// the identity consumer network of the Target's Core resource project
-// ("baseharbor-identity-core-baseharbor-<token>-core"), the same grammar
-// keycloakTargetConsumerNetwork looks the record up under. The token form
-// maps dots to hyphens (identity_network.go:40), so the seeds for the valid
-// names "a.b" and "a-b" carry ONE network — the collision w267 CHANGES
-// (comment 7194027071) exercises; the per-Target separation comes from the
-// injective state-root attribution token in the record's runtime:// Target,
-// not from this field.
-func witnessTargetNetwork(t *testing.T, owner, stateRoot, targetName string) string {
+// witnessTargetNetwork uses the producer's network function with the resolved
+// Target name as namespace. It never hardcodes a second network grammar.
+func witnessTargetNetwork(t *testing.T, owner, targetName string, placement capability.ProviderPlacement) string {
 	t.Helper()
-	if got := filepath.Base(filepath.Clean(stateRoot)); got != targetName {
-		t.Fatalf("seed state root %q does not belong to target %q", stateRoot, targetName)
+	m := application.New(owner, "dev", false, false, false)
+	m = application.WithIdentity(m)
+	if placement.Scope == capability.ScopeShared {
+		m.Name = "core"
+		m.Environment = "prod"
 	}
-	network, err := application.IdentityProviderNetworkNameForPlacement(
-		application.New(owner, "dev", false, false, false),
-		bhruntime.SharedResourceProjectName(targetName+"-core"),
-		capability.ProviderPlacement{Scope: capability.ScopeShared, Ownership: capability.OwnershipBaseHarbor},
-	)
+	network, err := application.IdentityProviderNetworkNameForPlacement(m, targetName, placement)
 	if err != nil {
 		t.Fatalf("identity consumer network: %v", err)
 	}
@@ -146,6 +139,66 @@ func TestIdentityDashboardWitnessPositiveMatchesConcreteTarget(t *testing.T) {
 	witness := IdentityDashboardWitnessAt(m, placement, stateRoot, target.Name)
 	if !witness.NonForgeableAvailable() {
 		t.Fatalf("the witness must be non-forgeably available for the concrete matching Target, got %+v", witness)
+	}
+}
+
+// TestIdentityDashboardWitnessSharedDefaultIsNotOwnerBound covers two
+// applications on one Target using Keycloak's real default shared placement.
+// The shared registry record belongs to the Target, so the application that
+// last registered it must not hide that record from the other application.
+func TestIdentityDashboardWitnessSharedDefaultIsNotOwnerBound(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("BASEHARBOR_TARGET", "")
+	const targetName = "docker-dev"
+	stateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	alpha := manifestForIdentityDashboardWitness("alpha", "alpha")
+	beta := manifestForIdentityDashboardWitness("beta", "beta")
+	placement, err := application.ResolveProviderPlacement(beta, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve default shared placement: %v", err)
+	}
+	if placement.Scope != capability.ScopeShared || placement.SharingBoundary != "" {
+		t.Fatalf("test premise: expected real default shared placement, got %+v", placement)
+	}
+	project := bhruntime.TargetInstallationProject(targetName)
+	seedKeycloakMetricsSourceForPlacement(t, alpha.Name, project, stateRoot, targetName, placement)
+
+	if witness := IdentityDashboardWitnessAt(beta, placement, stateRoot, targetName); !witness.NonForgeableAvailable() {
+		t.Fatalf("shared Target signal owned by alpha must remain available to beta, got %+v", witness)
+	}
+	if got := keycloakMetricsSourceID(beta, stateRoot, targetName); got != "keycloak:"+project {
+		t.Fatalf("beta source ID = %q, want shared Target source %q", got, "keycloak:"+project)
+	}
+}
+
+// TestIdentityDashboardWitnessApplicationScopeUsesOwnerAndNetwork covers the
+// application placement network and keeps owner isolation intact.
+func TestIdentityDashboardWitnessApplicationScopeUsesOwnerAndNetwork(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("BASEHARBOR_TARGET", "")
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeApplication))
+	const targetName = "docker-dev"
+	stateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	m := manifestForIdentityDashboardWitness("alpha", "alpha")
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve application placement: %v", err)
+	}
+	project := bhruntime.ApplicationProjectName(targetName, m.Name+"-identity", m.Environment)
+	seedKeycloakMetricsSourceForPlacement(t, m.Name, project, stateRoot, targetName, placement)
+
+	if witness := IdentityDashboardWitnessAt(m, placement, stateRoot, targetName); !witness.NonForgeableAvailable() {
+		t.Fatalf("application Target signal must be available, got %+v", witness)
+	}
+	foreign := manifestForIdentityDashboardWitness("beta", "beta")
+	if witness := IdentityDashboardWitnessAt(foreign, placement, stateRoot, targetName); witness.NonForgeableAvailable() {
+		t.Fatalf("foreign application owner must not inherit application signal, got %+v", witness)
 	}
 }
 

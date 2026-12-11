@@ -5,7 +5,9 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 // keycloakMetricsSignalID is the per-project registry identity for the native
@@ -24,6 +26,24 @@ func keycloakSignalTestApp(t *testing.T, name string, metricsEnabled bool) appli
 		t.Setenv("BASEHARBOR_METRICS_ENABLED", "false")
 	}
 	return app
+}
+
+func keycloakSignalTestNetwork(t *testing.T, app application.Manifest, targetName string) string {
+	t.Helper()
+	placement, err := application.ResolveProviderPlacement(app, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve producer identity placement: %v", err)
+	}
+	producer := app
+	if placement.Scope == capability.ScopeShared {
+		producer.Name = "core"
+		producer.Environment = "prod"
+	}
+	network, err := application.IdentityProviderNetworkNameForPlacement(producer, targetName, placement)
+	if err != nil {
+		t.Fatalf("resolve producer identity network: %v", err)
+	}
+	return network
 }
 
 // TestKeycloakSignalRegistrationRegistersNativeMetricsSignal proves the positive
@@ -76,6 +96,52 @@ func TestKeycloakSignalRegistrationRegistersNativeMetricsSignal(t *testing.T) {
 	}
 }
 
+// TestKeycloakSignalRegistrationApplicationScopeEnvironmentIsolation drives the
+// real application-scoped registration seam and the central List environment
+// filter. The canonical identity project ends in the environment, while the
+// foreign environment must not see the source.
+func TestKeycloakSignalRegistrationApplicationScopeEnvironmentIsolation(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("BASEHARBOR_TARGET", "")
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeApplication))
+	const targetName = "docker-dev"
+	stateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	app := keycloakSignalTestApp(t, "alpha", true)
+	placement, err := application.ResolveProviderPlacement(app, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve application placement: %v", err)
+	}
+	project := bhruntime.ApplicationProjectName(targetName, app.Name+"-identity", app.Environment)
+	network := keycloakSignalTestNetwork(t, app, targetName)
+	r := &localKeycloakRealization{
+		app:       app,
+		namespace: targetName,
+		dataDir:   stateRoot,
+		files:     KeycloakFiles{Project: project, ConsumerNetwork: network},
+	}
+	if err := r.registerKeycloakSignals(); err != nil {
+		t.Fatalf("registerKeycloakSignals: %v", err)
+	}
+
+	matching, err := observability.ListMetrics(placement, []string{app.Name}, true, true, app.Environment)
+	if err != nil {
+		t.Fatalf("ListMetrics matching environment: %v", err)
+	}
+	if len(matching) != 1 || matching[0].ID != "keycloak:"+project || matching[0].Network != network {
+		t.Fatalf("matching environment sources = %#v, want one producer record %q on %q", matching, "keycloak:"+project, network)
+	}
+	foreign, err := observability.ListMetrics(placement, []string{app.Name}, true, true, "prod")
+	if err != nil {
+		t.Fatalf("ListMetrics foreign environment: %v", err)
+	}
+	if len(foreign) != 0 {
+		t.Fatalf("foreign environment must not see application identity source, got %#v", foreign)
+	}
+}
+
 // TestKeycloakSignalRegistrationFailsClosedWithoutMetrics proves the fail-closed
 // regression: with metrics collection disabled, registerKeycloakSignals must not
 // register any keycloak-metrics source, so every identity gate stays unavailable
@@ -114,6 +180,23 @@ func TestKeycloakSignalRegistrationFailsClosedWithoutMetrics(t *testing.T) {
 		if source.Provider == capability.ProviderKeycloak && source.ID == keycloakMetricsSignalID(r.files.Project) {
 			t.Fatalf("keycloak-metrics signal registered while metrics collection is disabled (fail-closed broken): %#v", source)
 		}
+	}
+}
+
+func TestKeycloakSignalRegistrationDoesNotValidateTargetRootWithoutMetrics(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	app := keycloakSignalTestApp(t, "alpha", false)
+	r := &localKeycloakRealization{
+		app:       app,
+		namespace: "target",
+		dataDir:   "/",
+		files:     KeycloakFiles{Project: "identity-provider", ConsumerNetwork: "baseharbor-identity"},
+	}
+	if _, err := keycloakSignalTargetRoot(r.dataDir); err == nil {
+		t.Fatal("the test must use a root that would fail when metrics are enabled")
+	}
+	if err := r.registerKeycloakSignals(); err != nil {
+		t.Fatalf("disabled metrics registration must not validate an unused signal target root: %v", err)
 	}
 }
 

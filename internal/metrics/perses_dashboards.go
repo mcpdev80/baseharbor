@@ -695,10 +695,12 @@ func persesPanelJSON(entry PersesPanelCatalogEntry) ([]byte, error) {
 // PersesDashboardAvailabilityAt returns the availability verdict of every
 // dashboard this package can report for one resolved Target. Observability
 // backends answer from their own verified native signal. The Keycloak identity
-// dashboard has no second catalog definition: its availability uses the same
-// target-bound, non-forgeable witness as dashboard provisioning, so a manifest
-// without a real identity provider or with a foreign Target stays unavailable.
-func PersesDashboardAvailabilityAt(m application.Manifest, targetStateRoot, targetName string) map[string]PersesDashboardAvailabilityEntry {
+// dashboard has no second catalog definition: it requires both the resolved
+// Perses status to be verified and the same target-bound, non-forgeable witness
+// used by dashboard provisioning. A nil, not_configured or
+// configured_unverified status therefore stays unavailable even when the
+// Keycloak signal itself matches.
+func PersesDashboardAvailabilityAt(m application.Manifest, targetStateRoot, targetName string, persesStatus *capability.PersesStatus) map[string]PersesDashboardAvailabilityEntry {
 	shape := persesDashboardCatalog()
 	selected := manifestPersesSelected(m)
 	out := make(map[string]PersesDashboardAvailabilityEntry, len(shape)+1)
@@ -729,12 +731,16 @@ func PersesDashboardAvailabilityAt(m application.Manifest, targetStateRoot, targ
 	}
 
 	witness := identitySelectionWitness(m, targetStateRoot, targetName)
-	available := selected && witness.NonForgeableAvailable()
+	persesVerified := persesStatus != nil && *persesStatus == capability.PersesStatusVerified
+	available := selected && persesVerified && witness.NonForgeableAvailable()
 	reason := ""
 	if !available {
-		if !selected {
+		switch {
+		case !selected:
 			reason = "BaseHarbor observability management UI is not selected or Perses is not pinned for this target; the identity dashboard is explicitly unavailable and no exporter is installed"
-		} else {
+		case !persesVerified:
+			reason = "BaseHarbor Perses is configured but not verified for this target; the identity dashboard is explicitly unavailable and no exporter is installed"
+		default:
 			reason = "BaseHarbor has no target-bound verified Keycloak identity witness for this deployment; the identity dashboard is explicitly unavailable and no exporter is installed"
 		}
 	}

@@ -12,7 +12,6 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
-	"github.com/mcpdev80/baseharbor/internal/observability"
 )
 
 // errorsIsNotExist is a local alias so the file reads os.IsNotExist-agnostic
@@ -135,56 +134,24 @@ var identitySelectionWitness = func(m application.Manifest, targetStateRoot, tar
 }
 
 // keycloakMetricsSourceID resolves the Keycloak metrics source registered for
-// this exact Target. The same application can be deployed on several Targets,
-// so owner application alone is not a selector: require the Target's expected
-// registration ID and its injective runtime Target attribution. The recorded
-// target may carry that attribution; keycloakScrapeTarget resolves it through
-// the same dialable endpoint used by file_sd projection.
+// this exact Target through the same Target-bound resolver used by the identity
+// witness. The recorded target carries the canonical attribution;
+// keycloakScrapeTarget resolves it through the same dialable endpoint used by
+// file_sd projection.
 func keycloakMetricsSourceID(m application.Manifest, targetStateRoot, targetName string) string {
 	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
 	if err != nil {
 		return ""
 	}
-	expectedID := keycloakMetricsRegistrationIDAt(m, placement, targetStateRoot, targetName)
-	if expectedID == "" {
+	source, found, err := keycloakTargetMetricSource(m, placement, targetStateRoot, targetName)
+	if err != nil || !found {
 		return ""
 	}
-	sources, err := observability.ListMetrics(placement, []string{m.Name}, true, true, m.Environment)
-	if err != nil {
-		return ""
-	}
-	var match *observability.MetricsSource
-	for _, source := range sources {
-		if source.Provider != capability.ProviderKeycloak || source.ID != expectedID || source.OwnerApplication != m.Name {
-			continue
-		}
-		if source.Scope != placement.Scope {
-			continue
-		}
-		if placement.Scope == capability.ScopeShared && source.SharingBoundary != placement.SharingBoundary {
-			continue
-		}
-		if source.Path != "/metrics" {
-			continue
-		}
-		record := observability.SignalSource{Target: source.Target}
-		if keycloakRecordTargetRoot(record, targetStateRoot, targetName) == "" {
-			continue
-		}
-		if match != nil {
-			return ""
-		}
-		candidate := source
-		match = &candidate
-	}
-	if match == nil {
-		return ""
-	}
-	target, ok := keycloakScrapeTarget(match.Target)
+	target, ok := keycloakScrapeTarget(source.Target)
 	if !ok || target != "keycloak:9000" {
 		return ""
 	}
-	return match.ID
+	return source.ID
 }
 
 // removePersesDashboardProjection tears down the dashboards subfolder of a

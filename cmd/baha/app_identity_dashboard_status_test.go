@@ -10,8 +10,11 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	metricsprovider "github.com/mcpdev80/baseharbor/internal/metrics"
+	"github.com/mcpdev80/baseharbor/internal/observability"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 // identityDashboardStatusReport mirrors the public `baha app status --json`
@@ -25,6 +28,9 @@ type identityDashboardStatusReport struct {
 	State                     string  `json:"state"`
 	Perses                    *string `json:"perses"`
 	IdentityDashboardEligible bool    `json:"identity_dashboard_eligible"`
+	DatabaseDashboards        map[string]struct {
+		Available string `json:"available"`
+	} `json:"database_dashboards"`
 }
 
 // runIdentityDashboardStatusCommand executes `baha app status --json` through
@@ -49,13 +55,48 @@ func runIdentityDashboardStatusCommand(t *testing.T, ctx context.Context) identi
 // dashboard face is computed end to end.
 func identityDashboardStatusProbe(t *testing.T, ctx context.Context, perses bool) identityDashboardStatusReport {
 	t.Helper()
-	configureTestTarget(t)
+	target := configureTestTarget(t)
 	root := t.TempDir()
 	m := application.New("perses-identity", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
 	m = application.WithMetricsSource(m, "application", "api", 8080, "/metrics")
 	m.Services.ObservabilityManagementUI = true
 	m.Services.Perses = perses
+	m.Services.Identity = true
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve identity placement: %v", err)
+	}
+	targetStateRoot, err := deployment.TargetStateRoot(target.Name)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	project := bhruntime.TargetInstallationProject(target.Name)
+	network, err := application.IdentityProviderNetworkNameForPlacement(m, target.Name, placement)
+	if err != nil {
+		t.Fatalf("resolve identity network: %v", err)
+	}
+	class := observability.SourcePlatformProvider
+	if placement.Scope == capability.ScopeApplication {
+		class = observability.SourceApplicationProvider
+	}
+	if err := observability.RegisterProviderSignals(observability.ProviderSignalRegistration{
+		ID:               "keycloak:" + project,
+		Descriptor:       capability.KeycloakIntegration,
+		Class:            class,
+		Scope:            placement.Scope,
+		SharingBoundary:  placement.SharingBoundary,
+		OwnerApplication: m.Name,
+		Enabled:          map[observability.SignalKind]bool{observability.SignalMetrics: true},
+		Signals: map[string]observability.ProviderSignalRuntime{
+			"keycloak-metrics": {
+				Network: network,
+				Target:  observability.RuntimeTarget(project, "keycloak@"+filepath.Base(targetStateRoot)+":9000"),
+			},
+		},
+	}); err != nil {
+		t.Fatalf("seed target-bound Keycloak signal: %v", err)
+	}
 	const probeCompose = "services:\n  api:\n    image: alpine:3.22\n    command: [sleep, infinity]\n"
 	if err := os.WriteFile(filepath.Join(root, "compose.yaml"), []byte(probeCompose), 0o600); err != nil {
 		t.Fatal(err)
@@ -103,8 +144,15 @@ func TestIdentityDashboardEligiblePinnedUnverifiedFailsClosed(t *testing.T) {
 	if report.Perses == nil {
 		t.Fatalf("the identity dashboard real-queried face must still expose the machine-readable perses state: %+v", report)
 	}
-	if *report.Perses == "verified" {
-		t.Fatalf("a pinned-but-unverified surface must not be reported verified: %+v", report)
+	if *report.Perses != "configured_unverified" {
+		t.Fatalf("a pinned-but-unverified surface must report configured_unverified: %+v", report)
+	}
+	entry, ok := report.DatabaseDashboards["keycloak-identity"]
+	if !ok {
+		t.Fatalf("unverified report must still expose the identity dashboard entry: %+v", report)
+	}
+	if entry.Available != "unavailable" {
+		t.Fatalf("configured_unverified must make the identity dashboard unavailable: %+v", entry)
 	}
 }
 
@@ -124,7 +172,8 @@ func TestIdentityDashboardCatalogShipsKeycloakIdentity(t *testing.T) {
 	m = application.WithWorkloadComponents(m, "api")
 	m.Services.ObservabilityManagementUI = true
 	m.Services.Perses = true
-	avail := metricsprovider.PersesDashboardAvailabilityAt(m, targetStateRoot, targetName)
+	persesStatus := capability.PersesStatusConfiguredUnverified
+	avail := metricsprovider.PersesDashboardAvailabilityAt(m, targetStateRoot, targetName, &persesStatus)
 	entry, ok := avail["keycloak-identity"]
 	if !ok {
 		t.Fatalf("the shipped Perses catalog must ship the identity-keycloak dashboard via the production availability path, missing keycloak-identity")

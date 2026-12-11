@@ -167,6 +167,44 @@ func TestPersesDashboardProvisionWritesEligibleDashboard(t *testing.T) {
 	}
 }
 
+// TestPersesDashboardAvailabilityRequiresVerifiedPerses pins the resolved-status
+// gate: the same real Target signal is sufficient only after Perses itself is
+// verified; configured_unverified remains unavailable.
+func TestPersesDashboardAvailabilityRequiresVerifiedPerses(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("BASEHARBOR_TARGET", "")
+	const targetName = "docker-dev"
+	targetStateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	m := manifestForIdentityDashboardWitness("perses-status-gate", "perses-status-gate")
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("resolve identity placement: %v", err)
+	}
+	project := bhruntime.TargetInstallationProject(targetName)
+	seedKeycloakMetricsSourceForPlacement(t, m.Name, project, targetStateRoot, targetName, placement)
+	if witness := IdentityDashboardWitnessAt(m, placement, targetStateRoot, targetName); !witness.NonForgeableAvailable() {
+		t.Fatalf("test premise: target-bound Keycloak signal must be available, got %+v", witness)
+	}
+
+	unverified := capability.PersesStatusConfiguredUnverified
+	unverifiedEntry := PersesDashboardAvailabilityAt(m, targetStateRoot, targetName, &unverified)["keycloak-identity"]
+	if unverifiedEntry.Available != PersesDashboardUnavailable {
+		t.Fatalf("configured_unverified must report identity dashboard unavailable, got %+v", unverifiedEntry)
+	}
+	if !strings.Contains(unverifiedEntry.Reason, "not verified") {
+		t.Fatalf("configured_unverified reason must name the Perses verification gap, got %q", unverifiedEntry.Reason)
+	}
+
+	verified := capability.PersesStatusVerified
+	verifiedEntry := PersesDashboardAvailabilityAt(m, targetStateRoot, targetName, &verified)["keycloak-identity"]
+	if verifiedEntry.Available != PersesDashboardAvailable {
+		t.Fatalf("verified Perses with target-bound signal must report identity dashboard available, got %+v", verifiedEntry)
+	}
+}
+
 func seedPersesKeycloakSignal(t *testing.T, m application.Manifest, id string) {
 	seedPersesKeycloakSignalAt(t, m, id, "keycloak:9000", "/metrics")
 }
