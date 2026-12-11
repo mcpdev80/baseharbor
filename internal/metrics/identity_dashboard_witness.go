@@ -26,6 +26,38 @@ func IdentityDashboardWitnessAt(m application.Manifest, placement capability.Pro
 	return identityDashboardWitnessAt(m, placement, targetStateRoot, targetName)
 }
 
+// IdentityDashboardSelectionWitness resolves the target-bound identity
+// selection witness for one resolved Target EXACTLY ONCE per status run. The
+// witness carries a live Prometheus query (keycloakCurrentSeriesProbe), so
+// every caller that reports more than one face derived from it — the
+// database_dashboards availability map AND the identity_dashboard_eligible
+// gate — MUST share this single instance instead of resolving it again per
+// face: two live queries can observe a state change between them and make the
+// two public fields contradict each other (review PR #1855 MAJOR). It
+// resolves the Keycloak provider placement internally through the same
+// lifecycle seam the dashboard export uses and fails closed on a placement
+// error.
+func IdentityDashboardSelectionWitness(m application.Manifest, targetStateRoot, targetName string) capability.IdentitySelectionWitness {
+	return identitySelectionWitness(m, targetStateRoot, targetName)
+}
+
+// IdentityDashboardEligible is the verified-only, non-forgeable gate for the
+// identity-keycloak dashboard surface (the identity_dashboard_eligible status
+// field). It is eligible ONLY when the manifest declares the observability
+// management UI and Perses, the resolved Perses three-state surface is
+// verified, and the SAME witness instance the database_dashboards availability
+// face evaluated reports a non-forgeably available signal. Taking the witness
+// as a parameter is what makes the two status faces read ONE live answer: a
+// caller-supplied status, a signal for another Target, or a second live query
+// observing a different state cannot produce a contradictory verdict
+// (fail-closed, review PR #1855 MAJOR).
+func IdentityDashboardEligible(persesStatus *capability.PersesStatus, m application.Manifest, witness capability.IdentitySelectionWitness) bool {
+	if !m.Services.ObservabilityManagementUI || !m.Services.Perses || persesStatus == nil || *persesStatus != capability.PersesStatusVerified {
+		return false
+	}
+	return witness.NonForgeableAvailable()
+}
+
 // identityDashboardWitnessAt is the fail-closed, non-forgeable gate for the
 // identity-keycloak dashboard surface. It mirrors the original card #1650
 // witness (internal/metrics/realization.go) adapted to the current Perses

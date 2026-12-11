@@ -19,11 +19,13 @@ import (
 
 // identityDashboardStatusReport mirrors the public `baha app status --json`
 // identity-keycloak dashboard face: identity_dashboard_eligible is derived from
-// the SAME verified Perses three-state surface the status probe resolved
-// (collectApplicationStatusResult → identityDashboardBackendEligible →
-// IdentityDashboardWitnessAt). The verdict is derived ONLY from real, target-
-// bound evidence, never from a caller-supplied boolean (0428-078, CODEX-REVIEW
-// content correction: per-Target binding must actually be asserted).
+// the SAME verified Perses three-state surface the status probe resolved and the
+// SAME single identity witness the database_dashboards availability face
+// evaluated (collectApplicationStatusResult → IdentityDashboardSelectionWitness
+// once → IdentityDashboardEligible). The verdict is derived ONLY from real,
+// target-bound evidence, never from a caller-supplied boolean (0428-078,
+// CODEX-REVIEW content correction: per-Target binding must actually be
+// asserted).
 type identityDashboardStatusReport struct {
 	State                     string  `json:"state"`
 	Perses                    *string `json:"perses"`

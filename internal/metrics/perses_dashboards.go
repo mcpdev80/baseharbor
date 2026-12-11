@@ -700,7 +700,26 @@ func persesPanelJSON(entry PersesPanelCatalogEntry) ([]byte, error) {
 // used by dashboard provisioning. A nil, not_configured or
 // configured_unverified status therefore stays unavailable even when the
 // Keycloak signal itself matches.
+//
+// This convenience form resolves the identity witness itself. A caller that
+// reports MORE THAN ONE face derived from the identity witness (the
+// database_dashboards availability map AND the identity_dashboard_eligible
+// gate) must resolve it EXACTLY ONCE per status run and pass that single
+// instance to PersesDashboardAvailabilityWithWitness and
+// IdentityDashboardEligible: the witness carries a live query, so resolving it
+// once per face could observe a state change between the two queries and make
+// the two public fields contradict each other (review PR #1855 MAJOR).
 func PersesDashboardAvailabilityAt(m application.Manifest, targetStateRoot, targetName string, persesStatus *capability.PersesStatus) map[string]PersesDashboardAvailabilityEntry {
+	return PersesDashboardAvailabilityWithWitness(m, targetStateRoot, targetName, persesStatus,
+		identitySelectionWitness(m, targetStateRoot, targetName))
+}
+
+// PersesDashboardAvailabilityWithWitness is PersesDashboardAvailabilityAt with
+// the identity witness supplied by the caller instead of resolved here. Both
+// identity-derived faces of one status run must share the SAME witness
+// instance, so they evaluate one live answer instead of two queries that could
+// disagree (review PR #1855 MAJOR).
+func PersesDashboardAvailabilityWithWitness(m application.Manifest, targetStateRoot, targetName string, persesStatus *capability.PersesStatus, witness capability.IdentitySelectionWitness) map[string]PersesDashboardAvailabilityEntry {
 	shape := persesDashboardCatalog()
 	selected := manifestPersesSelected(m)
 	out := make(map[string]PersesDashboardAvailabilityEntry, len(shape)+1)
@@ -730,7 +749,6 @@ func PersesDashboardAvailabilityAt(m application.Manifest, targetStateRoot, targ
 		}
 	}
 
-	witness := identitySelectionWitness(m, targetStateRoot, targetName)
 	persesVerified := persesStatus != nil && *persesStatus == capability.PersesStatusVerified
 	available := selected && persesVerified && witness.NonForgeableAvailable()
 	reason := ""

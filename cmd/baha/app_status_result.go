@@ -335,24 +335,36 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 	witness := metricsprovider.PersesBackendSignalWitnessFromRuntime(ctx, resolved.Manifest)
 	resolvedHostSignalStatus := capability.ResolveHostDashboardSignalStatus(
 		resolved.Manifest.Services.ObservabilityManagementUI, resolved.Manifest.Services.Perses)
-	databaseDashboards := metricsprovider.PersesDashboardAvailabilityAt(
+	// The identity witness carries a live Prometheus query, so this status run
+	// resolves it EXACTLY ONCE and evaluates BOTH identity-derived faces — the
+	// database_dashboards availability map and the identity_dashboard_eligible
+	// gate — from that single instance (review PR #1855 MAJOR): two live queries
+	// could observe a state change between them and report the two public
+	// fields contradictorily.
+	identityWitness := metricsprovider.IdentityDashboardSelectionWitness(
+		resolved.Manifest,
+		resolved.TargetStateRoot,
+		resolved.Target.Name,
+	)
+	databaseDashboards := metricsprovider.PersesDashboardAvailabilityWithWitness(
 		resolved.Manifest,
 		resolved.TargetStateRoot,
 		resolved.Target.Name,
 		persesStatus,
+		identityWitness,
 	)
 	earlyVersions, earlyVersionWarnings := collectAppStatusVersions(resolved)
 	// The identity-keycloak dashboard is derived from the SAME verified Perses
-	// three-state surface the probe above resolved: eligible ONLY when Perses is
-	// verified AND the real, target-bound Keycloak metric signal is non-forgeably
-	// available. A caller-supplied status or a signal for another Target cannot
-	// make it eligible (fail-closed). Wired into both the remote and local faces
-	// below so remote-status --json and the host face never drift.
-	identityDashboardEligible := identityDashboardBackendEligible(
+	// three-state surface the probe above resolved AND the SAME witness instance
+	// the availability map above used: eligible ONLY when Perses is verified AND
+	// the real, target-bound Keycloak metric signal is non-forgeably available.
+	// A caller-supplied status or a signal for another Target cannot make it
+	// eligible (fail-closed). Wired into both the remote and local faces below
+	// so remote-status --json and the host face never drift.
+	identityDashboardEligible := metricsprovider.IdentityDashboardEligible(
 		persesStatus,
 		resolved.Manifest,
-		resolved.TargetStateRoot,
-		resolved.Target.Name,
+		identityWitness,
 	)
 	if hasRemoteApplicationTarget(resolved) {
 		return withIdentityDashboardStatus(applicationStatusResult{StatusResult: result, ApplicationID: resolved.Manifest.ApplicationID,
@@ -483,29 +495,12 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 
 // withIdentityDashboardStatus sets the derived identity-keycloak dashboard
 // eligibility on an applicationStatusResult. Eligible is the fail-closed
-// predicate produced by identityDashboardBackendEligible: it is true only when
-// the manifest declares a verified Perses management UI and the real, target-
-// bound Keycloak metric signal is non-forgeably available. A caller-supplied
-// status or a signal for another Target leaves it false.
+// predicate produced by metricsprovider.IdentityDashboardEligible from the
+// status run's single identity witness: it is true only when the manifest
+// declares a verified Perses management UI and the real, target-bound Keycloak
+// metric signal is non-forgeably available. A caller-supplied status or a
+// signal for another Target leaves it false.
 func withIdentityDashboardStatus(result applicationStatusResult, eligible bool) applicationStatusResult {
 	result.IdentityDashboardEligible = eligible
 	return result
-}
-
-// identityDashboardBackendEligible is the verified-only, non-forgeable gate for
-// the identity-keycloak dashboard surface. It derives eligibility from the SAME
-// verified Perses three-state surface the status probe resolved: eligible ONLY
-// when Perses is verified AND the real, target-bound Keycloak metric signal is
-// non-forgeably available at the resolved placement. A caller-supplied status or
-// a signal for another Target cannot make it eligible (fail-closed).
-func identityDashboardBackendEligible(persesStatus *capability.PersesStatus, manifest application.Manifest, targetStateRoot, targetName string) bool {
-	if !manifest.Services.ObservabilityManagementUI || !manifest.Services.Perses || persesStatus == nil || *persesStatus != capability.PersesStatusVerified {
-		return false
-	}
-	placement, err := application.ResolveProviderPlacement(manifest, capability.ProviderKeycloak)
-	if err != nil {
-		return false
-	}
-	witness := metricsprovider.IdentityDashboardWitnessAt(manifest, placement, targetStateRoot, targetName)
-	return witness.NonForgeableAvailable()
 }
