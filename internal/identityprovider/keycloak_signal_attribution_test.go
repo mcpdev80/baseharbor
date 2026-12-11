@@ -1,7 +1,6 @@
 package identityprovider
 
 import (
-	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,8 +18,9 @@ import (
 // collision-free, validated Target identity in its canonical runtime://
 // Target grammar — never the bare endpoint literal "keycloak:9000" that
 // attributed the record to no Target. The attribution names the producer's
-// own state root (the Target's identity), and the service half stays the
-// descriptor endpoint with its port.
+// own state-root DIRECTORY NAME (the validated Target identity; the
+// runtime:// service component cannot carry the path's slashes), and the
+// service half stays the descriptor endpoint with its port.
 func TestKeycloakSignalRegistrationTargetProductionAttribution(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	stateRoot, err := deployment.TargetStateRoot("docker-dev")
@@ -65,13 +65,14 @@ func TestKeycloakSignalRegistrationTargetProductionAttribution(t *testing.T) {
 	if !strings.HasPrefix(service, "keycloak@") || !strings.HasSuffix(service, ":9000") {
 		t.Fatalf("attributed service %q must name the keycloak endpoint with the state-root attribution", service)
 	}
-	encoded := strings.TrimSuffix(strings.TrimPrefix(service, "keycloak@"), ":9000")
-	decoded, err := url.PathUnescape(encoded)
-	if err != nil {
-		t.Fatalf("attribution token %q is not URI-encoded state root: %v", encoded, err)
-	}
-	if filepath.Clean(decoded) != filepath.Clean(stateRoot) {
-		t.Fatalf("attribution root = %q, want the producer's state root %q", decoded, stateRoot)
+	// The attribution token is the state-root DIRECTORY NAME (the validated
+	// Target identity), not the encoded path: the runtime:// service component
+	// cannot carry slashes, and the name is the injective component
+	// (deployment.TargetStateRoot keys the directory on the exact name) the
+	// witness re-derives (internal/metrics keycloakRecordTargetRoot).
+	token := strings.TrimSuffix(strings.TrimPrefix(service, "keycloak@"), ":9000")
+	if token != filepath.Base(stateRoot) {
+		t.Fatalf("attribution token = %q, want the producer's state-root directory name %q", token, filepath.Base(stateRoot))
 	}
 }
 

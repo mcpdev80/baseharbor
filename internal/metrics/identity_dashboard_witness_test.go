@@ -138,6 +138,10 @@ func TestIdentityDashboardWitnessPositiveMatchesConcreteTarget(t *testing.T) {
 	placement := capability.ProviderPlacement{
 		Scope:     capability.ScopeShared,
 		Ownership: capability.OwnershipBaseHarbor,
+		// The shared identity installation boundary the producer registers the
+		// record under (the seed writes SharingBoundary "core"); the witness
+		// asserts the placement axes, so both must carry the same value.
+		SharingBoundary: "core",
 	}
 	witness := IdentityDashboardWitnessAt(m, placement, stateRoot, target.Name)
 	if !witness.NonForgeableAvailable() {
@@ -176,8 +180,9 @@ func TestIdentityDashboardWitnessTwoValidTargetsIsolation(t *testing.T) {
 	}
 	m := manifestForIdentityDashboardWitness(owner, owner)
 	placement := capability.ProviderPlacement{
-		Scope:     capability.ScopeShared,
-		Ownership: capability.OwnershipBaseHarbor,
+		Scope:           capability.ScopeShared,
+		Ownership:       capability.OwnershipBaseHarbor,
+		SharingBoundary: "core", // matches the seed's registration axis (see positive test)
 	}
 
 	// Phase 1 — ONLY the foreign Target's signal exists in the registry.
@@ -237,7 +242,7 @@ func TestIdentityDashboardWitnessTwoValidDottedTargetsIsolation(t *testing.T) {
 	// The normalization collision premise: after the network grammar's dot
 	// map the plain Target names share one network token — the property the
 	// raw-name suffix must break.
-	placement := capability.ProviderPlacement{Scope: capability.ScopeShared, Ownership: capability.OwnershipBaseHarbor}
+	placement := capability.ProviderPlacement{Scope: capability.ScopeShared, Ownership: capability.OwnershipBaseHarbor, SharingBoundary: "core"}
 	plainDotted, err := application.IdentityProviderNetworkNameForPlacement(
 		application.New(owner, "dev", false, false, false), "a.b", placement)
 	if err != nil {
@@ -288,8 +293,9 @@ func TestIdentityDashboardWitnessForeignTargetFailsClosed(t *testing.T) {
 	seedKeycloakMetricsSourceForTarget(t, owner, bhruntime.TargetInstallationProject("docker-dev"), realRoot, "docker-dev")
 	m := manifestForIdentityDashboardWitness(owner, owner)
 	placement := capability.ProviderPlacement{
-		Scope:     capability.ScopeShared,
-		Ownership: capability.OwnershipBaseHarbor,
+		Scope:           capability.ScopeShared,
+		Ownership:       capability.OwnershipBaseHarbor,
+		SharingBoundary: "core", // matches the seed's registration axis (see positive test)
 	}
 
 	// A foreign Target's state root (unresolvable here, and it never belongs
@@ -428,13 +434,15 @@ func TestIdentityDashboardWitnessRootAttributionResolvers(t *testing.T) {
 		{"hyphen attributes to hyphen", bhruntime.TargetInstallationProject("a-b"), hyphenRoot, hyphenRoot, hyphenRoot},
 		{"dotted record never attributes to hyphen", bhruntime.TargetInstallationProject("a.b"), dottedRoot, hyphenRoot, ""},
 		{"hyphen record never attributes to dotted", bhruntime.TargetInstallationProject("a-b"), hyphenRoot, dottedRoot, ""},
-		// Review 7196719214 item 2 premise proof: the normalized project
-		// grammar is collision-LOSSY — SharedProjectName("a.b-core") ==
-		// SharedProjectName("a-b-core") — so the a-b installation project
-		// with an a.b ROOT is rejected: the witness requires the record's
-		// project to be the installation project of the root it attributes
-		// to, and only a target-consistent production record stays eligible.
-		{"colliding project never names a.b even with the dotted root", bhruntime.TargetInstallationProject("a-b"), dottedRoot, dottedRoot, ""},
+		// Review 7196719214 item 2 project guard: the record's project must be
+		// the installation project of the Target it attributes to. NOTE the
+		// normalized project grammar is collision-LOSSY —
+		// SharedProjectName("a.b-core") == SharedProjectName("a-b-core") — so
+		// an "a-b installation project" is value-identical to a.b's and cannot
+		// separate the colliding names (that injective binding is the
+		// state-root token asserted above); the project guard rejects only a
+		// genuinely FOREIGN installation project.
+		{"a foreign target's installation project never names a.b", bhruntime.TargetInstallationProject("other-dev"), dottedRoot, dottedRoot, ""},
 	} {
 		// The record shape the CURRENT producer writes: installation project
 		// in the grammar position, injective state-root token in the service
