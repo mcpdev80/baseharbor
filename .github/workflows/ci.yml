@@ -125,6 +125,15 @@ jobs:
           python -m pip install --disable-pip-version-check -r requirements-docs.txt
           GOBIN="$RUNNER_TEMP/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
+      - name: Install interactive shells for the shell-wrapper path
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y zsh fish
+          echo "zsh: $(command -v zsh)"
+          echo "fish: $(command -v fish)"
+
       - name: Check Go formatting
         shell: bash
         run: |
