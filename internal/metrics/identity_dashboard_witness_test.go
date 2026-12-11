@@ -2,9 +2,13 @@ package metrics
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -624,20 +628,115 @@ func TestIdentityDashboardWitnessStaleSeriesFailsClosed(t *testing.T) {
 	}
 }
 
-// TestKeycloakCurrencyQueryIsSourceScoped pins the live-evidence query of
-// review 20cb0051 P1: it asks for the CONCRETE source's Keycloak series in
-// the real provider job, scoped by the exact baseharbor_source label file_sd
-// projects from the source ID — a foreign Target's or foreign application's
-// series can never answer it.
-func TestKeycloakCurrencyQueryIsSourceScoped(t *testing.T) {
+// TestKeycloakIdentityRequestRateQueryIsSourceScoped pins the live-evidence
+// query of review 20cb0051 P1: it asks for the CONCRETE source's identity
+// dashboard request-counter series in the real provider job, scoped by the
+// exact baseharbor_source label file_sd projects from the source ID — a
+// foreign Target's or foreign application's series can never answer it.
+func TestKeycloakIdentityRequestRateQueryIsSourceScoped(t *testing.T) {
 	ownID := "keycloak:bh-docker-dev-core-shared@docker-dev"
 	foreignID := "keycloak:bh-other-dev-core-shared@other-dev"
-	query := keycloakCurrencyQuery(ownID)
-	want := `max(up{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="` + ownID + `"})`
+	query := keycloakIdentityRequestRateQueryForSourceID(ownID)
+	want := `sum(rate(http_server_requests_seconds_count{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source="` + ownID + `"}[5m]))`
 	if query != want {
-		t.Fatalf("currency query = %q, want %q", query, want)
+		t.Fatalf("identity series query = %q, want %q", query, want)
 	}
 	if strings.Contains(query, foreignID) {
-		t.Fatalf("currency query must not carry a foreign source ID: %q", query)
+		t.Fatalf("identity series query must not carry a foreign source ID: %q", query)
+	}
+}
+
+// TestIdentityDashboardWitnessTargetUpWithoutRequestCounterFailsClosed is the
+// concrete MAJOR-1 regression: the scrape target can be up (up=1) while the
+// identity panel's request-counter series is missing or empty. The witness must
+// ask the dashboard's actual request series, not the up series, and must then
+// fail closed so no identity dashboard is exported and no eligibility is
+// reported for the empty panel.
+func TestIdentityDashboardWitnessTargetUpWithoutRequestCounterFailsClosed(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("BASEHARBOR_TARGET", "")
+
+	const targetName = "docker-dev"
+	stateRoot, err := deployment.TargetStateRoot(targetName)
+	if err != nil {
+		t.Fatalf("resolve target state root: %v", err)
+	}
+	owner := "identity-provider"
+	source := seedKeycloakMetricsSourceForTarget(
+		t,
+		owner,
+		bhruntime.TargetInstallationProject(targetName),
+		stateRoot,
+		targetName,
+	)
+
+	var mu sync.Mutex
+	var asked []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query().Get("query")
+		mu.Lock()
+		asked = append(asked, query)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(query, "http_server_requests_seconds_count") {
+			// The target scrape is healthy, but the panel's counter series is
+			// absent: Prometheus answers success with an empty vector.
+			fmt.Fprint(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+			return
+		}
+		if strings.Contains(query, "up{") {
+			// Keep the old up-probe behaviour available to prove the witness no
+			// longer accepts it as dashboard currency.
+			fmt.Fprint(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"1"]}]}}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	original := keycloakCurrentSeriesProbe
+	t.Cleanup(func() { keycloakCurrentSeriesProbe = original })
+	keycloakCurrentSeriesProbe = func(_ application.Manifest, currentSource observability.SignalSource) (bool, error) {
+		return queryKeycloakCurrentSeries(
+			t.Context(),
+			server.Client(),
+			server.URL,
+			keycloakIdentityRequestRateQueryForSourceID(currentSource.ID),
+		)
+	}
+
+	m := manifestForIdentityDashboardWitness(owner, owner)
+	placement := capability.ProviderPlacement{
+		Scope:           capability.ScopeShared,
+		Ownership:       capability.OwnershipBaseHarbor,
+		SharingBoundary: "core",
+	}
+	witness := IdentityDashboardWitnessAt(m, placement, stateRoot, targetName)
+	if !witness.MetricPresent {
+		t.Fatalf("the standing registry record must keep MetricPresent true: %+v", witness)
+	}
+	if witness.MetricCurrent {
+		t.Fatalf("up=1 without the dashboard request-counter series must fail MetricCurrent closed: %+v", witness)
+	}
+	if witness.NonForgeableAvailable() {
+		t.Fatalf("up=1 without the dashboard request-counter series must make the identity dashboard unavailable: %+v", witness)
+	}
+
+	mu.Lock()
+	queries := append([]string(nil), asked...)
+	mu.Unlock()
+	if len(queries) == 0 {
+		t.Fatal("the witness must query the materialized Prometheus backend")
+	}
+	for _, query := range queries {
+		if !strings.Contains(query, "http_server_requests_seconds_count") {
+			t.Fatalf("currency evidence must use the dashboard request-counter series, got %q", query)
+		}
+		if strings.Contains(query, "up{") {
+			t.Fatalf("currency evidence must not fall back to the up series, got %q", query)
+		}
+		if !strings.Contains(query, source.ID) {
+			t.Fatalf("currency evidence must stay scoped to the concrete source %q, got %q", source.ID, query)
+		}
 	}
 }

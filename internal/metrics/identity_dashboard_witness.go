@@ -2,9 +2,13 @@ package metrics
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -109,11 +113,11 @@ var keycloakCurrentSeriesProbe = realKeycloakCurrentSeriesProbe
 // realKeycloakCurrentSeriesProbe resolves the manifest's materialized
 // Prometheus endpoint and authenticated management client EXACTLY like the
 // status probe path (persesStatusProbeOnce) and asks the backend whether this
-// source's Keycloak series is up RIGHT NOW. Every failure (no materialized
-// endpoint, no authorized client, transport error, HTTP error, no current
-// series) resolves to (false, error) or (false, nil) — never to a cached or
-// assumed "current": an old or no-longer-successful scrape must fail closed
-// (review 20cb0051 P1).
+// source's identity-dashboard request series is answered RIGHT NOW. Every
+// failure (no materialized endpoint, no authorized client, transport error,
+// HTTP error, no current series) resolves to (false, error) or (false, nil) —
+// never to a cached or assumed "current": an up scrape target without the
+// panel's request-counter series must fail closed.
 func realKeycloakCurrentSeriesProbe(m application.Manifest, source observability.SignalSource) (bool, error) {
 	files, endpoint, err := persesPrometheusDatasourceEndpoint(m)
 	if err != nil {
@@ -123,18 +127,54 @@ func realKeycloakCurrentSeriesProbe(m application.Manifest, source observability
 	if err != nil {
 		return false, err
 	}
-	return queryUp(context.Background(), client, endpoint, keycloakCurrencyQuery(source.ID))
+	return queryKeycloakCurrentSeries(
+		context.Background(),
+		client,
+		endpoint,
+		keycloakIdentityRequestRateQueryForSourceID(source.ID),
+	)
 }
 
-// keycloakCurrencyQuery is the per-source currency query: the Keycloak
-// scrape target of THIS EXACT source (the baseharbor_source label file_sd
-// projects from the source ID, prometheus_files.go targetGroupPayload) under
-// the real provider job. It is scoped to the concrete Target's concrete
-// source, so a foreign Target's or a foreign application's series can never
-// answer it; queryUp resolves "answered" as the established per-panel
-// contract (a result value of 1: the source's target is currently up).
-func keycloakCurrencyQuery(sourceID string) string {
-	return `max(up{job="baseharbor-providers",baseharbor_provider="keycloak",baseharbor_source=` + strconv.Quote(sourceID) + `})`
+// queryKeycloakCurrentSeries answers whether a dashboard series query returns
+// at least one current vector sample. Unlike queryUp, it does not require the
+// sample value to be 1: the identity panel renders a rate, whose value is
+// meaningful only when the underlying counter series exists.
+func queryKeycloakCurrentSeries(ctx context.Context, client *http.Client, endpoint, query string) (bool, error) {
+	values := url.Values{"query": []string{query}}
+	target := strings.TrimRight(endpoint, "/") + "/api/v1/query?" + values.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		return false, fmt.Errorf("Prometheus query returned HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Status string `json:"status"`
+		Data   struct {
+			Result []struct {
+				Value []any `json:"value"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		return false, err
+	}
+	if payload.Status != "success" {
+		return false, errors.New("Prometheus query did not succeed")
+	}
+	for _, result := range payload.Data.Result {
+		if len(result.Value) == 2 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // keycloakMetricsRegistrationIDAt returns the registry identity the witness

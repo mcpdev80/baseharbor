@@ -402,5 +402,13 @@ func keycloakIdentityRequestRateQuery(m application.Manifest, targetStateRoot, t
 	// Prometheus file_sd publishes this exact Target-bound source ID as
 	// baseharbor_source, so the dashboard query cannot select another deployment
 	// of the same application on a different Target.
-	return "sum(rate(http_server_requests_seconds_count{job=\"baseharbor-providers\",baseharbor_provider=\"keycloak\",baseharbor_source=" + strconv.Quote(keycloakMetricsSourceID(m, targetStateRoot, targetName)) + "}[5m]))"
+	return keycloakIdentityRequestRateQueryForSourceID(keycloakMetricsSourceID(m, targetStateRoot, targetName))
+}
+
+// keycloakIdentityRequestRateQueryForSourceID is the identity dashboard's exact
+// request-rate series query. The witness uses the same source-scoped query, so
+// MetricCurrent cannot be satisfied by an up scrape while the panel's counter
+// series is missing or empty.
+func keycloakIdentityRequestRateQueryForSourceID(sourceID string) string {
+	return "sum(rate(http_server_requests_seconds_count{job=\"baseharbor-providers\",baseharbor_provider=\"keycloak\",baseharbor_source=" + strconv.Quote(sourceID) + "}[5m]))"
 }
