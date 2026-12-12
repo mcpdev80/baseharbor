@@ -351,6 +351,15 @@ type PreTargetReconciliation struct {
 	// Provider scopes the convergence to the registering provider: a
 	// same-ID record of another provider is never touched.
 	Provider capability.ProviderKind
+	// OwnerApplication binds the interim record to the registering owner:
+	// only a record whose OwnerApplication EQUALS this value converges. A
+	// foreign interim record - a different non-empty OwnerApplication -
+	// stays byte-verbatim at its interim ID even when the project grammar
+	// collides (0428-078 review finding): the ID's project half runs the
+	// Target name through the lossy projectToken, so distinct owners CAN
+	// share one interim ID, and re-booking it would move the foreign
+	// owner's record onto the caller's target-scoped identity.
+	OwnerApplication string
 }
 
 // RebookPreTargetSignals converges the caller's OWN pre-target-scoping record
@@ -358,18 +367,24 @@ type PreTargetReconciliation struct {
 // (0428-078): the interim "<provider>:<project>" record written before the
 // registration ID grew the Target-injective "@<target>" suffix is the very
 // source the target-scoped registration replaces, so it converges onto the
-// registration identity instead of lingering beside it. Every other field
-// stays verbatim until the registration's own (ID, provider) replacement
-// refreshes the converged entry in the SAME mutation; a same-ID record of a
-// foreign provider is never touched. An absent interim record is a no-op:
-// the pure pass changes no byte, so the change-aware mutation writes none.
+// registration identity instead of lingering beside it. The convergence is
+// bound to the registering owner (r.OwnerApplication): a foreign interim
+// record with a different non-empty OwnerApplication stays byte-verbatim at
+// its interim ID and is never re-booked onto the caller's target-scoped ID,
+// even when the lossy project grammar makes the interim ID collide. Every
+// other field of the converged record stays verbatim until the registration's
+// own (ID, provider) replacement refreshes it in the SAME mutation; a same-ID
+// record of a foreign provider is never touched. An absent interim record is
+// a no-op: the pure pass changes no byte, so the change-aware mutation writes
+// none.
 func RebookPreTargetSignals(r PreTargetReconciliation, sources []SignalSource, registrationID string) []SignalSource {
 	if strings.TrimSpace(r.ID) == "" || r.Provider == "" {
 		return sources
 	}
 	out := make([]SignalSource, 0, len(sources))
 	for _, existing := range sources {
-		if existing.ID == r.ID && existing.Provider == r.Provider {
+		if existing.ID == r.ID && existing.Provider == r.Provider &&
+			strings.TrimSpace(existing.OwnerApplication) == strings.TrimSpace(r.OwnerApplication) {
 			// Do not converge onto a registration identity already owned by a
 			// DIFFERENT owner: the registration's owner guard rejects that
 			// caller anyway, and retaining the interim record verbatim is

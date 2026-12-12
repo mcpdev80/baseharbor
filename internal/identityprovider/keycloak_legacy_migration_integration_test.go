@@ -318,16 +318,19 @@ func TestRegisterKeycloakSignalsAbortsOnPartialOwnerStateScan(t *testing.T) {
 // silently omitting the owner.
 func TestListKeycloakOwnerProjectsReportsPartialScan(t *testing.T) {
 	dir := t.TempDir()
-	// No state at all: nil, nil.
-	if got, err := ListKeycloakOwnerProjects(dir, "target"); err != nil || got != nil {
-		t.Fatalf("absent state: got=%v err=%v, want nil,nil", got, err)
+	// No state at all: nil, nil, nil.
+	if got, ambiguous, err := ListKeycloakOwnerProjects(dir, "target"); err != nil || got != nil || ambiguous != nil {
+		t.Fatalf("absent state: got=%v ambiguous=%v err=%v, want nil,nil,nil", got, ambiguous, err)
 	}
 	// Complete scan.
 	appA := keycloakSignalTestApp(t, "alpha", true)
 	writeKeycloakStateDirs(t, dir, appA)
-	got, err := ListKeycloakOwnerProjects(dir, "target")
+	got, ambiguous, err := ListKeycloakOwnerProjects(dir, "target")
 	if err != nil {
 		t.Fatalf("complete scan: %v", err)
+	}
+	if len(ambiguous) != 0 {
+		t.Fatalf("complete scan reported ambiguity %v, want none", ambiguous)
 	}
 	if want := bhruntime.ApplicationProjectName("target", "alpha-identity", appA.Environment); got["alpha"] != want {
 		t.Fatalf("complete scan alpha=%q, want %q", got["alpha"], want)
@@ -336,7 +339,7 @@ func TestListKeycloakOwnerProjectsReportsPartialScan(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "providers", "keycloak", "applications", "charlie"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ListKeycloakOwnerProjects(dir, "target"); err == nil {
+	if _, _, err := ListKeycloakOwnerProjects(dir, "target"); err == nil {
 		t.Fatal("an owner directory without an environment entry must error, not be omitted")
 	}
 }
@@ -610,17 +613,25 @@ func writeKeycloakStateDirsMulti(t *testing.T, dir, owner string, environments .
 }
 
 // TestListKeycloakOwnerProjectsFailsOnAmbiguousOwnerEnv is the card 0428-078
-// negative: an owner that holds the legacy Keycloak source under MORE THAN ONE
-// environment directory resolves to TWO different canonical projects, and the
-// scan must refuse — it can never safely book the record under just the last
-// environment (envs[len-1] was the bug). The old code returned the last
-// directory's project; the scan now returns an error so the registration
-// aborts instead of re-booking onto the wrong Environment-Kontext.
+// negative, re-scoped by the review finding: an owner that holds the legacy
+// Keycloak source under MORE THAN ONE environment directory resolves to TWO
+// different canonical projects, and the scan must never collapse it onto the
+// last environment (envs[len-1] was the bug). The scan now reports the owner
+// as AMBIGUOUS instead of erroring the whole scan (a multi-environment owner
+// with no legacy record is a clean deployment), and the migration fails closed
+// only for an ambiguous owner that actually holds the legacy source.
 func TestListKeycloakOwnerProjectsFailsOnAmbiguousOwnerEnv(t *testing.T) {
 	dir := t.TempDir()
 	writeKeycloakStateDirsMulti(t, dir, "alpha", "dev", "prod")
-	if _, err := ListKeycloakOwnerProjects(dir, "target"); err == nil {
-		t.Fatal("an owner with two environments must fail closed, not return a single project")
+	got, ambiguous, err := ListKeycloakOwnerProjects(dir, "target")
+	if err != nil {
+		t.Fatalf("scan must not error the whole scan on one ambiguous owner: %v", err)
+	}
+	if _, ok := got["alpha"]; ok {
+		t.Fatal("an ambiguous owner must not be collapsed onto a single project")
+	}
+	if len(ambiguous) != 1 || !strings.Contains(ambiguous[0], "alpha") {
+		t.Fatalf("the ambiguous owner must be reported, got %v", ambiguous)
 	}
 }
 
@@ -631,9 +642,12 @@ func TestListKeycloakOwnerProjectsSingleEnvStillResolves(t *testing.T) {
 	dir := t.TempDir()
 	appA := keycloakSignalTestApp(t, "alpha", true)
 	writeKeycloakStateDirs(t, dir, appA)
-	got, err := ListKeycloakOwnerProjects(dir, "target")
+	got, ambiguous, err := ListKeycloakOwnerProjects(dir, "target")
 	if err != nil {
 		t.Fatalf("single-env scan: %v", err)
+	}
+	if len(ambiguous) != 0 {
+		t.Fatalf("single-env scan reported ambiguity %v, want none", ambiguous)
 	}
 	want := bhruntime.ApplicationProjectName("target", "alpha-identity", appA.Environment)
 	if got["alpha"] != want {
@@ -840,4 +854,140 @@ func TestRegisterKeycloakSignalsAbortsOnUnreadableLegacyRegistry(t *testing.T) {
 	if string(after) != corrupt {
 		t.Fatalf("the aborted registration replaced the registry bytes: %q", after)
 	}
+}
+
+// TestRegisterKeycloakSignalsSkipsOwnerScanWithoutLegacyEntry is the 0428-078
+// review finding's positive regression: the persisted owner-state scan is only
+// consulted for the pre-scoping legacy migration. With NO application-scoped
+// legacy entry in the registry, materialized multi-environment state
+// directories for ONE app (dev + staging) plus a second app on the same target
+// must NOT break registration: the scan is never run, so the multi-environment
+// ambiguity of the first app cannot strand a clean multi-environment
+// deployment or an unrelated app.
+func TestRegisterKeycloakSignalsSkipsOwnerScanWithoutLegacyEntry(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", dir)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeApplication))
+
+	// Materialized multi-environment state for ONE app on the target.
+	writeKeycloakStateDirsMulti(t, dir, "alpha", "dev", "staging")
+	// A second app on the same target registers through the production path.
+	appB := keycloakSignalTestApp(t, "bravo", true)
+	writeKeycloakStateDirs(t, dir, appB)
+	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
+	rB := &localKeycloakRealization{
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
+	}
+	if err := rB.registerKeycloakSignals(); err != nil {
+		t.Fatalf("a clean multi-environment deployment with no legacy entry must not strand registration: %v", err)
+	}
+	newID := keycloakMetricsSignalID(bravoProject, "target")
+	if ok, err := observability.RegistryHasSignal(newID, capability.ProviderKeycloak, observability.SignalMetrics); err != nil {
+		t.Fatal(err)
+	} else if !ok {
+		t.Fatalf("the registering app's target-scoped source %q was not written", newID)
+	}
+	// No legacy record was re-booked and no migrated legacy identity appeared.
+	for _, source := range mustListAll(t) {
+		if source.ID == observability.LegacyKeycloakMetricsID {
+			t.Fatalf("the legacy literal appeared without any legacy record: %#v", source)
+		}
+		if parts := strings.Split(source.ID, ":"); len(parts) == 3 && strings.Contains(parts[1], "-identity-") {
+			t.Fatalf("the registration created a migrated legacy identity %q without a legacy entry", source.ID)
+		}
+	}
+}
+
+// TestRegisterKeycloakSignalsFailsClosedOnAmbiguousLegacyOwnerWithMultiEnvStates
+// is the review finding's negative regression: the multi-environment ambiguity
+// fails closed ONLY for the affected legacy owner. Alpha materializes dev +
+// staging state dirs AND holds the application-scoped legacy record; bravo on
+// the same target must still abort BEFORE the registry mutation, because its
+// migration would otherwise have to resolve alpha's legacy record onto one of
+// the two ambiguous environments.
+func TestRegisterKeycloakSignalsFailsClosedOnAmbiguousLegacyOwnerWithMultiEnvStates(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", dir)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeApplication))
+
+	// Alpha: materialized multi-environment state AND the legacy record.
+	writeKeycloakStateDirsMulti(t, dir, "alpha", "dev", "staging")
+	appA := keycloakSignalTestApp(t, "alpha", true)
+	if err := observability.Update(observability.MetricsSource{
+		ID:               observability.LegacyKeycloakMetricsID,
+		Provider:         capability.ProviderKeycloak,
+		Class:            observability.SourceApplicationProvider,
+		Scope:            capability.ScopeApplication,
+		OwnerApplication: appA.Name,
+		Network:          "baseharbor-alpha-dev",
+		Target:           "keycloak:9000",
+		Path:             "/metrics",
+		Scheme:           "http",
+	}); err != nil {
+		t.Fatalf("write legacy source: %v", err)
+	}
+	legacyBefore, err := sourceByIDAndProvider(observability.LegacyKeycloakMetricsID, capability.ProviderKeycloak)
+	if err != nil || legacyBefore.OwnerApplication != appA.Name {
+		t.Fatalf("cannot capture alpha legacy source: err=%v", err)
+	}
+
+	// Bravo registers on the same target: the ambiguous legacy owner makes
+	// the migration fail closed before the registry mutation.
+	appB := keycloakSignalTestApp(t, "bravo", true)
+	writeKeycloakStateDirs(t, dir, appB)
+	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
+	rB := &localKeycloakRealization{
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
+	}
+	path := filepath.Join(dir, "observability", "signals.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read registry before: %v", err)
+	}
+	err = rB.registerKeycloakSignals()
+	if err == nil {
+		t.Fatal("an ambiguous multi-environment owner holding the legacy record must fail closed")
+	}
+	if !strings.Contains(err.Error(), "alpha") {
+		t.Fatalf("the fail-closed error must name the affected legacy owner, got: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read registry after: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("the aborted registration changed registry bytes:\nbefore=%s\nafter =%s", before, after)
+	}
+	if !reflect.DeepEqual(mustSourceByID(t, observability.LegacyKeycloakMetricsID), legacyBefore) {
+		t.Fatal("alpha's legacy record was altered by the aborted registration")
+	}
+	for _, source := range mustListAll(t) {
+		if parts := strings.Split(source.ID, ":"); len(parts) == 3 && strings.Contains(parts[1], "-identity-") {
+			t.Fatalf("the aborted registration created a derived identity %q for the ambiguous owner", source.ID)
+		}
+	}
+}
+
+func mustListAll(t *testing.T) []observability.SignalSource {
+	t.Helper()
+	sources, err := observability.ListAll()
+	if err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+	return sources
+}
+
+func mustSourceByID(t *testing.T, id string) observability.SignalSource {
+	t.Helper()
+	source, err := sourceByIDAndProvider(id, capability.ProviderKeycloak)
+	if err != nil {
+		t.Fatalf("read source %q: %v", id, err)
+	}
+	return source
 }
