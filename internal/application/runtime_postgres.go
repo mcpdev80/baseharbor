@@ -383,7 +383,12 @@ type persesDatasourceMaterializeFunc func(m Manifest, runtimeDir, namespace stri
 // once from the metrics package init; the seam exists because internal/metrics
 // imports internal/application, so the lifecycle cannot carry a static edge in
 // the other direction without an import cycle.
-func RegisterPersesDashboardProvisioner(fn func(m Manifest, runtimeDir, namespace string) error) {
+//
+// The provisioner carries the apply-boundary context (review PR #1855 MAJOR
+// 2): the identity witness inside the provisioner runs a live Prometheus
+// query, and that query must be bounded by the lifecycle run's context instead
+// of a detached background context.
+func RegisterPersesDashboardProvisioner(fn func(ctx context.Context, m Manifest, runtimeDir, namespace string) error) {
 	provisioner := persesDashboardProvisionerFunc(fn)
 	persesDashboardProvisioner.Store(&provisioner)
 }
@@ -399,9 +404,9 @@ func RegisterPersesDashboardProvisioner(fn func(m Manifest, runtimeDir, namespac
 var persesDashboardProvisioner atomic.Pointer[persesDashboardProvisionerFunc]
 
 // persesDashboardProvisionerFunc is the lifecycle-visible signature of the
-// dashboard provisioner: (manifest, application runtime dir, namespace) ->
-// error.
-type persesDashboardProvisionerFunc func(m Manifest, runtimeDir, namespace string) error
+// dashboard provisioner: (context, manifest, application runtime dir, namespace)
+// -> error.
+type persesDashboardProvisionerFunc func(ctx context.Context, m Manifest, runtimeDir, namespace string) error
 
 // PersesDashboardProvisionerLoaded reports
 // the metrics-side dashboard
@@ -506,7 +511,7 @@ func ensurePersesDashboardRuntime(ctx context.Context, issuer serviceaccess.Issu
 		}
 		return ensurePersesDashboardFallbackLayout(PersesDashboardRuntimeRoot(files.Dir))
 	}
-	return (*provisioner)(m, files.Dir, strings.TrimSpace(store.Namespace))
+	return (*provisioner)(ctx, m, files.Dir, strings.TrimSpace(store.Namespace))
 }
 
 // RemovePersesDashboardProjection tears down the dashboards folder of a

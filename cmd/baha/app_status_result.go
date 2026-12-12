@@ -25,19 +25,23 @@ type runtimeArtifactObservation struct {
 
 type applicationStatusResult struct {
 	application.StatusResult
-	ApplicationID            string                                                          `json:"application_id"`
-	DeploymentID             string                                                          `json:"deployment_id"`
-	TLS                      *applicationTLSObservation                                      `json:"tls,omitempty"`
-	ServiceTLS               []application.BackendTLSLifecycleObservation                    `json:"service_tls,omitempty"`
-	RuntimeArtifact          *runtimeArtifactObservation                                     `json:"runtime_artifact,omitempty"`
-	RuntimeDocsURL           string                                                          `json:"runtime_docs_url,omitempty"`
-	ApplicationURLs          []string                                                        `json:"application_urls,omitempty"`
-	ManagementUI             []application.ManagementUISurface                               `json:"management_ui,omitempty"`
-	OperatorAuth             operatorAuthObservation                                         `json:"operator_auth"`
-	Availability             []availability.NegotiationResult                                `json:"availability,omitempty"`
-	Perses                   *capability.PersesStatus                                        `json:"perses,omitempty"`
-	DatabaseDashboards       map[string]metricsprovider.PersesDashboardAvailabilityEntry     `json:"database_dashboards,omitempty"`
-	HostContainersDashboards map[string]metricsprovider.PersesHostDashboardAvailabilityEntry `json:"host_containers_dashboards,omitempty"`
+	ApplicationID   string                                       `json:"application_id"`
+	DeploymentID    string                                       `json:"deployment_id"`
+	TLS             *applicationTLSObservation                   `json:"tls,omitempty"`
+	ServiceTLS      []application.BackendTLSLifecycleObservation `json:"service_tls,omitempty"`
+	RuntimeArtifact *runtimeArtifactObservation                  `json:"runtime_artifact,omitempty"`
+	RuntimeDocsURL  string                                       `json:"runtime_docs_url,omitempty"`
+	ApplicationURLs []string                                     `json:"application_urls,omitempty"`
+	ManagementUI    []application.ManagementUISurface            `json:"management_ui,omitempty"`
+	OperatorAuth    operatorAuthObservation                      `json:"operator_auth"`
+	Availability    []availability.NegotiationResult             `json:"availability,omitempty"`
+	Perses          *capability.PersesStatus                     `json:"perses,omitempty"`
+	// IdentityDashboardEligible is derived from a verified Perses surface and
+	// the real, target-bound Keycloak metrics witness. Missing or unverified
+	// evidence always leaves the identity dashboard unavailable.
+	IdentityDashboardEligible bool                                                            `json:"identity_dashboard_eligible"`
+	DatabaseDashboards        map[string]metricsprovider.PersesDashboardAvailabilityEntry     `json:"database_dashboards,omitempty"`
+	HostContainersDashboards  map[string]metricsprovider.PersesHostDashboardAvailabilityEntry `json:"host_containers_dashboards,omitempty"`
 	// PersesBackendWitness carries, per observability backend, the three-state
 	// backend-witness (not_configured / configured_unverified / verified — the
 	// canonical management-access vocabulary) so the operator sees which source
@@ -331,10 +335,42 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 	witness := metricsprovider.PersesBackendSignalWitnessFromRuntime(ctx, resolved.Manifest)
 	resolvedHostSignalStatus := capability.ResolveHostDashboardSignalStatus(
 		resolved.Manifest.Services.ObservabilityManagementUI, resolved.Manifest.Services.Perses)
-	databaseDashboards := metricsprovider.PersesDashboardAvailability(resolved.Manifest)
+	// The identity witness carries a live Prometheus query, so this status run
+	// resolves it EXACTLY ONCE and evaluates BOTH identity-derived faces — the
+	// database_dashboards availability map and the identity_dashboard_eligible
+	// gate — from that single instance (review PR #1855 MAJOR): two live queries
+	// could observe a state change between them and report the two public
+	// fields contradictorily.
+	//
+	// The witness resolves ONLY for a selected, verified Perses surface under an
+	// authenticated operator (review PR #1855 MAJOR 2, card 0428-266): an
+	// unselected surface (not_configured), an unverified status
+	// (configured_unverified) or a context without a verified operator must
+	// never trigger the witness's live Prometheus HTTP query. Every other shape
+	// resolves the zero witness without any live HTTP.
+	identityWitness := resolveIdentityDashboardWitnessForStatus(ctx, resolved, persesStatus)
+	databaseDashboards := metricsprovider.PersesDashboardAvailabilityWithWitness(
+		resolved.Manifest,
+		resolved.TargetStateRoot,
+		resolved.Target.Name,
+		persesStatus,
+		identityWitness,
+	)
 	earlyVersions, earlyVersionWarnings := collectAppStatusVersions(resolved)
+	// The identity-keycloak dashboard is derived from the SAME verified Perses
+	// three-state surface the probe above resolved AND the SAME witness instance
+	// the availability map above used: eligible ONLY when Perses is verified AND
+	// the real, target-bound Keycloak metric signal is non-forgeably available.
+	// A caller-supplied status or a signal for another Target cannot make it
+	// eligible (fail-closed). Wired into both the remote and local faces below
+	// so remote-status --json and the host face never drift.
+	identityDashboardEligible := metricsprovider.IdentityDashboardEligible(
+		persesStatus,
+		resolved.Manifest,
+		identityWitness,
+	)
 	if hasRemoteApplicationTarget(resolved) {
-		return applicationStatusResult{StatusResult: result, ApplicationID: resolved.Manifest.ApplicationID,
+		return withIdentityDashboardStatus(applicationStatusResult{StatusResult: result, ApplicationID: resolved.Manifest.ApplicationID,
 			DeploymentID:       resolved.DeploymentIdentity.DeploymentID,
 			OperatorAuth:       collectOperatorAuthObservation(ctx, resolved.Target.Name, resolved.Manifest.Environment),
 			Perses:             persesStatus,
@@ -344,7 +380,7 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 			PersesBackendWitness:     persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, witness),
 			InfrastructureDashboards: infrastructureDashboardStatus,
 			Versions:                 earlyVersions,
-			VersionWarnings:          earlyVersionWarnings}, nil
+			VersionWarnings:          earlyVersionWarnings}, identityDashboardEligible), nil
 	}
 	tlsStatus, tlsObservation, tlsErr := collectApplicationTLSObservation(resolved)
 	if tlsErr != nil || (tlsObservation != nil && !tlsObservation.Healthy) {
@@ -434,7 +470,7 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 		}
 	}
 	versions, versionWarnings := collectAppStatusVersions(resolved)
-	return applicationStatusResult{
+	return withIdentityDashboardStatus(applicationStatusResult{
 		StatusResult:       result,
 		ApplicationID:      resolved.Manifest.ApplicationID,
 		DeploymentID:       resolved.DeploymentIdentity.DeploymentID,
@@ -457,5 +493,38 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 		tlsStatus:                tlsStatus,
 		tlsErr:                   tlsErr,
 		serviceTLSErr:            serviceTLSErr,
-	}, nil
+	}, identityDashboardEligible), nil
+}
+
+// withIdentityDashboardStatus sets the derived identity-keycloak dashboard
+// eligibility on an applicationStatusResult. Eligible is the fail-closed
+// predicate produced by metricsprovider.IdentityDashboardEligible from the
+// status run's single identity witness: it is true only when the manifest
+// declares a verified Perses management UI and the real, target-bound Keycloak
+// metric signal is non-forgeably available. A caller-supplied status or a
+// signal for another Target leaves it false.
+func withIdentityDashboardStatus(result applicationStatusResult, eligible bool) applicationStatusResult {
+	result.IdentityDashboardEligible = eligible
+	return result
+}
+
+// resolveIdentityDashboardWitnessForStatus resolves the status run's single
+// identity witness (review PR #1855 MAJOR/MAJOR-2). The witness carries a live
+// Prometheus query, so it resolves ONLY when the manifest selects the
+// observability management UI and Perses, the resolved Perses three-state
+// surface is verified, and the context carries a verified operator principal —
+// the same gate PersesStatusFaces applies before its own live probe. Every
+// other shape returns the zero witness WITHOUT any live HTTP, so an
+// unselected surface, an unverified status or an unauthorized caller never
+// triggers the witness's Prometheus round trip.
+func resolveIdentityDashboardWitnessForStatus(ctx context.Context, resolved resolvedApplication, persesStatus *capability.PersesStatus) capability.IdentitySelectionWitness {
+	if !metricsprovider.IdentityDashboardWitnessAuthorizedForStatus(ctx, resolved.Manifest, persesStatus) {
+		return capability.NewIdentitySelectionWitness(false, false, false, false)
+	}
+	return metricsprovider.IdentityDashboardSelectionWitness(
+		ctx,
+		resolved.Manifest,
+		resolved.TargetStateRoot,
+		resolved.Target.Name,
+	)
 }

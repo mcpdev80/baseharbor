@@ -296,15 +296,7 @@ func RebookLegacySignals(r LegacyReconciliation, sources []SignalSource, registr
 			// registration, and retaining the literal source is safer than
 			// persisting a second owner under the colliding ID. Other legacy
 			// records in this same pass can still be rebooked normally.
-			conflict := false
-			for _, candidate := range sources {
-				if candidate.ID == registrationID && candidate.Provider == existing.Provider &&
-					candidate.OwnerApplication != "" && candidate.OwnerApplication != existing.OwnerApplication {
-					conflict = true
-					break
-				}
-			}
-			if conflict {
+			if registrationIdentityConflict(sources, registrationID, existing.Provider, existing.OwnerApplication) {
 				migrated = append(migrated, existing)
 				continue
 			}
@@ -331,6 +323,84 @@ type LegacyReconciliation struct {
 	Project           string
 	CallerApplication string
 	OwnerProjects     []map[string]string
+	// PreTarget, when set, additionally converges the caller's OWN
+	// pre-target-scoping record of the superseding provider (0428-078): the
+	// interim "<provider>:<project>" identity the ID-scoping runtime wrote
+	// before the registration ID grew the Target-injective "@<target>"
+	// suffix. The interim record is re-booked onto the caller's registration
+	// identity INSIDE the same locked mutation, so the upgrade leaves exactly
+	// one record of record per installation instead of an interim and a
+	// target-scoped duplicate that no removal ever reaches. The record is an
+	// EXACT identity match on the caller's own project: a foreign
+	// installation's interim record names its own project and stays
+	// verbatim — the project grammar runs the Target name through the
+	// lossy projectToken, so no caller can safely derive a foreign
+	// record's "@<target>" suffix; the owning installation converges its
+	// own record when it next registers.
+	PreTarget *PreTargetReconciliation
+}
+
+// PreTargetReconciliation names the caller's own pre-target-scoping
+// registration identity the Target-scoped registration converges.
+type PreTargetReconciliation struct {
+	// ID is the exact interim identity "<provider>:<project>" the caller's
+	// own deployment wrote before the "@<target>" suffix; the replacement
+	// grammar keys on (ID, provider), so the exact match never selects a
+	// foreign installation's record.
+	ID string
+	// Provider scopes the convergence to the registering provider: a
+	// same-ID record of another provider is never touched.
+	Provider capability.ProviderKind
+}
+
+// RebookPreTargetSignals converges the caller's OWN pre-target-scoping record
+// of the superseding provider onto the caller's registration identity
+// (0428-078): the interim "<provider>:<project>" record written before the
+// registration ID grew the Target-injective "@<target>" suffix is the very
+// source the target-scoped registration replaces, so it converges onto the
+// registration identity instead of lingering beside it. Every other field
+// stays verbatim until the registration's own (ID, provider) replacement
+// refreshes the converged entry in the SAME mutation; a same-ID record of a
+// foreign provider is never touched. An absent interim record is a no-op:
+// the pure pass changes no byte, so the change-aware mutation writes none.
+func RebookPreTargetSignals(r PreTargetReconciliation, sources []SignalSource, registrationID string) []SignalSource {
+	if strings.TrimSpace(r.ID) == "" || r.Provider == "" {
+		return sources
+	}
+	out := make([]SignalSource, 0, len(sources))
+	for _, existing := range sources {
+		if existing.ID == r.ID && existing.Provider == r.Provider {
+			// Do not converge onto a registration identity already owned by a
+			// DIFFERENT owner: the registration's owner guard rejects that
+			// caller anyway, and retaining the interim record verbatim is
+			// safer than persisting a second owner under the colliding ID
+			// (the same fail-closed rule the pre-scoping convergence follows).
+			if registrationIdentityConflict(sources, registrationID, existing.Provider, existing.OwnerApplication) {
+				out = append(out, existing)
+				continue
+			}
+			move := existing
+			move.ID = registrationID
+			out = append(out, move)
+			continue
+		}
+		out = append(out, existing)
+	}
+	return out
+}
+
+// registrationIdentityConflict reports whether the registration identity is
+// already held under the SAME provider by a record of a DIFFERENT (non-empty)
+// owner. Converging or replacing onto such an ID would put a second owner
+// under one identity, so the caller fails closed instead.
+func registrationIdentityConflict(sources []SignalSource, registrationID string, provider capability.ProviderKind, owner string) bool {
+	for _, candidate := range sources {
+		if candidate.ID == registrationID && candidate.Provider == provider &&
+			candidate.OwnerApplication != "" && candidate.OwnerApplication != owner {
+			return true
+		}
+	}
+	return false
 }
 
 // CanonicalMigrationIdentity reports whether a legacy record belongs to the

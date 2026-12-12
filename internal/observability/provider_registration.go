@@ -97,15 +97,30 @@ func RegisterProviderSignals(registration ProviderSignalRegistration) error {
 	err = mutate(path, func(sources []SignalSource) ([]SignalSource, error) {
 		if legacy := registration.Legacy; legacy != nil {
 			sources = RebookLegacySignals(*legacy, sources, registration.ID)
+			// 0428-078: converge the caller's OWN interim "<provider>:<project>"
+			// record of the superseding provider onto the registration identity
+			// in the SAME mutation. The pre-scoping pass above runs first and
+			// never books onto "<provider>:<project>" (its derived grammar
+			// carries a third segment), so the two passes cannot chase each
+			// other's output. The exact (ID, provider) match leaves a foreign
+			// installation's interim record verbatim; the owner guard below
+			// still rejects converging onto an ID a DIFFERENT owner holds.
+			if legacy.PreTarget != nil {
+				sources = RebookPreTargetSignals(*legacy.PreTarget, sources, registration.ID)
+			}
 		}
-		// Normalization-boundary guard (card 0428-166): the Keycloak signal ID
-		// is "keycloak:" + files.Project, which runs the app name through
-		// projectToken (lowercase, "." -> "-"); two DISTINCT names normalizing to
-		// the same project build the SAME registrationID. The (ID, provider)
-		// replacement below would otherwise let the second registration silently
-		// overwrite the first owner's source. Fail closed: a registrationID
-		// already held by a DIFFERENT owner is rejected (no owner vanishes); the
-		// same owner is idempotent.
+		// Normalization-boundary guard (card 0428-166, review 20cb0051 P1):
+		// the Keycloak signal ID carries the installation project, whose
+		// grammar runs the name through projectToken (lowercase, "." -> "-"),
+		// plus the raw validated Target name ("keycloak:<project>@<target>",
+		// identityprovider keycloakRegistrationID). Two DISTINCT names
+		// normalizing to the same project on one Target still build the SAME
+		// registrationID, and the (ID, provider) replacement below would
+		// otherwise let the second registration silently overwrite the first
+		// owner's source. Fail closed: a registrationID already held by a
+		// DIFFERENT owner is rejected (no owner vanishes); the same owner is
+		// idempotent. Distinct Targets no longer collide at all — their
+		// Target-scoped IDs differ.
 		for _, existing := range sources {
 			if existing.ID == registration.ID && existing.Provider == registration.Descriptor.Provider.Kind &&
 				existing.OwnerApplication != "" && existing.OwnerApplication != registration.OwnerApplication {

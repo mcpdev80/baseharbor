@@ -20,7 +20,9 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	testruntime "github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 )
@@ -38,6 +40,7 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 		t.Skip("Perses dashboard import requires BASEHARBOR_PERSES_RUNTIME_SMOKE=1 (isolated Docker project)")
 	}
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeShared))
+	t.Setenv(application.ProviderSharingBoundaryEnv(capability.ProviderKeycloak), "core")
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeApplication))
 	t.Setenv(application.MetricsEnabledEnv, "true")
 	m := persesPrometheusDatasourceManifest()
@@ -70,18 +73,45 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 	// gate removes the projected dashboards — the pre-0428-181 flakiness, which
 	// depended on an unrelated test having left a provider at the default root.
 	t.Setenv("BASEHARBOR_STATE_DIR", store.Root)
+	// The lifecycle requires a concrete Target name. "local" is the default
+	// Target grammar for an empty namespace and keeps the shared Prometheus
+	// provider project identical to the default provider path used by the
+	// dashboard backend status.
+	store.Namespace = "local"
 	// The Keycloak identity dashboard's backend signal is a non-forgeable
 	// identity-selection witness: real Keycloak native metrics signals
-	// registered in the SAME state root the lifecycle reads. Seed both
-	// deployments so the readback has a real target/foreign distinction.
-	seedPersesKeycloakSignal(t, m, "keycloak:bh-own-target-core")
-	seedPersesKeycloakSignal(t, foreign, "keycloak:bh-foreign-target-core")
-	targetSourceID := keycloakMetricsSourceID(m)
-	foreignSourceID := keycloakMetricsSourceID(foreign)
+	// registered in the SAME state root the lifecycle reads. Seed the production
+	// record shape for this Target and a foreign Target so the readback proves
+	// the target-bound source selection used by the query.
+	const foreignTargetName = "other-local"
+	targetStateRoot, err := deployment.TargetStateRoot(store.Namespace)
+	if err != nil {
+		t.Fatalf("resolve lifecycle target state root: %v", err)
+	}
+	foreignStateRoot, err := deployment.TargetStateRoot(foreignTargetName)
+	if err != nil {
+		t.Fatalf("resolve foreign target state root: %v", err)
+	}
+	seedKeycloakMetricsSourceForTarget(
+		t,
+		m.Name,
+		bhruntime.TargetInstallationProject(store.Namespace),
+		targetStateRoot,
+		store.Namespace,
+	)
+	seedKeycloakMetricsSourceForTarget(
+		t,
+		foreign.Name,
+		bhruntime.TargetInstallationProject(foreignTargetName),
+		foreignStateRoot,
+		foreignTargetName,
+	)
+	targetSourceID := keycloakMetricsSourceID(m, targetStateRoot, store.Namespace)
+	foreignSourceID := keycloakMetricsSourceID(foreign, foreignStateRoot, foreignTargetName)
 	if targetSourceID == "" || foreignSourceID == "" || targetSourceID == foreignSourceID {
 		t.Fatalf("fixture must resolve distinct target and foreign Keycloak source IDs: target=%q foreign=%q", targetSourceID, foreignSourceID)
 	}
-	persesMaterializeProviderAtRoot(t, m, store.Root, "")
+	persesMaterializeProviderAtRoot(t, m, store.Root, store.Namespace)
 	issuer := serviceissuer.New(t)
 
 	// The export gate gates on the REAL per-target probe answering "verified" and
@@ -97,8 +127,8 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 		persesBackendProbe = originalProbe
 		identitySelectionWitness = originalWitness
 	})
-	persesBackendProbe = func() persesInfraProbe { return verifiedPersesInfraProbe{} }
-	identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
+	persesBackendProbe = func(application.Manifest) (persesInfraProbe, error) { return verifiedPersesInfraProbe{}, nil }
+	identitySelectionWitness = func(_ context.Context, _ application.Manifest, _, _ string) capability.IdentitySelectionWitness {
 		return capability.NewIdentitySelectionWitness(true, true, true, true)
 	}
 
@@ -389,8 +419,8 @@ func TestPersesDashboardImportDockerIsolated(t *testing.T) {
 		t.Fatalf("imported dashboard is missing its StatChart panel/query binding: %s", dashboardBody)
 	}
 	query := panel.Spec.Queries[0].Spec.Plugin.Spec.Query
-	wantQuery := keycloakIdentityRequestRateQuery(m)
-	if query != wantQuery || query == keycloakIdentityRequestRateQuery(foreign) || strings.Contains(query, foreignSourceID) {
+	wantQuery := keycloakIdentityRequestRateQuery(m, targetStateRoot, store.Namespace)
+	if query != wantQuery || query == keycloakIdentityRequestRateQuery(foreign, foreignStateRoot, foreignTargetName) || strings.Contains(query, foreignSourceID) {
 		t.Fatalf("imported query is not bound to target %q (foreign source %q): got %q want %q", m.Name, foreignSourceID, query, wantQuery)
 	}
 	datasource := panel.Spec.Queries[0].Spec.Plugin.Spec.Datasource

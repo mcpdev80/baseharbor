@@ -11,16 +11,18 @@ import (
 
 // TestKeycloakSignalIDCollisionOnNormalizationBoundary is the regression the
 // card exists for. Two DISTINCT application names that both normalize through
-// projectToken (the "." -> "-" rule) to the SAME production files.Project build
-// the SAME registrationID "keycloak:" + files.Project, so the second
-// RegisterProviderSignals overwrites the first (dedupe by (ID, provider),
-// registry.go). This test is RED on the unguarded baseline and GREEN only after
-// the fix that keeps distinct Keycloak projects distinct.
+// projectToken (the "." -> "-" rule) to the SAME production files.Project on
+// ONE Target build the SAME Target-scoped registrationID
+// "keycloak:<project>@<target>", so the second RegisterProviderSignals would
+// overwrite the first (dedupe by (ID, provider), registry.go).
 //
 // Fail-closed contract (the form this lane implements): the second
 // registration for a registrationID already held by a DIFFERENT owner MUST
-// fail, so the shadowing owner never silently vanishes. No new ID formula, no
-// database query in the hot path.
+// fail, so the shadowing owner never silently vanishes. The Target-injective
+// "@<target>" suffix (review 20cb0051 P1) separates DISTINCT Targets, not
+// distinct same-Target owners: two names collapsing to one project on one
+// Target still collide, and the owner guard stays the fail-closed separator.
+// No database query in the hot path.
 func TestKeycloakSignalIDCollisionOnNormalizationBoundary(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 
@@ -59,7 +61,7 @@ func TestKeycloakSignalIDCollisionOnNormalizationBoundary(t *testing.T) {
 	}
 	found := 0
 	for _, s := range sources {
-		if s.Provider == capability.ProviderKeycloak && s.ID == keycloakMetricsSignalID(projectA) {
+		if s.Provider == capability.ProviderKeycloak && s.ID == keycloakMetricsSignalID(projectA, "target") {
 			found++
 			if s.OwnerApplication != appA.Name {
 				t.Fatalf("expected owner %q, got %q", appA.Name, s.OwnerApplication)

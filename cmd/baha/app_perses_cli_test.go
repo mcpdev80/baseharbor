@@ -139,6 +139,8 @@ func assertPersesConfiguredUnverified(t *testing.T, report persesStatusReport) {
 // applied-state fixture; this form keeps the not-applied face, which is the
 // fail-closed not_configured default).
 func persesProbeAppReport(t *testing.T, ctx context.Context, perses bool) persesStatusReport {
+	t.Setenv("BASEHARBOR_TARGET", "")
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Helper()
 	// Own the target resolution for this probe. Seed a valid target in the same
 	// isolated XDG root the command will read; replacing XDG after configuring
