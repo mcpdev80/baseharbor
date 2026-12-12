@@ -210,8 +210,14 @@ var cliPresentationCommands = map[string]string{
 	"baha workstation list":               "Core-local inventory of workstation certificate ownership, expiry and revocation state.",
 	"baha tui":                            "Human interactive presentation; its product actions require individual semantic coverage.",
 	"baha app version":                    "Repository-bound presentation of the app.versions read model for the current deployment; machine clients invoke app.versions with explicit identity.",
-	"baha env":                            "Command group routing to env.show and env.destroy; invoke the supported subcommands explicitly.",
+	"baha env":                            "Command group routing to env.show, env.new, env.edit, env.delete and env.destroy; invoke the supported subcommands explicitly.",
+	"baha env show":                       "Read-only identity report for the selected environment; no machine tool yet (pending semantic MCP coverage). The --json surface exposes the identity record.",
+	"baha env new":                        "Create or open a durable environment identity; no machine tool yet (pending semantic MCP coverage). The --json surface exposes the identity record.",
+	"baha env edit":                       "Rename an environment while preserving its stable identity; no machine tool yet (pending semantic MCP coverage). The --json surface exposes the identity record.",
+	"baha env delete":                     "Alias for env.destroy; environment-scoped identity removal with a CLI JSON impact plan; no machine tool yet (pending semantic MCP coverage). The --json surface exposes the plan.",
 	"baha env destroy":                    "Environment-scoped identity removal with a CLI JSON impact plan; no machine tool yet (pending semantic MCP coverage). The --json surface exposes the plan.",
+	"baha app setup":                      "Command group for application setup operations; invoke its supported subcommands explicitly.",
+	"baha app setup env":                  "Associate the application with a shared environment, create if needed, or detach without deleting; no machine tool yet (pending semantic MCP coverage). The --json surface exposes the association result.",
 	// The optional Perses lifecycle surface (0428-084/#1604) is guided human
 	// presentation: enable and disable fold into the manifest services.observability
 	// selection and the apply/preflight flow, status is a repository-bound read of
