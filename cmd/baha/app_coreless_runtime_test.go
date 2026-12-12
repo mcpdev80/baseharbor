@@ -150,7 +150,7 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 		t.Fatalf("stale pre-up digest was not refused at candidate consent: %v\n%s", staleErr, staleOut.String())
 	}
 	currentDigest := extractCandidateConfirmDigest(staleOut.String())
-	if currentDigest == "" || currentDigest == confirmDigest {
+	if currentDigest == "" || currentDigest == confirmDigest || !strings.Contains(staleOut.String(), "Re-run with --confirm-candidate "+currentDigest) {
 		t.Fatalf("up did not publish a new exact candidate confirmation digest: %s", staleOut.String())
 	}
 	configured, found, err := deployment.FindDeployment(target.Name, m.ApplicationID, m.Environment)
