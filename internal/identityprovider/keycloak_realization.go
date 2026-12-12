@@ -389,32 +389,29 @@ func (r *localKeycloakRealization) ownerProjectMaps(placement capability.Provide
 	if placement.Scope != capability.ScopeApplication {
 		return maps, nil
 	}
-	dir := r.dataDir
-	if strings.TrimSpace(dir) == "" {
-		if resolved, err := bhruntime.DataDir(""); err == nil {
-			dir = resolved
-		}
-	}
-	recorded, err := ListKeycloakOwnerProjects(dir, r.namespace)
+	recorded, err := ListKeycloakOwnerProjects(r.dataDir, r.namespace)
 	if err != nil {
 		return nil, err
 	}
 	if len(recorded) > 0 {
 		maps = append(maps, recorded)
 	}
-	// The derived legacy-owner recovery is NOT conditional on the recorded
-	// map being empty (r3 review P1 blocker): a pre-scoping legacy holder may
-	// have no state directory while other applications do. legacyLiteralOwners
-	// collects EVERY app that currently holds the unscoped literal, and maps
-	// are consulted in order, so a recorded owner keeps its own state-derived
-	// project while an un-recorded legacy holder resolves through the
-	// grammar. A derived owner token can never equal a recorded owner's
-	// project unless the state names match, so this union cannot drag a
-	// scoped, already-migrated record back onto a derived identity: an app
-	// whose state directory exists is always in `recorded` first.
-	if derived, err := legacyLiteralOwners(r.namespace); err != nil {
+	// The derived legacy-owner recovery (card 0428-078) is NOT conditional on
+	// the recorded map being empty (r3 review P1 blocker): a pre-scoping
+	// legacy holder may have no state directory while other applications do.
+	// legacyLiteralOwners now resolves ONLY the holders whose own record
+	// anchors their environment (a scoped ID or a runtime:// Target whose
+	// canonical project grammar carries the owner anchor). A holder with no
+	// such anchor has NO derivable environment and is deliberately left
+	// unresolved: the fail-closed check below aborts the registration instead
+	// of guessing an environment from the caller's manifest or the global data
+	// directory, both of which would re-book the record onto a foreign
+	// Environment-/Tenant-Kontext (card 0428-078).
+	derived, err := legacyLiteralOwners(r.namespace)
+	if err != nil {
 		return nil, err
-	} else if len(derived) > 0 {
+	}
+	if len(derived) > 0 {
 		maps = append(maps, derived)
 	}
 	// Fail-closed (r3 recipe): a legacy record whose owner NEITHER the state
@@ -488,11 +485,26 @@ func legacyProjectCarriesAnchor(project, application string) bool {
 
 // legacyLiteralOwners collects owner->canonical identity project for every
 // application that holds the unscoped legacy Keycloak source of record in the
-// registry right now. It is the last-resort recovery when the Target carries
-// no application placement state: the record's owner token is known, and the
-// current runtime's project formula for that owner is
-// "bh-<target>-<app>-identity-<environment>". The environment is the one the
-// registering deployment lives in.
+// registry right now AND whose own record anchors its environment. It is the
+// last-resort recovery when the Target carries no application placement state
+// for a legacy holder.
+//
+// The environment is derived from the LEGACY RECORD'S OWN DATA only:
+//   - a scoped ID "keycloak:<project>:<service>" whose canonical project
+//     grammar carries the owner anchor, or
+//   - a runtime:// Target whose canonical project grammar carries the owner
+//     anchor.
+//
+// Both carry the environment in the project grammar (the trailing token after
+// the owner anchor). This is the ONLY safe source of the environment: the
+// global data directory and a `dev` fallback are heuristic guesses that can
+// resolve the WRONG grammar (a non-dev Target, a Target-/state-root override,
+// a production environment under a dev-shaped state root). When the record
+// carries no such anchor, the owner is deliberately NOT mapped here — the
+// fail-closed check in unresolvedLegacyOwners aborts the registration instead
+// of guessing. The caller's manifest environment is NOT used: the registering
+// deployment's environment is the environment of the CALLER's installation,
+// not of the legacy holder's (card 0428-078).
 func legacyLiteralOwners(namespace string) (map[string]string, error) {
 	sources, err := observability.ListAll()
 	if err != nil {
@@ -506,7 +518,13 @@ func legacyLiteralOwners(namespace string) (map[string]string, error) {
 		if source.Scope != capability.ScopeApplication || strings.TrimSpace(source.OwnerApplication) == "" {
 			continue
 		}
-		owners[source.OwnerApplication] = legacyOwnerProject(namespace, source.OwnerApplication)
+		environment, ok := legacyRecordEnvironment(source)
+		if !ok {
+			// The record carries no derivable environment: leave the owner
+			// unresolved and let the fail-closed check abort.
+			continue
+		}
+		owners[source.OwnerApplication] = bhruntime.ApplicationProjectName(namespace, source.OwnerApplication+"-identity", environment)
 	}
 	if len(owners) == 0 {
 		return nil, nil
@@ -514,42 +532,52 @@ func legacyLiteralOwners(namespace string) (map[string]string, error) {
 	return owners, nil
 }
 
-// legacyOwnerProject is the canonical identity project formula the current
-// runtime writes for an application's Keycloak placement resource.
-func legacyOwnerProject(namespace, application string) string {
-	return bhruntime.ApplicationProjectName(namespace, application+"-identity", identityDeploymentEnvironment())
-}
-
-// identityDeploymentEnvironment reports the environment of the deployment
-// running the migration: the state root the registry itself resolves through
-// carries the canonical project name, whose trailing token is the environment
-// (bhruntime derives state paths per deployment environment).
-func identityDeploymentEnvironment() string {
-	dir, err := bhruntime.DataDir("")
-	if err != nil {
-		return "dev"
+// legacyRecordEnvironment derives the deployment environment of a legacy
+// Keycloak source of record from the record's OWN data only: the canonical
+// project grammar of a scoped ID or a runtime:// Target, anchored on the
+// owner token. It returns false when the record carries no such anchor (no
+// derivable environment), so the caller leaves the owner unresolved instead
+// of guessing.
+func legacyRecordEnvironment(source observability.SignalSource) (string, bool) {
+	application := strings.ToLower(strings.TrimSpace(source.OwnerApplication))
+	if application == "" {
+		return "", false
 	}
-	tokens := strings.Split(strings.ToLower(filepath.Base(dir)), "-")
-	if len(tokens) >= 2 {
-		if env := tokens[len(tokens)-1]; env != "" && !reservedIdentityToken(env) {
-			return env
+	candidates := []string{}
+	if project, ok := observability.ScopedIDProject(source.ID); ok {
+		candidates = append(candidates, project)
+	}
+	if target, _, ok := observability.ParseRuntimeTarget(source.Target); ok {
+		candidates = append(candidates, target)
+	}
+	for _, project := range candidates {
+		if env, ok := legacyProjectEnvironment(project, application); ok {
+			return env, true
 		}
 	}
-	return "dev"
+	return "", false
 }
 
-// reservedIdentityToken reports whether a state-dir token is platform
-// vocabulary rather than an environment name: a token the environment token
-// never equals (the reserved placement-resource vocabulary).
-func reservedIdentityToken(token string) bool {
-	switch token {
-	case "shared", "postgres", "openbao", "runtime-executor", "object-storage",
-		"metrics", "prometheus", "logs", "loki", "traces", "tempo",
-		"telemetry", "otel-collector", "seaweedfs", "identity":
-		return true
-	default:
-		return false
+// legacyProjectEnvironment isolates the deployment environment of a canonical
+// project name anchored on the owner token: the environment is the remainder
+// after the owner anchor. An anchorless name, a name with more than one
+// anchor, or an empty remainder fails closed.
+func legacyProjectEnvironment(project, application string) (string, bool) {
+	project = strings.ToLower(strings.TrimSpace(project))
+	anchor := "-" + strings.ToLower(application) + "-"
+	if !strings.Contains(project, anchor) {
+		return "", false
 	}
+	idx := strings.Index(project, anchor)
+	rest := strings.Trim(strings.ToLower(project[idx+len(anchor):]), "-")
+	if rest == "" || strings.Contains(rest, "-") {
+		// The canonical identity grammar is "bh-<target>-<app>-identity-<env>"
+		// and the canonical application project is "bh-<target>-<app>-<env>";
+		// a remainder carrying a further hyphen is the identity-token segment,
+		// not a plain environment. Fail closed instead of guessing.
+		return "", false
+	}
+	return rest, true
 }
 
 // legacyMigrationProject names the canonical compose project an application
@@ -567,13 +595,27 @@ func legacyMigrationProject(namespace string, app application.Manifest, placemen
 // ListKeycloakOwnerProjects recovers the owner->project map from the Keycloak
 // state directories under dataDir: each application placement stores its
 // manifest identity in "applications/<name>/<environment>", which yields the
-// owner token, and its compose project is the canonical application project
-// name for that placement. Shared placements contribute no application owner.
-// A directory the scan cannot read at all is no state (nil, nil); but an
-// application directory whose environment listing fails to read, or that
-// carries no environment entry, is a PARTIAL scan and returns an error — the
-// legacy migration must never guess a foreign owner's project from partial
-// state (card 0428-168, r2 review blocker).
+// owner token and the EXACT deployment environment of that placement — the
+// identity grammar "bh-<target>-<app>-identity-<environment>" keys the project
+// on the same environment the record is actually observable in.
+//
+// The owner's environment MUST resolve to exactly one placement: an owner that
+// holds the legacy source under MORE THAN ONE environment is ambiguous and can
+// be re-booked onto the WRONG identity (card 0428-078). The r3 union fix
+// appended a single derived map to the recorded scan, but ListKeycloakOwnerProjects
+// kept only the LAST environment directory of each owner (envs[len-1]) and
+// collapsed the owner to one project — so a second environment silently won
+// or, for a scope-agnostic placement, the last-named one was chosen with no
+// uniqueness check. The caller's own canonical project already carries the
+// registering deployment's environment; a legacy holder's environment must
+// come from its OWN placement directory, never from a sibling owner's.
+//
+// A directory the scan cannot read at all is no state (nil, nil); an
+// application directory whose environment listing fails to read, that carries
+// no environment entry, OR that carries more than one environment entry is a
+// PARTIAL scan and returns an error — the legacy migration must never guess
+// a foreign owner's project from partial state (card 0428-168, r2 review
+// blocker). Ambiguity is a partial scan: it is never a guess.
 func ListKeycloakOwnerProjects(dataDir, namespace string) (map[string]string, error) {
 	root := filepath.Join(filepath.Clean(dataDir), "providers", "keycloak", "applications")
 	entries, err := os.ReadDir(root)
@@ -596,10 +638,23 @@ func ListKeycloakOwnerProjects(dataDir, namespace string) (map[string]string, er
 		if len(envs) == 0 {
 			return nil, fmt.Errorf("keycloak owner state scan %s: no environment directory under %s", name, root)
 		}
-		environment := envs[len(envs)-1].Name()
+		if len(envs) > 1 {
+			return nil, fmt.Errorf("keycloak owner state scan %s: %d environments %q (ambiguous legacy owner, must resolve to one)", name, len(envs), envNames(envs))
+		}
+		environment := envs[0].Name()
 		projects[name] = bhruntime.ApplicationProjectName(namespace, name+"-identity", environment)
 	}
 	return projects, nil
+}
+
+// envNames lists the environment directory names a scan saw, for an error
+// message that names the ambiguity.
+func envNames(envs []os.DirEntry) string {
+	names := make([]string, len(envs))
+	for i, entry := range envs {
+		names[i] = entry.Name()
+	}
+	return strings.Join(names, ", ")
 }
 
 func (r *localKeycloakRealization) Existing(ctx context.Context) (KeycloakInstance, error) {

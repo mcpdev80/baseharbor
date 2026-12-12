@@ -341,24 +341,24 @@ func TestListKeycloakOwnerProjectsReportsPartialScan(t *testing.T) {
 	}
 }
 
-// TestRegisterKeycloakSignalsRebooksLegacyOwnerWithoutStateDir is the r3
-// review P1 blocker's mixed state: a pre-scoping legacy holder (appA) whose
-// state directory is GONE while another application's state directory (the
-// registering appB) exists — the recorded scan map is non-empty, so the r3
-// code never consulted the derived legacy-owner recovery and appA's record
-// fell through to appB's project: re-booked under a grammar lacking the appA
-// anchor, unobservable again. The union fix passes appA's derived grammar map
-// and appB's registration re-books appA's record onto ITS OWN identity:
-// visible to appA through the list contract and removable by it. The test
-// fails red when the union (the derived map being appended alongside a
-// non-empty recorded map) is removed — mutation proof E in the lane evidence.
-func TestRegisterKeycloakSignalsRebooksLegacyOwnerWithoutStateDir(t *testing.T) {
+// TestRegisterKeycloakSignalsFailsClosedOnLegacyOwnerWithoutDerivableEnvironment
+// is the r3 review P1 blocker's mixed state, re-scoped by card 0428-078: a
+// pre-scoping legacy holder (appA) whose state directory is GONE while another
+// application's state directory (the registering appB) exists — the recorded
+// scan map is non-empty. The legacy record carries a BARE "keycloak:9000"
+// Target and an unscoped ID, so it carries NO derivable environment. Card
+// 0428-078 requires the migration to fail closed here: the holder's
+// environment cannot be derived from its own data, so the registration must
+// abort BEFORE the registry mutation instead of guessing from the caller's
+// manifest or the global data directory.
+func TestRegisterKeycloakSignalsFailsClosedOnLegacyOwnerWithoutDerivableEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("BASEHARBOR_STATE_DIR", dir)
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeApplication))
 
 	// appA deployed BEFORE the ID scoping and its state directory is gone:
-	// only its legacy registry record remains.
+	// only its legacy registry record remains, with a bare Target and no
+	// derivable environment.
 	appA := keycloakSignalTestApp(t, "alpha", true)
 	if err := observability.Update(observability.MetricsSource{
 		ID:               observability.LegacyKeycloakMetricsID,
@@ -384,48 +384,33 @@ func TestRegisterKeycloakSignalsRebooksLegacyOwnerWithoutStateDir(t *testing.T) 
 		dataDir:   dir,
 		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
 	}
-	if err := rB.registerKeycloakSignals(); err != nil {
-		t.Fatalf("register appB with a state-dir-less legacy owner: %v", err)
+	registryPath := filepath.Join(dir, "observability", "signals.json")
+	before, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatalf("read registry before: %v", err)
 	}
-
-	// appA's record stands under ITS OWN derived identity (the registry
-	// grammar for appA), never under appB's project.
-	migratedID := "keycloak:" + bhruntime.ApplicationProjectName("target", appA.Name, appA.Environment) + ":" + observability.LegacyKeycloakMetricsID
-	if strings.Contains(migratedID, appB.Name) {
-		t.Fatal("test fixture error: the identity must anchor appA")
+	if err := rB.registerKeycloakSignals(); err == nil {
+		t.Fatal("a legacy holder with no derivable environment must fail closed")
 	}
+	after, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatalf("read registry after: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("the aborted registration changed registry bytes:\nbefore=%s\nafter =%s", before, after)
+	}
+	// appA's legacy record still stands verbatim.
 	if ok, err := observability.RegistryHasSignal(observability.LegacyKeycloakMetricsID, capability.ProviderKeycloak, observability.SignalMetrics); err != nil {
 		t.Fatal(err)
-	} else if ok {
-		t.Fatal("appA's legacy literal survived: it was not re-booked")
-	}
-	if ok, err := observability.RegistryHasSource(migratedID, capability.ProviderKeycloak, observability.SignalMetrics, appA.Name); err != nil {
-		t.Fatal(err)
 	} else if !ok {
-		sources, _ := observability.ListAll()
-		t.Fatalf("appA's record is not under its own derived identity with its owner verbatim: %q sources=%#v", migratedID, sources)
+		t.Fatal("appA's legacy literal was dropped by the aborted registration")
 	}
-	// Visible to appA through the list contract, and removable by it.
-	list, err := observability.ListMetrics(appScopedPlacement(), []string{appA.Name}, true, true, appA.Environment)
-	if err != nil {
-		t.Fatalf("ListMetrics for appA: %v", err)
-	}
-	visible := false
-	for _, source := range list {
-		if source.ID == migratedID && source.OwnerApplication == appA.Name {
-			visible = true
-		}
-	}
-	if !visible {
-		t.Fatalf("appA's re-booked source %q is not observable for its owner: %#v", migratedID, list)
-	}
-	if err := observability.Remove(migratedID); err != nil {
-		t.Fatalf("Remove(appA identity %q): %v", migratedID, err)
-	}
-	if ok, err := observability.RegistryHasSignal(migratedID, capability.ProviderKeycloak, observability.SignalMetrics); err != nil {
+	// No derived identity was created for appA.
+	derivedID := "keycloak:" + bhruntime.ApplicationProjectName("target", appA.Name, appA.Environment) + ":" + observability.LegacyKeycloakMetricsID
+	if ok, err := observability.RegistryHasSource(derivedID, capability.ProviderKeycloak, observability.SignalMetrics, appA.Name); err != nil {
 		t.Fatal(err)
 	} else if ok {
-		t.Fatal("appA's source still present after removing its project identity")
+		t.Fatalf("the aborted registration created a derived identity %q for appA", derivedID)
 	}
 }
 
@@ -606,6 +591,201 @@ func TestRegisterKeycloakSignalsPreservesCanonicalLegacyOwnerOnCollision(t *test
 		t.Fatal(err)
 	} else if ok {
 		t.Fatalf("rejected appB registration created a second scoped source %q", derivedB)
+	}
+}
+
+// writeKeycloakStateDirsMulti creates placement state for a set of environments
+// of one owner: the state path per (name, environment) pair.
+func writeKeycloakStateDirsMulti(t *testing.T, dir, owner string, environments ...string) {
+	t.Helper()
+	for _, env := range environments {
+		state := filepath.Join(dir, "providers", "keycloak", "applications", owner, env)
+		if err := os.MkdirAll(state, 0o700); err != nil {
+			t.Fatalf("state dir for %s/%s: %v", owner, env, err)
+		}
+		if err := os.WriteFile(filepath.Join(state, "compose.yaml"), []byte("version: '3'\n"), 0o600); err != nil {
+			t.Fatalf("compose for %s/%s: %v", owner, env, err)
+		}
+	}
+}
+
+// TestListKeycloakOwnerProjectsFailsOnAmbiguousOwnerEnv is the card 0428-078
+// negative: an owner that holds the legacy Keycloak source under MORE THAN ONE
+// environment directory resolves to TWO different canonical projects, and the
+// scan must refuse — it can never safely book the record under just the last
+// environment (envs[len-1] was the bug). The old code returned the last
+// directory's project; the scan now returns an error so the registration
+// aborts instead of re-booking onto the wrong Environment-Kontext.
+func TestListKeycloakOwnerProjectsFailsOnAmbiguousOwnerEnv(t *testing.T) {
+	dir := t.TempDir()
+	writeKeycloakStateDirsMulti(t, dir, "alpha", "dev", "prod")
+	if _, err := ListKeycloakOwnerProjects(dir, "target"); err == nil {
+		t.Fatal("an owner with two environments must fail closed, not return a single project")
+	}
+}
+
+// TestListKeycloakOwnerProjectsSingleEnvStillResolves proves the ambiguity
+// check only fires on more than one environment: a lone environment directory
+// still maps the owner to its canonical project, exactly as before.
+func TestListKeycloakOwnerProjectsSingleEnvStillResolves(t *testing.T) {
+	dir := t.TempDir()
+	appA := keycloakSignalTestApp(t, "alpha", true)
+	writeKeycloakStateDirs(t, dir, appA)
+	got, err := ListKeycloakOwnerProjects(dir, "target")
+	if err != nil {
+		t.Fatalf("single-env scan: %v", err)
+	}
+	want := bhruntime.ApplicationProjectName("target", "alpha-identity", appA.Environment)
+	if got["alpha"] != want {
+		t.Fatalf("single-env alpha=%q, want %q", got["alpha"], want)
+	}
+}
+
+// TestRegisterKeycloakSignalsFailsClosedOnTwoEnvironmentsForOwner is the end-to-end
+// negative: appA holds the legacy source under BOTH dev and prod state dirs.
+// The owner-state scan now fails on that ambiguity, so the registering appB
+// registration returns an error BEFORE the registry mutation and re-books
+// nothing. The legacy record stands verbatim and no foreign identity appears.
+func TestRegisterKeycloakSignalsFailsClosedOnTwoEnvironmentsForOwner(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", dir)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeApplication))
+
+	appA := keycloakSignalTestApp(t, "alpha", true)
+	// appA's legacy record exists under two environments of its own placement.
+	writeKeycloakStateDirsMulti(t, dir, appA.Name, appA.Environment, "prod")
+	if err := observability.Update(observability.MetricsSource{
+		ID:               observability.LegacyKeycloakMetricsID,
+		Provider:         capability.ProviderKeycloak,
+		Class:            observability.SourceApplicationProvider,
+		Scope:            capability.ScopeApplication,
+		OwnerApplication: appA.Name,
+		Network:          "baseharbor-alpha-dev",
+		Target:           "keycloak:9000",
+		Path:             "/metrics",
+		Scheme:           "http",
+	}); err != nil {
+		t.Fatalf("write legacy source: %v", err)
+	}
+	legacyBefore, err := sourceByIDAndProvider(observability.LegacyKeycloakMetricsID, capability.ProviderKeycloak)
+	if err != nil || legacyBefore.OwnerApplication != appA.Name {
+		t.Fatalf("cannot capture appA legacy source: ok=%v err=%v", legacyBefore.OwnerApplication == appA.Name, err)
+	}
+
+	appB := keycloakSignalTestApp(t, "bravo", true)
+	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
+	rB := &localKeycloakRealization{
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
+	}
+	path := filepath.Join(dir, "observability", "signals.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read registry before: %v", err)
+	}
+	if err := rB.registerKeycloakSignals(); err == nil {
+		t.Fatal("an owner with two environments must fail closed, aborting registration")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read registry after: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("the aborted registration changed registry bytes:\nbefore=%s\nafter =%s", before, after)
+	}
+	// The legacy record still stands verbatim, and NO derived identity was
+	// created for appA under either environment.
+	afterSources, _ := observability.ListAll()
+	for _, source := range afterSources {
+		if strings.Contains(source.ID, "-identity-") {
+			t.Fatalf("an ambiguous owner created a derived identity %q: %#v", source.ID, source)
+		}
+	}
+	ok, err := observability.RegistryHasSource(observability.LegacyKeycloakMetricsID, capability.ProviderKeycloak, observability.SignalMetrics, appA.Name)
+	if err != nil || !ok {
+		t.Fatalf("appA legacy record lost after ambiguous-owner abort: ok=%v err=%v", ok, err)
+	}
+}
+
+// TestRegisterKeycloakSignalsFailsClosedOnNonDevTargetWithoutOwnerState is the
+// card 0428-078 negative regression: a non-dev Target-state override with a
+// legacy holder that carries NO environment directory (its state was never
+// written under scoping) and a bare "keycloak:9000" Target. With the old
+// global-DataDir/basename heuristic + `dev` fallback the record would have been
+// re-booked under a WRONG environment grammar. The migration now fails closed:
+// the holder's environment cannot be derived from its own data, so the
+// registration aborts and no registry mutation occurs.
+func TestRegisterKeycloakSignalsFailsClosedOnNonDevTargetWithoutOwnerState(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BASEHARBOR_STATE_DIR", dir)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeApplication))
+
+	// A legacy holder with NO placement state directory at all (pre-scoping,
+	// its state was never written), so the scan map is empty and only the
+	// registry grammar can resolve it — but the record's bare Target carries
+	// no derivable environment.
+	appA := keycloakSignalTestApp(t, "alpha", true)
+	if err := observability.Update(observability.MetricsSource{
+		ID:               observability.LegacyKeycloakMetricsID,
+		Provider:         capability.ProviderKeycloak,
+		Class:            observability.SourceApplicationProvider,
+		Scope:            capability.ScopeApplication,
+		OwnerApplication: appA.Name,
+		Network:          "baseharbor-alpha-dev",
+		Target:           "keycloak:9000",
+		Path:             "/metrics",
+		Scheme:           "http",
+	}); err != nil {
+		t.Fatalf("write legacy source: %v", err)
+	}
+
+	// appB registers under a NON-DEV environment. The legacy holder's bare
+	// Target carries no derivable environment, so the migration must fail
+	// closed instead of re-booking under the caller's (or a `dev` fallback)
+	// environment.
+	appB := keycloakSignalTestApp(t, "bravo", true)
+	appB.Environment = "prod"
+	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
+	rB := &localKeycloakRealization{
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
+	}
+	// observability.Update above created the registry file through the same
+	// state root; never re-write it here, that would drop the legacy record
+	// the abort must preserve.
+	path := filepath.Join(dir, "observability", "signals.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read registry before: %v", err)
+	}
+	if err := rB.registerKeycloakSignals(); err == nil {
+		t.Fatal("a legacy holder with no derivable environment must fail closed under a non-dev caller")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read registry after: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("the aborted registration changed registry bytes:\nbefore=%s\nafter =%s", before, after)
+	}
+	// appA's legacy record still stands verbatim; no derived identity was
+	// created under any environment.
+	if ok, err := observability.RegistryHasSignal(observability.LegacyKeycloakMetricsID, capability.ProviderKeycloak, observability.SignalMetrics); err != nil {
+		t.Fatal(err)
+	} else if !ok {
+		t.Fatal("appA's legacy literal was dropped by the aborted registration")
+	}
+	for _, env := range []string{"dev", "prod", "staging"} {
+		derivedID := "keycloak:" + bhruntime.ApplicationProjectName("target", appA.Name, env) + ":" + observability.LegacyKeycloakMetricsID
+		if ok, err := observability.RegistryHasSource(derivedID, capability.ProviderKeycloak, observability.SignalMetrics, appA.Name); err != nil {
+			t.Fatal(err)
+		} else if ok {
+			t.Fatalf("the aborted registration created a derived identity %q for appA", derivedID)
+		}
 	}
 }
 
