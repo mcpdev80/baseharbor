@@ -147,12 +147,15 @@ func TestEnvironmentDestroyNativeLifecycle(t *testing.T) {
 	if !ok {
 		t.Fatalf("target %q missing from config for target rebind", target.Name)
 	}
-	// Only the runtime Docker mode changes: the same Target stays selected and
-	// resolvable, but the configuration content the stop-plan digest folds in
-	// is now different. Capture and restore the exact owner bytes so this probe
-	// never leaks a mutated binding into the real destroy below.
+	// The Target's deployment-policy binding changes: the same Target stays
+	// selected, resolvable and runtime-identical under Docker and rootless
+	// Podman, but the configuration content the stop-plan digest folds in is
+	// now different. The development preset imposes no admission restriction,
+	// so the probe is runtime-agnostic and inert for the lifecycle. Capture
+	// and restore the exact owner bytes so this probe never leaks a mutated
+	// binding into the real destroy below.
 	reboundDefinition := definition
-	reboundDefinition.Runtime.DockerMode = "rootful"
+	reboundDefinition.DeploymentPolicy = &deployment.TargetDeploymentPolicy{Preset: "development", AllowDirty: true}
 	rebound.Targets[target.Name] = reboundDefinition
 	if err := rebound.Save(); err != nil {
 		t.Fatalf("rebind target for stale-consent probe: %v", err)
