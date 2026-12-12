@@ -641,22 +641,44 @@ func fingerprintSourcePaths(snapshot Snapshot, candidate WorkloadSourceCandidate
 	return paths
 }
 
+// classifyInfrastructure maps a workload component to a replaceable-infrastructure
+// class, or "" for consumers: scrapers, unrelated substrings ("motor-api"), or
+// tag-only words ("example/api:localstack"). Only the final repository name
+// segment (after last "/") is inspected for MongoDB server evidence so org
+// namespaces never establish server markers.
 func classifyInfrastructure(name, image string) string {
-	value := strings.ToLower(name + " " + image)
+	if composeScraperMarker(name) || composeScraperMarker(image) {
+		return ""
+	}
+	repository := strings.ToLower(composeImageRepositoryIdentity(strings.TrimSpace(image)))
+	value := strings.ToLower(name + " " + repository)
 	switch {
-	case strings.Contains(value, "postgres"), strings.Contains(value, "mysql"), strings.Contains(value, "mariadb"):
+	case composePostgresMarker(value),
+		strings.Contains(value, "mysql"), strings.Contains(value, "mariadb"):
 		return "database.sql"
 	case strings.Contains(value, "redis"), strings.Contains(value, "valkey"):
 		return "cache.key-value"
-	case strings.Contains(value, "mongo"):
+	case composeMongoDBMarker(name) || composeMongoDBServerMarker(repository):
+		if composeMongoDBConsumerMarker(name) ||
+			(composeMongoDBMarker(repository) && !composeMongoDBServerMarker(repository)) {
+			return ""
+		}
 		return "database.document"
 	case strings.Contains(value, "rabbitmq"):
 		return "messaging"
-	case strings.Contains(value, "minio"), strings.Contains(value, "seaweedfs"):
+	case composeObjectStorageMarker(name), composeObjectStorageMarker(repository):
 		return "storage.object"
 	default:
 		return ""
 	}
+}
+
+// NormalizeWorkloadComponentID maps a Compose service name to the logical
+// workload component ID used in normalized workload evidence, so consumers
+// (for example the guided wizard) can match ambiguous Compose services
+// against normalized components.
+func NormalizeWorkloadComponentID(value string) string {
+	return normalizeLogicalComponentID(value)
 }
 
 func normalizeLogicalComponentID(value string) string {
