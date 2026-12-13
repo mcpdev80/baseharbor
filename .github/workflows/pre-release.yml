@@ -662,8 +662,8 @@ jobs:
         context: .
         file: deploy/control-plane/Dockerfile
         platforms: linux/amd64,linux/arm64
-        outputs: type=oci,dest=${{ runner.temp }}/release-runtime.oci.tar
-        provenance: false
+        outputs: type=oci,name=ghcr.io/${{ github.repository }}-runtime:${{ steps.metadata.outputs.version }},dest=${{ runner.temp }}/release-runtime.oci.tar
+        provenance: mode=max
         build-args: |
           VERSION=${{ steps.metadata.outputs.version }}
           COMMIT=${{ needs.source.outputs.candidate_sha }}
@@ -752,6 +752,7 @@ jobs:
             exit 1; }
         done < <(jq -r '.manifests[] | select(.platform.os == "linux") |
                         "\(.platform.architecture)\t\(.digest)"' "$stage/index.json")
+        python3 scripts/verify-release-buildkit-provenance.py "$archive" "$CANDIDATE_SHA"
         printf 'archive_sha256=%s\n' "$index" >> "$GITHUB_OUTPUT"
     - name: Export the amd64 payload for selected runtime tests
       if: inputs.qualify == true && (needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0')
