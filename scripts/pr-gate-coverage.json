@@ -1755,14 +1755,6 @@
       ]
     },
     {
-      "id": "source.internal_observability_provider_registration_go",
-      "path": "internal/observability/provider_registration.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "id": "source.internal_metrics_perses_dashboard_provision_go",
       "path": "internal/metrics/perses_dashboard_provision.go",
       "surfaces": [
@@ -5087,8 +5079,7 @@
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
         "source.internal_serviceaccess_perses_config_render_go",
-        "source.cmd_baha_app_identity_go",
-        "source.internal_observability_provider_registration_go"
+        "source.cmd_baha_app_identity_go"
       ],
       "selection_scope": "focused"
     },
@@ -5144,8 +5135,7 @@
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
         "source.internal_serviceaccess_perses_config_render_go",
-        "source.cmd_baha_app_identity_go",
-        "source.internal_observability_provider_registration_go"
+        "source.cmd_baha_app_identity_go"
       ],
       "selection_scope": "focused"
     },

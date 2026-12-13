@@ -177,6 +177,7 @@ jobs:
         jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]' \
           "$RUNNER_TEMP/qualified-image" >/dev/null
         qualified="$(sha256sum "$RUNNER_TEMP/qualified-image" | cut -d' ' -f1)"
+        [[ "$qualified" =~ ^[0-9a-f]{64}$ && "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
         if skopeo inspect --raw "docker://$image:$version" \
           > "$RUNNER_TEMP/versioned-image" 2>"$RUNNER_TEMP/versioned-image-error"; then
           test "$(sha256sum "$RUNNER_TEMP/versioned-image" | cut -d' ' -f1)" = "$qualified"
@@ -187,9 +188,34 @@ jobs:
           exit 1
         fi
         published="$(skopeo inspect --raw "docker://$image:$version" | sha256sum | cut -d' ' -f1)"
-        [[ "$qualified" =~ ^[0-9a-f]{64}$ && "$published" == "$qualified" ]]
+        [[ "$published" == "$qualified" ]] || {
+          echo 'Published runtime index digest does not preserve the qualified digest.' >&2
+          exit 1; }
         published_digest="sha256:$qualified"
-        [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+        # Post-publication verification of the signed published image: resolve
+        # exactly linux/amd64 and linux/arm64 and confirm each platform
+        # manifest, its OCI revision label and its embedded baha commit all
+        # match the qualified candidate source. Fail closed on anything else.
+        skopeo inspect --raw "docker://$image@$published_digest" > "$RUNNER_TEMP/published-index"
+        jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] |
+               sort == ["amd64", "arm64"]' "$RUNNER_TEMP/published-index" >/dev/null || {
+          echo 'Published image must resolve exactly linux/amd64 and linux/arm64.' >&2
+          exit 1; }
+        while IFS=$'\t' read -r arch digest; do
+          # The indexed platform manifest digest must resolve in the registry.
+          skopeo inspect --raw "docker://$image@$digest" > "$RUNNER_TEMP/$arch-manifest"
+          config="$(jq -er .config.digest "$RUNNER_TEMP/$arch-manifest")"
+          skopeo inspect --config --format raw "docker://$image@$config" > "$RUNNER_TEMP/$arch-config"
+          revision="$(jq -r '.config.Labels."org.opencontainers.image.revision" // empty' "$RUNNER_TEMP/$arch-config")"
+          test "$revision" = "$CANDIDATE" || {
+            echo "Published OCI revision label for linux/$arch is '$revision', expected candidate $CANDIDATE" >&2
+            exit 1; }
+          label_version="$(jq -r '.config.Labels."org.opencontainers.image.version" // empty' "$RUNNER_TEMP/$arch-config")"
+          test "$label_version" = "$version" || {
+            echo "Published OCI version label for linux/$arch is '$label_version', expected $version" >&2
+            exit 1; }
+        done < <(jq -r '.manifests[] | select(.platform.os == "linux") |
+                        "\(.platform.architecture)\t\(.digest)"' "$RUNNER_TEMP/published-index")
         skopeo copy --all --preserve-digests "docker://$image@$published_digest" "docker://$image:sha-${CANDIDATE:0:7}"
         echo "digest=$published_digest" >> "$GITHUB_OUTPUT"
     - name: Attest the runtime digest
@@ -198,6 +224,35 @@ jobs:
         subject-name: ghcr.io/mcpdev80/baseharbor-runtime
         subject-digest: ${{ steps.runtime.outputs.digest }}
         push-to-registry: true
+    - name: Verify the signed runtime attestation identity
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DIGEST: ${{ steps.runtime.outputs.digest }}
+        CANDIDATE: ${{ needs.checks.outputs.candidate }}
+      run: |
+        set -euo pipefail
+        [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+        # Verify the signed attestation of the published index: its signer must
+        # be this repository's release workflow and the signed subject digest
+        # must be the qualified digest just preserved above. Fail closed on a
+        # missing, ambiguous or mismatched attestation identity.
+        gh attestation verify "oci://ghcr.io/$GITHUB_REPOSITORY-runtime" \
+          --digest "$DIGEST" \
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+          --repo "$GITHUB_REPOSITORY" \
+          > "$RUNNER_TEMP/runtime-attestation.json"
+        python3 - "$RUNNER_TEMP/runtime-attestation.json" "$DIGEST" <<'PY'
+        import json, re, sys
+        report, digest = json.load(open(sys.argv[1])), sys.argv[2]
+        entries = report if isinstance(report, list) else [report]
+        matched = [entry for entry in entries
+                   if entry.get('verificationResult') == 'verified'
+                   and digest in json.dumps(entry.get('verificationSummary') or {})]
+        if len(matched) != 1:
+            raise SystemExit(
+                'Expected exactly one verified runtime attestation for %s, got %d.'
+                % (digest, len(matched)))
+        PY
     - name: Attest the release archives
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
