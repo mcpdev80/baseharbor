@@ -149,6 +149,11 @@ func TestRegisterProviderSignalsConvergesPreTargetInterimRecord(t *testing.T) {
 			Network: "baseharbor-alpha-dev",
 			Target:  "runtime://bh-target-alpha-identity-dev/keycloak@alpha-target:9000",
 		}},
+		// 0428-190: the transient, non-persisted ownership context of the
+		// registering application (canonical runtime resource project plus
+		// the environment metadata of the same runtime configuration).
+		OwnershipAnchor:      "baseharbor-alpha-dev",
+		OwnershipEnvironment: "dev",
 		Legacy: &LegacyReconciliation{
 			Source:            LegacySource{ID: LegacyKeycloakMetricsID, Providers: []capability.ProviderKind{capability.ProviderKeycloak}},
 			Project:           project,
@@ -212,6 +217,11 @@ func TestRegisterProviderSignalsRejectsForeignInterimConvergence(t *testing.T) {
 			Network: "baseharbor-alpha-dev",
 			Target:  "runtime://bh-target-alpha-identity-dev/keycloak@alpha-target:9000",
 		}},
+		// 0428-190: the transient, non-persisted ownership context of the
+		// registering application (canonical runtime resource project plus
+		// the environment metadata of the same runtime configuration).
+		OwnershipAnchor:      "baseharbor-alpha-dev",
+		OwnershipEnvironment: "dev",
 	}); err != nil {
 		t.Fatalf("register the existing owner: %v", err)
 	}
@@ -294,6 +304,11 @@ func TestRegisterProviderSignalsKeepsForeignOwnerInterimRecordVerbatim(t *testin
 			Network: "baseharbor-bravo-dev",
 			Target:  "runtime://bh-target-bravo-identity-dev/keycloak@docker-dev:9000",
 		}},
+		// 0428-190: the transient, non-persisted ownership context of the
+		// registering application (canonical runtime resource project plus
+		// the environment metadata of the same runtime configuration).
+		OwnershipAnchor:      "baseharbor-bravo-dev",
+		OwnershipEnvironment: "dev",
 		Legacy: &LegacyReconciliation{
 			Source:            LegacySource{ID: LegacyKeycloakMetricsID, Providers: []capability.ProviderKind{capability.ProviderKeycloak}},
 			Project:           project,

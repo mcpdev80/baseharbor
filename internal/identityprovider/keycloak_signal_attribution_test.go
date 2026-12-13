@@ -30,10 +30,13 @@ func TestKeycloakSignalRegistrationTargetProductionAttribution(t *testing.T) {
 	app := keycloakSignalTestApp(t, "alpha", true)
 	project := bhruntime.TargetInstallationProject("docker-dev")
 	r := &localKeycloakRealization{
-		app:       app,
-		namespace: "docker-dev",
-		dataDir:   stateRoot,
-		files:     KeycloakFiles{Project: project, ConsumerNetwork: keycloakSignalTestNetwork(t, app, "docker-dev")},
+		app:                  app,
+		namespace:            "docker-dev",
+		dataDir:              stateRoot,
+		files:                KeycloakFiles{Project: project, ConsumerNetwork: keycloakSignalTestNetwork(t, app, "docker-dev")},
+		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", app.Name, app.Environment),
+		ownershipNamespace:   "",
+		ownershipEnvironment: app.Environment,
 	}
 	if err := r.registerKeycloakSignals(); err != nil {
 		t.Fatalf("registerKeycloakSignals: %v", err)
@@ -110,10 +113,13 @@ func TestKeycloakSignalRegistrationDottedCollisionProductionShape(t *testing.T) 
 	register := func(target, root string) {
 		t.Helper()
 		r := &localKeycloakRealization{
-			app:       app,
-			namespace: target,
-			dataDir:   root,
-			files:     KeycloakFiles{Project: bhruntime.TargetInstallationProject(target), ConsumerNetwork: keycloakSignalTestNetwork(t, app, target)},
+			app:                  app,
+			namespace:            target,
+			dataDir:              root,
+			files:                KeycloakFiles{Project: bhruntime.TargetInstallationProject(target), ConsumerNetwork: keycloakSignalTestNetwork(t, app, target)},
+			ownershipAnchor:      observability.CanonicalRuntimeProjectName("", app.Name, app.Environment),
+			ownershipNamespace:   "",
+			ownershipEnvironment: app.Environment,
 		}
 		if err := r.registerKeycloakSignals(); err != nil {
 			t.Fatalf("register %s: %v", target, err)

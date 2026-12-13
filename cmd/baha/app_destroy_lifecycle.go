@@ -21,6 +21,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	metricsprovider "github.com/mcpdev80/baseharbor/internal/metrics"
 	"github.com/mcpdev80/baseharbor/internal/objectstorage"
+	"github.com/mcpdev80/baseharbor/internal/observability"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	"github.com/mcpdev80/baseharbor/internal/preflight"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -598,9 +599,17 @@ func (e *applicationDestroyExecution) cleanupKeycloakIdentity(ctx context.Contex
 			return fmt.Errorf("load selected trust authority for identity cleanup: %w", err)
 		}
 	}
+	// 0428-190: the destroy execution passes the canonical runtime resource
+	// project of the same resolved store/manifest — computed with the shared
+	// registry builder, exactly the one the registry validator reconstructs —
+	// as the transient, non-persisted registration-context ownership anchor
+	// together with the store namespace and manifest environment, so any
+	// registration inside the destroy path carries the same proof.
 	driver := identityprovider.NewKeycloakDriver(
 		e.compose, e.manifest, e.files, issuer,
 		e.resolved.TargetStateRoot, e.resolved.Target.Name,
+		observability.CanonicalRuntimeProjectName(e.resolved.Store.Namespace, e.manifest.Name, e.manifest.Environment),
+		e.resolved.Store.Namespace, e.manifest.Environment,
 	)
 	if err := driver.DestroyApplication(ctx); err != nil {
 		return fmt.Errorf("destroy managed identity scope: %w", err)

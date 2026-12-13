@@ -96,6 +96,13 @@ func identityDashboardStatusProbe(t *testing.T, ctx context.Context, perses bool
 				Target:  observability.RuntimeTarget(project, "keycloak@"+filepath.Base(targetStateRoot)+":9000"),
 			},
 		},
+		// 0428-190: the transient, non-persisted ownership context of the
+		// registering application (canonical runtime resource project built
+		// with the SAME shared builder the validator reconstructs with, plus
+		// the environment metadata of the same runtime configuration); the
+		// stored target grammar above stays unchanged.
+		OwnershipAnchor:      observability.CanonicalRuntimeProjectName("", m.Name, m.Environment),
+		OwnershipEnvironment: m.Environment,
 	}); err != nil {
 		t.Fatalf("seed target-bound Keycloak signal: %v", err)
 	}

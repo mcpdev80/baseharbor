@@ -41,15 +41,20 @@ func TestKeycloakSignalIDCollisionOnNormalizationBoundary(t *testing.T) {
 		t.Fatalf("precondition failed: test names must collapse to one production files.Project, got %q vs %q", projectA, projectB)
 	}
 
-	// A's first registration succeeds.
-	rA := &localKeycloakRealization{app: appA, namespace: "target", files: KeycloakFiles{Project: projectA, ConsumerNetwork: "baseharbor-identity"}}
+	// A's first registration succeeds. The 0428-190 ownership anchor is the
+	// CANONICAL runtime resource project of each registering application —
+	// exactly the builder output the resolved production caller edge passes.
+	// For the dotted name "my.identity" the projectToken normalization (dots
+	// to hyphens) runs inside that builder, so the anchor is the normalized
+	// project and the validator's reconstruction matches it exactly.
+	rA := &localKeycloakRealization{app: appA, namespace: "target", files: KeycloakFiles{Project: projectA, ConsumerNetwork: "baseharbor-identity"}, ownershipAnchor: observability.CanonicalRuntimeProjectName("", appA.Name, appA.Environment), ownershipNamespace: "", ownershipEnvironment: appA.Environment}
 	if err := rA.registerKeycloakSignals(); err != nil {
 		t.Fatalf("register A: %v", err)
 	}
 
 	// B's registration for a colliding project must be REJECTED (fail-closed),
 	// so A's source is never overwritten.
-	rB := &localKeycloakRealization{app: appB, namespace: "target", files: KeycloakFiles{Project: projectB, ConsumerNetwork: "baseharbor-identity"}}
+	rB := &localKeycloakRealization{app: appB, namespace: "target", files: KeycloakFiles{Project: projectB, ConsumerNetwork: "baseharbor-identity"}, ownershipAnchor: observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment), ownershipNamespace: "", ownershipEnvironment: appB.Environment}
 	if err := rB.registerKeycloakSignals(); err == nil {
 		t.Fatalf("second registration for a colliding project must fail (fail-closed); got no error")
 	}

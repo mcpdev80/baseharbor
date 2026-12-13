@@ -35,9 +35,18 @@ type KeycloakDriver struct {
 	provisioned  bool
 }
 
-func NewKeycloakDriver(runtime KeycloakRuntime, app application.Manifest, appFiles application.RuntimeFiles, issuer serviceaccess.Issuer, dataDir, namespace string) *KeycloakDriver {
+// NewKeycloakDriver builds the managed Keycloak driver. ownershipAnchor,
+// ownershipNamespace and ownershipEnvironment are the TRANSIENT,
+// non-persisted registration-context ownership proof of card 0428-190: the
+// canonical runtime resource project application.RuntimeProjectNameForStore
+// (resolved.Store, resolved.Manifest) computed once at the resolved caller
+// edge, together with the store namespace and the manifest environment of the
+// same runtime configuration. They flow into the observability registration
+// context and are never persisted; the stored Signal.Target, registration ID
+// and Witness attribution stay unchanged.
+func NewKeycloakDriver(runtime KeycloakRuntime, app application.Manifest, appFiles application.RuntimeFiles, issuer serviceaccess.Issuer, dataDir, namespace, ownershipAnchor, ownershipNamespace, ownershipEnvironment string) *KeycloakDriver {
 	return NewKeycloakDriverWithRealization(
-		newLocalKeycloakRealization(runtime, app, issuer, dataDir, namespace),
+		newLocalKeycloakRealization(runtime, app, issuer, dataDir, namespace, ownershipAnchor, ownershipNamespace, ownershipEnvironment),
 		app,
 		appFiles,
 	)

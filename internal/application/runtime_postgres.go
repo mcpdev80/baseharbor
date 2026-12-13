@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/mcpdev80/baseharbor/internal/devaccess"
+	"github.com/mcpdev80/baseharbor/internal/observability"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 )
@@ -164,7 +165,14 @@ func EnsureRuntime(ctx context.Context, issuer serviceaccess.Issuer, store Store
 	if err := os.WriteFile(files.Compose, []byte(compose), 0o600); err != nil {
 		return RuntimeFiles{}, fmt.Errorf("write application compose file: %w", err)
 	}
-	if err := reconcileManagedRuntimeObservability(m, files.Project, files.Dir); err != nil {
+	// 0428-190: this render boundary has the resolved Store/Manifest, so it
+	// computes the canonical runtime resource project ONCE with the shared
+	// registry builder and passes it as the transient, non-persisted ownership
+	// anchor into the provider registrations below, together with the store
+	// namespace of the same runtime configuration; the registry validator
+	// reconstructs the canonical project with the SAME builder and requires
+	// exact equality with the anchor.
+	if err := reconcileManagedRuntimeObservability(m, files.Project, files.Dir, observability.CanonicalRuntimeProjectName(store.Namespace, m.Name, m.Environment), store.Namespace); err != nil {
 		return RuntimeFiles{}, fmt.Errorf("reconcile managed runtime observability: %w", err)
 	}
 	if HasSharedBackends(m) {

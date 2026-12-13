@@ -59,7 +59,7 @@ func TestKeycloakHARuntimeFailoverAcceptanceInCI(t *testing.T) {
 		}
 	}
 
-	driver := NewKeycloakDriver(runtimeProvider, app, appFiles, issuer, root, namespace)
+	driver := NewKeycloakDriver(runtimeProvider, app, appFiles, issuer, root, namespace, application.RuntimeProjectNameForStore(store, app), store.Namespace, app.Environment)
 	resource := capability.Resource{
 		Application: app.Name,
 		Kind:        capability.Identity,

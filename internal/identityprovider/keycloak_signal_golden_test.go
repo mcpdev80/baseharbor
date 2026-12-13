@@ -45,11 +45,11 @@ func TestKeycloakSignalIDGoldenSingleTokenStable(t *testing.T) {
 		t.Fatalf("golden precondition: distinct single-token names must not collapse to one registrationID")
 	}
 
-	rA := &localKeycloakRealization{app: appA, namespace: "target", files: KeycloakFiles{Project: projectA, ConsumerNetwork: "baseharbor-identity"}}
+	rA := &localKeycloakRealization{app: appA, namespace: "target", files: KeycloakFiles{Project: projectA, ConsumerNetwork: "baseharbor-identity"}, ownershipAnchor: observability.CanonicalRuntimeProjectName("", appA.Name, appA.Environment), ownershipNamespace: "", ownershipEnvironment: appA.Environment}
 	if err := rA.registerKeycloakSignals(); err != nil {
 		t.Fatalf("register A: %v", err)
 	}
-	rB := &localKeycloakRealization{app: appB, namespace: "target", files: KeycloakFiles{Project: projectB, ConsumerNetwork: "baseharbor-identity"}}
+	rB := &localKeycloakRealization{app: appB, namespace: "target", files: KeycloakFiles{Project: projectB, ConsumerNetwork: "baseharbor-identity"}, ownershipAnchor: observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment), ownershipNamespace: "", ownershipEnvironment: appB.Environment}
 	if err := rB.registerKeycloakSignals(); err != nil {
 		t.Fatalf("register B: %v", err)
 	}

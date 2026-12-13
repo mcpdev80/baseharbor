@@ -49,7 +49,7 @@ func TestKeycloakSingleNativeSQLInCI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	driver := NewKeycloakDriver(provider, app, appFiles, issuer, root, namespace)
+	driver := NewKeycloakDriver(provider, app, appFiles, issuer, root, namespace, application.RuntimeProjectNameForStore(store, app), store.Namespace, app.Environment)
 	resource := capability.Resource{
 		Application: app.Name, Kind: capability.Identity,
 		Name: "default", Provider: capability.ProviderKeycloak,
