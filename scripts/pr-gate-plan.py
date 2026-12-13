@@ -1682,11 +1682,15 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             selected.update(('atomic/docker/observability',
                              'atomic/podman/observability'))
         elif path in ('internal/application/runtime_observability.go',
+                      'internal/application/runtime_observability_test.go',
                       'internal/application/runtime_observability_trace_source_test.go'):
             # The reviewed application observability emission and source
             # regression drive the existing end-to-end observability gates;
             # those workflows execute TestObservabilityFullStackAcceptanceInCI
-            # on real Docker and rootless Podman/Quadlet runtimes.
+            # on real Docker and rootless Podman/Quadlet runtimes. The plain
+            # runtime_observability_test.go joins the same reviewed emission
+            # path (card 0428-190 added the transient ownership anchor to the
+            # reconcileManagedRuntimeObservability calls it exercises).
             area = 'application-observability-acceptance'
             require(CODE_CHECKS)
             selected.update(('atomic/docker/observability',
