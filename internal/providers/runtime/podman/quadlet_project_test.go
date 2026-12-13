@@ -418,8 +418,10 @@ func TestRenderComposeProjectQuadletsKeepsAmbientSecretOutOfEnvFile(t *testing.T
 		t.Fatalf("ambient entry must not be in the env file at all:\n%s", env)
 	}
 	container := got.Files["envleak-guard-api.container"]
-	if !strings.Contains(container, `Environment="AMBIT"`) {
-		t.Fatalf("ambient entry missing the unit Environment projection:\n%s", container)
+	// Card 0428-434: the unit header names the referenced ambient VARIABLE,
+	// not the service environment key.
+	if !strings.Contains(container, `Environment="W396_AMBIENT_SECRET"`) {
+		t.Fatalf("ambient entry missing the unit Environment projection for the ambient variable:\n%s", container)
 	}
 	if err := WriteQuadletProject(root, got); err != nil {
 		t.Fatal(err)
@@ -456,8 +458,113 @@ func TestComposeEnvSequenceFormKeepsAmbientReference(t *testing.T) {
 	if strings.Contains(env, "SEQ=") {
 		t.Fatalf("ambient sequence entry must not be in the env file:\n%s", env)
 	}
-	if !strings.Contains(got.Files["envleak-seq-api.container"], `Environment="SEQ"`) {
-		t.Fatalf("sequence ambient entry missing unit Environment projection:\n%s", got.Files["envleak-seq-api.container"])
+	// Card 0428-434: the unit header names the referenced ambient VARIABLE,
+	// not the service environment key.
+	if !strings.Contains(got.Files["envleak-seq-api.container"], `Environment="W396_SEQ_SECRET"`) {
+		t.Fatalf("sequence ambient entry missing unit Environment projection for the ambient variable:\n%s", got.Files["envleak-seq-api.container"])
+	}
+}
+
+// TestRenderComposeProjectQuadletsAmbientCollisionUsesProvenance is the card
+// 0428-434 regression guard: when two or more ambient operator environment
+// variables share the SAME value, an exact ${NAME} reference in the Compose
+// file is still unambiguous (provenance tracking identifies the exact variable).
+// The shared value must NOT appear in the .env file; the unit header references
+// the exact variable name from the interpolation token.
+func TestRenderComposeProjectQuadletsAmbientCollisionUsesProvenance(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	if err := os.WriteFile(compose, []byte(`services:
+  api:
+    image: docker.io/library/alpine:3.22
+    environment:
+      AMBIT: ${W396_COLLIDE_A}
+      OTHER: ${W396_COLLIDE_B}
+      LITERAL: plain-value
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("W396_COLLIDE_A", "shared-collision-value")
+	t.Setenv("W396_COLLIDE_B", "shared-collision-value")
+	got, err := RenderComposeProjectQuadlets(compose, "", "envcollision-guard")
+	if err != nil {
+		t.Fatalf("exact ambient reference with duplicate values should succeed: %v", err)
+	}
+	env := got.Files["envcollision-guard-api.env"]
+	if strings.Contains(env, "shared-collision-value") {
+		t.Fatalf("ambient collision value must not appear in .env file: %q", env)
+	}
+	if !strings.Contains(env, "LITERAL=plain-value") {
+		t.Fatalf("literal value must be preserved in .env file: %q", env)
+	}
+	container := got.Files["envcollision-guard-api.container"]
+	if !strings.Contains(container, `Environment="W396_COLLIDE_A"`) {
+		t.Fatalf("unit header must reference the exact ambient variable W396_COLLIDE_A: %s", container)
+	}
+	if !strings.Contains(container, `Environment="W396_COLLIDE_B"`) {
+		t.Fatalf("unit header must reference the exact ambient variable W396_COLLIDE_B: %s", container)
+	}
+}
+
+// TestRenderComposeProjectQuadletsAmbientUnitHeaderNamesVariable is the card
+// 0428-434 regression guard: the generated Quadlet unit header for an
+// ambient-resolved service entry must name the referenced ambient VARIABLE
+// (the value's source), not the service environment key.
+func TestRenderComposeProjectQuadletsAmbientUnitHeaderNamesVariable(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	if err := os.WriteFile(compose, []byte(`services:
+  api:
+    image: docker.io/library/alpine:3.22
+    environment:
+      AMBIT: ${W396_HEADER_VAR}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("W396_HEADER_VAR", "ambient-super-secret")
+	got, err := RenderComposeProjectQuadlets(compose, "", "envheader-guard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	container := got.Files["envheader-guard-api.container"]
+	if !strings.Contains(container, `Environment="W396_HEADER_VAR"`) {
+		t.Fatalf("unit header must name the ambient variable, got:\n%s", container)
+	}
+	if strings.Contains(container, `Environment="AMBIT"`) {
+		t.Fatalf("unit header must not use the service key as the ambient reference:\n%s", container)
+	}
+}
+
+// TestRenderComposeProjectQuadletsLiteralWithAmbientCollisionPreservesLiteral is
+// the card 0428-434 regression guard: a LITERAL Compose environment value that
+// happens to match an ambient value shared by multiple variables must retain its
+// existing plaintext rendering behavior (Option B: literals are not affected by
+// ambient collision).
+func TestRenderComposeProjectQuadletsLiteralWithAmbientCollisionPreservesLiteral(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	if err := os.WriteFile(compose, []byte(`services:
+  openbao:
+    image: docker.io/openbao/openbao:2.7.1
+    environment:
+      SKIP_CHOWN: "1"
+      OTHER: "1"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("W396_COLLIDE_X", "1")
+	t.Setenv("W396_COLLIDE_Y", "1")
+	t.Setenv("W396_COLLIDE_Z", "1")
+	got, err := RenderComposeProjectQuadlets(compose, "", "literal-collision")
+	if err != nil {
+		t.Fatalf("literal values matching colliding ambient values must render: %v", err)
+	}
+	env := got.Files["literal-collision-openbao.env"]
+	if !strings.Contains(env, "SKIP_CHOWN=1") {
+		t.Fatalf("literal SKIP_CHOWN=1 must be preserved in .env: %q", env)
+	}
+	if !strings.Contains(env, "OTHER=1") {
+		t.Fatalf("literal OTHER=1 must be preserved in .env: %q", env)
 	}
 }
 

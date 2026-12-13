@@ -25,7 +25,7 @@ func emptyQuadletProject(project string) QuadletProject {
 }
 
 func quadletLoadComposeModel(composePaths []string, envFile string, environment map[string]string) (quadletComposeProject, string, error) {
-	env, err := quadletComposeEnvironment(envFile)
+	env, ambientKeys, err := quadletComposeEnvironment(envFile)
 	if err != nil {
 		return quadletComposeProject{}, "", err
 	}
@@ -34,9 +34,12 @@ func quadletLoadComposeModel(composePaths []string, envFile string, environment 
 			return quadletComposeProject{}, "", errors.New("invalid Compose process environment")
 		}
 		env[key] = value
+		// Managed environment override removes ambient provenance for this key.
+		delete(ambientKeys, key)
 	}
 
 	var document yaml.Node
+	var provenance map[string]map[string]quadletEnvProvenance
 	for index, composePath := range composePaths {
 		data, err := os.ReadFile(composePath)
 		if err != nil {
@@ -45,6 +48,10 @@ func quadletLoadComposeModel(composePaths []string, envFile string, environment 
 		var current yaml.Node
 		if err := yaml.Unmarshal(data, &current); err != nil {
 			return quadletComposeProject{}, "", fmt.Errorf("decode Compose YAML %s: %w", composePath, err)
+		}
+		// Capture provenance BEFORE expansion substitutes the scalar text (card 0428-434).
+		if index == 0 {
+			provenance = quadletCaptureEnvironmentProvenance(&current, ambientKeys)
 		}
 		expandQuadletComposeNode(&current, env)
 		if index == 0 {
@@ -60,6 +67,7 @@ func quadletLoadComposeModel(composePaths []string, envFile string, environment 
 	if err := document.Decode(&model); err != nil {
 		return quadletComposeProject{}, "", fmt.Errorf("decode rendered Compose model: %w", err)
 	}
+	model.EnvironmentProvenance = provenance
 	return model, composePaths[0], nil
 }
 
@@ -168,7 +176,8 @@ func quadletRenderProjectService(result *QuadletProject, composePath, project st
 	if err != nil {
 		return err
 	}
-	envName, err := quadletRenderServiceEnvironment(result, unitBase, service)
+	serviceProvenance := model.EnvironmentProvenance[serviceName]
+	envName, err := quadletRenderServiceEnvironment(result, unitBase, service, serviceProvenance)
 	if err != nil {
 		return err
 	}
@@ -253,31 +262,19 @@ func quadletLocalBaseHarborImage(image string) bool {
 	return strings.HasPrefix(name, "baseharbor-")
 }
 
-func quadletRenderServiceEnvironment(result *QuadletProject, unitBase string, service quadletComposeService) (string, error) {
+func quadletRenderServiceEnvironment(result *QuadletProject, unitBase string, service quadletComposeService, provenance map[string]quadletEnvProvenance) (string, error) {
 	if len(service.Environment) == 0 {
 		return "", nil
 	}
 	envName := unitBase + ".env"
-	// Card 0428-316 (hunt H-V43 FUND-A): an environment entry whose whole
-	// text the Compose model expansion resolved FROM an ambient operator
-	// variable must not persist as plaintext in this on-disk file.
-	// ambientResolvedEnvironment reverses the resolution (a value only one
-	// process-environment variable carries identifies its source name);
-	// such entries move to the generated unit instead, as valueless
-	// Environment=KEY lines: `podman run --env KEY` takes the value from
-	// the systemd unit process environment at container start — the same
-	// host-environment resolution compose applies (verified against this
-	// runtime, alongside `--env-file` and systemd EnvironmentFile= NOT
-	// substituting ${VAR} text, which is why the reference form itself
-	// could not stay in the file either). Project envFile and managed
-	// entries keep the established projection byte-for-byte: where they
-	// define a name, the model value is the PROJECT value, which differs
-	// from the ambient snapshot, so they never enter this branch. Mixed
-	// text or shared values have no unambiguous single ambient source and
-	// likewise keep the established projection (the H-V43 FUND-A shape is
-	// the bare ${NAME} ambient reference). Auth/consent semantics are
-	// untouched.
-	ambientValues := ambientResolvedEnvironment()
+	// Card 0428-434: use provenance captured during Compose YAML expansion to
+	// determine which environment entries were resolved from ambient operator
+	// environment variables. Exact ambient references (${NAME} where NAME is
+	// ambient) are represented as valueless Environment=NAME in the unit header,
+	// keeping their values out of the on-disk .env file. Composite ambient-derived
+	// values (surrounding text or fallback with ambient reference) fail closed.
+	// Literals, env-file overrides, and managed environment values retain the
+	// established plaintext projection.
 	keys := make([]string, 0, len(service.Environment))
 	for key := range service.Environment {
 		keys = append(keys, key)
@@ -287,10 +284,19 @@ func quadletRenderServiceEnvironment(result *QuadletProject, unitBase string, se
 	ambientEnvironment := []string{}
 	for _, key := range keys {
 		value := service.Environment[key]
-		if name, ok := ambientValues[value]; ok && name != "" {
-			ambientEnvironment = append(ambientEnvironment, key+"="+name)
+		prov := provenance[key]
+		if prov.kind == quadletEnvProvenanceKindExactAmbient {
+			// Exact ambient reference: represent as valueless Environment=NAME.
+			// The referenced NAME is the ambient variable name from the original
+			// ${NAME} token, stored in the provenance during YAML expansion.
+			ambientEnvironment = append(ambientEnvironment, key+"="+prov.ambientVar)
 			continue
 		}
+		if prov.kind == quadletEnvProvenanceKindCompositeAmbient {
+			// Composite ambient-derived value: cannot be represented unambiguously.
+			return "", fmt.Errorf("Compose service environment %s resolved from an ambient environment variable in a composite expression that cannot be represented unambiguously; use an exact ${NAME} reference or set an explicit value", key)
+		}
+		// Literal, env-file override, or managed environment: retain plaintext projection.
 		if strings.ContainsAny(value, "\r\n") {
 			return "", fmt.Errorf("Compose service environment %s contains a multiline value unsupported by Podman env files; encode structured values on one line", key)
 		}
@@ -310,11 +316,17 @@ func quadletRenderServiceEnvironment(result *QuadletProject, unitBase string, se
 	return envName, nil
 }
 
+// ambientCollisionMarker is the sentinel value stored for an ambient value
+// shared by two or more distinct environment variables. The Compose model
+// expansion cannot attribute such text to one unambiguous ambient name, so the
+// disk writer must fail closed instead of emitting it (card 0428-434).
+const ambientCollisionMarker = "\x00ambient-collision"
+
 // ambientResolvedEnvironment snapshots the process environment by value
-// (values shared by several variables map to "", empty values never map).
-// The disk writer uses it to identify text the Compose model expansion
-// resolved FROM an ambient operator variable (card 0428-316, hunt H-V43
-// FUND-A).
+// (values shared by several variables map to ambientCollisionMarker, empty
+// values never map). The disk writer uses it to identify text the Compose
+// model expansion resolved FROM an ambient operator variable (card 0428-316,
+// hunt H-V43 FUND-A).
 func ambientResolvedEnvironment() map[string]string {
 	byValue := map[string]string{}
 	for _, item := range os.Environ() {
@@ -325,7 +337,7 @@ func ambientResolvedEnvironment() map[string]string {
 		if previous, clash := byValue[value]; !clash {
 			byValue[value] = key
 		} else if previous != key {
-			byValue[value] = ""
+			byValue[value] = ambientCollisionMarker
 		}
 	}
 	return byValue
@@ -383,12 +395,15 @@ func quadletRenderServiceUnitHeader(unit *strings.Builder, project, serviceName,
 		fmt.Fprintf(unit, "EnvironmentFile=./%s\n", envName)
 	}
 	for _, entry := range ambientEnvironment {
-		key, _, _ := strings.Cut(entry, "=")
+		_, ambientName, _ := strings.Cut(entry, "=")
 		// Valueless Environment= is documented podman behaviour: podman
 		// reads the value from the host (systemd unit) environment at
 		// container start, so the ambient secret never touches disk
-		// (card 0428-316, hunt H-V43 FUND-A).
-		fmt.Fprintf(unit, "Environment=%q\n", systemdEscapeValue(key))
+		// (card 0428-316, hunt H-V43 FUND-A). The reference names the
+		// ambient VARIABLE whose value the model resolved, not the service
+		// environment key, because podman fills the variable from the unit
+		// process environment (card 0428-434).
+		fmt.Fprintf(unit, "Environment=%q\n", systemdEscapeValue(ambientName))
 	}
 }
 
@@ -679,4 +694,57 @@ func quadletRenderServiceRestart(unit *strings.Builder, project string, service 
 func quadletCompletedDependencyScript(unit string) string {
 	const complete = `BEGIN { FS="=" } { p[$1]=$2 } END { exit !((p["SubState"]=="exited" || p["SubState"]=="dead") && (p["ActiveState"]=="active" || p["ActiveState"]=="inactive") && p["Result"]=="success" && p["ExecMainCode"]=="1" && p["ExecMainStatus"]=="0" && p["ExecMainExitTimestampMonotonic"] ~ /^[1-9][0-9]*$/) }`
 	return fmt.Sprintf(`for i in $(seq 1 240); do if systemctl --user is-failed --quiet %s; then exit 1; fi; state=$(systemctl --user show %s --property=ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,ExecMainExitTimestampMonotonic --no-pager) || exit 1; if printf '%%s\n' "$state" | awk '%s'; then exit 0; fi; sleep 0.5; done; exit 1`, unit, unit, complete)
+}
+
+// classifyEnvProvenance determines the interpolation source of one Compose
+// environment scalar (card 0428-434). A whole-value ${NAME} whose NAME is
+// ambient is representable as a valueless unit reference; an ambient reference
+// inside surrounding text or fallback syntax is not, and literals and
+// non-ambient references are plain values.
+func classifyEnvProvenance(value string, ambientKeys map[string]struct{}) quadletEnvProvenance {
+	if strings.Contains(value, "$$") {
+		// Escaped dollars stay literal unless a real reference remains.
+		if strings.Contains(value, "${") {
+			return quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}
+		}
+		return quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}
+	}
+	if strings.HasPrefix(value, "${") && strings.HasSuffix(value, "}") {
+		return classifyEnvReference(value[2:len(value)-1], ambientKeys)
+	}
+	for _, token := range quadletEnvReferenceTokens(value) {
+		if _, isAmbient := ambientKeys[token]; isAmbient {
+			return quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}
+		}
+	}
+	return quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}
+}
+
+// classifyEnvReference classifies one ${...} token: an exact ambient name is
+// representable, a fallback or a non-ambient name is not ambient-derived.
+func classifyEnvReference(inner string, ambientKeys map[string]struct{}) quadletEnvProvenance {
+	if name, _, hasFallback := strings.Cut(inner, ":-"); hasFallback {
+		if _, isAmbient := ambientKeys[name]; isAmbient {
+			return quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}
+		}
+		return quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}
+	}
+	if _, isAmbient := ambientKeys[inner]; isAmbient {
+		return quadletEnvProvenance{kind: quadletEnvProvenanceKindExactAmbient, ambientVar: inner}
+	}
+	return quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}
+}
+
+// quadletEnvReferenceTokens lists every ${...} token content in a value.
+func quadletEnvReferenceTokens(value string) []string {
+	var tokens []string
+	for i := 0; i+1 < len(value); i++ {
+		if value[i] != '$' || value[i+1] != '{' {
+			continue
+		}
+		if end := strings.Index(value[i+2:], "}"); end >= 0 {
+			tokens = append(tokens, value[i+2:i+2+end])
+		}
+	}
+	return tokens
 }
