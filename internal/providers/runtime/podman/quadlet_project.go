@@ -33,16 +33,17 @@ type quadletComposeProject struct {
 	Volumes  map[string]quadletComposeResource `yaml:"volumes"`
 	Networks map[string]quadletComposeResource `yaml:"networks"`
 	Secrets  map[string]quadletComposeSecret   `yaml:"secrets"`
-	// EnvironmentProvenance records per service name and environment key
-	// whether the original Compose scalar was an exact ambient reference, a
-	// composite ambient-derived value, or a literal/overridden value. It is
-	// captured before YAML expansion substitutes the scalar (card 0428-434).
+	// EnvironmentProvenance records per service name and environment key the
+	// interpolation source of the Compose scalar that produced the FINAL
+	// (merged, expanded) value. Each Compose file/overlay contributes its own
+	// provenance before expansion; a later file replaces an earlier key's
+	// provenance only where it declares that key (card 0428-434).
 	EnvironmentProvenance map[string]map[string]quadletEnvProvenance
 }
 
 // quadletEnvProvenance classifies a Compose service environment entry by its
-// original interpolation source (card 0428-434). ambientVar names the ambient
-// variable of an exact ${NAME} reference and stays empty otherwise.
+// interpolation source; ambientVar names the ambient variable of an exact
+// ${NAME} reference and stays empty otherwise (card 0428-434).
 type quadletEnvProvenance struct {
 	kind       quadletEnvProvenanceKind
 	ambientVar string
@@ -51,17 +52,22 @@ type quadletEnvProvenance struct {
 type quadletEnvProvenanceKind int
 
 const (
-	// quadletEnvProvenanceKindLiteral is a literal, env-file override or managed
-	// value with no ambient process environment reference.
+	// quadletEnvProvenanceKindLiteral is a literal, env-file override or
+	// managed value with no ambient process environment reference.
 	quadletEnvProvenanceKindLiteral quadletEnvProvenanceKind = iota
 	// quadletEnvProvenanceKindExactAmbient is a whole-value ${NAME} reference
-	// where NAME resolves from the ambient process environment. It can be
-	// represented as a valueless Environment=NAME in the unit header.
+	// resolving from the ambient environment; represented as a valueless
+	// Environment=NAME in the unit header.
 	quadletEnvProvenanceKindExactAmbient
 	// quadletEnvProvenanceKindCompositeAmbient carries an ambient reference
-	// inside surrounding text or fallback syntax. It cannot be represented
+	// inside surrounding text or fallback syntax; it cannot be represented
 	// unambiguously and must fail closed.
 	quadletEnvProvenanceKindCompositeAmbient
+	// quadletEnvProvenanceKindHostPassthrough is an entry declared without an
+	// explicit value ("- KEY", "KEY:", "KEY: null"); Compose passes the ambient
+	// host value through, so treat it like an exact ambient reference and never
+	// resolve it into the .env file (card 0428-434).
+	quadletEnvProvenanceKindHostPassthrough
 )
 
 type quadletComposeService struct {
@@ -409,13 +415,11 @@ func quadletComposeEnvironment(envFile string) (map[string]string, map[string]st
 	return result, ambientKeys, nil
 }
 
-// quadletCaptureEnvironmentProvenance records, per service environment key,
-// whether the original Compose scalar was an exact ambient reference, a
-// composite ambient-derived value, or a literal/overridden value. It runs
-// before expandQuadletComposeNode substitutes the scalar text, because after
-// substitution only the resolved value remains (card 0428-434).
-func quadletCaptureEnvironmentProvenance(document *yaml.Node, ambientKeys map[string]struct{}) map[string]map[string]quadletEnvProvenance {
-	provenance := map[string]map[string]quadletEnvProvenance{}
+// quadletCaptureEnvironmentProvenance records, per service environment key, whether the Compose scalar of ONE file/overlay is an exact ambient reference, a composite ambient-derived value, or a literal/overridden value. It runs before expansion; undeclared keys keep earlier provenance.
+func quadletCaptureEnvironmentProvenance(document *yaml.Node, ambientKeys map[string]struct{}, provenance map[string]map[string]quadletEnvProvenance) map[string]map[string]quadletEnvProvenance {
+	if provenance == nil {
+		provenance = map[string]map[string]quadletEnvProvenance{}
+	}
 	if document == nil {
 		return provenance
 	}
@@ -444,9 +448,17 @@ func quadletCaptureEnvironmentProvenance(document *yaml.Node, ambientKeys map[st
 		}
 		if env.Kind == yaml.MappingNode {
 			for j := 0; j+1 < len(env.Content); j += 2 {
-				if key := strings.TrimSpace(env.Content[j].Value); key != "" {
-					provenance[name][key] = classifyEnvProvenance(env.Content[j+1].Value, ambientKeys)
+				key := strings.TrimSpace(env.Content[j].Value)
+				if key == "" {
+					continue
 				}
+				value := env.Content[j+1]
+				if value.Tag == "!!null" {
+					// "KEY:" with no value is a host passthrough.
+					provenance[name][key] = quadletEnvHostPassthrough()
+					continue
+				}
+				provenance[name][key] = classifyEnvProvenance(value.Value, ambientKeys)
 			}
 			continue
 		}
@@ -456,7 +468,9 @@ func quadletCaptureEnvironmentProvenance(document *yaml.Node, ambientKeys map[st
 				continue
 			}
 			if !found {
-				value = os.Getenv(key)
+				// "- KEY" is a host passthrough.
+				provenance[name][key] = quadletEnvHostPassthrough()
+				continue
 			}
 			provenance[name][key] = classifyEnvProvenance(value, ambientKeys)
 		}
@@ -464,8 +478,7 @@ func quadletCaptureEnvironmentProvenance(document *yaml.Node, ambientKeys map[st
 	return provenance
 }
 
-// quadletComposeMappingValue returns the value node of a mapping key, or nil
-// when the mapping declares no such key.
+// quadletComposeMappingValue returns a mapping key's value node, or nil.
 func quadletComposeMappingValue(node *yaml.Node, key string) *yaml.Node {
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		if node.Content[i].Value == key {
