@@ -716,16 +716,39 @@ jobs:
           test "$version" = "$EXPECTED_VERSION" || {
             echo "OCI version label for linux/$arch is '$version', expected $EXPECTED_VERSION" >&2
             exit 1; }
-          layer="$(jq -er '.layers[0].digest' "$stage/blobs/sha256/$config_member")"
-          layer_member="${layer#sha256:}"
-          test -f "$stage/blobs/sha256/$layer_member" || {
-            echo "Layer blob for linux/$arch ($layer) is missing from the archive" >&2
-            exit 1; }
-          binary="$RUNNER_TEMP/baha-$arch"
-          cp "$stage/blobs/sha256/$layer_member" "$binary"
-          commit="$("$binary" version --json | jq -r '.commit // empty')"
-          test "$commit" = "$CANDIDATE_SHA" || {
-            echo "Embedded baha commit for linux/$arch is '$commit', expected candidate $CANDIDATE_SHA" >&2
+          # Resolve the packaged binary through the platform MANIFEST layers,
+          # not the config blob: an OCI image config carries .rootfs.diff_ids,
+          # only the manifest carries .layers. Find the layer that actually
+          # contains usr/local/bin/baha (COPY --from=build adds it in its own
+          # layer, after the base image layers) and extract it from that layer
+          # tarball instead of executing the compressed layer blob as a binary.
+          found=0
+          while IFS= read -r layer; do
+            layer_member="${layer#sha256:}"
+            test -f "$stage/blobs/sha256/$layer_member" || {
+              echo "Layer blob for linux/$arch ($layer) is missing from the archive" >&2
+              exit 1; }
+            # Buffer the listing before grep: 'grep -q' exits on the first
+            # match and would raise SIGPIPE under pipefail, spuriously hiding
+            # an early usr/local/bin/baha entry.
+            listing="$(tar -tf "$stage/blobs/sha256/$layer_member" 2>/dev/null || true)"
+            printf '%s\n' "$listing" | grep -qx 'usr/local/bin/baha' || continue
+            outdir="$stage/extract-$arch"
+            rm -rf "$outdir"
+            mkdir -p "$outdir"
+            tar -xf "$stage/blobs/sha256/$layer_member" -C "$outdir" usr/local/bin/baha
+            binary="$RUNNER_TEMP/baha-$arch"
+            cp "$outdir/usr/local/bin/baha" "$binary"
+            chmod +x "$binary"
+            commit="$("$binary" version --json | jq -r '.commit // empty')"
+            test "$commit" = "$CANDIDATE_SHA" || {
+              echo "Embedded baha commit for linux/$arch is '$commit', expected candidate $CANDIDATE_SHA" >&2
+              exit 1; }
+            found=1
+            break
+          done < <(jq -er '.layers[].digest' "$stage/blobs/sha256/$member")
+          test "$found" = 1 || {
+            echo "No layer for linux/$arch carries usr/local/bin/baha" >&2
             exit 1; }
         done < <(jq -r '.manifests[] | select(.platform.os == "linux") |
                         "\(.platform.architecture)\t\(.digest)"' "$stage/index.json")
