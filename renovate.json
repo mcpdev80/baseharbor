@@ -16,6 +16,9 @@
   "prConcurrentLimit": 1,
   "branchConcurrentLimit": 1,
   "pruneStaleBranches": false,
+  "ignorePaths": [
+    "testdata/**"
+  ],
   "configMigration": false,
   "groupName": "all dependencies",
   "groupSlug": "all-dependencies",
