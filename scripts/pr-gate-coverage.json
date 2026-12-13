@@ -294,6 +294,14 @@
       ]
     },
     {
+      "id": "source.cmd_baha_app_identity_go",
+      "path": "cmd/baha/app_identity.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.cmd.baha.app.backup.restore.integration.test.go",
       "path": "cmd/baha/app_backup_restore_integration_test.go",
       "surfaces": [
@@ -1741,6 +1749,14 @@
     {
       "id": "source.internal_application_runtime_postgres_go",
       "path": "internal/application/runtime_postgres.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_observability_provider_registration_go",
+      "path": "internal/observability/provider_registration.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -5070,7 +5086,9 @@
         "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.cmd_baha_app_identity_go",
+        "source.internal_observability_provider_registration_go"
       ],
       "selection_scope": "focused"
     },
@@ -5125,7 +5143,9 @@
         "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.cmd_baha_app_identity_go",
+        "source.internal_observability_provider_registration_go"
       ],
       "selection_scope": "focused"
     },
