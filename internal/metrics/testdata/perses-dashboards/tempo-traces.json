@@ -36,12 +36,12 @@
                 "plugin": {
                   "kind": "TempoTraceQuery",
                   "spec": {
+                    "datasource": {
+                      "kind": "TempoDatasource",
+                      "name": "tempo"
+                    },
                     "query": "{resource.service.namespace=\"$application\" \u0026\u0026 resource.deployment.environment.name=\"$env\"}"
                   }
-                },
-                "datasource": {
-                  "kind": "TempoDatasource",
-                  "name": "tempo"
                 }
               }
             }

@@ -80,10 +80,13 @@ func TestPersesRealDashboardPersesNativeJSON(t *testing.T) {
 				t.Fatalf("%s: panel must carry at least one query", key)
 			}
 			for _, q := range panel.Spec.Queries {
-				if q.Spec.Datasource == nil {
-					t.Fatalf("%s: query must select a datasource", key)
+				var pluginSpec struct {
+					Datasource PersesDatasourceRef `json:"datasource"`
 				}
-				if q.Spec.Datasource.Kind == "" || q.Spec.Datasource.Name == "" {
+				if err := json.Unmarshal(q.Spec.Plugin.Spec, &pluginSpec); err != nil {
+					t.Fatalf("%s: query plugin spec is not valid JSON: %v", key, err)
+				}
+				if pluginSpec.Datasource.Kind == "" || pluginSpec.Datasource.Name == "" {
 					t.Fatalf("%s: datasource selector must have kind + name", key)
 				}
 			}

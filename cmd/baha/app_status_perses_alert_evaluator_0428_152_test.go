@@ -18,8 +18,8 @@ import (
 
 // These tests pin card 0428-152: the 'baha app perses status' observation is
 // the one consumer of the Perses alert-evaluator verifier in
-// internal/metrics/perses_prometheus_alerts.go. It reports "not configured"
-// when absent, "unavailable" when the live rule probe fails, and "verified"
+// internal/metrics/perses_prometheus_alerts.go. It reports "not_configured"
+// when absent, "configured_unverified" when the live rule probe fails, and "verified"
 // only when the probe succeeds.
 //
 // They run in the Hosted PR · Go unit shard through the plain
@@ -40,8 +40,8 @@ func TestPersesAlertEvaluatorObservationNotConfiguredWhenUnselected(t *testing.T
 	check := persesAlertEvaluatorObservationWithVerifier(t.Context(), persesAlertEvaluatorManifestSelection(false), true, "", func(context.Context, application.Manifest) error {
 		return errors.New("Perses is not selected")
 	})
-	if check.State != "not configured" {
-		t.Fatalf("unselected manifest must state %q, got %q (detail: %s)", "not configured", check.State, check.Detail)
+	if check.State != "not_configured" {
+		t.Fatalf("unselected manifest must state %q, got %q (detail: %s)", "not_configured", check.State, check.Detail)
 	}
 	if check.OK {
 		t.Fatal("a not-configured alert evaluator must never fold into readiness")
@@ -62,12 +62,12 @@ func TestPersesAlertEvaluatorObservationUnavailableWhenSelectedWithoutContract(t
 	check := persesAlertEvaluatorObservationWithVerifier(t.Context(), m, true, "", func(context.Context, application.Manifest) error {
 		return errors.New("no Prometheus metric inputs are configured")
 	})
-	if check.State != "unavailable" {
+	if check.State != "configured_unverified" {
 		t.Fatalf("selected manifest without the evaluator contract must state %q, got %q (detail: %s)",
-			"unavailable", check.State, check.Detail)
+			"configured_unverified", check.State, check.Detail)
 	}
 	if check.OK {
-		t.Fatal("an unavailable alert evaluator must never fold into readiness")
+		t.Fatal("a configured_unverified alert evaluator must never fold into readiness")
 	}
 }
 
@@ -79,7 +79,7 @@ func TestPersesAlertEvaluatorObservationReflectsLiveHealth(t *testing.T) {
 		state string
 	}{
 		{name: "healthy", state: "verified"},
-		{name: "failing-rule", err: errors.New("Prometheus has not loaded the configured alert rule"), state: "unavailable"},
+		{name: "failing-rule", err: errors.New("Prometheus has not loaded the configured alert rule"), state: "configured_unverified"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
@@ -164,7 +164,7 @@ func TestPersesAlertEvaluatorObservationFailsClosedOnLiveProbeError(t *testing.T
 			}
 			return errors.New("rule health unavailable")
 		})
-		want := persesAlertEvaluatorStateUnavailable
+		want := persesAlertEvaluatorStateConfiguredUnverified
 		if !m.Services.Perses {
 			want = persesAlertEvaluatorStateNotConfigured
 		}
@@ -206,7 +206,7 @@ func TestPersesAlertEvaluatorObservationPersesStatusSurface(t *testing.T) {
 			})
 			// Author the applied face exactly as persesProbeApp does: the
 			// surface is only visible once the deployment was applied, and
-			// the contract-missing ("unavailable") state belongs to a
+			// the contract-missing ("configured_unverified") state belongs to a
 			// provisioned but not-live-verified evaluator. The datasource
 			// witness artifacts are NOT provisioned here, which is the very
 			// selected-but-contract-missing case the card names.
@@ -270,7 +270,7 @@ func TestPersesAlertEvaluatorObservationPersesStatusSurface(t *testing.T) {
 // consumer also runs on the app-status collection path (the face where
 // collectManagedServiceChecks executes) without claiming health. On the
 // not-applied face the collection reports the same three-state machine: no
-// deployment wired an evaluator, so "not configured" is honest there too.
+// deployment wired an evaluator, so "not_configured" is honest there too.
 func TestPersesAlertEvaluatorObservationAppStatusCollectionFace(t *testing.T) {
 	t.Setenv("BASEHARBOR_TARGET", "")
 	t.Setenv("BASEHARBOR_STATE_DIR", "")
@@ -301,9 +301,9 @@ func TestPersesAlertEvaluatorObservationAppStatusCollectionFace(t *testing.T) {
 	}
 	if check != nil && (status.State == "not_applied" || status.State == "stopped") {
 		// No applied deployment wired an evaluator: the honest three-state
-		// machine says "not configured" on this face, never "configured".
-		if check.State != "not configured" {
-			t.Fatalf("not-applied collection face must state %q, got %q", "not configured", check.State)
+		// machine says "not_configured" on this face, never "configured".
+		if check.State != "not_configured" {
+			t.Fatalf("not-applied collection face must state %q, got %q", "not_configured", check.State)
 		}
 		if check.OK {
 			t.Fatal("the alert evaluator observation must never fold into readiness")
@@ -319,7 +319,7 @@ func TestPersesAlertEvaluatorObservationAppStatusCollectionFace(t *testing.T) {
 		}
 		// The selected-but-contract-missing manifest carries the exact
 		// contract wording on the production face.
-		if check.State != "unavailable" && check.State != "not configured" {
+		if check.State != "configured_unverified" && check.State != "not_configured" {
 			t.Fatalf("failed live probe state %q is outside the fail-closed contract", check.State)
 		}
 	}
@@ -327,7 +327,7 @@ func TestPersesAlertEvaluatorObservationAppStatusCollectionFace(t *testing.T) {
 
 // TestPersesAlertEvaluatorObservationUnappliedReportsNotConfigured pins the
 // 'baha app perses status' face for a repository whose runtime was never
-// applied: the alert evaluator must honestly report "not configured" there
+// applied: the alert evaluator must honestly report "not_configured" there
 // (nothing is provisioned), never healthy/verified.
 func TestPersesAlertEvaluatorObservationUnappliedReportsNotConfigured(t *testing.T) {
 	t.Setenv("BASEHARBOR_TARGET", "")
@@ -346,8 +346,8 @@ func TestPersesAlertEvaluatorObservationUnappliedReportsNotConfigured(t *testing
 	if result.AlertEvaluator == nil {
 		t.Fatalf("the unapplied face emitted no alert_evaluator observation: %s", out.String())
 	}
-	if result.AlertEvaluator.State != "not configured" {
-		t.Fatalf("unapplied surface must state %q, got %q", "not configured", result.AlertEvaluator.State)
+	if result.AlertEvaluator.State != "not_configured" {
+		t.Fatalf("unapplied surface must state %q, got %q", "not_configured", result.AlertEvaluator.State)
 	}
 	if result.AlertEvaluator.OK {
 		t.Fatal("a not-configured alert evaluator must never fold into readiness")
@@ -366,18 +366,18 @@ func assertPersesAlertEvaluatorObservation(t *testing.T, check *application.Stat
 		t.Fatalf("alert-evaluator observation name = %q, want %q", check.Name, alertEvaluatorObservationName)
 	}
 	switch check.State {
-	case "not configured", "unavailable", "verified":
+	case "not_configured", "configured_unverified", "verified":
 	default:
 		t.Fatalf("state %q is outside the three-state fail-closed contract", check.State)
 	}
 	if check.OK {
 		t.Fatal("the alert-evaluator observation must never fold into readiness")
 	}
-	if selected && check.State != "verified" && check.State != "unavailable" {
+	if selected && check.State != "verified" && check.State != "configured_unverified" {
 		t.Fatalf("selected manifest must show the live verifier result, got %q", check.State)
 	}
-	if !selected && check.State != "not configured" {
-		t.Fatalf("unselected manifest must state %q, got %q", "not configured", check.State)
+	if !selected && check.State != "not_configured" {
+		t.Fatalf("unselected manifest must state %q, got %q", "not_configured", check.State)
 	}
 }
 
@@ -385,7 +385,7 @@ func assertPersesAlertEvaluatorObservation(t *testing.T, check *application.Stat
 // `baha app status --json` production entry on the applied face (the face
 // where the managed-service checks run) and asserts the alert-evaluator
 // consumer is present and honest: an unselected manifest states exactly
-// "not configured"; a selected manifest reflects the live verifier result.
+// "not_configured"; a selected manifest reflects the live verifier result.
 func TestPersesAlertEvaluatorObservationOnAppStatusCommandFace(t *testing.T) {
 	t.Setenv("BASEHARBOR_TARGET", "")
 	t.Setenv("BASEHARBOR_STATE_DIR", "")
@@ -396,8 +396,8 @@ func TestPersesAlertEvaluatorObservationOnAppStatusCommandFace(t *testing.T) {
 		if check.Name == "absent" {
 			t.Skipf("the applied command face did not materialize here (state %q): the managed-service checks, where the consumer runs, are skipped on this face; the unit cases in this file cover the contract", report.State)
 		}
-		if check.State != "not configured" {
-			t.Fatalf("unselected manifest must state %q on the command face, got %q", "not configured", check.State)
+		if check.State != "not_configured" {
+			t.Fatalf("unselected manifest must state %q on the command face, got %q", "not_configured", check.State)
 		}
 	})
 	t.Run("selected-never-healthy", func(t *testing.T) {
@@ -407,9 +407,9 @@ func TestPersesAlertEvaluatorObservationOnAppStatusCommandFace(t *testing.T) {
 			t.Skipf("the applied command face did not materialize here (state %q): the managed-service checks, where the consumer runs, are skipped on this face; the unit cases in this file cover the contract", report.State)
 		}
 		switch check.State {
-		case "verified", "unavailable":
+		case "verified", "configured_unverified":
 		default:
-			t.Fatalf("selected alert evaluator must be verified or unavailable, got %q", check.State)
+			t.Fatalf("selected alert evaluator must be verified or configured_unverified, got %q", check.State)
 		}
 		if check.OK {
 			t.Fatal("the alert evaluator observation must never fold into readiness while the contract is Owner-gated")

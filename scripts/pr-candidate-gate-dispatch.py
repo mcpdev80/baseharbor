@@ -327,12 +327,92 @@ def validate_trusted_runtime_candidate_routes(base, candidate, base_sha, root=No
             raise ValueError("candidate runtime executable differs from trusted Base: " + path)
 
 
+def _exact_test_blob(root, revision, check):
+    """Recognize the same test by bytes, never by a candidate assertion."""
+    kind, name = check["kind"], check["name"]
+    target = check["target"].removeprefix("./")
+    if kind == "go_test":
+        prefix = target + "/"
+        raw = subprocess.check_output(
+            ["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only",
+             revision, "--", target], timeout=15)
+        paths = [name.decode() for name in raw.split(b"\0") if name]
+        paths = [path for path in paths if path.startswith(prefix)
+                 and "/" not in path[len(prefix):] and path.endswith("_test.go")]
+        pattern = re.compile(rb"(?m)^[ \t]*func[ \t]+" + re.escape(name.encode()) + rb"[ \t]*\(")
+    elif kind == "python_unittest":
+        paths = [target]
+        class_name, method = name.split(".")
+        pattern = (re.compile(rb"(?m)^[ \t]*class[ \t]+" + re.escape(class_name.encode()) + rb"[ \t(:]"),
+                   re.compile(rb"(?m)^[ \t]+def[ \t]+" + re.escape(method.encode()) + rb"[ \t]*\("))
+    else:
+        return None
+    if len(paths) > 256:
+        raise ValueError("too many files to verify candidate test relocation")
+    matches = []
+    for path in paths:
+        entry = subprocess.check_output(
+            ["git", "-C", str(root), "ls-tree", revision, "--", path], timeout=15)
+        if not entry.startswith((b"100644 blob ", b"100755 blob ")):
+            continue
+        blob = entry.split()[2].decode()
+        size = int(subprocess.check_output(
+            ["git", "-C", str(root), "cat-file", "-s", blob], timeout=15))
+        if size > 1_048_576:
+            continue
+        data = subprocess.check_output(
+            ["git", "-C", str(root), "cat-file", "blob", blob], timeout=15)
+        patterns = pattern if isinstance(pattern, tuple) else (pattern,)
+        if all(regex.search(data) for regex in patterns):
+            matches.append(blob)
+    if len(matches) > 1:
+        raise ValueError("ambiguous candidate test relocation")
+    return matches[0] if matches else None
+
+
+def compatible_gate_repair(previous, proposed, base_sha, integration_sha, root):
+    """Allow additive wiring or an unchanged, exactly verified typed-test move."""
+    if not isinstance(proposed, dict) or previous.get("runtime") != proposed.get("runtime"):
+        return False
+    if previous["id"] in TRUSTED_RUNTIME_CANDIDATE_ROUTES:
+        return False
+    if not set(previous.get("paths", [])) <= set(proposed.get("paths", [])):
+        return False
+    tracks = proposed["checks"]
+    if all(check in tracks for check in previous["checks"]):
+        return True
+    if (previous["runtime"] not in {"go_test", "python_unittest"} or root is None
+            or not all(isinstance(s, str) and re.fullmatch(r"[a-f0-9]{40}", s)
+                       for s in (base_sha, integration_sha))):
+        return False
+    for old in previous["checks"]:
+        if old in tracks:
+            continue
+        replacements = [new for new in tracks if new["kind"] == old["kind"]
+                        and new["name"] == old["name"] and new["target"] != old["target"]]
+        if len(replacements) != 1:
+            return False
+        source = _exact_test_blob(root, base_sha, old)
+        if not source or _exact_test_blob(root, integration_sha, replacements[0]) != source:
+            return False
+        if _exact_test_blob(root, integration_sha, old):
+            return False
+    return True
+
+
 def required_gates(base, candidate, changed, selected, base_sha="", base_selected=(),
-                   root=None):
+                   root=None, integration_sha=""):
+    repaired = set()
     for gate, row in base.items():
-        if candidate.get(gate) != row:
-            raise ValueError("candidate removed or changed a required gate definition: " + gate)
-    must_run = set(selected)
+        incoming = candidate.get(gate)
+        if incoming != row:
+            if (MANIFEST not in changed or not compatible_gate_repair(
+                    row, incoming, base_sha, integration_sha, root)):
+                raise ValueError("candidate removed or changed a required gate definition: " + gate)
+            repaired.add(gate)
+    # A corrected declaration must execute in this same PR, even if its own
+    # paths are absent from this diff; verified native routes keep precedence.
+    must_run = set(selected) | repaired
     if MANIFEST in changed:
         # Preserve the historical bootstrap for ordinary candidate declarations.
         # These three wrappers are staged separately: their workflow executors
@@ -390,11 +470,14 @@ def required_gates(base, candidate, changed, selected, base_sha="", base_selecte
             # routing; here the verified selection forces the concrete native row and
             # the candidate target is ignored. This holds regardless of checkout depth
             # (native_obligations is computed from the verified base inputs alone).
+            checks = [{"kind": "workflow_job",
+                       "target": ("pr_native_selected" if gate in native_obligations
+                                  else "pr_runtime_selected")}]
+            if gate in repaired:
+                old_checks = base[gate]["checks"]
+                checks.extend(c for c in candidate[gate]["checks"] if c not in old_checks)
             rows.append({"id": gate, "runtime": "workflow_job", "paths": [],
-                         "checks": [{"kind": "workflow_job",
-                                     "target": ("pr_native_selected"
-                                                if gate in native_obligations
-                                                else "pr_runtime_selected")}]})
+                         "checks": checks})
         elif gate in candidate:
             # Genuinely candidate-only now: the verified base selection never carried
             # this ID, so the candidate declaration keeps its exact routing.

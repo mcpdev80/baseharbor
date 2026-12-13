@@ -269,6 +269,14 @@ func Update(source MetricsSource) error {
 	return UpdateSignal(source.signal())
 }
 
+// UpdateSignal registers one signal source, replacing the registration it
+// owns. The replacement key is the full identity ID, Provider and Kind, the
+// same scoping every sibling writer uses (PruneProviderSignals, Reconcile-
+// ProviderSignals, RegisterProviderSignals): registry IDs are only unique per
+// provider, so updating one provider's signal must never remove another
+// provider's same-ID, same-kind registration. Both public entry points (Update
+// and UpdateSignal) share this writer, so the provider-scoped guarantee holds
+// on either path.
 func UpdateSignal(source SignalSource) error {
 	if err := source.Validate(); err != nil {
 		return err
@@ -280,9 +288,10 @@ func UpdateSignal(source SignalSource) error {
 	return mutate(path, func(sources []SignalSource) ([]SignalSource, error) {
 		out := sources[:0]
 		for _, existing := range sources {
-			if existing.ID != source.ID || existing.Kind != source.Kind {
-				out = append(out, existing)
+			if existing.ID == source.ID && existing.Provider == source.Provider && existing.Kind == source.Kind {
+				continue
 			}
+			out = append(out, existing)
 		}
 		out = append(out, source)
 		return out, nil

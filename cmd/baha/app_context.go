@@ -225,14 +225,55 @@ func resolveApplicationEnvironment(ctx context.Context, _ application.Store, arg
 	if len(nameArgs) == 1 {
 		positionalName = nameArgs[0]
 	}
+
 	resolved, err = resolveRegisteredApplication(ctx, target, targetRoot, positionalName, environment, command, selectionUUID)
 	if err != nil {
-		return resolvedApplication{}, err
+		return resolvedApplication{}, diagnoseNamedRepositoryApplication(err, target.Name, positionalName, environment, command)
 	}
 	if err := ensureOperatorAuthForBoundary(ctx, resolved.Target.Name, resolved.Manifest.Environment); err != nil {
 		return resolvedApplication{}, err
 	}
 	return resolved, nil
+}
+
+// Diagnose a missing registration without suggesting deployment for inspection commands.
+func diagnoseNamedRepositoryApplication(err error, target, name, environment, command string) error {
+	var machineErr *machine.Error
+	if name == "" || !errors.As(err, &machineErr) || machineErr.CauseCode != "application_deployment_not_found" {
+		return err
+	}
+	cwd, cwdErr := os.Getwd()
+	if cwdErr != nil {
+		return err
+	}
+	selection, manifestErr := application.ResolveRepositoryEnvironment(cwd, environment)
+	if errors.Is(manifestErr, application.ErrRepositoryManifestNotFound) {
+		return err
+	}
+	if manifestErr != nil {
+		return manifestErr
+	}
+	manifestName := selection.Manifest.Name
+	resource, subject := target+"/"+name, fmt.Sprintf("application %q", name)
+	if environment != "" {
+		resource += "/" + environment
+		subject += fmt.Sprintf(" environment %q", environment)
+	}
+	cause := "application_name_mismatch_in_repository"
+	next := fmt.Sprintf("The repository contains a manifest for %q. Pass a NAME that matches a registered application on target %q.", manifestName, target)
+	if name == manifestName {
+		cause = "application_deployment_not_found"
+		next = fmt.Sprintf("Application %q exists in the repository but has no registered deployment on target %q.", name, target)
+		if command == "apply" {
+			next += " Run 'baha app apply' to deploy it."
+		}
+	} else if command == "apply" {
+		next = fmt.Sprintf("Run 'baha app apply' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", manifestName, target)
+	}
+	return &machine.Error{
+		Code: machine.ErrorNotFound, CauseCode: cause, Resource: resource, Next: next,
+		Message: fmt.Sprintf("%s has no registered deployment on target %q, but the current repository contains a manifest for %q", subject, target, manifestName),
+	}
 }
 
 func resolvedRepositoryApplication(ctx context.Context, target deployment.ResolvedTarget, targetRoot string, selection application.RepositoryEnvironmentSelection, command ...string) (resolvedApplication, error) {
@@ -468,7 +509,7 @@ func resolveRegisteredApplication(ctx context.Context, target deployment.Resolve
 				CauseCode: "application_deployment_not_found",
 				Message:   fmt.Sprintf("application %q has no registered deployment on target %q", name, target.Name),
 				Resource:  target.Name + "/" + name,
-				Next:      "Run 'baha app list' to inspect registered applications, or run the command inside the application repository.",
+				Next:      applicationNotRegisteredNext(command),
 			}
 		}
 		return resolvedApplication{}, &machine.Error{
@@ -476,7 +517,7 @@ func resolveRegisteredApplication(ctx context.Context, target deployment.Resolve
 			CauseCode: "application_deployment_not_found",
 			Message:   fmt.Sprintf("application %q environment %q has no registered deployment on target %q", name, environment, target.Name),
 			Resource:  target.Name + "/" + name + "/" + environment,
-			Next:      "Run 'baha app list' to inspect registered applications and environments.",
+			Next:      applicationNotRegisteredNext(command),
 		}
 	}
 	if len(matches) > 1 {
@@ -594,6 +635,17 @@ func incompleteError(id deployment.DeploymentIdentity, causeCode, messageSuffix 
 		Remediation: string(machine.RemediationOperatorReview),
 		Cause:       cause,
 	}
+}
+
+// applicationNotRegisteredNext returns the "Next:" guidance for a
+// "no registered deployment" error. Only apply receives an explicit
+// deployment suggestion; other operations get neutral guidance that
+// describes the state without pushing deployment.
+func applicationNotRegisteredNext(command string) string {
+	if command == "apply" {
+		return "Run 'baha app list' to inspect registered applications, or run the command inside the application repository to deploy it."
+	}
+	return "Run 'baha app list' to inspect registered applications, or run the command inside the application repository."
 }
 
 func commandRequiresLiveSource(command string) bool {
