@@ -613,7 +613,11 @@ func parseValkeyMetricsEndpoint(instance, address string) (ValkeyMetricsEndpoint
 
 // ValkeyMetricsEndpoints resolves the explicitly configured endpoints of a
 // deployment fail-closed: collection enabled, instances selected, and exactly
-// one complete explicit binding per selected instance.
+// one complete explicit binding per selected instance. A shared-Valkey
+// deployment selects no application instance endpoint: the same
+// UsesSharedValkey clearing valkeyMetricsSourceIDs applies here, so a bound
+// endpoint can never be registered under an ID this deployment could not
+// reclaim again.
 func ValkeyMetricsEndpoints(m Manifest, bindings []ValkeyMetricsEndpoint) ([]ValkeyMetricsEndpoint, error) {
 	policy, err := MetricsPolicy(m)
 	if err != nil {
@@ -623,6 +627,9 @@ func ValkeyMetricsEndpoints(m Manifest, bindings []ValkeyMetricsEndpoint) ([]Val
 		return nil, nil
 	}
 	instances := ValkeyInstanceNames(m)
+	if UsesSharedValkey(m) {
+		instances = nil
+	}
 	if len(instances) == 0 {
 		return nil, nil
 	}

@@ -1049,6 +1049,58 @@ func TestPersesValkeyDashboardRuntimeVerificationMutantAvailabilityForcedIsolate
 	}
 }
 
+// TestValkeyMetricsEndpointsSharedValkeyRegistersNoUnreclaimableEndpoint pins
+// the UsesSharedValkey symmetry between ValkeyMetricsEndpoints and
+// valkeyMetricsSourceIDs: a shared-Valkey deployment must never bind an
+// application instance endpoint, because valkeyMetricsSourceIDs lists no
+// reclaimable source ID for that shape. Before the symmetry, a shared-Valkey
+// manifest with a matching BASEHARBOR_VALKEY_METRICS_ENDPOINT entry registered
+// an instance source the reconciler could not reclaim again.
+func TestValkeyMetricsEndpointsSharedValkeyRegistersNoUnreclaimableEndpoint(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(MetricsEnabledEnv, "true")
+	t.Setenv(ProviderScopeEnv(capability.ProviderValkey), string(capability.ScopeShared))
+	t.Setenv(ValkeyMetricsEndpointEnv, "default=valkey-exporter:9121/metrics")
+
+	m := WithWorkloadComponents(New("demo", "dev", true, true, false), "valkey-exporter")
+	m = WithCacheInstances(m, "default")
+	if !UsesSharedValkey(m) {
+		t.Fatal("the fixture must resolve the shared Valkey placement")
+	}
+	if len(ValkeyInstanceNames(m)) == 0 {
+		t.Fatal("the fixture must select a Valkey instance for the asymmetry to bite")
+	}
+
+	// The operator binding still parses from the runtime configuration, but the
+	// endpoint resolver must refuse to turn it into an application instance
+	// binding for a shared deployment.
+	bindings := ValkeyMetricsEndpointBindingsForExport(m)
+	if len(bindings) != 1 {
+		t.Fatalf("the runtime configuration must still resolve the explicit binding, got %d", len(bindings))
+	}
+	endpoints, err := ValkeyMetricsEndpoints(m, bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(endpoints) != 0 {
+		t.Fatalf("a shared-Valkey deployment must bind no instance endpoint, got %+v", endpoints)
+	}
+
+	// The reconciler therefore registers nothing under an ID the deployment
+	// could not reclaim: the source list and the reclaimable-ID list stay empty
+	// in exactly the shape the endpoint resolver just refused to bind.
+	project := RuntimeProjectName(m)
+	if err := reconcileManagedRuntimeObservability(m, project, ""); err != nil {
+		t.Fatal(err)
+	}
+	if sources := registeredValkeyMetrics(t); len(sources) != 0 {
+		t.Fatalf("a shared-Valkey deployment must register no Valkey metrics source, got %d", len(sources))
+	}
+	if ids := valkeyMetricsSourceIDs(m, project); len(ids) != 0 {
+		t.Fatalf("valkeyMetricsSourceIDs must list no reclaimable source for a shared deployment, got %v", ids)
+	}
+}
+
 // registeredValkeyMetrics lists the Valkey metrics sources of record for this
 // test's isolated state directory.
 func registeredValkeyMetrics(t *testing.T) []observability.SignalSource {
@@ -1074,6 +1126,22 @@ func registeredValkeyMetrics(t *testing.T) []observability.SignalSource {
 	return out
 }
 
+// valkeySourceLabelFromQuery extracts the baseharbor_source value the query
+// bound, so the scripted sample carries exactly the source it was asked for.
+func valkeySourceLabelFromQuery(query string) (string, bool) {
+	const marker = `baseharbor_source="`
+	idx := strings.Index(query, marker)
+	if idx < 0 {
+		return "", false
+	}
+	rest := query[idx+len(marker):]
+	end := strings.Index(rest, `"`)
+	if end < 0 {
+		return "", false
+	}
+	return rest[:end], true
+}
+
 // scriptedValkeyQuery is the controlled Prometheus answer: it answers the
 // scrape expression and the backend health expression separately, so an
 // unsuccessful or stale sample of either kind is scripted exactly.
@@ -1081,6 +1149,12 @@ func scriptedValkeyQuery(t *testing.T, scrapeUp, healthUp bool, stamp time.Time)
 	t.Helper()
 	return func(_ context.Context, query string) ([]ValkeyVerificationSample, error) {
 		sample := ValkeyVerificationSample{Value: "0", Timestamp: stamp}
+		// The declared expressions bind the sample to the exact baseharbor_source
+		// of the bound source; the scripted sample carries that label so the
+		// freshness predicate sees evidence of the source it names.
+		if id, ok := valkeySourceLabelFromQuery(query); ok {
+			sample.Metric = map[string]string{"baseharbor_source": id}
+		}
 		switch {
 		case strings.HasPrefix(query, ValkeyBackendHealthMetric+"{"):
 			if healthUp {

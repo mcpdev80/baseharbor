@@ -658,10 +658,13 @@ type ValkeyVerificationOutcome struct {
 // expression: the actual query path the verification consumes.
 type ValkeyMetricsSourceQuery func(ctx context.Context, query string) ([]ValkeyVerificationSample, error)
 
-// ValkeyVerificationSample is one answered backend-query sample.
+// ValkeyVerificationSample is one answered backend-query sample. Metric carries
+// the sample's Prometheus label set, so the predicate can enforce that the
+// sample really belongs to the bound source instead of trusting a value alone.
 type ValkeyVerificationSample struct {
-	Value     string    // the sample value, compared against "1"
-	Timestamp time.Time // the sample's Prometheus timestamp
+	Value     string            // the sample value, compared against "1"
+	Timestamp time.Time         // the sample's Prometheus timestamp
+	Metric    map[string]string // the sample's Prometheus labels
 }
 
 // ValkeyBackendVerificationQueries returns the two PromQL expressions the bound
@@ -712,13 +715,14 @@ func VerifyValkeyMetricsBackend(ctx context.Context, m Manifest, project string,
 		return unverifiedValkey(endpoints[0], fmt.Sprintf("health query failed: %v", err), project), nil
 	}
 	now := time.Now()
-	if !freshValkeySample(scrapeSamples, now) {
+	sourceID := endpoints[0].SourceID(project)
+	if !freshValkeySample(scrapeSamples, now, sourceID) {
 		return unverifiedValkey(endpoints[0], "no fresh successful scrape sample (up == 1)", project), nil
 	}
-	if !freshValkeySample(healthSamples, now) {
+	if !freshValkeySample(healthSamples, now, sourceID) {
 		return unverifiedValkey(endpoints[0], "no fresh backend health sample (redis_up == 1) for the same Valkey instance", project), nil
 	}
-	return ValkeyVerificationOutcome{State: ValkeyVerificationVerified, Endpoint: endpoints[0], SourceID: endpoints[0].SourceID(project)}, nil
+	return ValkeyVerificationOutcome{State: ValkeyVerificationVerified, Endpoint: endpoints[0], SourceID: sourceID}, nil
 }
 
 func unverifiedValkey(binding ValkeyMetricsEndpoint, reason, project string) ValkeyVerificationOutcome {
@@ -728,13 +732,19 @@ func unverifiedValkey(binding ValkeyMetricsEndpoint, reason, project string) Val
 	}
 }
 
-// freshValkeySample reports whether a value == 1 sample is inside the window.
-func freshValkeySample(samples []ValkeyVerificationSample, now time.Time) bool {
+// freshValkeySample reports whether a value == 1 sample inside the window
+// belongs to the bound source. A sample whose labels do not carry the exact
+// baseharbor_source of this binding is mismatched evidence and never counts:
+// the verdict may only be earned by the samples of the source it names.
+func freshValkeySample(samples []ValkeyVerificationSample, now time.Time, sourceID string) bool {
 	for _, sample := range samples {
 		if strings.TrimSpace(sample.Value) != "1" {
 			continue
 		}
 		if sample.Timestamp.IsZero() || now.Sub(sample.Timestamp) > ValkeyVerificationFreshness {
+			continue
+		}
+		if sample.Metric["baseharbor_source"] != sourceID {
 			continue
 		}
 		return true

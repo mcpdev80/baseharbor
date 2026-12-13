@@ -172,6 +172,7 @@ func queryPrometheusSamples(ctx context.Context, client *http.Client, endpoint, 
 		out = append(out, application.ValkeyVerificationSample{
 			Value:     value,
 			Timestamp: time.Unix(int64(seconds), 0),
+			Metric:    result.Metric,
 		})
 	}
 	return out, nil
