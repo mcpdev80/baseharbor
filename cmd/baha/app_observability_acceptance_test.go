@@ -431,46 +431,41 @@ func (t observabilityPrometheusHostHeaderTransport) RoundTrip(req *http.Request)
 	return t.base.RoundTrip(clone)
 }
 
-// observabilityPrometheusProbeScript renders an in-container POSIX probe for the
+// observabilityPrometheusProbeScript renders a POSIX-sh probe for the
 // absent-route negative proof. The "routes" action reads the effective mounted
-// Prometheus configuration and reports whether any notification route (an
-// "alerting:" section naming an Alertmanager) is present; the "outbound" action
-// counts established outbound TCP connections from the member, excluding the
-// loopback, link-local and the well-known scrape/notification ports, over a
-// bounded window. Neither action needs network egress or client PKI inside the
-// member container.
+// Prometheus configuration and reports ALERTMANAGER when it contains an
+// alerting section or alertmanager key; otherwise it reports NO_ROUTE. The
+// "outbound" action performs one sample of established outbound TCP connections
+// from the member, excluding loopback, private and well-known
+// scrape/notification ports. Neither action needs network egress or client PKI
+// inside the member container.
 func observabilityPrometheusProbeScript() string {
-	return `import sys
-action = sys.argv[1]
-if action == "routes":
-    with open("/etc/prometheus/prometheus.yml") as handle:
-        text = handle.read()
-    print("ALERTMANAGER" if ("alerting:" in text or "alertmanagers" in text) else "NO_ROUTE")
-elif action == "outbound":
-    import time
-    deadline = time.time() + 20
-    while time.time() < deadline:
-        external = 0
-        try:
-            with open("/proc/net/tcp") as handle:
-                lines = handle.read().splitlines()[1:]
-        except OSError:
-            lines = []
-        for line in lines:
-            parts = line.split()
-            if len(parts) < 4 or parts[3] != "01":
-                continue
-            address, _, port = parts[2].rpartition(":")
-            if port in ("0050", "01bb"):
-                continue
-            if address.startswith(("0100007F", "00000000", "0100A8C0", "0A000000", "09000000")):
-                continue
-            external += 1
-        print("EXTERNAL=" + str(external))
-        time.sleep(2)
-else:
-    raise SystemExit("unknown probe action")
-`
+	return `case "$1" in
+  routes)
+    if grep -Eq '^[[:space:]]*(alerting|alertmanagers)[[:space:]]*:' /etc/prometheus/prometheus.yml; then
+      echo ALERTMANAGER
+    else
+      echo NO_ROUTE
+    fi
+    ;;
+  outbound)
+    awk '$4 == "01" {
+      split($3, endpoint, ":");
+      port = endpoint[2];
+      if (port == "0050" || port == "01bb") next;
+      if (index($3, "0100007F:") == 1 || index($3, "00000000:") == 1 ||
+          index($3, "0100A8C0:") == 1 || index($3, "0A000000:") == 1 ||
+          index($3, "09000000:") == 1) next;
+      external++;
+    }
+    END { print "EXTERNAL=" external + 0 }'
+    /proc/net/tcp
+    ;;
+  *)
+    echo "unknown probe action" >&2
+    exit 2
+    ;;
+esac`
 }
 
 func readObservabilityProviderEnv(t *testing.T, path string) map[string]string {
@@ -589,7 +584,7 @@ func assertNoExternalNotificationInCI(t *testing.T, ctx context.Context, compose
 	routeDeadline := time.Now().Add(30 * time.Second)
 	routeState := ""
 	for time.Now().Before(routeDeadline) && routeState == "" {
-		out, err := compose.ExecProjectFiles(ctx, placement.Project, files.Dir, memberName, []string{files.Compose}, "sh", "-ec", probe, "routes")
+		out, err := compose.ExecProjectFiles(ctx, placement.Project, files.Dir, memberName, []string{files.Compose}, "sh", "-ec", probe, "sh", "routes")
 		if err == nil {
 			routeState = strings.TrimSpace(out)
 			break
@@ -609,7 +604,7 @@ func assertNoExternalNotificationInCI(t *testing.T, ctx context.Context, compose
 	outboundDeadline := time.Now().Add(30 * time.Second)
 	observed := false
 	for time.Now().Before(outboundDeadline) {
-		out, err := compose.ExecProjectFiles(ctx, placement.Project, files.Dir, memberName, []string{files.Compose}, "sh", "-ec", probe, "outbound")
+		out, err := compose.ExecProjectFiles(ctx, placement.Project, files.Dir, memberName, []string{files.Compose}, "sh", "-ec", probe, "sh", "outbound")
 		if err == nil && strings.TrimSpace(out) != "" {
 			observed = true
 			for _, line := range strings.Split(out, "\n") {
