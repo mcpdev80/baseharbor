@@ -286,6 +286,81 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         self.assertEqual(events['push'], {'tags': ['v*']})
         self.assertNotIn('pre_release_run_id', events['workflow_dispatch']['inputs'])
 
+    def step(self, job, name):
+        found = [step for step in self.jobs[job]['steps'] if step.get('name') == name]
+        self.assertEqual(1, len(found), 'exactly one step named ' + name)
+        return found[0]
+
+    def test_qualification_binds_packaged_source_to_the_qualified_candidate(self):
+        # card 0428-433: the runtime image build must verify that the checked-out
+        # source is exactly the qualified candidate before it is packaged.
+        checkout = self.step('runtime_candidate', 'Checkout exact candidate')
+        self.assertEqual('checkout', checkout['id'])
+        identity = self.step('runtime_candidate', 'Verify the packaged source identity')
+        self.assertEqual('${{ steps.checkout.outputs.commit }}', identity['env']['CHECKOUT_SHA'])
+        self.assertEqual('${{ needs.source.outputs.candidate_sha }}', identity['env']['CANDIDATE_SHA'])
+        run = identity['run']
+        for marker in ('test "$CHECKOUT_SHA" = "$CANDIDATE_SHA"',
+                       'git fetch --no-tags origin "$CANDIDATE_SHA"',
+                       'git merge-base --is-ancestor "$CANDIDATE_SHA" FETCH_HEAD'):
+            self.assertIn(marker, run)
+        build = self.step('runtime_candidate', 'Build the release runtime archive')
+        self.assertEqual('${{ needs.source.outputs.candidate_sha }}',
+                         build['with']['build-args'].split('COMMIT=')[1].split('\n')[0].strip())
+        self.assertIn('org.opencontainers.image.revision=${{ needs.source.outputs.candidate_sha }}',
+                      build['with']['labels'])
+
+    def test_qualification_verifies_archive_platforms_labels_and_embedded_commit(self):
+        # card 0428-433: the qualified OCI archive must resolve exactly
+        # linux/amd64 and linux/arm64 and every platform must carry the
+        # candidate-bound revision label and embedded baha commit.
+        verify = self.step('runtime_candidate', 'Verify the runtime archive source identity')
+        self.assertEqual('oci', verify['id'])
+        run = verify['run']
+        for marker in ('test "$platforms" = "amd64,arm64"',
+                       'org.opencontainers.image.revision',
+                       'test "$revision" = "$CANDIDATE_SHA"',
+                       'test "$version" = "$EXPECTED_VERSION"',
+                       'version --json',
+                       'test "$commit" = "$CANDIDATE_SHA"',
+                       'is missing from the archive',
+                       'printf \'archive_sha256=%s\\n\' "$index"'):
+            self.assertIn(marker, run)
+        self.assertEqual('${{ steps.oci.outputs.archive_sha256 }}',
+                         self.jobs['runtime_candidate']['outputs']['archive_sha256'])
+
+    def test_publication_preserves_and_verifies_the_qualified_identity(self):
+        # card 0428-433: the regular promotion path must preserve the qualified
+        # index digest and verify the published image per platform, then verify
+        # the signed attestation against the qualified candidate source.
+        release = yaml.safe_load((self.source / '.github/workflows/release.yml').read_text())
+        publish = release['jobs']['release']
+        promote = next(step for step in publish['steps']
+                       if step.get('name') == 'Promote the qualified runtime image')
+        run = promote['run']
+        for marker in ('skopeo copy --all --preserve-digests "$archive" "docker://$image:$version"',
+                       'Published runtime index digest does not preserve the qualified digest.',
+                       'sort == ["amd64", "arm64"]',
+                       'org.opencontainers.image.revision',
+                       'test "$revision" = "$CANDIDATE"',
+                       'Published image must resolve exactly linux/amd64 and linux/arm64.'):
+            self.assertIn(marker, run)
+        attestation = next(step for step in publish['steps']
+                           if step.get('name') == 'Verify the signed runtime attestation identity')
+        self.assertIn('gh attestation verify', attestation['run'])
+        self.assertIn('--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"',
+                      attestation['run'])
+        self.assertIn('--digest "$DIGEST"', attestation['run'])
+        self.assertIn("entry.get('verificationResult') == 'verified'", attestation['run'])
+        self.assertIn('len(matched) != 1', attestation['run'])
+        # The attestation step must run after promotion so it verifies the
+        # actually published digest.
+        names = [step.get('name') for step in publish['steps']]
+        self.assertLess(names.index('Promote the qualified runtime image'),
+                        names.index('Verify the signed runtime attestation identity'))
+        self.assertLess(names.index('Verify the signed runtime attestation identity'),
+                        names.index('Publish the qualified release'))
+
 
 if __name__ == '__main__':
     unittest.main()
