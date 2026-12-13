@@ -436,9 +436,20 @@ func (t observabilityPrometheusHostHeaderTransport) RoundTrip(req *http.Request)
 // Prometheus configuration and reports ALERTMANAGER when it contains an
 // alerting section or alertmanager key; otherwise it reports NO_ROUTE. The
 // "outbound" action performs one sample of established outbound TCP connections
-// from the member, excluding loopback, private and well-known
-// scrape/notification ports. Neither action needs network egress or client PKI
-// inside the member container.
+// from the member and counts the ones that reach a public destination. Only a
+// connection to a public address can be an external notification, so that count
+// is what the absent-route proof asserts. Every other established connection is
+// reported separately as INTERNAL, because the managed member legitimately talks
+// to its own runtime: scraped workloads on the metrics networks, the service
+// access gateways and the shared observability backends all live on bridge
+// networks whose subnets each runtime allocates itself, so an exact list of
+// internal ranges cannot stay correct across Docker and rootless Podman.
+//
+// The classification is deliberately conservative in the direction that keeps
+// the gate fail-closed: an address that is not clearly one of the reserved
+// non-public ranges is counted as EXTERNAL. Nothing is silently dropped, and a
+// missing or unreadable connection table still fails with a non-zero status.
+// Neither action needs network egress or client PKI inside the member container.
 //
 // The awk program and its /proc/net/tcp input file stay on one logical awk
 // command: the program is single-quoted and the file path is its argument. A
@@ -455,17 +466,50 @@ func observabilityPrometheusProbeScript() string {
     fi
     ;;
   outbound)
-    awk '$4 == "01" {
-      split($3, endpoint, ":");
-      port = endpoint[2];
-      if (port == "0050" || port == "01bb") next;
-      if (index($3, "0100007F:") == 1 || index($3, "00000000:") == 1 ||
-          index($3, "0100A8C0:") == 1 || index($3, "0A000000:") == 1 ||
-          index($3, "09000000:") == 1) next;
-      external++;
-      print "OUTBOUND " $3;
+    awk '
+    # The member image is BusyBox, whose awk has no strtonum, so hexadecimal is
+    # decoded digit by digit with index().
+    function hexval(char) {
+      return index("0123456789abcdef", tolower(char)) - 1;
     }
-    END { print "EXTERNAL=" external + 0 }' /proc/net/tcp
+    function hexbyte(pair) {
+      return hexval(substr(pair, 1, 1)) * 16 + hexval(substr(pair, 2, 1));
+    }
+    # /proc/net/tcp stores an IPv4 address as one little-endian hexadecimal word.
+    function ipv4(host,   o1, o2, o3, o4) {
+      o1 = hexbyte(substr(host, 7, 2));
+      o2 = hexbyte(substr(host, 5, 2));
+      o3 = hexbyte(substr(host, 3, 2));
+      o4 = hexbyte(substr(host, 1, 2));
+      return sprintf("%d.%d.%d.%d", o1, o2, o3, o4);
+    }
+    # Reports whether an IPv4 dotted quad is a reserved non-public destination:
+    # 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12 and
+    # 192.168.0.0/16 are the ranges RFC 1918, RFC 5735 and RFC 3927 define as
+    # private, loopback or link-local. Anything else, including every address a
+    # public notification service would use, counts as public.
+    function is_non_public(address,   octet) {
+      split(address, octet, ".");
+      if (octet[1] == 0) return 1;
+      if (octet[1] == 10) return 1;
+      if (octet[1] == 127) return 1;
+      if (octet[1] == 169 && octet[2] == 254) return 1;
+      if (octet[1] == 172 && octet[2] >= 16 && octet[2] <= 31) return 1;
+      if (octet[1] == 192 && octet[2] == 168) return 1;
+      return 0;
+    }
+    $4 == "01" {
+      split($3, endpoint, ":");
+      address = ipv4(endpoint[1]);
+      if (is_non_public(address)) {
+        internal++;
+        print "INTERNAL " address;
+        next;
+      }
+      external++;
+      print "OUTBOUND " $3 " " address;
+    }
+    END { print "EXTERNAL=" external + 0; print "INTERNAL=" internal + 0 }' /proc/net/tcp
     ;;
   *)
     echo "unknown probe action" >&2
@@ -619,7 +663,8 @@ func assertNoExternalNotificationInCI(t *testing.T, ctx context.Context, compose
 					continue
 				}
 				if count := strings.TrimPrefix(line, "EXTERNAL="); count != "0" {
-					t.Fatalf("firing rule emitted an external notification connection: %s\nobserved outbound endpoints:\n%s", line, observabilityProbeOutboundEndpoints(out))
+					t.Fatalf("firing rule emitted an external notification connection to a public destination: %s\n%s",
+						line, observabilityProbeOutboundEndpoints(out))
 				}
 			}
 			break
@@ -636,21 +681,38 @@ func assertNoExternalNotificationInCI(t *testing.T, ctx context.Context, compose
 	t.Log("firing rule emitted no external notification with no notification route configured")
 }
 
-// observabilityProbeOutboundEndpoints returns the endpoints the probe actually
-// observed as outbound, so a non-zero count can be classified from evidence
-// instead of a bare total.
+// observabilityProbeOutboundEndpoints summarises what the probe actually
+// observed, so a non-zero external count can be classified from evidence instead
+// of a bare total. Public destinations are the ones that could carry a
+// notification; the internal ones are the member's own runtime traffic.
 func observabilityProbeOutboundEndpoints(output string) string {
-	var endpoints []string
+	var public, internal []string
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
 		if endpoint, found := strings.CutPrefix(line, "OUTBOUND "); found {
-			endpoints = append(endpoints, endpoint)
+			public = append(public, endpoint)
+			continue
+		}
+		if address, found := strings.CutPrefix(line, "INTERNAL "); found {
+			internal = append(internal, address)
 		}
 	}
-	if len(endpoints) == 0 {
-		return "  (none reported)"
+	var summary strings.Builder
+	summary.WriteString("observed public destinations:\n")
+	if len(public) == 0 {
+		summary.WriteString("  (none)\n")
 	}
-	return "  " + strings.Join(endpoints, "\n  ")
+	for _, endpoint := range public {
+		fmt.Fprintf(&summary, "  %s\n", endpoint)
+	}
+	fmt.Fprintf(&summary, "observed internal destinations (%d):\n", len(internal))
+	if len(internal) == 0 {
+		summary.WriteString("  (none)\n")
+	}
+	for _, address := range internal {
+		fmt.Fprintf(&summary, "  %s\n", address)
+	}
+	return strings.TrimRight(summary.String(), "\n")
 }
 
 func assertObservabilitySampleSurvivedRestart(t *testing.T, ctx context.Context, client *http.Client, endpoint, preRestartValue string) {

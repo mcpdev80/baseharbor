@@ -40,10 +40,11 @@ func TestObservabilityPrometheusProbeObservationRunsAndFailsClosed(t *testing.T)
 		t.Fatalf("outbound probe does not pass /proc/net/tcp as an awk file argument:\n%s", probe)
 	}
 
-	// Proof that the observation is really read: a fixture connection table whose
-	// only suitable entry is one external established connection must count as
-	// exactly one. Expecting a specific count from the live host would make the
-	// result depend on how many connections the host happens to hold.
+	// Proof that the classification is right on real evidence: the fixture carries
+	// the exact destinations both failing runs observed. The five Docker bridge
+	// destinations and the five rootless Podman ones are the member's own runtime
+	// traffic and must stay internal, while the single public destination must
+	// still count as external so the negative claim stays fail-closed.
 	fixture := filepath.Join(t.TempDir(), "fixture-tcp")
 	if err := os.WriteFile(fixture, []byte(observabilityProbeFixtureTable), 0o644); err != nil {
 		t.Fatal(err)
@@ -53,16 +54,24 @@ func TestObservabilityPrometheusProbeObservationRunsAndFailsClosed(t *testing.T)
 	if runErr != nil {
 		t.Fatalf("outbound probe failed on the fixture table: %v\nstdout=%q\nstderr=%q", runErr, stdout, stderr)
 	}
-	// The probe reports the observed count and lists the endpoints behind it, so
-	// a non-zero total can be classified from evidence rather than a bare count.
-	if got, want := observabilityProbeCountOf(stdout), "1"; got != want {
-		t.Fatalf("outbound probe counted %q for a fixture table with one external established connection; expected %q\nstdout=%q\nstderr=%q",
+	if got, want := observabilityProbeCountOf(stdout, "EXTERNAL"), "1"; got != want {
+		t.Fatalf("outbound probe counted %q public destinations for the fixture; expected %q\nstdout=%q\nstderr=%q",
 			got, want, stdout, stderr)
 	}
-	listed := observabilityProbeOutboundEndpoints(stdout)
-	if want := "  2B020405:1F90"; listed != want {
-		t.Fatalf("outbound probe listed endpoints %q for a fixture table with one external connection; expected %q\nstderr=%q",
-			listed, want, stderr)
+	if got, want := observabilityProbeCountOf(stdout, "INTERNAL"), "12"; got != want {
+		t.Fatalf("outbound probe counted %q internal destinations for the fixture; expected %q\nstdout=%q\nstderr=%q",
+			got, want, stdout, stderr)
+	}
+	// The public destination is the one that could carry a notification, so it
+	// must be reported with its decoded address.
+	if !strings.Contains(stdout, "OUTBOUND 08080808:01BB 8.8.8.8") {
+		t.Fatalf("outbound probe did not report the public destination 8.8.8.8:\n%s", stdout)
+	}
+	// Both runtime bridge families must be recognised, not merely counted.
+	for _, address := range []string{"172.26.0.3", "172.30.0.2", "10.89.8.2", "10.89.11.3"} {
+		if !strings.Contains(stdout, "INTERNAL "+address) {
+			t.Fatalf("outbound probe did not classify the internal bridge destination %s:\n%s", address, stdout)
+		}
 	}
 
 	// A real observation: run the probe unchanged on this host and require a valid
@@ -72,7 +81,7 @@ func TestObservabilityPrometheusProbeObservationRunsAndFailsClosed(t *testing.T)
 	if runErr != nil {
 		t.Fatalf("outbound probe failed on the test host: %v\nstdout=%q\nstderr=%q", runErr, stdout, stderr)
 	}
-	count := observabilityProbeCountOf(stdout)
+	count := observabilityProbeCountOf(stdout, "EXTERNAL")
 	if count == "" {
 		t.Fatalf("outbound probe reported no observation %q; expected EXTERNAL=<count>\nstderr=%q",
 			strings.TrimSpace(stdout), stderr)
@@ -127,11 +136,12 @@ func TestObservabilityPrometheusProbeObservationRunsAndFailsClosed(t *testing.T)
 	}
 }
 
-// observabilityProbeCountOf returns the EXTERNAL=<count> value the probe
-// reported, or an empty string when it reported no count.
-func observabilityProbeCountOf(output string) string {
+// observabilityProbeCountOf returns the value the probe reported for the given
+// counter, or an empty string when it reported no such counter.
+func observabilityProbeCountOf(output, counter string) string {
+	prefix := counter + "="
 	for _, line := range strings.Split(output, "\n") {
-		if count, found := strings.CutPrefix(strings.TrimSpace(line), "EXTERNAL="); found {
+		if count, found := strings.CutPrefix(strings.TrimSpace(line), prefix); found {
 			return count
 		}
 	}
@@ -154,30 +164,40 @@ func observabilityProbeRun(t *testing.T, shell, script, action string) (string, 
 // command instead of feeding it to awk.
 func observabilityProbePassesInputFileToAwk(probe string) bool {
 	for _, line := range strings.Split(probe, "\n") {
-		if strings.TrimSpace(line) == "END { print \"EXTERNAL=\" external + 0 }' /proc/net/tcp" {
+		if strings.HasSuffix(strings.TrimSpace(line), "internal + 0 }' /proc/net/tcp") {
 			return true
 		}
 	}
 	return false
 }
 
-// observabilityProbeFixtureTable is a /proc/net/tcp shaped connection table
-// whose only row the probe must count. It holds one external established IPv4
-// connection to a public address on a non-scrape port, plus rows the probe
-// excludes: loopback, a private range, a listening socket and the well-known
-// scrape and notification ports. A correct probe therefore reports exactly one
-// external connection, and a probe that never reads the table reports zero.
-// Row 0 is the only established connection to a remote outside the excluded
-// loopback, private and well-known scrape/notification cases, so it is the only
-// one the probe must count. Rows 1 to 4 cover the exclusions: a loopback remote,
-// a non-established state, a listening socket and a well-known notification
-// port.
+// observabilityProbeFixtureTable is a /proc/net/tcp shaped connection table that
+// carries the exact remote destinations the failing acceptance runs observed,
+// so the classification is proven against real evidence instead of a guess.
+//
+// Rows 0 to 4 are the five Docker bridge destinations that run reported: the
+// shared observability backends and gateways on 172.16.0.0/12. Rows 5 to 9 are
+// the five rootless Podman destinations: the same services on 10.89.0.0/16. Both
+// are internal runtime traffic and must stay internal, otherwise the proof fails
+// on the member's own scraped and gateway connections. Row 10 is a public
+// destination and must still count as external, which is what keeps the negative
+// claim fail-closed. Rows 11 to 13 cover loopback, link-local and a listening
+// socket, none of which may be counted.
 const observabilityProbeFixtureTable = "  sl  local_address                         rem_address                         st   tx_queue:rx_queue tr:tm->when retrnsmt   uid  timeout inode\n" +
-	"   0: 0A010203:1F90                          2B020405:1F90                        01   00000000:00000000 00:00000000  00000000   0        0 100001 1 0000000000000000 100 0 0 10 0\n" +
-	"   1: 0100007F:1F90                          0100007F:C0DE                        01   00000000:00000000 00:00000000  00000000   0        0 100002 1 0000000000000000 100 0 0 10 0\n" +
-	"   2: 0A010203:C0DE                          0A000002:1F90                        06   00000000:00000000 00:00000000  00000000   0        0 100003 1 0000000000000000 100 0 0 10 0\n" +
-	"   3: 0A010203:80EF                          00000000:0000                        0A   00000000:00000000 00:00000000  00000000   0        0 100004 1 0000000000000000 100 0 0 10 0\n" +
-	"   4: 0A010203:1F90                          2B020405:0050                        01   00000000:00000000 00:00000000  00000000   0        0 100005 1 0000000000000000 100 0 0 10 0\n"
+	"   0: 0A010203:1F90                          03001AAC:22B8                        01   00000000:00000000 00:00000000  00000000   0        0 100001 1 0000000000000000 100 0 0 10 0\n" +
+	"   1: 0A010203:1F91                          02001EAC:0C1C                        01   00000000:00000000 00:00000000  00000000   0        0 100002 1 0000000000000000 100 0 0 10 0\n" +
+	"   2: 0A010203:1F92                          02001BAC:24E3                        01   00000000:00000000 00:00000000  00000000   0        0 100003 1 0000000000000000 100 0 0 10 0\n" +
+	"   3: 0A010203:1F93                          02001CAC:20FB                        01   00000000:00000000 00:00000000  00000000   0        0 100004 1 0000000000000000 100 0 0 10 0\n" +
+	"   4: 0A010203:1F94                          020019AC:0C80                        01   00000000:00000000 00:00000000  00000000   0        0 100005 1 0000000000000000 100 0 0 10 0\n" +
+	"   5: 0A010203:1F95                          0208590A:22B8                        01   00000000:00000000 00:00000000  00000000   0        0 100006 1 0000000000000000 100 0 0 10 0\n" +
+	"   6: 0A010203:1F96                          030B590A:0C1C                        01   00000000:00000000 00:00000000  00000000   0        0 100007 1 0000000000000000 100 0 0 10 0\n" +
+	"   7: 0A010203:1F97                          0509590A:24E3                        01   00000000:00000000 00:00000000  00000000   0        0 100008 1 0000000000000000 100 0 0 10 0\n" +
+	"   8: 0A010203:1F98                          030A590A:20FB                        01   00000000:00000000 00:00000000  00000000   0        0 100009 1 0000000000000000 100 0 0 10 0\n" +
+	"   9: 0A010203:1F99                          0307590A:0C80                        01   00000000:00000000 00:00000000  00000000   0        0 100010 1 0000000000000000 100 0 0 10 0\n" +
+	"  10: 0A010203:1F9A                          08080808:01BB                        01   00000000:00000000 00:00000000  00000000   0        0 100011 1 0000000000000000 100 0 0 10 0\n" +
+	"  11: 0A010203:1F9B                          0100007F:C0DE                        01   00000000:00000000 00:00000000  00000000   0        0 100012 1 0000000000000000 100 0 0 10 0\n" +
+	"  12: 0A010203:1F9C                          0101FEA9:01BB                        01   00000000:00000000 00:00000000  00000000   0        0 100013 1 0000000000000000 100 0 0 10 0\n" +
+	"  13: 0A010203:80EF                          00000000:0000                        0A   00000000:00000000 00:00000000  00000000   0        0 100014 1 0000000000000000 100 0 0 10 0\n"
 
 // observabilityProbeCountIsNumeric reports whether count is a decimal count
 // rather than arbitrary probe output.
