@@ -111,3 +111,66 @@ func TestCommandEnvironmentDirectProbeKeepsBaseHarborAmbient(t *testing.T) {
 		t.Fatal("direct runtime probe lost BaseHarbor ambient environment")
 	}
 }
+
+// TestComposeChildEnvironmentEmptyMapStillBindsSelectedEngine is the card
+// 0428-316 (published acceptance) regression for the compose expansion sink:
+// when the application carries no environment at all, the selected Docker
+// engine is still bound. The compose child must pin DOCKER_HOST to the
+// verified endpoint (never inherit an ambient DOCKER_HOST/DOCKER_CONTEXT) and
+// still refuse an application DOCKER_* override, even with an empty map.
+func TestComposeChildEnvironmentEmptyMapStillBindsSelectedEngine(t *testing.T) {
+	endpoint := "unix:///run/user/1000/docker.sock"
+	c := NewDockerCLIBackend("/usr/bin/docker", DockerEngineObservation{Endpoint: endpoint, Mode: "rootless", Verified: true})
+	t.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+	t.Setenv("DOCKER_CONTEXT", "system")
+
+	got, err := c.composeChildEnvironment(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, dockerContext := "", ""
+	for _, entry := range got {
+		if strings.HasPrefix(entry, "DOCKER_HOST=") {
+			host = strings.TrimPrefix(entry, "DOCKER_HOST=")
+		}
+		if strings.HasPrefix(entry, "DOCKER_CONTEXT=") {
+			dockerContext = strings.TrimPrefix(entry, "DOCKER_CONTEXT=")
+		}
+	}
+	if host != endpoint {
+		t.Fatalf("empty application environment did not bind selected engine: DOCKER_HOST=%q want %q", host, endpoint)
+	}
+	if dockerContext != "" {
+		t.Fatalf("empty application environment leaked ambient DOCKER_CONTEXT: %q", dockerContext)
+	}
+
+	if _, err := c.composeChildEnvironment(map[string]string{"DOCKER_HOST": "unix:///var/run/docker.sock"}); err == nil {
+		t.Fatal("application selected another daemon")
+	}
+}
+
+// TestComposeChildEnvironmentKeepsExplicitOverrideOverAmbientBase is the card
+// 0428-316 (published acceptance) regression: when the same supported key is
+// already present in the ambient base, an explicit application override must
+// still win. The old code marked the key "seen" and then skipped the override
+// in the second loop, silently keeping the ambient value; the explicit
+// application value must now replace it instead of being lost.
+func TestComposeChildEnvironmentKeepsExplicitOverrideOverAmbientBase(t *testing.T) {
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "docker.io/library/nginx:1.27")
+	got, err := (&Compose{}).composeChildEnvironment(map[string]string{"BASEHARBOR_RUNTIME_IMAGE": "docker.io/library/redis:7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range got {
+		if strings.HasPrefix(entry, "BASEHARBOR_RUNTIME_IMAGE=") {
+			found = true
+			if entry != "BASEHARBOR_RUNTIME_IMAGE=docker.io/library/redis:7" {
+				t.Fatalf("explicit application override lost: %q", entry)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("explicit BASEHARBOR_RUNTIME_IMAGE override was dropped")
+	}
+}

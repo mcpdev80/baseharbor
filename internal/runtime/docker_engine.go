@@ -331,13 +331,27 @@ func (c Compose) commandEnvironment(overrides map[string]string) ([]string, erro
 // expands compose values and keeps BaseHarbor's ambient unchanged.
 func (c Compose) composeChildEnvironment(environment map[string]string) ([]string, error) {
 	base := composeRuntimeCommandEnv(c.command)
-	if len(environment) == 0 {
-		return base, nil
-	}
 	for key, value := range environment {
 		if key == "" || strings.ContainsRune(key, '=') || strings.ContainsRune(value, 0) {
 			return nil, errors.New("invalid compose process environment")
 		}
+	}
+	if c.dockerEngine != nil {
+		// An empty application environment still binds the selected Docker
+		// engine (card 0428-316, published acceptance): the engine binding is
+		// never conditional on the application carrying environment values. It
+		// rejects DOCKER_* overrides exactly as the non-empty path and pins
+		// DOCKER_HOST to the verified endpoint, so a compose child never falls
+		// back to an inherited ambient DOCKER_HOST/DOCKER_CONTEXT.
+		for key := range environment {
+			if strings.HasPrefix(key, "DOCKER_") {
+				return nil, fmt.Errorf("application environment cannot override the selected Docker engine: %s", key)
+			}
+		}
+		return dockerBoundEnvironment(base, c.dockerEngine.Endpoint), nil
+	}
+	if len(environment) == 0 {
+		return base, nil
 	}
 	merged := make([]string, 0, len(base)+len(environment))
 	seen := make(map[string]struct{}, len(environment))
@@ -353,17 +367,15 @@ func (c Compose) composeChildEnvironment(environment map[string]string) ([]strin
 	}
 	for key, value := range environment {
 		if _, skip := seen[key]; skip {
+			// The same key already sits in the base: drop the base copy (done
+			// above) and keep the explicit supported application override
+			// (card 0428-316, published acceptance), instead of letting the
+			// override be skipped as "already present" and lose the explicit
+			// value.
+			merged = append(merged, key+"="+value)
 			continue
 		}
 		merged = append(merged, key+"="+value)
-	}
-	if c.dockerEngine != nil {
-		for key := range environment {
-			if strings.HasPrefix(key, "DOCKER_") {
-				return nil, fmt.Errorf("application environment cannot override the selected Docker engine: %s", key)
-			}
-		}
-		return dockerBoundEnvironment(merged, c.dockerEngine.Endpoint), nil
 	}
 	return merged, nil
 }
