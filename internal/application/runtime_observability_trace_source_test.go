@@ -1,9 +1,12 @@
 package application
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/observability"
@@ -800,5 +803,296 @@ func workloadReceiverTraceSource(m Manifest, project string, receiver capability
 		Mode:               capability.ObservabilityNative,
 		SemanticConvention: "http",
 		Verification:       capability.ObservabilityVerifySpan,
+	}
+}
+
+// TestPersesValkeyDashboardRuntimeVerification is the 0428-183 contract
+// regression. It drives the NORMAL runtime configuration and the production
+// catalog path through all three card states with an isolated state directory
+// and a controlled Prometheus query answer, and it proves the tests reject both
+// a reverted predicate and forced availability.
+//
+// No status or test enum is injected to claim the positive production case: the
+// verified state is reached only through the real endpoint binding, the real
+// registry reconciliation and a real backend-query answer for that same source.
+func TestPersesValkeyDashboardRuntimeVerification(t *testing.T) {
+	useApplicationScopedDataProviders(t)
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(MetricsEnabledEnv, "true")
+
+	// The Valkey server itself is not an OpenMetrics endpoint, so the binding
+	// names an operator-provisioned Valkey-compatible exporter service.
+	m := New("demo", "dev", true, true, false)
+	m = WithWorkloadComponents(m, "valkey-exporter")
+	m = WithCacheInstances(m, "default")
+	t.Setenv(ValkeyMetricsEndpointEnv, "default=valkey-exporter:9121/metrics")
+
+	project := RuntimeProjectName(m)
+	bindings := ValkeyMetricsEndpointBindingsForExport(m)
+	if len(bindings) != 1 {
+		t.Fatalf("runtime configuration must resolve exactly one Valkey exporter binding, got %d", len(bindings))
+	}
+	binding := bindings[0]
+	if want := ValkeyMetricsSourceID(project, "default"); binding.SourceID(project) != want {
+		t.Fatalf("bound source ID = %q, want %q", binding.SourceID(project), want)
+	}
+	if binding.Target() != "valkey-exporter:9121" {
+		t.Fatalf("bound exporter target = %q, want the explicitly configured endpoint", binding.Target())
+	}
+
+	t.Run("not_configured_without_explicit_binding", func(t *testing.T) {
+		t.Setenv(ValkeyMetricsEndpointEnv, "")
+		if err := reconcileManagedRuntimeObservability(m, project, ""); err != nil {
+			t.Fatal(err)
+		}
+		if sources := registeredValkeyMetrics(t); len(sources) != 0 {
+			t.Fatalf("not_configured must register no Valkey metrics source, got %d", len(sources))
+		}
+		outcome, err := VerifyValkeyMetricsBackend(context.Background(), m, project, ValkeyMetricsEndpointBindingsForExport(m), scriptedValkeyQuery(t, true, true, time.Now()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome.State != ValkeyVerificationNotConfigured {
+			t.Fatalf("state = %q, want %q", outcome.State, ValkeyVerificationNotConfigured)
+		}
+	})
+
+	t.Run("not_configured_when_collection_disabled", func(t *testing.T) {
+		t.Setenv(MetricsEnabledEnv, "false")
+		if err := reconcileManagedRuntimeObservability(m, project, ""); err != nil {
+			t.Fatal(err)
+		}
+		if sources := registeredValkeyMetrics(t); len(sources) != 0 {
+			t.Fatalf("a disabled collection policy must register no Valkey metrics source, got %d", len(sources))
+		}
+		outcome, err := VerifyValkeyMetricsBackend(context.Background(), m, project, ValkeyMetricsEndpointBindingsForExport(m), scriptedValkeyQuery(t, true, true, time.Now()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome.State != ValkeyVerificationNotConfigured {
+			t.Fatalf("state = %q, want %q", outcome.State, ValkeyVerificationNotConfigured)
+		}
+	})
+
+	t.Run("configured_unverified_without_query_path", func(t *testing.T) {
+		t.Setenv(MetricsEnabledEnv, "true")
+		outcome, err := VerifyValkeyMetricsBackend(context.Background(), m, project, ValkeyMetricsEndpointBindingsForExport(m), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome.State != ValkeyVerificationConfiguredUnverified {
+			t.Fatalf("state = %q, want %q", outcome.State, ValkeyVerificationConfiguredUnverified)
+		}
+	})
+
+	t.Run("configured_unverified_on_unsuccessful_samples", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			scrapeUp   bool
+			healthUp   bool
+			stale      bool
+			wantReason string
+		}{
+			{name: "scrape_failed", scrapeUp: false, healthUp: true, wantReason: "scrape"},
+			{name: "health_failed", scrapeUp: true, healthUp: false, wantReason: "health"},
+			{name: "stale_evidence", scrapeUp: true, healthUp: true, stale: true, wantReason: "fresh"},
+		}
+		for _, testCase := range cases {
+			t.Run(testCase.name, func(t *testing.T) {
+				stamp := time.Now()
+				if testCase.stale {
+					stamp = stamp.Add(-ValkeyVerificationFreshness - time.Minute)
+				}
+				outcome, err := VerifyValkeyMetricsBackend(context.Background(), m, project, ValkeyMetricsEndpointBindingsForExport(m), scriptedValkeyQuery(t, testCase.scrapeUp, testCase.healthUp, stamp))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if outcome.State != ValkeyVerificationConfiguredUnverified {
+					t.Fatalf("state = %q, want %q (reason %q)", outcome.State, ValkeyVerificationConfiguredUnverified, outcome.Reason)
+				}
+				if !strings.Contains(outcome.Reason, testCase.wantReason) {
+					t.Fatalf("reason %q must name the missing evidence (%q)", outcome.Reason, testCase.wantReason)
+				}
+			})
+		}
+	})
+
+	t.Run("configured_unverified_on_query_error", func(t *testing.T) {
+		outcome, err := VerifyValkeyMetricsBackend(context.Background(), m, project, ValkeyMetricsEndpointBindingsForExport(m),
+			func(context.Context, string) ([]ValkeyVerificationSample, error) {
+				return nil, context.DeadlineExceeded
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome.State != ValkeyVerificationConfiguredUnverified {
+			t.Fatalf("state = %q, want %q", outcome.State, ValkeyVerificationConfiguredUnverified)
+		}
+	})
+
+	t.Run("verified_requires_both_fresh_samples", func(t *testing.T) {
+		outcome, err := VerifyValkeyMetricsBackend(context.Background(), m, project, ValkeyMetricsEndpointBindingsForExport(m), scriptedValkeyQuery(t, true, true, time.Now()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome.State != ValkeyVerificationVerified {
+			t.Fatalf("state = %q, want %q (reason %q)", outcome.State, ValkeyVerificationVerified, outcome.Reason)
+		}
+		if want := binding.SourceID(project); outcome.SourceID != want {
+			t.Fatalf("verified source = %q, want the bound source %q", outcome.SourceID, want)
+		}
+	})
+
+	t.Run("registry_carries_the_bound_source_and_reclaims_it", func(t *testing.T) {
+		if err := reconcileManagedRuntimeObservability(m, project, ""); err != nil {
+			t.Fatal(err)
+		}
+		sources := registeredValkeyMetrics(t)
+		if len(sources) != 1 {
+			t.Fatalf("the bound endpoint must register exactly one Valkey metrics source, got %d", len(sources))
+		}
+		source := sources[0]
+		if want := binding.SourceID(project); source.ID != want {
+			t.Fatalf("registered source ID = %q, want %q", source.ID, want)
+		}
+		if source.Provider != capability.ProviderValkey {
+			t.Fatalf("registered provider = %q, want valkey", source.Provider)
+		}
+		// The registry record is the scrape contract: the exporter endpoint the
+		// binding named and nothing inferred from the Valkey service name.
+		if source.Target != "valkey-exporter:9121" {
+			t.Fatalf("registered target = %q, want the configured exporter endpoint", source.Target)
+		}
+		if source.Path != "/metrics" || source.Protocol != "openmetrics" {
+			t.Fatalf("registered collection path = %q %q, want openmetrics /metrics", source.Protocol, source.Path)
+		}
+		if source.Verification != capability.ObservabilityVerifyBackend {
+			t.Fatalf("registered verification = %q, want the required backend check mode", source.Verification)
+		}
+
+		// Removing or deactivating the binding reclaims the source on the next
+		// reconciliation, which returns the dashboard to unavailable.
+		t.Setenv(ValkeyMetricsEndpointEnv, "")
+		if err := reconcileManagedRuntimeObservability(m, project, ""); err != nil {
+			t.Fatal(err)
+		}
+		if sources := registeredValkeyMetrics(t); len(sources) != 0 {
+			t.Fatalf("deactivating the binding must reclaim the source, got %d", len(sources))
+		}
+	})
+}
+
+// TestPersesValkeyDashboardRuntimeVerificationMutantPredicateRevertedIsolated
+// proves the gate is not vacuous: with one complete binding and both fresh,
+// matching samples the predicate MUST report verified. If a change reverts the
+// supported/verified predicate to always-unavailable, this fails.
+func TestPersesValkeyDashboardRuntimeVerificationMutantPredicateRevertedIsolated(t *testing.T) {
+	useApplicationScopedDataProviders(t)
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(MetricsEnabledEnv, "true")
+	m := WithWorkloadComponents(New("demo", "dev", true, true, false), "valkey-exporter")
+	m = WithCacheInstances(m, "default")
+	project := RuntimeProjectName(m)
+	t.Setenv(ValkeyMetricsEndpointEnv, "default=valkey-exporter:9121/metrics")
+
+	outcome, err := VerifyValkeyMetricsBackend(context.Background(), m, project, ValkeyMetricsEndpointBindingsForExport(m), scriptedValkeyQuery(t, true, true, time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.State != ValkeyVerificationVerified {
+		t.Fatalf("a fully proven source must report verified; the availability predicate was reverted (state %q, reason %q)", outcome.State, outcome.Reason)
+	}
+}
+
+// TestPersesValkeyDashboardRuntimeVerificationMutantAvailabilityForcedIsolated
+// proves the reverse direction: forcing the availability branch without real
+// evidence must not be reachable. Every unproven shape stays
+// configured_unverified or not_configured, so a change that force-opens the
+// availability branch fails here.
+func TestPersesValkeyDashboardRuntimeVerificationMutantAvailabilityForcedIsolated(t *testing.T) {
+	useApplicationScopedDataProviders(t)
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(MetricsEnabledEnv, "true")
+	m := WithWorkloadComponents(New("demo", "dev", true, true, false), "valkey-exporter")
+	m = WithCacheInstances(m, "default")
+	project := RuntimeProjectName(m)
+
+	// No binding at all: nothing may be verified.
+	t.Setenv(ValkeyMetricsEndpointEnv, "")
+	outcome, err := VerifyValkeyMetricsBackend(context.Background(), m, project, ValkeyMetricsEndpointBindingsForExport(m), scriptedValkeyQuery(t, true, true, time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.State == ValkeyVerificationVerified {
+		t.Fatal("availability was force-opened without a configured source")
+	}
+
+	// A binding with no query path may not be verified either.
+	t.Setenv(ValkeyMetricsEndpointEnv, "default=valkey-exporter:9121/metrics")
+	outcome, err = VerifyValkeyMetricsBackend(context.Background(), m, project, ValkeyMetricsEndpointBindingsForExport(m), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.State == ValkeyVerificationVerified {
+		t.Fatal("availability was force-opened without backend-query evidence")
+	}
+
+	// A binding whose instance this deployment does not select configures
+	// nothing: an endpoint guessed from a foreign instance is never evidence.
+	t.Setenv(ValkeyMetricsEndpointEnv, "other=valkey-exporter:9121/metrics")
+	outcome, err = VerifyValkeyMetricsBackend(context.Background(), m, project, ValkeyMetricsEndpointBindingsForExport(m), scriptedValkeyQuery(t, true, true, time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.State != ValkeyVerificationNotConfigured {
+		t.Fatalf("state = %q, want %q for an unselected instance", outcome.State, ValkeyVerificationNotConfigured)
+	}
+}
+
+// registeredValkeyMetrics lists the Valkey metrics sources of record for this
+// test's isolated state directory.
+func registeredValkeyMetrics(t *testing.T) []observability.SignalSource {
+	t.Helper()
+	sources, err := observability.List(
+		observability.SignalMetrics,
+		capability.ProviderPlacement{Scope: capability.ScopeApplication},
+		[]string{"demo"},
+		false,
+		true,
+		false,
+		"dev",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]observability.SignalSource, 0, len(sources))
+	for _, source := range sources {
+		if source.Provider == capability.ProviderValkey && strings.HasPrefix(source.ID, ValkeyMetricsSourceIDPrefix) {
+			out = append(out, source)
+		}
+	}
+	return out
+}
+
+// scriptedValkeyQuery is the controlled Prometheus answer: it answers the
+// scrape expression and the backend health expression separately, so an
+// unsuccessful or stale sample of either kind is scripted exactly.
+func scriptedValkeyQuery(t *testing.T, scrapeUp, healthUp bool, stamp time.Time) ValkeyMetricsSourceQuery {
+	t.Helper()
+	return func(_ context.Context, query string) ([]ValkeyVerificationSample, error) {
+		sample := ValkeyVerificationSample{Value: "0", Timestamp: stamp}
+		switch {
+		case strings.HasPrefix(query, ValkeyBackendHealthMetric+"{"):
+			if healthUp {
+				sample.Value = "1"
+			}
+		case strings.HasPrefix(query, ValkeyBackendScrapeMetric+"{"):
+			if scrapeUp {
+				sample.Value = "1"
+			}
+		default:
+			t.Fatalf("query %q must be one of the two declared expressions", query)
+		}
+		return []ValkeyVerificationSample{sample}, nil
 	}
 }
