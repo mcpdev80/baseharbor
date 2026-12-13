@@ -612,15 +612,17 @@ jobs:
     needs: source
     outputs:
       archive_sha256: ${{ steps.oci.outputs.archive_sha256 }}
-    if: inputs.qualify == true || needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count
-      != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0'
+    if: ${{ always() && !cancelled() && needs.source.result == 'success' && (inputs.qualify == true || needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count
+      != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
     - name: Checkout exact candidate
+      id: checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         ref: ${{ needs.source.outputs.candidate_sha }}
+        persist-credentials: false
     - name: Reset Docker runner state
       run: bash scripts/ci-runtime-reset.sh docker
     - name: Download source candidate
@@ -639,6 +641,20 @@ jobs:
         TAG: ${{ needs.source.outputs.tag }}
       run: |
         printf 'version=%s\ndate=%s\n' "${TAG#v}" "$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
+    - name: Verify the packaged source identity
+      id: source_identity
+      if: inputs.qualify == true
+      env:
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+        CHECKOUT_SHA: ${{ steps.checkout.outputs.commit }}
+      run: |
+        set -euo pipefail
+        [[ "$CHECKOUT_SHA" =~ ^[0-9a-f]{40}$ && "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+        test "$CHECKOUT_SHA" = "$CANDIDATE_SHA" || {
+          echo 'Checked-out source does not match the qualified candidate SHA.' >&2; exit 1; }
+        git fetch --no-tags origin "$CANDIDATE_SHA"
+        git merge-base --is-ancestor "$CANDIDATE_SHA" FETCH_HEAD
+        printf 'Packaged source verified against fetched commit %s\n' "$CANDIDATE_SHA"
     - name: Build the release runtime archive
       if: inputs.qualify == true
       uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
@@ -656,10 +672,87 @@ jobs:
           org.opencontainers.image.source=https://github.com/${{ github.repository }}
           org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
           org.opencontainers.image.revision=${{ needs.source.outputs.candidate_sha }}
-    - name: Record the runtime archive checksum
+    - name: Verify the runtime archive source identity
       id: oci
       if: inputs.qualify == true
-      run: printf 'archive_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/release-runtime.oci.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      env:
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+        EXPECTED_VERSION: ${{ steps.metadata.outputs.version }}
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/release-runtime.oci.tar"
+        test -s "$archive"
+        stage="$RUNNER_TEMP/release-runtime-oci"
+        rm -rf "$stage"
+        mkdir -p "$stage"
+        tar -xf "$archive" -C "$stage"
+        index="$(sha256sum "$archive" | cut -d' ' -f1)"
+        [[ "$index" =~ ^[0-9a-f]{64}$ ]]
+        # The OCI layout index must resolve exactly linux/amd64 and linux/arm64.
+        platforms="$(jq -r '[.manifests[].platform | select(.os == "linux") |
+                             .architecture] | sort | join(",")' "$stage/index.json")"
+        test "$platforms" = "amd64,arm64" || {
+          echo "Release archive must resolve exactly linux/amd64 and linux/arm64, got: $platforms" >&2
+          exit 1; }
+        # Each platform manifest digest must resolve inside the archive and its
+        # config must carry the candidate-bound OCI labels; the embedded baha
+        # binary must report the same candidate commit. Fail closed on a
+        # missing, ambiguous or mismatched identity.
+        while IFS=$'\t' read -r arch digest; do
+          member="${digest#sha256:}"
+          test -f "$stage/blobs/sha256/$member" || {
+            echo "Indexed manifest for linux/$arch ($digest) is missing from the archive" >&2
+            exit 1; }
+          config_digest="$(jq -er .config.digest "$stage/blobs/sha256/$member")"
+          config_member="${config_digest#sha256:}"
+          test -f "$stage/blobs/sha256/$config_member" || {
+            echo "Config blob for linux/$arch ($config_digest) is missing from the archive" >&2
+            exit 1; }
+          revision="$(jq -r '.config.Labels."org.opencontainers.image.revision" // empty' "$stage/blobs/sha256/$config_member")"
+          test "$revision" = "$CANDIDATE_SHA" || {
+            echo "OCI revision label for linux/$arch is '$revision', expected candidate $CANDIDATE_SHA" >&2
+            exit 1; }
+          version="$(jq -r '.config.Labels."org.opencontainers.image.version" // empty' "$stage/blobs/sha256/$config_member")"
+          test "$version" = "$EXPECTED_VERSION" || {
+            echo "OCI version label for linux/$arch is '$version', expected $EXPECTED_VERSION" >&2
+            exit 1; }
+          # Resolve the packaged binary through the platform MANIFEST layers,
+          # not the config blob: an OCI image config carries .rootfs.diff_ids,
+          # only the manifest carries .layers. Find the layer that actually
+          # contains usr/local/bin/baha (COPY --from=build adds it in its own
+          # layer, after the base image layers) and extract it from that layer
+          # tarball instead of executing the compressed layer blob as a binary.
+          found=0
+          while IFS= read -r layer; do
+            layer_member="${layer#sha256:}"
+            test -f "$stage/blobs/sha256/$layer_member" || {
+              echo "Layer blob for linux/$arch ($layer) is missing from the archive" >&2
+              exit 1; }
+            # Buffer the listing before grep: 'grep -q' exits on the first
+            # match and would raise SIGPIPE under pipefail, spuriously hiding
+            # an early usr/local/bin/baha entry.
+            listing="$(tar -tf "$stage/blobs/sha256/$layer_member" 2>/dev/null || true)"
+            printf '%s\n' "$listing" | grep -qx 'usr/local/bin/baha' || continue
+            outdir="$stage/extract-$arch"
+            rm -rf "$outdir"
+            mkdir -p "$outdir"
+            tar -xf "$stage/blobs/sha256/$layer_member" -C "$outdir" usr/local/bin/baha
+            binary="$RUNNER_TEMP/baha-$arch"
+            cp "$outdir/usr/local/bin/baha" "$binary"
+            chmod +x "$binary"
+            commit="$("$binary" version --json | jq -r '.commit // empty')"
+            test "$commit" = "$CANDIDATE_SHA" || {
+              echo "Embedded baha commit for linux/$arch is '$commit', expected candidate $CANDIDATE_SHA" >&2
+              exit 1; }
+            found=1
+            break
+          done < <(jq -er '.layers[].digest' "$stage/blobs/sha256/$member")
+          test "$found" = 1 || {
+            echo "No layer for linux/$arch carries usr/local/bin/baha" >&2
+            exit 1; }
+        done < <(jq -r '.manifests[] | select(.platform.os == "linux") |
+                        "\(.platform.architecture)\t\(.digest)"' "$stage/index.json")
+        printf 'archive_sha256=%s\n' "$index" >> "$GITHUB_OUTPUT"
     - name: Export the amd64 payload for selected runtime tests
       if: inputs.qualify == true && (needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0')
       run: |

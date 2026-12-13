@@ -23,6 +23,17 @@ func projectExternalProviderOfferAt(dataDir string, registry *capability.Registr
 			return err
 		}
 	}
+	// A caller may project into a fresh registry (the pending-owner projection
+	// builds an empty canonical registry). The Target's own registry is that
+	// Target's live provider inventory: an offer registered there stays
+	// resolvable without borrowing another installation's owner.
+	if localStore, localErr := referenceProviderRegistryStoreAt(dataDir); localErr == nil {
+		if local, err := localStore.Load(); err == nil {
+			if instance, localResolveErr := local.ResolvePlacement(provider, placement, applicationID); localResolveErr == nil {
+				return projectExternalOfferWithRegistration(registry, dataDir, instance)
+			}
+		}
+	}
 	root, ok := canonicalGlobalProviderRoot(dataDir)
 	if !ok {
 		return nil // Arbitrary paths cannot borrow another installation's owner.
@@ -39,6 +50,14 @@ func projectExternalProviderOfferAt(dataDir string, registry *capability.Registr
 	if err != nil {
 		return err
 	}
+	return projectExternalOfferWithRegistration(registry, root, instance)
+}
+
+// projectExternalOfferWithRegistration copies one resolved external offer into
+// the projected registry only after its registration store at root still
+// agrees with the registered instance. It never copies material stores or
+// mutates foreign state.
+func projectExternalOfferWithRegistration(registry *capability.Registry, root string, instance capability.ProviderInstance) error {
 	registrationStore, err := externalProviderStoreAt(root)
 	if err != nil {
 		return err

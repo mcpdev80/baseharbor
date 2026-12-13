@@ -36,12 +36,12 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
+                    "datasource": {
+                      "kind": "PrometheusDatasource",
+                      "name": "prometheus"
+                    },
                     "query": "up{job=\"baseharbor-applications\",baseharbor_application=\"$application\",baseharbor_environment=\"$env\"}"
                   }
-                },
-                "datasource": {
-                  "kind": "PrometheusDatasource",
-                  "name": "prometheus"
                 }
               }
             }

@@ -38,6 +38,50 @@ func TestRenderPersesConfigIsDeterministicAndCredentialFree(t *testing.T) {
 	}
 }
 
+func TestRenderPersesConfigProvisioningIsConditional(t *testing.T) {
+	// 0428-181: the provisioning folder is declared ONLY when it is prepared and
+	// mounted for the regular start. Without it the config must keep the exact
+	// historical `folders: []` posture, so Perses is never told to provision a
+	// path its container does not carry.
+	base := capability.DefaultPersesSecurityPolicy()
+	without, err := RenderPersesConfig(base, "")
+	if err != nil {
+		t.Fatalf("render the unmounted posture: %v", err)
+	}
+	if !strings.Contains(without, "provisioning:\n  folders: []\n") {
+		t.Fatalf("the unmounted posture must render empty provisioning folders:\n%s", without)
+	}
+
+	mounted := capability.DefaultPersesSecurityPolicy()
+	with, err := RenderPersesConfigWithProvisioningFolders(mounted, "", []string{"/etc/perses/provisioning"})
+	if err != nil {
+		t.Fatalf("render the mounted posture: %v", err)
+	}
+	if !strings.Contains(with, "provisioning:\n  folders:\n    - \"/etc/perses/provisioning\"\n  enable_watch: true\n") {
+		t.Fatalf("the mounted posture must declare the provisioning folder:\n%s", with)
+	}
+	if _, err := RenderPersesConfigWithProvisioningFolders(mounted, "", []string{"etc/perses/provisioning"}); err == nil {
+		t.Fatal("relative provisioning folder must fail closed")
+	}
+
+	// Unveränderte Schutzregeln: auth, encryption, the native provider and the
+	// loopback/private-network proxy deny are byte-identical with and without the
+	// provisioning folder. Adding provisioning must not loosen any of them.
+	for name, rendered := range map[string]string{"unmounted": without, "mounted": with} {
+		for _, want := range []string{
+			"enable_auth: true",
+			"encryption_key_file: " + strconvQuote(PersesEncryptionKeyContainerPath),
+			"  authentication:\n    providers:\n      enable_native: true",
+			"disable_local: true",
+			"deny_private_networks: true",
+		} {
+			if !strings.Contains(rendered, want) {
+				t.Fatalf("the %s posture must preserve %q:\n%s", name, want, rendered)
+			}
+		}
+	}
+}
+
 func TestRenderPersesConfigFailsClosedForInvalidPosture(t *testing.T) {
 	anonymous := capability.DefaultPersesSecurityPolicy()
 	anonymous.AuthenticationEnabled = false

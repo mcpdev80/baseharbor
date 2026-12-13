@@ -30,8 +30,9 @@ type AnchorRecord struct {
 }
 
 type State struct {
-	Version int            `json:"version"`
-	Anchors []AnchorRecord `json:"anchors,omitempty"`
+	Version   int            `json:"version"`
+	WrittenBy string         `json:"written_by,omitempty"`
+	Anchors   []AnchorRecord `json:"anchors,omitempty"`
 }
 
 type Status struct {
@@ -404,7 +405,8 @@ func loadState(stateDir string) (State, error) {
 		return State{}, fmt.Errorf("decode host trust ownership state: %w", err)
 	}
 	if state.Version != stateVersion {
-		return State{}, shared.NewVersionMismatch("host trust state", state.Version, stateVersion)
+		mismatch := shared.NewVersionMismatch("host trust state", state.Version, stateVersion)
+		return State{}, shared.WithStateWriterRelease(mismatch, state.WrittenBy)
 	}
 	return state, nil
 }
@@ -414,6 +416,7 @@ func saveState(stateDir string, state State) error {
 		return err
 	}
 	state.Version = stateVersion
+	state.WrittenBy = shared.WriterRelease()
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err

@@ -1,6 +1,8 @@
 package observability
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
@@ -216,6 +218,80 @@ func TestRegisterProviderSignalsRemovesDisabledStaleSignal(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("stale provider signals = %#v", got)
+	}
+}
+
+// TestConcurrentSignalRegistryWritesPreserveDistinctSources pins the shared
+// writer's guarantee under real overlap: the exclusive lock spans the whole
+// read-modify-write, so concurrent writers of disjoint sources neither lose a
+// registration nor reclaim one another's. The writers start behind one barrier
+// so their read-modify-write windows actually overlap instead of running
+// sequentially.
+func TestConcurrentSignalRegistryWritesPreserveDistinctSources(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+
+	const writers = 16
+	sources := make([]SignalSource, writers)
+	for index := range sources {
+		sources[index] = SignalSource{
+			ID: fmt.Sprintf("race-%02d", index), Kind: SignalTraces,
+			Provider: capability.ProviderTempo, Class: SourcePlatformProvider,
+			Scope: capability.ScopeShared, Target: "tempo:3200", Protocol: "otlp",
+		}
+	}
+
+	start := make(chan struct{})
+	errs := make([]error, writers)
+	var group sync.WaitGroup
+	for index, source := range sources {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			<-start
+			// Alternate the two write paths: UpdateSignal replaces by
+			// (ID, Kind), ReconcileMatching replaces by predicate. Both
+			// predicates name only their own source, so no writer owns
+			// another writer's registration.
+			if index%2 == 0 {
+				errs[index] = UpdateSignal(source)
+				return
+			}
+			errs[index] = ReconcileMatching(func(existing SignalSource) bool {
+				return existing.Kind == source.Kind && existing.ID == source.ID
+			}, []SignalSource{source})
+		}()
+	}
+	close(start)
+	group.Wait()
+
+	for index, err := range errs {
+		if err != nil {
+			t.Fatalf("writer %d failed: %v", index, err)
+		}
+	}
+
+	listed, err := ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != writers {
+		t.Fatalf("registry after concurrent writes holds %d sources, want %d: %#v", len(listed), writers, listed)
+	}
+	counts := map[SignalKind]map[string]int{}
+	for _, source := range listed {
+		if counts[source.Kind] == nil {
+			counts[source.Kind] = map[string]int{}
+		}
+		counts[source.Kind][source.ID]++
+		if source.Provider != capability.ProviderTempo || source.Class != SourcePlatformProvider ||
+			source.Scope != capability.ScopeShared || source.Target != "tempo:3200" || source.Protocol != "otlp" {
+			t.Fatalf("written source %q lost its values under concurrency: %#v", source.ID, source)
+		}
+	}
+	for _, source := range sources {
+		if got := counts[source.Kind][source.ID]; got != 1 {
+			t.Fatalf("source %q appears %d times after concurrent writes, want exactly once", source.ID, got)
+		}
 	}
 }
 

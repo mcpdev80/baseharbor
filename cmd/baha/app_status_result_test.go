@@ -125,13 +125,14 @@ func persesWitnessProbeAppReport(t *testing.T, ctx context.Context, name string,
 	return report
 }
 
-// TestPersesStatusWitnessConfiguredWhenResolved asserts the positive case:
+// TestPersesStatusWitnessVerifiedWhenResolved asserts the positive case:
 // a manifest that declares the observability backend signals resolves each to
 // its OWN three-state witness, with a concrete source-id and no drift between
-// the two faces. Reachability is what makes "configured": the witness derives
-// it from a real resolved backend signal, never from a manifest flag. The
-// direct unit form pins that a declared+resolved signal yields "configured".
-func TestPersesStatusWitnessConfiguredWhenResolved(t *testing.T) {
+// the two faces. A proven backend answer is what makes "verified": the witness
+// derives it from a real resolved backend signal plus real provenance, never
+// from a manifest flag. The direct unit form pins that a declared+resolved+
+// proven signal yields "verified" (the canonical management-access vocabulary).
+func TestPersesStatusWitnessVerifiedWhenResolved(t *testing.T) {
 	m := application.New("perses-witness", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
 	m = application.WithMetricsSource(m, "application", "api", 8080, "/metrics")
@@ -140,7 +141,7 @@ func TestPersesStatusWitnessConfiguredWhenResolved(t *testing.T) {
 	m.Services.ObservabilityManagementUI = true
 	m.Services.Perses = true
 
-	// A positive "configured" requires a real backend answer for EVERY declared
+	// A positive "verified" requires a real backend answer for EVERY declared
 	// backend (0428-142 r9): the resolved host signal alone is not enough — a
 	// non-empty Prometheus/Loki/Tempo provenance is required.
 	witness := persesBackendSignalWitnessFromManifest(
@@ -156,25 +157,21 @@ func TestPersesStatusWitnessConfiguredWhenResolved(t *testing.T) {
 		if !ok {
 			t.Fatalf("perses_backend_witness must name %q explicitly", backend)
 		}
-		if verdict.State != persesBackendConfigured {
-			t.Fatalf("%s witness state = %q, want %q (declared AND the resolved backend signal is reachable)", backend, verdict.State, persesBackendConfigured)
+		if verdict.State != persesBackendVerified {
+			t.Fatalf("%s witness state = %q, want %q (declared AND the resolved backend signal is reachable with a proven answer)", backend, verdict.State, persesBackendVerified)
 		}
 		if strings.TrimSpace(verdict.SourceID) == "" {
 			t.Fatalf("%s witness must carry a concrete source-id", backend)
-		}
-		// The card forbids over-claiming from a manifest flag.
-		if verdict.State == "healthy" || verdict.State == "verified" {
-			t.Fatalf("%s witness must never assert %q from a manifest flag", backend, verdict.State)
 		}
 	}
 }
 
 // TestPersesStatusWitnessUnreachableWhenDeclaredNotResolved proves the real
 // emission path the card mandates: a signal that IS declared in the manifest
-// but whose backend answer is NOT reachable resolves "unreachable", never the
-// manifest-flag over-claim "configured". The three states are derived from a
-// resolved backend signal (unreachable here) plus per-backend provenance, so
-// this asserts the state against a declared-but-unreachable backend, not a flag.
+// but whose backend answer is NOT reachable resolves "configured_unverified",
+// never the manifest-flag over-claim. The three states are derived from a
+// resolved backend signal (unresolved here) plus per-backend provenance, so
+// this asserts the state against a declared-but-unresolved backend, not a flag.
 func TestPersesStatusWitnessUnreachableWhenDeclaredNotResolved(t *testing.T) {
 	m := application.New("perses-witness", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
@@ -186,7 +183,7 @@ func TestPersesStatusWitnessUnreachableWhenDeclaredNotResolved(t *testing.T) {
 
 	// Declared in the manifest, but the resolved backend signal is not
 	// reachable (empty/absent status) and no Loki/Tempo provenance is present:
-	// every declared backend is unreachable, not configured.
+	// every declared backend is configured_unverified, not a proven verdict.
 	witness := persesBackendSignalWitnessFromManifest(
 		m, "", metricsprovider.PersesBackendSignalWitness{})
 
@@ -199,8 +196,8 @@ func TestPersesStatusWitnessUnreachableWhenDeclaredNotResolved(t *testing.T) {
 		if !ok {
 			t.Fatalf("perses_backend_witness must name %q explicitly", backend)
 		}
-		if verdict.State != persesBackendUnreachable {
-			t.Fatalf("%s witness state = %q, want %q (declared but the backend signal is not reachable)", backend, verdict.State, persesBackendUnreachable)
+		if verdict.State != persesBackendConfiguredUnverified {
+			t.Fatalf("%s witness state = %q, want %q (declared but the backend signal is not reachable)", backend, verdict.State, persesBackendConfiguredUnverified)
 		}
 		if strings.TrimSpace(verdict.SourceID) == "" {
 			t.Fatalf("%s witness must carry a concrete source-id", backend)
@@ -209,11 +206,11 @@ func TestPersesStatusWitnessUnreachableWhenDeclaredNotResolved(t *testing.T) {
 }
 
 // TestPersesStatusWitnessUnreachableIsNotTheManifestFlag pins the acceptance:
-// "unreachable" is emitted from a declared-but-unresolved backend signal, not
-// from a manifest selection flag. The three states are derived from a real
-// resolved backend signal (empty/unreachable here) plus per-backend provenance:
-// a declared-but-unresolved backend is "unreachable" with a reason naming the
-// missing signal, never the manifest-flag default "configured".
+// "configured_unverified" is emitted from a declared-but-unresolved backend
+// signal, not from a manifest selection flag. The three states are derived from
+// a real resolved backend signal (empty/unresolved here) plus per-backend
+// provenance: a declared-but-unresolved backend is "configured_unverified"
+// with a reason naming the missing signal, never a manifest-flag default.
 func TestPersesStatusWitnessUnreachableIsNotTheManifestFlag(t *testing.T) {
 	m := application.New("perses-witness", "dev", false, false, false)
 	m = application.WithWorkloadComponents(m, "api")
@@ -223,7 +220,8 @@ func TestPersesStatusWitnessUnreachableIsNotTheManifestFlag(t *testing.T) {
 	m.Services.Perses = true
 
 	// Prometheus: metrics source declared, but the resolved signal is not
-	// reachable => unreachable (not configured, not the manifest-flag default).
+	// reachable => configured_unverified (not a proven verdict, not the
+	// manifest-flag default).
 	witness := persesBackendSignalWitnessFromManifest(
 		m, "", metricsprovider.PersesBackendSignalWitness{})
 
@@ -233,11 +231,11 @@ func TestPersesStatusWitnessUnreachableIsNotTheManifestFlag(t *testing.T) {
 			prom = v
 		}
 	}
-	if prom.State != persesBackendUnreachable {
-		t.Fatalf("prometheus witness state = %q, want %q (metrics declared but backend not reachable)", prom.State, persesBackendUnreachable)
+	if prom.State != persesBackendConfiguredUnverified {
+		t.Fatalf("prometheus witness state = %q, want %q (metrics declared but backend not reachable)", prom.State, persesBackendConfiguredUnverified)
 	}
 	if strings.TrimSpace(prom.Reason) == "" {
-		t.Fatalf("an unreachable backend must name the missing signal in its reason, got empty")
+		t.Fatalf("an unresolved backend must name the missing signal in its reason, got empty")
 	}
 }
 
@@ -258,8 +256,8 @@ func TestPersesStatusWitnessNotConfiguredWithoutObservabilityBackend(t *testing.
 
 // TestPersesStatusWitnessLogsAbsentMarksLokiNotConfigured asserts that Loki
 // answers from its OWN logs collection: with metrics present but no logs
-// collection declared, Loki resolves "not-configured" while Prometheus stays
-// "configured" — no backend inherits another's verdict.
+// collection declared, Loki resolves "not_configured" while Prometheus stays
+// unresolved — no backend inherits another's verdict.
 func TestPersesStatusWitnessLogsAbsentMarksLokiNotConfigured(t *testing.T) {
 	ctx := t.Context()
 	report := persesWitnessProbeAppReport(t, ctx, persesWitnessAppName(t), func(m application.Manifest) application.Manifest {
@@ -275,11 +273,11 @@ func TestPersesStatusWitnessLogsAbsentMarksLokiNotConfigured(t *testing.T) {
 	prom := byBackend["prometheus"]
 	// The Coreless target resolves the host/provider-metrics observability
 	// signal to supported; with the empty production witness a declared metrics
-	// source is now unreachable, never configured (0428-142 r9). This cell only
-	// asserts the fail-closed default: prometheus is not configured and Loki
-	// not-configured.
-	if prom.State == persesBackendConfigured {
-		t.Fatalf("prometheus witness must not claim configured from the static catalog with an empty witness; got %q", prom.State)
+	// source is now configured_unverified, never verified (0428-142 r9). This
+	// cell only asserts the fail-closed default: prometheus is not verified and
+	// Loki not_configured.
+	if prom.State == persesBackendVerified {
+		t.Fatalf("prometheus witness must not claim verified from the static catalog with an empty witness; got %q", prom.State)
 	}
 	loki := byBackend["loki"]
 	if loki.State != persesBackendNotConfigured {
@@ -345,18 +343,15 @@ func TestPersesStatusWitnessHumanFaceRendersBackendWitness(t *testing.T) {
 	// Every declared signal is resolved here, so the rendered witness must
 	// carry its own three-state verdict and source-id, not just the word: a
 	// miscolored backend or state makes this cell red.
-	// The three-state witness the renderer must print: metrics resolves with
-	// the host observability signal => configured; logs and traces are declared
-	// but their provider streams stay unproven in this Core => unreachable. A
-	// miscolored backend or state turns this cell red.
-	// Metrics is declared but the resolved host/provider-metrics signal is NOT
-	// proven reachable with the empty production witness => unreachable (never
-	// configured from the static catalog); logs/traces declared but unproven =>
-	// unreachable. (0428-142 r9)
+	// The three-state witness the renderer must print: metrics is declared but
+	// the resolved host/provider-metrics signal is NOT proven reachable with the
+	// empty production witness => configured_unverified (never verified from
+	// the static catalog); logs/traces declared but unproven =>
+	// configured_unverified. (0428-142 r9)
 	for _, want := range []persesBackendSignalVerdict{
-		{Backend: "prometheus", SourceID: "metrics.sources", State: persesBackendUnreachable},
-		{Backend: "loki", SourceID: "logs.collect", State: persesBackendUnreachable},
-		{Backend: "tempo", SourceID: "telemetry.otlp", State: persesBackendUnreachable},
+		{Backend: "prometheus", SourceID: "metrics.sources", State: persesBackendConfiguredUnverified},
+		{Backend: "loki", SourceID: "logs.collect", State: persesBackendConfiguredUnverified},
+		{Backend: "tempo", SourceID: "telemetry.otlp", State: persesBackendConfiguredUnverified},
 	} {
 		if !strings.Contains(human, want.Backend+" ["+want.SourceID+"]: "+string(want.State)) {
 			t.Fatalf("human `perses status` output must render %s [%s]: %s, got:\n%s", want.Backend, want.SourceID, want.State, human)
@@ -372,8 +367,8 @@ func TestPersesStatusWitnessHumanFaceRendersBackendWitness(t *testing.T) {
 func TestPersesStatusWitnessRendersBackendWitnessDirectly(t *testing.T) {
 	var out bytes.Buffer
 	witness := []persesBackendSignalVerdict{
-		{Backend: "prometheus", SourceID: "metrics.sources", State: persesBackendConfigured},
-		{Backend: "loki", SourceID: "logs.collect", State: persesBackendUnreachable},
+		{Backend: "prometheus", SourceID: "metrics.sources", State: persesBackendVerified},
+		{Backend: "loki", SourceID: "logs.collect", State: persesBackendConfiguredUnverified},
 		{Backend: "tempo", SourceID: "telemetry.otlp", State: persesBackendNotConfigured},
 	}
 	renderPersesBackendWitness(&out, witness)

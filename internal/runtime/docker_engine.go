@@ -331,38 +331,46 @@ func (c Compose) commandEnvironment(overrides map[string]string) ([]string, erro
 // expands compose values and keeps BaseHarbor's ambient unchanged.
 func (c Compose) composeChildEnvironment(environment map[string]string) ([]string, error) {
 	base := composeRuntimeCommandEnv(c.command)
-	if len(environment) == 0 {
-		return base, nil
-	}
 	for key, value := range environment {
 		if key == "" || strings.ContainsRune(key, '=') || strings.ContainsRune(value, 0) {
 			return nil, errors.New("invalid compose process environment")
 		}
 	}
+	if c.dockerEngine != nil {
+		// The selected-engine binding is checked before anything is assembled so
+		// an application DOCKER_* override fails closed on every path, including
+		// an empty application environment (card 0428-316, published
+		// acceptance). It is applied to the fully merged environment below, never
+		// in place of the application values.
+		for key := range environment {
+			if strings.HasPrefix(key, "DOCKER_") {
+				return nil, fmt.Errorf("application environment cannot override the selected Docker engine: %s", key)
+			}
+		}
+	}
+	// Drop every base entry whose key the application overrides, then append the
+	// explicit application value. The explicit supported override therefore wins
+	// even when the same key already sits in the ambient base, instead of being
+	// skipped as "already present" and losing the explicit value (card 0428-316,
+	// published acceptance). An empty application environment yields exactly the
+	// filtered base, so the selected-engine binding still applies to it.
 	merged := make([]string, 0, len(base)+len(environment))
-	seen := make(map[string]struct{}, len(environment))
 	for _, entry := range base {
 		key, _, ok := strings.Cut(entry, "=")
 		if ok {
 			if _, replaced := environment[key]; replaced {
-				seen[key] = struct{}{}
 				continue
 			}
 		}
 		merged = append(merged, entry)
 	}
 	for key, value := range environment {
-		if _, skip := seen[key]; skip {
-			continue
-		}
 		merged = append(merged, key+"="+value)
 	}
 	if c.dockerEngine != nil {
-		for key := range environment {
-			if strings.HasPrefix(key, "DOCKER_") {
-				return nil, fmt.Errorf("application environment cannot override the selected Docker engine: %s", key)
-			}
-		}
+		// Pin DOCKER_HOST to the verified endpoint and strip any inherited
+		// ambient DOCKER_HOST/DOCKER_CONTEXT, so the compose child can never
+		// fall back to another daemon.
 		return dockerBoundEnvironment(merged, c.dockerEngine.Endpoint), nil
 	}
 	return merged, nil

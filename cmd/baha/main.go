@@ -20,6 +20,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/orgconfig"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 var (
@@ -54,6 +55,7 @@ func main() {
 		_ = os.Setenv("BASEHARBOR_RUNTIME_IMAGE", defaultRuntimeImage(version))
 	}
 
+	shared.SetWriterRelease(version)
 	err := runWithIO(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	if err == nil {
 		return

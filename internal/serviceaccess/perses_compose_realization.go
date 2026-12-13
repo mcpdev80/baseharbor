@@ -146,6 +146,7 @@ type PersesGatewayPlanRecord struct {
 	UpstreamBindAddress   string                          `json:"upstream_bind_address"`
 	SharedGatewayNetwork  bool                            `json:"shared_gateway_network"`
 	ServiceAddress        string                          `json:"service_address,omitempty"`
+	ProvisioningFolders   []string                        `json:"provisioning_folders,omitempty"`
 	EncryptionKeyFile     string                          `json:"encryption_key_file,omitempty"`
 }
 
@@ -162,6 +163,7 @@ func PersistPersesGatewayPlan(stateDir string, plan PersesGatewayPlan) error {
 		UpstreamBindAddress:   plan.UpstreamBindAddress,
 		SharedGatewayNetwork:  plan.SharedGatewayNetwork,
 		ServiceAddress:        plan.ServiceAddress,
+		ProvisioningFolders:   append([]string(nil), plan.ProvisioningFolders...),
 		EncryptionKeyFile:     plan.EncryptionKeyFile,
 	}
 	// The bearer token path is resolution-time state, not plan truth, and a
@@ -248,6 +250,7 @@ func ReadPersesGatewayPlan(stateDir string) (PersesGatewayPlan, error) {
 		UpstreamBindAddress:   record.UpstreamBindAddress,
 		SharedGatewayNetwork:  record.SharedGatewayNetwork,
 		ServiceAddress:        record.ServiceAddress,
+		ProvisioningFolders:   append([]string(nil), record.ProvisioningFolders...),
 		EncryptionKeyFile:     record.EncryptionKeyFile,
 	}, nil
 }
@@ -368,7 +371,7 @@ func persesComposeServices(ctx context.Context, plan PersesGatewayPlan, files HT
 	if err != nil {
 		return "", err
 	}
-	if expected, err := RenderPersesConfig(plan.Policy, serviceAddressOf(plan)); err != nil {
+	if expected, err := RenderPersesConfigWithProvisioningFolders(plan.Policy, serviceAddressOf(plan), plan.ProvisioningFolders); err != nil {
 		return "", err
 	} else if configured.Contents != expected {
 		return "", fmt.Errorf("the registered Perses configuration renderer did not produce the deterministic rendering of the validated policy for %s; refusing to mount it", configured.HostPath)
@@ -514,7 +517,7 @@ func validatePersesRenderedConfig(plan PersesGatewayPlan, configured PersesRende
 	if string(contents) != configured.Contents {
 		return fmt.Errorf("Perses configuration at %s does not match the renderer output; the mounted file must be the deterministic rendering", configured.HostPath)
 	}
-	if expected, err := RenderPersesConfig(plan.Policy, serviceAddressOf(plan)); err != nil {
+	if expected, err := RenderPersesConfigWithProvisioningFolders(plan.Policy, serviceAddressOf(plan), plan.ProvisioningFolders); err != nil {
 		return err
 	} else if string(contents) != expected {
 		return fmt.Errorf("Perses configuration at %s is not the deterministic rendering of the validated policy", configured.HostPath)

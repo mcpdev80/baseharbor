@@ -34,7 +34,8 @@ func InspectLifecycle(dir string) (LifecycleObservation, error) {
 			return LifecycleObservation{}, fmt.Errorf("decode managed service PKI lifecycle: %w", err)
 		}
 		if state.Version != 2 {
-			return LifecycleObservation{}, shared.NewVersionMismatch("managed service PKI state", state.Version, 2)
+			mismatch := shared.NewVersionMismatch("managed service PKI state", state.Version, 2)
+			return LifecycleObservation{}, shared.WithStateWriterRelease(mismatch, state.WrittenBy)
 		}
 		source := state.Source
 		if source == "" {

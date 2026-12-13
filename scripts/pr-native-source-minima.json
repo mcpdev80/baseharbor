@@ -2,6 +2,13 @@
   "schema": "baseharbor.pr-native-source-minima/v1",
   "minima": [
     {
+      "path": "internal/application/external_provider_resolution.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
       "path": "internal/application/identity_attachment.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
@@ -16,10 +23,38 @@
       ]
     },
     {
-      "path": "internal/application/external_provider_resolution.go",
+      "path": "internal/deployment/target_id.go",
       "surfaces": [
-        "source.gate.integration.docker.coreless.lifecycle",
-        "source.gate.integration.podman.coreless.lifecycle"
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/runtime/repository_volume_inventory.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/serviceaccess/perses_config_render.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/serviceaccess/perses_gateway.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/serviceaccess/perses_compose_realization.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
       ]
     }
   ]

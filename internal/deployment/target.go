@@ -109,6 +109,7 @@ type PromptConfig struct {
 
 type Config struct {
 	Version       int                         `yaml:"version" json:"version"`
+	WrittenBy     string                      `yaml:"written_by,omitempty" json:"written_by,omitempty"`
 	DefaultTarget string                      `yaml:"default-target,omitempty" json:"default_target,omitempty"`
 	Access        map[string]AccessDefinition `yaml:"access,omitempty" json:"access,omitempty"`
 	Targets       map[string]TargetDefinition `yaml:"targets,omitempty" json:"targets,omitempty"`
@@ -330,7 +331,7 @@ func decodeConfig(data []byte) (Config, error) {
 		return Config{}, fmt.Errorf("parse BaseHarbor config: %w", err)
 	}
 	if cfg.Version != ConfigVersion {
-		return Config{}, shared.NewVersionMismatch("BaseHarbor config", cfg.Version, ConfigVersion)
+		return Config{}, cfg.versionMismatch()
 	}
 	if cfg.Access == nil {
 		cfg.Access = map[string]AccessDefinition{}
@@ -344,6 +345,11 @@ func decodeConfig(data []byte) (Config, error) {
 	return cfg, nil
 }
 
+func (c Config) versionMismatch() error {
+	mismatch := shared.NewVersionMismatch("BaseHarbor config", c.Version, ConfigVersion)
+	return shared.WithStateWriterRelease(mismatch, c.WrittenBy)
+}
+
 func (c Config) Save() error {
 	return c.saveWithExpected(nil, false)
 }
@@ -355,6 +361,7 @@ func (c Config) saveAt(path string, revalidate func() error) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
+	c.WrittenBy = shared.WriterRelease()
 	data, err := yaml.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("encode BaseHarbor config: %w", err)
@@ -396,7 +403,7 @@ func (c Config) saveAt(path string, revalidate func() error) error {
 
 func (c Config) Validate() error {
 	if c.Version != ConfigVersion {
-		return shared.NewVersionMismatch("BaseHarbor config", c.Version, ConfigVersion)
+		return c.versionMismatch()
 	}
 	for name, access := range c.Access {
 		if err := ValidateTargetName(name); err != nil {

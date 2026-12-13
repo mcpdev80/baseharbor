@@ -100,19 +100,16 @@ paths:
       tags: [Capabilities]
       operationId: listRuntimeCapabilities
       summary: List runtime capabilities available to the authenticated application
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
           description: Available runtime capabilities and allowed operations.
           content:
             application/json:
               schema:
-                type: object
-                required: [capabilities]
-                properties:
-                  capabilities:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Capability'
+                $ref: '#/components/schemas/CapabilityListResponse'
         default:
           $ref: '#/components/responses/Problem'
   /runtime/v1/resources:
@@ -254,6 +251,32 @@ components:
       schema:
         type: string
         minLength: 1
+    Page:
+      name: page
+      in: query
+      required: false
+      description: |
+        One-based page number of a runtime list request. Absent selects page 1.
+        A malformed or out-of-range value fails closed with the canonical
+        bad_request envelope and HTTP 400; it is never clamped.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      description: |
+        Maximum number of items per page of a runtime list request. Absent
+        selects the default page size. A malformed or out-of-range value fails
+        closed with the canonical bad_request envelope and HTTP 400; it is
+        never clamped.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 100
   responses:
     Problem:
       description: Request failed.
@@ -342,6 +365,44 @@ components:
           items:
             type: string
             enum: [runtime.create, runtime.get, runtime.delete, runtime.rotate]
+    Pagination:
+      description: |
+        Bounded list pagination envelope. See
+        docs/spec/runtime-list-pagination-v1.md. `page`/`page_size` describe the
+        answered window, `total` counts the items across all pages,
+        `total_pages` is `ceil(total / page_size)` and at least 1, and
+        `next_page` is the following page number or null on the last page.
+      type: object
+      additionalProperties: false
+      required: [page, page_size, total, total_pages, next_page]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        total_pages:
+          type: integer
+          minimum: 1
+        next_page:
+          type: [integer, "null"]
+          minimum: 1
+    CapabilityListResponse:
+      type: object
+      additionalProperties: false
+      required: [capabilities, pagination]
+      properties:
+        capabilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/Capability'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
     CreateResourceRequest:
       type: object
       additionalProperties: false

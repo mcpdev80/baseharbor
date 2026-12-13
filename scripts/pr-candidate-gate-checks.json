@@ -2,6 +2,15 @@
   "schema": "baseharbor.pr-candidate-gate-checks/v1",
   "gates": [
     {
+      "id": "ci/minimal-runtime-smoke-executor",
+      "runtime": "workflow_job",
+      "paths": ["scripts/ci-pr-runtime-smoke.sh"],
+      "checks": [
+        {"kind": "workflow_job", "target": "candidate_docker_runtime_smoke"},
+        {"kind": "workflow_job", "target": "candidate_podman_runtime_smoke"}
+      ]
+    },
+    {
       "id": "ci/same-pr-gate-contract",
       "runtime": "workflow_job",
       "paths": [
@@ -80,66 +89,6 @@
         {
           "kind": "workflow_job",
           "target": "candidate_podman_data_capabilities"
-        }
-      ]
-    },
-    {
-      "id": "application/identity-attachment-focused",
-      "runtime": "go_test",
-      "paths": [
-        "internal/application/identity_resolution.go",
-        "internal/application/app_binding_contract_test.go"
-      ],
-      "checks": [
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestExplicitAttachmentResolvesCanonicalIdentityProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestAttachmentRequiresExplicitApplicationIDProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestCrossInstallationAttachmentFailsClosedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestUnauthorizedAttachmentFailsClosedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestStaleAttachmentFailsClosedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestAmbiguousAttachmentFailsClosedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestConcurrentExplicitAttachmentConvergesProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestForeignTargetAttachmentDeniedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestEnvironmentMismatchAttachmentDeniedProves"
-        },
-        {
-          "kind": "go_test",
-          "target": "./internal/application",
-          "name": "TestAttachmentValidationErrorMessageProves"
         }
       ]
     }

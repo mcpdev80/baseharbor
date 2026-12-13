@@ -150,7 +150,15 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 		t.Fatalf("stale pre-up digest was not refused at candidate consent: %v\n%s", staleErr, staleOut.String())
 	}
 	currentDigest := extractCandidateConfirmDigest(staleOut.String())
-	if currentDigest == "" || currentDigest == confirmDigest || !strings.Contains(staleOut.String(), "Re-run with --confirm-candidate "+currentDigest) {
+	// Assert the EXACT remediation sentence the refusal prompt emits, not a
+	// paraphrase of it: the prompt writes "To proceed, re-run with
+	// --confirm-candidate <digest> to acknowledge this exact submission.", so a
+	// capital-R "Re-run with --confirm-candidate <digest>" substring never
+	// occurs on this path even when the current digest was published correctly.
+	// A nonempty digest that differs from the stale one is still required, and a
+	// wrong or stale digest stays refused by the checks above and below.
+	if currentDigest == "" || currentDigest == confirmDigest ||
+		!strings.Contains(staleOut.String(), "To proceed, re-run with --confirm-candidate "+currentDigest+" to acknowledge this exact submission.") {
 		t.Fatalf("up did not publish a new exact candidate confirmation digest: %s", staleOut.String())
 	}
 	configured, found, err := deployment.FindDeployment(target.Name, m.ApplicationID, m.Environment)
@@ -276,11 +284,15 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 	}
 	out.Reset()
 	if err := runWithIO(ctx, []string{"app", "destroy", "--yes"}, &out, &out); err != nil {
-		t.Fatalf("repeated destroy of already absent application should be idempotent: %v\n%s", err, out.String())
+		t.Fatalf("repeated destroy of a destroyed application should be idempotent: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "Application already absent") || !strings.Contains(out.String(), "source files were kept") {
-		t.Fatalf("repeated destroy did not report an idempotent no-op: %s", out.String())
+	// The registered identity survives the completed full destroy, so the
+	// repeat takes the audited retry route; "Application already absent"
+	// belongs exclusively to the never-registered repository branch.
+	if !strings.Contains(out.String(), "Application already destroyed") {
+		t.Fatalf("repeated destroy did not report the audited retry no-op: %s", out.String())
 	}
+	// Source retention stays a separate assertion from the retry message.
 	if _, err := os.Stat(filepath.Join(root, "baseharbor.yaml")); err != nil {
 		t.Fatalf("destroy removed authored intent: %v", err)
 	}

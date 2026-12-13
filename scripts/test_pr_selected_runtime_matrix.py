@@ -161,6 +161,19 @@ class RuntimeMatrix(unittest.TestCase):
         self.assertEqual([],result["unsupported"])
         self.assertNotIn("max-parallel:",workflow.split("  pr_runtime_selected:",1)[1].split("  pr_selected_final:",1)[0])
 
+    def test_pr_workflow_jobs_respect_cancellation(self):
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml").read_text()
+        conditions = [line.strip() for line in workflow.splitlines()
+                      if line.startswith("    if:") and "always()" in line]
+        self.assertTrue(conditions)
+        self.assertFalse([line for line in conditions if "!cancelled()" not in line])
+
+    def test_selected_runtime_does_not_continue_after_cancellation(self):
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("  pr_runtime_selected:", 1)[1].split("    strategy:", 1)[0]
+        self.assertIn("always()", job)
+        self.assertIn("!cancelled()", job)
+
     def test_workflow_dispatches_runtime_when_trusted_matrix_requires_it(self):
         workflow=(Path(__file__).resolve().parent.parent/".github/workflows/ci.yml").read_text()
         self.assertIn('json.load(open(sys.argv[1]))["required"]', workflow)
