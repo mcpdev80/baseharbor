@@ -773,6 +773,15 @@
       ]
     },
     {
+      "id": "source.internal.application.runtime.observability.test.go",
+      "path": "internal/application/runtime_observability_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ]
+    },
+    {
       "id": "source.internal.application.perses.runtime.go",
       "path": "internal/application/perses_runtime.go",
       "runtime_specific": true,
