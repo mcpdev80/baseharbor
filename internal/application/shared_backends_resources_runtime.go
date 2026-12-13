@@ -369,7 +369,7 @@ func DestroyAllSharedBackendsAt(ctx context.Context, compose bhruntime.RuntimePr
 	return destroyAllSharedBackendsAt(ctx, compose, dataDir, namespace, observability.PruneOwnedPlatformSources)
 }
 
-type sharedPlatformSourcePruner func(capability.ProviderKind, observability.SourceClass, capability.ProviderScope, string, map[string]struct{}) error
+type sharedPlatformSourcePruner func(capability.ProviderKind, observability.SourceClass, capability.ProviderScope, string, string, map[string]struct{}) error
 
 func destroyAllSharedBackendsAt(ctx context.Context, compose bhruntime.RuntimeProvider, dataDir, namespace string, prune sharedPlatformSourcePruner) error {
 	root := filepath.Join(filepath.Clean(dataDir), "providers", "shared-backends")
@@ -396,11 +396,13 @@ func destroyAllSharedBackendsAt(ctx context.Context, compose bhruntime.RuntimePr
 			result = errors.Join(result, statErr)
 			continue
 		}
-		if err := prune(capability.ProviderPostgreSQL, observability.SourcePlatformProvider, capability.ScopeShared, "environment:"+environment, nil); err != nil {
+		// Whole-environment teardown: an empty ownerApplication prunes every owner
+		// on this boundary, preserving the prior target-wide semantics.
+		if err := prune(capability.ProviderPostgreSQL, observability.SourcePlatformProvider, capability.ScopeShared, "environment:"+environment, "", nil); err != nil {
 			result = errors.Join(result, err)
 			continue
 		}
-		if err := prune(capability.ProviderValkey, observability.SourcePlatformProvider, capability.ScopeShared, "environment:"+environment, nil); err != nil {
+		if err := prune(capability.ProviderValkey, observability.SourcePlatformProvider, capability.ScopeShared, "environment:"+environment, "", nil); err != nil {
 			result = errors.Join(result, err)
 			continue
 		}
@@ -543,6 +545,24 @@ func ReleaseSharedBackendApplication(ctx context.Context, compose bhruntime.Runt
 		return err
 	}
 	if err := renderSharedBackendRuntime(shared, state); err != nil {
+		return err
+	}
+	// Release this product's platform-scoped observability sources on its own
+	// sharing boundary. The owner-scoped prune binds the canonical registered
+	// OwnerApplication (0428-078) in addition to provider, class, scope and the
+	// environment sharing boundary, so a foreign product's same-class source on
+	// the same boundary is preserved and an unattributed source is never a prune
+	// target. This runs once the shared-backend state is committed, independent
+	// of whether the shared runtime is brought back up.
+	ownerApplication := strings.TrimSpace(m.Name)
+	if ownerApplication == "" {
+		return errors.New("refuse shared backend release: manifest has no canonical owner application identity")
+	}
+	boundary := "environment:" + strings.TrimSpace(m.Environment)
+	if err := observability.PruneOwnedPlatformSources(capability.ProviderPostgreSQL, observability.SourcePlatformProvider, capability.ScopeShared, boundary, ownerApplication, nil); err != nil {
+		return err
+	}
+	if err := observability.PruneOwnedPlatformSources(capability.ProviderValkey, observability.SourcePlatformProvider, capability.ScopeShared, boundary, ownerApplication, nil); err != nil {
 		return err
 	}
 	if !sharedBackendHasRuntimeServices(state) {
