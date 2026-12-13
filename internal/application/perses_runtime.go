@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/devaccess"
@@ -643,4 +644,110 @@ func mPersesServiceAlias(m Manifest) string {
 		return serviceaccess.PersesServiceName
 	}
 	return devaccess.ApplicationAlias(m.Name, serviceaccess.PersesServiceName)
+}
+
+// ValkeyVerificationOutcome is the resolved Valkey verification verdict.
+type ValkeyVerificationOutcome struct {
+	State    ValkeyVerificationState
+	Reason   string
+	Endpoint ValkeyMetricsEndpoint
+	SourceID string
+}
+
+// ValkeyMetricsSourceQuery answers the configured Prometheus backend for one
+// expression: the actual query path the verification consumes.
+type ValkeyMetricsSourceQuery func(ctx context.Context, query string) ([]ValkeyVerificationSample, error)
+
+// ValkeyVerificationSample is one answered backend-query sample. Metric carries
+// the sample's Prometheus label set, so the predicate can enforce that the
+// sample really belongs to the bound source instead of trusting a value alone.
+type ValkeyVerificationSample struct {
+	Value     string            // the sample value, compared against "1"
+	Timestamp time.Time         // the sample's Prometheus timestamp
+	Metric    map[string]string // the sample's Prometheus labels
+}
+
+// ValkeyBackendVerificationQueries returns the two PromQL expressions the bound
+// source's evidence must answer. Both key on labels the runtime emits for a
+// provider-class source; there is no `backend` label, and baseharbor_source binds
+// both samples to this exact source and instance.
+func ValkeyBackendVerificationQueries(binding ValkeyMetricsEndpoint, project string) (scrape, health string, err error) {
+	id := strings.TrimSpace(binding.SourceID(project))
+	if id == ValkeyMetricsSourceIDPrefix {
+		return "", "", errors.New("valkey backend verification requires a bound source")
+	}
+	scope := fmt.Sprintf(`baseharbor_provider=%q,baseharbor_source=%q`, string(capability.ProviderValkey), id)
+	return fmt.Sprintf(`%s{job="baseharbor-providers",%s}`, ValkeyBackendScrapeMetric, scope),
+		fmt.Sprintf(`%s{job="baseharbor-providers",%s}`, ValkeyBackendHealthMetric, scope), nil
+}
+
+// VerifyValkeyMetricsBackend resolves the three card states fail-closed: no
+// bound complete endpoint is not_configured; a bound source without a query
+// path, with a query error, or with an unsuccessful or stale sample is
+// configured_unverified; only a fresh up == 1 AND a fresh redis_up == 1 for that
+// same source is verified. A descriptor mode, a manifest declaration and a bare
+// scrape success never reach verified.
+func VerifyValkeyMetricsBackend(ctx context.Context, m Manifest, project string, bindings []ValkeyMetricsEndpoint, query ValkeyMetricsSourceQuery) (ValkeyVerificationOutcome, error) {
+	endpoints, err := ValkeyMetricsEndpoints(m, bindings)
+	if err != nil {
+		return ValkeyVerificationOutcome{}, err
+	}
+	if len(endpoints) == 0 {
+		return ValkeyVerificationOutcome{State: ValkeyVerificationNotConfigured, Reason: "no explicitly configured Valkey metrics endpoint"}, nil
+	}
+	if len(endpoints) > 1 {
+		// One dashboard verdict covers one source; a partial proof is not proof.
+		return unverifiedValkey(endpoints[0], fmt.Sprintf("%d Valkey metrics endpoints are bound but backend verification covers one source", len(endpoints)), project), nil
+	}
+	if query == nil {
+		return unverifiedValkey(endpoints[0], "no configured Prometheus query path", project), nil
+	}
+	scrape, health, err := ValkeyBackendVerificationQueries(endpoints[0], project)
+	if err != nil {
+		return unverifiedValkey(endpoints[0], err.Error(), project), nil
+	}
+	scrapeSamples, err := query(ctx, scrape)
+	if err != nil {
+		return unverifiedValkey(endpoints[0], fmt.Sprintf("scrape query failed: %v", err), project), nil
+	}
+	healthSamples, err := query(ctx, health)
+	if err != nil {
+		return unverifiedValkey(endpoints[0], fmt.Sprintf("health query failed: %v", err), project), nil
+	}
+	now := time.Now()
+	sourceID := endpoints[0].SourceID(project)
+	if !freshValkeySample(scrapeSamples, now, sourceID) {
+		return unverifiedValkey(endpoints[0], "no fresh successful scrape sample (up == 1)", project), nil
+	}
+	if !freshValkeySample(healthSamples, now, sourceID) {
+		return unverifiedValkey(endpoints[0], "no fresh backend health sample (redis_up == 1) for the same Valkey instance", project), nil
+	}
+	return ValkeyVerificationOutcome{State: ValkeyVerificationVerified, Endpoint: endpoints[0], SourceID: sourceID}, nil
+}
+
+func unverifiedValkey(binding ValkeyMetricsEndpoint, reason, project string) ValkeyVerificationOutcome {
+	return ValkeyVerificationOutcome{
+		State: ValkeyVerificationConfiguredUnverified, Reason: reason,
+		Endpoint: binding, SourceID: binding.SourceID(project),
+	}
+}
+
+// freshValkeySample reports whether a value == 1 sample inside the window
+// belongs to the bound source. A sample whose labels do not carry the exact
+// baseharbor_source of this binding is mismatched evidence and never counts:
+// the verdict may only be earned by the samples of the source it names.
+func freshValkeySample(samples []ValkeyVerificationSample, now time.Time, sourceID string) bool {
+	for _, sample := range samples {
+		if strings.TrimSpace(sample.Value) != "1" {
+			continue
+		}
+		if sample.Timestamp.IsZero() || now.Sub(sample.Timestamp) > ValkeyVerificationFreshness {
+			continue
+		}
+		if sample.Metric["baseharbor_source"] != sourceID {
+			continue
+		}
+		return true
+	}
+	return false
 }

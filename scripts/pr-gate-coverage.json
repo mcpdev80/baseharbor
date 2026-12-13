@@ -521,6 +521,20 @@
       "surfaces": [
         "source.gate.atomic.docker.observability",
         "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestObservabilityFullStackAcceptanceInCI"
+      ]
+    },
+    {
+      "id": "source.cmd.baha.app.observability.probe.test.go",
+      "path": "cmd/baha/app_observability_probe_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestObservabilityPrometheusProbeObservationRunsAndFailsClosed"
       ]
     },
     {
@@ -1945,6 +1959,28 @@
         "source.gate.atomic.podman.observability"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.internal.metrics.prometheus.render.go",
+      "path": "internal/metrics/prometheus_render.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestProviderFilesUsePinnedPrometheusAndHardenedSharedNetwork"
+      ]
+    },
+    {
+      "id": "source.internal.metrics.prometheus.test.go",
+      "path": "internal/metrics/prometheus_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestProviderFilesUsePinnedPrometheusAndHardenedSharedNetwork"
+      ]
     },
     {
       "id": "source.internal.metrics.realization.go",
