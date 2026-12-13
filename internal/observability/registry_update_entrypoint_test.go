@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
@@ -14,121 +15,192 @@ import (
 // explicitly), and the update entry points must honour the same scoping as
 // their siblings.
 //
-// Both public entry points are driven with the identical mutation:
-// UpdateSignal directly for logs/traces, and the Update adapter (which
-// delegates to UpdateSignal) for metrics. The same-ID, same-kind rows of the
-// two providers are seeded independently of the replacement path, then each
-// entry point updates the (id, provider-a, kind) registration. Assertions read
-// the registry back through the public surface: the updated provider's row is
-// replaced exactly once, and the other provider's row survives verbatim.
-//
+// The two valid same-ID, same-kind provider rows are seeded independently of
+// UpdateSignal through ReconcileProviderSignals, never through the writer
+// under test. For every signal kind, both public entry points then apply the
+// identical logical mutation of the updated provider's registration, each in
+// its own isolated state directory: each call must succeed, the registry must
+// carry exactly two records, the replaced target record and the unchanged
+// foreign-provider record must each match as complete structs, and for
+// metrics the complete stored record sets of both entry points must be equal.
 // The test lives in its own file because registry_test.go is owned by other
 // work in the 0428-189-194 sequence.
 func TestUpdateSignalReplacementIsProviderScoped(t *testing.T) {
-	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
-
-	const (
-		id      = "shared:collector"
-		mutated = "provider-scoped-replacement"
-	)
+	const id = "shared:collector"
+	const mutated = "provider-scoped-replacement"
 	updated := capability.ProviderKind("provider-a")
 	foreign := capability.ProviderKind("provider-b")
+	owned := map[capability.ProviderKind]struct{}{updated: {}, foreign: {}}
 
-	// The seeded rows of both providers are laid down first, independently of
-	// the replacement under test. Each kind runs in its own subtest with a
-	// fresh state directory, so the seeds never interact with the replacement.
-	kinds := []struct {
-		kind     SignalKind
-		protocol string
+	entries := []struct {
+		kind SignalKind
+		// apply drives one public entry point with the identical mutation of
+		// the updated provider's registration.
+		apply func(t *testing.T, seed, replacement SignalSource)
+		// expected returns the complete registry the entry point must have
+		// produced from the seed: the replacement record plus the untouched
+		// foreign record.
+		expected func(replacement, foreignRecord SignalSource) []SignalSource
 	}{
-		{SignalMetrics, "openmetrics"},
-		{SignalLogs, "otlp"},
-		{SignalTraces, "otlp"},
-	}
-	for _, entry := range kinds {
-		t.Run(string(entry.kind), func(t *testing.T) {
-			t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
-
-			seed := func(provider capability.ProviderKind, target string) SignalSource {
-				source := SignalSource{
-					ID: id, Kind: entry.kind, Provider: provider,
-					Class: SourcePlatformProvider, Scope: capability.ScopeShared,
-					Target: target, Protocol: entry.protocol,
-				}
-				if entry.kind == SignalMetrics {
-					source.Network = "shared-net"
-					source.Path = "/metrics"
-					source.Scheme = "http"
-				}
-				if err := UpdateSignal(source); err != nil {
-					t.Fatalf("seeding %s signal: %v", provider, err)
-				}
-				return source
-			}
-			updatedSeed := seed(updated, "seed-updated-target")
-			foreignSeed := seed(foreign, "seed-foreign-target")
-			if updatedSeed.ID != id || updatedSeed.Provider != updated || updatedSeed.Kind != entry.kind {
-				t.Fatalf("seed identity drifted: %+v", updatedSeed)
-			}
-			if foreignSeed.ID != id || foreignSeed.Provider != foreign || foreignSeed.Kind != entry.kind {
-				t.Fatalf("foreign seed identity drifted: %+v", foreignSeed)
-			}
-
-			// Drive both public entry points with the identical mutation of
-			// the updated provider's registration.
-			replacement := updatedSeed
-			replacement.Target = mutated
-			if entry.kind == SignalMetrics {
-				// The Update adapter is the second public entry point; it
-				// delegates to UpdateSignal, so the same provider-scoped key
+		{
+			kind: SignalMetrics,
+			apply: func(t *testing.T, seed, replacement SignalSource) {
+				// The Update adapter is one public entry point; it delegates
+				// to UpdateSignal, so the provider-scoped replacement key
 				// must hold on this path too.
 				if err := Update(MetricsSource{
-					ID: id, Provider: updated, Class: SourcePlatformProvider,
-					Scope: capability.ScopeShared, Network: "shared-net",
-					Target: mutated, Path: "/metrics", Scheme: "http",
+					ID: seed.ID, Provider: seed.Provider, Class: seed.Class,
+					Scope: seed.Scope, Network: seed.Network, Target: replacement.Target,
+					Path: seed.Path, Scheme: seed.Scheme, Security: seed.Security,
 				}); err != nil {
 					t.Fatalf("Update entry point: %v", err)
 				}
-			} else {
+			},
+			expected: func(replacement, foreignRecord SignalSource) []SignalSource {
+				// MetricsSource.signal() normalises the metrics scheme,
+				// exactly like the seeded UpdateSignal path does, so both
+				// entry points store the same complete record.
+				stored := replacement
+				stored.Scheme = "http"
+				return []SignalSource{stored, foreignRecord}
+			},
+		},
+		{
+			kind: SignalLogs,
+			apply: func(t *testing.T, seed, replacement SignalSource) {
 				if err := UpdateSignal(replacement); err != nil {
 					t.Fatalf("UpdateSignal entry point: %v", err)
 				}
-			}
-
-			rows := registeredSignals(t)
-
-			// The updated provider's registration is replaced exactly once:
-			// exactly one row of (id, provider-a, kind) remains and it carries
-			// the mutation, not the seed.
-			var matches int
-			for _, source := range rows {
-				if source.ID == id && source.Provider == updated && source.Kind == entry.kind {
-					matches++
-					if source.Target != mutated {
-						t.Fatalf("updated provider row target = %q, want %q", source.Target, mutated)
-					}
+			},
+			expected: func(replacement, foreignRecord SignalSource) []SignalSource {
+				return []SignalSource{replacement, foreignRecord}
+			},
+		},
+		{
+			kind: SignalTraces,
+			apply: func(t *testing.T, seed, replacement SignalSource) {
+				if err := UpdateSignal(replacement); err != nil {
+					t.Fatalf("UpdateSignal entry point: %v", err)
 				}
-			}
-			if matches != 1 {
-				t.Fatalf("registry carries %d rows of (%s, %s, %s), want exactly 1", matches, id, updated, entry.kind)
+			},
+			expected: func(replacement, foreignRecord SignalSource) []SignalSource {
+				return []SignalSource{replacement, foreignRecord}
+			},
+		},
+	}
+
+	for _, entry := range entries {
+		t.Run(string(entry.kind), func(t *testing.T) {
+			// seedRegistry lays down the two valid provider rows in a fresh
+			// state directory, independently of the update writer under test,
+			// and proves the seeded state before any mutation.
+			seedRegistry := func(t *testing.T) (updatedSeed, foreignSeed SignalSource) {
+				t.Helper()
+				t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+				updatedSeed = providerScopedSeed(t, entry.kind, id, updated, "seed-updated-target")
+				foreignSeed = providerScopedSeed(t, entry.kind, id, foreign, "seed-foreign-target")
+				if err := ReconcileProviderSignals(id, owned, []SignalSource{updatedSeed, foreignSeed}); err != nil {
+					t.Fatalf("seeding the two provider rows: %v", err)
+				}
+				rows := registeredSignals(t)
+				if len(rows) != 2 {
+					t.Fatalf("seeded registry carries %d rows, want exactly 2: %+v", len(rows), rows)
+				}
+				// Both rows share the id, and the canonical registry sort has no
+				// provider tiebreak, so the seeded records are matched by their
+				// full identity instead of by position.
+				if !deepEqualRow(rows, updatedSeed) || !deepEqualRow(rows, foreignSeed) {
+					t.Fatalf("seeded registry records drifted: %+v", rows)
+				}
+				return updatedSeed, foreignSeed
 			}
 
-			// The other provider's same-ID, same-kind row survived verbatim:
-			// still present, still carrying its seeded target.
-			var foreignRows int
-			for _, source := range rows {
-				if source.ID == id && source.Provider == foreign && source.Kind == entry.kind {
-					foreignRows++
-					if source.Target != foreignSeed.Target {
-						t.Fatalf("foreign provider row changed: target = %q, want %q", source.Target, foreignSeed.Target)
-					}
+			// runEntry applies the identical mutation of the updated
+			// provider's registration through one public entry point in an
+			// isolated state directory and returns the stored registry.
+			runEntry := func(t *testing.T, apply func(t *testing.T, seed, replacement SignalSource)) []SignalSource {
+				t.Helper()
+				t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+				updatedSeed, foreignSeed := seedRegistry(t)
+				replacement := updatedSeed
+				replacement.Target = mutated
+				apply(t, updatedSeed, replacement)
+
+				rows := registeredSignals(t)
+				if len(rows) != 2 {
+					t.Fatalf("registry after mutation carries %d rows, want exactly 2: %+v", len(rows), rows)
 				}
+				want := entry.expected(replacement, foreignSeed)
+				// The replaced target record and the unchanged foreign-provider
+				// record must each survive as complete structs; the canonical
+				// registry sort has no provider tiebreak for the shared id, so
+				// they are matched by their full identity, not by position.
+				if !deepEqualRow(rows, want[0]) {
+					t.Fatalf("replaced target record drifted:\n got %+v\nwant %+v", rows, want[0])
+				}
+				if !deepEqualRow(rows, want[1]) {
+					t.Fatalf("foreign-provider record changed:\n got %+v\nwant %+v", rows, want[1])
+				}
+				return rows
 			}
-			if foreignRows != 1 {
-				t.Fatalf("registry carries %d rows of (%s, %s, %s), want exactly 1", foreignRows, id, foreign, entry.kind)
+
+			if entry.kind == SignalMetrics {
+				// Metrics drives both public entry points with the identical
+				// mutation and compares the complete stored record sets.
+				adapterRows := runEntry(t, entry.apply)
+				signalRows := runEntry(t, func(t *testing.T, seed, replacement SignalSource) {
+					if err := UpdateSignal(replacement); err != nil {
+						t.Fatalf("UpdateSignal entry point: %v", err)
+					}
+				})
+				if !reflect.DeepEqual(adapterRows, signalRows) {
+					t.Fatalf("Update and UpdateSignal stored different record sets:\n Update       %+v\n UpdateSignal %+v", adapterRows, signalRows)
+				}
+				return
 			}
+			runEntry(t, entry.apply)
 		})
 	}
+}
+
+// providerScopedSeed builds one valid same-ID, same-kind registration of one
+// provider.
+func providerScopedSeed(t *testing.T, kind SignalKind, id string, provider capability.ProviderKind, target string) SignalSource {
+	t.Helper()
+	source := SignalSource{
+		ID: id, Kind: kind, Provider: provider,
+		Class: SourcePlatformProvider, Scope: capability.ScopeShared,
+		Target: target, Protocol: protocolForKind(kind),
+	}
+	if kind == SignalMetrics {
+		source.Network = "shared-net"
+		source.Path = "/metrics"
+		source.Scheme = "http"
+	}
+	if err := source.Validate(); err != nil {
+		t.Fatalf("seed source is invalid: %v", err)
+	}
+	return source
+}
+
+func protocolForKind(kind SignalKind) string {
+	if kind == SignalMetrics {
+		return "openmetrics"
+	}
+	return "otlp"
+}
+
+// deepEqualRow reports whether rows carries one record that is deeply equal
+// to want. The registry's canonical sort orders by kind then id with no
+// provider tiebreak, so records sharing an id are matched by identity rather
+// than by position.
+func deepEqualRow(rows []SignalSource, want SignalSource) bool {
+	for _, row := range rows {
+		if reflect.DeepEqual(row, want) {
+			return true
+		}
+	}
+	return false
 }
 
 // registeredSignals reads the registry back through the public surface for the
