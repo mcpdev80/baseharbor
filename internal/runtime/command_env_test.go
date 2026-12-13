@@ -149,6 +149,39 @@ func TestComposeChildEnvironmentEmptyMapStillBindsSelectedEngine(t *testing.T) {
 	}
 }
 
+// TestComposeChildEnvironmentEnginePathKeepsApplicationOverrides guards the
+// selected-engine path against losing the application environment: the engine
+// binding must be applied ON TOP of the merged application values, never in
+// place of them. A compose child that loses its application environment breaks
+// real workloads (their containers never become ready).
+func TestComposeChildEnvironmentEnginePathKeepsApplicationOverrides(t *testing.T) {
+	endpoint := "unix:///run/user/1000/docker.sock"
+	c := NewDockerCLIBackend("/usr/bin/docker", DockerEngineObservation{Endpoint: endpoint, Mode: "rootless", Verified: true})
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "docker.io/library/nginx:1.27")
+
+	got, err := c.composeChildEnvironment(map[string]string{
+		"POSTGRES_PASSWORD":        "application-secret",
+		"BASEHARBOR_RUNTIME_IMAGE": "docker.io/library/redis:7",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, entry := range got {
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	if values["POSTGRES_PASSWORD"] != "application-secret" {
+		t.Fatalf("selected-engine path lost the application environment: POSTGRES_PASSWORD=%q", values["POSTGRES_PASSWORD"])
+	}
+	if values["BASEHARBOR_RUNTIME_IMAGE"] != "docker.io/library/redis:7" {
+		t.Fatalf("selected-engine path did not keep the explicit override: %q", values["BASEHARBOR_RUNTIME_IMAGE"])
+	}
+	if values["DOCKER_HOST"] != endpoint {
+		t.Fatalf("selected-engine binding missing: DOCKER_HOST=%q want %q", values["DOCKER_HOST"], endpoint)
+	}
+}
+
 // TestComposeChildEnvironmentKeepsExplicitOverrideOverAmbientBase is the card
 // 0428-316 (published acceptance) regression: when the same supported key is
 // already present in the ambient base, an explicit application override must
