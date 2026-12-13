@@ -34,6 +34,10 @@ go.work.sum
 # BaseHarbor generated runtime state and secrets
 .baseharbor/
 
+# Test-generated runtime state written by the application test suite into the
+# package tree (isolated state dirs); never a qualification input.
+internal/application/*/runtime/
+
 # Editor/IDE
 # .idea/
 # .vscode/
