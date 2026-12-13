@@ -1,6 +1,6 @@
 {
   "schema": "baseharbor.pr-gate-coverage/v1",
-  "release": "v0.4.27",
+  "release": "v0.4.28",
   "surfaces": [
     "source.gate.atomic.static.ci.fast.check",
     "adoption.conformance",
