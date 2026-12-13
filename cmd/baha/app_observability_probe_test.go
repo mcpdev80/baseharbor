@@ -53,9 +53,16 @@ func TestObservabilityPrometheusProbeObservationRunsAndFailsClosed(t *testing.T)
 	if runErr != nil {
 		t.Fatalf("outbound probe failed on the fixture table: %v\nstdout=%q\nstderr=%q", runErr, stdout, stderr)
 	}
-	if got, want := strings.TrimSpace(stdout), "EXTERNAL=1"; got != want {
-		t.Fatalf("outbound probe reported %q for a fixture table with one external established connection; expected %q\nstderr=%q",
-			got, want, stderr)
+	// The probe reports the observed count and lists the endpoints behind it, so
+	// a non-zero total can be classified from evidence rather than a bare count.
+	if got, want := observabilityProbeCountOf(stdout), "1"; got != want {
+		t.Fatalf("outbound probe counted %q for a fixture table with one external established connection; expected %q\nstdout=%q\nstderr=%q",
+			got, want, stdout, stderr)
+	}
+	listed := observabilityProbeOutboundEndpoints(stdout)
+	if want := "  2B020405:1F90"; listed != want {
+		t.Fatalf("outbound probe listed endpoints %q for a fixture table with one external connection; expected %q\nstderr=%q",
+			listed, want, stderr)
 	}
 
 	// A real observation: run the probe unchanged on this host and require a valid
@@ -65,8 +72,8 @@ func TestObservabilityPrometheusProbeObservationRunsAndFailsClosed(t *testing.T)
 	if runErr != nil {
 		t.Fatalf("outbound probe failed on the test host: %v\nstdout=%q\nstderr=%q", runErr, stdout, stderr)
 	}
-	count, found := strings.CutPrefix(strings.TrimSpace(stdout), "EXTERNAL=")
-	if !found || count == "" {
+	count := observabilityProbeCountOf(stdout)
+	if count == "" {
 		t.Fatalf("outbound probe reported no observation %q; expected EXTERNAL=<count>\nstderr=%q",
 			strings.TrimSpace(stdout), stderr)
 	}
@@ -118,6 +125,17 @@ func TestObservabilityPrometheusProbeObservationRunsAndFailsClosed(t *testing.T)
 	if _, _, runErr = observabilityProbeRun(t, shell, probe, "unknown"); runErr == nil {
 		t.Fatal("probe passed on an unknown action; expected a non-zero status")
 	}
+}
+
+// observabilityProbeCountOf returns the EXTERNAL=<count> value the probe
+// reported, or an empty string when it reported no count.
+func observabilityProbeCountOf(output string) string {
+	for _, line := range strings.Split(output, "\n") {
+		if count, found := strings.CutPrefix(strings.TrimSpace(line), "EXTERNAL="); found {
+			return count
+		}
+	}
+	return ""
 }
 
 func observabilityProbeRun(t *testing.T, shell, script, action string) (string, string, error) {

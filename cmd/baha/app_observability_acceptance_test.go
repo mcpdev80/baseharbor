@@ -463,6 +463,7 @@ func observabilityPrometheusProbeScript() string {
           index($3, "0100A8C0:") == 1 || index($3, "0A000000:") == 1 ||
           index($3, "09000000:") == 1) next;
       external++;
+      print "OUTBOUND " $3;
     }
     END { print "EXTERNAL=" external + 0 }' /proc/net/tcp
     ;;
@@ -618,7 +619,7 @@ func assertNoExternalNotificationInCI(t *testing.T, ctx context.Context, compose
 					continue
 				}
 				if count := strings.TrimPrefix(line, "EXTERNAL="); count != "0" {
-					t.Fatalf("firing rule emitted an external notification connection: %s", line)
+					t.Fatalf("firing rule emitted an external notification connection: %s\nobserved outbound endpoints:\n%s", line, observabilityProbeOutboundEndpoints(out))
 				}
 			}
 			break
@@ -633,6 +634,23 @@ func assertNoExternalNotificationInCI(t *testing.T, ctx context.Context, compose
 		t.Fatal("bounded outbound notification observation did not run; a missing observation is not a pass")
 	}
 	t.Log("firing rule emitted no external notification with no notification route configured")
+}
+
+// observabilityProbeOutboundEndpoints returns the endpoints the probe actually
+// observed as outbound, so a non-zero count can be classified from evidence
+// instead of a bare total.
+func observabilityProbeOutboundEndpoints(output string) string {
+	var endpoints []string
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if endpoint, found := strings.CutPrefix(line, "OUTBOUND "); found {
+			endpoints = append(endpoints, endpoint)
+		}
+	}
+	if len(endpoints) == 0 {
+		return "  (none reported)"
+	}
+	return "  " + strings.Join(endpoints, "\n  ")
 }
 
 func assertObservabilitySampleSurvivedRestart(t *testing.T, ctx context.Context, client *http.Client, endpoint, preRestartValue string) {
