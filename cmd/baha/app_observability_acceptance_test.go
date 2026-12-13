@@ -439,6 +439,12 @@ func (t observabilityPrometheusHostHeaderTransport) RoundTrip(req *http.Request)
 // from the member, excluding loopback, private and well-known
 // scrape/notification ports. Neither action needs network egress or client PKI
 // inside the member container.
+//
+// The awk program and its /proc/net/tcp input file stay on one logical awk
+// command: the program is single-quoted and the file path is its argument. A
+// line break between them would end the awk command and leave the path to be
+// executed as a shell command, so the observation would report EXTERNAL=0 from
+// an empty read and then fail on its own.
 func observabilityPrometheusProbeScript() string {
 	return `case "$1" in
   routes)
@@ -458,8 +464,7 @@ func observabilityPrometheusProbeScript() string {
           index($3, "09000000:") == 1) next;
       external++;
     }
-    END { print "EXTERNAL=" external + 0 }'
-    /proc/net/tcp
+    END { print "EXTERNAL=" external + 0 }' /proc/net/tcp
     ;;
   *)
     echo "unknown probe action" >&2
