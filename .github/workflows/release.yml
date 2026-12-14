@@ -34,6 +34,13 @@ jobs:
         fi
         git fetch origin "refs/tags/$tag:refs/tags/$tag"
         sha="$(git rev-parse "$tag^{commit}")"
+        if [[ "$tag" == v0.4.28 ]]; then
+          if [[ "$GITHUB_REF" != "refs/tags/$tag" ]] ||
+             [[ "$(git rev-parse "$GITHUB_SHA^{commit}")" != "$sha" ]]; then
+            echo "Run publication from the exact $tag tag." >&2
+            exit 1
+          fi
+        fi
         # A squash promotion changes the commit SHA. Its source tree and the
         # exact merged PR identity are verified against qualification below.
         git show "$sha:CHANGELOG.md" | grep -F "## [${tag#v}]" >/dev/null
@@ -249,12 +256,12 @@ jobs:
         [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
         # Verify the signed attestation of the published index: its signer must
         # be this repository's release workflow and the signed subject digest
-        # must be the qualified digest just preserved above. Fail closed on a
-        # missing, ambiguous or mismatched attestation identity.
+        # must be the qualified digest just preserved above. A retry can add
+        # another attestation for the same verified identity.
         gh attestation verify "oci://ghcr.io/$GITHUB_REPOSITORY-runtime@$DIGEST" \
           --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
           --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --format json \
-          | jq -e 'length == 1' > /dev/null
+          | jq -e 'type == "array" and length > 0' > /dev/null
     - name: Attest the release archives
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
@@ -320,6 +327,6 @@ jobs:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to publish or recover
+        description: Existing release tag to publish or recover. Dispatch from that tag.
         required: true
         type: string

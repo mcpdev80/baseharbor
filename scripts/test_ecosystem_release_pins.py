@@ -151,16 +151,33 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
             notes.mkdir(parents=True)
             (notes / 'v0.4.28.md').write_text('release notes\n')
             (notes / 'v0.4.28.demo-ref').write_text('a' * 40 + '\n')
-            env = {**os.environ, 'INPUT_TAG': 'v0.4.28', 'GITHUB_OUTPUT': str(output)}
+            env = {**os.environ, 'INPUT_TAG': 'v0.4.28', 'GITHUB_OUTPUT': str(output),
+                   'GITHUB_REF': 'refs/tags/v0.4.28'}
             for heading in ('## [0.4.28]', '## [0.4.27]'):
                 with self.subTest(heading=heading):
                     (root / 'CHANGELOG.md').write_text(heading + '\n' + 'Long changelog entry.\n' * 12000)
                     subprocess.run(['git', 'add', 'CHANGELOG.md', 'docs'], cwd=root, check=True)
                     subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                                     'commit', '-qm', heading], cwd=root, check=True)
-                    subprocess.run(['git', 'tag', '-f', 'v0.4.28'], cwd=root, check=True, capture_output=True)
+                    subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                    'tag', '-af', 'v0.4.28', '-m', 'Fixture tag'],
+                                   cwd=root, check=True, capture_output=True)
+                    env['GITHUB_SHA'] = subprocess.check_output(
+                        ['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
                     result = subprocess.run(['bash', '-c', guard], cwd=root, env=env, capture_output=True)
                     self.assertEqual(result.returncode == 0, heading == '## [0.4.28]', result.stderr)
+                    if heading == '## [0.4.28]':
+                        wrong_ref = {**env, 'GITHUB_REF': 'refs/heads/main'}
+                        result = subprocess.run(['bash', '-c', guard], cwd=root, env=wrong_ref, capture_output=True)
+                        self.assertNotEqual(result.returncode, 0)
+                        subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                        'commit', '--allow-empty', '-qm', 'Unqualified workflow revision'],
+                                       cwd=root, check=True)
+                        wrong_sha = subprocess.check_output(
+                            ['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+                        result = subprocess.run(['bash', '-c', guard], cwd=root,
+                                                env={**env, 'GITHUB_SHA': wrong_sha}, capture_output=True)
+                        self.assertNotEqual(result.returncode, 0)
 
     def test_new_publication_verifies_public_assets_against_qualified_archives(self):
         release = yaml.safe_load((self.source / '.github/workflows/release.yml').read_text())
@@ -632,7 +649,7 @@ gh() {
                       attestation['run'])
         self.assertIn('oci://ghcr.io/$GITHUB_REPOSITORY-runtime@$DIGEST', attestation['run'])
         self.assertIn('--format json', attestation['run'])
-        self.assertIn("jq -e 'length == 1'", attestation['run'])
+        self.assertIn('--source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"', attestation['run'])
         self.assertIn('test "sha256:$qualified" = "$RUNTIME_INDEX"', run)
         signature = 'runtime-index-attestation.jsonl'
         self.assertLess(run.index(signature), run.index('skopeo login'))
@@ -646,6 +663,27 @@ gh() {
                         names.index('Verify the signed runtime attestation identity'))
         self.assertLess(names.index('Verify the signed runtime attestation identity'),
                         names.index('Publish the qualified release'))
+
+    def test_publication_retry_accepts_repeated_verified_attestations(self):
+        release = yaml.safe_load((self.source / '.github/workflows/release.yml').read_text())
+        verify = next(step['run'] for step in release['jobs']['release']['steps']
+                      if step.get('name') == 'Verify the signed runtime attestation identity')
+        fake_gh = """
+gh() {
+    printf '%s\n' "$VERIFIED_ATTESTATIONS"
+    return "$VERIFIER_STATUS"
+}
+"""
+        for verified, verifier_status, expected in (
+                ([{}], 0, True), ([{}, {}], 0, True), ([], 0, False),
+                ({'unverified': True}, 0, False), ([{}], 1, False)):
+            with self.subTest(verified=verified, status=verifier_status):
+                env = {**os.environ, 'DIGEST': 'sha256:' + 'a' * 64, 'CANDIDATE': 'b' * 40,
+                       'GITHUB_REPOSITORY': 'owner/project', 'GITHUB_REF': 'refs/tags/v0.4.28',
+                       'GITHUB_SHA': 'c' * 40, 'VERIFIED_ATTESTATIONS': json.dumps(verified),
+                       'VERIFIER_STATUS': str(verifier_status)}
+                result = subprocess.run(['bash', '-c', fake_gh + verify], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
 
 
 if __name__ == '__main__':
