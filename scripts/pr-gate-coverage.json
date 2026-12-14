@@ -1278,6 +1278,14 @@
       ]
     },
     {
+      "id": "source.internal_logs_testdata_perses-loki-datasource_loki_json",
+      "path": "internal/logs/testdata/perses-loki-datasource/loki.json",
+      "surfaces": [
+        "gate.perses-runtime-smoke",
+        "source.gate.atomic.docker.observability"
+      ]
+    },
+    {
       "id": "source.internal.traces.perses_trace_views_go",
       "path": "internal/traces/perses_trace_views.go",
       "surfaces": [
@@ -5323,6 +5331,7 @@
         "source.internal_application_runtime_postgres_go",
         "source.internal.application.perses.runtime.go",
         "source.internal.application.perses.runtime.test.go",
+        "source.internal_logs_testdata_perses-loki-datasource_loki_json",
         "source.internal_metrics_perses_dashboard_provision_go",
         "source.internal_metrics_perses_dashboard_provision_test_go",
         "source.internal_metrics_perses_dashboard_provision_native_test_go"

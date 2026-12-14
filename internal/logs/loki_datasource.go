@@ -54,16 +54,6 @@ import (
 // success. Secrets (mTLS material, tokens, CA) live in the Loki provider PKI
 // and are consumed at request time, never materialized into the descriptor.
 //
-// The seam contract (capability/perses.go) owns the Loki plugin pin
-// (PersesRelease.LokiPluginVersion). That field is OUT OF SCOPE for this lane;
-// until the coordinator/Owner adds it here this adapter reads the pinned plugin
-// version from the local constant below. Owner decision (2026-11-16): add
-// `LokiPluginVersion string` to capability/perses.go PersesRelease and set it
-// in PersesDefaultRelease, then this adapter can read it back from the seam.
-// The pin is product/version realization metadata, never a provider or
-// capability specification version (Provider Contract v1).
-const LokiPluginVersion = "v0.6.0"
-
 // Perses Loki datasource identity.
 const (
 	// LokiDatasourceName is the Perses datasource selector name.
@@ -243,7 +233,7 @@ func buildPersesLokiDatasourceWithProbe(m application.Manifest, release capabili
 			URL:            endpoint,
 			Access:         "proxy",
 			Authentication: release.AuthenticationClass,
-			PluginVersion:  LokiPluginVersion,
+			PluginVersion:  release.LokiPluginVersion,
 		},
 	}
 	reachability := PersesLokiReachabilityUnverified

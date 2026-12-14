@@ -2,6 +2,12 @@
   "schema": "baseharbor.pr-native-source-minima/v1",
   "minima": [
     {
+      "path": "internal/logs/testdata/perses-loki-datasource/loki.json",
+      "surfaces": [
+        "gate.perses-runtime-smoke"
+      ]
+    },
+    {
       "path": "cmd/baha/mcp_environment_destroy.go",
       "surfaces": [
         "source.gate.integration.docker.coreless.lifecycle",
