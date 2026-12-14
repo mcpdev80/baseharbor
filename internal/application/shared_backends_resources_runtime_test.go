@@ -149,11 +149,11 @@ func TestSharedDestroyKeepsEnvironmentForRegistryPruneRetry(t *testing.T) {
 	// Let the PostgreSQL prune succeed, then inject a Valkey failure. This is
 	// the partial-progress case that used to lose the environment identity.
 	valkeyFailure := errors.New("injected valkey prune failure")
-	prune := func(provider capability.ProviderKind, class observability.SourceClass, scope capability.ProviderScope, boundary string, owner string, keepIDs map[string]struct{}) error {
+	prune := func(provider capability.ProviderKind, class observability.SourceClass, scope capability.ProviderScope, boundary string, keepIDs map[string]struct{}) error {
 		if provider == capability.ProviderValkey {
 			return valkeyFailure
 		}
-		return observability.PruneOwnedPlatformSources(provider, class, scope, boundary, owner, keepIDs)
+		return observability.PrunePlatformSourcesAtBoundary(provider, class, scope, boundary, keepIDs)
 	}
 	if err := destroyAllSharedBackendsAt(context.Background(), noopRuntimeEmbeds{}, dataDir, "orphan", prune); !errors.Is(err, valkeyFailure) {
 		t.Fatalf("expected injected Valkey prune failure, got %v", err)
@@ -172,13 +172,13 @@ func TestSharedDestroyKeepsEnvironmentForRegistryPruneRetry(t *testing.T) {
 	}
 }
 
-// TestSharedReleasePrunesOnlyRegisteredProductSources is the owner-isolation
+// TestSharedDestroyPrunesOnlyRegisteredProductSources is the owner-isolation
 // regression for card 0428-194: destroying product A on environment:core must
 // remove exactly A's non-kept PostgreSQL and Valkey platform sources, keep A's
 // explicitly kept IDs, and leave product B's equivalent sources on the exact
 // same boundary untouched. It also proves that a source with no canonical
 // OwnerApplication is never a prune target in per-product mode.
-func TestSharedReleasePrunesOnlyRegisteredProductSources(t *testing.T) {
+func TestSharedDestroyPrunesOnlyRegisteredProductSources(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 
 	// Product A and product B each own a PostgreSQL + Valkey platform source on
@@ -201,15 +201,12 @@ func TestSharedReleasePrunesOnlyRegisteredProductSources(t *testing.T) {
 		t.Fatalf("register kept source: %v", err)
 	}
 
-	// Per-product release of product A: prune only product-a's sources on this
-	// boundary, protecting the explicitly kept ID.
+	dataDir, namespace, app := sharedReleaseIdentityFixture(t, "product-a")
 	keepIDs := map[string]struct{}{keptID: {}}
-	boundary := "environment:core"
-	for _, descriptor := range []capability.IntegrationDescriptor{capability.PostgreSQLIntegration, capability.ValkeyIntegration} {
-		if err := observability.PruneOwnedPlatformSources(descriptor.Provider.Kind, observability.SourcePlatformProvider, capability.ScopeShared, boundary, "product-a", keepIDs); err != nil {
-			t.Fatalf("prune product-a %s: %v", descriptor.Provider.Kind, err)
-		}
+	if err := releaseSharedBackendApplication(context.Background(), noopRuntimeEmbeds{}, dataDir, namespace, app, keepIDs); err != nil {
+		t.Fatalf("release product-a: %v", err)
 	}
+	boundary := "environment:core"
 
 	logs, err := observability.ListLogs(
 		capability.ProviderPlacement{Scope: capability.ScopeShared, SharingBoundary: boundary},
@@ -259,6 +256,68 @@ func TestSharedReleaseMissingOwnerFailsClosed(t *testing.T) {
 	after := sharedPlatformCounts(t, boundary)
 	if after["postgresql"] != 1 || after["valkey"] != 1 {
 		t.Fatalf("unattributed sources were pruned in per-product mode: %#v", after)
+	}
+}
+
+func sharedReleaseIdentityFixture(t *testing.T, recordedOwner string) (string, string, Manifest) {
+	t.Helper()
+	t.Setenv(ProviderScopeEnv(capability.ProviderPostgreSQL), "shared")
+	t.Setenv(ProviderScopeEnv(capability.ProviderValkey), "shared")
+	dataDir := t.TempDir()
+	const namespace = "test"
+	app := New("product-a", "core", true, true, false)
+	if err := ReconcileReferenceProviderRegistryAt(dataDir, app); err != nil {
+		t.Fatal(err)
+	}
+	shared := SharedBackendFilesAt(dataDir, namespace, app.Environment)
+	if err := os.MkdirAll(shared.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := sharedBackendState{
+		Version:     sharedBackendStateVersion,
+		Environment: app.Environment,
+		Applications: map[string]sharedBackendAppState{
+			sharedBackendApplicationKey(app): {Application: recordedOwner, Environment: app.Environment},
+		},
+	}
+	if err := writeSharedBackendState(shared.State, state); err != nil {
+		t.Fatal(err)
+	}
+	return dataDir, namespace, app
+}
+
+func TestSharedDestroyRejectsUnprovenProductIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner string
+		duplicate   bool
+	}{
+		{name: "missing"},
+		{name: "foreign", owner: "product-b"},
+		{name: "ambiguous", owner: "product-a", duplicate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+			registerSharedPlatformSource(t, "core", capability.PostgreSQLIntegration, "product-a")
+			registerSharedPlatformSource(t, "core", capability.ValkeyIntegration, "product-a")
+			dataDir, namespace, app := sharedReleaseIdentityFixture(t, tc.owner)
+			if tc.duplicate {
+				shared := SharedBackendFilesAt(dataDir, namespace, app.Environment)
+				state, err := loadSharedBackendState(shared.State, app.Environment)
+				if err != nil {
+					t.Fatal(err)
+				}
+				state.Applications["duplicate"] = state.Applications[sharedBackendApplicationKey(app)]
+				if err := writeSharedBackendState(shared.State, state); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := ReleaseSharedBackendApplication(context.Background(), noopRuntimeEmbeds{}, dataDir, namespace, app); err == nil {
+				t.Fatal("destroy accepted an unproven consumer identity")
+			}
+			if after := sharedPlatformCounts(t, "environment:core"); after["postgresql"] != 1 || after["valkey"] != 1 {
+				t.Fatalf("unproven consumer changed registry: %#v", after)
+			}
+		})
 	}
 }
 

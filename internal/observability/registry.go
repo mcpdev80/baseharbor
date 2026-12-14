@@ -298,26 +298,25 @@ func UpdateSignal(source SignalSource) error {
 	})
 }
 
-// PruneOwnedPlatformSources removes (or marks reusable by keepIDs) exactly the
-// platform-scoped observability registrations that share one SharingBoundary —
-// the shared resource that is being destroyed — and, when ownerApplication is
-// non-empty, that additionally belong to that one canonical registered product
-// identity (0428-078 OwnerApplication). Rows for a different SharingBoundary
-// (a foreign tenant/environment) or a different owner (a foreign product on the
-// same boundary) are preserved; this is the fail-closed guard against wiping a
-// foreign product's same-class source when shared backends are torn down and a
-// fresh owner re-registers the same boundary. An empty ownerApplication is the
-// whole-environment teardown mode used by DestroyAllSharedBackendsAt: it prunes
-// every owner on the boundary. A non-empty ownerApplication is the per-product
-// release mode used by ReleaseSharedBackendApplication: a source whose
-// OwnerApplication is missing or differs from ownerApplication is never a prune
-// target, so a foreign or unattributed source survives instead of being deleted.
+// PruneOwnedPlatformSources removes matching platform signals for one registered owner.
+// A missing owner cannot be used for a boundary-wide prune.
 func PruneOwnedPlatformSources(provider capability.ProviderKind, class SourceClass, scope capability.ProviderScope, sharingBoundary string, ownerApplication string, keepIDs map[string]struct{}) error {
+	if strings.TrimSpace(ownerApplication) == "" {
+		return errors.New("observability platform-source prune requires an owner application")
+	}
+	return prunePlatformSources(provider, class, scope, sharingBoundary, ownerApplication, keepIDs)
+}
+
+// PrunePlatformSourcesAtBoundary is for explicit teardown of a whole boundary.
+func PrunePlatformSourcesAtBoundary(provider capability.ProviderKind, class SourceClass, scope capability.ProviderScope, sharingBoundary string, keepIDs map[string]struct{}) error {
+	return prunePlatformSources(provider, class, scope, sharingBoundary, "", keepIDs)
+}
+
+func prunePlatformSources(provider capability.ProviderKind, class SourceClass, scope capability.ProviderScope, sharingBoundary string, ownerApplication string, keepIDs map[string]struct{}) error {
 	sharingBoundary = strings.TrimSpace(sharingBoundary)
 	if sharingBoundary == "" {
 		return errors.New("observability platform-source prune requires a sharing boundary")
 	}
-	ownerApplication = strings.TrimSpace(ownerApplication)
 	path, err := registryPath()
 	if err != nil {
 		return err
@@ -326,12 +325,7 @@ func PruneOwnedPlatformSources(provider capability.ProviderKind, class SourceCla
 		out := sources[:0]
 		for _, source := range sources {
 			if source.Provider == provider && source.Class == class && source.Scope == scope && strings.TrimSpace(source.SharingBoundary) == sharingBoundary {
-				// In per-product mode (ownerApplication non-empty) only a source
-				// whose canonical OwnerApplication equals that owner is a prune
-				// target; a missing or foreign owner preserves the source. In
-				// whole-environment mode (ownerApplication empty) every owner on
-				// the boundary is a prune target, preserving the prior behavior.
-				if ownerApplication == "" || strings.TrimSpace(source.OwnerApplication) == ownerApplication {
+				if ownerApplication == "" || source.OwnerApplication == ownerApplication {
 					if _, keep := keepIDs[source.ID]; !keep {
 						continue
 					}
