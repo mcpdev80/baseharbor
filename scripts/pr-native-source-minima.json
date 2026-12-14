@@ -2,6 +2,12 @@
   "schema": "baseharbor.pr-native-source-minima/v1",
   "minima": [
     {
+      "path": "cmd/baha/app_repository_identity.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ]
+    },
+    {
       "path": "internal/logs/testdata/perses-loki-datasource/loki.json",
       "surfaces": [
         "gate.perses-runtime-smoke"

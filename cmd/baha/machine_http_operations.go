@@ -26,6 +26,7 @@ var httpOperationKinds = map[string]httpOperationKind{
 	"target":               httpRead,
 	"target.list":          httpRead,
 	"app.list":             httpRead,
+	"app.attach.inspect":   httpRead,
 	"workspace.list":       httpRead,
 	"inspect":              httpRead,
 	"workspace.resolve":    httpRead,
@@ -71,6 +72,9 @@ var httpOperationKinds = map[string]httpOperationKind{
 func (e *bahaMachineExecutor) SupportedOperationIDs() []string {
 	ids := make([]string, 0, len(httpOperationKinds))
 	for id := range httpOperationKinds {
+		if id == "app.attach.inspect" && e.coreAuthority == nil {
+			continue
+		}
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
