@@ -1054,7 +1054,7 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha app secret ===
-sha256 d875120baa650546747be5113ce4517b415e854c6dfe889e06284abd9cef7224
+sha256 f5fc55a831783628ab15dd6d720024669f054476a797a7357445133cea39db20
 secret - Manage application secret values without printing them
 
 Stores application secret values in the application's isolated managed secret namespace. Inside a
@@ -1065,7 +1065,7 @@ Usage:
 
 Commands:
   set      Create or replace one secret value from stdin or a file
-  list     List secret key names without values
+  list     List managed secrets with values masked by default
   delete   Permanently delete one secret and all of its KV versions
   tls-set  Validate and store a TLS certificate chain and private key
 
@@ -1104,13 +1104,14 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha app secret list ===
-sha256 e9cb69121ad836817ef818b59f6daa6b88d19578ae9e460d4a4d6518521d7404
-list - List secret key names without values
+sha256 83fdb2fbd1ac5968e9f1afe04e6a7428d99c560d13884c14f29a7d00f7618742
+list - List managed secrets with values masked by default
 
-Lists only managed secret key names. Secret values are never returned.
+List managed application secret names. Use --key KEY to select one. The human terminal can show
+authorized values with --reveal. JSON output contains only metadata.
 
 Usage:
-  baha app secret list [NAME]
+  baha app secret list [NAME] [--key KEY] [--reveal]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -1125,15 +1126,15 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha app secret set ===
-sha256 c7014ad5bc9dca6862724d97921f17b3ad5396c9daeeb1cdc0d346b28a350381
+sha256 4b506675151b045a42c8217d93484796baeae05b80bd643d7dfd07079d41ebe5
 set - Create or replace one secret value from stdin or a file
 
 In an interactive terminal, omitting an input option securely prompts with terminal echo disabled.
 --stdin and --file remain deterministic automation paths. Secret values are never accepted as
-command-line arguments or printed.
+command-line arguments or printed. An optional --category stores a non-secret label with this value.
 
 Usage:
-  baha app secret set [NAME] KEY [--stdin | --file PATH]
+  baha app secret set [NAME] KEY [--stdin | --file PATH] [--category CATEGORY]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output

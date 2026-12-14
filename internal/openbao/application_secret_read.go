@@ -12,35 +12,49 @@ import (
 // must already be authorized for the owning application; OpenBao credentials
 // further confine the read to that application's namespace.
 func GetApplicationSecret(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath, key string) ([]byte, error) {
+	value, _, err := GetApplicationSecretWithCategory(ctx, executor, files, identity, credentialsPath, key)
+	return value, err
+}
+
+// GetApplicationSecretWithCategory reads the value and category from the same KV version.
+func GetApplicationSecretWithCategory(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath, key string) ([]byte, string, error) {
+	document, err := getApplicationSecretDocument(ctx, executor, files, identity, credentialsPath, key)
+	if err != nil {
+		return nil, "", err
+	}
+	return []byte(document.Value), document.Category, nil
+}
+
+func getApplicationSecretDocument(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath, key string) (applicationSecretDocument, error) {
 	if err := validateApplicationSecretKey(key); err != nil {
-		return nil, err
+		return applicationSecretDocument{}, err
 	}
 	if err := InspectApplicationScope(ctx, executor, files, identity, credentialsPath); err != nil {
-		return nil, err
+		return applicationSecretDocument{}, err
 	}
 	credentials, err := loadApplicationCredentials(credentialsPath)
 	if err != nil {
-		return nil, err
+		return applicationSecretDocument{}, err
 	}
 	token, err := loginApplication(ctx, executor, files, credentials)
 	if err != nil {
-		return nil, err
+		return applicationSecretDocument{}, err
 	}
 	keys, err := listApplicationSecretKeysWithToken(ctx, executor, files, token, identity)
 	if err != nil {
-		return nil, err
+		return applicationSecretDocument{}, err
 	}
 	if !containsApplicationSecretKey(keys, key) {
-		return nil, ErrApplicationSecretNotFound
+		return applicationSecretDocument{}, ErrApplicationSecretNotFound
 	}
-	value, err := readApplicationSecretValue(ctx, executor, files, token, applicationSecretKeyPath(identity, key))
+	document, err := readApplicationSecretDocument(ctx, executor, files, token, applicationSecretKeyPath(identity, key))
 	if err != nil {
-		return nil, errors.New("read application secret from OpenBao failed")
+		return applicationSecretDocument{}, errors.New("read application secret from OpenBao failed")
 	}
-	if len(value) == 0 {
-		return nil, errors.New("application secret value is empty")
+	if len(document.Value) == 0 {
+		return applicationSecretDocument{}, errors.New("application secret value is empty")
 	}
-	return value, nil
+	return document, nil
 }
 
 func GetApplicationSecrets(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string, keys []string) (map[string][]byte, error) {

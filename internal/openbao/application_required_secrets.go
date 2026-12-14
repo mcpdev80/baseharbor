@@ -16,6 +16,7 @@ type RequiredSecretStatus struct {
 	Present   bool
 	Usable    bool
 	Generated bool
+	Category  string
 }
 
 func InspectRequiredApplicationSecrets(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string, required []string) ([]RequiredSecretStatus, error) {
@@ -48,7 +49,7 @@ func InspectRequiredApplicationSecrets(ctx context.Context, executor Executor, f
 			presentRequired = append(presentRequired, name)
 		}
 	}
-	values, readErr := readApplicationSecretValues(ctx, executor, files, token, identity, presentRequired)
+	values, readErr := readApplicationSecretDocuments(ctx, executor, files, token, identity, presentRequired)
 	if readErr != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -64,7 +65,9 @@ func InspectRequiredApplicationSecrets(ctx context.Context, executor Executor, f
 			continue
 		}
 		status.Present = true
-		_, status.Usable = values[name]
+		document, usable := values[name]
+		status.Usable = usable
+		status.Category = document.Category
 		statuses = append(statuses, status)
 	}
 	return statuses, nil

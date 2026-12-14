@@ -50,8 +50,8 @@ Find exact options with `baha COMMAND --help`. [Global options](global-options.m
 | `baha app runtime-identity rotate` | Rotate the application runtime credential | `baha app runtime-identity rotate [NAME] [--yes]` | [↗](applications.md) |
 | `baha app secret` | Manage application secret values without printing them | `baha app secret <command> [options]` | [↗](applications.md) |
 | `baha app secret delete` | Permanently delete one secret and all of its KV versions | `baha app secret delete [NAME] KEY [--yes]` | [↗](applications.md) |
-| `baha app secret list` | List secret key names without values | `baha app secret list [NAME]` | [↗](applications.md) |
-| `baha app secret set` | Create or replace one secret value from stdin or a file | `baha app secret set [NAME] KEY [--stdin \| --file PATH]` | [↗](applications.md) |
+| `baha app secret list` | List managed secrets with values masked by default | `baha app secret list [NAME] [--key KEY] [--reveal]` | [↗](applications.md) |
+| `baha app secret set` | Create or replace one secret value from stdin or a file | `baha app secret set [NAME] KEY [--stdin \| --file PATH] [--category CATEGORY]` | [↗](applications.md) |
 | `baha app secret tls-set` | Validate and store a TLS certificate chain and private key | `baha app secret tls-set [NAME] --cert-file PATH --key-file PATH [--chain-file PATH]` | [↗](applications.md) |
 | `baha app secure-profile` | Encrypt explicitly selected local credentials into a password-locked export | `baha app secure-profile export [NAME] --password-file FILE --output FILE` | [↗](applications.md) |
 | `baha app secure-profile export` | Encrypt selected local credentials into a password-locked export file | `baha app secure-profile export [NAME] --password-file FILE [--output FILE]` | [↗](applications.md) |

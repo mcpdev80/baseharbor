@@ -11,7 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/evidence"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 )
 
 func TestParseSecretSetArgsSupportsInteractiveOrExplicitInput(t *testing.T) {
@@ -165,5 +169,82 @@ func TestReadSecretSetValueInteractiveNoInputRequiresExplicitSource(t *testing.T
 	var usage *cli.UsageError
 	if !errors.As(err, &usage) || !strings.Contains(usage.Hint, "--stdin") {
 		t.Fatalf("expected --stdin remediation hint, got %#v", err)
+	}
+}
+
+func TestParseSecretListArgsKeepsApplicationAndSecretSelectionDistinct(t *testing.T) {
+	name, key, reveal, err := parseSecretListArgs([]string{"example", "--key", "API_TOKEN", "--reveal"})
+	if err != nil || name != "example" || key != "API_TOKEN" || !reveal {
+		t.Fatalf("unexpected selection: name=%q key=%q reveal=%t err=%v", name, key, reveal, err)
+	}
+	for _, args := range [][]string{{"--key"}, {"--key="}, {"--key", "--reveal"}, {"--key=a", "--key=b"}, {"one", "two"}} {
+		if _, _, _, err := parseSecretListArgs(args); err == nil {
+			t.Errorf("should reject ambiguous or invalid selection %q", args)
+		}
+	}
+}
+
+func TestAppSecretListRefusesRevealBeforeResolvingApplicationOnNonterminalOutput(t *testing.T) {
+	for _, args := range [][]string{{"--reveal"}, {"--reveal", "--json"}} {
+		command := appSecretCommand(application.Store{})
+		var list *cli.Command
+		for _, child := range command.Children {
+			if child.Name == "list" {
+				list = child
+				break
+			}
+		}
+		if list == nil {
+			t.Fatal("secret list command is missing")
+		}
+		var out, diagnostics bytes.Buffer
+		err := list.Run(t.Context(), args, &out, &diagnostics)
+		if err == nil || !strings.Contains(err.Error(), "interactive terminal output") || out.Len() != 0 {
+			t.Fatalf("nonterminal reveal should fail without output: err=%v output=%q", err, out.String())
+		}
+	}
+}
+
+func TestSplitSecretSetCategoryPreservesArbitraryLabelAndInputFile(t *testing.T) {
+	category, filtered, err := splitSecretSetCategory([]string{"example", "API_TOKEN", "--category", "  operator defined type  ", "--file", "input"})
+	if err != nil || category != "  operator defined type  " || strings.Join(filtered, " ") != "example API_TOKEN --file input" {
+		t.Fatalf("unexpected category split: %q %q %v", category, filtered, err)
+	}
+	for _, args := range [][]string{{"--category"}, {"--category="}, {"--category=  "}, {"--category=a", "--category=b"}} {
+		if _, _, err := splitSecretSetCategory(args); err == nil {
+			t.Errorf("should reject invalid category flags %q", args)
+		}
+	}
+}
+
+func TestSetApplicationSecretRefusesForeignIssuerBeforeReadingInput(t *testing.T) {
+	target := configureTestTarget(t)
+	manifest := application.New("sample", "test", true, false, false)
+	if err := deployment.SetOperatorAuthForTargetEnvironment(target.Name, manifest.Environment, deployment.OperatorAuthEnvironmentConfig{
+		Provider: "external-oidc", Issuer: "https://issuer.test", ClientID: "operator",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	foreign := operatorauth.WithVerifiedTestOperatorPrincipal(t.Context(), operatorauth.TestPrincipal("https://foreign.test", "editor"))
+	resolved := resolvedApplication{Target: target, Manifest: manifest}
+	read := false
+	_, err := setApplicationSecretWithCategory(foreign, resolved, "API_TOKEN", "operator defined", func() ([]byte, error) {
+		read = true
+		return nil, errors.New("unverified input read")
+	})
+	if err == nil || !strings.Contains(err.Error(), "configured issuer") || read {
+		t.Fatalf("secret set did not stop at the scoped issuer check: %v, input read = %t", err, read)
+	}
+	root, err := deployment.TargetStateRoot(target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := evidence.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Outcome != "denial" || events[0].AuthorizationResult != "deny" ||
+		events[0].Operation != "secret.set" || events[0].Actor.Issuer != "https://foreign.test" {
+		t.Fatalf("issuer refusal was not recorded as a set denial: %+v", events)
 	}
 }
