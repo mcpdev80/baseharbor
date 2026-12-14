@@ -547,22 +547,38 @@ jobs:
       run: |
         set -euo pipefail
         exec > >(tee "$RUNNER_TEMP/gate-output.log") 2>&1
+        run_provider_tests() {
+          local package="$1"
+          shift
+          local pattern name log="$RUNNER_TEMP/provider-test.log"
+          printf -v pattern '%s|' "$@"
+          go test -p 1 "$package" -count=1 -run "^(${pattern%|})$" -v | tee "$log"
+          for name in "$@"; do
+            if ! grep -Eq "^--- PASS: ${name}([[:space:]]|$)" "$log"; then
+              echo "Required provider test did not pass: $name" >&2
+              return 1
+            fi
+          done
+        }
         case "$GATE" in
           rabbitmq-runtime)
             BASEHARBOR_RABBITMQ_ACCEPTANCE=1 \
             BASEHARBOR_RABBITMQ_UI_ACCEPTANCE=1 \
             BASEHARBOR_RABBITMQ_HA_ACCEPTANCE=1 \
-              go test -p 1 ./internal/application -count=1 -run '^(TestRabbitMQRuntimeSemanticAcceptanceInCI|TestRabbitMQManagementUIRuntimeAcceptanceInCI|TestRabbitMQHARuntimeFailoverAcceptanceInCI)' -v
+              run_provider_tests ./internal/application TestRabbitMQRuntimeSemanticAcceptanceInCI \
+                TestRabbitMQManagementUIRuntimeAcceptanceInCI TestRabbitMQHARuntimeFailoverAcceptanceInCI
             ;;
           mongodb-runtime)
             BASEHARBOR_MONGODB_ACCEPTANCE=1 \
             BASEHARBOR_MONGODB_UI_ACCEPTANCE=1 \
-              go test -p 1 ./internal/application -count=1 -run '^(TestMongoDBRuntimeSemanticAcceptanceInCI|TestMongoDBManagementUIRuntimeAcceptanceInCI)$' -v
+              run_provider_tests ./internal/application TestMongoDBRuntimeSemanticAcceptanceInCI \
+                TestMongoDBManagementUIRuntimeAcceptanceInCI
             ;;
           durable-key-value)
             BASEHARBOR_VALKEY_UI_ACCEPTANCE=1 \
             BASEHARBOR_VALKEY_HA_ACCEPTANCE=1 \
-              go test -p 1 ./internal/application -count=1 -run '^(TestDurableKeyValueRuntimeUsesPersistentValkeyAndWriteReadVerification|TestDurableValkeyManagementUIRuntimeAcceptanceInCI|TestValkeyHARuntimeFailoverAcceptanceInCI)' -v
+              run_provider_tests ./internal/application TestDurableKeyValueRuntimeUsesPersistentValkeyAndWriteReadVerification \
+                TestDurableValkeyManagementUIRuntimeAcceptanceInCI TestValkeyHARuntimeFailoverAcceptanceInCI
             ;;
           control-plane-recovery)
             BASEHARBOR_RUNTIME_RESTART_ACCEPTANCE=true \
@@ -577,11 +593,11 @@ jobs:
             ;;
           loki-runtime)
             BASEHARBOR_LOGS_INTEGRATION=1 \
-              go test -p 1 ./internal/logs -count=1 -run '^TestManagedLokiIngestsRealComposeWorkloadLogs$' -v
+              run_provider_tests ./internal/logs TestManagedLokiIngestsRealComposeWorkloadLogs
             ;;
           tempo-runtime)
             BASEHARBOR_TRACES_INTEGRATION=1 \
-              go test -p 1 ./internal/traces -count=1 -run '^TestManagedTempoReceivesVerificationTraceThroughCollector$' -v
+              run_provider_tests ./internal/traces TestManagedTempoReceivesVerificationTraceThroughCollector
             ;;
           *)
             echo "Unsupported provider integration gate: $GATE" >&2

@@ -98,6 +98,25 @@ class RuntimeReuseTests(unittest.TestCase):
                         result = subprocess.run(["bash", "-c", script], env=env, capture_output=True)
                         self.assertNotEqual(result.returncode, 0)
 
+    def test_candidate_provider_gate_rejects_a_skipped_required_test(self):
+        root = Path(__file__).resolve().parent.parent
+        workflow = (root / ".github/workflows/pre-release-runtime-suite.yml").read_text()
+        step = workflow.split("    - name: Run provider integration gate\n", 1)[1]
+        script = textwrap.dedent(step.split("\n    - name:", 1)[0].split("      run: |\n", 1)[1])
+        fake_go = """
+go() {
+    printf '%s\n' '--- PASS: TestRabbitMQRuntimeSemanticAcceptanceInCI (0.01s)' \
+        '--- PASS: TestRabbitMQManagementUIRuntimeAcceptanceInCI (0.01s)' \
+        "--- ${HA_OUTCOME}: TestRabbitMQHARuntimeFailoverAcceptanceInCI (0.01s)"
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            for outcome in ("PASS", "SKIP"):
+                with self.subTest(outcome=outcome):
+                    env = {"GATE": "rabbitmq-runtime", "RUNNER_TEMP": directory, "HA_OUTCOME": outcome}
+                    result = subprocess.run(["bash", "-c", fake_go + script], env=env, capture_output=True)
+                    self.assertEqual(result.returncode == 0, outcome == "PASS", result.stderr)
+
     def decide(self, **overrides):
         values = dict(
             job_ok=True, manifest=MANIFEST, run_id=123, tag="v0.4.27",
