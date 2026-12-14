@@ -211,12 +211,6 @@
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
       ]
-    },
-    {
-      "path": "cmd/baha/app_repository_identity.go",
-      "surfaces": [
-        "workstation.onboarding"
-      ]
     }
   ]
 }
