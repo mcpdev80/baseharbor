@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,20 +27,27 @@ func accessTestChild(t *testing.T, root *cli.Command, name string) *cli.Command 
 func TestAccessCommandsAreDistinctFromCoreLoginAndNodeConnect(t *testing.T) {
 	root := rootCommand()
 	access := accessTestChild(t, root, "access")
+	grant := accessTestChild(t, access, "grant")
 	for _, path := range []string{"login", "target", "node"} {
 		accessTestChild(t, root, path)
 	}
-	for _, operation := range []string{"assign", "offboard"} {
-		cmd := accessTestChild(t, access, operation)
-		if cmd.Run == nil {
-			t.Fatalf("access %s must have executable validation", operation)
+	for _, operation := range []struct{ canonical, legacy string }{
+		{canonical: "assign", legacy: "assign"},
+		{canonical: "remove", legacy: "offboard"},
+	} {
+		if accessTestChild(t, access, operation.legacy).Run == nil || accessTestChild(t, grant, operation.canonical).Run == nil {
+			t.Fatalf("access grant %s and access %s must have executable validation", operation.canonical, operation.legacy)
+		}
+		args := []string{"access", "grant", operation.canonical, "alice"}
+		if got := legacyCLIArguments(root, args); !slices.Equal(got, []string{"access", operation.legacy, "alice"}) {
+			t.Fatalf("access grant %s resolved to %q", operation.canonical, got)
 		}
 	}
-	for _, child := range access.Children {
+	for _, child := range grant.Children {
 		switch child.Name {
-		case "assign", "offboard":
+		case "assign", "remove":
 		default:
-			t.Fatalf("unexpected access subcommand %q; Core connection belongs to login/target/node", child.Name)
+			t.Fatalf("unexpected access grant subcommand %q; Core connection belongs to login/target/node", child.Name)
 		}
 	}
 }
