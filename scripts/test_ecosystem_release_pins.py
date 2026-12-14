@@ -489,6 +489,7 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
             script.write_text(step_run)
             completed = subprocess.run(
                 ['bash', str(script)],
+                cwd=pathlib.Path(__file__).resolve().parents[1],
                 env={**os.environ,
                      'RUNNER_TEMP': str(runner_temp),
                      'GITHUB_OUTPUT': str(root / 'output.txt'),
