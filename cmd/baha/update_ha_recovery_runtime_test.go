@@ -65,13 +65,12 @@ func runCoreHARecoveryAcceptance(t *testing.T, cutover bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	containers, err := rt.ListRuntimeContainers(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range containers {
-		if c.Project == targetRuntimeProjectName(target) {
-			t.Fatal("refusing existing Core project")
+	project := targetRuntimeProjectName(target)
+	projects := []string{project + "-dcs-recovery", project}
+	for _, ownedProject := range projects {
+		resources, err := rt.ListOwnedProjectResources(ctx, ownedProject)
+		if err != nil || len(resources) != 0 {
+			t.Fatalf("refusing nonempty or unverified HA fixture project %q: %v", ownedProject, err)
 		}
 	}
 	defer func() {
@@ -80,8 +79,24 @@ func runCoreHARecoveryAcceptance(t *testing.T, cutover bool) {
 		if t.Failed() {
 			logCoreBootstrapFailure(t, rt, target.Name, engine)
 		}
-		if err := approvedNativeFixtureCleanup(t, testOperatorContext(cleanupCtx), &bytes.Buffer{}); err != nil {
-			t.Errorf("HA fixture cleanup: %v", err)
+		// The recovery fixture owns these initially empty, isolated projects.
+		// Clean their native resources after the rollback assertions. Full
+		// installation destroy remains guarded by its production owner plan.
+		for _, ownedProject := range projects {
+			resources, err := rt.ListOwnedProjectResources(cleanupCtx, ownedProject)
+			if err != nil {
+				t.Errorf("inventory HA fixture project %q: %v", ownedProject, err)
+				continue
+			}
+			if len(resources) != 0 {
+				if err := rt.DestroyOwnedProjectResources(cleanupCtx, ownedProject, resources); err != nil {
+					t.Errorf("clean HA fixture project %q: %v", ownedProject, err)
+					continue
+				}
+			}
+			if leftover, err := rt.ListOwnedProjectResources(cleanupCtx, ownedProject); err != nil || len(leftover) != 0 {
+				t.Errorf("verify clean HA fixture project %q: resources=%d, error=%v", ownedProject, len(leftover), err)
+			}
 		}
 	}()
 	pgPort, err := selectControlPlanePort(&bytes.Buffer{}, "PostgreSQL", "--postgres-port", 0, bhruntime.DefaultPostgresPort, 15432)
