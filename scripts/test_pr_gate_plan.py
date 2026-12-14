@@ -94,6 +94,45 @@ class ExactCLIAttachmentCoverageTest(unittest.TestCase):
                 {**identities, 'integration_sha': altered}, statuses, repository))
 
 
+class ExactStaticDemoFixtureCoverageTest(unittest.TestCase):
+    def test_exact_fixture_files_required_and_raw_blob_changes_rejected(self):
+        repository = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        git_init(repository)
+        files = list(planner.STATIC_DEMO_FIXTURE_PATCH)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repository), *args], text=True).strip()
+
+        for path in files:
+            fixture = repository / path
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            fixture.write_text("before fixture change\n")
+        git("add", ".")
+        git("commit", "-qm", "Fixture base")
+        base = git("rev-parse", "HEAD")
+        for path in files:
+            (repository / path).write_text("exact fixture change\n")
+        git("add", ".")
+        git("commit", "-qm", "Exact fixture patch")
+        head = git("rev-parse", "HEAD")
+        patch_ids = {
+            path: (git("rev-parse", f"{base}:{path}"), git("rev-parse", f"{head}:{path}"))
+            for path in files
+        }
+        identities = {"target_base_sha": base, "integration_sha": head, "broad_required": False}
+        statuses = dict.fromkeys(files, "modified")
+        with patch.object(planner, "STATIC_DEMO_FIXTURE_PATCH", patch_ids):
+            self.assertTrue(planner.exact_static_demo_fixture_patch(identities, statuses, repository))
+            self.assertFalse(planner.exact_static_demo_fixture_patch(
+                identities, {**statuses, "cmd/baha/unrelated.go": "modified"}, repository))
+            (repository / "cmd/baha/mcp.go").write_text("different MCP registration\n")
+            git("add", ".")
+            git("commit", "-qm", "Different MCP change")
+            different = git("rev-parse", "HEAD")
+            self.assertFalse(planner.exact_static_demo_fixture_patch(
+                {**identities, "integration_sha": different}, statuses, repository))
+
+
 def git_rev_parse(root, ref):
     result = subprocess.run(['git', '-C', str(root), 'rev-parse', ref],
                             text=True, capture_output=True)
