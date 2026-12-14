@@ -362,7 +362,9 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         for broken in ('wrong_candidate_sha', 'wrong_version', 'no_binary_layer',
                        'unpacked_binary_layer', 'mismatched_binary',
                        'missing_provenance', 'wrong_subject', 'wrong_provenance_commit',
-                       'wrong_provenance_revision'):
+                       'wrong_provenance_revision', 'extra_runtime_platform',
+                       'unbound_runtime_config', 'unbound_runtime_layer',
+                       'mismatched_config_platform'):
             with self.subTest(broken=broken):
                 self._assert_oci_step(broken, expect_success=False)
 
@@ -419,7 +421,8 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
             revision = 'decafbad' * 5 if broken == 'wrong_candidate_sha' else candidate_sha
             label_version = '9.9.9' if broken == 'wrong_version' else version
             # A genuine OCI image config: it has rootfs.diff_ids and NO layers.
-            config = {'architecture': arch, 'os': 'linux',
+            config_arch = 'arm64' if broken == 'mismatched_config_platform' else arch
+            config = {'architecture': config_arch, 'os': 'linux',
                       'rootfs': {'type': 'layers', 'diff_ids': [base_digest]},
                       'config': {'Labels': {
                           'org.opencontainers.image.revision': revision,
@@ -451,13 +454,31 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
                 }}}},
             }
             provenance = write(f'provenance-{arch}.json', json.dumps(statement).encode())
+            attestation_config = write('attestation-config.json', b'{}')
             attestation = write(f'attestation-{arch}.json', json.dumps({
+                'config': {'digest': attestation_config},
                 'layers': [{'digest': provenance}],
             }).encode())
-            manifests.append({'digest': attestation, 'annotations': {
-                'vnd.docker.reference.type': 'attestation-manifest',
-                'vnd.docker.reference.digest': manifest_digest,
-            }})
+            manifests.append({
+                'digest': attestation,
+                'platform': {'os': 'unknown', 'architecture': 'unknown'},
+                'annotations': {
+                    'vnd.docker.reference.type': 'attestation-manifest',
+                    'vnd.docker.reference.digest': manifest_digest,
+                },
+            })
+        if broken == 'extra_runtime_platform':
+            manifests.append({
+                'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+                'digest': manifest_digest,
+                'platform': {'os': 'windows', 'architecture': 'arm64'},
+            })
+        if broken == 'unbound_runtime_config':
+            config_blob = blobs / config_digest.split(':', 1)[1]
+            config_blob.write_bytes(config_blob.read_bytes() + b'\n')
+        if broken == 'unbound_runtime_layer':
+            layer_blob = blobs / base_digest.split(':', 1)[1]
+            layer_blob.write_bytes(layer_blob.read_bytes() + b'unbound bytes')
         image_index = {'schemaVersion': 2, 'manifests': manifests}
         image_digest = write('image-index.json', json.dumps(image_index).encode())
         (stage / 'index.json').write_text(json.dumps({'schemaVersion': 2, 'manifests': [{

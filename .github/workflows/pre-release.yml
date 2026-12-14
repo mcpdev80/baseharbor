@@ -692,11 +692,11 @@ jobs:
         stage="$RUNNER_TEMP/release-runtime-oci"
         rm -rf "$stage"
         mkdir -p "$stage"
-        tar -xf "$archive" -C "$stage"
         archive_sha256="$(sha256sum "$archive" | cut -d' ' -f1)"
         provenance="$(python3 scripts/verify-release-buildkit-provenance.py "$archive" "$CANDIDATE_SHA")"
         index_digest="$(jq -er .index_digest <<< "$provenance")"
         [[ "$archive_sha256" =~ ^[0-9a-f]{64}$ && "$index_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+        tar -xf "$archive" -C "$stage"
         if [[ -f "$stage/blobs/sha256/${index_digest#sha256:}" ]]; then
           cp "$stage/blobs/sha256/${index_digest#sha256:}" "$RUNNER_TEMP/qualified-oci-index.json"
         else
