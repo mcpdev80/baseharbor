@@ -4,6 +4,7 @@ set -euo pipefail
 REPOSITORY="${BASEHARBOR_REPOSITORY:-mcpdev80/baseharbor}"
 VERSION="${1:-${BASEHARBOR_VERSION:-latest}}"
 INSTALL_DIR="${BASEHARBOR_INSTALL_DIR:-${HOME:-}/.local/bin}"
+MAN_DIR="${BASEHARBOR_MAN_DIR:-$(dirname -- "$INSTALL_DIR")/share/man/man1}"
 
 fail() {
   printf 'error: %s\n' "$*" >&2
@@ -63,6 +64,12 @@ tar -xzf "$tmp/$archive" -C "$tmp/extract"
 
 mkdir -p "$INSTALL_DIR"
 install -m 0755 "$tmp/extract/baha" "$INSTALL_DIR/baha"
+
+if [ -f "$tmp/extract/baha.1" ]; then
+  install -d -- "$MAN_DIR"
+  install -m 0644 -- "$tmp/extract/baha.1" "$MAN_DIR/baha.1"
+  printf 'Installed the manual to %s\n' "$MAN_DIR/baha.1"
+fi
 
 printf 'Installed BaseHarbor to %s\n' "$INSTALL_DIR/baha"
 "$INSTALL_DIR/baha" version
