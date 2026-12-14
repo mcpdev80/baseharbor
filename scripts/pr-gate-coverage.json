@@ -707,6 +707,15 @@
       ]
     },
     {
+      "id": "workstation.checkout-attachment",
+      "path": "cmd/baha/app_repository_identity.go",
+      "surfaces": [
+        "workstation.onboarding",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "workstation.operator-api-runbook",
       "path": "docs/how-to/operator-api.md",
       "surfaces": [
@@ -5301,6 +5310,7 @@
       ],
       "source_components": [
         "workstation.onboarding-tests",
+        "workstation.checkout-attachment",
         "workstation.operator-api-runbook",
         "workstation.remote-workstation-runbook",
         "workstation.onboarding-contract"
@@ -5315,6 +5325,7 @@
       ],
       "source_components": [
         "workstation.onboarding-tests",
+        "workstation.checkout-attachment",
         "workstation.operator-api-runbook",
         "workstation.remote-workstation-runbook",
         "workstation.onboarding-contract"
