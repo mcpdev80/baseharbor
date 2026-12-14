@@ -8,14 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.4.28]
 
-Candidate release section; promoted date recorded when v0.4.28 is published rather than a mid-development commit date.
-
 ### Added
 
+- Environment identity commands `baha env new`, `baha env show` and `baha env edit`, plus `baha app setup env` for application environment settings. Renaming preserves the environment ID.
+- Validated certificate and private-key import with `baha app secret tls-set`. BaseHarbor verifies the pair before writing it to OpenBao.
 - Optional Perses visualization surface for the v0.4.28 release. Perses is a provider-owned, dashboard-as-code surface, not an application capability and is not part of the required Core bundle. The Perses provider pin v0.55.1 (image `persesdev/perses:v0.55.1`) is separate from BaseHarbor’s own release version. The status reports `not_configured` for an unselected surface, `configured_unverified` when selection is valid but a live check has not verified it, and `verified` after successful live verification.
 
 ### Fixed
 
+- Mixed Compose discovery distinguishes PostgreSQL with pgvector, MongoDB and S3-compatible usage while keeping scraper services in the workload.
 - Configuration loading now reports an error when the configured state root contains BaseHarbor data but its resolved config is missing or invalid, instead of silently continuing with implicit defaults. A genuinely empty first-run root still uses the default configuration.
 - Target selection follows the explicit `BASEHARBOR_STATE_DIR` and migrates legacy selection state into private user storage after validating ownership.
 - Registered the Keycloak native OpenMetrics signal when application-provider metrics collection is enabled, so observability consumers can evaluate identity-dashboard eligibility against the real signal.
