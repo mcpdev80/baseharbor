@@ -124,6 +124,34 @@ baha init my-app \
   --workload-component worker
 ```
 
+### `baha app pull`
+
+`baha app pull` ist der vereinheitlichte geführte Pfad, um die Source einer
+Git-basierten Application zu aktualisieren. Er wählt Repository- oder lokale
+Quellen per Komponente mit `-c COMPONENT[,COMPONENT...]` und zieht jede
+gewählte Quelle als strikten Fast-Forward zu ihrem Upstream. Der Working-Tree
+muss sauber sein: eine unreine, voraus oder divergierte Quelle blockiert nur
+diese Quelle, ohne die anderen zu berühren. `--check` zeigt den Pull-Plan an,
+ohne die Quelle zu verändern, und `--up` startet die Application über dieselbe
+Operation wie `baha app up`, erst nachdem alle gewählten Quellen erfolgreich
+gepullt wurden.
+
+```bash
+baha app pull --up
+baha app pull -c api --check
+```
+
+Im Nichtinteraktiven behandelt `baha app pull` einen Blocker als handlungsleitende
+Fehlermeldung statt als Prompt, und der Befehl gibt niemals Geheimwerte aus.
+
+`baha app pull` ersetzt das alte `baha workspace update`. Beide verwenden natives
+Git und aktualisieren saubere Branches mit konfiguriertem Upstream nur, wenn ein
+strikter Fast-Forward möglich ist; `baha workspace update` arbeitet auf der
+Workspace-Zuordnung, während `baha app pull` das Git-Repository der Application
+als Ganzes zieht. Ihr Fast-Forward-Verhalten ist dasselbe: BaseHarbor stashst
+nichts, resetet nichts, wechselt keine Branches, rebast nichts, verschmilzt
+keine divergente Historie und löst keine Konflikte.
+
 Das Scaffold deklariert SQL/Cache, ergänzt Go-Clients und Runtime-Bindungsnamen. Fachliche Endpunkte und Tabellen ergänzt du selbst. Nach `baha up` zeigen `baha app logs app` die Logs und `baha app env --format json` maskierte Bindungen.
 
 Bei vorhandenem Repository beginnst du dort mit `baha inspect .`, danach `baha init`; kein zweites Scaffold über vorhandene Dateien schreiben.

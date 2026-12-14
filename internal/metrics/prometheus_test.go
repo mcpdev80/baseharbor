@@ -70,6 +70,7 @@ func TestProviderFilesUsePinnedPrometheusAndHardenedSharedNetwork(t *testing.T) 
 		"cap_drop:",
 		"- ALL",
 		"no-new-privileges:true",
+		ProviderRetentionFlag,
 		"name: " + strconv.Quote(application.MetricsProviderNetworkName(m)),
 		"name: " + strconv.Quote("baseharbor-prometheus-data"),
 	} {

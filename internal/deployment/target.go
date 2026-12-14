@@ -92,6 +92,7 @@ type TargetDefinition struct {
 	Scope            string                                   `yaml:"scope,omitempty" json:"scope,omitempty"`
 	OpenBao          OpenBaoTargetConfig                      `yaml:"openbao,omitempty" json:"openbao,omitempty"`
 	OperatorAuth     map[string]OperatorAuthEnvironmentConfig `yaml:"operator-auth,omitempty" json:"operator_auth,omitempty"`
+	EnvironmentAudit *bool                                    `yaml:"environment-audit,omitempty" json:"environment_audit,omitempty"`
 	DeploymentPolicy *TargetDeploymentPolicy                  `yaml:"deployment-policy,omitempty" json:"deployment_policy,omitempty"`
 }
 

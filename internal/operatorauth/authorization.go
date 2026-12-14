@@ -111,6 +111,7 @@ type OperationContext = machine.OperationContext
 type AuthorizationRequest struct {
 	Operation           machine.Operation
 	Context             OperationContext
+	TargetTenantID      string
 	EnvironmentID       string
 	TargetEnvironmentID string
 	ApplicationID       string
@@ -135,8 +136,8 @@ func AuthorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 
 // AuthorizeMachineOperationWithLocalGrant applies the same policy as
 // AuthorizeMachineOperation, with an opaque grant for the local-runtime path.
-// The grant type is intentionally unexported: callers can only pass a value
-// returned by CheckLocalRuntimeGrant.
+// The grant types are unexported and issued by the runtime and environment
+// grant checks for their respective operation scopes.
 func AuthorizeMachineOperationWithLocalGrant(ctx context.Context, request AuthorizationRequest, grant LocalOperationGrant) (AuthorizationDecision, error) {
 	return authorizeMachineOperation(ctx, request, grant, true)
 }
@@ -154,6 +155,7 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 			Environment: strings.ToLower(strings.TrimSpace(request.Context.Environment)),
 			Target:      strings.TrimSpace(request.Context.Target),
 			Workspace:   strings.TrimSpace(request.Context.Workspace),
+			Resource:    strings.TrimSpace(request.Context.Resource),
 		},
 	}
 
@@ -212,6 +214,7 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 		}
 		permission := machineOperationPermission(operation.Safety)
 		if strings.TrimSpace(tenant.TenantID) == "" || strings.TrimSpace(tenant.ExternalIdentityID) == "" ||
+			(request.TargetTenantID != "" && request.TargetTenantID != tenant.TenantID) ||
 			!authorization.NewService().Allowed(tenant.Roles, permission) {
 			decision.ReasonCode = "tenant_permission_denied"
 			decision.Reason = "The resolved tenant membership does not permit this machine operation."
@@ -253,7 +256,8 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 			Methods: append([]string(nil), principal.Methods...),
 		}
 		permission := machineOperationPermission(operation.Safety)
-		if !authorization.NewService().Allowed(resolved.Roles, permission) {
+		if (request.TargetTenantID != "" && request.TargetTenantID != resolved.TenantID) ||
+			!authorization.NewService().Allowed(resolved.Roles, permission) {
 			decision.ReasonCode = "tenant_permission_denied"
 			decision.Reason = "The claim-based tenant membership does not permit this machine operation."
 			setAuthorizationDecision(ctx, decision)
@@ -267,7 +271,7 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 		setAuthorizationDecision(ctx, decision)
 		return decision, nil
 	}
-	if !ok && grantValid {
+	if !ok && grantValid && request.TargetTenantID == "" {
 		decision.Allowed = true
 		decision.Actor = MachineActorRef{Mode: "local-runtime", Subject: "local-runtime/" + decision.Context.Target}
 		setAuthorizationDecision(ctx, decision)

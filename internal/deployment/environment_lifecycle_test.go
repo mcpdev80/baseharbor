@@ -1,6 +1,8 @@
 package deployment
 
 import (
+	"errors"
+	"os"
 	"testing"
 )
 
@@ -181,5 +183,47 @@ func TestEditEnvironmentInvalidNameFails(t *testing.T) {
 	_, err = EditEnvironment(target, envName, invalidName)
 	if err == nil {
 		t.Fatal("expected error for invalid new name")
+	}
+}
+
+func TestEditEnvironmentMissingIdentityDoesNotCreateSourceOrDestination(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if _, err := EditEnvironment("test-target", "missing", "new-name"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("editing a missing environment should fail without allocation: %v", err)
+	}
+	for _, name := range []string{"missing", "new-name"} {
+		exists, err := EnvironmentStateExists("test-target", name)
+		if err != nil || exists {
+			t.Fatalf("missing edit wrote %q: exists=%t err=%v", name, exists, err)
+		}
+	}
+}
+
+func TestEditEnvironmentRejectsAReplacementIdentity(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const target = "test-target"
+	current, err := CreateEnvironment(target, "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, path, err := environmentStateRoot(target, "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := CreateEnvironment(target, "source")
+	if err != nil || replacement.Identity == current.Identity {
+		t.Fatalf("could not create fixture replacement: err=%v", err)
+	}
+	if _, err := renameEnvironment(target, "source", "new-name", current.Identity); !errors.Is(err, ErrEnvironmentBindingMismatch) {
+		t.Fatalf("rename accepted a different source identity: %v", err)
+	}
+	retained, err := ReadEnvironment(target, "source")
+	if err != nil || retained.Identity != replacement.Identity {
+		t.Fatalf("rejected rename changed the replacement identity: err=%v", err)
 	}
 }

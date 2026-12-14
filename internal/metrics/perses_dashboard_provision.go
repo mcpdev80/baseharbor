@@ -8,11 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
-	"github.com/mcpdev80/baseharbor/internal/observability"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 )
 
 // errorsIsNotExist is a local alias so the file reads os.IsNotExist-agnostic
@@ -82,7 +81,7 @@ const persesDashboardProvisioningFolder = "dashboards"
 // materializer writes beside (F1): the compose render (whose context dir is that
 // same runtime dir) mounts the whole provisioning tree, and the loader loads the
 // dashboards/ subfolder recursively.
-func persesDashboardProvisionForLifecycle(m application.Manifest, runtimeDir, namespace string) error {
+func persesDashboardProvisionForLifecycle(ctx context.Context, m application.Manifest, runtimeDir, namespace string) error {
 	root := datasourceProjectionRoot(runtimeDir)
 	// Fail-closed on the selection axis FIRST: a deselected surface must never
 	// leave a stale dashboard behind a re-selected Perses would load, so the
@@ -96,16 +95,37 @@ func persesDashboardProvisionForLifecycle(m application.Manifest, runtimeDir, na
 	// validation alone cannot promote it (the verified-only predicate in
 	// perses_selection.go stays untouched). The dashboards subfolder is removed
 	// so a previously-verified surface that now stands silent exports nothing.
-	status := persesBackendAnswersStatusWithProbe(context.Background(), m, persesBackendProbe())
+	//
+	// The probe resolves its authenticated provider HTTP client from THIS
+	// manifest (review 20cb0051 P1): a probe that cannot be resolved — no
+	// materialized Prometheus endpoint, no authorized client — is the SAME
+	// controlled unverified verdict the status path maps an endpoint error to
+	// (perses_backend_status.go): the projection is torn down and no dashboard
+	// is exported. It is never a nil-client probe that panics on the first
+	// panel query inside the production provision path.
+	probe, err := persesBackendProbe(m)
+	if err != nil {
+		return removePersesDashboardProjection(root)
+	}
+	status := persesBackendAnswersStatusWithProbe(ctx, m, probe)
 	if status == nil || *status != capability.PersesStatusVerified {
 		return removePersesDashboardProjection(root)
 	}
 	// The surface is verified: Prometheus dashboards use the probe result. The
-	// identity dashboard uses the manifest-scoped Keycloak source and its
-	// non-forgeable witness as its backend signal; it cannot inherit another
-	// target's metrics. Loki and Tempo remain ineligible because this probe does
-	// not establish signals for them.
-	witness := identitySelectionWitness(m)
+	// identity dashboard uses the same target-bound, non-forgeable witness as the
+	// status face; it cannot inherit another target's metrics. Loki and Tempo
+	// remain ineligible because this probe does not establish signals for them.
+	//
+	// The identity witness is fail-closed INDEPENDENT of the Prometheus
+	// dashboards (review PR #1855 MEDIUM): a namespace that cannot resolve a
+	// Target state root (empty on application.DefaultStore()) yields the zero
+	// witness — keycloak-identity stays excluded — while the Prometheus
+	// dashboards above remain unaffected instead of failing EnsureRuntime.
+	targetStateRoot, rootErr := deployment.TargetStateRoot(namespace)
+	witness := capability.NewIdentitySelectionWitness(false, false, false, false)
+	if rootErr == nil {
+		witness = identitySelectionWitness(ctx, m, targetStateRoot, namespace)
+	}
 	backendSignals := map[capability.DashboardBackend]bool{
 		capability.DashboardBackendPrometheus: true,
 		capability.DashboardBackendIdentity:   witness.NonForgeableAvailable(),
@@ -116,97 +136,41 @@ func persesDashboardProvisionForLifecycle(m application.Manifest, runtimeDir, na
 		// fail closed rather than export an unvalidated dashboard.
 		return err
 	}
-	return writePersesDashboardProjection(m, eligible, root)
+	return writePersesDashboardProjection(m, eligible, root, targetStateRoot, namespace)
 }
 
-// identitySelectionWitness builds the authoritative identity-selection witness
-// for the resolved manifest. Availability is DERIVED from real material only,
-// never a caller boolean: the identity provider is confirmed selected when the
-// manifest declares it, the Keycloak native metrics signal is present and pinned
-// to the current release when it is registered in the observability signal
-// registry, and the Target is authorized when a real Keycloak provider placement
-// exists for the deployment. Every missing flag fails closed to unavailable, so
-// keycloak-identity can never export without real evidence.
-// identitySelectionWitness is the lifecycle-visible seam to the identity
-// witness resolver of the metrics package. It defaults to the real resolver
-// (derived from real manifest + observability registry + provider placement);
-// tests override it with a stub so the export witness is deterministic.
-var identitySelectionWitness = func(m application.Manifest) capability.IdentitySelectionWitness {
-	selectionConfirmed := m.Services.Identity || m.Services.IdentityManagementUI
-	metricPresent, metricCurrent, targetAuthorized := false, false, false
-	if selectionConfirmed {
-		metricPresent, metricCurrent = keycloakMetricsSignalPresent(m)
-		targetAuthorized = keycloakTargetAuthorized(m)
-	}
-	return capability.NewIdentitySelectionWitness(selectionConfirmed, metricPresent, metricCurrent, targetAuthorized)
-}
-
-// keycloakMetricsSignalPresent reports whether a real Keycloak native metrics
-// signal is registered for this deployment (metric present) and pinned to the
-// current accepted Perses release (metric current). An absent registration is
-// the fail-closed "no real signal" verdict, so the identity dashboard stays
-// ineligible.
-//
-// The Keycloak realization registers its source as "keycloak:" + the actual
-// runtime project. Resolve that ID from the target-filtered registry rather
-// than reconstructing it from a different application-source naming scheme.
-func keycloakMetricsSignalPresent(m application.Manifest) (present, current bool) {
-	if strings.TrimSpace(m.Name) == "" {
-		return false, false
-	}
-	id := keycloakMetricsSourceID(m)
-	if id == "" {
-		return false, false
-	}
-	has, err := observability.RegistryHasSignal(id, capability.ProviderKeycloak, observability.SignalMetrics)
+// identitySelectionWitness is the lifecycle-visible seam to the target-bound
+// identity witness used by both dashboard export and status availability. It
+// defaults to the real resolver so the two paths cannot drift; tests override it
+// only to make an otherwise live backend deterministic. ctx bounds the
+// witness's live Prometheus query (review PR #1855 MAJOR 2).
+var identitySelectionWitness = func(ctx context.Context, m application.Manifest, targetStateRoot, targetName string) capability.IdentitySelectionWitness {
+	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
 	if err != nil {
-		return false, false
+		return capability.NewIdentitySelectionWitness(false, false, false, false)
 	}
-	if !has {
-		return false, false
-	}
-	// metric current: the pinned release is valid; an unpinned Perses release
-	// carries no real backend signal, so the identity dashboard stays
-	// ineligible (the verified-only predicate in perses_selection.go stays
-	// untouched). The pinned release is the manifest's single release, so
-	// manifest truth == pinned-release validity here.
-	return true, capability.ValidatePersesRelease(capability.PersesDefaultRelease) == nil
+	return identityDashboardWitnessAt(ctx, m, placement, targetStateRoot, targetName)
 }
 
-func keycloakMetricsSourceID(m application.Manifest) string {
+// keycloakMetricsSourceID resolves the Keycloak metrics source registered for
+// this exact Target through the same Target-bound resolver used by the identity
+// witness. The recorded target carries the canonical attribution;
+// keycloakScrapeTarget resolves it through the same dialable endpoint used by
+// file_sd projection.
+func keycloakMetricsSourceID(m application.Manifest, targetStateRoot, targetName string) string {
 	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
 	if err != nil {
 		return ""
 	}
-	sources, err := observability.ListMetrics(placement, []string{m.Name}, true, true, m.Environment)
-	if err != nil {
+	source, found, err := keycloakTargetMetricSource(m, placement, targetStateRoot, targetName)
+	if err != nil || !found {
 		return ""
 	}
-	var match *observability.MetricsSource
-	for _, source := range sources {
-		if source.Provider != capability.ProviderKeycloak || source.OwnerApplication != m.Name {
-			continue
-		}
-		if match != nil {
-			return ""
-		}
-		candidate := source
-		match = &candidate
-	}
-	if match == nil || match.Target != "keycloak:9000" || match.Path != "/metrics" {
+	target, ok := keycloakScrapeTarget(source.Target)
+	if !ok || target != "keycloak:9000" {
 		return ""
 	}
-	return match.ID
-}
-
-// keycloakTargetAuthorized reports whether a real Keycloak provider placement
-// exists for the deployment (the Target-authorization evidence of the witness).
-// A deployment with no resolved Keycloak placement carries no authorization, so
-// the witness fails closed. The resolution is the canonical single-call
-// application-side lookup, the SAME one the Keycloak realization uses.
-func keycloakTargetAuthorized(m application.Manifest) bool {
-	_, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
-	return err == nil
+	return source.ID
 }
 
 // removePersesDashboardProjection tears down the dashboards subfolder of a
@@ -225,7 +189,7 @@ func removePersesDashboardProjection(root string) error {
 // key so the loader resolves it by kind + name. It clears stale regular files of
 // the previous export first (the loader loads EVERY file, so two generations
 // must never coexist) and fails closed when the folder cannot be written.
-func writePersesDashboardProjection(m application.Manifest, eligible []string, root string) error {
+func writePersesDashboardProjection(m application.Manifest, eligible []string, root, targetStateRoot, targetName string) error {
 	dir := filepath.Join(root, persesDatasourceProvisioningDir, persesDashboardProvisioningFolder)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create perses dashboard provisioning folder: %w", err)
@@ -256,13 +220,26 @@ func writePersesDashboardProjection(m application.Manifest, eligible []string, r
 		return err
 	}
 	for _, key := range eligible {
-		// The data/DB dashboards live in perses_dashboards.go (metrics
-		// same-package accessor). The Keycloak identity dashboard is built in
-		// THIS file (0428-181): its JSON content is identity-excluded from
-		// perses_dashboards.go by design, so a catalog lookup would miss it.
+		// The observability dashboards live in perses_dashboards.go. The
+		// Keycloak identity dashboard is built only in THIS file (0428-181);
+		// the capability catalog supplies its selection key, not a second
+		// dashboard definition.
 		entry := persesDashboardCatalog()[key]
 		if key == "keycloak-identity" {
-			entry.Dashboard = persesKeycloakIdentityDashboard(m)
+			// Fail-closed on the source identity BEFORE the export (review PR
+			// #1855 MEDIUM): an eligible key with no resolvable Target-bound
+			// Keycloak source would provision a query with an empty
+			// baseharbor_source selector, matching every deployment's series
+			// instead of this Target's. Abort the whole projection instead.
+			sourceID := keycloakMetricsSourceID(m, targetStateRoot, targetName)
+			if sourceID == "" {
+				return fmt.Errorf("perses keycloak-identity dashboard requires a target-bound Keycloak metrics source, but none resolved for target %q", targetName)
+			}
+			entry = PersesPanelCatalogEntry{
+				Key:       key,
+				Backend:   string(capability.ProviderKeycloak),
+				Dashboard: persesKeycloakIdentityDashboard(m, targetStateRoot, targetName),
+			}
 		}
 		raw, err := persesPanelJSON(entry)
 		if err != nil {
@@ -310,10 +287,15 @@ func writePersesDashboardFile(path string, data []byte) error {
 }
 
 // persesBackendProbe is the lifecycle-visible seam to the per-target Perses
-// backend probe of the metrics package. It defaults to the real HTTP series
-// probe; tests override it with a stub that answers "verified" (or not) without
-// a live backend, so the export gate is deterministic and probe-observable.
-var persesBackendProbe func() persesInfraProbe = realPersesBackendProbe
+// backend probe of the metrics package. It takes the resolved manifest because
+// the real probe must resolve the manifest's own materialized endpoint and
+// authenticated provider HTTP client (review 20cb0051 P1). It defaults to the
+// real HTTP series probe; tests override it with a stub that answers
+// "verified" (or not) without a live backend, so the export gate is
+// deterministic and probe-observable. A non-nil error is a controlled
+// probe-resolution failure: the lifecycle treats it exactly like an
+// unverified surface (tear the projection down, export nothing).
+var persesBackendProbe func(m application.Manifest) (persesInfraProbe, error) = realPersesBackendProbe
 
 // RegisterPersesDashboardProvisioner registers the metrics-side dashboard
 // provisioner with the application lifecycle seam (0428-181). It is called once
@@ -329,7 +311,7 @@ var persesBackendProbe func() persesInfraProbe = realPersesBackendProbe
 // for the latent seam split: two identically named persesDashboardProvisioner
 // atomic.Pointers used to live in the two packages, and the metrics init wrote
 // into the wrong one.
-func RegisterPersesDashboardProvisioner(fn func(m application.Manifest, runtimeDir, namespace string) error) {
+func RegisterPersesDashboardProvisioner(fn func(ctx context.Context, m application.Manifest, runtimeDir, namespace string) error) {
 	application.RegisterPersesDashboardProvisioner(fn)
 }
 
@@ -346,11 +328,27 @@ func datasourceProjectionRoot(runtimeDir string) string {
 	return filepath.Join(filepath.Dir(filepath.Clean(runtimeDir)), filepath.FromSlash(application.PersesDatasourceRelativeRoot))
 }
 
-// realPersesBackendProbe is the production per-target Perses backend probe: the
-// HTTP series probe over the package's management TLS client. It is the only
-// real probe this package runs, mirroring the datasource verify lane.
-func realPersesBackendProbe() persesInfraProbe {
-	return httpClientSeriesProbe{}
+// realPersesBackendProbe is the production per-target Perses backend probe:
+// the HTTP series probe over the manifest's OWN authenticated management TLS
+// client, resolved exactly like the status path (PersesBackendAnswersStatusNow
+// → persesPrometheusDatasourceEndpoint + providerHTTPClient; review 20cb0051
+// P1). The former zero-value httpClientSeriesProbe{} carried a NIL client: the
+// first panel query reached queryUp's client.Do and crashed the production
+// provision path (application.EnsureRuntime) with a nil-pointer dereference,
+// while the native test's stub probe hid that shape. Resolution failures
+// (unmaterialized endpoint, missing service-access identity) return a
+// controlled error the lifecycle maps to the unverified verdict — never a
+// panic, never an export.
+func realPersesBackendProbe(m application.Manifest) (persesInfraProbe, error) {
+	files, _, err := persesPrometheusDatasourceEndpoint(m)
+	if err != nil {
+		return nil, err
+	}
+	client, err := providerHTTPClient(m, files)
+	if err != nil {
+		return nil, err
+	}
+	return httpClientSeriesProbe{client: client}, nil
 }
 
 // persesKeycloakIdentityDashboard is the Perses-native dashboard that realises
@@ -366,7 +364,7 @@ func realPersesBackendProbe() persesInfraProbe {
 // The dashboard uses Keycloak's native HTTP request counter and filters it by
 // the manifest's registered Keycloak source ID. The per-target witness controls
 // whether the dashboard is exported. It writes no secret, credential or token.
-func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
+func persesKeycloakIdentityDashboard(m application.Manifest, targetStateRoot, targetName string) PersesDashboard {
 	return PersesDashboard{
 		Kind: PersesDashboardKind,
 		Metadata: PersesDashboardMetadata{
@@ -391,7 +389,7 @@ func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 								Plugin: PersesQueryPlugin{
 									Kind: PersesQueryPrometheus,
 									Spec: persesQueryPluginSpec(
-										keycloakIdentityRequestRateQuery(m),
+										keycloakIdentityRequestRateQuery(m, targetStateRoot, targetName),
 										PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: PersesDatasourceProvisioningResourceName},
 									),
 								},
@@ -416,8 +414,17 @@ func persesKeycloakIdentityDashboard(m application.Manifest) PersesDashboard {
 	}
 }
 
-func keycloakIdentityRequestRateQuery(m application.Manifest) string {
-	// Prometheus file_sd publishes this exact source ID as baseharbor_source,
-	// making the dashboard query specific to this app and environment.
-	return "sum(rate(http_server_requests_seconds_count{job=\"baseharbor-providers\",baseharbor_provider=\"keycloak\",baseharbor_source=" + strconv.Quote(keycloakMetricsSourceID(m)) + "}[5m]))"
+func keycloakIdentityRequestRateQuery(m application.Manifest, targetStateRoot, targetName string) string {
+	// Prometheus file_sd publishes this exact Target-bound source ID as
+	// baseharbor_source, so the dashboard query cannot select another deployment
+	// of the same application on a different Target.
+	return keycloakIdentityRequestRateQueryForSourceID(keycloakMetricsSourceID(m, targetStateRoot, targetName))
+}
+
+// keycloakIdentityRequestRateQueryForSourceID is the identity dashboard's exact
+// request-rate series query. The witness uses the same source-scoped query, so
+// MetricCurrent cannot be satisfied by an up scrape while the panel's counter
+// series is missing or empty.
+func keycloakIdentityRequestRateQueryForSourceID(sourceID string) string {
+	return "sum(rate(http_server_requests_seconds_count{job=\"baseharbor-providers\",baseharbor_provider=\"keycloak\",baseharbor_source=" + strconv.Quote(sourceID) + "}[5m]))"
 }

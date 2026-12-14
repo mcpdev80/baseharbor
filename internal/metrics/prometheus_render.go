@@ -14,6 +14,13 @@ import (
 	"strings"
 )
 
+// ProviderRetentionFlag is the explicit Prometheus time-series database
+// retention setting BaseHarbor renders for every managed Prometheus member.
+// The 15-day window is the fixed product retention contract; keeping it a
+// named constant lets the renderer and the native acceptance proof agree on
+// the exact effective value.
+const ProviderRetentionFlag = "--storage.tsdb.retention.time=15d"
+
 func PublishNetworkName(project string) string {
 	project = strings.TrimSpace(project)
 	if project == "" {
@@ -133,6 +140,7 @@ func providerComposeYAMLWithProviderNetworksAndAccess(placement Placement, regis
 		b.WriteString("    command:\n")
 		b.WriteString("      - --config.file=/etc/prometheus/prometheus.yml\n")
 		b.WriteString("      - --storage.tsdb.path=/prometheus\n")
+		fmt.Fprintf(&b, "      - %s\n", ProviderRetentionFlag)
 		b.WriteString("      - --web.enable-lifecycle\n")
 		b.WriteString("      - --web.config.file=/etc/prometheus/web-config.yml\n")
 		b.WriteString("    volumes:\n")

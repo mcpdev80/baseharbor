@@ -503,6 +503,20 @@
       "surfaces": [
         "source.gate.atomic.docker.observability",
         "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestObservabilityFullStackAcceptanceInCI"
+      ]
+    },
+    {
+      "id": "source.cmd.baha.app.observability.probe.test.go",
+      "path": "cmd/baha/app_observability_probe_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestObservabilityPrometheusProbeObservationRunsAndFailsClosed"
       ]
     },
     {
@@ -1929,6 +1943,28 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal.metrics.prometheus.render.go",
+      "path": "internal/metrics/prometheus_render.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestProviderFilesUsePinnedPrometheusAndHardenedSharedNetwork"
+      ]
+    },
+    {
+      "id": "source.internal.metrics.prometheus.test.go",
+      "path": "internal/metrics/prometheus_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestProviderFilesUsePinnedPrometheusAndHardenedSharedNetwork"
+      ]
+    },
+    {
       "id": "source.internal.metrics.realization.go",
       "path": "internal/metrics/realization.go",
       "surfaces": [
@@ -2221,12 +2257,16 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "required_test_names": [
+        "TestEnvironmentWizardNativeRegistryAuthority",
         "TestCLIEnvNewCreatesIdentity",
         "TestCLIEnvNewNoInputRequiresName",
         "TestCLIEnvNewBrownfieldReusesIdentity",
         "TestCLIEnvEditPreservesIdentity",
         "TestCLIEnvEditNoInputRequiresNewName",
         "TestCLIEnvShowReportsIdentity",
+        "TestCLIEnvShowDoesNotAllocateMissingIdentity",
+        "TestEnvWizardAuditDoesNotInferAuthorizationFromSuccess",
+        "TestEnvWizardPromptRequiresExplicitRenameConfirmation",
         "TestCLIEnvDeleteIsAliasForDestroy"
       ]
     },
@@ -2242,7 +2282,8 @@
         "TestAppSetupEnvAttachCreatesEnvironment",
         "TestAppSetupEnvDetachRemovesAssociation",
         "TestAppSetupEnvJSONOutput",
-        "TestAppSetupEnvResultStructure"
+        "TestAppSetupEnvResultStructure",
+        "TestAppSetupEnvRejectsAmbiguousMutationBeforeResolvingApplication"
       ]
     },
     {
@@ -2260,7 +2301,9 @@
         "TestEditEnvironmentEmptyNameReturnsCurrent",
         "TestEditEnvironmentSameNameReturnsCurrent",
         "TestEnvironmentExists",
-        "TestEditEnvironmentInvalidNameFails"
+        "TestEditEnvironmentInvalidNameFails",
+        "TestEditEnvironmentMissingIdentityDoesNotCreateSourceOrDestination",
+        "TestEditEnvironmentRejectsAReplacementIdentity"
       ]
     },
     {
@@ -3137,6 +3180,15 @@
       "runtime_specific": false
     },
     {
+      "id": "source.internal_application_identity_resolution_go",
+      "path": "internal/application/identity_resolution.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal_application_external_provider_resolution_go",
       "path": "internal/application/external_provider_resolution.go",
       "surfaces": [
@@ -3670,6 +3722,7 @@
     {
       "id": "source.cmd_baha_app_setup_env_go",
       "path": "cmd/baha/app_setup_env.go",
+      "runtime_specific": true,
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -3678,6 +3731,16 @@
     {
       "id": "source.cmd_baha_env_wizard_go",
       "path": "cmd/baha/env_wizard.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.cmd_baha_env_registry_authorization_go",
+      "path": "cmd/baha/env_registry_authorization.go",
+      "runtime_specific": true,
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -3686,10 +3749,20 @@
     {
       "id": "source.internal_deployment_environment_lifecycle_go",
       "path": "internal/deployment/environment_lifecycle.go",
+      "runtime_specific": true,
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
       ]
+    },
+    {
+      "id": "source.internal_deployment_environment_identity_go",
+      "path": "internal/deployment/environment_identity.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
     }
   ],
   "gates": [
@@ -5101,6 +5174,12 @@
         "source.gate.atomic.docker.data.capabilities"
       ],
       "source_components": [
+        "source.internal_deployment_environment_identity_go",
+        "source.cmd_baha_app_setup_env_go",
+        "source.cmd_baha_env_wizard_go",
+        "source.cmd.baha.env.wizard.test",
+        "source.cmd_baha_env_registry_authorization_go",
+        "source.internal_deployment_environment_lifecycle_go",
         "cmd.baha.application_lifecycle_lock_test",
         "cmd.baha.app_init_source_neutral_test",
         "cmd.baha.app_init_wizard_test",
@@ -5145,7 +5224,8 @@
         "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.internal_application_identity_resolution_go"
       ],
       "selection_scope": "focused"
     },
@@ -5156,6 +5236,12 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "source_components": [
+        "source.internal_deployment_environment_identity_go",
+        "source.cmd_baha_app_setup_env_go",
+        "source.cmd_baha_env_wizard_go",
+        "source.cmd.baha.env.wizard.test",
+        "source.cmd_baha_env_registry_authorization_go",
+        "source.internal_deployment_environment_lifecycle_go",
         "cmd.baha.application_lifecycle_lock_test",
         "cmd.baha.app_init_source_neutral_test",
         "cmd.baha.app_init_wizard_test",
@@ -5200,7 +5286,8 @@
         "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.internal_application_identity_resolution_go"
       ],
       "selection_scope": "focused"
     },

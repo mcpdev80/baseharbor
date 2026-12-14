@@ -18,6 +18,10 @@ REQUIRED_CLIENT_TESTS = {
     "TestClientCommandsServerLossOverTwoHomes",
     "TestClientCommandsStaleConsentOverTwoHomes",
     "TestClientCommandsErrorParityOverTwoHomes",
+    "TestMCPAppAdoptExplicitAttachmentAcrossClients",
+    "TestMCPAppAdoptAttachmentChecksTheOwningAuthority",
+    "TestExplicitRepositoryAttachmentReadsCurrentCoreRevision",
+    "TestExplicitRepositoryAttachmentRejectsAmbiguousCoreRegistry",
 }
 
 

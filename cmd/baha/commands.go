@@ -138,7 +138,7 @@ func rootCommand() *cli.Command {
 		stackCommand(),
 		workspaceNamespaceCommand(),
 		targetCommand(),
-		envWizardCommand(),
+		envDestroyCommand(),
 		useTargetCommand(),
 		nodeCommand(),
 		onboardCommand(),

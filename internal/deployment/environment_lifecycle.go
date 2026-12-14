@@ -1,8 +1,10 @@
 package deployment
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/environment"
@@ -28,6 +30,16 @@ import (
 // as success-without-change, not an error condition.
 var ErrEnvironmentNameUnchanged = errors.New("environment name is unchanged")
 
+// ReadEnvironment loads and validates an existing environment identity without
+// creating state when the requested identity does not exist.
+func ReadEnvironment(target, name string) (EnvironmentRecord, error) {
+	_, path, err := environmentStateRoot(target, name)
+	if err != nil {
+		return EnvironmentRecord{}, err
+	}
+	return readEnvironmentRecord(path, target, name)
+}
+
 // CreateEnvironment creates a new environment identity if it does not exist,
 // or returns the existing identity if the (Target, environment) pair already
 // has one. It is idempotent and never overwrites an existing identity: a
@@ -50,7 +62,7 @@ func CreateEnvironment(target, name string) (EnvironmentRecord, error) {
 // A rename is a metadata update on the single source of truth, never a
 // recreate: the durable UUID is preserved (ADR 0017 durable-identity guarantee).
 func EditEnvironment(target, name, newName string) (EnvironmentRecord, error) {
-	current, err := GetEnvironment(target, name)
+	current, err := ReadEnvironment(target, name)
 	if err != nil {
 		return EnvironmentRecord{}, err
 	}
@@ -67,7 +79,7 @@ func EditEnvironment(target, name, newName string) (EnvironmentRecord, error) {
 		return EnvironmentRecord{}, err
 	}
 	// RenameEnvironment moves the record and preserves the identity.
-	renamed, err := RenameEnvironment(target, name, newName)
+	renamed, err := renameEnvironment(target, name, newName, current.Identity)
 	if err != nil {
 		return EnvironmentRecord{}, err
 	}
@@ -80,6 +92,42 @@ func EditEnvironment(target, name, newName string) (EnvironmentRecord, error) {
 		)
 	}
 	return renamed, nil
+}
+
+// EditEnvironmentWithOperatorAuth binds a rename to the observed identity and
+// configuration owner. The former name's protection is retained for workloads
+// still using that selector. A conflicting policy at the new name is preserved
+// by refusing the rename.
+func EditEnvironmentWithOperatorAuth(current EnvironmentRecord, newName string, expectedConfig []byte) (EnvironmentRecord, error) {
+	if current.Identity == "" || strings.TrimSpace(current.Name) != current.Name || strings.TrimSpace(current.Target) != current.Target {
+		return EnvironmentRecord{}, ErrEnvironmentBindingMismatch
+	}
+	newName = strings.TrimSpace(newName)
+	return renameEnvironmentWithPreparation(current.Target, current.Name, newName, current.Identity, func() error {
+		cfg, actual, err := LoadConfigForMutation()
+		if err != nil {
+			return err
+		}
+		if (actual == nil) != (expectedConfig == nil) || !bytes.Equal(actual, expectedConfig) {
+			return ErrConfigurationChanged
+		}
+		target := cfg.Targets[current.Target]
+		source, protected := target.OperatorAuth[current.Name]
+		if !protected {
+			return nil
+		}
+		if destination, exists := target.OperatorAuth[newName]; exists {
+			if source.Provider != destination.Provider || source.Issuer != destination.Issuer ||
+				source.ClientID != destination.ClientID || source.CallbackPort != destination.CallbackPort ||
+				!slices.Equal(source.Scopes, destination.Scopes) {
+				return fmt.Errorf("operator authentication settings differ for %q and %q", current.Name, newName)
+			}
+			return nil
+		}
+		target.OperatorAuth[newName] = source
+		cfg.Targets[current.Target] = target
+		return cfg.SaveExpected(expectedConfig)
+	})
 }
 
 // EnvironmentExists reports whether a (Target, environment) pair has a durable

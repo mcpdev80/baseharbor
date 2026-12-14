@@ -11,6 +11,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/environment"
 	"github.com/mcpdev80/baseharbor/internal/evidence"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
@@ -31,7 +32,9 @@ func envWizardCommand() *cli.Command {
 			"An environment is a shared, per-Target scope with a stable system-generated ID; " +
 			"the name is a mutable selector. Protected operations (edit, delete) require " +
 			"authentication and authorization as configured. Delete previews environment-scoped " +
-			"deployments and consequences with a Keep-data default and explicit delete-data consent.",
+			"deployments and consequences with a Keep-data default and explicit delete-data consent. " +
+			"Environment and application association changes are audited by default. To disable their audit events for a Target, " +
+			"set environment-audit: false under that Target in config.yaml. Authentication, authorization, and consent checks still apply.",
 		Run: inspectEnvCommand,
 		Children: []*cli.Command{
 			{
@@ -85,13 +88,21 @@ func envWizardShow(ctx context.Context, args []string, out, errOut io.Writer) er
 	if err != nil {
 		return err
 	}
-	target, envName, err := resolveEnvSelectionFiltered(filtered)
+	target, envName, _, err := parseEnvWizardSelection(ctx, filtered, "env show")
 	if err != nil {
 		return err
 	}
-	record, gErr := deployment.GetEnvironment(target.Name, envName)
-	if gErr != nil {
-		return gErr
+	if envName == "" {
+		return machine.NewError(machine.ErrorConflict, "no environment selected: pass NAME or set BASEHARBOR_ENVIRONMENT",
+			"Run 'baha env show <NAME>' or set BASEHARBOR_ENVIRONMENT.", false)
+	}
+	record, err := deployment.ReadEnvironment(target.Name, envName)
+	if errors.Is(err, os.ErrNotExist) {
+		return machine.NewError(machine.ErrorNotFound, "Environment identity not found.",
+			"Select an existing environment or use 'baha env new' to create it.", false)
+	}
+	if err != nil {
+		return err
 	}
 	return writeJSON(out, envShowResult{
 		ContractVersion: machine.ContractVersion, Target: target.Name, EnvironmentID: record.Identity, EnvironmentName: record.Name,
@@ -104,12 +115,12 @@ func envWizardNew(ctx context.Context, args []string, out, errOut io.Writer) err
 	if err != nil {
 		return err
 	}
-	target, envName, err := resolveEnvSelectionFiltered(filtered)
+	target, envName, _, err := parseEnvWizardSelection(ctx, filtered, "env new")
 	if err != nil {
 		return err
 	}
 	// Interactive: prompt for the name if not provided.
-	if envName == "" && !noInput(ctx) && readerIsTerminal(applicationInput(ctx, runtimeInput)) {
+	if envName == "" && format != outputJSON && !noInput(ctx) && readerIsTerminal(applicationInput(ctx, runtimeInput)) {
 		envName, err = promptEnvName(bufio.NewReader(applicationInput(ctx, runtimeInput)), out)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -121,13 +132,18 @@ func envWizardNew(ctx context.Context, args []string, out, errOut io.Writer) err
 	if envName == "" {
 		return usageError("environment NAME is required", "Pass NAME to 'baha env new <NAME>' or set BASEHARBOR_ENVIRONMENT.")
 	}
+	ctx = withEnvironmentRegistryAuthorization(ctx)
+	if err := authorizeEnvironmentRegistryChange(ctx, "env.new", target.Name, envName, ""); err != nil {
+		recordEnvironmentRegistryAudit(ctx, errOut, target.Name, "env.new", envName, envName, "denial", "environment creation authorization failed")
+		return err
+	}
 	// Create (idempotent: reuses existing identity on brownfield).
 	record, err := deployment.CreateEnvironment(target.Name, envName)
 	if err != nil {
-		recordEnvWizardAudit(ctx, target.Name, envName, "create failed: "+err.Error(), "failure")
+		recordEnvironmentRegistryAudit(ctx, errOut, target.Name, "env.new", envName, envName, "failure", "environment creation failed")
 		return err
 	}
-	recordEnvWizardAudit(ctx, target.Name, record.Name, "environment created or opened", "success")
+	recordEnvironmentRegistryAudit(ctx, errOut, target.Name, "env.new", record.Name, record.Identity, "success", "environment created or opened")
 	if format == outputJSON {
 		return writeJSON(out, envWizardResult{
 			ContractVersion: machine.ContractVersion, Target: target.Name,
@@ -144,13 +160,17 @@ func envWizardEdit(ctx context.Context, args []string, out, errOut io.Writer) er
 	if err != nil {
 		return err
 	}
-	target, envName, newName, err := parseEnvEditArgs(filtered)
+	target, envName, newName, err := parseEnvWizardSelection(ctx, filtered, "env edit")
 	if err != nil {
 		return err
 	}
+	if envName == "" {
+		return machine.NewError(machine.ErrorConflict, "no environment selected: pass NAME or set BASEHARBOR_ENVIRONMENT",
+			"Run 'baha env edit <NAME>' or set BASEHARBOR_ENVIRONMENT.", false)
+	}
 	// Interactive: prompt for the new name if not provided.
-	if newName == "" && !noInput(ctx) && readerIsTerminal(applicationInput(ctx, runtimeInput)) {
-		newName, err = promptEnvNewName(bufio.NewReader(applicationInput(ctx, runtimeInput)), out, envName)
+	if newName == "" && format != outputJSON && !noInput(ctx) && readerIsTerminal(applicationInput(ctx, runtimeInput)) {
+		newName, err = promptEnvRename(bufio.NewReader(applicationInput(ctx, runtimeInput)), out, envName)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return usageError("environment edit cancelled", "Provide --new-name or run with --no-input --new-name NEW.")
@@ -161,13 +181,40 @@ func envWizardEdit(ctx context.Context, args []string, out, errOut io.Writer) er
 	if newName == "" {
 		return usageError("new environment name is required", "Pass --new-name NEW to 'baha env edit <NAME>'.")
 	}
-	// Rename (preserves identity).
-	record, err := deployment.EditEnvironment(target.Name, envName, newName)
-	if err != nil {
-		recordEnvWizardAudit(ctx, target.Name, envName, "edit failed: "+err.Error(), "failure")
+	if err := environment.ValidateName(newName); err != nil {
 		return err
 	}
-	recordEnvWizardAudit(ctx, target.Name, newName, "environment renamed from "+envName, "success")
+	record, sourceErr := deployment.ReadEnvironment(target.Name, envName)
+	_, expectedConfig, err := deployment.LoadConfigForMutation()
+	if err != nil {
+		return err
+	}
+	ctx = withEnvironmentRegistryAuthorization(ctx)
+	const operation = "env.edit"
+	if err := authorizeEnvironmentRegistryChangeWithResource(ctx, operation, target.Name, envName, "", newName); err != nil {
+		recordEnvironmentRegistryAudit(ctx, errOut, target.Name, operation, envName, envName, "denial", "source environment authorization failed")
+		return err
+	}
+	sourceAudit := ctx
+	if decision, ok := operatorauth.AuthorizationDecisionFromContext(ctx); ok {
+		sourceAudit = operatorauth.WithAuthorizationDecision(ctx, decision)
+	}
+	if sourceErr != nil {
+		recordEnvironmentRegistryAudit(sourceAudit, errOut, target.Name, operation, envName, envName, "failure", "source environment lookup failed")
+		return sourceErr
+	}
+	if newName != envName {
+		if err := authorizeEnvironmentRegistryChangeWithResource(ctx, operation, target.Name, newName, "", envName); err != nil {
+			recordEnvironmentRegistryAudit(ctx, errOut, target.Name, operation, newName, record.Identity, "denial", "destination environment authorization failed")
+			return err
+		}
+		record, err = deployment.EditEnvironmentWithOperatorAuth(record, newName, expectedConfig)
+		if err != nil {
+			recordEnvironmentRegistryAudit(sourceAudit, errOut, target.Name, operation, envName, envName, "failure", "environment rename failed")
+			return err
+		}
+	}
+	recordEnvironmentRegistryAudit(sourceAudit, errOut, target.Name, operation, envName, record.Identity, "success", "environment name: "+record.Name)
 	if format == outputJSON {
 		return writeJSON(out, envWizardResult{
 			ContractVersion: machine.ContractVersion, Target: target.Name,
@@ -178,126 +225,61 @@ func envWizardEdit(ctx context.Context, args []string, out, errOut io.Writer) er
 	return nil
 }
 
-// parseEnvEditArgs parses the NAME, --new-name and --target flags for env edit.
-func parseEnvEditArgs(args []string) (target deployment.ResolvedTarget, envName, newName string, err error) {
-	var targetFlag string
+func parseEnvWizardSelection(ctx context.Context, args []string, command string) (deployment.ResolvedTarget, string, string, error) {
+	var targetFlag, envName, newName string
+	globalTarget := targetOverrideFromContext(ctx)
+	options := []string{"--target", "--no-input", "--json", "--output"}
+	if command == "env edit" {
+		options = append(options, "--new-name")
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		option, value, inline := strings.Cut(arg, "=")
 		switch {
-		case arg == "--new-name":
-			if i+1 >= len(args) {
-				return deployment.ResolvedTarget{}, "", "", usageError("--new-name requires a value", "Pass --new-name NEWNAME.")
+		case arg == "-t" || option == "--target" || (command == "env edit" && option == "--new-name"):
+			if !inline && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				value = args[i]
 			}
-			i++
-			newName = strings.TrimSpace(args[i])
-		case strings.HasPrefix(arg, "--new-name="):
-			newName = strings.TrimSpace(strings.TrimPrefix(arg, "--new-name="))
-		case arg == "-t" || arg == "--target":
-			if i+1 >= len(args) {
-				return deployment.ResolvedTarget{}, "", "", usageError("--target requires NAME", "Pass --target TARGET.")
+			value = strings.TrimSpace(value)
+			if value == "" {
+				return deployment.ResolvedTarget{}, "", "", usageError(option+" requires a value", "Provide a non-empty name.")
 			}
-			i++
-			targetFlag = strings.TrimSpace(args[i])
-		case strings.HasPrefix(arg, "--target="):
-			targetFlag = strings.TrimSpace(strings.TrimPrefix(arg, "--target="))
+			if option == "--new-name" {
+				if newName != "" {
+					return deployment.ResolvedTarget{}, "", "", usageError("new environment name can only be selected once", "Pass one --new-name NAME.")
+				}
+				newName = value
+				continue
+			}
+			if targetFlag != "" || (globalTarget != "" && globalTarget != value) {
+				return deployment.ResolvedTarget{}, "", "", usageError("target can only be selected once", "Pass one -t TARGET or --target TARGET.")
+			}
+			targetFlag = value
 		case strings.HasPrefix(arg, "-"):
-			return deployment.ResolvedTarget{}, "", "", unknownOptionUsage("baha env edit", arg, "--new-name", "--target", "--no-input", "--json", "--output")
+			return deployment.ResolvedTarget{}, "", "", unknownOptionUsage("baha "+command, arg, options...)
 		default:
 			if envName != "" {
-				return deployment.ResolvedTarget{}, "", "", usageError("baha env edit accepts at most one NAME", "Inside an environment scope omit NAME.")
+				return deployment.ResolvedTarget{}, "", "", usageError("baha "+command+" accepts at most one NAME", "Pass a single environment name.")
 			}
-			envName = arg
+			if strings.TrimSpace(arg) == "" {
+				return deployment.ResolvedTarget{}, "", "", usageError("environment NAME cannot be blank", "Pass an environment name or omit NAME.")
+			}
+			envName = strings.TrimSpace(arg)
 		}
 	}
-	// Resolve target.
-	if targetFlag == "" {
-		targetFlag = strings.TrimSpace(os.Getenv("BASEHARBOR_TARGET"))
+	if targetFlag != "" {
+		ctx = withTargetOverride(ctx, targetFlag)
 	}
-	if targetFlag == "" {
-		cfg, cfgErr := deployment.LoadConfig()
-		if cfgErr != nil {
-			return deployment.ResolvedTarget{}, "", "", cfgErr
-		}
-		targetFlag, err = selectedTargetName(targetOverrideFromContext(context.Background()), targetFlag, cfg)
-		if err != nil {
-			return deployment.ResolvedTarget{}, "", "", err
-		}
-	}
-	target, err = loadConfigAndResolveTarget(targetFlag)
+	target, err := effectiveTarget(ctx)
 	if err != nil {
 		return deployment.ResolvedTarget{}, "", "", err
-	}
-	// Resolve environment name.
-	if envName == "" {
-		envName = strings.TrimSpace(os.Getenv("BASEHARBOR_ENVIRONMENT"))
-	}
-	if envName == "" {
-		return deployment.ResolvedTarget{}, "", "", machine.NewError(machine.ErrorConflict,
-			"no environment selected: pass NAME or set BASEHARBOR_ENVIRONMENT",
-			"Run 'baha env edit <NAME>' or set BASEHARBOR_ENVIRONMENT.", false)
-	}
-	return target, envName, newName, nil
-}
-
-// loadConfigAndResolveTarget loads the config and resolves the named target.
-func loadConfigAndResolveTarget(name string) (deployment.ResolvedTarget, error) {
-	cfg, err := deployment.LoadConfig()
-	if err != nil {
-		return deployment.ResolvedTarget{}, err
-	}
-	return cfg.ResolveTarget(name, "")
-}
-
-// resolveEnvSelectionFiltered resolves the target and environment from the
-// filtered args (after parseReadOutputArgs) and the environment variables.
-func resolveEnvSelectionFiltered(args []string) (deployment.ResolvedTarget, string, error) {
-	var targetFlag string
-	var envName string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "-t" || arg == "--target":
-			if i+1 >= len(args) {
-				return deployment.ResolvedTarget{}, "", usageError("--target requires NAME", "Pass --target TARGET.")
-			}
-			i++
-			targetFlag = strings.TrimSpace(args[i])
-		case strings.HasPrefix(arg, "--target="):
-			targetFlag = strings.TrimSpace(strings.TrimPrefix(arg, "--target="))
-		default:
-			if envName == "" && !strings.HasPrefix(arg, "-") {
-				envName = arg
-			}
-		}
-	}
-	// Resolve target.
-	if targetFlag == "" {
-		targetFlag = strings.TrimSpace(os.Getenv("BASEHARBOR_TARGET"))
-	}
-	if targetFlag == "" {
-		cfg, err := deployment.LoadConfig()
-		if err != nil {
-			return deployment.ResolvedTarget{}, "", err
-		}
-		targetFlag, err = selectedTargetName(targetOverrideFromContext(context.Background()), targetFlag, cfg)
-		if err != nil {
-			return deployment.ResolvedTarget{}, "", err
-		}
-	}
-	target, err := loadConfigAndResolveTarget(targetFlag)
-	if err != nil {
-		return deployment.ResolvedTarget{}, "", err
 	}
 	// Resolve environment.
 	if envName == "" {
 		envName = strings.TrimSpace(os.Getenv("BASEHARBOR_ENVIRONMENT"))
 	}
-	if envName == "" {
-		return deployment.ResolvedTarget{}, "", machine.NewError(machine.ErrorConflict,
-			"no environment selected: pass NAME or set BASEHARBOR_ENVIRONMENT",
-			"Run 'baha env <subcommand> <NAME>' or set BASEHARBOR_ENVIRONMENT.", false)
-	}
-	return target, envName, nil
+	return target, envName, newName, nil
 }
 
 // promptEnvName prompts for a new environment name interactively.
@@ -311,49 +293,83 @@ func promptEnvName(reader *bufio.Reader, out io.Writer) (string, error) {
 	return strings.TrimSpace(name), nil
 }
 
-// promptEnvNewName prompts for a new environment name during edit.
-func promptEnvNewName(reader *bufio.Reader, out io.Writer, currentName string) (string, error) {
+// promptEnvRename collects the new name and explicitly confirms the change.
+func promptEnvRename(reader *bufio.Reader, out io.Writer, currentName string) (string, error) {
 	fmt.Fprintf(out, "Edit environment %q\n", currentName)
 	fmt.Fprintln(out)
 	newName, err := promptLine(reader, out, "New name (leave empty to keep current)", "")
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(newName), nil
+	newName = strings.TrimSpace(newName)
+	if newName == "" || newName == currentName {
+		return "", io.EOF
+	}
+	confirmed, err := promptYesNo(reader, out, fmt.Sprintf("Rename environment %q to %q?", currentName, newName), false)
+	if err != nil {
+		return "", err
+	}
+	if !confirmed {
+		return "", io.EOF
+	}
+	return newName, nil
 }
 
-// recordEnvWizardAudit records an environment-level audit event for the
-// env.new and env.edit seams. It is best-effort: a failure to write the audit
-// must not fail the operation itself, but is surfaced to stderr.
-func recordEnvWizardAudit(ctx context.Context, target, envName, detail, outcome string) {
-	root, rootErr := targetStateRoot(target)
-	if rootErr != nil {
-		fmt.Fprintln(os.Stderr, "Warning: could not resolve target state root for env wizard audit:", rootErr)
-		return
-	}
-	event := evidence.NewAuditEvent(ctx, target, "", envName, "env.wizard", outcome)
-	event.Environment = envName
-	event.Resource = envName
-	event.Application = envName
+func recordEnvironmentRegistryAudit(ctx context.Context, diagnostics io.Writer, target, operation, envName, resource, outcome, detail string) {
+	event := evidence.NewAuditEvent(ctx, target, envName, envName, operation, outcome)
+	event.Resource = resource
 	event.Detail = detail
-	if decision, ok := operatorauth.AuthorizationDecisionFromContext(ctx); ok {
+	appendEnvironmentWizardAudit(ctx, diagnostics, event)
+}
+
+func appendEnvironmentWizardAudit(ctx context.Context, diagnostics io.Writer, event evidence.AuditEvent) {
+	if principal, ok := operatorauth.PrincipalFromContext(ctx); ok && principal.IssuerVerified {
+		event.Actor.Identity = principal.Subject
+		event.Actor.Issuer = principal.Issuer
+		event.Actor.Subject = principal.Subject
+		event.Actor.Assurance = principal.Assurance
+		event.Actor.Methods = append([]string(nil), principal.Methods...)
+	} else if event.Actor.Interface == "cli" && event.Actor.Identity == "local-operator" {
+		// The generic CLI label supplies an interface without verifying a person.
+		event.Actor.Identity = ""
+	}
+	if event.Outcome == "denial" {
+		event.AuthorizationResult = "deny"
+	}
+	if decision, ok := operatorauth.AuthorizationDecisionFromContext(ctx); ok &&
+		(!decision.Allowed || event.Outcome != "denial") &&
+		decision.Operation == event.Operation && decision.Context.Target == event.Target &&
+		decision.Context.Environment == event.Environment && decision.Context.Application == event.ApplicationID {
 		if decision.Allowed {
 			event.AuthorizationResult = "allow"
 		} else {
 			event.AuthorizationResult = "deny"
 		}
-	} else if _, ok := operatorauth.PrincipalFromContext(ctx); ok {
-		event.AuthorizationResult = "allow"
-	} else {
-		event.Actor.Identity = "trusted-local"
-		if strings.EqualFold(outcome, "success") {
-			event.AuthorizationResult = "allow"
-		} else {
-			event.AuthorizationResult = "deny"
+		if decision.Actor.Subject != "" {
+			event.Actor.Identity = decision.Actor.Subject
+			event.Actor.Subject = decision.Actor.Subject
+			event.Actor.Issuer = decision.Actor.Issuer
+			event.Actor.Assurance = decision.Actor.Assurance
+			event.Actor.Methods = append([]string(nil), decision.Actor.Methods...)
 		}
 	}
+	appendEnvironmentAuditEvent(diagnostics, event)
+}
+
+func appendEnvironmentAuditEvent(diagnostics io.Writer, event evidence.AuditEvent) {
+	cfg, _, err := deployment.LoadConfigForMutation()
+	if err != nil {
+		fmt.Fprintln(diagnostics, "Warning: could not read environment audit policy:", err)
+	} else if enabled := cfg.Targets[event.Target].EnvironmentAudit; enabled != nil && !*enabled {
+		return
+	}
+	root, err := targetStateRoot(event.Target)
+	if err != nil {
+		fmt.Fprintln(diagnostics, "Warning: could not resolve target state root for environment audit:", err)
+		return
+	}
 	if err := evidence.Append(root, event); err != nil {
-		fmt.Fprintln(os.Stderr, "Warning: could not record env wizard audit:", err)
+		fmt.Fprintln(diagnostics, "Warning: could not record environment audit:", err)
 	}
 }
 

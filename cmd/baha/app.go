@@ -33,7 +33,6 @@ func appCommand(store application.Store) *cli.Command {
 			appManifestShowCommand(store),
 			appPlanCommand(store),
 			appPreflightCommand(store),
-			appSetupCommand(store),
 		},
 	}
 }

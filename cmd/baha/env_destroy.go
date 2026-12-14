@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,7 +12,6 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
-	"github.com/mcpdev80/baseharbor/internal/evidence"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 )
@@ -69,10 +69,11 @@ func envDestroyShow(ctx context.Context, args []string, out, errOut io.Writer) e
 	if len(filtered) != 0 {
 		return usageError("baha env show does not accept positional arguments", "Run 'baha env show'.")
 	}
-	target, envName, err := resolveEnvSelection()
+	target, err := effectiveTarget(ctx)
 	if err != nil {
 		return err
 	}
+	envName := strings.TrimSpace(os.Getenv("BASEHARBOR_ENVIRONMENT"))
 	record, gErr := deployment.GetEnvironment(target.Name, envName)
 	if gErr != nil {
 		return gErr
@@ -92,7 +93,7 @@ func envDestroyCommandRun(ctx context.Context, args []string, out, errOut io.Wri
 		return err
 	}
 
-	target, _, err := resolveEnvSelection()
+	target, err := effectiveTarget(ctx)
 	if err != nil {
 		return err
 	}
@@ -105,7 +106,7 @@ func envDestroyCommandRun(ctx context.Context, args []string, out, errOut io.Wri
 		failErr := machine.NewError(machine.ErrorOwnershipAmbiguous,
 			"environment cannot be destroyed: ownership or impact is unknown",
 			strings.Join(scope.FailClosed, "; "), false)
-		recordEnvDestroyAudit(ctx, target.Name, envName, "ownership or impact unknown: "+strings.Join(scope.FailClosed, "; "), "denial")
+		recordEnvironmentRegistryAudit(ctx, errOut, target.Name, "env.destroy", envName, scope.EnvironmentID, "denial", "ownership or impact unknown")
 		if format == outputJSON {
 			_ = writeJSON(out, envDestroyResult{
 				ContractVersion: machine.ContractVersion, Target: target.Name, Environment: envName,
@@ -163,6 +164,19 @@ func envDestroyCommandRun(ctx context.Context, args []string, out, errOut io.Wri
 		}
 	}
 
+	ctx = withEnvironmentRegistryAuthorization(ctx)
+	if scope.EnvironmentID == "" {
+		return machine.NewError(machine.ErrorNotFound, "The selected environment has no identity.",
+			"Run 'baha env show' to inspect the selected environment.", false)
+	}
+	if err := authorizeEnvironmentRegistryChangeWithResource(ctx, "env.destroy", target.Name, envName, "", scope.EnvironmentID); err != nil {
+		recordEnvironmentRegistryAudit(ctx, errOut, target.Name, "env.destroy", envName, scope.EnvironmentID, "denial", "environment destroy authorization failed")
+		return err
+	}
+	auditContext := ctx
+	if decision, ok := operatorauth.AuthorizationDecisionFromContext(ctx); ok {
+		auditContext = operatorauth.WithAuthorizationDecision(ctx, decision)
+	}
 	ctx = withApplicationInput(ctx, runtimeInput)
 	ctx = withTargetOverride(ctx, target.Name)
 	lifecycleOut, lifecycleErr := out, errOut
@@ -173,6 +187,7 @@ func envDestroyCommandRun(ctx context.Context, args []string, out, errOut io.Wri
 		return executeEnvironmentScopedDestroy(applyCtx, dep, choice, lifecycleOut, lifecycleErr)
 	}
 	if err := applyAndRemoveEnvironmentIdentity(ctx, target.Name, envName, scope, apply); err != nil {
+		recordEnvironmentRegistryAudit(auditContext, errOut, target.Name, "env.destroy", envName, scope.EnvironmentID, "failure", "environment retirement or identity removal failed")
 		fmt.Fprintf(errOut, "Environment destroy incomplete; identity retained so the operation can be retried: %v\n", err)
 		return err
 	}
@@ -181,7 +196,7 @@ func envDestroyCommandRun(ctx context.Context, args []string, out, errOut io.Wri
 	if dataChoice == deployment.EnvironmentDestroyDeleteData {
 		detail = "environment-scoped deployments and owned data destroyed; environment identity removed"
 	}
-	recordEnvDestroyAudit(ctx, target.Name, envName, detail, "success")
+	recordEnvironmentRegistryAudit(auditContext, errOut, target.Name, "env.destroy", envName, scope.EnvironmentID, "success", detail)
 
 	if format == outputJSON {
 		return writeJSON(out, envDestroyResult{
@@ -288,10 +303,17 @@ func applyAndRemoveEnvironmentIdentity(ctx context.Context, target, envName stri
 	if _, err := deployment.EnvironmentDestroyDataChoice(scope.DataChoice).Validate(); err != nil {
 		return err
 	}
+	observed, err := deployment.ReadEnvironment(target, envName)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && observed.Identity != scope.EnvironmentID) {
+		return fmt.Errorf("%w: environment %q changed since its destroy scope was collected", deployment.ErrEnvironmentBindingMismatch, envName)
+	}
+	if err != nil {
+		return err
+	}
 	if err := applyEnvironmentDestroyScope(ctx, scope, apply); err != nil {
 		return err
 	}
-	if err := deployment.DestroyEnvironmentIdentity(target, envName, deployment.EnvironmentDestroyDataChoice(scope.DataChoice)); err != nil {
+	if err := deployment.DestroyEnvironmentIdentityForScope(scope); err != nil {
 		return fmt.Errorf("remove environment identity after verified deployment processing: %w", err)
 	}
 	return nil
@@ -327,69 +349,6 @@ func confirmedDataDeletion(ctx context.Context, out io.Writer, explicitFlag bool
 		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(answer), "DELETE")
-}
-
-// recordEnvDestroyAudit records an environment-level audit event for the
-// env.destroy seam. It is best-effort: a failure to write the audit must not
-// fail the destroy itself, but is surfaced to stderr. The outcome (success /
-// denial / failure), exact environment and target, and the human vs runtime
-// actor are recorded without any environment-scoped data values.
-func recordEnvDestroyAudit(ctx context.Context, target, envName, detail, outcome string) {
-	root, rootErr := targetStateRoot(target)
-	if rootErr != nil {
-		fmt.Fprintln(os.Stderr, "Warning: could not resolve target state root for env destroy audit:", rootErr)
-		return
-	}
-	event := evidence.NewAuditEvent(ctx, target, "", envName, "env.destroy", outcome)
-	event.Environment = envName
-	event.Resource = envName
-	event.Application = envName
-	event.Detail = detail
-	if decision, ok := operatorauth.AuthorizationDecisionFromContext(ctx); ok {
-		// A present AuthorizationDecision takes precedence over any principal:
-		// a verified principal can coexist with a policy denial, so a present
-		// decision must never fall back to principal-allow.
-		if decision.Allowed {
-			event.AuthorizationResult = "allow"
-		} else {
-			event.AuthorizationResult = "deny"
-		}
-	} else if _, ok := operatorauth.PrincipalFromContext(ctx); ok {
-		event.AuthorizationResult = "allow"
-	} else {
-		// No verified operator on the enforcement seam. A succeeded local
-		// runtime env-destroy attributes the runtime actor (trusted-local, not
-		// the cli/local-operator person default) and records
-		// AuthorizationResult=allow to match the success outcome; only a
-		// denied/failed outcome without a decision is correctly a deny.
-		event.Actor.Identity = "trusted-local"
-		if strings.EqualFold(outcome, "success") {
-			event.AuthorizationResult = "allow"
-		} else {
-			event.AuthorizationResult = "deny"
-		}
-	}
-	if err := evidence.Append(root, event); err != nil {
-		fmt.Fprintln(os.Stderr, "Warning: could not record env destroy audit:", err)
-	}
-}
-
-// resolveEnvSelection resolves the effective Target and the currently selected
-// environment (from BASEHARBOR_ENVIRONMENT) without a positional NAME.
-func resolveEnvSelection() (deployment.ResolvedTarget, string, error) {
-	cfg, err := deployment.LoadConfig()
-	if err != nil {
-		return deployment.ResolvedTarget{}, "", err
-	}
-	selection, selectionErr := selectedTargetName(targetOverrideFromContext(context.Background()), strings.TrimSpace(os.Getenv("BASEHARBOR_TARGET")), cfg)
-	if selectionErr != nil {
-		return deployment.ResolvedTarget{}, "", selectionErr
-	}
-	target, err := cfg.ResolveTarget(selection, "")
-	if err != nil {
-		return deployment.ResolvedTarget{}, "", err
-	}
-	return target, strings.TrimSpace(os.Getenv("BASEHARBOR_ENVIRONMENT")), nil
 }
 
 // parseEnvDestroyArgs parses the positional environment NAME, the data-choice

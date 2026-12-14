@@ -76,6 +76,9 @@ def main(argv=None):
                        if name not in {'GITHUB_OUTPUT', 'GITHUB_ENV', 'GITHUB_PATH',
                                        'GITHUB_STEP_SUMMARY', 'GITHUB_STATE', 'GH_TOKEN', 'GITHUB_TOKEN'}
                        and not name.startswith('ACTIONS_')}
+        environment.pop('BASEHARBOR_ADVISORY_TRUSTED_PLAN', None)
+        if base_plan.get('approved_native_minima_additions'):
+            environment['BASEHARBOR_ADVISORY_TRUSTED_PLAN'] = str(args.base_plan.resolve())
         environment.update({
             'BASE_SHA': base_plan['target_base_sha'],
             'HEAD_SHA': base_plan['head_sha'],
