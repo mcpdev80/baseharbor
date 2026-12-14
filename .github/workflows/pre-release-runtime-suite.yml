@@ -537,16 +537,6 @@ jobs:
           cat "$file"
         done
         echo "::endgroup::"
-    - name: Require candidate runtime gate execution
-      if: always() && inputs.candidate_artifact != ''
-      shell: bash
-      env:
-        RUNTIME_GATE_OUTCOME: ${{ steps.runtime_gate.outcome }}
-        REUSED_RUN: ${{ inputs.reuse_from }}
-      run: |
-        set -euo pipefail
-        test -z "$REUSED_RUN"
-        test "$RUNTIME_GATE_OUTCOME" = success
     - name: Run provider integration gate
       id: integration_gate
       if: inputs.reuse_from == '' && (inputs.runtime != 'static' && steps.resource_profile.outputs.class == 'integration')
@@ -597,6 +587,24 @@ jobs:
             echo "Unsupported provider integration gate: $GATE" >&2
             exit 2
             ;;
+        esac
+    - name: Require candidate gate execution
+      if: always() && inputs.candidate_artifact != ''
+      shell: bash
+      env:
+        GATE_CLASS: ${{ steps.resource_profile.outputs.class }}
+        STATIC_GATE_OUTCOME: ${{ steps.static_gate.outcome }}
+        RUNTIME_GATE_OUTCOME: ${{ steps.runtime_gate.outcome }}
+        INTEGRATION_GATE_OUTCOME: ${{ steps.integration_gate.outcome }}
+        REUSED_RUN: ${{ inputs.reuse_from }}
+      run: |
+        set -euo pipefail
+        test -z "$REUSED_RUN"
+        case "$GATE_CLASS" in
+          static) test "$STATIC_GATE_OUTCOME" = success ;;
+          runtime) test "$RUNTIME_GATE_OUTCOME" = success ;;
+          integration) test "$INTEGRATION_GATE_OUTCOME" = success ;;
+          *) exit 1 ;;
         esac
     - name: Collect failure diagnostics
       if: inputs.reuse_from == '' && failure() && inputs.runtime != 'static'

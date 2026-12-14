@@ -2,7 +2,9 @@
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 
 
 MODULE_PATH = Path(__file__).with_name("pre-release-test-scope.py")
@@ -17,6 +19,25 @@ HA_INPUTS = json.loads(
 
 
 class ProfileSelectionTests(unittest.TestCase):
+    def test_v0428_qualification_executes_native_profiles_on_both_runtimes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "outputs"
+            args = ["pre-release-test-scope.py", "--qualification", "true", "--tag", "v0.4.28",
+                    "--repo", "owner/project", "--run-id", "42", "--output", str(output),
+                    "--only-gates", "integration/docker/core-bootstrap,integration/podman/core-bootstrap",
+                    "--changed-paths", '["cmd/baha/core_installation.go"]',
+                    "--ha-docker", "[]", "--ha-podman", "[]"]
+            with mock.patch("sys.argv", args), mock.patch.dict("os.environ", {"GH_TOKEN": "fixture"}), \
+                    mock.patch.object(SCOPE, "git_tree", return_value={}), mock.patch.object(
+                        SCOPE, "previous_profiles", side_effect=AssertionError("previous profile lookup")):
+                SCOPE.main()
+            fields = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        for runtime in ("docker", "podman"):
+            row, = json.loads(fields["bootstrap_" + runtime])
+            self.assertEqual(row["scope"], "installation")
+            self.assertEqual(row["runtime"], runtime)
+            self.assertEqual(fields["bootstrap_" + runtime + "_count"], "1")
+
     def test_bootstrap_installation_change_does_not_select_templates(self):
         gates = {"integration/docker/core-bootstrap", "integration/podman/core-bootstrap"}
         selected = SCOPE.select_scopes(gates, ["cmd/baha/core_installation.go"], True, HA_INPUTS)

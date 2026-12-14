@@ -250,7 +250,7 @@ def main():
             for matrix, scope, tests, inputs in scopes]
     green = set()
     token = os.environ.get("GH_TOKEN", "")
-    if qualified and rows and token:
+    if qualified and rows and token and not REUSE.requires_fresh_qualification(args.tag, args.qualification):
         try:
             green = previous_profiles(args.repo, args.run_id, args.tag, token, [row for _, row in rows])
         except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError) as error:
