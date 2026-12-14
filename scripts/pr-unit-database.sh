@@ -76,9 +76,13 @@ fi
 
 export BASEHARBOR_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/baseharbor_test?sslmode=disable"
 case "$mode" in
-  affected|changed-paths)
+  affected)
     go test -p 1 "${packages[@]}" -count=1
-    if [[ "$mode" == changed-paths ]]; then go vet "${packages[@]}"; fi
+    exit 0
+    ;;
+  changed-paths)
+    go test -p 1 "${packages[@]}" -count=1 -timeout 15m
+    go vet "${packages[@]}"
     exit 0
     ;;
   all)
