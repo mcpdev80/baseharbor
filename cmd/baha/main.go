@@ -149,14 +149,16 @@ func runWithIO(ctx context.Context, args []string, out, errOut io.Writer) error 
 	membershipProvider := newCLIOperatorMembershipProvider()
 	defer membershipProvider.Close()
 	ctx = operatorauth.WithMembershipProviderIfAbsent(ctx, membershipProvider)
-	ctx = withCIIntegrationOperator(ctx, filtered)
+	root := rootCommand()
+	operationArgs := legacyCLIArguments(root, filtered)
+	ctx = withCIIntegrationOperator(ctx, operationArgs)
 	ctx = operatorauth.WithInteractive(ctx, os.Stdin, out, errOut)
-	ctx = localCLIProviderConsentContext(ctx, filtered)
+	ctx = localCLIProviderConsentContext(ctx, operationArgs)
 	ctx = withLocalInvocation(ctx, "cli")
-	if operation := cliLocalWorkloadOperation(filtered); operation != "" {
+	if operation := cliLocalWorkloadOperation(operationArgs); operation != "" {
 		ctx = localWorkloadScope(ctx, operation)
 	}
-	return rootCommand().Execute(ctx, filtered, out, errOut)
+	return root.Execute(ctx, filtered, out, errOut)
 }
 
 func cliLocalWorkloadOperation(args []string) string {

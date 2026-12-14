@@ -62,6 +62,11 @@ func classifyCommandCoverage(path string, command *cli.Command) commandCoverage 
 		row.Reason = "Command group; invoke its supported subcommands."
 		return row
 	}
+	if command.CompatibilityPath != "" && command.CompatibilityPath != path {
+		twin := classifyCommandCoverage(command.CompatibilityPath, command)
+		twin.Command = path
+		return twin
+	}
 	// Workspace namespace clones (workspaceNamespaceCommand) classify through
 	// their canonical app-workspace twins; group rows above already matched.
 	if isWorkspaceNamespaceClone(path) {
@@ -125,6 +130,9 @@ func canonicalCoveragePath(path string) string {
 // isWorkspaceNamespaceClone reports whether a path belongs to the root
 
 var cliMachineOperations = map[string]string{
+	"baha platform local up": "control-plane.up", "baha platform local down": "control-plane.stop",
+	"baha platform local status": "control-plane.status", "baha platform local doctor": "control-plane.doctor",
+	"baha env destroy": "env.destroy", "baha env delete": "env.destroy",
 	"baha app edit": "app.edit", "baha app footprint show": "app.footprint.show",
 	"baha update": "release.check",
 	"baha up":     "control-plane.up", "baha down": "control-plane.stop", "baha destroy": "control-plane.destroy", "baha status": "control-plane.status", "baha doctor": "control-plane.doctor",
@@ -210,8 +218,11 @@ var cliPresentationCommands = map[string]string{
 	"baha workstation list":               "Core-local inventory of workstation certificate ownership, expiry and revocation state.",
 	"baha tui":                            "Human interactive presentation; its product actions require individual semantic coverage.",
 	"baha app version":                    "Repository-bound presentation of the app.versions read model for the current deployment; machine clients invoke app.versions with explicit identity.",
-	"baha env":                            "Command group routing to env.show and env.destroy; invoke the supported subcommands explicitly.",
-	"baha env destroy":                    "Environment-scoped identity removal with a CLI JSON impact plan; no machine tool yet (pending semantic MCP coverage). The --json surface exposes the plan.",
+	"baha env":                            "Command group for inspecting and maintaining durable Target environment identities.",
+	"baha env show":                       "Read the selected Target's durable environment identity.",
+	"baha env new":                        "Create or open the environment identity through the CLI authorization boundary.",
+	"baha env edit":                       "Rename the selected environment through the CLI authorization boundary.",
+	"baha app setup env":                  "Select the host CLI environment association or deployment-settings action for an application.",
 	// The optional Perses lifecycle surface (0428-084/#1604) is guided human
 	// presentation: enable and disable fold into the manifest services.observability
 	// selection and the apply/preflight flow, status is a repository-bound read of
@@ -228,27 +239,32 @@ var cliPresentationCommands = map[string]string{
 // These modes are outside the semantic tool boundary by design. Business
 // metadata and lifecycle remain available through the named typed alternatives.
 var cliExcludedCommands = map[string]string{
-	"baha dev hosts":          "Workstation-local hosts-file opt-in and ownership cleanup; cannot mutate the MCP server host on behalf of a remote client. Names come from authenticated control-plane.status metadata.",
-	"baha dev cleanup":        "Workstation-local removal of owned hosts and CA trust, preserving other connections; explicit host operator approval required. No Core or application mutation.",
-	"baha app exec":           "Arbitrary process execution is intentionally excluded: #787 forbids generic exec passthrough; use typed lifecycle and observation tools. The CLI path is guided (component from the contract, --cmd one command, exit status preserved) but never becomes a machine tool.",
-	"baha app shell":          "Interactive container terminal is host/TTY dependent and would grant arbitrary exec; use typed lifecycle and app.environment instead. It is the shell default of the guided app.exec path.",
-	"baha app sql":            "Interactive database terminal and raw SQL passthrough are excluded; app.connection supplies secret-safe connection metadata for an operator-owned client.",
-	"baha app cache":          "Interactive database terminal and arbitrary command passthrough are excluded; app.connection supplies secret-safe connection metadata for an operator-owned client.",
-	"baha app logs":           "Raw/follow runtime streams can include application secrets and require a streaming transport; status, doctor and evidence provide bounded secret-safe observation. The CLI read path is guided over the same read view (deployment log policy plus contract components); JSON output carries only bounded results, never a followed stream.",
-	"baha logs":               "Top-level shorthand for the excluded baha app logs: raw/follow runtime streams can include application secrets and require a streaming transport; status, doctor and evidence provide bounded secret-safe observation.",
-	"baha app urls":           "Lists only the verified URLs and bound-service GUI surfaces of the status read model; typed clients inspect app.status and TLS state instead. Opening a browser remains the excluded human seam 'baha open'.",
-	"baha login":              "Authorization Code/PKCE browser handoff establishes the operator's local protected session before semantic requests; operator.identity verifies that boundary without returning tokens.",
-	"baha logout":             "Removes a client-local protected login session; performed by the authentication client, outside server product actions. operator.identity reports the resulting boundary.",
-	"baha serve":              "Starts a long-lived TLS API/broker transport using host-held credentials; transport supervision belongs to the host, typed lifecycle tools operate managed resources.",
-	"baha update":             "Self-replacement of the executing host binary and recovery copy belongs to the host operator; release.check provides the same bounded release inspection.",
-	"baha access assign":      "Guided, human interactive profile assignment folds every decision into the single production policy authority (policy.Aggregate/policy.ResolveFinding); no typed MCP operation, so excluded from the machine tool boundary by design.",
-	"baha access offboard":    "Guided, human interactive offboarding re-checks the current configuration at submit time and folds every decision into the single production policy authority; no typed MCP operation, so excluded from the machine tool boundary by design.",
-	"baha user offboard":      "Human-confirmed operator directory action disables the owned Keycloak user and revokes its workstation leaves; no typed MCP operation, so excluded from the machine tool boundary by design.",
-	"baha workstation new":    "Human invitation workflow for a new device; private one-use invitation transfer is an operator action and has no machine equivalent.",
-	"baha workstation revoke": "Human-confirmed device revocation; no typed MCP operation, so excluded from the machine tool boundary by design.",
+	"baha platform remote connect": "Redeems a private one-use workstation invitation through the operator onboarding boundary.",
+	"baha access user invite":      "Guided Core-host user and first-workstation invitation uses the protected operator onboarding boundary.",
+	"baha access tenant init":      "First-owner initialization uses the protected OIDC and PKCE enrollment flow.",
+	"baha dev hosts":               "Workstation-local hosts-file opt-in and ownership cleanup; cannot mutate the MCP server host on behalf of a remote client. Names come from authenticated control-plane.status metadata.",
+	"baha dev cleanup":             "Workstation-local removal of owned hosts and CA trust, preserving other connections; explicit host operator approval required. No Core or application mutation.",
+	"baha app exec":                "Arbitrary process execution is intentionally excluded: #787 forbids generic exec passthrough; use typed lifecycle and observation tools. The CLI path is guided (component from the contract, --cmd one command, exit status preserved) but never becomes a machine tool.",
+	"baha app shell":               "Interactive container terminal is host/TTY dependent and would grant arbitrary exec; use typed lifecycle and app.environment instead. It is the shell default of the guided app.exec path.",
+	"baha app sql":                 "Interactive database terminal and raw SQL passthrough are excluded; app.connection supplies secret-safe connection metadata for an operator-owned client.",
+	"baha app cache":               "Interactive database terminal and arbitrary command passthrough are excluded; app.connection supplies secret-safe connection metadata for an operator-owned client.",
+	"baha app logs":                "Raw/follow runtime streams can include application secrets and require a streaming transport; status, doctor and evidence provide bounded secret-safe observation. The CLI read path is guided over the same read view (deployment log policy plus contract components); JSON output carries only bounded results, never a followed stream.",
+	"baha logs":                    "Top-level shorthand for the excluded baha app logs: raw/follow runtime streams can include application secrets and require a streaming transport; status, doctor and evidence provide bounded secret-safe observation.",
+	"baha app urls":                "Lists only the verified URLs and bound-service GUI surfaces of the status read model; typed clients inspect app.status and TLS state instead. Opening a browser remains the excluded human seam 'baha open'.",
+	"baha login":                   "Authorization Code/PKCE browser handoff establishes the operator's local protected session before semantic requests; operator.identity verifies that boundary without returning tokens.",
+	"baha logout":                  "Removes a client-local protected login session; performed by the authentication client, outside server product actions. operator.identity reports the resulting boundary.",
+	"baha serve":                   "Starts a long-lived TLS API/broker transport using host-held credentials; transport supervision belongs to the host, typed lifecycle tools operate managed resources.",
+	"baha update":                  "Self-replacement of the executing host binary and recovery copy belongs to the host operator; release.check provides the same bounded release inspection.",
+	"baha access assign":           "Guided, human interactive profile assignment folds every decision into the single production policy authority (policy.Aggregate/policy.ResolveFinding); no typed MCP operation, so excluded from the machine tool boundary by design.",
+	"baha access offboard":         "Guided, human interactive offboarding re-checks the current configuration at submit time and folds every decision into the single production policy authority; no typed MCP operation, so excluded from the machine tool boundary by design.",
+	"baha user offboard":           "Human-confirmed operator directory action disables the owned Keycloak user and revokes its workstation leaves; no typed MCP operation, so excluded from the machine tool boundary by design.",
+	"baha workstation new":         "Human invitation workflow for a new device; private one-use invitation transfer is an operator action and has no machine equivalent.",
+	"baha workstation revoke":      "Human-confirmed device revocation; no typed MCP operation, so excluded from the machine tool boundary by design.",
 }
 
 var cliSemanticModes = map[string]string{
+	"baha env destroy":        "Environment-scoped retirement uses an impact preview, explicit confirmation and separate permanent data consent.",
+	"baha env delete":         "Compatibility command for env destroy with the same scope and separate data-deletion consent.",
 	"baha app perses enable":  "Sets services.perses in the repository manifest through the shared lifecycle seam; runtime converges with the apply operation.",
 	"baha app perses disable": "Clears services.perses in the repository manifest through the shared lifecycle seam; the backend observability owner is preserved.",
 	"baha app perses status":  "Reads the public three-state contract for the optional surface from manifest truth; never a health probe.",

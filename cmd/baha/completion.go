@@ -10,6 +10,8 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/orgconfig"
 )
 
 type completionCandidate struct {
@@ -50,7 +52,7 @@ func internalCompletionCommand(root *cli.Command, stores ...application.Store) *
 		Hidden: true,
 		Usage:  "baha __complete [WORDS...]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
-			for _, candidate := range completeCommandLine(root, args, stores...) {
+			for _, candidate := range completeCommandLine(ctx, root, args, stores...) {
 				fmt.Fprintf(out, "%s\t%s\n", candidate.Value, candidate.Description)
 			}
 			return nil
@@ -58,7 +60,7 @@ func internalCompletionCommand(root *cli.Command, stores ...application.Store) *
 	}
 }
 
-func completeCommandLine(root *cli.Command, words []string, stores ...application.Store) []completionCandidate {
+func completeCommandLine(ctx context.Context, root *cli.Command, words []string, stores ...application.Store) []completionCandidate {
 	current := root
 	consumed := make([]string, 0, len(words))
 	for i := 0; i < len(words)-1; i++ {
@@ -82,11 +84,7 @@ func completeCommandLine(root *cli.Command, words []string, stores ...applicatio
 		previous := consumed[len(consumed)-1]
 		switch previous {
 		case "-e", "--environment":
-			return filterCandidates([]completionCandidate{
-				{Value: "dev", Description: "developer-friendly local environment"},
-				{Value: "test", Description: "test environment"},
-				{Value: "prod", Description: "production environment"},
-			}, partial)
+			return filterCandidates(completionEnvironmentCandidates(ctx, consumed[:len(consumed)-1]), partial)
 		case "-o", "--output":
 			return filterCandidates([]completionCandidate{
 				{Value: "human", Description: "human-readable output"},
@@ -122,6 +120,44 @@ func completeCommandLine(root *cli.Command, words []string, stores ...applicatio
 		completionCandidate{Value: "--version", Description: "print the BaseHarbor version"},
 	)
 	return filterCandidates(uniqueCandidates(candidates), partial)
+}
+
+func completionEnvironmentCandidates(ctx context.Context, words []string) []completionCandidate {
+	for i := 0; i < len(words); i++ {
+		switch word := words[i]; {
+		case word == "--":
+			return nil
+		case word == "-t" || word == "--target":
+			i++
+			if i == len(words) || words[i] == "" || strings.HasPrefix(words[i], "-") {
+				return nil
+			}
+			ctx = withTargetOverride(ctx, words[i])
+		case strings.HasPrefix(word, "--target="):
+			name := strings.TrimPrefix(word, "--target=")
+			if strings.TrimSpace(name) == "" {
+				return nil
+			}
+			ctx = withTargetOverride(ctx, name)
+		}
+	}
+	cfg, err := deployment.ReadConfig()
+	if err != nil {
+		return nil
+	}
+	target, err := resolveEffectiveTarget(ctx, cfg, orgconfig.ReadActiveOptional)
+	if err != nil || target.AccessProvider != "local" {
+		return nil
+	}
+	names, err := deployment.ListEnvironmentNames(target.Name)
+	if err != nil {
+		return nil
+	}
+	candidates := make([]completionCandidate, 0, len(names))
+	for _, name := range names {
+		candidates = append(candidates, completionCandidate{Value: name, Description: "configured Target environment"})
+	}
+	return candidates
 }
 
 func completionAcceptsApplicationName(command *cli.Command) bool {

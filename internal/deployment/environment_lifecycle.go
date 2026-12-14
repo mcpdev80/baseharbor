@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -38,6 +39,36 @@ func ReadEnvironment(target, name string) (EnvironmentRecord, error) {
 		return EnvironmentRecord{}, err
 	}
 	return readEnvironmentRecord(path, target, name)
+}
+
+// ListEnvironmentNames lists durable environment identities for the selected Target.
+func ListEnvironmentNames(target string) ([]string, error) {
+	root, err := environmentRegistryRoot(target)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() || environment.ValidateName(entry.Name()) != nil {
+			continue
+		}
+		record, err := ReadEnvironment(target, entry.Name())
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, record.Name)
+	}
+	return names, nil
 }
 
 // CreateEnvironment creates a new environment identity if it does not exist,

@@ -3,29 +3,85 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 )
 
 func TestCompletionEnvironmentValues(t *testing.T) {
-	root := rootCommand()
-	candidates := completeCommandLine(root, []string{"up", "-e", ""})
-	got := map[string]bool{}
-	for _, candidate := range candidates {
-		got[candidate.Value] = true
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("BASEHARBOR_TARGET", "")
+	definition := deployment.TargetDefinition{
+		Runtime: deployment.RuntimeDefinition{Provider: "docker"},
+		Access:  deployment.TargetAccess{Reference: "local"},
 	}
-	for _, want := range []string{"dev", "test", "prod"} {
-		if !got[want] {
-			t.Fatalf("missing environment completion %q: %#v", want, candidates)
+	cfg := deployment.Config{
+		Version:       deployment.ConfigVersion,
+		DefaultTarget: "primary",
+		Access: map[string]deployment.AccessDefinition{
+			"local": {Provider: "local", Reference: "local"},
+		},
+		Targets: map[string]deployment.TargetDefinition{"primary": definition, "secondary": definition},
+	}
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	for target, environments := range map[string][]string{
+		"primary":   {"review-blue", "review-green"},
+		"secondary": {"staging"},
+	} {
+		for _, environment := range environments {
+			if _, err := deployment.CreateEnvironment(target, environment); err != nil {
+				t.Fatal(err)
+			}
 		}
+	}
+	configPath, err := deployment.ConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root := rootCommand()
+	if got := completeCommandLine(t.Context(), root, []string{"up", "-e", ""}); len(got) != 0 {
+		t.Fatalf("an ambiguous state root yielded environment candidates: %v", got)
+	}
+	if err := writePersistedTarget("primary"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		words []string
+		want  []string
+	}{
+		{words: []string{"up", "-e", ""}, want: []string{"review-blue", "review-green"}},
+		{words: []string{"up", "-e", "review-g"}, want: []string{"review-green"}},
+		{words: []string{"up", "-t", "secondary", "-e", ""}, want: []string{"staging"}},
+		{words: []string{"up", "--target=unknown", "--environment", ""}},
+	} {
+		var got []string
+		for _, candidate := range completeCommandLine(t.Context(), root, tc.words) {
+			got = append(got, candidate.Value)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("completion for %v = %v, want %v", tc.words, got, tc.want)
+		}
+	}
+	after, err := os.ReadFile(configPath)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("completion changed the Target configuration: %v", err)
 	}
 }
 
 func TestCompletionHidesInternalCommand(t *testing.T) {
 	root := rootCommand()
-	candidates := completeCommandLine(root, []string{""})
+	candidates := completeCommandLine(t.Context(), root, []string{""})
 	for _, candidate := range candidates {
 		if candidate.Value == "__complete" {
 			t.Fatal("internal completion command leaked into user completion")
@@ -68,7 +124,7 @@ func TestCompletionIncludesConfiguredApplicationsReadOnly(t *testing.T) {
 	if _, err := store.Create(application.New("mailflow", "dev", true, false, false)); err != nil {
 		t.Fatal(err)
 	}
-	candidates := completeCommandLine(rootCommand(), []string{"app", "status", "mail"}, store)
+	candidates := completeCommandLine(t.Context(), rootCommand(), []string{"app", "status", "mail"}, store)
 	found := false
 	for _, candidate := range candidates {
 		if candidate.Value == "mailflow" {
@@ -107,7 +163,7 @@ func TestBashCompletionUsesCurrentCursorWord(t *testing.T) {
 
 func TestCompletionAfterSubcommandSpaceReturnsChildren(t *testing.T) {
 	root := rootCommand()
-	candidates := completeCommandLine(root, []string{"app", ""}, application.Store{Root: t.TempDir()})
+	candidates := completeCommandLine(t.Context(), root, []string{"app", ""}, application.Store{Root: t.TempDir()})
 	values := make(map[string]bool, len(candidates))
 	for _, candidate := range candidates {
 		values[candidate.Value] = true
