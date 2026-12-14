@@ -25,6 +25,9 @@ func withCIIntegrationOperator(ctx context.Context, args []string) context.Conte
 	if os.Getenv("DEMO_ATOMIC_GATE") != "1" {
 		return ctx
 	}
+	if os.Getenv("BASEHARBOR_TEST_RUNTIME") == "static" && os.Getenv("GATE") == "config-matrix" {
+		return withCIStaticConfigMatrixOperator(ctx, args)
+	}
 	staticMCP := strings.TrimSpace(os.Getenv("BASEHARBOR_TEST_RUNTIME")) == "static" &&
 		strings.TrimSpace(os.Getenv("GATE")) == "mcp" &&
 		strings.TrimSpace(os.Getenv("BASEHARBOR_DEMO_OPERATOR_GATE")) == "mcp"
@@ -56,6 +59,10 @@ func withCIIntegrationOperator(ctx context.Context, args []string) context.Conte
 			ciIntegrationOperatorTrace("target-create-bootstrap", args, deployment.ResolvedTarget{}, nil)
 			return ciIntegrationOperatorContext(ctx)
 		}
+	}
+	if os.Getenv("GATE") == "config-matrix" && ciIntegrationConfigMatrixMaskedEnvironment(args) &&
+		targetOverrideFromContext(ctx) != "" {
+		return ctx
 	}
 	target, err := cfg.ResolveTarget(strings.TrimSpace(os.Getenv("BASEHARBOR_TARGET")), "")
 	if err == nil && target.AccessProvider == "baseharbor-core" {
@@ -130,6 +137,11 @@ func ciIntegrationManagedLocalGateReason(args []string, target deployment.Resolv
 	}
 	operation := cliLocalWorkloadOperation(args)
 	managedWorkload := operatorauth.LocalWorkloadOperation(operation)
+	// The native configuration matrix reads the fixture's masked environment.
+	// Credential reveal and all other forms still use ordinary authorization.
+	if !managedWorkload && gate == "config-matrix" && ciIntegrationConfigMatrixMaskedEnvironment(args) {
+		managedWorkload = true
+	}
 	if !managedWorkload && ciIntegrationReadOnlyStatus(args) {
 		managedWorkload = true
 	}
@@ -276,6 +288,36 @@ func ciIntegrationManagedLocalGateReason(args []string, target deployment.Resolv
 	return ""
 }
 
+// The static configuration matrix adopts disposable manifest sources and
+// inspects their plans without starting a runtime. The exact test-only
+// commands are limited to its one explicitly selected local fixture.
+func withCIStaticConfigMatrixOperator(ctx context.Context, args []string) context.Context {
+	const name = "config-matrix-static"
+	if os.Getenv("BASEHARBOR_DEMO_OPERATOR_GATE") != "config-matrix" ||
+		os.Getenv("BASEHARBOR_TARGET") != name || targetOverrideFromContext(ctx) != "" {
+		return ctx
+	}
+	cfg, err := deployment.ReadConfig()
+	if err != nil {
+		return ctx
+	}
+	target, targetErr := cfg.ResolveTarget(name, "")
+	if targetErr != nil {
+		if equalArgs(args, []string{"target", "create", name, "--provider", "docker",
+			"--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}) {
+			return ciIntegrationOperatorContext(ctx)
+		}
+		return ctx
+	}
+	if target.Name == name && target.RuntimeProvider == "docker" &&
+		target.AccessProvider == "local" && target.TenantID == "" &&
+		(equalArgs(args, []string{"app", "init", "--quick", "--json"}) ||
+			equalArgs(args, []string{"app", "plan", "-o", "json"})) {
+		return ciIntegrationOperatorContext(ctx)
+	}
+	return ctx
+}
+
 // ciIntegrationStaticMCPCommand admits only the source-only MCP fixture's
 // bootstrap, read-only CLI parity probe, and MCP server. It is available only
 // in the test-only tagged binary and only after the exact static mcp Target and
@@ -311,6 +353,10 @@ func ciIntegrationReadOnlyDoctor(args []string) bool {
 		return args[1] == "--json"
 	}
 	return len(args) == 3 && args[0] == "doctor" && args[1] == "--output" && args[2] == "json"
+}
+
+func ciIntegrationConfigMatrixMaskedEnvironment(args []string) bool {
+	return equalArgs(args, []string{"app", "env", "--format", "json"})
 }
 
 func ciIntegrationReadOnlyStatus(args []string) bool {

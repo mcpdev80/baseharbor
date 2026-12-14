@@ -262,7 +262,7 @@ jobs:
       env:
         GATE: ${{ inputs.gate }}
         CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
-        GOFLAGS: ${{ inputs.gate == 'mcp' && '-tags=baseharbor_ci_operator_testonly' || '' }}
+        GOFLAGS: ${{ (inputs.gate == 'mcp' || inputs.gate == 'config-matrix') && '-tags=baseharbor_ci_operator_testonly' || '' }}
       run: |
         set -euo pipefail
         exec > >(tee "$RUNNER_TEMP/gate-output.log") 2>&1
@@ -270,11 +270,11 @@ jobs:
         export DEMO_ROOT="$workdir"
         export ARTIFACT_DIR
         mkdir -p "$ARTIFACT_DIR"
-        if [ "$GATE" = "mcp" ]; then
+        if [[ "$GATE" == mcp || "$GATE" == config-matrix ]]; then
           test "$GOFLAGS" = "-tags=baseharbor_ci_operator_testonly"
         fi
         if [ -n "${{ inputs.candidate_artifact }}" ]; then
-          if [ "$GATE" = "mcp" ]; then
+          if [[ "$GATE" == mcp || "$GATE" == config-matrix ]]; then
             testonly="$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly"
             test -s "$testonly"
             chmod 0755 "$testonly"
@@ -290,7 +290,16 @@ jobs:
           export BAHA="$RUNNER_TEMP/atomic-bin/baha"
         fi
         case "$GATE" in
-          config-matrix) DEMO_SUITE=static bash "$workdir/tests/config-matrix/run.sh" ;;
+          config-matrix)
+            fixture="$(mktemp -d "$RUNNER_TEMP/baseharbor-static-config-matrix.XXXXXX")"
+            trap 'rm -rf -- "$fixture"' EXIT
+            export XDG_CONFIG_HOME="$fixture/config" XDG_DATA_HOME="$fixture/data"
+            export XDG_CACHE_HOME="$fixture/cache" BASEHARBOR_STATE_DIR="$fixture/state"
+            export BASEHARBOR_TARGET=config-matrix-static BASEHARBOR_DEMO_OPERATOR_GATE=config-matrix
+            export DEMO_ATOMIC_GATE=1
+            "$BAHA" target create "$BASEHARBOR_TARGET" --provider docker --access local-docker --reference local --scope default --default
+            DEMO_SUITE=static bash "$workdir/tests/config-matrix/run.sh"
+            ;;
           init) bash "$workdir/tests/init/run.sh" ;;
           mcp) bash "$workdir/tests/mcp/run.sh" ;;
           agent) bash "$workdir/tests/agent/run.sh" ;;

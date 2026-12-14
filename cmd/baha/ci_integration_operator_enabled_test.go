@@ -104,6 +104,79 @@ func TestCIIntegrationStaticMCPAdmissionIsFixtureAndCommandScoped(t *testing.T) 
 	}
 }
 
+func TestCIIntegrationOperatorStaticConfigMatrixAdmitsOnlyFixturePlanAndAdoption(t *testing.T) {
+	t.Setenv("DEMO_ATOMIC_GATE", "1")
+	t.Setenv("BASEHARBOR_TEST_RUNTIME", "static")
+	t.Setenv("GATE", "config-matrix")
+	t.Setenv("BASEHARBOR_DEMO_OPERATOR_GATE", "config-matrix")
+	t.Setenv("BASEHARBOR_TARGET", "config-matrix-static")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ctx := context.Background()
+	bootstrap := []string{"target", "create", "config-matrix-static", "--provider", "docker",
+		"--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(ctx, bootstrap)); !ok {
+		t.Fatal("static configuration fixture could not create its disposable Target")
+	}
+	target := configureIsolatedEmptyRuntimeTarget(t, "config-matrix-static", "docker")
+	t.Setenv("BASEHARBOR_TARGET", target.Name)
+	plan := []string{"app", "plan", "-o", "json"}
+	for _, args := range [][]string{{"app", "init", "--quick", "--json"}, plan} {
+		if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(ctx, args)); !ok {
+			t.Errorf("static configuration fixture did not admit %q", args)
+		}
+	}
+	for _, args := range [][]string{
+		bootstrap,
+		{"app", "init", "--quick", "--json", "--force"},
+		{"app", "apply", "--yes"},
+		{"app", "plan", "other", "-o", "json"},
+		{"mcp", "serve"},
+	} {
+		if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(ctx, args)); ok {
+			t.Errorf("noncanonical static configuration command %q received the operator", args)
+		}
+	}
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(withTargetOverride(ctx, "other"), plan)); ok {
+		t.Fatal("static configuration fixture admitted a Target override")
+	}
+	t.Setenv("BASEHARBOR_TARGET", "other")
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(ctx, plan)); ok {
+		t.Fatal("static configuration fixture admitted another selected Target")
+	}
+}
+
+func TestCIIntegrationOperatorRuntimeConfigMatrixAllowsOnlyMaskedEnvironment(t *testing.T) {
+	t.Setenv("DEMO_ATOMIC_GATE", "1")
+	t.Setenv("BASEHARBOR_TEST_RUNTIME", "docker")
+	t.Setenv("GATE", "config-matrix")
+	t.Setenv("BASEHARBOR_DEMO_OPERATOR_GATE", "config-matrix")
+	target := configureIsolatedEmptyRuntimeTarget(t, "atomic-docker-config-matrix", "docker")
+	t.Setenv("BASEHARBOR_TARGET", target.Name)
+	masked := []string{"app", "env", "--format", "json"}
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(
+		withTargetOverride(context.Background(), "other"), masked)); ok {
+		t.Fatal("masked environment probe admitted a Target override")
+	}
+	if ciIntegrationManagedLocalGate(masked, target) {
+		t.Fatal("masked environment probe was admitted without an installed fixture")
+	}
+	if err := registerInstallationForTarget(t, target.Name); err != nil {
+		t.Fatalf("register local Core fixture: %v", err)
+	}
+	if !ciIntegrationManagedLocalGate(masked, target) {
+		t.Fatal("configuration matrix did not admit its exact masked environment probe")
+	}
+	for _, args := range [][]string{
+		{"app", "env", "--format", "json", "--reveal"},
+		{"app", "env", "--path"},
+		{"app", "env", "other", "--format", "json"},
+	} {
+		if ciIntegrationManagedLocalGate(args, target) {
+			t.Errorf("noncanonical environment probe %q was admitted", args)
+		}
+	}
+}
+
 func TestCIIntegrationOperatorIsLimitedToRemoteCoreAndTargetBootstrap(t *testing.T) {
 	t.Setenv("DEMO_ATOMIC_GATE", "1")
 	t.Setenv("BASEHARBOR_TEST_RUNTIME", "docker")
