@@ -102,8 +102,8 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 	var workstationActor string
 	applied := false
 	t.Run("WorkstationImport", func(t *testing.T) {
-		workstationTarget = importNativeWorkstation(t, ctx, workstationRoot, invitation)
-		peerTarget = importNativeWorkstation(t, ctx, peerRoot, peerInvitation)
+		workstationTarget = importNativeWorkstation(t, workstationRoot, invitation)
+		peerTarget = importNativeWorkstation(t, peerRoot, peerInvitation)
 	})
 	t.Run("RemoteDeployment", func(t *testing.T) {
 		if workstationTarget == "" {
@@ -307,7 +307,7 @@ func issueNativeWorkstationInvitation(t *testing.T, ctx context.Context, root, t
 	return invitation, bundle
 }
 
-func importNativeWorkstation(t *testing.T, ctx context.Context, stateRoot, invitation string) string {
+func importNativeWorkstation(t *testing.T, stateRoot, invitation string) string {
 	t.Helper()
 	if invitation == "" {
 		t.Fatal("Core did not create an invitation")
@@ -319,7 +319,11 @@ func importNativeWorkstation(t *testing.T, ctx context.Context, stateRoot, invit
 	t.Setenv("BASEHARBOR_STATE_DIR", stateRoot)
 	t.Setenv("BASEHARBOR_TARGET", "")
 	var output bytes.Buffer
-	if err := runOnboardImport(testOperatorContext(ctx), []string{invitation}, &output); err != nil {
+	// Start with an unprivileged workstation context. Host or test operator
+	// credentials would hide the first-Target login dependency.
+	importCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := runOnboardImport(importCtx, []string{invitation}, &output); err != nil {
 		t.Fatalf("fresh workstation cannot enroll against the live Core: %v", err)
 	}
 	cfg, err := deployment.LoadConfig()
