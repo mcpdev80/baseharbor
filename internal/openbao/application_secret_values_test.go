@@ -147,3 +147,39 @@ func TestReadApplicationSecretValuesUsesSingleExec(t *testing.T) {
 		t.Fatal("application token was not delivered through stdin")
 	}
 }
+
+func TestApplicationSecretDocumentRetainsArbitraryCategoryAndLegacyValue(t *testing.T) {
+	typed, err := decodeApplicationSecretDocument(`{"data":{"data":{"value":"fixture","category":"user-defined credential type"}}}`)
+	if err != nil || typed.Value != "fixture" || typed.Category != "user-defined credential type" {
+		t.Fatalf("typed record did not round-trip: %v", err)
+	}
+	legacy, err := decodeApplicationSecretDocument(`{"data":{"data":{"value":"legacy"}}}`)
+	if err != nil || legacy.Value != "legacy" || legacy.Category != "" {
+		t.Fatalf("legacy record did not retain its value: %v", err)
+	}
+}
+
+func TestApplicationSecretBackupValidatesAllPayloadsBeforeRestore(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		entry ApplicationSecretBackupEntry
+		want  string
+	}{
+		{"category encoding", ApplicationSecretBackupEntry{Key: "SECOND", Value: []byte("fixture"), Category: "\xff"}, "category must be UTF-8"},
+		{"category size", ApplicationSecretBackupEntry{Key: "SECOND", Value: []byte("fixture"), Category: strings.Repeat("x", maxApplicationSecretBytes)}, "category must be UTF-8"},
+		{"blank category", ApplicationSecretBackupEntry{Key: "SECOND", Value: []byte("fixture"), Category: "  "}, "category must contain a label"},
+		{"value encoding", ApplicationSecretBackupEntry{Key: "SECOND", Value: []byte{0xff}}, "value must be valid UTF-8"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity := ApplicationIdentity{Name: "mailflow", Environment: "dev"}
+			backup := ApplicationSecretBackup{Identity: identity, Secrets: []ApplicationSecretBackupEntry{
+				{Key: "FIRST", Value: []byte("fixture"), Category: "  Operator defined type  "},
+				test.entry,
+			}}
+			err := RestoreApplicationSecrets(t.Context(), &secretInputExecutor{}, bhruntime.Files{}, identity, "", backup)
+			if err == nil || !strings.Contains(err.Error(), "SECOND") || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected restore validation for SECOND, got %v", err)
+			}
+		})
+	}
+}

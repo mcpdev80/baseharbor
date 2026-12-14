@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,8 +17,10 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/runtimebroker"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Run after the fresh no-Core gate, in a separate process on the same isolated
@@ -267,6 +270,7 @@ func qualifyCoreBackedSecretsLifecycle(t *testing.T, ctx context.Context, runtim
 	}
 	envDigest := sha256.Sum256(data)
 	secretDigest := coreBackedApplicationSecretDigest(t, ctx, runtime, inventory, initial)
+	qualifyCoreBackedManagedSecretOperations(t, ctx, initial)
 	assertCoreBackedSecretsState(t, ctx, runtime, inventory, initial, initialOwner, baseline, retainedVolumes, envDigest, true, true, true)
 
 	manifestPath := initial.ManifestPath
@@ -507,6 +511,121 @@ func extractFootprintShowConfirmDigest(out string) string {
 		}
 	}
 	return ""
+}
+
+// The data-capabilities gate already provisions this Core and OpenBao.
+// Exercise the app-data transports against that same application owner.
+func qualifyCoreBackedManagedSecretOperations(t *testing.T, ctx context.Context, resolved resolvedApplication) {
+	t.Helper()
+	const category = "  runtime acceptance category  "
+	const fixtureValue = "native-fixture-only"
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	run := func(args ...string) []byte {
+		t.Helper()
+		var output, diagnostics bytes.Buffer
+		if err := runWithIO(ctx, args, &output, &diagnostics); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if strings.Contains(output.String(), fixtureValue) || strings.Contains(diagnostics.String(), fixtureValue) {
+			t.Fatal("ordinary command output included secret material")
+		}
+		return output.Bytes()
+	}
+	file := write("secret", []byte(fixtureValue))
+	run("app", "secret", "set", "QUALIFY_CLI", "--file", file, "--category", category, "--json")
+
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	server := newMCPServer(application.Store{})
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "secret-runtime-acceptance", Version: "v1"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	response, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "baseharbor.secret.set",
+		Arguments: map[string]any{
+			"target": resolved.Target.Name, "application": resolved.Manifest.Name, "environment": resolved.Manifest.Environment,
+			"key": "QUALIFY_MCP", "file": file, "category": category,
+		},
+	})
+	if err != nil || response == nil || response.IsError {
+		t.Fatalf("MCP typed secret write failed: %v", err)
+	}
+	encodedResponse, err := json.Marshal(response)
+	if err != nil || bytes.Contains(encodedResponse, []byte(fixtureValue)) {
+		t.Fatal("ordinary MCP response exposed secret material or could not be decoded")
+	}
+
+	scope := machine.OperationContext{
+		Target: resolved.Target.Name, Application: resolved.Manifest.Name, Environment: resolved.Manifest.Environment,
+	}
+	raw, err := json.Marshal(machineHTTPApplicationSecretInput{
+		Key: "QUALIFY_HTTP", Value: []byte(fixtureValue), Category: category,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation, _ := machine.OperationByID("secret.set")
+	result, err := (&bahaMachineExecutor{store: application.Store{}}).Execute(ctx, operation, scope, raw, nil)
+	if err != nil || bytes.Contains(result, []byte(fixtureValue)) {
+		t.Fatalf("HTTP secret executor did not produce safe mutation metadata: %v", err)
+	}
+
+	service, err := resolvedApplicationSecretService(ctx, resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"QUALIFY_CLI", "QUALIFY_MCP", "QUALIFY_HTTP"} {
+		value, storedCategory, err := service.GetWithCategory(ctx, resolved.Manifest.Name, key)
+		sameValue := bytes.Equal(value, []byte(fixtureValue))
+		clear(value)
+		if err != nil || !sameValue || storedCategory != category {
+			t.Fatalf("managed storage did not persist value and category in one read for %s: %v", key, err)
+		}
+		var list struct {
+			Secrets []applicationsecret.Metadata `json:"secrets"`
+		}
+		raw := run("app", "secret", "list", "--key", key, "--json")
+		if err := json.Unmarshal(raw, &list); err != nil || len(list.Secrets) != 1 ||
+			list.Secrets[0].Name != key || list.Secrets[0].Category != category {
+			t.Fatalf("CLI metadata did not identify only %s with its stored category: %v", key, err)
+		}
+	}
+
+	cert, key, _ := testTLSMaterial(t, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	defer clear(key)
+	certPath, keyPath := write("cert.pem", cert), write("key.pem", key)
+	run("app", "secret", "tls-set", "--cert-file", certPath, "--key-file", keyPath, "--json")
+	_, wrongKey, _ := testTLSMaterial(t, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	defer clear(wrongKey)
+	var output bytes.Buffer
+	err = runWithIO(ctx, []string{"app", "secret", "tls-set", "--cert-file", certPath, "--key-file", write("wrong.pem", wrongKey), "--json"}, &output, &output)
+	if err == nil || !strings.Contains(err.Error(), "do not match") {
+		t.Fatalf("different TLS private key was not rejected: %v", err)
+	}
+	for name, expected := range map[string][]byte{defaultTLSCertSecret: cert, defaultTLSKeySecret: key} {
+		stored, err := service.Get(ctx, resolved.Manifest.Name, name)
+		sameValue := bytes.Equal(bytes.TrimSpace(stored), bytes.TrimSpace(expected))
+		clear(stored)
+		if err != nil || !sameValue {
+			t.Fatalf("invalid TLS replacement changed the managed %s: %v", name, err)
+		}
+	}
+	t.Log("real OpenBao persisted typed CLI, MCP, and HTTP writes, masked their values, and retained the validated TLS pair")
 }
 
 func coreBackedApplicationSecretDigest(t *testing.T, ctx context.Context, runtime bhruntime.RuntimeProvider, inventory bhruntime.ControlPlaneRuntimeInventory, resolved resolvedApplication) [32]byte {

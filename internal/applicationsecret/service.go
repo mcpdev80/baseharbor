@@ -16,6 +16,7 @@ import (
 
 type Metadata struct {
 	Name     string `json:"name"`
+	Category string `json:"category,omitempty"`
 	Required bool   `json:"required"`
 	Present  bool   `json:"present"`
 	Usable   bool   `json:"usable"`
@@ -104,22 +105,28 @@ func (s *Service) List(ctx context.Context, name string) ([]Metadata, error) {
 	for _, key := range ordered {
 		_, isRequired := required[key]
 		status := statusByName[key]
-		result = append(result, Metadata{Name: key, Required: isRequired, Present: status.Present, Usable: status.Usable})
+		result = append(result, Metadata{Name: key, Category: status.Category, Required: isRequired, Present: status.Present, Usable: status.Usable})
 	}
 	return result, nil
 }
 
 func (s *Service) Get(ctx context.Context, name, key string) ([]byte, error) {
+	value, _, err := s.GetWithCategory(ctx, name, key)
+	return value, err
+}
+
+// GetWithCategory returns the value and optional category from one managed secret version.
+func (s *Service) GetWithCategory(ctx context.Context, name, key string) ([]byte, string, error) {
 	if strings.HasPrefix(key, dynamicKeyPrefix) {
-		return nil, errors.New("dynamic application secrets must be resolved through a secret reference")
+		return nil, "", errors.New("dynamic application secrets must be resolved through a secret reference")
 	}
 	resolved, err := s.resolve(ctx, name)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	readCtx, cancel := context.WithTimeout(ctx, applicationSecretOperationTimeout)
 	defer cancel()
-	return openbao.GetApplicationSecret(readCtx, resolved.compose, resolved.platformFiles, resolved.identity, resolved.credentialsPath, key)
+	return openbao.GetApplicationSecretWithCategory(readCtx, resolved.compose, resolved.platformFiles, resolved.identity, resolved.credentialsPath, key)
 }
 
 func (s *Service) GetMany(ctx context.Context, name string, keys []string) (map[string][]byte, error) {
@@ -138,6 +145,10 @@ func (s *Service) GetMany(ctx context.Context, name string, keys []string) (map[
 }
 
 func (s *Service) Set(ctx context.Context, name, key string, value []byte) error {
+	return s.SetWithCategory(ctx, name, key, value, "")
+}
+
+func (s *Service) SetWithCategory(ctx context.Context, name, key string, value []byte, category string) error {
 	if strings.HasPrefix(key, dynamicKeyPrefix) {
 		return errors.New("dynamic application secrets must be managed through a secret reference")
 	}
@@ -153,7 +164,7 @@ func (s *Service) Set(ctx context.Context, name, key string, value []byte) error
 	}
 	mutationCtx, cancel := context.WithTimeout(ctx, applicationSecretOperationTimeout)
 	defer cancel()
-	return openbao.SetApplicationSecret(mutationCtx, resolved.compose, resolved.platformFiles, resolved.identity, resolved.credentialsPath, key, value)
+	return openbao.SetApplicationSecretWithCategory(mutationCtx, resolved.compose, resolved.platformFiles, resolved.identity, resolved.credentialsPath, key, value, category)
 }
 
 func (s *Service) Delete(ctx context.Context, name, key string) error {
