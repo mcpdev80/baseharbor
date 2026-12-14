@@ -144,7 +144,7 @@ PY
     ;;
   native/docker/core-ha-cutover-rollback|native/podman/core-ha-cutover-rollback)
     prepare_exact_runtime_image
-    run_exact_test TestCoreHACutoverRollbackRuntimeAcceptance 25m ./cmd/baha \
+    GOFLAGS="${GOFLAGS:+$GOFLAGS }-race" run_exact_test TestCoreHACutoverRollbackRuntimeAcceptance 25m ./cmd/baha \
       BASEHARBOR_CORE_HA_CUTOVER_ACCEPTANCE=1
     ;;
   native/podman/service-stop)
