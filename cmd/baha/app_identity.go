@@ -14,7 +14,6 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/devgateway"
 	"github.com/mcpdev80/baseharbor/internal/exposure"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
-	"github.com/mcpdev80/baseharbor/internal/observability"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 )
@@ -62,17 +61,7 @@ func prepareManagedIdentity(ctx context.Context, compose bhruntime.RuntimeProvid
 	}
 	switch identity.Resource.Provider {
 	case capability.ProviderKeycloak:
-		// 0428-190: the resolved caller edge computes the canonical runtime
-		// resource project ONCE with the shared registry builder and passes it
-		// as the transient, non-persisted registration-context ownership anchor
-		// through to the Keycloak realization, together with the store namespace
-		// and the manifest environment of the same runtime configuration. The
-		// registry validator reconstructs the canonical project with the SAME
-		// builder and requires exact equality with the anchor. Nothing about
-		// the stored signal target, the Compose project or the Witness
-		// attribution changes.
-		ownershipAnchor := observability.CanonicalRuntimeProjectName(resolved.Store.Namespace, m.Name, m.Environment)
-		keycloak := identityprovider.NewKeycloakDriver(compose, m, files, issuer, resolved.TargetStateRoot, resolved.Target.Name, ownershipAnchor, resolved.Store.Namespace, m.Environment)
+		keycloak := identityprovider.NewKeycloakDriver(compose, m, files, issuer, resolved.TargetStateRoot, resolved.Target.Name)
 		driver = keycloak
 		prepared.keycloak = keycloak
 	case capability.ProviderExternalOIDC:
@@ -244,12 +233,7 @@ func verifyExistingManagedIdentity(ctx context.Context, compose bhruntime.Runtim
 				origins = append(origins, origin)
 			}
 		}
-		// 0428-190: same transient, non-persisted ownership context at this
-		// resolved caller edge (see prepareManagedIdentity); the anchor and its
-		// namespace/environment metadata are only consumed if a registration
-		// runs inside the verify path.
-		ownershipAnchor := observability.CanonicalRuntimeProjectName(resolved.Store.Namespace, m.Name, m.Environment)
-		driver := identityprovider.NewKeycloakDriver(compose, m, files, issuer, resolved.TargetStateRoot, resolved.Target.Name, ownershipAnchor, resolved.Store.Namespace, m.Environment)
+		driver := identityprovider.NewKeycloakDriver(compose, m, files, issuer, resolved.TargetStateRoot, resolved.Target.Name)
 		return driver.VerifyExisting(ctx, identityBinding, origins)
 	case capability.ProviderExternalOIDC:
 		driver, err := identityprovider.NewRegisteredExternalDriver(m, files, resolved.TargetStateRoot)

@@ -56,28 +56,12 @@ type localKeycloakRealization struct {
 	dataDir   string
 	namespace string
 	files     KeycloakFiles
-	// ownershipAnchor, ownershipNamespace and ownershipEnvironment are the
-	// TRANSIENT, non-persisted registration-context ownership proof of card
-	// 0428-190: the canonical runtime resource project
-	// application.RuntimeProjectNameForStore(resolved.Store, resolved.Manifest)
-	// computed once at the resolved caller edge (cmd/baha app_identity.go)
-	// together with the store namespace and the manifest environment of the
-	// SAME runtime configuration. registerKeycloakSignals hands all three to
-	// the registration context; the registry validator reconstructs the
-	// canonical project with the same builder and requires exact equality with
-	// the anchor. They are never written into the registry (no persisted
-	// SignalSource field): the stored Signal.Target, registration ID, Compose
-	// project and Runtime/Identity/Witness attribution stay unchanged.
-	ownershipAnchor      string
-	ownershipNamespace   string
-	ownershipEnvironment string
 }
 
-func newLocalKeycloakRealization(runtime KeycloakRuntime, app application.Manifest, issuer serviceaccess.Issuer, dataDir, namespace, ownershipAnchor, ownershipNamespace, ownershipEnvironment string) KeycloakRealization {
+func newLocalKeycloakRealization(runtime KeycloakRuntime, app application.Manifest, issuer serviceaccess.Issuer, dataDir, namespace string) KeycloakRealization {
 	return &localKeycloakRealization{
 		runtime: runtime, lifecycle: NewKeycloakLifecycle(runtime), app: app,
-		issuer: issuer, dataDir: dataDir, namespace: namespace, ownershipAnchor: ownershipAnchor,
-		ownershipNamespace: ownershipNamespace, ownershipEnvironment: ownershipEnvironment,
+		issuer: issuer, dataDir: dataDir, namespace: namespace,
 	}
 }
 
@@ -255,19 +239,12 @@ func (r *localKeycloakRealization) registerKeycloakSignals() error {
 		Scope:            placement.Scope,
 		SharingBoundary:  placement.SharingBoundary,
 		OwnerApplication: r.app.Name,
-		Enabled:          map[observability.SignalKind]bool{observability.SignalMetrics: metricsEnabled},
-		Signals:          signals,
-		// 0428-190: the transient, non-persisted ownership context of the
-		// resolved caller (application.RuntimeProjectNameForStore(resolved.Store,
-		// resolved.Manifest) plus the store namespace and manifest environment
-		// of the same runtime configuration, plumbed through the constructor).
-		// The registry validator reconstructs the canonical project with the
-		// same builder and requires exact equality with the anchor; the stored
-		// Signal.Target keeps its installation-project grammar unchanged and is
-		// not the ownership proof.
-		OwnershipAnchor:      r.ownershipAnchor,
-		OwnershipNamespace:   r.ownershipNamespace,
-		OwnershipEnvironment: r.ownershipEnvironment,
+		RuntimeOwner: observability.ProviderSignalRuntimeOwner{
+			Application: r.app.Name,
+			Project:     r.files.Project,
+		},
+		Enabled: map[observability.SignalKind]bool{observability.SignalMetrics: metricsEnabled},
+		Signals: signals,
 	}
 	registration.Legacy = &observability.LegacyReconciliation{
 		Source: observability.LegacySource{

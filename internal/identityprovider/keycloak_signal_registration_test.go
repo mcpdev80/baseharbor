@@ -31,26 +31,6 @@ func keycloakSignalTestApp(t *testing.T, name string, metricsEnabled bool) appli
 	return app
 }
 
-// keycloakSignalTestAnchor derives the TRANSIENT, non-persisted ownership
-// anchor of card 0428-190 for a test realization exactly the way the resolved
-// production caller edge does: observability.CanonicalRuntimeProjectName —
-// the SAME shared builder the registry validator reconstructs with. Fixtures
-// that register runtime:// targets must carry the anchor together with the
-// store namespace and the manifest environment (keycloakSignalTestOwnership),
-// while the stored signal target grammar stays unchanged.
-func keycloakSignalTestAnchor(store application.Store, app application.Manifest) string {
-	return observability.CanonicalRuntimeProjectName(store.Namespace, app.Name, app.Environment)
-}
-
-// keycloakSignalTestOwnership returns the full TRANSIENT, non-persisted
-// ownership context of card 0428-190 for a test realization: the canonical
-// anchor plus the store namespace and the manifest environment of the same
-// runtime configuration, exactly the trio the resolved production caller edge
-// passes through the constructor.
-func keycloakSignalTestOwnership(store application.Store, app application.Manifest) (anchor, namespace, environment string) {
-	return observability.CanonicalRuntimeProjectName(store.Namespace, app.Name, app.Environment), store.Namespace, app.Environment
-}
-
 func keycloakSignalTestNetwork(t *testing.T, app application.Manifest, targetName string) string {
 	t.Helper()
 	placement, err := application.ResolveProviderPlacement(app, capability.ProviderKeycloak)
@@ -80,12 +60,9 @@ func TestKeycloakSignalRegistrationRegistersNativeMetricsSignal(t *testing.T) {
 	app := keycloakSignalTestApp(t, "alpha", true)
 
 	r := &localKeycloakRealization{
-		app:                  app,
-		namespace:            "target",
-		files:                KeycloakFiles{Project: "identity-provider", ConsumerNetwork: "baseharbor-identity"},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", app.Name, app.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: app.Environment,
+		app:       app,
+		namespace: "target",
+		files:     KeycloakFiles{Project: "identity-provider", ConsumerNetwork: "baseharbor-identity"},
 	}
 	if err := r.registerKeycloakSignals(); err != nil {
 		t.Fatalf("registerKeycloakSignals: %v", err)
@@ -143,13 +120,10 @@ func TestKeycloakSignalRegistrationApplicationScopeEnvironmentIsolation(t *testi
 	project := bhruntime.ApplicationProjectName(targetName, app.Name+"-identity", app.Environment)
 	network := keycloakSignalTestNetwork(t, app, targetName)
 	r := &localKeycloakRealization{
-		app:                  app,
-		namespace:            targetName,
-		dataDir:              stateRoot,
-		files:                KeycloakFiles{Project: project, ConsumerNetwork: network},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", app.Name, app.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: app.Environment,
+		app:       app,
+		namespace: targetName,
+		dataDir:   stateRoot,
+		files:     KeycloakFiles{Project: project, ConsumerNetwork: network},
 	}
 	if err := r.registerKeycloakSignals(); err != nil {
 		t.Fatalf("registerKeycloakSignals: %v", err)
@@ -181,12 +155,9 @@ func TestKeycloakSignalRegistrationFailsClosedWithoutMetrics(t *testing.T) {
 	app := keycloakSignalTestApp(t, "alpha", false)
 
 	r := &localKeycloakRealization{
-		app:                  app,
-		namespace:            "target",
-		files:                KeycloakFiles{Project: "identity-provider", ConsumerNetwork: "baseharbor-identity"},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", app.Name, app.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: app.Environment,
+		app:       app,
+		namespace: "target",
+		files:     KeycloakFiles{Project: "identity-provider", ConsumerNetwork: "baseharbor-identity"},
 	}
 	if err := r.registerKeycloakSignals(); err != nil {
 		t.Fatalf("registerKeycloakSignals: %v", err)
@@ -219,13 +190,10 @@ func TestKeycloakSignalRegistrationDoesNotValidateTargetRootWithoutMetrics(t *te
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	app := keycloakSignalTestApp(t, "alpha", false)
 	r := &localKeycloakRealization{
-		app:                  app,
-		namespace:            "target",
-		dataDir:              "/",
-		files:                KeycloakFiles{Project: "identity-provider", ConsumerNetwork: "baseharbor-identity"},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", app.Name, app.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: app.Environment,
+		app:       app,
+		namespace: "target",
+		dataDir:   "/",
+		files:     KeycloakFiles{Project: "identity-provider", ConsumerNetwork: "baseharbor-identity"},
 	}
 	if _, err := keycloakSignalTargetRoot(r.dataDir); err == nil {
 		t.Fatal("the test must use a root that would fail when metrics are enabled")
@@ -244,12 +212,9 @@ func TestKeycloakSignalRegistrationKeepsProjectsDistinct(t *testing.T) {
 	projects := []string{"identity-alpha", "identity-beta"}
 	for i, app := range apps {
 		r := &localKeycloakRealization{
-			app:                  app,
-			namespace:            "target",
-			files:                KeycloakFiles{Project: projects[i], ConsumerNetwork: "baseharbor-identity"},
-			ownershipAnchor:      observability.CanonicalRuntimeProjectName("", app.Name, app.Environment),
-			ownershipNamespace:   "",
-			ownershipEnvironment: app.Environment,
+			app:       app,
+			namespace: "target",
+			files:     KeycloakFiles{Project: projects[i], ConsumerNetwork: "baseharbor-identity"},
 		}
 		if err := r.registerKeycloakSignals(); err != nil {
 			t.Fatalf("registerKeycloakSignals for %s: %v", app.Name, err)

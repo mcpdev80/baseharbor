@@ -509,6 +509,16 @@ APPLICATION_EXTERNAL_OTLP_RESOLUTION_FILES = frozenset({
     'internal/application/external_provider_resolution.go',
     'internal/application/external_provider_target_registration_test.go',
 })
+# 0428-423: the exact explicit-attachment implementation and its paired
+# contract regression are qualified by the application package check and the
+# existing Docker/Podman data-capabilities gates. Require the exact pair so a
+# future standalone edit to either path remains fail-closed.
+APPLICATION_IDENTITY_ATTACHMENT_REVIEWED = frozenset({
+    'internal/application/identity_resolution.go',
+    'internal/application/app_binding_contract_test.go',
+})
+APPLICATION_IDENTITY_ATTACHMENT_SOURCE = 'internal/application/identity_resolution.go'
+APPLICATION_IDENTITY_ATTACHMENT_TEST = 'internal/application/app_binding_contract_test.go'
 PROJECTION_CHECKS = CODE_CHECKS
 OPENBAO_CHECKS = [
     {'id': 'openbao-package-tests', 'owner': 'internal/openbao',
@@ -1682,15 +1692,11 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             selected.update(('atomic/docker/observability',
                              'atomic/podman/observability'))
         elif path in ('internal/application/runtime_observability.go',
-                      'internal/application/runtime_observability_test.go',
                       'internal/application/runtime_observability_trace_source_test.go'):
             # The reviewed application observability emission and source
             # regression drive the existing end-to-end observability gates;
             # those workflows execute TestObservabilityFullStackAcceptanceInCI
-            # on real Docker and rootless Podman/Quadlet runtimes. The plain
-            # runtime_observability_test.go joins the same reviewed emission
-            # path (card 0428-190 added the transient ownership anchor to the
-            # reconcileManagedRuntimeObservability calls it exercises).
+            # on real Docker and rootless Podman/Quadlet runtimes.
             area = 'application-observability-acceptance'
             require(CODE_CHECKS)
             selected.update(('atomic/docker/observability',
@@ -1760,6 +1766,24 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('external OTLP resolution source/test status needs exact review: ' + path)
             selected.update(CORELESS_LIFECYCLE_GATES)
+        elif path in APPLICATION_IDENTITY_ATTACHMENT_REVIEWED:
+            # 0428-423: the explicit attachment resolver is qualified only
+            # with its exact application contract regression. The package
+            # check executes all focused assertions; the existing data-
+            # capabilities gates cover the native identity-resolution source.
+            # A source or test change without the exact pair stays fail-closed.
+            area = 'application-identity-attachment-reviewed-pair'
+            require(CODE_CHECKS)
+            if not APPLICATION_IDENTITY_ATTACHMENT_REVIEWED <= set(paths):
+                unresolved.append(
+                    'identity attachment source/test need exact paired qualification: ' + path)
+            elif (path_status.get(APPLICATION_IDENTITY_ATTACHMENT_SOURCE) != 'modified' or
+                  path_status.get(APPLICATION_IDENTITY_ATTACHMENT_TEST) not in ('added', 'modified')):
+                unresolved.append(
+                    'identity attachment source/test status needs exact review: ' + path)
+            if path == APPLICATION_IDENTITY_ATTACHMENT_SOURCE:
+                selected.update(('atomic/docker/data-capabilities',
+                                 'atomic/podman/data-capabilities'))
         elif path in {'internal/application/manifest_validation.go',
                       'internal/application/runtime_identity_workload_test.go'}:
             # Runtime permission manifest validation is a pure application
@@ -1956,6 +1980,10 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'go-module-dependency'
             require(CODE_CHECKS)
             require(CLI_CHECKS)
+        elif path in ('renovate.json', '.github/renovate-global.json'):
+            # Renovate settings use the existing CI policy and planner checks.
+            area = 'dependency-automation-config'
+            require(CI_CHECKS)
         elif path in ('scripts/pr-go-unit-shard.py', 'scripts/pr-unit-database.sh',
                          'scripts/test_pr_go_unit_shard.py', 'scripts/test_pr_unit_database_route.py'):
             # Targeted Python regressions cover the Go selection and shard engine.
@@ -2351,6 +2379,99 @@ def candidate_source_additions(coverage, candidate, unowned, requirements, paths
         coverage, candidate, unowned, requirements, paths, **kwargs)
 
 
+# Canonical unresolved reason prefixes and the single explicitly approved CLI
+# source exception. The planner's application and CLI catch-alls raise these
+# reasons for production sources the trusted catalog does not own. They may be
+# retired only for a source admitted by the protected exact-PR approval and a
+# complete candidate runtime binding.
+APPLICATION_LIFECYCLE_UNRESOLVED = (
+    'application lifecycle/provider resolution impact needs targeted qualification: ')
+CLI_RUNTIME_IMPACT_UNRESOLVED = (
+    'CLI runtime impact needs qualified targeted native coverage: ')
+APPROVED_CLI_RUNTIME_PATHS = frozenset({
+    'cmd/baha/application_provider_authorization.go',
+})
+
+
+def approved_lifecycle_reasons(approved_minima, candidate_coverage, coverage,
+                               merged_coverage, changed_statuses, candidate_present):
+    """Retire an admitted source's unresolved reason only for a fully bound route.
+
+    Card 0428-430. The additive Native-Minima file is data admitted by the
+    protected exact-PR/base/head approval, never a candidate assertion. The
+    canonical reason is retired for an admitted source only when every link
+    below holds, so a partial, mis-scoped or unapproved mapping stays
+    fail-closed and keeps its reason:
+
+    * the approval names an ordinary production source this diff adds or
+      modifies, and no existing trusted catalog row already owns it;
+    * the candidate registers that exact path as one new source component that
+      is present in the exact candidate tree;
+    * the merged catalog resolves that source to a focused runtime gate and to
+      an existing focused native check whose runtime covers every selected gate
+      (a missing runtime binding keeps the source unresolved).
+
+    The application catch-all is eligible only for internal/application paths.
+    The CLI catch-all is eligible only for the exact path authorized by the
+    card decision. Every unrelated reason and missing trusted owner is
+    preserved verbatim.
+    """
+    validator = _coverage_module()
+    trusted_paths = {row['path'] for row in coverage.get('components', [])
+                     if isinstance(row, dict) and isinstance(row.get('path'), str)}
+    trusted_ids = {row['id'] for row in coverage.get('components', [])
+                   if isinstance(row, dict) and isinstance(row.get('id'), str)}
+    merged_ids = {row['id'] for row in merged_coverage.get('components', [])
+                  if isinstance(row, dict) and isinstance(row.get('id'), str)}
+    focused_native = {row['id']: row for row in merged_coverage.get('native_checks', [])
+                      if isinstance(row, dict) and isinstance(row.get('id'), str)
+                      and row.get('selection_scope', 'focused') == 'focused'}
+    retired = set()
+    for path, surfaces in sorted(approved_minima.items()):
+        if not validator.native_minimum_production_path(path):
+            continue
+        if path in trusted_paths:
+            continue
+        if changed_statuses.get(path) not in ('added', 'modified'):
+            continue
+        rows = [row for row in candidate_coverage.get('components', [])
+                if isinstance(row, dict) and row.get('path') == path]
+        if len(rows) != 1:
+            continue
+        component_id = rows[0].get('id')
+        if (not isinstance(component_id, str) or component_id in trusted_ids
+                or component_id not in merged_ids):
+            continue
+        if path not in candidate_present:
+            continue
+        declared = [surface for surface in rows[0].get('surfaces', [])
+                    if isinstance(surface, str) and surface]
+        if len(declared) != len(rows[0].get('surfaces', [])):
+            continue
+        if surfaces and not set(declared) & set(surfaces):
+            # The candidate route does not offer the admitted native surface.
+            continue
+        selected, unowned = validator.resolve_covered_gates([path], merged_coverage)
+        if unowned or not selected:
+            continue
+        native = {check_id for check_id in validator.resolve_native_checks([path], merged_coverage)
+                  if check_id in focused_native}
+        if not native:
+            # No existing focused native check binds this source: the runtime
+            # binding is missing, so the route stays unresolved.
+            continue
+        runtimes = {focused_native[check_id].get('runtime') for check_id in native}
+        if any(not isinstance(runtime, str) for runtime in runtimes):
+            continue
+        if any(check_id.split('/')[1] not in runtimes for check_id in selected):
+            continue
+        if path.startswith('internal/application/'):
+            retired.add(APPLICATION_LIFECYCLE_UNRESOLVED + path)
+        if path in APPROVED_CLI_RUNTIME_PATHS:
+            retired.add(CLI_RUNTIME_IMPACT_UNRESOLVED + path)
+    return retired
+
+
 def exact_repository_inspection_reasons(mapped, changed_statuses, approved_minima,
                                         validated_package_tests):
     """Only retire known legacy reasons after the corresponding route is verified."""
@@ -2389,10 +2510,16 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
     # path-specific sources remain in the native planner's normal route.
     result.setdefault('trusted_package_fallback_sources', [])
     approved_additions = {}
+    approved_native_minima = None
+    # Canonical unresolved reasons retired by an admitted additive minima
+    # entry. Empty unless the protected approval and the complete candidate
+    # runtime binding both hold, so every unrelated route stays fail-closed.
+    admitted_reasons = set()
     if candidate_native_minima is not None:
         if candidate_coverage is None:
             raise ValueError('approved candidate native minima require candidate coverage')
         validator = _coverage_module()
+        approved_native_minima = candidate_native_minima
         approved_additions = validator.approved_candidate_minima(
             validator.load_native_source_minima(), candidate_native_minima,
             [row['path'] for row in diff['changes'] if isinstance(row.get('path'), str)])
@@ -2473,9 +2600,22 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # Preserve the existing additive validation path for every
                 # source component. The extra eligibility/tree checks below
                 # apply only to newly registered ordinary Go test mappings.
-                coverage = candidate_source_additions(
+                merged_coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements,
                     candidate_sources, approved_additions)
+                # Card 0428-430: an additive Native-Minima entry may retire the
+                # Application-Lifecycle-Unresolved reason of exactly the source
+                # the protected approval admitted, but only when the merged
+                # catalog actually binds it to a focused runtime and native
+                # check. Without the approved minima file nothing is admitted,
+                # and every unrelated reason is preserved untouched.
+                if approved_native_minima is not None:
+                    admitted_reasons = approved_lifecycle_reasons(
+                        approved_additions, candidate_coverage, coverage,
+                        merged_coverage, changed_statuses,
+                        _candidate_tree_paths(repository, diff.get('head_sha'),
+                                              sorted(approved_additions)))
+                coverage = merged_coverage
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
@@ -2532,19 +2672,33 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         catalog_paths, coverage, statuses)
                     source_unowned = _coverage_module().runtime_unowned(unowned)
             mapped = set(paths) - set(unowned)
+            # A source whose Application-Lifecycle-Unresolved reason the exact
+            # approval retired is resolved by that verified route: it keeps its
+            # catalog-selected gates and its package validation, and no longer
+            # counts as an unowned source.
+            admitted_sources = set()
+            for reason in admitted_reasons:
+                if reason.startswith(APPLICATION_LIFECYCLE_UNRESOLVED):
+                    admitted_sources.add(reason[len(APPLICATION_LIFECYCLE_UNRESOLVED):])
+                elif reason.startswith(CLI_RUNTIME_IMPACT_UNRESOLVED):
+                    admitted_sources.add(reason[len(CLI_RUNTIME_IMPACT_UNRESOLVED):])
+            mapped |= admitted_sources
             package_tests = {p for p in unowned if p.startswith(('cmd/', 'internal/'))
                              and p.endswith('_test.go') and p not in source_unowned}
             # The verified catalog owns runtime routing. The workflow discovers
             # ordinary Go tests by package. Preserve unrelated diff/catalog errors.
             resolved_paths = mapped | package_tests | auto_sources
-            legacy_path_reasons = {
-                prefix + path
-                for path in resolved_paths
-                for prefix in ('unknown impact for ',
-                               'CLI runtime impact needs qualified targeted native coverage: ')
-            }
+            legacy_path_reasons = {'unknown impact for ' + path for path in resolved_paths}
+            # Candidate-added CLI sources are not cleared by the legacy generic
+            # mapped-path rule. They require the exact reason-scoped approval
+            # emitted above; existing trusted CLI mappings retain their prior
+            # resolution behavior.
+            legacy_path_reasons.update(
+                CLI_RUNTIME_IMPACT_UNRESOLVED + path
+                for path in resolved_paths if path not in approved_additions)
             legacy_path_reasons.update(exact_repository_inspection_reasons(
                 mapped, changed_statuses, approved_additions, candidate_test_sources))
+            legacy_path_reasons.update(admitted_reasons)
             remaining = [reason for reason in result['unresolved_coverage']
                          if reason not in legacy_path_reasons]
             if remaining != result['unresolved_coverage']:
@@ -2554,7 +2708,8 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             if any(p.endswith('.go') for p in resolved_paths):
                 result['package_validation_required'] = True
             unowned = [p for p in unowned
-                       if p not in package_tests and p not in auto_sources]
+                       if p not in package_tests and p not in auto_sources
+                       and p not in admitted_sources]
             if source_unowned:
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '

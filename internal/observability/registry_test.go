@@ -399,15 +399,11 @@ func TestRegisterProviderSignalsRetainsRealizationMetadata(t *testing.T) {
 		Class:            SourceApplicationProvider,
 		Scope:            capability.ScopeApplication,
 		OwnerApplication: "demo",
+		RuntimeOwner:     ProviderSignalRuntimeOwner{Application: "demo", Project: "baseharbor-demo-dev"},
 		Enabled:          map[SignalKind]bool{SignalTraces: true},
 		Signals: map[string]ProviderSignalRuntime{
 			"traces": {Target: RuntimeTarget("baseharbor-demo-dev", "postgres")},
 		},
-		// 0428-190: the transient, non-persisted ownership context of the
-		// registering application (canonical runtime resource project plus
-		// the environment metadata of the same runtime configuration).
-		OwnershipAnchor:      "baseharbor-demo-dev",
-		OwnershipEnvironment: "dev",
 	}); err != nil {
 		t.Fatal(err)
 	}

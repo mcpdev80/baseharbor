@@ -63,13 +63,10 @@ func TestRegisterKeycloakSignalsConvergesPreTargetInterimRecordOnUpgrade(t *test
 
 	// 2. The upgraded production path re-registers the same installation.
 	r := &localKeycloakRealization{
-		app:                  app,
-		namespace:            targetName,
-		dataDir:              dir,
-		files:                KeycloakFiles{Project: project, ConsumerNetwork: network},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", app.Name, app.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: app.Environment,
+		app:       app,
+		namespace: targetName,
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: project, ConsumerNetwork: network},
 	}
 	if err := r.registerKeycloakSignals(); err != nil {
 		t.Fatalf("registerKeycloakSignals after upgrade: %v", err)
@@ -160,13 +157,10 @@ func TestRegisterKeycloakSignalsRemovesConvergedRecordWithoutOrphan(t *testing.T
 		t.Fatalf("write interim source: %v", err)
 	}
 	r := &localKeycloakRealization{
-		app:                  app,
-		namespace:            targetName,
-		dataDir:              dir,
-		files:                KeycloakFiles{Project: project, ConsumerNetwork: network},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", app.Name, app.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: app.Environment,
+		app:       app,
+		namespace: targetName,
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: project, ConsumerNetwork: network},
 	}
 	if err := r.registerKeycloakSignals(); err != nil {
 		t.Fatalf("registerKeycloakSignals after upgrade: %v", err)
@@ -217,13 +211,10 @@ func TestRegisterKeycloakSignalsLeavesForeignInterimRecordVerbatim(t *testing.T)
 		t.Fatalf("write foreign interim source: %v", err)
 	}
 	r := &localKeycloakRealization{
-		app:                  app,
-		namespace:            targetName,
-		dataDir:              dir,
-		files:                KeycloakFiles{Project: project, ConsumerNetwork: network},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", app.Name, app.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: app.Environment,
+		app:       app,
+		namespace: targetName,
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: project, ConsumerNetwork: network},
 	}
 	if err := r.registerKeycloakSignals(); err != nil {
 		t.Fatalf("registerKeycloakSignals: %v", err)

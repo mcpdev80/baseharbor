@@ -43,7 +43,7 @@ func TestExistingIdentityNeverMaterializesMissingDevelopmentGateway(t *testing.T
 	}
 	before := existingIdentityFileSnapshot(t, root)
 	runtime := &existingKeycloakReadOnlyRuntime{}
-	realization := newLocalKeycloakRealization(runtime, app, issuer, root, "isolated", "", "", "")
+	realization := newLocalKeycloakRealization(runtime, app, issuer, root, "isolated")
 	if _, err := realization.Existing(context.Background()); err == nil {
 		t.Fatal("missing gateway trust was reported ready")
 	}
@@ -71,7 +71,7 @@ func TestExistingProductionIdentityReturnsCertificateBytesWithoutMutation(t *tes
 	}
 	before := existingIdentityFileSnapshot(t, root)
 	runtime := &existingKeycloakReadOnlyRuntime{}
-	realization := newLocalKeycloakRealization(runtime, app, issuer, root, "isolated", "", "", "")
+	realization := newLocalKeycloakRealization(runtime, app, issuer, root, "isolated")
 	instance, err := realization.Existing(context.Background())
 	if err != nil {
 		t.Fatal(err)

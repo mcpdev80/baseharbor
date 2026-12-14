@@ -81,13 +81,10 @@ func TestRegisterKeycloakSignalsPreservesLegacySourceForOwner(t *testing.T) {
 			appB := keycloakSignalTestApp(t, "bravo", appBMetricsEnabled)
 			bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
 			rB := &localKeycloakRealization{
-				app:                  appB,
-				namespace:            "target",
-				dataDir:              dir,
-				files:                KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
-				ownershipAnchor:      observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment),
-				ownershipNamespace:   "",
-				ownershipEnvironment: appB.Environment,
+				app:       appB,
+				namespace: "target",
+				dataDir:   dir,
+				files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
 			}
 			if err := rB.registerKeycloakSignals(); err != nil {
 				t.Fatalf("register new keycloak signals for appB: %v", err)
@@ -210,13 +207,10 @@ func TestRegisterKeycloakSignalsSecondRegistrationIsNoMutationOnFirst(t *testing
 	appB := keycloakSignalTestApp(t, "bravo", true)
 	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
 	rB := &localKeycloakRealization{
-		app:                  appB,
-		namespace:            "target",
-		dataDir:              dir,
-		files:                KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: appB.Environment,
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
 	}
 	if err := rB.registerKeycloakSignals(); err != nil {
 		t.Fatalf("first registration: %v", err)
@@ -288,13 +282,10 @@ func TestRegisterKeycloakSignalsAbortsOnPartialOwnerStateScan(t *testing.T) {
 			appB := keycloakSignalTestApp(t, "bravo", true)
 			bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
 			rB := &localKeycloakRealization{
-				app:                  appB,
-				namespace:            "target",
-				dataDir:              dir,
-				files:                KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
-				ownershipAnchor:      observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment),
-				ownershipNamespace:   "",
-				ownershipEnvironment: appB.Environment,
+				app:       appB,
+				namespace: "target",
+				dataDir:   dir,
+				files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
 			}
 			path := filepath.Join(dir, "observability", "signals.json")
 			before, err := os.ReadFile(path)
@@ -391,13 +382,10 @@ func TestRegisterKeycloakSignalsFailsClosedOnLegacyOwnerWithoutDerivableEnvironm
 	writeKeycloakStateDirs(t, dir, appB)
 	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
 	rB := &localKeycloakRealization{
-		app:                  appB,
-		namespace:            "target",
-		dataDir:              dir,
-		files:                KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: appB.Environment,
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
 	}
 	registryPath := filepath.Join(dir, "observability", "signals.json")
 	before, err := os.ReadFile(registryPath)
@@ -453,7 +441,7 @@ func TestRegisterKeycloakSignalsCommitsLegacyRebookBeforeRejectingCollision(t *t
 	if projectA != projectB {
 		t.Fatalf("test fixture must collide after normalization: %q != %q", projectA, projectB)
 	}
-	rA := &localKeycloakRealization{app: appA, namespace: "target", dataDir: dir, files: KeycloakFiles{Project: projectA, ConsumerNetwork: "baseharbor-identity"}, ownershipAnchor: observability.CanonicalRuntimeProjectName("", appA.Name, appA.Environment), ownershipNamespace: "", ownershipEnvironment: appA.Environment}
+	rA := &localKeycloakRealization{app: appA, namespace: "target", dataDir: dir, files: KeycloakFiles{Project: projectA, ConsumerNetwork: "baseharbor-identity"}}
 	if err := rA.registerKeycloakSignals(); err != nil {
 		t.Fatalf("register initial scoped owner: %v", err)
 	}
@@ -474,7 +462,7 @@ func TestRegisterKeycloakSignalsCommitsLegacyRebookBeforeRejectingCollision(t *t
 		t.Fatalf("write legacy source: %v", err)
 	}
 
-	rB := &localKeycloakRealization{app: appB, namespace: "target", dataDir: dir, files: KeycloakFiles{Project: projectB, ConsumerNetwork: "baseharbor-identity"}, ownershipAnchor: observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment), ownershipNamespace: "", ownershipEnvironment: appB.Environment}
+	rB := &localKeycloakRealization{app: appB, namespace: "target", dataDir: dir, files: KeycloakFiles{Project: projectB, ConsumerNetwork: "baseharbor-identity"}}
 	if err := rB.registerKeycloakSignals(); err == nil {
 		t.Fatal("colliding registration must be rejected")
 	}
@@ -552,7 +540,7 @@ func TestRegisterKeycloakSignalsPreservesCanonicalLegacyOwnerOnCollision(t *test
 	if projectA != projectB {
 		t.Fatalf("test fixture must collide after normalization: %q != %q", projectA, projectB)
 	}
-	rA := &localKeycloakRealization{app: appA, namespace: "target", dataDir: dir, files: KeycloakFiles{Project: projectA, ConsumerNetwork: "baseharbor-identity"}, ownershipAnchor: observability.CanonicalRuntimeProjectName("", appA.Name, appA.Environment), ownershipNamespace: "", ownershipEnvironment: appA.Environment}
+	rA := &localKeycloakRealization{app: appA, namespace: "target", dataDir: dir, files: KeycloakFiles{Project: projectA, ConsumerNetwork: "baseharbor-identity"}}
 	if err := rA.registerKeycloakSignals(); err != nil {
 		t.Fatalf("register existing scoped owner: %v", err)
 	}
@@ -571,7 +559,7 @@ func TestRegisterKeycloakSignalsPreservesCanonicalLegacyOwnerOnCollision(t *test
 		t.Fatalf("capture appB legacy source: %v", err)
 	}
 
-	rB := &localKeycloakRealization{app: appB, namespace: "target", dataDir: dir, files: KeycloakFiles{Project: projectB, ConsumerNetwork: "baseharbor-identity"}, ownershipAnchor: observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment), ownershipNamespace: "", ownershipEnvironment: appB.Environment}
+	rB := &localKeycloakRealization{app: appB, namespace: "target", dataDir: dir, files: KeycloakFiles{Project: projectB, ConsumerNetwork: "baseharbor-identity"}}
 	if err := rB.registerKeycloakSignals(); err == nil {
 		t.Fatal("appB registration must be rejected because appA owns the colliding registration ID")
 	}
@@ -701,13 +689,10 @@ func TestRegisterKeycloakSignalsFailsClosedOnTwoEnvironmentsForOwner(t *testing.
 	appB := keycloakSignalTestApp(t, "bravo", true)
 	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
 	rB := &localKeycloakRealization{
-		app:                  appB,
-		namespace:            "target",
-		dataDir:              dir,
-		files:                KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: appB.Environment,
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
 	}
 	path := filepath.Join(dir, "observability", "signals.json")
 	before, err := os.ReadFile(path)
@@ -778,13 +763,10 @@ func TestRegisterKeycloakSignalsFailsClosedOnNonDevTargetWithoutOwnerState(t *te
 	appB.Environment = "prod"
 	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
 	rB := &localKeycloakRealization{
-		app:                  appB,
-		namespace:            "target",
-		dataDir:              dir,
-		files:                KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: appB.Environment,
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
 	}
 	// observability.Update above created the registry file through the same
 	// state root; never re-write it here, that would drop the legacy record
@@ -857,13 +839,10 @@ func TestRegisterKeycloakSignalsAbortsOnUnreadableLegacyRegistry(t *testing.T) {
 	writeKeycloakStateDirs(t, dir, appB)
 	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
 	rB := &localKeycloakRealization{
-		app:                  appB,
-		namespace:            "target",
-		dataDir:              dir,
-		files:                KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: appB.Environment,
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
 	}
 	if err := rB.registerKeycloakSignals(); err == nil {
 		t.Fatal("an unreadable legacy registry must abort registration, not guess")
@@ -897,13 +876,10 @@ func TestRegisterKeycloakSignalsSkipsOwnerScanWithoutLegacyEntry(t *testing.T) {
 	writeKeycloakStateDirs(t, dir, appB)
 	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
 	rB := &localKeycloakRealization{
-		app:                  appB,
-		namespace:            "target",
-		dataDir:              dir,
-		files:                KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: appB.Environment,
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
 	}
 	if err := rB.registerKeycloakSignals(); err != nil {
 		t.Fatalf("a clean multi-environment deployment with no legacy entry must not strand registration: %v", err)
@@ -964,13 +940,10 @@ func TestRegisterKeycloakSignalsFailsClosedOnAmbiguousLegacyOwnerWithMultiEnvSta
 	writeKeycloakStateDirs(t, dir, appB)
 	bravoProject := bhruntime.ApplicationProjectName("target", appB.Name+"-identity", appB.Environment)
 	rB := &localKeycloakRealization{
-		app:                  appB,
-		namespace:            "target",
-		dataDir:              dir,
-		files:                KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
-		ownershipAnchor:      observability.CanonicalRuntimeProjectName("", appB.Name, appB.Environment),
-		ownershipNamespace:   "",
-		ownershipEnvironment: appB.Environment,
+		app:       appB,
+		namespace: "target",
+		dataDir:   dir,
+		files:     KeycloakFiles{Project: bravoProject, ConsumerNetwork: "baseharbor-bravo-dev"},
 	}
 	path := filepath.Join(dir, "observability", "signals.json")
 	before, err := os.ReadFile(path)

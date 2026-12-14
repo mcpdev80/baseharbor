@@ -62,13 +62,6 @@ func seedKeycloakMetricsSourceForPlacement(t *testing.T, owner string, project s
 				Target:  observability.RuntimeTarget(project, witnessAttributedService(stateRoot)),
 			},
 		},
-		// 0428-190: the transient, non-persisted ownership context of the
-		// registering application (canonical runtime resource project built
-		// with the SAME shared builder the validator reconstructs with, plus
-		// the environment metadata of the same runtime configuration); the
-		// stored target grammar above stays unchanged.
-		OwnershipAnchor:      observability.CanonicalRuntimeProjectName("", owner, "dev"),
-		OwnershipEnvironment: "dev",
 	}
 	if err := observability.RegisterProviderSignals(registration); err != nil {
 		t.Fatalf("seed keycloak metrics source through the production registration seam: %v", err)

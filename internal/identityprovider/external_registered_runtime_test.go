@@ -38,7 +38,7 @@ func TestRegisteredExternalOIDCNativeConsumerHandoff(t *testing.T) {
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), "application")
 	producerApp := application.WithIdentity(application.New("external-handoff-source", "test", false, false, false))
 	producerFiles := nativeExternalApplicationFiles(t, producerApp)
-	producer := NewKeycloakDriver(runtime, producerApp, producerFiles, serviceissuer.New(t), root, "external-handoff-native", application.RuntimeProjectNameForStore(application.Store{Root: root, Namespace: "external-handoff-native"}, producerApp), "external-handoff-native", producerApp.Environment)
+	producer := NewKeycloakDriver(runtime, producerApp, producerFiles, serviceissuer.New(t), root, "external-handoff-native")
 	r := capability.Resource{Kind: capability.Identity, Provider: capability.ProviderKeycloak}
 	b := capability.Binding{Identity: &capability.IdentityBinding{Scopes: []string{"openid", "profile"}}}
 	if err := producer.Preflight(ctx, r, b); err != nil {

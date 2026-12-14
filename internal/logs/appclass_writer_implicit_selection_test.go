@@ -74,7 +74,7 @@ func assertImplicitSelectedSources(t *testing.T, m application.Manifest, want ..
 func TestImplicitComposeWorkloadRecordsSelectedServiceSet(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	m, project, repo := composeServicesFromCWD(t, "api", "worker")
-	if err := application.ReconcileManagedRuntimeObservability(m, project, repo, application.RuntimeProjectNameForStore(application.Store{}, m), ""); err != nil {
+	if err := application.ReconcileManagedRuntimeObservability(m, project, repo); err != nil {
 		t.Fatalf("render-time reconcile: %v", err)
 	}
 	assertImplicitSelectedSources(t, m, "api", "worker")
@@ -83,14 +83,14 @@ func TestImplicitComposeWorkloadRecordsSelectedServiceSet(t *testing.T) {
 func TestImplicitComposeWorkloadShrinkReclaimsStaleService(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	m, project, repo := composeServicesFromCWD(t, "api", "worker")
-	if err := application.ReconcileManagedRuntimeObservability(m, project, repo, application.RuntimeProjectNameForStore(application.Store{}, m), ""); err != nil {
+	if err := application.ReconcileManagedRuntimeObservability(m, project, repo); err != nil {
 		t.Fatalf("render-time reconcile 1: %v", err)
 	}
 	assertImplicitSelectedSources(t, m, "api", "worker")
 	// The compose file loses "worker": the next reconcile must reclaim exactly
 	// the stale worker source and keep api.
 	m, _, repo = composeServicesFromCWD(t, "api")
-	if err := application.ReconcileManagedRuntimeObservability(m, project, repo, application.RuntimeProjectNameForStore(application.Store{}, m), ""); err != nil {
+	if err := application.ReconcileManagedRuntimeObservability(m, project, repo); err != nil {
 		t.Fatalf("render-time reconcile 2: %v", err)
 	}
 	assertImplicitSelectedSources(t, m, "api")

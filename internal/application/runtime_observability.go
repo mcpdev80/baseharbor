@@ -29,7 +29,7 @@ func ManagedRuntimeProviderServiceNames(m Manifest) []string {
 	return services
 }
 
-func reconcileManagedRuntimeObservability(m Manifest, project, repositoryRoot, ownershipAnchor, ownershipNamespace string) error {
+func reconcileManagedRuntimeObservability(m Manifest, project, repositoryRoot string) error {
 	logsPolicy, err := LogsPolicy(m)
 	if err != nil {
 		return err
@@ -57,10 +57,10 @@ func reconcileManagedRuntimeObservability(m Manifest, project, repositoryRoot, o
 	if err != nil {
 		return err
 	}
-	if err := reconcileRuntimeProviderObservability(m, project, "postgres", capability.ProviderPostgreSQL, capability.PostgreSQLIntegration, postgresInstances, logsEnabled, tracesEnabled, ownershipAnchor, ownershipNamespace); err != nil {
+	if err := reconcileRuntimeProviderObservability(m, project, "postgres", capability.ProviderPostgreSQL, capability.PostgreSQLIntegration, postgresInstances, logsEnabled, tracesEnabled); err != nil {
 		return err
 	}
-	if err := reconcileRuntimeProviderObservability(m, project, "valkey", capability.ProviderValkey, capability.ValkeyIntegration, valkeyInstances, logsEnabled, tracesEnabled, ownershipAnchor, ownershipNamespace); err != nil {
+	if err := reconcileRuntimeProviderObservability(m, project, "valkey", capability.ProviderValkey, capability.ValkeyIntegration, valkeyInstances, logsEnabled, tracesEnabled); err != nil {
 		return err
 	}
 	// The explicitly configured Valkey-compatible exporter endpoints are their
@@ -94,8 +94,8 @@ func reconcileManagedRuntimeObservability(m Manifest, project, repositoryRoot, o
 // workload's actual service set (see selectedWorkloadServiceNames); an empty
 // value keeps the manifest selection so the identity never depends on a
 // checkout being present.
-func ReconcileManagedRuntimeObservability(m Manifest, project, repositoryRoot, ownershipAnchor, ownershipNamespace string) error {
-	return reconcileManagedRuntimeObservability(m, project, repositoryRoot, ownershipAnchor, ownershipNamespace)
+func ReconcileManagedRuntimeObservability(m Manifest, project, repositoryRoot string) error {
+	return reconcileManagedRuntimeObservability(m, project, repositoryRoot)
 }
 
 // selectedWorkloadServiceNames is the ACTUALLY active workload service set of
@@ -393,8 +393,6 @@ func reconcileRuntimeProviderObservability(
 	instances []string,
 	logsEnabled bool,
 	tracesEnabled bool,
-	ownershipAnchor string,
-	ownershipNamespace string,
 ) error {
 	keep := make(map[string]struct{}, len(instances))
 	for _, instance := range instances {
@@ -420,18 +418,12 @@ func reconcileRuntimeProviderObservability(
 			Class:            observability.SourceApplicationProvider,
 			Scope:            capability.ScopeApplication,
 			OwnerApplication: m.Name,
-			Enabled:          enabled,
-			Signals:          signals,
-			// 0428-190: the transient, non-persisted ownership context of the
-			// resolved caller (application.RuntimeProjectNameForStore plus the
-			// store namespace and the manifest environment of the same runtime
-			// configuration); the registry validator reconstructs the canonical
-			// project with the same builder and requires exact equality with the
-			// anchor. The stored runtime:// target grammar is unchanged and is
-			// not the ownership proof.
-			OwnershipAnchor:      ownershipAnchor,
-			OwnershipNamespace:   ownershipNamespace,
-			OwnershipEnvironment: m.Environment,
+			RuntimeOwner: observability.ProviderSignalRuntimeOwner{
+				Application: m.Name,
+				Project:     project,
+			},
+			Enabled: enabled,
+			Signals: signals,
 		}); err != nil {
 			return err
 		}

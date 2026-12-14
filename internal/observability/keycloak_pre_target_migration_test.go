@@ -144,16 +144,12 @@ func TestRegisterProviderSignalsConvergesPreTargetInterimRecord(t *testing.T) {
 		Class:            SourceApplicationProvider,
 		Scope:            capability.ScopeApplication,
 		OwnerApplication: "alpha",
+		RuntimeOwner:     ProviderSignalRuntimeOwner{Application: "alpha", Project: project},
 		Enabled:          map[SignalKind]bool{SignalMetrics: true},
 		Signals: map[string]ProviderSignalRuntime{"keycloak-metrics": {
 			Network: "baseharbor-alpha-dev",
 			Target:  "runtime://bh-target-alpha-identity-dev/keycloak@alpha-target:9000",
 		}},
-		// 0428-190: the transient, non-persisted ownership context of the
-		// registering application (canonical runtime resource project plus
-		// the environment metadata of the same runtime configuration).
-		OwnershipAnchor:      "baseharbor-alpha-dev",
-		OwnershipEnvironment: "dev",
 		Legacy: &LegacyReconciliation{
 			Source:            LegacySource{ID: LegacyKeycloakMetricsID, Providers: []capability.ProviderKind{capability.ProviderKeycloak}},
 			Project:           project,
@@ -212,16 +208,12 @@ func TestRegisterProviderSignalsRejectsForeignInterimConvergence(t *testing.T) {
 		Class:            SourceApplicationProvider,
 		Scope:            capability.ScopeApplication,
 		OwnerApplication: "alpha",
+		RuntimeOwner:     ProviderSignalRuntimeOwner{Application: "alpha", Project: project},
 		Enabled:          map[SignalKind]bool{SignalMetrics: true},
 		Signals: map[string]ProviderSignalRuntime{"keycloak-metrics": {
 			Network: "baseharbor-alpha-dev",
 			Target:  "runtime://bh-target-alpha-identity-dev/keycloak@alpha-target:9000",
 		}},
-		// 0428-190: the transient, non-persisted ownership context of the
-		// registering application (canonical runtime resource project plus
-		// the environment metadata of the same runtime configuration).
-		OwnershipAnchor:      "baseharbor-alpha-dev",
-		OwnershipEnvironment: "dev",
 	}); err != nil {
 		t.Fatalf("register the existing owner: %v", err)
 	}
@@ -299,16 +291,12 @@ func TestRegisterProviderSignalsKeepsForeignOwnerInterimRecordVerbatim(t *testin
 		Class:            SourceApplicationProvider,
 		Scope:            capability.ScopeApplication,
 		OwnerApplication: "bravo",
+		RuntimeOwner:     ProviderSignalRuntimeOwner{Application: "bravo", Project: "bh-target-bravo-identity-dev"},
 		Enabled:          map[SignalKind]bool{SignalMetrics: true},
 		Signals: map[string]ProviderSignalRuntime{"keycloak-metrics": {
 			Network: "baseharbor-bravo-dev",
 			Target:  "runtime://bh-target-bravo-identity-dev/keycloak@docker-dev:9000",
 		}},
-		// 0428-190: the transient, non-persisted ownership context of the
-		// registering application (canonical runtime resource project plus
-		// the environment metadata of the same runtime configuration).
-		OwnershipAnchor:      "baseharbor-bravo-dev",
-		OwnershipEnvironment: "dev",
 		Legacy: &LegacyReconciliation{
 			Source:            LegacySource{ID: LegacyKeycloakMetricsID, Providers: []capability.ProviderKind{capability.ProviderKeycloak}},
 			Project:           project,
