@@ -222,11 +222,11 @@ class WorkflowWiring(unittest.TestCase):
             self.assertIn('inputs.evidence_reuse', upload.get('if', ''))
 
     def test_targeted_full_destroy_passes_one_exact_candidate_to_the_runtime_suite(self):
-        candidate = self.targeted['jobs']['full_destroy_candidate']
+        candidate = self.targeted['jobs']['runtime_candidate']
         selected = self.targeted['jobs']['selected_gate']
-        self.assertEqual("needs.resolve.outputs.gate == 'full-destroy'", candidate['if'])
-        self.assertIn('full_destroy_candidate', selected['needs'])
-        self.assertIn("needs.full_destroy_candidate.result == 'success'", selected['if'])
+        self.assertIn("needs.resolve.outputs.gate == 'full-destroy'", candidate['if'])
+        self.assertIn('runtime_candidate', selected['needs'])
+        self.assertIn("needs.runtime_candidate.result == 'success'", selected['if'])
         self.assertEqual('${{ needs.resolve.outputs.ref }}', candidate['steps'][0]['with']['ref'])
         build = next(step for step in candidate['steps'] if step.get('id') == 'build')['run']
         self.assertIn('sha=$(git rev-parse HEAD)', build)
@@ -234,10 +234,45 @@ class WorkflowWiring(unittest.TestCase):
         self.assertIn('"$out/baha-ci-operator-testonly" version | grep -F "commit $sha"', build)
         self.assertIn('docker save -o "$out/baseharbor-runtime-pre-release.tar"', build)
         self.assertEqual('${{ steps.build.outputs.artifact }}', candidate['steps'][-1]['with']['name'])
-        self.assertEqual('${{ needs.full_destroy_candidate.outputs.sha || needs.resolve.outputs.ref }}',
+        self.assertEqual('${{ needs.runtime_candidate.outputs.sha || needs.resolve.outputs.ref }}',
                          selected['with']['ref'])
-        self.assertEqual("${{ needs.full_destroy_candidate.outputs.artifact || '' }}",
+        self.assertEqual("${{ needs.runtime_candidate.outputs.artifact || '' }}",
                          selected['with']['candidate_artifact'])
+
+    def test_team_authority_dispatch_binds_two_native_jobs_to_exact_sources(self):
+        jobs = self.targeted['jobs']
+        resolve = next(s['run'] for s in jobs['resolve']['steps'] if s.get('id') == 'resolve')
+        env = dict(os.environ, GITHUB_REPOSITORY='mcpdev80/baseharbor',
+                   EVENT_NAME='workflow_dispatch', DISPATCH_REF=FULL_A,
+                   DISPATCH_DEMO_REF=FULL_B, DISPATCH_RUNTIME='both',
+                   DISPATCH_GATE='team-authority', DISPATCH_CONSOLE_REF='',
+                   DISPATCH_CONNECTOR_REF='')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            fake = root / 'gh'
+            fake.write_text('#!/bin/sh\n'
+                            f'test "$2" = repos/mcpdev80/baseharbor/git/commits/{FULL_A} || exit 1\n'
+                            f'printf \'%s\\n\' \'{{"sha":"{FULL_A}"}}\'\n')
+            fake.chmod(0o755)
+            env['PATH'] = f'{root}{os.pathsep}{env["PATH"]}'
+            output = root / 'outputs'
+            env['GITHUB_OUTPUT'] = str(output)
+            subprocess.run(['bash', '-c', resolve], cwd=ROOT.parent, env=env, check=True)
+            values = dict(line.split('=', 1) for line in output.read_text().splitlines())
+            self.assertEqual(values['ref'], FULL_A)
+            self.assertEqual(values['demo_ref'], FULL_B)
+            self.assertEqual(json.loads(values['gates']), [
+                {'runtime': 'docker', 'gate': 'team-authority'},
+                {'runtime': 'podman', 'gate': 'team-authority'},
+            ])
+            for name, value in (('DISPATCH_RUNTIME', 'docker'), ('DISPATCH_DEMO_REF', 'develop'),
+                                ('DISPATCH_CONSOLE_REF', FULL_B), ('DISPATCH_CONNECTOR_REF', FULL_B)):
+                with self.subTest(name=name):
+                    result = subprocess.run(['bash', '-c', resolve], cwd=ROOT.parent,
+                                            env=dict(env, **{name: value}), capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs.resolve.outputs.gate == 'lifecycle'", jobs['ecosystem_source']['if'])
+        self.assertEqual(jobs['team_authority_result']['needs'], ['resolve', 'runtime_candidate', 'selected_gate'])
 
     def test_observability_gate_executes_fullstack_and_rejects_skip_or_failure(self):
         steps = self.suite['jobs']['gate']['steps']

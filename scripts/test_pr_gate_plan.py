@@ -4612,6 +4612,23 @@ class ExactUnifiedCLIPatchTests(unittest.TestCase):
             self.assertFalse(planner.exact_unified_cli_patch(candidate, approved, '.'))
 
 
+class ExactRemoteAttachmentPatchTests(unittest.TestCase):
+    def test_requires_matching_source_admission_and_complete_delta(self):
+        candidate = diff([])
+        source = planner.REMOTE_ATTACHMENT_SOURCE
+        approved = {source: ['workstation.onboarding']}
+        raw = f':100644 100644 old new M\t{source}\n'.encode()
+        digests = {hashlib.sha256(raw).hexdigest()}
+        with patch.object(planner.subprocess, 'check_output', return_value=raw) as git:
+            self.assertFalse(planner.exact_admitted_patch(candidate, {}, {source}, digests, '.'))
+            self.assertFalse(planner.exact_admitted_patch(
+                candidate, approved, planner.UNIFIED_CLI_ADMITTED_SOURCES, digests, '.'))
+            git.assert_not_called()
+            self.assertTrue(planner.exact_admitted_patch(candidate, approved, {source}, digests, '.'))
+            git.return_value += b':100644 100644 old new M\tcmd/baha/mcp.go\n'
+            self.assertFalse(planner.exact_admitted_patch(candidate, approved, {source}, digests, '.'))
+
+
 class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
     """0428-430: exact additive Native-Minima approval resolves scoped reasons.
 
