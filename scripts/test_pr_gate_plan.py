@@ -4526,16 +4526,21 @@ class ExactUnifiedCLIPatchTests(unittest.TestCase):
                                  ['source.gate.integration.docker.coreless.lifecycle'])
         candidate = diff([])
         raw = b':100644 100644 old new M\tcmd/baha/commands.go\n'
-        digest = hashlib.sha256(raw).hexdigest()
-        with patch.object(planner, 'UNIFIED_CLI_PATCH_DIGEST', digest), \
+        original = raw + b':100644 100644 old new M\tscripts/pr-gate-coverage.json\n'
+        updated = raw + b':100644 100644 ha-old ha-new M\tscripts/pr-gate-coverage.json\n'
+        digests = {hashlib.sha256(entries).hexdigest() for entries in (original, updated)}
+        with patch.object(planner, 'UNIFIED_CLI_PATCH_DIGESTS', digests), \
                 patch.object(planner.subprocess, 'check_output', return_value=raw) as git:
             self.assertFalse(planner.exact_unified_cli_patch(candidate, {}, '.'))
             self.assertFalse(planner.exact_unified_cli_patch(
                 dict(candidate, broad_required=True), approved, '.'))
             git.assert_not_called()
-            self.assertTrue(planner.exact_unified_cli_patch(candidate, approved, '.'))
+            for entries in (original, updated):
+                with self.subTest(entries=entries):
+                    git.return_value = entries
+                    self.assertTrue(planner.exact_unified_cli_patch(candidate, approved, '.'))
             self.assertEqual(['d' * 40, '--'], git.call_args.args[0][-2:])
-            git.return_value = raw + b':100644 100644 old new M\tcmd/baha/mcp.go\n'
+            git.return_value = updated + b':100644 100644 old new M\tcmd/baha/mcp.go\n'
             self.assertFalse(planner.exact_unified_cli_patch(candidate, approved, '.'))
 
 
