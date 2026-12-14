@@ -93,6 +93,14 @@ class ReleaseCheckPlanTests(unittest.TestCase):
                          self.affected(demo_paths=['baseharbor-core.ref']))
         self.assertEqual(['atomic/static/mcp'], self.affected(demo_paths=['tests/mcp/run.sh']))
 
+    def test_team_authority_fixture_selects_both_runtime_executors(self):
+        affected = self.affected(demo_paths=['tests/team-authority/scenario.py'])
+        self.assertEqual(['atomic/docker/team-authority', 'atomic/podman/team-authority'], affected)
+        selected = plan.select(self.inventory, 'v0.4.28', ','.join(affected))
+        for runtime in ('docker', 'podman'):
+            self.assertEqual(['team-authority'], selected['light_' + runtime])
+        self.assertFalse(set(affected) & plan.available_gates(self.inventory, 'v0.4.27'))
+
     def test_unknown_runtime_source_fails_closed_without_runtime_fallback(self):
         with self.assertRaisesRegex(ValueError, 'precise routing'):
             self.affected(['internal/unowned/release_behavior.go'])
@@ -227,20 +235,16 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         self.assertEqual(['integration/static/live-console'], result['integration'])
         self.assertEqual(2, sum(map(len, result.values())))
 
-    def test_v0428_adds_only_fast_check_and_moves_no_other_gate(self):
-        # card 0428-208 / #1746 (Owner authorization 2026-11-23): the ci-fast-check
-        # requirement moves to v0.4.28. Card 0428-249 (Owner authorization
-        # recorded in coordinator PROTOCOL, 2026-11-25) additionally marks the
-        # fourteen atomic docker/podman lifecycle gates required for v0.4.28
-        # only; nothing else gains the tag and no v0.4.27 entry changes.
+    def test_v0428_declares_only_its_documented_atomic_and_static_gates(self):
+        # Keep the existing lifecycle gates and add a separate team check for
+        # each runtime without changing required gates for the prior release.
         self.assertIn('v0.4.28', self.inventory['releases'])
         v0427 = {g['id'] for g in self.inventory['gates'] if 'v0.4.27' in g.get('required_for', [])}
         v0428 = {g['id'] for g in self.inventory['gates'] if 'v0.4.28' in g.get('required_for', [])}
-        expected_atomic = set()
-        for runtime in ('docker', 'podman'):
-            for kind in ('guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation', 'failure', 'full-destroy'):
-                expected_atomic.add('atomic/%s/%s' % (runtime, kind))
-        self.assertEqual(len(expected_atomic), 14)
+        expected_atomic = {f'atomic/{runtime}/{name}'
+                           for runtime in ('docker', 'podman')
+                           for name in ('guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation',
+                                        'failure', 'full-destroy', 'team-authority')}
         self.assertEqual(v0428, {'atomic/static/ci-fast-check', 'atomic/static/mcp'} | expected_atomic)
         self.assertTrue({'atomic/docker/failure'} & v0427)
         selected = plan.select(self.inventory, 'v0.4.28', 'atomic/static/ci-fast-check')

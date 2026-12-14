@@ -538,6 +538,30 @@
     }
   ],
   "reviewed_demo_changes": {
+    "tests/gates.json": {
+      "from_blob": "73aa26ba101736f6ee3b00bd5fbe78a2f1914aee",
+      "to_blob": "b04bb6f5c82416ebb0b412ecf2bbb884970cce26",
+      "gates": [
+        "atomic/docker/team-authority",
+        "atomic/podman/team-authority"
+      ]
+    },
+    "tests/gate-resources.json": {
+      "from_blob": "983e5e1804fbbdfd37c73d687db81f7cf9fc98a7",
+      "to_blob": "a2e2dd9f1fe773f01343349bd1d36de686846ab2",
+      "gates": [
+        "atomic/docker/team-authority",
+        "atomic/podman/team-authority"
+      ]
+    },
+    "tests/pre-release-suites.json": {
+      "from_blob": "e6e4dc1212e2fac3d75a881d1ae7c0361b07c812",
+      "to_blob": "e4683ed1b331da63840cb8a37547d9bd11d33d8e",
+      "gates": [
+        "atomic/docker/team-authority",
+        "atomic/podman/team-authority"
+      ]
+    },
     "scripts/acceptance.sh": [
       {
         "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",
@@ -548,6 +572,18 @@
         "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",
         "to_blob": "ed1855cdd559f693cbe950aedb13b751a0083279",
         "gates": ["atomic/docker/failure", "atomic/podman/failure", "atomic/docker/full-destroy", "atomic/podman/full-destroy"]
+      },
+      {
+        "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",
+        "to_blob": "5520eeef12e8059d0db0c4c9f0976cd4605b2723",
+        "gates": [
+          "atomic/docker/failure",
+          "atomic/docker/full-destroy",
+          "atomic/docker/team-authority",
+          "atomic/podman/failure",
+          "atomic/podman/full-destroy",
+          "atomic/podman/team-authority"
+        ]
       }
     ],
     "scripts/failure-runtime-diagnostics.sh": {

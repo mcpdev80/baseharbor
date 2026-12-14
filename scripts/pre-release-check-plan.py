@@ -21,7 +21,8 @@ PERSES_RUNTIME = 'native/docker/perses-runtime-smoke'
 HA_OBSERVABILITY = {'ha/docker/observability', 'ha/podman/observability'}
 
 STATIC = ['config-matrix', 'init', 'mcp', 'agent', 'shell-ux', 'ci-fast-check']
-LIGHT = ['guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation', 'failure', 'full-destroy']
+LIGHT = ['guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation', 'failure', 'full-destroy',
+         'team-authority']
 HEAVY = ['data-capabilities', 'observability', 'identity', 'security', 'backup-restore',
          'rabbitmq-runtime', 'mongodb-runtime', 'durable-key-value', 'control-plane-recovery',
          'loki-runtime', 'tempo-runtime']
