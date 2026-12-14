@@ -19,11 +19,8 @@ func TestApplicationSecretBackupRestoreRealOpenBao(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	files, err := bhruntime.EnsureFilesForProject(filepath.Join(root, ".baseharbor", "runtime"), "baseharbor-openbao-backup-ci", bhruntime.Ports{Postgres: bhruntime.DefaultPostgresPort, OpenBao: bhruntime.DefaultOpenBaoPort})
+	files, err := bhruntime.EnsureFilesForProject(filepath.Join(root, ".baseharbor", "runtime"), "baseharbor-openbao-backup-ci", bhruntime.Ports{Postgres: 35442, OpenBao: 38210})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(files.Env, []byte("BASEHARBOR_POSTGRES_DB=baseharbor\nBASEHARBOR_POSTGRES_USER=baseharbor\nBASEHARBOR_POSTGRES_PASSWORD=backup-integration\nBASEHARBOR_POSTGRES_PORT=35442\nBASEHARBOR_OPENBAO_PORT=38210\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -33,14 +30,16 @@ func TestApplicationSecretBackupRestoreRealOpenBao(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := compose.UpProject(ctx, files.Project, files.Compose, files.Env); err != nil {
-		t.Fatal(err)
-	}
 	defer func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
-		_ = compose.DestroyProject(cleanupCtx, files.Project, files.Compose, files.Env)
+		if err := compose.DestroyProject(cleanupCtx, files.Project, files.Compose, files.Env); err != nil {
+			t.Errorf("clean up isolated OpenBao backup fixture: %v", err)
+		}
 	}()
+	if err := compose.UpProject(ctx, files.Project, files.Compose, files.Env); err != nil {
+		t.Fatal(err)
+	}
 
 	var state State
 	for ctx.Err() == nil {
@@ -72,7 +71,8 @@ func TestApplicationSecretBackupRestoreRealOpenBao(t *testing.T) {
 	}
 
 	const dynamicKey = "dyn-0123456789abcdef0123456789abcdef"
-	if err := SetApplicationSecret(ctx, compose, files, alpha, alphaCreds, "API_TOKEN", []byte("static-v1")); err != nil {
+	const category = "  operator-defined credential type  "
+	if err := SetApplicationSecretWithCategory(ctx, compose, files, alpha, alphaCreds, "API_TOKEN", []byte("static-v1"), category); err != nil {
 		t.Fatal(err)
 	}
 	if err := SetApplicationSecret(ctx, compose, files, alpha, alphaCreds, dynamicKey, []byte("dynamic-v1")); err != nil {
@@ -84,6 +84,9 @@ func TestApplicationSecretBackupRestoreRealOpenBao(t *testing.T) {
 	}
 	if len(backup.Secrets) != 2 {
 		t.Fatalf("exported secrets = %d, want 2", len(backup.Secrets))
+	}
+	if backup.Secrets[0].Key != "API_TOKEN" || backup.Secrets[0].Category != category || backup.Secrets[1].Category != "" {
+		t.Fatal("OpenBao export did not distinguish typed and legacy secrets")
 	}
 	oldCredentials, err := loadApplicationCredentials(alphaCreds)
 	if err != nil {
@@ -117,13 +120,26 @@ func TestApplicationSecretBackupRestoreRealOpenBao(t *testing.T) {
 	if newCredentials.SecretID == oldCredentials.SecretID {
 		t.Fatal("application SecretID was reused across scope recreation")
 	}
+	invalid := ApplicationSecretBackup{Identity: alpha, Secrets: append([]ApplicationSecretBackupEntry(nil), backup.Secrets...)}
+	invalid.Secrets[1].Category = "  "
+	if err := RestoreApplicationSecrets(ctx, compose, files, alpha, alphaCreds, invalid); err == nil || !strings.Contains(err.Error(), "category must contain a label") {
+		t.Fatalf("expected an invalid category to fail backup validation, got %v", err)
+	}
+	if keys, err := ListApplicationSecretKeys(ctx, compose, files, alpha, alphaCreds); err != nil || len(keys) != 0 {
+		t.Fatalf("invalid backup must leave the recreated scope empty: keys=%v err=%v", keys, err)
+	}
 	if err := RestoreApplicationSecrets(ctx, compose, files, alpha, alphaCreds, backup); err != nil {
 		t.Fatal(err)
 	}
 
-	staticValue, err := GetApplicationSecret(ctx, compose, files, alpha, alphaCreds, "API_TOKEN")
-	if err != nil || !bytes.Equal(staticValue, []byte("static-v1")) {
-		t.Fatalf("restored static secret = %q err=%v", staticValue, err)
+	metadata, err := InspectRequiredApplicationSecrets(ctx, compose, files, alpha, alphaCreds, []string{"API_TOKEN"})
+	if err != nil || len(metadata) != 1 || metadata[0].Category != category {
+		t.Fatalf("restored OpenBao metadata did not retain the category: %v", err)
+	}
+
+	staticValue, staticCategory, err := GetApplicationSecretWithCategory(ctx, compose, files, alpha, alphaCreds, "API_TOKEN")
+	if err != nil || !bytes.Equal(staticValue, []byte("static-v1")) || staticCategory != category {
+		t.Fatalf("restored static secret and its category did not match the same managed version: %v", err)
 	}
 	dynamicValue, err := GetApplicationSecret(ctx, compose, files, alpha, alphaCreds, dynamicKey)
 	if err != nil || !bytes.Equal(dynamicValue, []byte("dynamic-v1")) {

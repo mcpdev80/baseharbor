@@ -14,6 +14,7 @@ type machineHTTPApplicationSecretInput struct {
 	Environment string `json:"environment,omitempty"`
 	Key         string `json:"key"`
 	Value       []byte `json:"value"`
+	Category    string `json:"category,omitempty"`
 }
 
 const maxRemoteApplicationSecretBytes = 700 << 10
@@ -54,7 +55,7 @@ func (e *bahaMachineExecutor) executeHTTPApplicationSecretSet(
 	if resolved.Target.Name != input.Target || resolved.Manifest.Name != input.Application || resolved.Manifest.Environment != input.Environment {
 		return nil, machine.NewError(machine.ErrorPolicyDenied, "The resolved application secret scope does not match the authorized request.", "Use the registered application and environment in the machine operation context.", false)
 	}
-	result, err := setApplicationSecret(ctx, resolved, input.Key, func() ([]byte, error) {
+	result, err := setApplicationSecretWithCategory(ctx, resolved, input.Key, input.Category, func() ([]byte, error) {
 		return append([]byte(nil), input.Value...), nil
 	})
 	if err != nil {

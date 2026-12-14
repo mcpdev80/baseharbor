@@ -3660,6 +3660,97 @@
         "source.gate.atomic.podman.observability"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_app_secret_go",
+      "path": "cmd/baha/app_secret.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_app_secret_tls_go",
+      "path": "cmd/baha/app_secret_tls.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_machine_http_application_secret_go",
+      "path": "cmd/baha/machine_http_application_secret.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_mcp_secret_tools_go",
+      "path": "cmd/baha/mcp_secret_tools.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_applicationsecret_service_go",
+      "path": "internal/applicationsecret/service.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_required_secrets_go",
+      "path": "internal/openbao/application_required_secrets.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_secret_backup_go",
+      "path": "internal/openbao/application_secret_backup.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_secret_read_go",
+      "path": "internal/openbao/application_secret_read.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_secret_values_go",
+      "path": "internal/openbao/application_secret_values.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_secret_backup_integration_test_go",
+      "path": "internal/openbao/application_secret_backup_integration_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestApplicationSecretBackupRestoreRealOpenBao"
+      ]
     }
   ],
   "gates": [
@@ -5071,6 +5162,15 @@
         "source.gate.atomic.docker.data.capabilities"
       ],
       "source_components": [
+        "source.cmd_baha_app_secret_go",
+        "source.cmd_baha_app_secret_tls_go",
+        "source.cmd_baha_machine_http_application_secret_go",
+        "source.cmd_baha_mcp_secret_tools_go",
+        "source.internal_applicationsecret_service_go",
+        "source.internal_openbao_application_required_secrets_go",
+        "source.internal_openbao_application_secret_backup_go",
+        "source.internal_openbao_application_secret_read_go",
+        "source.internal_openbao_application_secret_values_go",
         "cmd.baha.application_lifecycle_lock_test",
         "cmd.baha.app_init_source_neutral_test",
         "cmd.baha.app_init_wizard_test",
@@ -5127,6 +5227,15 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "source_components": [
+        "source.cmd_baha_app_secret_go",
+        "source.cmd_baha_app_secret_tls_go",
+        "source.cmd_baha_machine_http_application_secret_go",
+        "source.cmd_baha_mcp_secret_tools_go",
+        "source.internal_applicationsecret_service_go",
+        "source.internal_openbao_application_required_secrets_go",
+        "source.internal_openbao_application_secret_backup_go",
+        "source.internal_openbao_application_secret_read_go",
+        "source.internal_openbao_application_secret_values_go",
         "cmd.baha.application_lifecycle_lock_test",
         "cmd.baha.app_init_source_neutral_test",
         "cmd.baha.app_init_wizard_test",

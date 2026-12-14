@@ -24,6 +24,7 @@ type secretMutationResult struct {
 	Application string `json:"application"`
 	Environment string `json:"environment"`
 	Key         string `json:"key"`
+	Category    string `json:"category,omitempty"`
 	Updated     bool   `json:"updated,omitempty"`
 	Deleted     bool   `json:"deleted,omitempty"`
 	Preview     bool   `json:"preview,omitempty"`
@@ -53,6 +54,7 @@ func recordSecretAudit(ctx context.Context, resolved resolvedApplication, operat
 	// does the verified principal stand in.
 	if decision, ok := operatorauth.AuthorizationDecisionFromContext(ctx); ok {
 		event.Actor.Subject = decision.Actor.Subject
+		event.Actor.Issuer = decision.Actor.Issuer
 		event.Actor.Assurance = decision.Actor.Assurance
 		event.Actor.Methods = append([]string(nil), decision.Actor.Methods...)
 		if decision.Allowed {
@@ -81,6 +83,9 @@ func recordSecretAudit(ctx context.Context, resolved resolvedApplication, operat
 			event.AuthorizationResult = "deny"
 		}
 	}
+	if outcome == "denial" {
+		event.AuthorizationResult = "deny"
+	}
 	if err := evidence.Append(root, event); err != nil {
 		fmt.Fprintln(os.Stderr, "Warning: could not record secret audit:", err)
 	}
@@ -100,7 +105,35 @@ func classifySecretOutcome(err error) string {
 }
 
 func authorizeApplicationOperation(ctx context.Context, id string, resolved resolvedApplication) error {
+	if strings.HasPrefix(id, "secret.") {
+		return authorizeScopedSecretOperation(ctx, id, resolved.Target.Name, resolved.Manifest.Environment, resolved.Manifest.ApplicationID, resolved.ManifestPath)
+	}
 	return authorizeMCPOperation(ctx, id, resolved.Target.Name, resolved.Manifest.Environment, resolved.Manifest.ApplicationID, resolved.ManifestPath)
+}
+
+func authorizeScopedSecretOperation(ctx context.Context, id, target, environment, appID, workspace string) error {
+	checkIssuer := func() error {
+		cfg, found, err := resolveStoredOperatorAuthBoundary(target, environment)
+		if err != nil || !found {
+			return err
+		}
+		principal, ok := operatorauth.PrincipalFromContext(ctx)
+		if !ok || !principal.IssuerVerified || strings.TrimRight(principal.Issuer, "/") != strings.TrimRight(cfg.Issuer, "/") {
+			return machine.NewAuthenticationDenied("The operator session does not match the selected environment's configured issuer.")
+		}
+		return nil
+	}
+	if _, authenticated := operatorauth.PrincipalFromContext(ctx); authenticated {
+		if err := checkIssuer(); err != nil {
+			return err
+		}
+	}
+	if err := authorizeMCPOperation(ctx, id, target, environment, appID, workspace); err != nil {
+		return err
+	}
+	// The ordinary boundary can authenticate or configure an operator during
+	// the request. The session that actually receives access must still match.
+	return checkIssuer()
 }
 
 // authorizeHumanReveal gates any path that would return a managed secret value
@@ -115,10 +148,12 @@ func authorizeHumanReveal(ctx context.Context, target, environment, appName stri
 		recordRevealDenied(ctx, target, environment, appName)
 		return err
 	}
-	if err := authorizeMCPOperation(ctx, "secret.reveal", target, environment, appName, ""); err != nil {
-		// Reveal failed after the human operator was verified (policy,
-		// membership, permissions, runtime): audit the failure too.
-		recordRevealFailed(ctx, target, environment, appName, err)
+	if err := authorizeScopedSecretOperation(ctx, "secret.reveal", target, environment, appName, ""); err != nil {
+		if machine.Classify(err).Code == machine.ErrorAuthenticationFailed {
+			recordRevealDenied(ctx, target, environment, appName)
+		} else {
+			recordRevealFailed(ctx, target, environment, appName, err)
+		}
 		return err
 	}
 	// Authorization decision recorded here is distinct from the reveal outcome:
@@ -146,7 +181,7 @@ func recordRevealDenied(ctx context.Context, target, environment, appName string
 	recordRevealForTarget(ctx, target, resolvedApplication{
 		Target:   deployment.ResolvedTarget{Name: target},
 		Manifest: application.Manifest{Environment: environment, Name: appName},
-	}, "denied", "", "")
+	}, "denied", "", "deny")
 }
 
 // recordRevealFailed records a failed human reveal (post-operator failure) with
@@ -203,6 +238,7 @@ func recordRevealForTarget(ctx context.Context, target string, resolved resolved
 	// keeps the verified actor instead of falling back to cli/local-operator.
 	if decision, ok := operatorauth.AuthorizationDecisionFromContext(ctx); ok {
 		event.Actor.Subject = decision.Actor.Subject
+		event.Actor.Issuer = decision.Actor.Issuer
 		event.Actor.Assurance = decision.Actor.Assurance
 		event.Actor.Methods = append([]string(nil), decision.Actor.Methods...)
 	} else if principal, ok := operatorauth.PrincipalFromContext(ctx); ok {
@@ -264,7 +300,7 @@ func listApplicationSecrets(ctx context.Context, resolved resolvedApplication) (
 
 // Input is read only after shared authorization and secret-scope validation.
 // The callback keeps protected bytes out of transport DTOs and audit metadata.
-func setApplicationSecret(ctx context.Context, resolved resolvedApplication, key string, input func() ([]byte, error)) (secretMutationResult, error) {
+func setApplicationSecretWithCategory(ctx context.Context, resolved resolvedApplication, key, category string, input func() ([]byte, error)) (secretMutationResult, error) {
 	if err := authorizeApplicationOperation(ctx, "secret.set", resolved); err != nil {
 		recordSecretAudit(ctx, resolved, "secret.set", key, classifySecretOutcome(err))
 		return secretMutationResult{}, err
@@ -280,12 +316,12 @@ func setApplicationSecret(ctx context.Context, resolved resolvedApplication, key
 		return secretMutationResult{}, err
 	}
 	defer zeroBytes(value)
-	if err := service.Set(ctx, resolved.Manifest.Name, key, value); err != nil {
+	if err := service.SetWithCategory(ctx, resolved.Manifest.Name, key, value, category); err != nil {
 		recordSecretAudit(ctx, resolved, "secret.set", key, classifySecretOutcome(err))
 		return secretMutationResult{}, err
 	}
 	recordSecretAudit(ctx, resolved, "secret.set", key, classifySecretOutcome(nil))
-	return secretMutationResult{Application: resolved.Manifest.Name, Environment: resolved.Manifest.Environment, Key: key, Updated: true}, nil
+	return secretMutationResult{Application: resolved.Manifest.Name, Environment: resolved.Manifest.Environment, Key: key, Category: category, Updated: true}, nil
 }
 func deleteApplicationSecret(ctx context.Context, resolved resolvedApplication, key string, confirmed bool) (secretMutationResult, error) {
 	if err := authorizeApplicationOperation(ctx, "secret.delete", resolved); err != nil {
