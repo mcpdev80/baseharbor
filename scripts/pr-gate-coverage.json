@@ -3485,14 +3485,6 @@
       "runtime_specific": true
     },
     {
-      "id": "source.cmd.baha.core.ha-cutover-rollback.test",
-      "path": "cmd/baha/update_ha_recovery_runtime_test.go",
-      "surfaces": [
-        "core.ha-cutover-rollback"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "source.internal_coreupdate_plan_test_go",
       "path": "internal/coreupdate/plan_test.go",
       "surfaces": [
@@ -5578,8 +5570,7 @@
         "core.ha-cutover-rollback"
       ],
       "source_components": [
-        "source.internal_coreupdate_ha_spilo_compose_go",
-        "source.cmd.baha.core.ha-cutover-rollback.test"
+        "source.internal_coreupdate_ha_spilo_compose_go"
       ],
       "selection_scope": "focused"
     },
@@ -5590,8 +5581,7 @@
         "core.ha-cutover-rollback"
       ],
       "source_components": [
-        "source.internal_coreupdate_ha_spilo_compose_go",
-        "source.cmd.baha.core.ha-cutover-rollback.test"
+        "source.internal_coreupdate_ha_spilo_compose_go"
       ],
       "selection_scope": "focused"
     },
