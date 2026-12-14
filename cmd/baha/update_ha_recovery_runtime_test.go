@@ -36,7 +36,8 @@ func TestCoreHACutoverRollbackRuntimeAcceptance(t *testing.T) {
 func runCoreHARecoveryAcceptance(t *testing.T, cutover bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	target := configureTestTarget(t)
+	ctx = testOperatorContext(ctx)
+	target := configureIsolatedTestTarget(t)
 	engine, format := "docker", "{{json .SecurityOptions}}"
 	if os.Getenv("BASEHARBOR_TEST_RUNTIME") == "podman" {
 		engine, format = "podman", "{{.Host.Security.Rootless}}"
@@ -79,7 +80,7 @@ func runCoreHARecoveryAcceptance(t *testing.T, cutover bool) {
 		if t.Failed() {
 			logCoreBootstrapFailure(t, rt, target.Name, engine)
 		}
-		if err := approvedNativeFixtureCleanup(t, cleanupCtx, &bytes.Buffer{}); err != nil {
+		if err := approvedNativeFixtureCleanup(t, testOperatorContext(cleanupCtx), &bytes.Buffer{}); err != nil {
 			t.Errorf("HA fixture cleanup: %v", err)
 		}
 	}()
@@ -102,14 +103,7 @@ func runCoreHARecoveryAcceptance(t *testing.T, cutover bool) {
 		t.Fatal(err)
 	}
 	ops := &patroniCoreRollingOps{runtime: rt, files: files}
-	members, err := ops.Inspect(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	leader, _, err := coreupdate.VerifyPatroniQuorum(ctx, members, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	leader := waitForInitialHARecoveryQuorum(t, ctx, ops)
 	journal := t.TempDir()
 	if err := os.Chmod(journal, 0700); err != nil {
 		t.Fatal(err)
@@ -120,7 +114,7 @@ func runCoreHARecoveryAcceptance(t *testing.T, cutover bool) {
 			t.Fatalf("create SQL recovery marker: %v %s", err, result)
 		}
 	}
-	if err := captureOwnedPatroniBackup(ctx, rt, files, backupDir); err != nil {
+	if err := captureOwnedPatroniBackupFromLeader(ctx, rt, files, backupDir, leader); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
@@ -147,6 +141,12 @@ func runCoreHARecoveryAcceptance(t *testing.T, cutover bool) {
 		parts := strings.Split(source.PostgresImage, "@")
 		pin := coreupdate.BackingPin{Role: "core-ha-postgresql", Version: "18-spilo-4.1-p2", Image: parts[0], Digest: parts[1]}
 		rolling := &patroniCoreRollingOps{runtime: rt, files: files, backup: coreupdate.StreamRecoveryPoint{Directory: backupDir, Name: "core-spilo-basebackup"}, journal: coreupdate.PatroniMemberJournal{Path: filepath.Join(journal, "roll-members.json"), Release: "v0.4.24", Installation: "ha-recovery-fixture", Scope: "shared", Desired: coreupdate.Desired{Kind: coreupdate.SQL, Image: pin.Image, Digest: pin.Digest, Version: pin.Version}}}
+		// Match the production recovery path after collecting backup and DCS
+		// evidence. Any WAL from fixture setup must have reached both standbys
+		// before entering the coordinator, which still checks each mutation.
+		if _, err := awaitOwnedPatroniQuorum(ctx, rt, files, leader); err != nil {
+			t.Fatalf("verify fixture quorum after recovery capture: %v", err)
+		}
 		if err := coreupdate.StageAndRollPatroniCluster(ctx, rolling, bridge, coreupdate.DCSCheckpoint{Path: filepath.Join(journal, "dcs-recovery.json")}, coreupdate.HAPostgresComposeCheckpoint{Path: files.Compose, Directory: filepath.Join(journal, "roll-compose"), Previous: pin, Desired: pin}, "ha-recovery-fixture", target.Name, ev.Cluster, "v0.4.24", 0); err != nil {
 			t.Fatalf("native replica-first roll and switchover: %v", err)
 		}
@@ -218,6 +218,32 @@ func runCoreHARecoveryAcceptance(t *testing.T, cutover bool) {
 		t.Fatal(err)
 	}
 	t.Logf("HA recovery transport verified: runtime=%s PostgreSQL=18 physical extraction=PASS DCS=%s snapshot=%s isolated mTLS/quorum=PASS live cutover=NOT_TESTED", engine, ev.Cluster, ev.SHA256)
+}
+
+// Boot may briefly report no replica lag measurement. Wait for readiness only
+// while starting this new fixture, before any recovery artifact or mutation.
+func waitForInitialHARecoveryQuorum(t *testing.T, ctx context.Context, ops *patroniCoreRollingOps) string {
+	t.Helper()
+	ready, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		members, err := ops.Inspect(ready)
+		if err == nil {
+			var leader string
+			leader, _, err = coreupdate.VerifyPatroniQuorum(ready, members, 0)
+			if err == nil {
+				t.Log("initial Patroni quorum verified at zero replay lag")
+				return leader
+			}
+		}
+		select {
+		case <-ready.Done():
+			t.Fatalf("initial Patroni quorum did not reach verified zero replay lag: %v", err)
+		case <-ticker.C:
+		}
+	}
 }
 
 func haRecoveryFixtureSQL(ctx context.Context, rt bhruntime.RuntimeProvider, files bhruntime.Files, sql string) (string, error) {
