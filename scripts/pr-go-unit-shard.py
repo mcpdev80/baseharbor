@@ -27,6 +27,7 @@ REQUIRED_CLIENT_TESTS = {
     "TestUnifiedCLIRoutesPreserveLegacyAuthority",
     "TestCompletionEnvironmentValues",
     "TestMCPEnvironmentDestroyRequiresExactPlanAndDeletionConsent",
+    "TestCLIManPageMatchesHelp",
 }
 
 
