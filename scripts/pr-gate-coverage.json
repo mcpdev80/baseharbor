@@ -716,6 +716,14 @@
       "runtime_specific": true
     },
     {
+      "id": "workstation.managed-lan-service",
+      "path": "cmd/baha/onboarding_managed_service.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "workstation.operator-api-runbook",
       "path": "docs/how-to/operator-api.md",
       "surfaces": [
@@ -5303,6 +5311,7 @@
       "source_components": [
         "workstation.onboarding-tests",
         "workstation.checkout-attachment",
+        "workstation.managed-lan-service",
         "workstation.operator-api-runbook",
         "workstation.remote-workstation-runbook",
         "workstation.onboarding-contract"
@@ -5318,6 +5327,7 @@
       "source_components": [
         "workstation.onboarding-tests",
         "workstation.checkout-attachment",
+        "workstation.managed-lan-service",
         "workstation.operator-api-runbook",
         "workstation.remote-workstation-runbook",
         "workstation.onboarding-contract"
