@@ -154,6 +154,8 @@ class ReleaseCheckPlanTests(unittest.TestCase):
                 gates = set(self.affected([path]))
                 self.assertTrue(bootstrap <= gates)
                 self.assertFalse(any(gate.endswith('/remote-target') for gate in gates))
+        self.assertTrue({'atomic/docker/team-authority', 'atomic/podman/team-authority'} <=
+                        set(self.affected(['cmd/baha/onboarding_import_command.go'])))
         self.assertIn('integration/static/public-contracts', self.affected(['cmd/baha/machine_http_operations.go']))
         self.assertEqual({'atomic/docker/observability', 'atomic/podman/observability'},
                          set(self.affected(['cmd/baha/status_command.go'])))
