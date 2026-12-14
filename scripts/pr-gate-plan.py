@@ -2440,6 +2440,8 @@ UNIFIED_CLI_PATCH_DIGESTS = frozenset({
     'cb5bf4e2150578095e493fc1b153f2aae5c5dc5254019789ed0d166686706b4b',
     # The same CLI change applied to the catalog with the trusted HA gates.
     '7aaf4b681ee5d8ba1b0c7d7c71e12dd9267153542acf67419313e47c11e4cc6b',
+    # Includes the access-grant hierarchy regression in the CLI patch.
+    '896daa7e689b740cec33cbc3f8bf235a4071b9230c500fa8bcb3d4b3d17ff7a8',
 })
 UNIFIED_CLI_REFERENCE_DOCS = {
     'docs/de/reference/cli-machine-coverage.md',
