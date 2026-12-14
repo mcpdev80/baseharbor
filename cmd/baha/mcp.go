@@ -255,11 +255,17 @@ func newMCPServer(store application.Store) *mcp.Server {
 }
 
 type ciMCPToolsetContextKey struct{}
+type ciMCPSourceFixtureKey struct{}
 
 func newMCPServerForContext(ctx context.Context, store application.Store) *mcp.Server {
 	if onlyFootprint, _ := ctx.Value(ciMCPToolsetContextKey{}).(bool); onlyFootprint {
 		server := newMCPServerBase()
 		registerMCPFootprintShowTool(server, store)
+		return server
+	}
+	if register, _ := ctx.Value(ciMCPSourceFixtureKey{}).(func(*mcp.Server)); register != nil {
+		server := newMCPServerBase()
+		register(server)
 		return server
 	}
 	return newMCPServer(store)
