@@ -23,24 +23,44 @@ func TestMachineDocumentationTracksRegistryAndCommandTree(t *testing.T) {
 		}
 		fmt.Fprintf(&tools, "| `%s` | `%s` | %t | %t |\n", operation.MCPTool, operation.Safety, operation.PolicyRequired, operation.ConfirmationRequired)
 	}
-	docPath := filepath.Join("..", "..", "docs", "reference", "mcp.md")
-	content, err := os.ReadFile(docPath)
-	if err != nil {
-		t.Fatal(err)
+	docsRoot := filepath.Join("..", "..", "docs")
+	for _, root := range []string{docsRoot, filepath.Join(docsRoot, "de")} {
+		docPath := filepath.Join(root, "reference", "mcp.md")
+		content, err := os.ReadFile(docPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := string(content)
+		start, end := strings.Index(doc, registryStart), strings.Index(doc, registryEnd)
+		if start < 0 || end < start {
+			t.Fatalf("MCP documentation lacks registry generation markers: %s", docPath)
+		}
+		expected := doc[:start+len(registryStart)] + "\n\n" + tools.String() + "\n" + doc[end:]
+		checkGeneratedDocumentation(t, docPath, expected)
 	}
-	doc := string(content)
-	start, end := strings.Index(doc, registryStart), strings.Index(doc, registryEnd)
-	if start < 0 || end < start {
-		t.Fatal("MCP documentation lacks registry generation markers")
-	}
-	expected := doc[:start+len(registryStart)] + "\n\n" + tools.String() + "\n" + doc[end:]
-	checkGeneratedDocumentation(t, docPath, expected)
 	var coverage strings.Builder
 	fmt.Fprint(&coverage, "# CLI / machine coverage\n\n")
 	fmt.Fprint(&coverage, "Generated from the actual command tree and typed operation registry. Every command is semantic, an alias, presentation, or an explicitly justified host/transport exclusion. Optional and compound modes are documented in each row. Unknown product commands fail the inventory test.\n\n")
 	fmt.Fprint(&coverage, "Inspect current data with `baha agent describe -o json` (`cli_coverage`). Update this reference after a code change with `BASEHARBOR_UPDATE_MACHINE_DOCS=1 go test ./cmd/baha -run TestMachineDocumentationTracksRegistryAndCommandTree`. Ordinary test runs reject drift.\n\n")
 	fmt.Fprintln(&coverage, "| Command | Classification | CLI JSON / structured result | Operation / tool | Reason |")
 	fmt.Fprintln(&coverage, "| --- | --- | --- | --- | --- |")
+	dePath := filepath.Join(docsRoot, "de", "reference", "cli-machine-coverage.md")
+	deContent, err := os.ReadFile(dePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const deHeader = "| Befehl | Einordnung | CLI JSON / strukturiertes Ergebnis | Operation / Tool | Begründung |"
+	deIntro, _, ok := strings.Cut(string(deContent), deHeader)
+	if !ok {
+		t.Fatal("German CLI coverage documentation lacks the table header")
+	}
+	var deCoverage strings.Builder
+	deCoverage.WriteString(deIntro)
+	fmt.Fprintln(&deCoverage, deHeader)
+	fmt.Fprintln(&deCoverage, "| --- | --- | --- | --- | --- |")
+	deClassification := map[string]string{
+		"semantic": "semantisch", "alias": "Alias", "presentation": "Darstellung", "excluded": "ausgeschlossen",
+	}
 	seen := map[string]bool{}
 	for _, row := range currentCommandCoverage() {
 		if seen[row.Command] {
@@ -55,9 +75,12 @@ func TestMachineDocumentationTracksRegistryAndCommandTree(t *testing.T) {
 				t.Fatalf("invalid semantic mapping: %#v", row)
 			}
 		}
-		fmt.Fprintf(&coverage, "| `%s` | %s | %s | %s | %s |\n", row.Command, row.Classification, row.JSONSurface, row.MCPTool, strings.ReplaceAll(row.Reason, "|", "/"))
+		reason := strings.ReplaceAll(row.Reason, "|", "/")
+		fmt.Fprintf(&coverage, "| `%s` | %s | %s | %s | %s |\n", row.Command, row.Classification, row.JSONSurface, row.MCPTool, reason)
+		fmt.Fprintf(&deCoverage, "| `%s` | %s | %s | %s | %s |\n", row.Command, deClassification[row.Classification], row.JSONSurface, row.MCPTool, reason)
 	}
-	checkGeneratedDocumentation(t, filepath.Join("..", "..", "docs", "reference", "cli-machine-coverage.md"), coverage.String())
+	checkGeneratedDocumentation(t, filepath.Join(docsRoot, "reference", "cli-machine-coverage.md"), coverage.String())
+	checkGeneratedDocumentation(t, dePath, deCoverage.String())
 }
 
 func checkGeneratedDocumentation(t *testing.T, path, expected string) {

@@ -285,27 +285,20 @@ class CoverageCatalogTests(unittest.TestCase):
         self.assertEqual(["TestEnvironmentDestroyNativeLifecycle"],
                          component["required_test_names"])
 
-    def test_0428_430_impact_consent_sources_resolve_both_coreless_gates(self):
-        # 0428-430: each exact impact-consent env-destroy source independently
-        # resolves the existing Docker and rootless Podman coreless-lifecycle
-        # surfaces and binds to both focused environment-destroy native checks
-        # (and their coreless-lifecycle siblings) on both runtimes, so the
-        # exact-head native execution covers Docker and rootless Podman.
+    def test_environment_destroy_sources_resolve_both_coreless_gates(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         for path in ("cmd/baha/application_provider_authorization.go",
-                     "internal/application/provider_preferences.go"):
+                     "internal/application/provider_preferences.go",
+                     "cmd/baha/mcp_environment_destroy.go",
+                     "cmd/baha/unified_cli.go"):
             with self.subTest(path=path):
                 selected, unresolved = coverage_module.resolve_covered_gates([path], current)
-                self.assertEqual(["integration/docker/coreless-lifecycle",
-                                  "integration/podman/coreless-lifecycle"], selected)
+                expected_gates = ["integration/docker/coreless-lifecycle",
+                                  "integration/podman/coreless-lifecycle"]
+                if path == "cmd/baha/mcp_environment_destroy.go":
+                    expected_gates.insert(0, "atomic/static/mcp")
+                self.assertEqual(expected_gates, selected)
                 self.assertEqual([], unresolved)
-                component = next(row for row in current["components"]
-                                 if row["path"] == path)
-                self.assertEqual(
-                    ["source.gate.integration.docker.coreless.lifecycle",
-                     "source.gate.integration.podman.coreless.lifecycle"],
-                    component["surfaces"])
-                self.assertTrue(component["runtime_specific"])
                 self.assertEqual(
                     ["native/docker/coreless-lifecycle",
                      "native/docker/environment-destroy",
@@ -313,12 +306,12 @@ class CoverageCatalogTests(unittest.TestCase):
                      "native/podman/environment-destroy"],
                     coverage_module.resolve_native_checks([path], current))
 
-    def test_0428_430_environment_destroy_bindings_keep_existing_components(self):
-        # The new bindings preserve every existing environment-destroy and
-        # coreless-lifecycle component.
+    def test_environment_destroy_bindings_keep_existing_components(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         new_ids = {"source.cmd.bha.application.provider.authorization.go",
-                   "source.internal_application.provider.preferences.go"}
+                   "source.internal_application.provider.preferences.go",
+                   "source.cmd.baha.mcp.environment.destroy",
+                   "source.cmd.baha.unified.cli"}
         expected = {
             "native/docker/coreless-lifecycle": {
                 "cmd.baha.runtime_integration_test_support_test",

@@ -30,6 +30,8 @@ type Command struct {
 	Run        RunFunc
 	Children   []*Command
 	HelpGroups []HelpGroup
+	// CompatibilityPath identifies the existing operation whose handler is reused.
+	CompatibilityPath string
 }
 
 // HelpGroup prioritizes task-oriented commands without hiding advanced commands.

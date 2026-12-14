@@ -65,9 +65,10 @@ func ensureManagedCoreLANService(ctx context.Context, target string) error {
 	if err := os.MkdirAll(unitDir, 0o700); err != nil {
 		return err
 	}
-	unitName := "baseharbor-core-" + target + ".service"
+	unitStem := "baseharbor-core-" + target
+	unitName := unitStem + ".service"
 	unitPath := filepath.Join(unitDir, unitName)
-	environment := []string{"BASEHARBOR_TARGET=" + target}
+	environment := []string{"BASEHARBOR_TARGET=" + target, "TMPDIR=%t/" + unitStem}
 	// Preserve only whitelisted runtime selectors; never copy the process
 	// environment, bearer tokens or password files into a persistent unit.
 	for _, name := range []string{"BASEHARBOR_STATE_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "DOCKER_HOST", "CONTAINER_HOST"} {
@@ -77,6 +78,9 @@ func ensureManagedCoreLANService(ctx context.Context, target string) error {
 	}
 	var unit strings.Builder
 	unit.WriteString("[Unit]\nDescription=BaseHarbor owned Core LAN HTTPS (" + target + ")\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\n")
+	// The lock probe must be able to materialize its executable even when the
+	// unattended service has no shell TMPDIR and the shared /tmp is at quota.
+	unit.WriteString("RuntimeDirectory=" + unitStem + "\nRuntimeDirectoryMode=0700\n")
 	for _, item := range environment {
 		unit.WriteString("Environment=" + strconv.Quote(item) + "\n")
 	}

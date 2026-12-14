@@ -20,8 +20,13 @@ REQUIRED_CLIENT_TESTS = {
     "TestClientCommandsErrorParityOverTwoHomes",
     "TestMCPAppAdoptExplicitAttachmentAcrossClients",
     "TestMCPAppAdoptAttachmentChecksTheOwningAuthority",
+    "TestHTTPExplicitRepositoryAttachmentUsesAuthorizedApplicationIdentity",
     "TestExplicitRepositoryAttachmentReadsCurrentCoreRevision",
     "TestExplicitRepositoryAttachmentRejectsAmbiguousCoreRegistry",
+    "TestUnifiedEnvironmentWizardRoutes",
+    "TestUnifiedCLIRoutesPreserveLegacyAuthority",
+    "TestCompletionEnvironmentValues",
+    "TestMCPEnvironmentDestroyRequiresExactPlanAndDeletionConsent",
 }
 
 

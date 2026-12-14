@@ -138,7 +138,7 @@ func rootCommand() *cli.Command {
 		stackCommand(),
 		workspaceNamespaceCommand(),
 		targetCommand(),
-		envDestroyCommand(),
+		envWizardCommand(),
 		useTargetCommand(),
 		nodeCommand(),
 		onboardCommand(),
@@ -167,6 +167,7 @@ func rootCommand() *cli.Command {
 		versionCommand(),
 	}
 	root.Children = append(root.Children, tuiCommand(store), completionCommand(root, store), internalCompletionCommand(root, store))
+	registerUnifiedCLI(root)
 	if inApplicationRepository() {
 		root.HelpGroups = []cli.HelpGroup{
 			{Title: "Application", Commands: []string{"init", "up", "down", "status", "open", "inspect", "plan", "doctor", "backup", "restore", "update", "destroy"}},
@@ -178,6 +179,10 @@ func rootCommand() *cli.Command {
 			{Title: "Understand and maintain", Commands: []string{"status", "inspect", "plan", "doctor", "update", "backup", "restore", "destroy", "down"}},
 		}
 	}
+	root.HelpGroups = append([]cli.HelpGroup{{
+		Title:    "Command groups",
+		Commands: []string{"app", "env", "target", "context", "platform", "access", "system"},
+	}}, root.HelpGroups...)
 	return root
 }
 
@@ -222,6 +227,7 @@ func configuredApplicationCommand(store application.Store) *cli.Command {
 		}
 	}
 	appCmd.Children = append(appCmd.Children,
+		appSetupCommand(store),
 		appEditRegisteredCommand(store),
 		appFootprintRegisteredCommand(store),
 		appInspectCommand(),

@@ -667,6 +667,40 @@ func TestCLIEnvDeleteIsAliasForDestroy(t *testing.T) {
 	}
 }
 
+func TestUnifiedEnvironmentWizardRoutes(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	ctx := testOperatorContext(t.Context())
+	root := rootCommand()
+	run := func(args ...string) []byte {
+		t.Helper()
+		var output, diagnostics bytes.Buffer
+		if err := root.Execute(ctx, args, &output, &diagnostics); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, diagnostics.String())
+		}
+		return output.Bytes()
+	}
+
+	var created envWizardResult
+	if err := json.Unmarshal(run("env", "new", "registry-probe", "--json"), &created); err != nil || created.EnvironmentID == "" {
+		t.Fatalf("environment wizard did not create an identity: %+v, %v", created, err)
+	}
+	var shown envShowResult
+	if err := json.Unmarshal(run("env", "show", "registry-probe", "--json"), &shown); err != nil || shown.EnvironmentID != created.EnvironmentID {
+		t.Fatalf("environment show did not report the same identity: %+v, %v", shown, err)
+	}
+
+	destroy := run("env", "destroy", "registry-probe", "--json")
+	if deletion := run("env", "delete", "registry-probe", "--json"); !bytes.Equal(destroy, deletion) {
+		t.Fatalf("environment delete and destroy previews differ:\n%s\n%s", deletion, destroy)
+	}
+	if _, err := deployment.ReadEnvironment(created.Target, "registry-probe"); err != nil {
+		t.Fatalf("preview changed the registered environment: %v", err)
+	}
+	if help := run("app", "setup", "env", "--help"); !bytes.Contains(help, []byte("baha app setup env")) {
+		t.Fatalf("application environment setup help is missing:\n%s", help)
+	}
+}
+
 func TestCLIEnvShowDoesNotAllocateMissingIdentity(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())

@@ -14,7 +14,12 @@ class NativeProofTests(unittest.TestCase):
         return [{"Test": t, "Action": "pass"} for t in [TEST] + [TEST + "/" + name for name in proof.REQUIRED]]
 
     def test_complete_native_proof_passes(self):
-        self.assertEqual(6, proof.verify(self.events(), TEST))
+        self.assertEqual(7, proof.verify(self.events(), TEST))
+
+    def test_missing_peer_attachment_does_not_pass(self):
+        events = [event for event in self.events() if event["Test"] != TEST + "/PeerAttachment"]
+        with self.assertRaisesRegex(ValueError, "PeerAttachment"):
+            proof.verify(events, TEST)
 
     def test_go_test_zero_matching_does_not_pass(self):
         with self.assertRaisesRegex(ValueError, "missing"):

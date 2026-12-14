@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/devgateway"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/onboardingbundle"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -42,11 +44,20 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 	if name == "" || !strings.HasPrefix(name, "w169-ci-bootstrap-") {
 		t.Fatalf("isolated Core fixture unavailable: %q", name)
 	}
-	t.Run("CoreReady", func(t *testing.T) {
-		provider, err := testruntime.Resolve(ctx)
-		if err != nil {
-			t.Fatal(err)
+	provider, err := testruntime.Resolve(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// Stop the fixture gateway before the package removes Core's identity networks.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := devgateway.DestroyTarget(cleanupCtx, provider, name); err != nil {
+			t.Errorf("remove the isolated workstation fixture gateway: %v", err)
 		}
+	})
+	cleanupNativeWorkstationService(t, name)
+	t.Run("CoreReady", func(t *testing.T) {
 		containers, err := provider.ListRuntimeContainers(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -59,7 +70,7 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 		t.Fatalf("no running owned Core services on native %s", kind)
 	})
 
-	var invitation string
+	var invitation, peerInvitation string
 	invitationRoot := t.TempDir()
 	t.Run("Invitation", func(t *testing.T) {
 		previousPasswordReader := readOnboardInitialPasswordForInvite
@@ -67,30 +78,11 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 			return []byte("native-ci-temporary-password"), nil
 		}
 		t.Cleanup(func() { readOnboardInitialPasswordForInvite = previousPasswordReader })
-		owned := filepath.Join(invitationRoot, "private")
-		if err := os.Mkdir(owned, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		invitation = filepath.Join(owned, "invite.json")
-		var out bytes.Buffer
-		err := runOnboardInvite(ctx, []string{
-			"--target", name,
-			"--name", "CI Workstation User",
-			"--login", "ci-workstation-user",
-			"--email", "ci-workstation@example.invalid",
-			"--station", "ci-workstation-native",
-			"--certificate-ttl", "5y",
-			"--output", invitation,
-		}, &out)
-		if err != nil {
-			t.Fatalf("Core cannot issue an invitation without hidden manual endpoint setup: %v", err)
-		}
-		b, err := onboardingbundle.Read(invitation, time.Now())
-		if err != nil {
-			t.Fatalf("invalid native private invitation: %v", err)
-		}
-		if b.RuntimeProvider != kind || b.CoreURL == "" || b.CoreInstallationID == "" {
-			t.Fatalf("invitation does not identify the native Core and runtime")
+		var first, peer onboardingbundle.Bundle
+		invitation, first = issueNativeWorkstationInvitation(t, ctx, invitationRoot, name, kind, "ci-workstation-native")
+		peerInvitation, peer = issueNativeWorkstationInvitation(t, ctx, invitationRoot, name, kind, "ci-workstation-peer")
+		if first.CoreInstallationID != peer.CoreInstallationID || first.CoreTarget != peer.CoreTarget || first.Station == peer.Station {
+			t.Fatal("invitations must identify independent workstations on the same owning Core and Target")
 		}
 		// The remote Core runs app doctor for the later deployment, so its own
 		// local Target configuration must describe the operator-auth boundary.
@@ -103,41 +95,15 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 		}
 	})
 
-	// Switch to a fresh workstation state root; no Docker installation or
-	// owner credentials from the Core fixture may be reused by the client.
-	workstationRoot := t.TempDir()
-	// The invitation importer rejects existing public state roots. Make the
-	// fixture's intended private mode explicit instead of relying on runner
-	// umask or temporary-directory implementation details.
-	if err := os.Chmod(workstationRoot, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	workstationTarget := ""
+	workstationRoot, peerRoot := t.TempDir(), t.TempDir()
+	var workstationTarget, peerTarget string
 	workloadDir := t.TempDir()
+	var observedAttachment repositoryAttachmentResult
+	var workstationActor string
 	applied := false
 	t.Run("WorkstationImport", func(t *testing.T) {
-		if invitation == "" {
-			t.Fatal("Core did not create an invitation")
-		}
-		t.Setenv("BASEHARBOR_STATE_DIR", workstationRoot)
-		t.Setenv("BASEHARBOR_TARGET", "")
-		var output bytes.Buffer
-		if err := runOnboardImport(testOperatorContext(ctx), []string{invitation}, &output); err != nil {
-			t.Fatalf("fresh workstation cannot enroll against the live Core: %v", err)
-		}
-		cfg, err := deployment.LoadConfig()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, target := range cfg.TargetNames() {
-			resolved, err := cfg.ResolveTarget(target, "")
-			if err == nil && resolved.AccessProvider == "baseharbor-core" {
-				workstationTarget = target
-			}
-		}
-		if workstationTarget == "" {
-			t.Fatal("import did not configure a remotely authenticated Core Target")
-		}
+		workstationTarget = importNativeWorkstation(t, ctx, workstationRoot, invitation)
+		peerTarget = importNativeWorkstation(t, ctx, peerRoot, peerInvitation)
 	})
 	t.Run("RemoteDeployment", func(t *testing.T) {
 		if workstationTarget == "" {
@@ -183,17 +149,32 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 				args = append(args, "--confirm-candidate", match[1])
 			}
 			var stdout, stderr bytes.Buffer
-			if err := runWithIOAsTestOperator(ctx, append([]string{"--no-input"}, args...), &stdout, &stderr); err != nil {
+			err := runWithIOAsTestOperator(ctx, append([]string{"--no-input"}, args...), &stdout, &stderr)
+			var memoryApproval *machine.Error
+			if args[0] == "up" && errors.As(err, &memoryApproval) &&
+				memoryApproval.Code == machine.ErrorApprovalRequired && memoryApproval.CauseCode == "host_memory_tight" {
+				// Use the separate operator approval for this isolated workload when
+				// the Core explicitly reports TIGHT. UNSAFE and other errors fail.
+				stdout.Reset()
+				stderr.Reset()
+				args = append(args, "--skip-memory-preflight")
+				err = runWithIOAsTestOperator(ctx, append([]string{"--no-input"}, args...), &stdout, &stderr)
+			}
+			if err != nil {
 				t.Fatalf("remote CLI operation %v failed over the enrolled device: %v\nstdout:\n%s\nstderr:\n%s", args, err, stdout.String(), stderr.String())
 			}
+			if args[0] == "up" {
+				applied = true
+			}
 			if len(args) > 1 && args[1] == "status" {
-				var observed application.StatusResult
+				var observed applicationStatusResult
 				if err := json.Unmarshal(stdout.Bytes(), &observed); err != nil {
 					t.Fatalf("remote Core status is not valid JSON: %v\n%s", err, stdout.String())
 				}
 				if !observed.Ready || observed.State != "running" || observed.Application != "onboard-native" {
 					t.Fatalf("remote Core did not observe the deployed workload as ready: state=%q ready=%t application=%q checks=%+v", observed.State, observed.Ready, observed.Application, observed.Checks)
 				}
+				observedAttachment, workstationActor = verifyNativeWorkstationAttachment(t, ctx, observed)
 			}
 			if len(args) > 1 && args[1] == "plan" {
 				var observed applicationLifecyclePlan
@@ -223,7 +204,26 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 				}
 			}
 		}
-		applied = true
+	})
+	t.Run("PeerAttachment", func(t *testing.T) {
+		if !applied || peerTarget == "" || workstationActor == "" {
+			t.Fatal("both enrolled clients and the first applied revision are required")
+		}
+		t.Setenv("BASEHARBOR_STATE_DIR", peerRoot)
+		t.Setenv("BASEHARBOR_TARGET", peerTarget)
+		t.Chdir(t.TempDir())
+		selector := repositoryAttachment{ApplicationID: observedAttachment.ApplicationID,
+			Application: observedAttachment.Application, Environment: observedAttachment.Environment}
+		attached, peerActor := readNativeWorkstationAttachment(t, ctx, selector)
+		if peerActor == workstationActor || peerActor == "" {
+			t.Fatal("the Core did not authenticate the second workstation independently")
+		}
+		if attached != observedAttachment {
+			t.Fatal("the second checkout did not observe the same canonical application and applied revision")
+		}
+		if _, err := os.Stat(".baseharbor"); !os.IsNotExist(err) {
+			t.Fatalf("reading the remote attachment wrote local application state or could not verify its absence: %v", err)
+		}
 	})
 	t.Run("RemoteDestroy", func(t *testing.T) {
 		if !applied || workstationTarget == "" {
@@ -241,4 +241,145 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 			t.Fatalf("remote destroy damaged the workstation's target configuration: %v", err)
 		}
 	})
+}
+
+func cleanupNativeWorkstationService(t *testing.T, target string) {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unitName := "baseharbor-core-" + target + ".service"
+	unitPath := filepath.Join(home, ".config", "systemd", "user", unitName)
+	if _, err := os.Lstat(unitPath); !os.IsNotExist(err) {
+		t.Fatalf("isolated fixture needs a new managed service path: %v", err)
+	}
+	t.Cleanup(func() {
+		info, err := os.Lstat(unitPath)
+		if os.IsNotExist(err) {
+			return
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			t.Errorf("cannot verify the isolated managed service file: %v", err)
+			return
+		}
+		payload, err := os.ReadFile(unitPath)
+		if err != nil || !strings.Contains(string(payload), "Description=BaseHarbor owned Core LAN HTTPS ("+target+")\n") {
+			t.Errorf("isolated managed service does not have the expected owner: %v", err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if output, err := exec.CommandContext(ctx, "systemctl", "--user", "disable", "--now", unitName).CombinedOutput(); err != nil {
+			t.Errorf("remove the isolated Core service from systemd: %v: %s", err, output)
+			return
+		}
+		if err := os.Remove(unitPath); err != nil {
+			t.Errorf("remove the isolated Core service file: %v", err)
+			return
+		}
+		if output, err := exec.CommandContext(ctx, "systemctl", "--user", "daemon-reload").CombinedOutput(); err != nil {
+			t.Errorf("reload systemd after removing the isolated Core service: %v: %s", err, output)
+		}
+	})
+}
+
+func issueNativeWorkstationInvitation(t *testing.T, ctx context.Context, root, target, runtime, station string) (string, onboardingbundle.Bundle) {
+	t.Helper()
+	owned := filepath.Join(root, station)
+	if err := os.Mkdir(owned, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	invitation := filepath.Join(owned, "invite.json")
+	var out bytes.Buffer
+	if err := runOnboardInvite(ctx, []string{"--target", target, "--name", "CI Workstation " + station,
+		"--login", station, "--email", station + "@example.invalid", "--station", station,
+		"--certificate-ttl", "5y", "--output", invitation}, &out); err != nil {
+		t.Fatalf("Core cannot issue an invitation without hidden manual endpoint setup: %v", err)
+	}
+	bundle, err := onboardingbundle.Read(invitation, time.Now())
+	if err != nil {
+		t.Fatalf("invalid native private invitation: %v", err)
+	}
+	if bundle.RuntimeProvider != runtime || bundle.Station != station || bundle.CoreURL == "" || bundle.CoreInstallationID == "" {
+		t.Fatal("invitation does not identify the expected workstation, native Core and runtime")
+	}
+	return invitation, bundle
+}
+
+func importNativeWorkstation(t *testing.T, ctx context.Context, stateRoot, invitation string) string {
+	t.Helper()
+	if invitation == "" {
+		t.Fatal("Core did not create an invitation")
+	}
+	// Neither workstation receives the Core's state or the other client's credentials.
+	if err := os.Chmod(stateRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BASEHARBOR_STATE_DIR", stateRoot)
+	t.Setenv("BASEHARBOR_TARGET", "")
+	var output bytes.Buffer
+	if err := runOnboardImport(testOperatorContext(ctx), []string{invitation}, &output); err != nil {
+		t.Fatalf("fresh workstation cannot enroll against the live Core: %v", err)
+	}
+	cfg, err := deployment.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range cfg.TargetNames() {
+		resolved, err := cfg.ResolveTarget(target, "")
+		if err == nil && resolved.AccessProvider == "baseharbor-core" {
+			return target
+		}
+	}
+	t.Fatal("import did not configure a remotely authenticated Core Target")
+	return ""
+}
+
+func verifyNativeWorkstationAttachment(t *testing.T, ctx context.Context, status applicationStatusResult) (repositoryAttachmentResult, string) {
+	t.Helper()
+	applied := status.Versions.Stages.Applied
+	if status.ApplicationID == "" || applied == nil || applied.MissingData || applied.Reference == "" {
+		t.Fatal("remote status did not include a canonical application ID and applied revision")
+	}
+	selector := repositoryAttachment{ApplicationID: status.ApplicationID, Application: status.Application, Environment: status.Environment}
+	attached, actor := readNativeWorkstationAttachment(t, ctx, selector)
+	if attached.ApplicationID != selector.ApplicationID || attached.Application != selector.Application ||
+		attached.Environment != selector.Environment || attached.Revision != applied.Reference {
+		t.Fatal("remote attachment differs from the canonical applied identity")
+	}
+	return attached, actor
+}
+
+func readNativeWorkstationAttachment(t *testing.T, ctx context.Context, selector repositoryAttachment) (repositoryAttachmentResult, string) {
+	t.Helper()
+	target, err := effectiveTarget(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, err := dialVerifiedRemoteCore(ctx, target.Name, target.RuntimeProvider, target.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(selector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := machine.OperationContext{Application: selector.ApplicationID, Environment: selector.Environment, Target: target.Name}
+	// Each subtest makes a new request under its own enrolled workstation.
+	// The Core binds an accepted idempotency key to the original actor.
+	requestKey := "native-onboarding-explicit-attachment-" + t.Name()
+	execution, err := core.requestMachineExecution(ctx, "app.attach.inspect", scope, payload, requestKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := core.confirmRemoteExecutionSuccess(ctx, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attached repositoryAttachmentResult
+	if err := json.Unmarshal(result, &attached); err != nil {
+		t.Fatalf("decode the authenticated attachment result: %v", err)
+	}
+	return attached, execution.Actor.Subject
 }
