@@ -366,7 +366,7 @@ func VerifySharedBackends(ctx context.Context, compose bhruntime.RuntimeProvider
 }
 
 func DestroyAllSharedBackendsAt(ctx context.Context, compose bhruntime.RuntimeProvider, dataDir, namespace string) error {
-	return destroyAllSharedBackendsAt(ctx, compose, dataDir, namespace, observability.PruneOwnedPlatformSources)
+	return destroyAllSharedBackendsAt(ctx, compose, dataDir, namespace, observability.PrunePlatformSourcesAtBoundary)
 }
 
 type sharedPlatformSourcePruner func(capability.ProviderKind, observability.SourceClass, capability.ProviderScope, string, map[string]struct{}) error
@@ -418,6 +418,10 @@ func destroyAllSharedBackendsAt(ctx context.Context, compose bhruntime.RuntimePr
 }
 
 func ReleaseSharedBackendApplication(ctx context.Context, compose bhruntime.RuntimeProvider, dataDir, namespace string, m Manifest) error {
+	return releaseSharedBackendApplication(ctx, compose, dataDir, namespace, m, nil)
+}
+
+func releaseSharedBackendApplication(ctx context.Context, compose bhruntime.RuntimeProvider, dataDir, namespace string, m Manifest, keepIDs map[string]struct{}) error {
 	postgresPlacement, postgresFound, err := RegisteredProviderPlacementAt(dataDir, m, capability.ProviderPostgreSQL)
 	if err != nil {
 		return fmt.Errorf("inspect registered PostgreSQL placement before shared release: %w", err)
@@ -454,6 +458,14 @@ func ReleaseSharedBackendApplication(ctx context.Context, compose bhruntime.Runt
 		// application destroy continue with independently verified resources.
 		return nil
 	}
+	if strings.TrimSpace(app.Application) == "" || app.Application != m.Name || app.Environment != m.Environment {
+		return errors.New("refuse shared backend destroy: protected consumer identity does not match the application and environment")
+	}
+	for otherKey, other := range state.Applications {
+		if otherKey != key && other.Application == app.Application && other.Environment == app.Environment {
+			return errors.New("refuse shared backend destroy: protected consumer identity is ambiguous")
+		}
+	}
 	if len(app.SQL) > 0 {
 		placement, found, err := RegisteredProviderPlacementAt(dataDir, m, capability.ProviderPostgreSQL)
 		if err != nil {
@@ -472,11 +484,11 @@ func ReleaseSharedBackendApplication(ctx context.Context, compose bhruntime.Runt
 			return fmt.Errorf("refuse shared Valkey destroy: registered provider ownership is missing or not BaseHarbor-shared")
 		}
 	}
+	instances := make([]string, 0, len(app.SQL))
 	if len(app.SQL) > 0 {
 		if err := verifySharedPostgresStateOwnership(state, key); err != nil {
 			return fmt.Errorf("refuse shared PostgreSQL destroy: %w", err)
 		}
-		instances := make([]string, 0, len(app.SQL))
 		for instance := range app.SQL {
 			instances = append(instances, instance)
 		}
@@ -487,6 +499,16 @@ func ReleaseSharedBackendApplication(ctx context.Context, compose bhruntime.Runt
 				return fmt.Errorf("refuse shared PostgreSQL destroy for %s: %w", instance, err)
 			}
 		}
+	}
+	// Keep the verified consumer record until pruning succeeds so a retry can
+	// prove ownership from the same state.
+	boundary := "environment:" + app.Environment
+	for _, provider := range []capability.ProviderKind{capability.ProviderPostgreSQL, capability.ProviderValkey} {
+		if err := observability.PruneOwnedPlatformSources(provider, observability.SourcePlatformProvider, capability.ScopeShared, boundary, app.Application, keepIDs); err != nil {
+			return err
+		}
+	}
+	if len(instances) > 0 {
 		for _, instance := range instances {
 			resource := app.SQL[instance]
 			if state.CoreSQL != nil {
