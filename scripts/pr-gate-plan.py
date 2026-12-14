@@ -1981,8 +1981,7 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             require(CLI_CHECKS)
         elif path in ('renovate.json', '.github/renovate-global.json'):
-            # Dependency automation config: changes the Renovate selection/ignore
-            # rules, not product or gate behaviour. Validate JSON syntax only.
+            # Renovate settings use the existing CI policy and planner checks.
             area = 'dependency-automation-config'
             require(CI_CHECKS)
         elif path in ('scripts/pr-go-unit-shard.py', 'scripts/pr-unit-database.sh',
