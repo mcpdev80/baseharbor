@@ -2166,6 +2166,53 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
         self.assertIn('go-module-dependency', reasons)
 
 
+class RenovateConfigMappingTests(unittest.TestCase):
+    def test_only_adoption_parity_placeholder_images_are_excluded(self):
+        config = json.loads((ROOT.parent / 'renovate.json').read_text())
+        self.assertNotIn('ignorePaths', config)
+        disabled_rules = [rule for rule in config['packageRules']
+                          if rule.get('enabled') is False]
+        self.assertEqual(1, len(disabled_rules))
+        rule = disabled_rules[0]
+        self.assertEqual(['docker'], rule['matchDatasources'])
+        self.assertEqual(['example/api', 'example/worker'], rule['matchPackageNames'])
+        self.assertEqual([
+            'testdata/adoption-parity/compose/compose.yaml',
+            'testdata/adoption-parity/quadlet/api.container',
+            'testdata/adoption-parity/quadlet/worker.container',
+        ], rule['matchFileNames'])
+
+        compose = (ROOT.parent / rule['matchFileNames'][0]).read_text()
+        for image in ('postgres:17', 'valkey/valkey:8', 'quay.io/minio/minio:latest'):
+            with self.subTest(image=image):
+                self.assertIn(f'image: {image}', compose)
+
+    def test_renovate_json_resolves_as_dependency_automation_config(self):
+        # 0428-006: renovate.json and .github/renovate-global.json are
+        # dependency-automation config, not product or gate source. They must
+        # not fall into the 'unknown impact' catch-all.
+        for path in ('renovate.json', '.github/renovate-global.json'):
+            with self.subTest(path=path):
+                result = planner.plan(diff(paths(path)), REQ, MAP_26)
+                self.assertEqual('resolved', result['coverage_status'])
+                self.assertFalse(result['unresolved_coverage'])
+                self.assertFalse(result['broad_required'])
+                self.assertEqual([], result['selected_gates'])
+                self.assertIn(f'{path}: dependency-automation-config', result['reasons'])
+                checks = {check['id'] for check in result['required_validation_checks']}
+                self.assertTrue({'ci-policy', 'pr-planner-tests'} <= checks)
+                self.assertIsInstance(json.loads((ROOT.parent / path).read_text()), dict)
+
+    def test_renovate_config_bundled_with_product_stays_unresolved(self):
+        # fail-closed: resolved renovate config + an unreviewed product file
+        # keeps the whole PR unresolved.
+        result = planner.plan(
+            diff(paths('renovate.json', 'internal/application/thing.go')),
+            REQ, MAP_26)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertTrue(result['unresolved_coverage'])
+
+
 class PersesDashboardLifecycleMappingTests(unittest.TestCase):
     def test_runtime_postgres_lifecycle_hook_reuses_perses_smoke_surface(self):
         # 0428-181's exact EnsureRuntime hook is in runtime_postgres.go. Reuse
