@@ -138,6 +138,17 @@ Executor weist unbekannte Felder zurück, dupliziert Schlüssel in jeder Tiefe, 
 ungültige UTF-8, Verschachtelung über 64 Levels und hintere JSON-Werte ohne
 Einschließlich eingereichter Feldnamen oder Werte in seinem Validierungsfehler.
 
+### Checkout attachment
+
+| Field | Contract |
+| --- | --- |
+| Operation | `app.attach.inspect` |
+| Authorized context | `context.application`, `context.target`, `context.environment` |
+| Input | `application_id`, `application`, `environment` |
+| Result | `application_id`, `application`, `environment`, `revision` |
+
+The ID and environment must match the authorized context. The application name confirms the selected record, and `revision` reports the current applied revision. This operation requires attachment authorization and creates no deployment or checkout state.
+
 ## Ausführungsstatus und Ereignisse
 
 `GET /api/v1/machine/executions/{execution_id}`

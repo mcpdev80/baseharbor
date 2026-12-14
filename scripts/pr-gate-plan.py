@@ -2477,6 +2477,9 @@ UNIFIED_CLI_REQUIRED_GATES = {
     'integration/docker/coreless-lifecycle',
     'integration/podman/coreless-lifecycle',
 }
+REMOTE_ATTACHMENT_SOURCE = 'cmd/baha/app_repository_identity.go'
+REMOTE_ATTACHMENT_PATCH_DIGEST = 'd7b4beeb401acafb58223f95ad85131201aed21947d3f18d179cd5c389e2909c'
+REMOTE_ATTACHMENT_NATIVE_GATES = {'native/docker/onboarding', 'native/podman/workstation-onboarding'}
 APPROVED_CLI_RUNTIME_PATHS = frozenset({
     'cmd/baha/application_provider_authorization.go',
 })
@@ -2637,9 +2640,14 @@ def exact_repository_inspection_reasons(mapped, changed_statuses, approved_minim
 
 def exact_unified_cli_patch(diff, approved_additions, repository):
     """Bind the unified CLI delta to protected native-minima admission."""
+    return exact_admitted_patch(diff, approved_additions, UNIFIED_CLI_ADMITTED_SOURCES,
+                                UNIFIED_CLI_PATCH_DIGESTS, repository)
+
+
+def exact_admitted_patch(diff, approved_additions, admitted_sources, digests, repository):
     identifiers = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
     if (diff.get('broad_required') is not False
-            or set(approved_additions) != UNIFIED_CLI_ADMITTED_SOURCES
+            or set(approved_additions) != admitted_sources
             or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
                    for sha in identifiers)):
         return False
@@ -2649,7 +2657,7 @@ def exact_unified_cli_patch(diff, approved_additions, repository):
              '-O/dev/null', *identifiers, '--'], stderr=subprocess.DEVNULL)
     except (OSError, subprocess.CalledProcessError):
         return False
-    return hashlib.sha256(entries).hexdigest() in UNIFIED_CLI_PATCH_DIGESTS
+    return hashlib.sha256(entries).hexdigest() in digests
 
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
@@ -2843,6 +2851,16 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 and UNIFIED_CLI_REQUIRED_GATES <= set(covered)
                 and exact_unified_cli_patch(diff, approved_additions, repository)
             )
+            remote_attachment_patch = (
+                context_repository == 'mcpdev80/baseharbor'
+                and context_target_branch == 'develop'
+                and 'integration/static/public-contracts' in covered
+                and 'cmd/baha/onboarding_managed_service.go' in auto_sources
+                and REMOTE_ATTACHMENT_NATIVE_GATES <= set(_coverage_module().resolve_native_checks(
+                    [REMOTE_ATTACHMENT_SOURCE], coverage))
+                and exact_admitted_patch(diff, approved_additions, {REMOTE_ATTACHMENT_SOURCE},
+                                         {REMOTE_ATTACHMENT_PATCH_DIGEST}, repository)
+            )
             # A source whose Application-Lifecycle-Unresolved reason the exact
             # approval retired is resolved by that verified route: it keeps its
             # catalog-selected gates and its package validation, and no longer
@@ -2894,6 +2912,10 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 })
                 result['reasons'].append(
                     'Exact unified CLI patch requires the existing MCP inventory and both native runtimes.')
+            if remote_attachment_patch:
+                legacy_path_reasons.add(CLI_RUNTIME_IMPACT_UNRESOLVED + REMOTE_ATTACHMENT_SOURCE)
+                result['reasons'].append(
+                    'Exact remote attachment patch requires the public contract and both native onboarding checks.')
             remaining = [reason for reason in result['unresolved_coverage']
                          if reason not in legacy_path_reasons]
             if remaining != result['unresolved_coverage']:
@@ -3023,13 +3045,17 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         for reason in result['reasons']
                         if reason.endswith((': ci-executor', ': ci-planner'))
                     }
-                    if attachment_sources or unified_cli_patch:
+                    if attachment_sources or unified_cli_patch or remote_attachment_patch:
                         ci_routed.add('scripts/pr-go-unit-shard.py')
                     validation_ids = {check['id'] for check in result['required_validation_checks']}
                     doc_check_ids = {check['id'] for check in DOC_CHECKS}
                     qualified_reference_docs = PRODUCT_REFERENCE_DOCS
                     if unified_cli_patch:
                         qualified_reference_docs |= UNIFIED_CLI_REFERENCE_DOCS
+                    if remote_attachment_patch:
+                        qualified_reference_docs |= {
+                            'docs/spec/machine-http-v1.md', 'docs/de/spec/machine-http-v1.md',
+                        }
                     docs_with_existing_checks = {
                         path for path in unowned
                         if path in qualified_reference_docs
