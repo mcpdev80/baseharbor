@@ -21,12 +21,22 @@ type ProviderSignalRegistration struct {
 	OwnerApplication string
 	Enabled          map[SignalKind]bool
 	Signals          map[string]ProviderSignalRuntime
+	// RuntimeOwner is transient evidence from the verified realization of an
+	// application or shared provider. It is never stored in the signal registry.
+	RuntimeOwner ProviderSignalRuntimeOwner
 	// Legacy, when set, makes the registration migrate the pre-scoping source
 	// of record INSIDE its own single mutation (card 0428-168): the legacy
 	// entry is re-booked onto a derived, project-scoped identity BEFORE the
 	// (ID, provider) replacement runs, so the registration can never silently
 	// drop a source that predates the ID scoping.
 	Legacy *LegacyReconciliation
+}
+
+// ProviderSignalRuntimeOwner binds an application to the runtime project
+// selected by the verified provider realization.
+type ProviderSignalRuntimeOwner struct {
+	Application string
+	Project     string
 }
 
 func RegisterProviderSignals(registration ProviderSignalRegistration) error {
@@ -84,6 +94,9 @@ func RegisterProviderSignals(registration ProviderSignalRegistration) error {
 			Security:           runtimeSignal.Security,
 		}
 		if err := source.Validate(); err != nil {
+			return fmt.Errorf("register provider %q signal %q: %w", registration.Descriptor.Provider.Kind, signal.Name, err)
+		}
+		if err := registration.RuntimeOwner.validateTarget(source.Target, source.OwnerApplication); err != nil {
 			return fmt.Errorf("register provider %q signal %q: %w", registration.Descriptor.Provider.Kind, signal.Name, err)
 		}
 		desired = append(desired, source)
@@ -149,4 +162,22 @@ func RegisterProviderSignals(registration ProviderSignalRegistration) error {
 		return err
 	}
 	return registrationErr
+}
+
+func (owner ProviderSignalRuntimeOwner) validateTarget(target, application string) error {
+	target = strings.TrimSpace(target)
+	if !strings.HasPrefix(target, "runtime://") {
+		return nil
+	}
+	project, _, ok := ParseRuntimeTarget(target)
+	if !ok {
+		return errors.New("runtime target is malformed")
+	}
+	if strings.TrimSpace(owner.Application) == "" || strings.TrimSpace(owner.Project) == "" {
+		return errors.New("runtime target requires ownership evidence")
+	}
+	if application != owner.Application || project != owner.Project {
+		return errors.New("runtime target does not match the verified application and project")
+	}
+	return nil
 }
