@@ -207,11 +207,12 @@
           },
           {
             "id": "env.destroy",
-            "description": "Remove a shared environment identity after authorized, confirmed retirement of its scoped deployments. Host CLI authorization is outside the MCP tool boundary by design.",
+            "description": "Remove a shared environment identity after authorized, confirmed retirement of its scoped deployments.",
             "safety": "destructive",
             "confirmation_required": true,
             "policy_required": false,
-            "contract_version": "v1"
+            "contract_version": "v1",
+            "mcp_tool": "baseharbor.env.destroy"
           },
           {
             "id": "app.environment.attach",

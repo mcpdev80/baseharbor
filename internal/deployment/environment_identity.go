@@ -58,19 +58,24 @@ type EnvironmentRecord struct {
 // records. An environment is shared across applications and nodes, so it must
 // never be keyed, scanned or lock-scoped like a deployment.
 func environmentStateRoot(target, environmentName string) (string, string, error) {
-	if err := ValidateTargetName(target); err != nil {
+	root, err := environmentRegistryRoot(target)
+	if err != nil {
 		return "", "", err
 	}
 	name := strings.TrimSpace(environmentName)
 	if err := environment.ValidateName(name); err != nil {
 		return "", "", fmt.Errorf("invalid environment name: %w", err)
 	}
+	home := filepath.Join(root, name)
+	return home, filepath.Join(home, environmentRecordFile), nil
+}
+
+func environmentRegistryRoot(target string) (string, error) {
 	targetRoot, err := TargetStateRoot(target)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	home := filepath.Join(targetRoot, ".baseharbor", "environments", name)
-	return home, filepath.Join(home, environmentRecordFile), nil
+	return filepath.Join(targetRoot, ".baseharbor", "environments"), nil
 }
 
 // ErrEnvironmentBindingMismatch is returned when a persisted identity record's

@@ -101,13 +101,17 @@ func effectiveTarget(ctx context.Context) (deployment.ResolvedTarget, error) {
 		}
 		return deployment.ResolvedTarget{}, err
 	}
+	return resolveEffectiveTarget(ctx, cfg, orgconfig.LoadActiveOptional)
+}
+
+func resolveEffectiveTarget(ctx context.Context, cfg deployment.Config, readOrganization func() (orgconfig.ActiveState, bool, error)) (deployment.ResolvedTarget, error) {
 	explicit := targetOverrideFromContext(ctx)
 	activated := strings.TrimSpace(os.Getenv("BASEHARBOR_TARGET"))
 	if deployment.StateRootSelected() {
 		// BF-01 (h-d28): a dedicated state root owns this installation's
 		// selection chain; resolve it from this root's own state without
 		// the root-less selection shortcuts.
-		state, configured, stateErr := orgconfig.LoadActiveOptional()
+		state, configured, stateErr := readOrganization()
 		if stateErr != nil {
 			return deployment.ResolvedTarget{}, stateErr
 		}
@@ -117,14 +121,14 @@ func effectiveTarget(ctx context.Context) (deployment.ResolvedTarget, error) {
 	if selectionErr != nil {
 		return deployment.ResolvedTarget{}, selectionErr
 	}
-	return resolveTargetWithOrganization(ctx, cfg, explicit, selected)
+	return resolveTargetWithOrganization(ctx, cfg, explicit, selected, readOrganization)
 }
 
 // resolveTargetWithOrganization layers the organization preferences onto the
 // selection chain. Without an active organization the local selection
 // resolves directly.
-func resolveTargetWithOrganization(ctx context.Context, cfg deployment.Config, explicit, selected string) (deployment.ResolvedTarget, error) {
-	state, configured, err := orgconfig.LoadActiveOptional()
+func resolveTargetWithOrganization(ctx context.Context, cfg deployment.Config, explicit, selected string, readOrganization func() (orgconfig.ActiveState, bool, error)) (deployment.ResolvedTarget, error) {
+	state, configured, err := readOrganization()
 	if deployment.StateRootSelected() {
 		return resolveTargetBelowStateRoot(ctx, cfg, state, configured, explicit, selected)
 	}
