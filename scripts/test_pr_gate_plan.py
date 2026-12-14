@@ -55,6 +55,45 @@ def planner_core752_merge(root, target, head, reviewed):
     return planner.core752_reviewed_merge_chain(target, head, reviewed, root)
 
 
+class ExactCLIAttachmentCoverageTest(unittest.TestCase):
+    def test_attachment_coverage_requires_the_exact_shard_and_source_changes(self):
+        repository = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def git(*args):
+            return subprocess.check_output(
+                ['git', '-C', str(repository), '-c', 'user.name=CI Test',
+                 '-c', 'user.email=ci@example.invalid', *args], text=True).strip()
+
+        def snapshot(message):
+            git('add', '.')
+            git('commit', '-qm', message)
+            return git('rev-parse', 'HEAD')
+
+        git('init', '-q')
+        scoped_paths = list(planner.CLI_ATTACHMENT_PATCH)
+        for path in scoped_paths:
+            fixture = repository / path
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            fixture.write_text('base\n')
+        base = snapshot('Base CLI source fixture')
+        for path in scoped_paths:
+            (repository / path).write_text('attachment patch\n')
+        head = snapshot('Complete attachment patch fixture')
+        pinned = {path: (git('rev-parse', f'{base}:{path}'), git('rev-parse', f'{head}:{path}'))
+                  for path in scoped_paths}
+        shard_path = 'scripts/pr-go-unit-shard.py'
+        statuses = dict.fromkeys(scoped_paths, 'modified')
+        identities = {'target_base_sha': base, 'integration_sha': head, 'broad_required': False}
+        with patch.object(planner, 'CLI_ATTACHMENT_PATCH', pinned):
+            self.assertTrue(planner.exact_cli_attachment_patch(identities, statuses, repository))
+            self.assertFalse(planner.exact_cli_attachment_patch(
+                identities, {**statuses, shard_path: 'deleted'}, repository))
+            (repository / shard_path).write_text('altered shard\n')
+            altered = snapshot('Changed required shard fixture')
+            self.assertFalse(planner.exact_cli_attachment_patch(
+                {**identities, 'integration_sha': altered}, statuses, repository))
+
+
 def git_rev_parse(root, ref):
     result = subprocess.run(['git', '-C', str(root), 'rev-parse', ref],
                             text=True, capture_output=True)
