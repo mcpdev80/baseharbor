@@ -60,6 +60,7 @@
     "contracts.public-api",
     "control-plane.bootstrap",
     "core.greenfield",
+    "core.ha-cutover-rollback",
     "gate.agent",
     "gate.backup-restore",
     "gate.config-matrix",
@@ -3478,7 +3479,16 @@
       "path": "internal/coreupdate/ha_spilo_compose.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.podman.data.capabilities",
+        "core.ha-cutover-rollback"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd.baha.core.ha-cutover-rollback.test",
+      "path": "cmd/baha/update_ha_recovery_runtime_test.go",
+      "surfaces": [
+        "core.ha-cutover-rollback"
       ],
       "runtime_specific": true
     },
@@ -5558,6 +5568,30 @@
         "source.cmd.baha.env.destroy.integration.test",
         "source.cmd.bha.application.provider.authorization.go",
         "source.internal_application.provider.preferences.go"
+      ],
+      "selection_scope": "focused"
+    },
+    {
+      "id": "native/docker/core-ha-cutover-rollback",
+      "runtime": "docker",
+      "covers": [
+        "core.ha-cutover-rollback"
+      ],
+      "source_components": [
+        "source.internal_coreupdate_ha_spilo_compose_go",
+        "source.cmd.baha.core.ha-cutover-rollback.test"
+      ],
+      "selection_scope": "focused"
+    },
+    {
+      "id": "native/podman/core-ha-cutover-rollback",
+      "runtime": "podman",
+      "covers": [
+        "core.ha-cutover-rollback"
+      ],
+      "source_components": [
+        "source.internal_coreupdate_ha_spilo_compose_go",
+        "source.cmd.baha.core.ha-cutover-rollback.test"
       ],
       "selection_scope": "focused"
     },

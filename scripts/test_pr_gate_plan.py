@@ -1001,11 +1001,18 @@ class MappingTests(unittest.TestCase):
                           'internal/coreupdate/ha_spilo_compose.go')
         # These are deliberately unowned/singleton cases. The checked-out
         # candidate catalog can include #1891's exact two-file route; use an
-        # isolated fixture with only those rows removed so candidate catalog
+        # isolated fixture without ownership for these files so catalog
         # additions cannot change the premise of this test.
         catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        removed = {row['id'] for row in catalog['components']
+                   if row.get('path') in paths_to_check}
         catalog['components'] = [row for row in catalog['components']
                                  if row.get('path') not in paths_to_check]
+        for check in catalog['native_checks']:
+            check['source_components'] = [item for item in check['source_components']
+                                          if item not in removed]
+        catalog['native_checks'] = [check for check in catalog['native_checks']
+                                   if check['source_components']]
         with tempfile.TemporaryDirectory() as directory:
             fixture_root = Path(directory)
             (fixture_root / 'pr-gate-coverage.json').write_text(json.dumps(catalog))
