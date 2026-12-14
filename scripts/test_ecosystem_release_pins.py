@@ -320,14 +320,14 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         verify = self.step('runtime_candidate', 'Verify the runtime archive source identity')
         self.assertEqual('oci', verify['id'])
         run = verify['run']
-        for marker in ('test "$platforms" = "amd64,arm64"',
+        for marker in ('verify-release-buildkit-provenance.py',
                        'org.opencontainers.image.revision',
                        'test "$revision" = "$CANDIDATE_SHA"',
                        'test "$version" = "$EXPECTED_VERSION"',
                        'version --json',
                        'test "$commit" = "$CANDIDATE_SHA"',
                        'is missing from the archive',
-                       'printf \'archive_sha256=%s\\n\' "$index"'):
+                       'printf \'archive_sha256=%s\\nindex_digest=%s\\n\''):
             self.assertIn(marker, run)
         self.assertEqual('${{ steps.oci.outputs.archive_sha256 }}',
                          self.jobs['runtime_candidate']['outputs']['archive_sha256'])
@@ -360,7 +360,9 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
     def test_qualification_oci_identity_step_fails_closed(self):
         # Each defect the review reported must fail the step, not pass it.
         for broken in ('wrong_candidate_sha', 'wrong_version', 'no_binary_layer',
-                       'unpacked_binary_layer', 'mismatched_binary'):
+                       'unpacked_binary_layer', 'mismatched_binary',
+                       'missing_provenance', 'wrong_subject', 'wrong_provenance_commit',
+                       'wrong_provenance_revision'):
             with self.subTest(broken=broken):
                 self._assert_oci_step(broken, expect_success=False)
 
@@ -434,8 +436,33 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
             manifests.append({'mediaType': 'application/vnd.oci.image.manifest.v1+json',
                               'size': 0, 'digest': manifest_digest,
                               'platform': {'os': 'linux', 'architecture': arch}})
-        (stage / 'index.json').write_text(
-            json.dumps({'schemaVersion': 2, 'manifests': manifests}))
+            if broken == 'missing_provenance':
+                continue
+            subject = 'sha256:' + '0' * 64 if broken == 'wrong_subject' else manifest_digest
+            build_commit = '0' * 40 if broken == 'wrong_provenance_commit' else candidate_sha
+            vcs_revision = '0' * 40 if broken == 'wrong_provenance_revision' else candidate_sha
+            statement = {
+                'predicateType': 'https://slsa.dev/provenance/v1',
+                'subject': [{'digest': {'sha256': subject.removeprefix('sha256:')}}],
+                'predicate': {'buildDefinition': {'externalParameters': {'request': {
+                    'args': {'build-arg:COMMIT': build_commit},
+                    'root': {'request': {'args': {'build-arg:COMMIT': build_commit,
+                                                 'vcs:revision': vcs_revision}}},
+                }}}},
+            }
+            provenance = write(f'provenance-{arch}.json', json.dumps(statement).encode())
+            attestation = write(f'attestation-{arch}.json', json.dumps({
+                'layers': [{'digest': provenance}],
+            }).encode())
+            manifests.append({'digest': attestation, 'annotations': {
+                'vnd.docker.reference.type': 'attestation-manifest',
+                'vnd.docker.reference.digest': manifest_digest,
+            }})
+        image_index = {'schemaVersion': 2, 'manifests': manifests}
+        image_digest = write('image-index.json', json.dumps(image_index).encode())
+        (stage / 'index.json').write_text(json.dumps({'schemaVersion': 2, 'manifests': [{
+            'mediaType': 'application/vnd.oci.image.index.v1+json', 'digest': image_digest,
+        }]}))
         if broken == 'unpacked_binary_layer':
             # Manifest still references the binary layer, but its blob is gone.
             (blobs / bin_digest.split(':', 1)[1]).unlink()
@@ -473,8 +500,26 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
                 # Both platforms must have been verified, not just the first.
                 for arch in ('amd64', 'arm64'):
                     self.assertTrue((runner_temp / f'baha-{arch}').is_file(), arch)
+                index = (runner_temp / 'qualified-oci-index.json').read_bytes()
+                expected = 'sha256:' + hashlib.sha256(index).hexdigest()
+                self.assertIn(f'index_digest={expected}', (root / 'output.txt').read_text())
             else:
                 self.assertNotEqual(completed.returncode, 0, broken)
+
+    def test_qualification_requires_same_run_index_attestation(self):
+        signer = self.jobs['runtime_attestation']
+        self.assertIn('runtime_candidate', signer['needs'])
+        self.assertIn('inputs.qualify == true', signer['if'])
+        self.assertIn('head.repo.full_name == github.repository', signer['if'])
+        self.assertEqual('write', signer['permissions']['id-token'])
+        self.assertNotIn('id-token', self.jobs['runtime_candidate'].get('permissions', {}))
+        self.assertIn('runtime_attestation', self.jobs['checks']['needs'])
+        finalizer = self.step('checks', 'Require selected checks to succeed')['run']
+        self.assertIn("required.add('runtime_attestation')", finalizer)
+        signature = self.step('runtime_attestation', 'Attest the qualified runtime index')
+        self.assertEqual('${{ needs.runtime_candidate.outputs.index_digest }}',
+                         signature['with']['subject-digest'])
+        self.assertFalse(signature['with']['push-to-registry'])
 
     def test_publication_preserves_and_verifies_the_qualified_identity(self):
         # card 0428-433: the regular promotion path must preserve the qualified
@@ -497,9 +542,15 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         self.assertIn('gh attestation verify', attestation['run'])
         self.assertIn('--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"',
                       attestation['run'])
-        self.assertIn('--digest "$DIGEST"', attestation['run'])
-        self.assertIn("entry.get('verificationResult') == 'verified'", attestation['run'])
-        self.assertIn('len(matched) != 1', attestation['run'])
+        self.assertIn('oci://ghcr.io/$GITHUB_REPOSITORY-runtime@$DIGEST', attestation['run'])
+        self.assertIn('--format json', attestation['run'])
+        self.assertIn("jq -e 'length == 1'", attestation['run'])
+        self.assertIn('test "sha256:$qualified" = "$RUNTIME_INDEX"', run)
+        signature = 'runtime-index-attestation.jsonl'
+        self.assertLess(run.index(signature), run.index('skopeo login'))
+        self.assertLess(run.index(signature), run.index('skopeo copy'))
+        self.assertIn('--source-ref "refs/pull/$PROMOTION_PR/merge"', run)
+        self.assertIn('--source-digest "$QUALIFIED_INTEGRATION"', run)
         # The attestation step must run after promotion so it verifies the
         # actually published digest.
         names = [step.get('name') for step in publish['steps']]
