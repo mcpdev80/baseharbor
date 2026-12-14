@@ -140,7 +140,18 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 				args = append(args, "--confirm-candidate", match[1])
 			}
 			var stdout, stderr bytes.Buffer
-			if err := runWithIOAsTestOperator(ctx, append([]string{"--no-input"}, args...), &stdout, &stderr); err != nil {
+			err := runWithIOAsTestOperator(ctx, append([]string{"--no-input"}, args...), &stdout, &stderr)
+			var memoryApproval *machine.Error
+			if args[0] == "up" && errors.As(err, &memoryApproval) &&
+				memoryApproval.Code == machine.ErrorApprovalRequired && memoryApproval.CauseCode == "host_memory_tight" {
+				// Use the separate operator approval for this isolated workload when
+				// the Core explicitly reports TIGHT. UNSAFE and other errors fail.
+				stdout.Reset()
+				stderr.Reset()
+				args = append(args, "--skip-memory-preflight")
+				err = runWithIOAsTestOperator(ctx, append([]string{"--no-input"}, args...), &stdout, &stderr)
+			}
+			if err != nil {
 				t.Fatalf("remote CLI operation %v failed over the enrolled device: %v\nstdout:\n%s\nstderr:\n%s", args, err, stdout.String(), stderr.String())
 			}
 			if len(args) > 1 && args[1] == "status" {
