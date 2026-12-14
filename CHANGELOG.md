@@ -17,7 +17,12 @@ Candidate release section; promoted date recorded when v0.4.28 is published rath
 ### Fixed
 
 - Configuration loading now reports an error when the configured state root contains BaseHarbor data but its resolved config is missing or invalid, instead of silently continuing with implicit defaults. A genuinely empty first-run root still uses the default configuration.
+- Target selection follows the explicit `BASEHARBOR_STATE_DIR` and migrates legacy selection state into private user storage after validating ownership.
 - Registered the Keycloak native OpenMetrics signal when application-provider metrics collection is enabled, so observability consumers can evaluate identity-dashboard eligibility against the real signal.
+
+### Security
+
+- Updated the bundled Go compression dependency to `github.com/klauspost/compress` 1.20.5.
 
 ## [0.4.27]
 
