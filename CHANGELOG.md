@@ -12,7 +12,7 @@ Candidate release section; promoted date recorded when v0.4.28 is published rath
 
 ### Added
 
-- Optional Perses visualization surface for the v0.4.28 release. Perses is a provider-owned, dashboard-as-code surface, not an application capability and is not part of the required Core bundle. The Perses provider pin v0.55.1 (image `persesdev/perses:v0.55.1`) is separate from BaseHarbor’s own release version. When Perses is not selected or configured, that is the normal state and is not an error; when Perses is selected but not provisioned, BaseHarbor reports the Perses visualization surface as `unsupported` rather than "configured".
+- Optional Perses visualization surface for the v0.4.28 release. Perses is a provider-owned, dashboard-as-code surface, not an application capability and is not part of the required Core bundle. The Perses provider pin v0.55.1 (image `persesdev/perses:v0.55.1`) is separate from BaseHarbor’s own release version. The status reports `not_configured` for an unselected surface, `configured_unverified` when selection is valid but a live check has not verified it, and `verified` after successful live verification.
 
 ### Fixed
 
