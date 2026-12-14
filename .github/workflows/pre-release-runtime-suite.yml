@@ -262,7 +262,7 @@ jobs:
       env:
         GATE: ${{ inputs.gate }}
         CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
-        GOFLAGS: ${{ (inputs.gate == 'mcp' || inputs.gate == 'config-matrix') && '-tags=baseharbor_ci_operator_testonly' || '' }}
+        GOFLAGS: ${{ (inputs.gate == 'mcp' || inputs.gate == 'config-matrix' || inputs.gate == 'shell-ux') && '-tags=baseharbor_ci_operator_testonly' || '' }}
       run: |
         set -euo pipefail
         exec > >(tee "$RUNNER_TEMP/gate-output.log") 2>&1
@@ -270,11 +270,11 @@ jobs:
         export DEMO_ROOT="$workdir"
         export ARTIFACT_DIR
         mkdir -p "$ARTIFACT_DIR"
-        if [[ "$GATE" == mcp || "$GATE" == config-matrix ]]; then
+        if [[ "$GATE" == mcp || "$GATE" == config-matrix || "$GATE" == shell-ux ]]; then
           test "$GOFLAGS" = "-tags=baseharbor_ci_operator_testonly"
         fi
         if [ -n "${{ inputs.candidate_artifact }}" ]; then
-          if [[ "$GATE" == mcp || "$GATE" == config-matrix ]]; then
+          if [[ "$GATE" == mcp || "$GATE" == config-matrix || "$GATE" == shell-ux ]]; then
             testonly="$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly"
             test -s "$testonly"
             chmod 0755 "$testonly"
@@ -303,7 +303,10 @@ jobs:
           init) bash "$workdir/tests/init/run.sh" ;;
           mcp) bash "$workdir/tests/mcp/run.sh" ;;
           agent) bash "$workdir/tests/agent/run.sh" ;;
-          shell-ux) bash "$workdir/tests/shell-ux/run.sh" ;;
+          shell-ux)
+            export BASEHARBOR_DEMO_OPERATOR_GATE=shell-ux DEMO_ATOMIC_GATE=1
+            bash "$workdir/tests/shell-ux/run.sh"
+            ;;
           ci-fast-check) bash scripts/ci-fast-check.sh ;;
           *) echo "Unsupported static gate: $GATE" >&2; exit 2 ;;
         esac

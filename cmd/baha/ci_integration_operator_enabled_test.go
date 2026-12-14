@@ -145,6 +145,50 @@ func TestCIIntegrationOperatorStaticConfigMatrixAdmitsOnlyFixturePlanAndAdoption
 	}
 }
 
+func TestCIIntegrationOperatorStaticShellFixtureExposesOnlySourceAdoption(t *testing.T) {
+	t.Setenv("DEMO_ATOMIC_GATE", "1")
+	t.Setenv("BASEHARBOR_TEST_RUNTIME", "static")
+	t.Setenv("GATE", "shell-ux")
+	t.Setenv("BASEHARBOR_DEMO_OPERATOR_GATE", "shell-ux")
+	target := configureIsolatedEmptyRuntimeTarget(t, "shell-ux-static", "docker")
+	t.Setenv("BASEHARBOR_TARGET", target.Name)
+	t.Chdir(t.TempDir())
+	ctx := withCIIntegrationOperator(context.Background(), []string{"mcp", "serve"})
+	if _, ok := operatorauth.PrincipalFromContext(ctx); !ok {
+		t.Fatal("Shell UX fixture did not authenticate the isolated source author")
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	server := newMCPServerForContext(ctx, application.DefaultStore())
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = serverSession.Close() })
+	client := mcp.NewClient(&mcp.Implementation{Name: "shell-source-test", Version: "v1"}, nil)
+	clientSession, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = clientSession.Close() })
+	listed, err := clientSession.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Tools) != 1 || listed.Tools[0].Name != "baseharbor.app.adopt" {
+		t.Fatalf("Shell UX MCP tools = %v, want only app.adopt", listed.Tools)
+	}
+	outside := machineApplicationAdoptInput{
+		Repository: t.TempDir(),
+		Intent:     application.Manifest{Version: 1, Name: "demo", Environment: "dev"},
+	}
+	result, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name: "baseharbor.app.adopt", Arguments: outside,
+	})
+	if err != nil || !result.IsError {
+		t.Fatalf("Shell UX MCP allowed adoption outside the fixture: %v, %v", result, err)
+	}
+}
+
 func TestCIIntegrationOperatorRuntimeConfigMatrixAllowsOnlyMaskedEnvironment(t *testing.T) {
 	t.Setenv("DEMO_ATOMIC_GATE", "1")
 	t.Setenv("BASEHARBOR_TEST_RUNTIME", "docker")

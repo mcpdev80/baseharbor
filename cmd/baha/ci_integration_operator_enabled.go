@@ -15,6 +15,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/identity"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/tenancy"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // withCIIntegrationOperator exists only in binaries explicitly built with the
@@ -25,8 +26,13 @@ func withCIIntegrationOperator(ctx context.Context, args []string) context.Conte
 	if os.Getenv("DEMO_ATOMIC_GATE") != "1" {
 		return ctx
 	}
-	if os.Getenv("BASEHARBOR_TEST_RUNTIME") == "static" && os.Getenv("GATE") == "config-matrix" {
-		return withCIStaticConfigMatrixOperator(ctx, args)
+	if os.Getenv("BASEHARBOR_TEST_RUNTIME") == "static" {
+		switch os.Getenv("GATE") {
+		case "config-matrix":
+			return withCIStaticFixtureOperator(ctx, args, "config-matrix", "config-matrix-static")
+		case "shell-ux":
+			return withCIStaticFixtureOperator(ctx, args, "shell-ux", "shell-ux-static")
+		}
 	}
 	staticMCP := strings.TrimSpace(os.Getenv("BASEHARBOR_TEST_RUNTIME")) == "static" &&
 		strings.TrimSpace(os.Getenv("GATE")) == "mcp" &&
@@ -288,12 +294,10 @@ func ciIntegrationManagedLocalGateReason(args []string, target deployment.Resolv
 	return ""
 }
 
-// The static configuration matrix adopts disposable manifest sources and
-// inspects their plans without starting a runtime. The exact test-only
-// commands are limited to its one explicitly selected local fixture.
-func withCIStaticConfigMatrixOperator(ctx context.Context, args []string) context.Context {
-	const name = "config-matrix-static"
-	if os.Getenv("BASEHARBOR_DEMO_OPERATOR_GATE") != "config-matrix" ||
+// These static gates author disposable sources without starting a runtime.
+// Each admits only the commands needed by its explicitly selected fixture.
+func withCIStaticFixtureOperator(ctx context.Context, args []string, gate, name string) context.Context {
+	if os.Getenv("BASEHARBOR_DEMO_OPERATOR_GATE") != gate ||
 		os.Getenv("BASEHARBOR_TARGET") != name || targetOverrideFromContext(ctx) != "" {
 		return ctx
 	}
@@ -309,13 +313,40 @@ func withCIStaticConfigMatrixOperator(ctx context.Context, args []string) contex
 		}
 		return ctx
 	}
-	if target.Name == name && target.RuntimeProvider == "docker" &&
-		target.AccessProvider == "local" && target.TenantID == "" &&
+	if target.Name != name || target.RuntimeProvider != "docker" ||
+		target.AccessProvider != "local" || target.TenantID != "" {
+		return ctx
+	}
+	if gate == "config-matrix" &&
 		(equalArgs(args, []string{"app", "init", "--quick", "--json"}) ||
 			equalArgs(args, []string{"app", "plan", "-o", "json"})) {
 		return ciIntegrationOperatorContext(ctx)
 	}
+	if gate == "shell-ux" && equalArgs(args, []string{"mcp", "serve"}) {
+		repository, err := os.Getwd()
+		if err == nil {
+			return context.WithValue(ciIntegrationOperatorContext(ctx), ciMCPSourceFixtureKey{}, func(server *mcp.Server) {
+				registerCIStaticSourceAdoption(server, repository)
+			})
+		}
+	}
 	return ctx
+}
+
+func registerCIStaticSourceAdoption(server *mcp.Server, repository string) {
+	mcp.AddTool(server, machineApplicationAuthoringTool[machineApplicationAdoptInput](
+		"app.adopt", "Persist Application Intent for the isolated source fixture."),
+		func(ctx context.Context, _ *mcp.CallToolRequest, input machineApplicationAdoptInput) (*mcp.CallToolResult, any, error) {
+			if input.Repository != repository || input.Target != "" || input.AttachApplicationID != nil ||
+				input.WorkloadSource != nil || input.Intent.Environment != "dev" {
+				return machineMCPFailure(usageError("source fixture adoption is limited to its checkout and environment", "Use the fixture repository from the MCP server's working directory."))
+			}
+			result, err := persistRepositoryApplication(ctx, repository, input.Intent, nil)
+			if err != nil {
+				return machineMCPFailure(err)
+			}
+			return nil, result, nil
+		})
 }
 
 // ciIntegrationStaticMCPCommand admits only the source-only MCP fixture's
