@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A verified invitation now registers the first local workstation Target before any operator login required by deployment policy.
 - Mixed Compose discovery distinguishes PostgreSQL with pgvector, MongoDB and S3-compatible usage while keeping scraper services in the workload.
 - Configuration loading now reports an error when the configured state root contains BaseHarbor data but its resolved config is missing or invalid, instead of silently continuing with implicit defaults. A genuinely empty first-run root still uses the default configuration.
 - Target selection follows the explicit `BASEHARBOR_STATE_DIR` and migrates legacy selection state into private user storage after validating ownership.
