@@ -2478,7 +2478,7 @@ UNIFIED_CLI_REQUIRED_GATES = {
     'integration/podman/coreless-lifecycle',
 }
 REMOTE_ATTACHMENT_SOURCE = 'cmd/baha/app_repository_identity.go'
-REMOTE_ATTACHMENT_PATCH_DIGEST = 'd3d395bf836bcf2640cb2ffcac6dd26f981b96a9f8f20785830b4b50ff2d1367'
+REMOTE_ATTACHMENT_PATCH_DIGEST = 'd7b4beeb401acafb58223f95ad85131201aed21947d3f18d179cd5c389e2909c'
 REMOTE_ATTACHMENT_NATIVE_GATES = {'native/docker/onboarding', 'native/podman/workstation-onboarding'}
 APPROVED_CLI_RUNTIME_PATHS = frozenset({
     'cmd/baha/application_provider_authorization.go',
