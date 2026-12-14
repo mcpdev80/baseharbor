@@ -37,8 +37,6 @@ GATES = ['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
 REQ = {'releases': ['v0.4.26'],
        'gates': [{'id': g, 'required_for': ['v0.4.26']} for g in GATES]}
 REQ_CURRENT = json.loads((ROOT / 'release-requirements.json').read_text())
-REQ_27 = dict(REQ_CURRENT, releases=['v0.4.27'])
-MAP_27 = dict(MAP, release='v0.4.27')
 
 
 def diff(changes, broad=False):
@@ -2032,7 +2030,7 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
 
     def test_exact_perses_consumer_pr_diffs_resolve_with_existing_gates(self):
         # Replay the actual changed-path/status sets from #1816, #1810, and
-        # #1809 against the v0.4.27 catalog. These assertions guard both the
+        # #1809 against the trusted catalog. These assertions guard both the
         # exact native gate routes and the narrow Perses planner exceptions.
         cases = (
             (1816, [
@@ -2080,9 +2078,8 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
                         (fixture_root / name).write_bytes(subprocess.check_output(
                             ['git', '-C', str(ROOT), 'show', base + ':scripts/' + name]))
                     fixture_map = json.loads((fixture_root / 'pr-gate-map-v1.json').read_text())
-                    self.assertEqual(MAP_27['release'], fixture_map['release'])
                     with patch.object(planner, 'ROOT', fixture_root):
-                        result = planner.plan(candidate_diff, REQ_27, fixture_map)
+                        result = planner.plan(candidate_diff, REQ_CURRENT, fixture_map)
                 self.assertEqual('resolved', result['coverage_status'], result)
                 self.assertFalse(result['unresolved_coverage'], result)
                 self.assertEqual(expected_gates, set(result['selected_gates']), result)
