@@ -2163,9 +2163,10 @@ class RenovateConfigMappingTests(unittest.TestCase):
                 self.assertFalse(result['unresolved_coverage'])
                 self.assertFalse(result['broad_required'])
                 self.assertEqual([], result['selected_gates'])
-                self.assertTrue(any('dependency-automation-config' in r
-                                    for r in result['reasons']),
-                                msg=str(result['reasons']))
+                self.assertIn(f'{path}: dependency-automation-config', result['reasons'])
+                checks = {check['id'] for check in result['required_validation_checks']}
+                self.assertTrue({'ci-policy', 'pr-planner-tests'} <= checks)
+                self.assertIsInstance(json.loads((ROOT.parent / path).read_text()), dict)
 
     def test_renovate_config_bundled_with_product_stays_unresolved(self):
         # fail-closed: resolved renovate config + an unreviewed product file
