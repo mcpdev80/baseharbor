@@ -190,6 +190,46 @@
             "mcp_tool": "baseharbor.app.environment"
           },
           {
+            "id": "env.new",
+            "description": "Create a shared environment identity on the selected Target. Host CLI authorization is outside the MCP tool boundary by design.",
+            "safety": "mutating",
+            "confirmation_required": false,
+            "policy_required": false,
+            "contract_version": "v1"
+          },
+          {
+            "id": "env.edit",
+            "description": "Rename a shared environment identity on the selected Target. Host CLI authorization is outside the MCP tool boundary by design.",
+            "safety": "mutating",
+            "confirmation_required": false,
+            "policy_required": false,
+            "contract_version": "v1"
+          },
+          {
+            "id": "env.destroy",
+            "description": "Remove a shared environment identity after authorized, confirmed retirement of its scoped deployments. Host CLI authorization is outside the MCP tool boundary by design.",
+            "safety": "destructive",
+            "confirmation_required": true,
+            "policy_required": false,
+            "contract_version": "v1"
+          },
+          {
+            "id": "app.environment.attach",
+            "description": "Associate an application with a shared environment on the selected Target. Host CLI authorization is outside the MCP tool boundary by design.",
+            "safety": "mutating",
+            "confirmation_required": false,
+            "policy_required": false,
+            "contract_version": "v1"
+          },
+          {
+            "id": "app.environment.detach",
+            "description": "Remove an application association from a shared environment on the selected Target. Host CLI authorization is outside the MCP tool boundary by design.",
+            "safety": "mutating",
+            "confirmation_required": false,
+            "policy_required": false,
+            "contract_version": "v1"
+          },
+          {
             "id": "app.connection",
             "description": "Inspect service connection metadata without credentials.",
             "safety": "read_only",

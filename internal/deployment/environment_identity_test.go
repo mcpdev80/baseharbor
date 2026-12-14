@@ -488,7 +488,7 @@ func TestInstallRenameRefusesMismatchedDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := installRenamedEnvironmentIdentity(oldPath, newHome, newPath, "target-a", "new", source); !errors.Is(err, ErrEnvironmentBindingMismatch) {
+	if _, err := installRenamedEnvironmentIdentity(oldPath, newHome, newPath, "target-a", "new", source, nil); !errors.Is(err, ErrEnvironmentBindingMismatch) {
 		t.Fatalf("expected mismatched destination refusal, got %v", err)
 	}
 	after, err := os.ReadFile(newPath)

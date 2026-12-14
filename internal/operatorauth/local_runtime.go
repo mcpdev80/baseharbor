@@ -2,11 +2,13 @@ package operatorauth
 
 import (
 	"errors"
+	"strings"
 	"sync/atomic"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/environment"
 	"github.com/mcpdev80/baseharbor/internal/machine"
+	"github.com/mcpdev80/baseharbor/internal/stableid"
 )
 
 // A local operation grant binds one successful runtime check to one policy
@@ -26,6 +28,13 @@ type localOperationGrant struct {
 type LocalOperationGrant interface{ isLocalOperationGrant() }
 
 func (*localOperationGrant) isLocalOperationGrant() {}
+
+type localEnvironmentGrant struct {
+	request AuthorizationRequest
+	used    atomic.Bool
+}
+
+func (*localEnvironmentGrant) isLocalOperationGrant() {}
 
 var localOperationNonce atomic.Uint64
 
@@ -61,6 +70,9 @@ func LocalWorkloadOperation(operation string) bool {
 }
 
 func localRuntimeGrantMatches(opaque LocalOperationGrant, request AuthorizationRequest) bool {
+	if grant, ok := opaque.(*localEnvironmentGrant); ok {
+		return grant != nil && grant.request == request && grant.used.CompareAndSwap(false, true)
+	}
 	grant, ok := opaque.(*localOperationGrant)
 	if !ok || grant == nil || grant.nonce == 0 || grant.used.Load() {
 		return false
@@ -70,4 +82,40 @@ func localRuntimeGrantMatches(opaque LocalOperationGrant, request AuthorizationR
 		grant.environmentID == request.TargetEnvironmentID &&
 		grant.applicationID != "" && grant.applicationID == request.ApplicationID &&
 		grant.used.CompareAndSwap(false, true)
+}
+
+// CheckLocalEnvironmentGrant binds a host-local proof to the exact registry
+// mutation. Creation can be authorized before the environment has an ID.
+func CheckLocalEnvironmentGrant(request AuthorizationRequest, check func() error) (LocalOperationGrant, error) {
+	registered, ok := machine.OperationByID(request.Operation.ID)
+	if !ok || registered != request.Operation || check == nil || request.Context.Target == "" ||
+		strings.TrimSpace(request.Context.Target) != request.Context.Target || environment.ValidateName(request.Context.Environment) != nil ||
+		request.Context.Application != request.ApplicationID || request.TargetTenantID != "" ||
+		request.EnvironmentID != "" || request.TargetEnvironmentID != "" {
+		return nil, errors.New("local environment grant requires a registered operation, its exact scope, and a runtime check")
+	}
+	switch request.Operation.ID {
+	case "env.new":
+		if request.ApplicationID != "" || request.Context.Resource != "" {
+			return nil, errors.New("environment creation cannot carry an application or destination scope")
+		}
+	case "env.edit":
+		if request.ApplicationID != "" || environment.ValidateName(request.Context.Resource) != nil {
+			return nil, errors.New("environment edit requires the other environment name and no application scope")
+		}
+	case "env.destroy":
+		if request.ApplicationID != "" || stableid.ValidateUUIDv4("environment ID", request.Context.Resource) != nil {
+			return nil, errors.New("environment destroy requires the exact environment ID and no application scope")
+		}
+	case "app.environment.attach", "app.environment.detach":
+		if application.ValidateApplicationID(request.ApplicationID) != nil || request.Context.Resource != "" {
+			return nil, errors.New("environment association requires a canonical application ID")
+		}
+	default:
+		return nil, errors.New("local environment grant requires an environment registry operation")
+	}
+	if err := check(); err != nil {
+		return nil, err
+	}
+	return &localEnvironmentGrant{request: request}, nil
 }

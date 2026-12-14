@@ -108,6 +108,8 @@ PY
     run_exact_test TestPersesDashboardImportDockerIsolated 5m ./internal/metrics
     ;;
   native/docker/data-capabilities|native/podman/data-capabilities)
+    run_exact_test TestEnvironmentWizardNativeRegistryAuthority 2m ./cmd/baha \
+      BASEHARBOR_ENV_WIZARD_ACCEPTANCE=1
     prepare_exact_runtime_image
     run_exact_test TestApplicationCapabilityLifecycleExistingCore 20m ./cmd/baha \
       BASEHARBOR_CORELESS_ACCEPTANCE=1
