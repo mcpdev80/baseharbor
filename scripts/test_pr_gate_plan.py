@@ -55,6 +55,45 @@ def planner_core752_merge(root, target, head, reviewed):
     return planner.core752_reviewed_merge_chain(target, head, reviewed, root)
 
 
+class ExactCLIAttachmentCoverageTest(unittest.TestCase):
+    def test_attachment_coverage_requires_the_exact_shard_and_source_changes(self):
+        repository = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def git(*args):
+            return subprocess.check_output(
+                ['git', '-C', str(repository), '-c', 'user.name=CI Test',
+                 '-c', 'user.email=ci@example.invalid', *args], text=True).strip()
+
+        def snapshot(message):
+            git('add', '.')
+            git('commit', '-qm', message)
+            return git('rev-parse', 'HEAD')
+
+        git('init', '-q')
+        scoped_paths = list(planner.CLI_ATTACHMENT_PATCH)
+        for path in scoped_paths:
+            fixture = repository / path
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            fixture.write_text('base\n')
+        base = snapshot('Base CLI source fixture')
+        for path in scoped_paths:
+            (repository / path).write_text('attachment patch\n')
+        head = snapshot('Complete attachment patch fixture')
+        pinned = {path: (git('rev-parse', f'{base}:{path}'), git('rev-parse', f'{head}:{path}'))
+                  for path in scoped_paths}
+        shard_path = 'scripts/pr-go-unit-shard.py'
+        statuses = dict.fromkeys(scoped_paths, 'modified')
+        identities = {'target_base_sha': base, 'integration_sha': head, 'broad_required': False}
+        with patch.object(planner, 'CLI_ATTACHMENT_PATCH', pinned):
+            self.assertTrue(planner.exact_cli_attachment_patch(identities, statuses, repository))
+            self.assertFalse(planner.exact_cli_attachment_patch(
+                identities, {**statuses, shard_path: 'deleted'}, repository))
+            (repository / shard_path).write_text('altered shard\n')
+            altered = snapshot('Changed required shard fixture')
+            self.assertFalse(planner.exact_cli_attachment_patch(
+                {**identities, 'integration_sha': altered}, statuses, repository))
+
+
 def git_rev_parse(root, ref):
     result = subprocess.run(['git', '-C', str(root), 'rev-parse', ref],
                             text=True, capture_output=True)
@@ -2151,6 +2190,53 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
         self.assertIn('go-module-dependency', reasons)
 
 
+class RenovateConfigMappingTests(unittest.TestCase):
+    def test_only_adoption_parity_placeholder_images_are_excluded(self):
+        config = json.loads((ROOT.parent / 'renovate.json').read_text())
+        self.assertNotIn('ignorePaths', config)
+        disabled_rules = [rule for rule in config['packageRules']
+                          if rule.get('enabled') is False]
+        self.assertEqual(1, len(disabled_rules))
+        rule = disabled_rules[0]
+        self.assertEqual(['docker'], rule['matchDatasources'])
+        self.assertEqual(['example/api', 'example/worker'], rule['matchPackageNames'])
+        self.assertEqual([
+            'testdata/adoption-parity/compose/compose.yaml',
+            'testdata/adoption-parity/quadlet/api.container',
+            'testdata/adoption-parity/quadlet/worker.container',
+        ], rule['matchFileNames'])
+
+        compose = (ROOT.parent / rule['matchFileNames'][0]).read_text()
+        for image in ('postgres:17', 'valkey/valkey:8', 'quay.io/minio/minio:latest'):
+            with self.subTest(image=image):
+                self.assertIn(f'image: {image}', compose)
+
+    def test_renovate_json_resolves_as_dependency_automation_config(self):
+        # 0428-006: renovate.json and .github/renovate-global.json are
+        # dependency-automation config, not product or gate source. They must
+        # not fall into the 'unknown impact' catch-all.
+        for path in ('renovate.json', '.github/renovate-global.json'):
+            with self.subTest(path=path):
+                result = planner.plan(diff(paths(path)), REQ, MAP_26)
+                self.assertEqual('resolved', result['coverage_status'])
+                self.assertFalse(result['unresolved_coverage'])
+                self.assertFalse(result['broad_required'])
+                self.assertEqual([], result['selected_gates'])
+                self.assertIn(f'{path}: dependency-automation-config', result['reasons'])
+                checks = {check['id'] for check in result['required_validation_checks']}
+                self.assertTrue({'ci-policy', 'pr-planner-tests'} <= checks)
+                self.assertIsInstance(json.loads((ROOT.parent / path).read_text()), dict)
+
+    def test_renovate_config_bundled_with_product_stays_unresolved(self):
+        # fail-closed: resolved renovate config + an unreviewed product file
+        # keeps the whole PR unresolved.
+        result = planner.plan(
+            diff(paths('renovate.json', 'internal/application/thing.go')),
+            REQ, MAP_26)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertTrue(result['unresolved_coverage'])
+
+
 class PersesDashboardLifecycleMappingTests(unittest.TestCase):
     def test_runtime_postgres_lifecycle_hook_reuses_perses_smoke_surface(self):
         # 0428-181's exact EnsureRuntime hook is in runtime_postgres.go. Reuse
@@ -3712,6 +3798,50 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
         self.assertIn('application lifecycle/provider resolution impact needs targeted qualification',
                       ' '.join(result['unresolved_coverage']))
 
+    def test_0428_423_identity_attachment_exact_pair_uses_existing_checks(self):
+        result = planner.plan(diff(paths(
+            'internal/application/identity_resolution.go',
+            'internal/application/app_binding_contract_test.go')), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertFalse(result['unresolved_coverage'])
+        self.assertEqual({'atomic/docker/data-capabilities',
+                          'atomic/podman/data-capabilities'},
+                         set(result['selected_gates']))
+        self.assertEqual({'source-contracts'}, self.check_ids(result))
+
+    def test_0428_423_identity_attachment_uses_live_coverage(self):
+        result = planner.plan(diff(paths(
+            'internal/application/identity_resolution.go',
+            'internal/application/app_binding_contract_test.go')), REQ_CURRENT, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertTrue({'atomic/docker/data-capabilities',
+                         'atomic/podman/data-capabilities'} <= set(result['selected_gates']))
+
+    def test_0428_423_live_coverage_rejects_incomplete_pair(self):
+        for rows in (
+                [{'status': 'modified', 'path': 'internal/application/identity_resolution.go'}],
+                [{'status': 'modified', 'path': 'internal/application/app_binding_contract_test.go'}],
+                [{'status': 'modified', 'path': 'internal/application/identity_resolution.go'},
+                 {'status': 'deleted', 'path': 'internal/application/app_binding_contract_test.go'}]):
+            with self.subTest(rows=rows):
+                result = planner.plan(diff(rows), REQ_CURRENT, MAP)
+                self.assertEqual('unresolved', result['coverage_status'])
+
+    def test_0428_423_identity_attachment_requires_exact_live_pair(self):
+        for rows in (
+                [{'status': 'modified',
+                  'path': 'internal/application/identity_resolution.go'}],
+                [{'status': 'modified',
+                  'path': 'internal/application/identity_resolution.go'},
+                 {'status': 'deleted',
+                  'path': 'internal/application/app_binding_contract_test.go'}]):
+            with self.subTest(rows=rows):
+                result = planner.plan(diff(rows), REQ, MAP_26)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(any('identity attachment' in reason
+                                    for reason in result['unresolved_coverage']))
+
     def test_0428_288_external_otlp_resolution_routes_to_coreless_gates(self):
         gate_ids = ['integration/docker/coreless-lifecycle',
                     'integration/podman/coreless-lifecycle']
@@ -3742,69 +3872,6 @@ class RuntimeProjectionPathMappingTests(unittest.TestCase):
         self.assertIn('external OTLP resolution source/test status needs exact review',
                       ' '.join(result['unresolved_coverage']))
 
-    def test_0428_430_impact_consent_env_destroy_sources_resolve_coreless_gates(self):
-        # 0428-430: each qualifying consent/preference source independently
-        # resolves the existing Docker and rootless Podman coreless-lifecycle
-        # gates; the trusted catalog binds them to the focused native
-        # environment-destroy checks on the exact PR head.
-        gate_ids = ['integration/docker/coreless-lifecycle',
-                    'integration/podman/coreless-lifecycle']
-        requirements = copy.deepcopy(REQ)
-        requirements['gates'].extend({'id': gate, 'required_for': ['v0.4.26']}
-                                     for gate in gate_ids)
-        for path in ('cmd/baha/application_provider_authorization.go',
-                     'internal/application/provider_preferences.go'):
-            with self.subTest(path=path):
-                result = planner.plan(
-                    diff([{'status': 'modified', 'path': path}]),
-                    requirements, MAP_26)
-                self.assertEqual('resolved', result['coverage_status'], result)
-                self.assertEqual([], result['unresolved_coverage'], result)
-                self.assertFalse(result['broad_required'])
-                self.assertEqual(gate_ids, result['selected_gates'])
-                self.assertIn('source-contracts',
-                              {check['id'] for check in result['required_validation_checks']})
-
-    def test_0428_430_impact_consent_env_destroy_rejects_non_modify_status(self):
-        # A deletion or rename of either exact source is not the qualifying
-        # change: the plan stays fail-closed (unresolved, broad_required) so
-        # final acceptance cannot pass it as a resolved selection.
-        requirements = copy.deepcopy(REQ)
-        requirements['gates'].extend(
-            {'id': gate, 'required_for': ['v0.4.26']}
-            for gate in ('integration/docker/coreless-lifecycle',
-                         'integration/podman/coreless-lifecycle'))
-        for path in ('cmd/baha/application_provider_authorization.go',
-                     'internal/application/provider_preferences.go'):
-            for status in ('deleted', 'renamed'):
-                changes = ([{'status': status, 'path': path}] if status == 'deleted'
-                           else [{'status': status, 'old_path': path,
-                                  'new_path': 'docs/moved/' + path.rsplit('/', 1)[-1]}])
-                with self.subTest(path=path, status=status):
-                    result = planner.plan(diff(changes), requirements, MAP_26)
-                    self.assertEqual('unresolved', result['coverage_status'], result)
-                    self.assertTrue(result['broad_required'])
-                    self.assertIn('impact-consent env-destroy source status needs exact review',
-                                  ' '.join(result['unresolved_coverage']))
-
-    def test_0428_430_unrelated_change_does_not_select_env_destroy_gates(self):
-        # A catalog-only or unrelated diff must not newly select the
-        # environment-destroy pair.
-        requirements = copy.deepcopy(REQ)
-        requirements['gates'].extend(
-            {'id': gate, 'required_for': ['v0.4.26']}
-            for gate in ('integration/docker/coreless-lifecycle',
-                         'integration/podman/coreless-lifecycle'))
-        for changes in ([{'status': 'modified', 'path': 'scripts/pr-gate-coverage.json'}],
-                        [{'status': 'modified', 'path': 'docs/how-to/example.md'}],
-                        [{'status': 'modified',
-                          'path': 'internal/application/provider_registry.go'}]):
-            with self.subTest(changes=changes):
-                result = planner.plan(diff(changes), requirements, MAP_26)
-                self.assertNotIn('integration/docker/coreless-lifecycle',
-                                 result['selected_gates'], result)
-                self.assertNotIn('integration/podman/coreless-lifecycle',
-                                 result['selected_gates'], result)
 
     def test_runtime_permission_manifest_validation_uses_package_tests_only(self):
         result = planner.plan(diff(paths(
@@ -4434,6 +4501,516 @@ class EnvironmentDestroyNativeGateRoutingTests(unittest.TestCase):
                                          'cmd/baha/machine_coverage.go')), REQ, MAP_26)
         self.assertEqual('unresolved', result['coverage_status'])
         self.assertTrue(result['unresolved_coverage'])
+
+
+class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
+    """0428-430: exact additive Native-Minima approval resolves scoped reasons.
+
+    The protected exact-PR/base/head approval lives in the workflow, which
+    supplies ``--approved-candidate-native-minima`` only for the admitted
+    triple. The planner treats that file as the attestation and retires only
+    the authorized canonical reason when the admitted source also has an exact
+    candidate component and complete runtime/native binding. Everything else
+    stays fail-closed.
+    """
+
+    CORELESS = ['integration/docker/coreless-lifecycle',
+                'integration/podman/coreless-lifecycle']
+    SURFACES = ['source.gate.integration.docker.coreless.lifecycle',
+                'source.gate.integration.podman.coreless.lifecycle']
+    # The two confirmed 0428-430 impact-consent env-destroy sources.
+    PATHS = ['cmd/baha/application_provider_authorization.go',
+             'internal/application/provider_preferences.go']
+
+    def trusted_base_sha(self):
+        # Hosted PR checks expose the authoritative trusted base SHA; local runs
+        # may set the same value to exercise a pre- or post-merge catalog tree.
+        base = os.environ.get('BASE_SHA', '').strip()
+        if re.fullmatch(r'[0-9a-f]{40}', base):
+            try:
+                subprocess.run(['git', '-C', str(ROOT), 'cat-file', '-e', base + '^{commit}'],
+                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return base
+            except (OSError, subprocess.CalledProcessError):
+                pass
+        return git_rev_parse(ROOT, 'HEAD')
+
+    def base_document(self, base, name):
+        """Read one trusted-base fixture by immutable commit, never from cwd.
+
+        0428-430: this suite describes the mechanism of the already merged
+        Native-Minima correction, so its "trusted" inputs must not drift with a
+        later product registration. The catalog, validator and minima are read
+        from the exact base commit through Git; a missing object fails the test
+        instead of silently substituting the working tree.
+        """
+        result = subprocess.run(['git', '-C', str(ROOT), 'show', base + ':scripts/' + name],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+        return result.stdout
+
+    def setUp(self):
+        base = self.trusted_base_sha()
+        self.base = base
+        self.trusted = json.loads(self.base_document(base, 'pr-gate-coverage.json'))
+        # Model the catalog before admission, including when the base already
+        # contains these two source registrations after the merge.
+        admitted_ids = {
+            row['id'] for row in self.trusted['components'] if row['path'] in self.PATHS
+        }
+        self.trusted['components'] = [
+            row for row in self.trusted['components'] if row['id'] not in admitted_ids
+        ]
+        for check in self.trusted['native_checks']:
+            check['source_components'] = [
+                component_id for component_id in check.get('source_components', [])
+                if component_id not in admitted_ids
+            ]
+        minima = json.loads(self.base_document(base, 'pr-native-source-minima.json'))
+        minima['minima'] = [row for row in minima['minima'] if row['path'] not in self.PATHS]
+        self.trusted_minima = json.dumps(minima)
+        self.validator = self.load_base_validator(base)
+        self.minima = self.validator.load_native_source_minima()
+
+    def load_base_validator(self, base):
+        """Load the base-commit validator beside that base's own minima.
+
+        The validator resolves its default minima file next to itself, so the
+        module is loaded from a temporary directory holding only the base
+        commit's validator and minima. It therefore always reads the trusted
+        per-source minima, never this card's registration.
+        """
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / 'validate-pr-gate-coverage.py').write_bytes(
+            self.base_document(base, 'validate-pr-gate-coverage.py'))
+        (root / 'pr-native-source-minima.json').write_text(self.trusted_minima)
+        spec = importlib.util.spec_from_file_location(
+            'pr_gate_coverage_validator', root / 'validate-pr-gate-coverage.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def trusted_root(self):
+        """A planner root holding the catalog and minima before admission."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / 'pr-gate-coverage.json').write_text(json.dumps(self.trusted, indent=2) + '\n')
+        (root / 'validate-pr-gate-coverage.py').write_bytes(
+            self.base_document(self.base, 'validate-pr-gate-coverage.py'))
+        (root / 'pr-native-source-minima.json').write_text(self.trusted_minima)
+        return root
+
+    def component_id(self, path):
+        return 'source.' + path[:-3].replace('/', '.')
+
+    def candidate(self, paths=None, *, runtime_specific=True, native_checks=None):
+        """A candidate catalog registering exactly the admitted sources."""
+        paths = list(self.PATHS if paths is None else paths)
+        ids = [self.component_id(path) for path in paths]
+        row = {'id': None, 'path': None, 'surfaces': list(self.SURFACES)}
+        components = []
+        for component_id, path in zip(ids, paths):
+            components.append({'id': component_id, 'path': path,
+                               'surfaces': list(self.SURFACES),
+                               'runtime_specific': runtime_specific})
+        return {'schema': self.trusted['schema'], 'release': self.trusted['release'],
+                'components': components,
+                'native_checks': [] if native_checks is None else native_checks}
+
+    def bound_native_checks(self, component_ids):
+        """Bind the admitted components to the existing focused native checks."""
+        return [{'id': 'native/docker/coreless-lifecycle',
+                 'source_components': list(component_ids)},
+                {'id': 'native/podman/coreless-lifecycle',
+                 'source_components': list(component_ids)},
+                {'id': 'native/docker/environment-destroy',
+                 'source_components': list(component_ids)},
+                {'id': 'native/podman/environment-destroy',
+                 'source_components': list(component_ids)}]
+
+    def approved(self, paths=None):
+        """The full candidate minima snapshot an exact approval would admit.
+
+        The workflow supplies the candidate's whole ``pr-native-source-minima.json``
+        for the admitted triple. The validator compares that snapshot with the
+        trusted base and derives the additive entries, so the fixture carries
+        the trusted minima plus the admitted additions.
+        """
+        additions = {path: list(self.SURFACES)
+                     for path in (self.PATHS if paths is None else paths)}
+        return {**self.minima, **additions}
+
+    def plan(self, changes, *, approved=None, candidate=None, repository=ROOT,
+             head_sha=None, requirements=None):
+        document = diff(changes)
+        document['head_sha'] = head_sha or subprocess.check_output(
+            ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
+        with patch.object(planner, 'ROOT', repository):
+            return planner.plan(document, requirements or REQ_CURRENT, MAP,
+                                repository=str(ROOT), candidate_coverage=candidate,
+                                candidate_native_minima=approved)
+
+    def candidate_native_minima(self, paths=None):
+        """The candidate minima snapshot for the admitted sources.
+
+        The workflow hands the planner the candidate's whole file, so the
+        fixture is the base minima plus this card's exact additions.
+        """
+        additions = {path: list(self.SURFACES)
+                     for path in (self.PATHS if paths is None else paths)}
+        return {**self.minima, **additions}
+
+    def test_0428_430_impact_consent_sources_select_both_coreless_gates(self):
+        # 0428-430 positive: with the exact PR/base/head approval, each
+        # qualifying consent/preference source resolves the existing Docker and
+        # rootless Podman coreless-lifecycle gates through the admitted Native
+        # Minima entry and its focused native bindings, and nothing else.
+        gate_ids = sorted(self.CORELESS)
+        requirements = copy.deepcopy(REQ_CURRENT)
+        for path in self.PATHS:
+            with self.subTest(path=path):
+                ids = [self.component_id(path)]
+                result = self.plan(
+                    [{'status': 'modified', 'path': path}],
+                    approved=self.candidate_native_minima([path]),
+                    candidate=self.candidate(paths=[path],
+                                             native_checks=self.bound_native_checks(ids)),
+                    repository=self.trusted_root(), requirements=requirements)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual([], result['unresolved_coverage'], result)
+                self.assertFalse(result['broad_required'])
+                self.assertEqual(gate_ids, sorted(result['selected_gates']), result)
+                self.assertIn('integration/docker/coreless-lifecycle', result['selected_gates'])
+                self.assertIn('integration/podman/coreless-lifecycle', result['selected_gates'])
+                self.assertEqual({path: self.SURFACES},
+                                 result['approved_native_minima_additions'], result)
+
+    def test_0428_430_without_approval_stays_fail_closed(self):
+        # 0428-430 negative: without the protected exact PR/base/head approval
+        # file nothing is admitted, so the candidate catalog mapping alone can
+        # never resolve the reason. The additive validator still demands the
+        # trusted per-source native minimum and aborts.
+        ids = [self.component_id(path) for path in self.PATHS]
+        with self.assertRaisesRegex(
+                ValueError, 'missing trusted native minimum mapping'):
+            self.plan(paths(*self.PATHS), candidate=self.candidate(
+                native_checks=self.bound_native_checks(ids)),
+                repository=self.trusted_root())
+
+    def test_0428_430_non_modify_status_stays_fail_closed(self):
+        # 0428-430 negative: a deletion or rename of either exact source is not
+        # the qualifying change. No approval is admitted for it and the plan
+        # stays unresolved/broad_required so acceptance cannot pass it.
+        requirements = copy.deepcopy(REQ_CURRENT)
+        for path in self.PATHS:
+            for status in ('deleted', 'renamed'):
+                changes = ([{'status': status, 'path': path}] if status == 'deleted'
+                           else [{'status': status, 'old_path': path,
+                                  'new_path': 'docs/moved/' + path.rsplit('/', 1)[-1]}])
+                with self.subTest(path=path, status=status):
+                    ids = [self.component_id(path)]
+                    try:
+                        result = self.plan(
+                            changes, approved=self.candidate_native_minima([path]),
+                            candidate=self.candidate(paths=[path],
+                                                     native_checks=self.bound_native_checks(ids)),
+                            repository=self.trusted_root(), requirements=requirements)
+                    except ValueError as error:
+                        # The additive admission rule rejects the status itself;
+                        # either way nothing is resolved.
+                        self.assertIn('non-empty and for a changed production source',
+                                      str(error))
+                        continue
+                    # The canonical reason for a non-modify status is kept, so
+                    # the plan is unresolved and broad_required no matter what
+                    # the approval file offered. The CLI consent adapter raises
+                    # the CLI runtime-impact reason, the application source the
+                    # application lifecycle reason.
+                    expected = (planner.CLI_RUNTIME_IMPACT_UNRESOLVED if path.startswith('cmd/')
+                                else planner.APPLICATION_LIFECYCLE_UNRESOLVED) + path
+                    self.assertIn(expected, result['unresolved_coverage'], result)
+                    self.assertEqual('unresolved', result['coverage_status'], result)
+                    self.assertTrue(result['broad_required'], result)
+
+    def test_0428_430_unrelated_change_does_not_select_env_destroy_gates(self):
+        # 0428-430 negative: a catalog-only or unrelated diff must not newly
+        # select the environment-destroy pair through this admission.
+        requirements = copy.deepcopy(REQ_CURRENT)
+        # A candidate registration exists in the tree, so the approval file is
+        # present and valid; only the changed diff is unrelated.
+        ids = [self.component_id(path) for path in self.PATHS]
+        candidate = self.candidate(native_checks=self.bound_native_checks(ids))
+        approved = self.candidate_native_minima()
+        for changes in ([{'status': 'modified', 'path': 'scripts/pr-gate-coverage.json'}],
+                        [{'status': 'modified', 'path': 'docs/how-to/example.md'}],
+                        [{'status': 'modified',
+                          'path': 'internal/application/provider_registry.go'}]):
+            with self.subTest(changes=changes):
+                # The unrelated diff does not change either admitted source, so
+                # the additive admission rejects the approval instead of
+                # selecting the environment-destroy pair.
+                with self.assertRaisesRegex(
+                        ValueError, 'non-empty and for a changed production source'):
+                    self.plan(changes, approved=approved, candidate=candidate,
+                              repository=self.trusted_root(), requirements=requirements)
+
+    def test_both_confirmed_sources_resolve_only_their_own_reason(self):
+        # Positive: the admitted sources are bound to the existing Docker and
+        # rootless Podman coreless-lifecycle gates and to nothing else.
+        ids = [self.component_id(path) for path in self.PATHS]
+        candidate = self.candidate(native_checks=self.bound_native_checks(ids))
+        result = self.plan(paths(*self.PATHS), approved=self.approved(),
+                           candidate=candidate, repository=self.trusted_root())
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertEqual(sorted(self.CORELESS), result['selected_gates'])
+        self.assertEqual({path: self.SURFACES for path in self.PATHS},
+                         result['approved_native_minima_additions'])
+        self.assertTrue(result['package_validation_required'])
+
+    def test_each_source_resolves_independently(self):
+        # Each of the two reason classes is independently bound to one source.
+        for only in self.PATHS:
+            with self.subTest(path=only):
+                candidate = self.candidate(paths=[only], native_checks=self.bound_native_checks(
+                    [self.component_id(only)]))
+                result = self.plan(paths(only), approved=self.approved([only]),
+                                   candidate=candidate, repository=self.trusted_root())
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual([], result['unresolved_coverage'], result)
+                self.assertEqual(sorted(self.CORELESS), result['selected_gates'])
+
+    def pre_admission_fixture(self, paths):
+        """Model registration even when the real catalog already owns these paths."""
+        root = self.trusted_root()
+        catalog_path = root / 'pr-gate-coverage.json'
+        catalog = json.loads(catalog_path.read_text())
+        ids = {row['id'] for row in catalog['components'] if row['path'] in paths}
+        catalog['components'] = [row for row in catalog['components'] if row['id'] not in ids]
+        for check in catalog['native_checks']:
+            check['source_components'] = [item for item in check.get('source_components', [])
+                                          if item not in ids]
+        catalog_path.write_text(json.dumps(catalog))
+
+        minima_path = root / 'pr-native-source-minima.json'
+        minima = json.loads(minima_path.read_text())
+        minima['minima'] = [row for row in minima['minima'] if row['path'] not in paths]
+        minima_path.write_text(json.dumps(minima))
+        return root, catalog, self.validator.load_native_source_minima(minima_path)
+
+    def test_environment_wizard_admissions_require_both_exact_data_capability_checks(self):
+        wizard_paths = [
+            'cmd/baha/app_setup_env.go',
+            'cmd/baha/env_registry_authorization.go',
+            'cmd/baha/env_wizard.go',
+        ]
+        surfaces = ['source.gate.atomic.docker.data.capabilities',
+                    'source.gate.atomic.podman.data.capabilities']
+        additions = dict.fromkeys(wizard_paths, surfaces)
+        with patch.object(planner, '_candidate_tree_paths', return_value=set(wizard_paths)):
+            self.SURFACES = surfaces
+            sources = [self.component_id(path) for path in wizard_paths]
+            checks = [{'id': f'native/{runtime}/data-capabilities',
+                       'source_components': sources} for runtime in ('docker', 'podman')]
+            candidate = self.candidate(paths=wizard_paths, native_checks=checks)
+            trusted_root, _, trusted_minima = self.pre_admission_fixture(wizard_paths)
+            changes = [{'path': path, 'status': 'added'} for path in wizard_paths]
+            result = self.plan(changes, approved={**trusted_minima, **additions},
+                               candidate=candidate, repository=trusted_root)
+            self.assertEqual('resolved', result['coverage_status'], result)
+            self.assertEqual(['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities'],
+                             result['selected_gates'])
+            with self.assertRaisesRegex(ValueError, 'missing trusted native minimum'):
+                self.plan(changes, candidate=candidate, repository=trusted_root)
+            docker_only = self.candidate(paths=wizard_paths, native_checks=checks[:1])
+            with self.assertRaisesRegex(ValueError, 'native check binding'):
+                self.plan(changes, approved={**trusted_minima, **additions},
+                          candidate=docker_only, repository=trusted_root)
+
+    def test_application_secret_routes_require_exact_admission_and_both_data_checks(self):
+        cli = 'cmd/baha/app_secret.go'
+        mcp = 'cmd/baha/mcp_secret_tools.go'
+        openbao = 'internal/openbao/application_secret_backup.go'
+        unrelated = 'internal/openbao/unrelated_source.go'
+        sources = [cli, mcp, openbao, unrelated]
+        self.SURFACES = ['source.gate.atomic.docker.data.capabilities',
+                         'source.gate.atomic.podman.data.capabilities']
+        candidate = self.candidate(paths=sources)
+        _, trusted, _ = self.pre_admission_fixture(sources)
+        merged = copy.deepcopy(trusted)
+        merged['components'].extend(candidate['components'])
+        components = [self.component_id(path) for path in sources]
+        checks = {row['id']: row for row in merged['native_checks']}
+        checks['native/docker/data-capabilities']['source_components'].extend(components)
+        podman_sources = checks['native/podman/data-capabilities']['source_components']
+        podman_sources.extend(components)
+        approved = dict.fromkeys(sources, self.SURFACES)
+        statuses = dict.fromkeys(sources, 'modified')
+        expected = {planner.CLI_RUNTIME_IMPACT_UNRESOLVED + cli,
+                    planner.MIXED_REGISTRATION_UNRESOLVED + mcp,
+                    planner.OPENBAO_UNRESOLVED + openbao}
+        self.assertEqual(expected, planner.approved_lifecycle_reasons(
+            approved, candidate, trusted, merged, statuses, set(sources)))
+        self.assertEqual(set(), planner.approved_lifecycle_reasons(
+            {}, candidate, trusted, merged, statuses, set(sources)))
+        self.assertEqual(expected - {planner.MIXED_REGISTRATION_UNRESOLVED + mcp},
+                         planner.approved_lifecycle_reasons(
+                             approved, candidate, trusted, merged,
+                             {**statuses, mcp: 'deleted'}, set(sources)))
+        podman_sources[:] = [component for component in podman_sources if component not in components]
+        self.assertEqual(set(), planner.approved_lifecycle_reasons(
+            approved, candidate, trusted, merged, statuses, set(sources)))
+
+    def test_unapproved_candidate_mapping_stays_fail_closed(self):
+        # Negative: without the approved minima file nothing is admitted, so a
+        # candidate mapping alone can never resolve the reason. The additive
+        # validator still requires the trusted per-source native minimum.
+        ids = [self.component_id(path) for path in self.PATHS]
+        candidate = self.candidate(native_checks=self.bound_native_checks(ids))
+        with self.assertRaisesRegex(
+                ValueError, 'missing trusted native minimum mapping'):
+            self.plan(paths(*self.PATHS), candidate=candidate,
+                      repository=self.trusted_root())
+
+    def test_unregistered_path_is_never_admitted(self):
+        # Negative: an approval naming a path this diff does not change is
+        # rejected by the exact admission rule, not resolved silently.
+        other = 'internal/application/unregistered_example.go'
+        with self.assertRaisesRegex(ValueError, 'non-empty and for a changed'):
+            self.plan(paths(*self.PATHS),
+                      approved={**self.approved(), other: list(self.SURFACES)},
+                      candidate=self.candidate(), repository=self.trusted_root())
+
+    def test_missing_runtime_binding_stays_fail_closed(self):
+        # Negative: a candidate component without a focused native binding, or
+        # with only one engine bound, keeps its unresolved reason.
+        ids = [self.component_id(path) for path in self.PATHS]
+        variants = (
+            ('no native binding', self.candidate()),
+            ('docker-only binding', self.candidate(native_checks=[
+                {'id': 'native/docker/coreless-lifecycle',
+                 'source_components': ids}])),
+            ('one engine only', self.candidate(native_checks=[
+                {'id': 'native/podman/coreless-lifecycle',
+                 'source_components': ids[:1]}])),
+        )
+        for label, candidate in variants:
+            with self.subTest(variant=label):
+                try:
+                    result = self.plan(paths(*self.PATHS), approved=self.approved(),
+                                       candidate=candidate,
+                                       repository=self.trusted_root())
+                except ValueError as error:
+                    # An incomplete runtime binding may also abort the additive
+                    # validator; either way nothing is resolved.
+                    self.assertIn('native check binding', str(error))
+                    continue
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                for path in self.PATHS:
+                    self.assertIn(planner.APPLICATION_LIFECYCLE_UNRESOLVED + path,
+                                  result['unresolved_coverage'])
+
+    def test_other_unresolved_reasons_are_preserved(self):
+        # Negative: the admitted route must not clear an unrelated finding.
+        ids = [self.component_id(path) for path in self.PATHS]
+        candidate = self.candidate(native_checks=self.bound_native_checks(ids))
+        original_targeted_plan = planner.targeted_plan
+        def targeted_plan_with_unrelated_reason(*args, **kwargs):
+            result = original_targeted_plan(*args, **kwargs)
+            result['unresolved_coverage'].append('independent unrelated unresolved reason')
+            return result
+        with patch.object(planner, 'targeted_plan', side_effect=targeted_plan_with_unrelated_reason):
+            result = self.plan(paths(*self.PATHS), approved=self.approved(), candidate=candidate,
+                               repository=self.trusted_root())
+        self.assertEqual('unresolved', result['coverage_status'], result)
+        self.assertTrue(result['broad_required'])
+        self.assertEqual(['independent unrelated unresolved reason'], result['unresolved_coverage'])
+
+    def test_missing_trusted_owner_still_fails_closed(self):
+        # The admitted source resolves, but an uncataloged product source in the
+        # same diff must still abort instead of passing the gate.
+        ids = [self.component_id(path) for path in self.PATHS]
+        candidate = self.candidate(native_checks=self.bound_native_checks(ids))
+        changes = paths(*self.PATHS) + [
+            {'status': 'added', 'path': 'internal/unmapped/publisher.go'}]
+        with self.assertRaisesRegex(ValueError, 'uncataloged source change'):
+            self.plan(changes, approved=self.approved(), candidate=candidate,
+                      repository=self.trusted_root())
+
+    def test_deleted_source_is_not_an_additive_admission(self):
+        # A deletion is not eligible regardless of the otherwise valid route.
+        path = self.PATHS[0]
+        candidate = self.candidate(paths=[path], native_checks=self.bound_native_checks(
+            [self.component_id(path)]))
+        approved = {path: list(self.SURFACES)}
+        merged = self.validator.additive_candidate_coverage(
+            self.trusted, candidate, [path], REQ_CURRENT, [path],
+            approved_native_additions=approved)
+        self.assertEqual(set(), planner.approved_lifecycle_reasons(
+            approved, candidate, self.trusted, merged, {path: 'deleted'}, {path}))
+
+    def test_candidate_without_admitted_surfaces_is_not_retired(self):
+        # Negative: a candidate row that does not offer the admitted native
+        # surface cannot retire the reason even with an approval present.
+        ids = [self.component_id(path) for path in self.PATHS]
+        candidate = self.candidate(native_checks=self.bound_native_checks(ids))
+        candidate['components'][0]['surfaces'] = ['source.gate.atomic.docker.lifecycle']
+        with self.assertRaisesRegex(ValueError, 'shrink the trusted native minimum'):
+            self.plan(paths(*self.PATHS), approved=self.approved(), candidate=candidate,
+                      repository=self.trusted_root())
+
+    def test_helper_retires_only_the_bound_canonical_reason(self):
+        # Unit view of the helper: an unbound or wrongly scoped admission yields
+        # no reason, and never a reason for another path.
+        path = self.PATHS[1]
+        merged = self.candidate(native_checks=self.bound_native_checks(
+            [self.component_id(path)]))
+        coverage = self.trusted
+        validator = self.validator
+        approved = {path: list(self.SURFACES)}
+        ids = [self.component_id(path)]
+        merged_coverage = validator.additive_candidate_coverage(
+            coverage, merged, [path], REQ_CURRENT, [path],
+            approved_native_additions=approved)
+        retired = planner.approved_lifecycle_reasons(
+            approved, merged, coverage, merged_coverage, {path: 'modified'}, {path})
+        self.assertEqual({planner.APPLICATION_LIFECYCLE_UNRESOLVED + path}, retired)
+        cli_path = self.PATHS[0]
+        cli_merged = self.candidate(native_checks=self.bound_native_checks(
+            [self.component_id(cli_path)]))
+        cli_merged = validator.additive_candidate_coverage(
+            coverage, cli_merged, [cli_path], REQ_CURRENT, [cli_path],
+            approved_native_additions={cli_path: list(self.SURFACES)})
+        self.assertEqual({planner.CLI_RUNTIME_IMPACT_UNRESOLVED + cli_path},
+                         planner.approved_lifecycle_reasons(
+                             {cli_path: list(self.SURFACES)}, self.candidate(paths=[cli_path],
+                                 native_checks=self.bound_native_checks(
+                                     [self.component_id(cli_path)])), coverage, cli_merged,
+                             {cli_path: 'modified'}, {cli_path}))
+        # Missing candidate component: nothing is retired.
+        self.assertEqual(set(), planner.approved_lifecycle_reasons(
+            approved, self.candidate(paths=[]), coverage, merged_coverage,
+            {path: 'modified'}, {path}))
+        # Absent from the exact candidate tree: nothing is retired.
+        self.assertEqual(set(), planner.approved_lifecycle_reasons(
+            approved, merged, coverage, merged_coverage, {path: 'modified'}, set()))
+        # Trusted catalog already owns the source: additive data clears nothing.
+        self.assertEqual(set(), planner.approved_lifecycle_reasons(
+            approved, merged, coverage, coverage, {path: 'modified'}, {path}))
+        # A test path is outside the admitted production class.
+        self.assertEqual(set(), planner.approved_lifecycle_reasons(
+            {path + '_test.go': list(self.SURFACES)}, merged, coverage,
+            merged_coverage, {path + '_test.go': 'modified'}, {path + '_test.go'}))
+        # A neighboring CLI source does not inherit the one path-specific
+        # exception, even with a complete candidate runtime binding.
+        neighbor = 'cmd/baha/other_provider.go'
+        neighbor_candidate = self.candidate(paths=[neighbor], native_checks=self.bound_native_checks(
+            [self.component_id(neighbor)]))
+        neighbor_merged = validator.additive_candidate_coverage(
+            coverage, neighbor_candidate, [neighbor], REQ_CURRENT, [neighbor],
+            approved_native_additions={neighbor: list(self.SURFACES)})
+        self.assertEqual(set(), planner.approved_lifecycle_reasons(
+            {neighbor: list(self.SURFACES)}, neighbor_candidate, coverage,
+            neighbor_merged, {neighbor: 'modified'}, {neighbor}))
 
 
 class NativeTestGateAdmissionTests(unittest.TestCase):

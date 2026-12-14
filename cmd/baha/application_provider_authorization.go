@@ -78,34 +78,10 @@ func authorizeApplicationProviderChanges(ctx context.Context, resolved resolvedA
 	return validateApplicationProviderExecution(resolved, current.ProviderPlan.Impact)
 }
 
-// manifestIntentEqual compares two manifests for identical deployment intent,
-// ignoring the deployment-only, never-serialized providerPreferences projection.
-// This is the consent boundary that authorizeApplicationProviderChanges re-runs
-// before any apply: a manifest whose deployment intent differs after a provider
-// change never reaches the consumer, so the stale-impact-consent check here is
-// what keeps the provider-consumer contract intact across an environment destroy.
-// See internal/application/provider_preferences.go for the preference side.
-// Nil (inherit) and an explicit empty selection are semantically identical
-// (both mean "automatic"); a strict reflect.DeepEqual would distinguish a nil
-// pointer from an empty non-nil one and reject an unchanged manifest as stale.
+// manifestIntentEqual compares deployment intent while treating a nil
+// provider preference projection and an explicit empty one as automatic.
 func manifestIntentEqual(a, b application.Manifest) bool {
-	if reflect.DeepEqual(a, b) {
-		return true
-	}
-	// The deployment-only, never-serialized providerPreferences projection
-	// distinguishes a nil (inherit) pointer from an explicit empty selection
-	// under reflect.DeepEqual, though both mean "automatic". Normalise both
-	// sides so revalidation compares deployment intent, not that projection.
-	if reflect.DeepEqual(a, b.CanonicalizeProviderPreferences()) {
-		return true
-	}
-	if reflect.DeepEqual(a.CanonicalizeProviderPreferences(), b) {
-		return true
-	}
-	if reflect.DeepEqual(a.CanonicalizeProviderPreferences(), b.CanonicalizeProviderPreferences()) {
-		return true
-	}
-	return false
+	return reflect.DeepEqual(a.CanonicalizeProviderPreferences(), b.CanonicalizeProviderPreferences())
 }
 
 // The source transfer proves exact bytes, not application ownership. The

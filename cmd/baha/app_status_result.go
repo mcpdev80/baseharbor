@@ -304,6 +304,33 @@ func canonicalDevelopmentManagementSurfaces(resolved resolvedApplication, surfac
 	return result
 }
 
+// collectPersesStatusFaces derives BOTH Perses status faces of one status
+// render from a SINGLE shared probe execution (card 0428-264).
+//
+// The Perses three-state contract is manifest-declaration truth, exposed on
+// every status JSON — local AND remote-target faces — regardless of the
+// applied/stopped/not_applied runtime face: not_configured |
+// configured_unverified | verified. Pin validation alone can never map into
+// verified — only the real per-target health probe can. This render does NOT
+// call that probe itself: metricsprovider.PersesStatusFaces owns the one probe
+// execution for the render, so no second probe path exists here and the two
+// faces cannot drift.
+//
+// PersesStatusFaces runs its single per-panel probe exactly once for the
+// resolved manifest and derives BOTH perses.status and the
+// infrastructure_dashboards availability map from that one result, so a panel
+// the status face counts as answered is available in infrastructure_dashboards,
+// a missing panel is unavailable there, and a partial panel gap keeps
+// perses.status at configured_unverified instead of hiding the gap behind a
+// "verified" render. The probe runs against the manifest's selected Perses
+// surface and materialized Prometheus sources: a target whose every panel
+// answered promotes to verified (so the 0428-078 identity_dashboard_eligible=
+// true case becomes reachable), a partial gap or a silent/not-probed target
+// fails closed to configured_unverified.
+func collectPersesStatusFaces(ctx context.Context, m application.Manifest) (*capability.PersesStatus, map[string]metricsprovider.PersesInfraDashboardAvailabilityEntry) {
+	return metricsprovider.PersesStatusFaces(ctx, m)
+}
+
 func collectApplicationStatusResult(ctx context.Context, store application.Store, args []string) (applicationStatusResult, error) {
 	result, err := collectApplicationStatus(ctx, store, args)
 	if err != nil {
@@ -313,25 +340,11 @@ func collectApplicationStatusResult(ctx context.Context, store application.Store
 	if err != nil {
 		return applicationStatusResult{}, err
 	}
-	// The Perses three-state contract is manifest-declaration truth, exposed on
-	// every status JSON — local AND remote-target faces — regardless of the
-	// applied/stopped/not_applied runtime face: not_configured |
-	// configured_unverified | verified. Pin validation alone can never map into
-	// verified — only the real per-target health probe
-	// BuildPersesInfraDashboardWithProbe, used by PersesBackendAnswersStatusNow,
-	// can. VerifyPersesInfraDashboard uses this same per-panel builder.
-	//
-	// The two status faces derive from ONE shared probe render (card 0428-264):
-	// PersesStatusFaces runs BuildPersesInfraDashboardWithProbe exactly once for
-	// this resolved manifest and derives BOTH perses.status and the
-	// infrastructure_dashboards availability map from that single result, so the
-	// two faces can no longer disagree. Computed before the remote-target early
-	// return below so remote-status --json also carries it. The probe runs
-	// against this resolved manifest's selected Perses surface and materialized
-	// Prometheus sources: an answering target promotes to verified (so the
-	// 0428-078 identity_dashboard_eligible=true case becomes reachable), a
-	// silent/not-probed target fails closed to configured_unverified.
-	persesStatus, infrastructureDashboardStatus := metricsprovider.PersesStatusFaces(ctx, resolved.Manifest)
+	// The two Perses status faces derive from ONE shared probe execution for this
+	// resolved manifest (card 0428-264) — see collectPersesStatusFaces. Computed
+	// before the remote-target early return below so remote-status --json also
+	// carries both faces.
+	persesStatus, infrastructureDashboardStatus := collectPersesStatusFaces(ctx, resolved.Manifest)
 	witness := metricsprovider.PersesBackendSignalWitnessFromRuntime(ctx, resolved.Manifest)
 	resolvedHostSignalStatus := capability.ResolveHostDashboardSignalStatus(
 		resolved.Manifest.Services.ObservabilityManagementUI, resolved.Manifest.Services.Perses)
