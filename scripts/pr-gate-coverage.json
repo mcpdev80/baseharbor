@@ -2071,6 +2071,25 @@
       "runtime_specific": true
     },
     {
+      "id": "source.cmd.baha.mcp.environment.destroy",
+      "path": "cmd/baha/mcp_environment_destroy.go",
+      "surfaces": [
+        "gate.mcp",
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd.baha.unified.cli",
+      "path": "cmd/baha/unified_cli.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.workflow.pre.release",
       "path": ".github/workflows/pre-release.yml",
       "surfaces": [
@@ -5523,6 +5542,8 @@
         "source.gate.integration.docker.coreless.lifecycle"
       ],
       "source_components": [
+        "source.cmd.baha.mcp.environment.destroy",
+        "source.cmd.baha.unified.cli",
         "cmd.baha.runtime_integration_test_support_test",
         "source.cmd.baha.app.backend.selective.runtime.test.go",
         "source.cmd.baha.app.application.backend.runtime.test.go",
@@ -5542,6 +5563,8 @@
         "source.gate.integration.podman.coreless.lifecycle"
       ],
       "source_components": [
+        "source.cmd.baha.mcp.environment.destroy",
+        "source.cmd.baha.unified.cli",
         "cmd.baha.runtime_integration_test_support_test",
         "source.cmd.baha.app.backend.selective.runtime.test.go",
         "source.cmd.baha.app.application.backend.runtime.test.go",
@@ -5560,6 +5583,8 @@
         "source.gate.integration.docker.coreless.lifecycle"
       ],
       "source_components": [
+        "source.cmd.baha.mcp.environment.destroy",
+        "source.cmd.baha.unified.cli",
         "source.cmd.baha.env.destroy.integration.test",
         "source.internal_application_external_provider_resolution_go",
         "source.cmd.bha.application.provider.authorization.go",
@@ -5574,6 +5599,8 @@
         "source.gate.integration.podman.coreless.lifecycle"
       ],
       "source_components": [
+        "source.cmd.baha.mcp.environment.destroy",
+        "source.cmd.baha.unified.cli",
         "source.cmd.baha.env.destroy.integration.test",
         "source.cmd.bha.application.provider.authorization.go",
         "source.internal_application.provider.preferences.go"

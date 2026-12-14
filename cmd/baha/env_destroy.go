@@ -122,19 +122,7 @@ func envDestroyCommandRun(ctx context.Context, args []string, out, errOut io.Wri
 	// on its own only for a preview, so machine consumers never receive two
 	// concatenated JSON documents for one command.
 	if format == outputJSON && !confirmed {
-		if wErr := writeJSON(out, envDestroyPlanResult{
-			ContractVersion: machine.ContractVersion,
-			Target:          target.Name,
-			Environment:     envName,
-			DataChoice:      string(dataChoice),
-			Destructive:     scope.IsDestructive(),
-			Scoped:          scope.Scoped,
-			Preserved:       scope.Preserved,
-			Members:         scope.Members,
-		}); wErr != nil {
-			return wErr
-		}
-		return nil
+		return writeJSON(out, environmentDestroyPlan(scope))
 	}
 	if format != outputJSON {
 		renderEnvDestroyPlan(out, scope)
@@ -164,21 +152,6 @@ func envDestroyCommandRun(ctx context.Context, args []string, out, errOut io.Wri
 		}
 	}
 
-	ctx = withEnvironmentRegistryAuthorization(ctx)
-	if scope.EnvironmentID == "" {
-		return machine.NewError(machine.ErrorNotFound, "The selected environment has no identity.",
-			"Run 'baha env show' to inspect the selected environment.", false)
-	}
-	if err := authorizeEnvironmentRegistryChangeWithResource(ctx, "env.destroy", target.Name, envName, "", scope.EnvironmentID); err != nil {
-		recordEnvironmentRegistryAudit(ctx, errOut, target.Name, "env.destroy", envName, scope.EnvironmentID, "denial", "environment destroy authorization failed")
-		return err
-	}
-	auditContext := ctx
-	if decision, ok := operatorauth.AuthorizationDecisionFromContext(ctx); ok {
-		auditContext = operatorauth.WithAuthorizationDecision(ctx, decision)
-	}
-	ctx = withApplicationInput(ctx, runtimeInput)
-	ctx = withTargetOverride(ctx, target.Name)
 	lifecycleOut, lifecycleErr := out, errOut
 	if format == outputJSON {
 		lifecycleOut, lifecycleErr = io.Discard, io.Discard
@@ -186,28 +159,57 @@ func envDestroyCommandRun(ctx context.Context, args []string, out, errOut io.Wri
 	apply := func(applyCtx context.Context, dep deployment.EnvironmentDestroyDeployment, choice deployment.EnvironmentDestroyDataChoice) error {
 		return executeEnvironmentScopedDestroy(applyCtx, dep, choice, lifecycleOut, lifecycleErr)
 	}
-	if err := applyAndRemoveEnvironmentIdentity(ctx, target.Name, envName, scope, apply); err != nil {
-		recordEnvironmentRegistryAudit(auditContext, errOut, target.Name, "env.destroy", envName, scope.EnvironmentID, "failure", "environment retirement or identity removal failed")
-		fmt.Fprintf(errOut, "Environment destroy incomplete; identity retained so the operation can be retried: %v\n", err)
+	result, err := confirmEnvironmentDestroy(ctx, scope, apply, errOut)
+	if err != nil {
 		return err
 	}
-
-	detail := "environment identity removed; scoped runtimes retired; persistent data, recovery material and deployment owners retained"
-	if dataChoice == deployment.EnvironmentDestroyDeleteData {
-		detail = "environment-scoped deployments and owned data destroyed; environment identity removed"
-	}
-	recordEnvironmentRegistryAudit(auditContext, errOut, target.Name, "env.destroy", envName, scope.EnvironmentID, "success", detail)
-
 	if format == outputJSON {
-		return writeJSON(out, envDestroyResult{
-			ContractVersion: machine.ContractVersion, Target: target.Name, Environment: envName,
-			DataChoice: string(dataChoice), Success: true, Detail: detail,
-			Scoped: scope.Scoped, Preserved: scope.Preserved, Members: scope.Members,
-		})
+		return writeJSON(out, result)
 	}
 	fmt.Fprintf(out, "Environment %q destroyed on target %q (data choice: %s).\n", envName, target.Name, dataChoice)
-	fmt.Fprintf(out, "%s\n", detail)
+	fmt.Fprintf(out, "%s\n", result.Detail)
 	return nil
+}
+
+func confirmEnvironmentDestroy(ctx context.Context, scope deployment.EnvironmentDestroyScope, apply func(context.Context, deployment.EnvironmentDestroyDeployment, deployment.EnvironmentDestroyDataChoice) error, diagnostics io.Writer) (envDestroyResult, error) {
+	ctx = withEnvironmentRegistryAuthorization(ctx)
+	if scope.EnvironmentID == "" {
+		return envDestroyResult{}, machine.NewError(machine.ErrorNotFound, "The selected environment has no identity.",
+			"Run 'baha env show' to inspect the selected environment.", false)
+	}
+	if err := authorizeEnvironmentRegistryChangeWithResource(ctx, "env.destroy", scope.Target, scope.Environment, "", scope.EnvironmentID); err != nil {
+		recordEnvironmentRegistryAudit(ctx, diagnostics, scope.Target, "env.destroy", scope.Environment, scope.EnvironmentID, "denial", "environment destroy authorization failed")
+		return envDestroyResult{}, err
+	}
+	auditContext := ctx
+	if decision, ok := operatorauth.AuthorizationDecisionFromContext(ctx); ok {
+		auditContext = operatorauth.WithAuthorizationDecision(ctx, decision)
+	}
+	ctx = withApplicationInput(ctx, runtimeInput)
+	ctx = withTargetOverride(ctx, scope.Target)
+	if err := applyAndRemoveEnvironmentIdentity(ctx, scope.Target, scope.Environment, scope, apply); err != nil {
+		recordEnvironmentRegistryAudit(auditContext, diagnostics, scope.Target, "env.destroy", scope.Environment, scope.EnvironmentID, "failure", "environment retirement or identity removal failed")
+		fmt.Fprintf(diagnostics, "Environment destroy incomplete; identity retained so the operation can be retried: %v\n", err)
+		return envDestroyResult{}, err
+	}
+	detail := "environment identity removed; scoped runtimes retired; persistent data, recovery material and deployment owners retained"
+	if scope.IsDestructive() {
+		detail = "environment-scoped deployments and owned data destroyed; environment identity removed"
+	}
+	recordEnvironmentRegistryAudit(auditContext, diagnostics, scope.Target, "env.destroy", scope.Environment, scope.EnvironmentID, "success", detail)
+	return envDestroyResult{
+		ContractVersion: machine.ContractVersion, Target: scope.Target, Environment: scope.Environment,
+		DataChoice: scope.DataChoice, Success: true, Detail: detail,
+		Scoped: scope.Scoped, Preserved: scope.Preserved, Members: scope.Members,
+	}, nil
+}
+
+func environmentDestroyPlan(scope deployment.EnvironmentDestroyScope) envDestroyPlanResult {
+	return envDestroyPlanResult{
+		ContractVersion: machine.ContractVersion, Target: scope.Target, Environment: scope.Environment,
+		DataChoice: scope.DataChoice, Destructive: scope.IsDestructive(),
+		Scoped: scope.Scoped, Preserved: scope.Preserved, Members: scope.Members,
+	}
 }
 
 // renderEnvDestroyPlan renders the human-readable impact plan.

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,24 @@ func TestEnvironmentDestroyNativeLifecycle(t *testing.T) {
 	if !workloadRunning {
 		t.Fatal("native prod workload had no owned runtime container before destroy")
 	}
+	output.Reset()
+	if err := runWithIOAsTestOperator(ctx, []string{"env", "destroy", "prod", "--keep-data", "--json"}, &output, io.Discard); err != nil {
+		t.Fatalf("preview the native CLI environment scope: %v", err)
+	}
+	var cliPlan envDestroyPlanResult
+	if err := json.Unmarshal(output.Bytes(), &cliPlan); err != nil {
+		t.Fatal(err)
+	}
+	machineResult, err := machineEnvironmentDestroy(ctx, machineEnvironmentDestroyInput{Target: target.Name, Environment: "prod"})
+	if err != nil {
+		t.Fatalf("preview the typed native environment scope: %v", err)
+	}
+	machinePlan, ok := machineResult.(machineEnvironmentDestroyPlan)
+	if !ok || machinePlan.PlanDigest == "" || !reflect.DeepEqual(cliPlan, machinePlan.envDestroyPlanResult) ||
+		len(cliPlan.Scoped) != 1 || cliPlan.Scoped[0].DeploymentID != resolved.DeploymentIdentity.DeploymentID {
+		t.Fatalf("CLI and typed plans must identify the same live owned deployment: CLI %+v, machine %+v", cliPlan, machineResult)
+	}
+
 	stopCtx := withApplicationInput(withTargetOverride(ctx, target.Name), runtimeInput)
 	stopCtx = context.WithValue(stopCtx, applicationStopModeKey{}, true)
 	destroyArgs := []string{"--uuid", resolved.DeploymentIdentity.DeploymentID, "--yes"}

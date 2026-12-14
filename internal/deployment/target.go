@@ -220,9 +220,24 @@ func ValidateTargetName(name string) error {
 }
 
 func LoadConfig() (Config, error) {
+	cfg, data, err := readConfig()
+	if err != nil || data == nil {
+		return cfg, err
+	}
+	// Legacy Target UID migration belongs to the protected configuration owner.
+	return migrateAndPersistTargetUIDs(cfg, data)
+}
+
+// ReadConfig reads the current Target configuration without migrating legacy IDs.
+func ReadConfig() (Config, error) {
+	cfg, _, err := readConfig()
+	return cfg, err
+}
+
+func readConfig() (Config, []byte, error) {
 	path, err := ConfigPath()
 	if err != nil {
-		return Config{}, err
+		return Config{}, nil, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -236,23 +251,20 @@ func LoadConfig() (Config, error) {
 			// actionable error rather than a silent fall-through to the
 			// implicit default. An absent directory is still a clean no-config.
 			if dirExistsAndHasBaseharborState(filepath.Dir(path)) {
-				return Config{}, fmt.Errorf("%w: %s", ErrConfigMissing, path)
+				return Config{}, nil, fmt.Errorf("%w: %s", ErrConfigMissing, path)
 			}
-			return Config{Version: ConfigVersion, Access: map[string]AccessDefinition{}, Targets: map[string]TargetDefinition{}}, nil
+			return Config{Version: ConfigVersion, Access: map[string]AccessDefinition{}, Targets: map[string]TargetDefinition{}}, nil, nil
 		}
-		return Config{}, fmt.Errorf("read BaseHarbor config: %w", err)
+		return Config{}, nil, fmt.Errorf("read BaseHarbor config: %w", err)
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
-		return Config{}, fmt.Errorf("%w: %s", ErrConfigEmpty, path)
+		return Config{}, nil, fmt.Errorf("%w: %s", ErrConfigEmpty, path)
 	}
 	cfg, err := decodeConfig(data)
 	if err != nil {
-		return Config{}, err
+		return Config{}, nil, err
 	}
-	// Stable target identity migration: fill the missing TargetUID for any
-	// legacy Target and persist it exactly once using the protected config
-	// owner. The migration is idempotent and preserves target data locations.
-	return migrateAndPersistTargetUIDs(cfg, data)
+	return cfg, data, nil
 }
 
 // migrateAndPersistTargetUIDs fills the missing stable Target UID for any
