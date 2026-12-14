@@ -55,7 +55,11 @@ func seedKeycloakMetricsSourceForPlacement(t *testing.T, owner string, project s
 		Scope:            placement.Scope,
 		SharingBoundary:  placement.SharingBoundary,
 		OwnerApplication: owner,
-		Enabled:          map[observability.SignalKind]bool{observability.SignalMetrics: true},
+		RuntimeOwner: observability.ProviderSignalRuntimeOwner{
+			Application: owner,
+			Project:     project,
+		},
+		Enabled: map[observability.SignalKind]bool{observability.SignalMetrics: true},
 		Signals: map[string]observability.ProviderSignalRuntime{
 			"keycloak-metrics": {
 				Network: network,

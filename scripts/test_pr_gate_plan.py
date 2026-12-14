@@ -55,6 +55,45 @@ def planner_core752_merge(root, target, head, reviewed):
     return planner.core752_reviewed_merge_chain(target, head, reviewed, root)
 
 
+class ExactCLIAttachmentCoverageTest(unittest.TestCase):
+    def test_attachment_coverage_requires_the_exact_shard_and_source_changes(self):
+        repository = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def git(*args):
+            return subprocess.check_output(
+                ['git', '-C', str(repository), '-c', 'user.name=CI Test',
+                 '-c', 'user.email=ci@example.invalid', *args], text=True).strip()
+
+        def snapshot(message):
+            git('add', '.')
+            git('commit', '-qm', message)
+            return git('rev-parse', 'HEAD')
+
+        git('init', '-q')
+        scoped_paths = list(planner.CLI_ATTACHMENT_PATCH)
+        for path in scoped_paths:
+            fixture = repository / path
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            fixture.write_text('base\n')
+        base = snapshot('Base CLI source fixture')
+        for path in scoped_paths:
+            (repository / path).write_text('attachment patch\n')
+        head = snapshot('Complete attachment patch fixture')
+        pinned = {path: (git('rev-parse', f'{base}:{path}'), git('rev-parse', f'{head}:{path}'))
+                  for path in scoped_paths}
+        shard_path = 'scripts/pr-go-unit-shard.py'
+        statuses = dict.fromkeys(scoped_paths, 'modified')
+        identities = {'target_base_sha': base, 'integration_sha': head, 'broad_required': False}
+        with patch.object(planner, 'CLI_ATTACHMENT_PATCH', pinned):
+            self.assertTrue(planner.exact_cli_attachment_patch(identities, statuses, repository))
+            self.assertFalse(planner.exact_cli_attachment_patch(
+                identities, {**statuses, shard_path: 'deleted'}, repository))
+            (repository / shard_path).write_text('altered shard\n')
+            altered = snapshot('Changed required shard fixture')
+            self.assertFalse(planner.exact_cli_attachment_patch(
+                {**identities, 'integration_sha': altered}, statuses, repository))
+
+
 def git_rev_parse(root, ref):
     result = subprocess.run(['git', '-C', str(root), 'rev-parse', ref],
                             text=True, capture_output=True)
@@ -2149,6 +2188,53 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
         self.assertEqual('resolved', result['coverage_status'])
         reasons = ' '.join(result['reasons'])
         self.assertIn('go-module-dependency', reasons)
+
+
+class RenovateConfigMappingTests(unittest.TestCase):
+    def test_only_adoption_parity_placeholder_images_are_excluded(self):
+        config = json.loads((ROOT.parent / 'renovate.json').read_text())
+        self.assertNotIn('ignorePaths', config)
+        disabled_rules = [rule for rule in config['packageRules']
+                          if rule.get('enabled') is False]
+        self.assertEqual(1, len(disabled_rules))
+        rule = disabled_rules[0]
+        self.assertEqual(['docker'], rule['matchDatasources'])
+        self.assertEqual(['example/api', 'example/worker'], rule['matchPackageNames'])
+        self.assertEqual([
+            'testdata/adoption-parity/compose/compose.yaml',
+            'testdata/adoption-parity/quadlet/api.container',
+            'testdata/adoption-parity/quadlet/worker.container',
+        ], rule['matchFileNames'])
+
+        compose = (ROOT.parent / rule['matchFileNames'][0]).read_text()
+        for image in ('postgres:17', 'valkey/valkey:8', 'quay.io/minio/minio:latest'):
+            with self.subTest(image=image):
+                self.assertIn(f'image: {image}', compose)
+
+    def test_renovate_json_resolves_as_dependency_automation_config(self):
+        # 0428-006: renovate.json and .github/renovate-global.json are
+        # dependency-automation config, not product or gate source. They must
+        # not fall into the 'unknown impact' catch-all.
+        for path in ('renovate.json', '.github/renovate-global.json'):
+            with self.subTest(path=path):
+                result = planner.plan(diff(paths(path)), REQ, MAP_26)
+                self.assertEqual('resolved', result['coverage_status'])
+                self.assertFalse(result['unresolved_coverage'])
+                self.assertFalse(result['broad_required'])
+                self.assertEqual([], result['selected_gates'])
+                self.assertIn(f'{path}: dependency-automation-config', result['reasons'])
+                checks = {check['id'] for check in result['required_validation_checks']}
+                self.assertTrue({'ci-policy', 'pr-planner-tests'} <= checks)
+                self.assertIsInstance(json.loads((ROOT.parent / path).read_text()), dict)
+
+    def test_renovate_config_bundled_with_product_stays_unresolved(self):
+        # fail-closed: resolved renovate config + an unreviewed product file
+        # keeps the whole PR unresolved.
+        result = planner.plan(
+            diff(paths('renovate.json', 'internal/application/thing.go')),
+            REQ, MAP_26)
+        self.assertEqual('unresolved', result['coverage_status'])
+        self.assertTrue(result['unresolved_coverage'])
 
 
 class PersesDashboardLifecycleMappingTests(unittest.TestCase):

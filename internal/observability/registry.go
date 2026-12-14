@@ -298,13 +298,21 @@ func UpdateSignal(source SignalSource) error {
 	})
 }
 
-// PruneOwnedPlatformSources removes (or marks reusable by keepIDs) exactly the
-// platform-scoped observability registrations that share one SharingBoundary —
-// the shared resource that is being destroyed. Rows for a different
-// SharingBoundary (a foreign tenant/environment) are preserved; this is the
-// fail-closed guard against cross-tenant wipe when shared backends are torn
-// down and a fresh owner re-registers the same boundary.
-func PruneOwnedPlatformSources(provider capability.ProviderKind, class SourceClass, scope capability.ProviderScope, sharingBoundary string, keepIDs map[string]struct{}) error {
+// PruneOwnedPlatformSources removes matching platform signals for one registered owner.
+// A missing owner cannot be used for a boundary-wide prune.
+func PruneOwnedPlatformSources(provider capability.ProviderKind, class SourceClass, scope capability.ProviderScope, sharingBoundary string, ownerApplication string, keepIDs map[string]struct{}) error {
+	if strings.TrimSpace(ownerApplication) == "" {
+		return errors.New("observability platform-source prune requires an owner application")
+	}
+	return prunePlatformSources(provider, class, scope, sharingBoundary, ownerApplication, keepIDs)
+}
+
+// PrunePlatformSourcesAtBoundary is for explicit teardown of a whole boundary.
+func PrunePlatformSourcesAtBoundary(provider capability.ProviderKind, class SourceClass, scope capability.ProviderScope, sharingBoundary string, keepIDs map[string]struct{}) error {
+	return prunePlatformSources(provider, class, scope, sharingBoundary, "", keepIDs)
+}
+
+func prunePlatformSources(provider capability.ProviderKind, class SourceClass, scope capability.ProviderScope, sharingBoundary string, ownerApplication string, keepIDs map[string]struct{}) error {
 	sharingBoundary = strings.TrimSpace(sharingBoundary)
 	if sharingBoundary == "" {
 		return errors.New("observability platform-source prune requires a sharing boundary")
@@ -317,8 +325,10 @@ func PruneOwnedPlatformSources(provider capability.ProviderKind, class SourceCla
 		out := sources[:0]
 		for _, source := range sources {
 			if source.Provider == provider && source.Class == class && source.Scope == scope && strings.TrimSpace(source.SharingBoundary) == sharingBoundary {
-				if _, keep := keepIDs[source.ID]; !keep {
-					continue
+				if ownerApplication == "" || source.OwnerApplication == ownerApplication {
+					if _, keep := keepIDs[source.ID]; !keep {
+						continue
+					}
 				}
 			}
 			out = append(out, source)
