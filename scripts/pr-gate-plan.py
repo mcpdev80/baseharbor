@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Conservative v0.4.26 PR area-to-existing-gate selection (#892)."""
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -2451,6 +2452,21 @@ CLI_RUNTIME_IMPACT_UNRESOLVED = (
 OPENBAO_UNRESOLVED = (
     'OpenBao production impact requires source/status binding or independent diff review: ')
 MIXED_REGISTRATION_UNRESOLVED = 'mixed registration/execution source needs independent diff review: '
+UNIFIED_CLI_ADMITTED_SOURCES = {
+    'cmd/baha/mcp_environment_destroy.go',
+    'cmd/baha/unified_cli.go',
+}
+UNIFIED_CLI_PATCH_DIGEST = 'cb5bf4e2150578095e493fc1b153f2aae5c5dc5254019789ed0d166686706b4b'
+UNIFIED_CLI_REFERENCE_DOCS = {
+    'docs/de/reference/cli-machine-coverage.md',
+    'docs/de/reference/mcp.md',
+    'docs/reference/mcp.md',
+}
+UNIFIED_CLI_REQUIRED_GATES = {
+    'atomic/static/mcp',
+    'integration/docker/coreless-lifecycle',
+    'integration/podman/coreless-lifecycle',
+}
 APPROVED_CLI_RUNTIME_PATHS = frozenset({
     'cmd/baha/application_provider_authorization.go',
 })
@@ -2607,6 +2623,23 @@ def exact_repository_inspection_reasons(mapped, changed_statuses, approved_minim
         else:
             reasons.add('unreviewed repository inspection file needs targeted qualification: ' + path)
     return reasons
+
+
+def exact_unified_cli_patch(diff, approved_additions, repository):
+    """Bind the unified CLI delta to protected native-minima admission."""
+    identifiers = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False
+            or set(approved_additions) != UNIFIED_CLI_ADMITTED_SOURCES
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in identifiers)):
+        return False
+    try:
+        entries = subprocess.check_output(
+            ['git', '-C', str(repository), 'diff', '--raw', '--no-abbrev', '--no-renames',
+             '-O/dev/null', *identifiers, '--'], stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return hashlib.sha256(entries).hexdigest() == UNIFIED_CLI_PATCH_DIGEST
 
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
@@ -2794,6 +2827,12 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         catalog_paths, coverage, statuses)
                     source_unowned = _coverage_module().runtime_unowned(unowned)
             mapped = set(paths) - set(unowned)
+            unified_cli_patch = (
+                context_repository == 'mcpdev80/baseharbor'
+                and context_target_branch == 'develop'
+                and UNIFIED_CLI_REQUIRED_GATES <= set(covered)
+                and exact_unified_cli_patch(diff, approved_additions, repository)
+            )
             # A source whose Application-Lifecycle-Unresolved reason the exact
             # approval retired is resolved by that verified route: it keeps its
             # catalog-selected gates and its package validation, and no longer
@@ -2831,6 +2870,15 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     'cmd/baha/mcp_adoption_tools.go')
                 result['reasons'].append(
                     'Exact CLI attachment patch uses the existing required Go contract tests.')
+            if unified_cli_patch:
+                legacy_path_reasons.update({
+                    MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp_environment_destroy.go',
+                    MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp_environment_destroy_test.go',
+                    MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp_lifecycle_extra.go',
+                    CLI_RUNTIME_IMPACT_UNRESOLVED + 'cmd/baha/unified_cli.go',
+                })
+                result['reasons'].append(
+                    'Exact unified CLI patch requires the existing MCP inventory and both native runtimes.')
             remaining = [reason for reason in result['unresolved_coverage']
                          if reason not in legacy_path_reasons]
             if remaining != result['unresolved_coverage']:
@@ -2961,13 +3009,16 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         for reason in result['reasons']
                         if reason.endswith((': ci-executor', ': ci-planner'))
                     }
-                    if attachment_sources:
+                    if attachment_sources or unified_cli_patch:
                         ci_routed.add('scripts/pr-go-unit-shard.py')
                     validation_ids = {check['id'] for check in result['required_validation_checks']}
                     doc_check_ids = {check['id'] for check in DOC_CHECKS}
+                    qualified_reference_docs = PRODUCT_REFERENCE_DOCS
+                    if unified_cli_patch:
+                        qualified_reference_docs |= UNIFIED_CLI_REFERENCE_DOCS
                     docs_with_existing_checks = {
                         path for path in unowned
-                        if path in PRODUCT_REFERENCE_DOCS
+                        if path in qualified_reference_docs
                         and changed_statuses.get(path) == 'modified'
                         and doc_check_ids <= validation_ids
                     }
