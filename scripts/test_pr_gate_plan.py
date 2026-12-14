@@ -2173,6 +2173,18 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
                 'atomic/podman/data-capabilities',
                 'integration/docker/coreless-lifecycle'}),
         )
+        base = os.environ.get('BASE_SHA', '').strip() or git_rev_parse(ROOT, 'HEAD')
+        self.assertRegex(base, r'^[0-9a-f]{40}$')
+        git = ['git', '-C', str(ROOT)]
+        # Ordinary PR validation uses a shallow checkout. Read the actual
+        # trusted base, even when GitHub only materializes the merge commit.
+        available = subprocess.run(
+            [*git, 'cat-file', '-e', base + ':scripts/pr-gate-map-v1.json'],
+            capture_output=True, check=False,
+        )
+        if available.returncode:
+            subprocess.run([*git, 'fetch', '--depth=1', '--no-tags', 'origin', base], check=True)
+
         for pull_number, changes, expected_gates in cases:
             with self.subTest(pull_number=pull_number):
                 candidate_diff = diff([
