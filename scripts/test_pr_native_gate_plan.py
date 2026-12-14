@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Regression tests for exact catalog-driven native PR gate selection."""
+import copy
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parent
@@ -279,6 +282,170 @@ class NativeGatePlanTests(unittest.TestCase):
         ], coverage)
         self.assertEqual(unowned, [])
         self.assertEqual(set(covered), {'atomic/docker/observability'})
+
+    def qualification_catalog(self):
+        """Trusted catalog carrying the smallest explicit group signal.
+
+        Card 0428-429: requesting the Compose service-ID qualification group
+        is an exact trusted-base policy revision; the shipped catalog stays
+        without the signal so unrelated PRs never acquire either gate.
+        """
+        data = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        data['native_qualification_groups'] = [{
+            'id': 'compose-service-ids',
+            'members': [
+                {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
+                {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
+            ],
+        }]
+        return data
+
+    def test_trusted_qualification_signal_selects_both_data_capability_gates_together(self):
+        # Card 0428-429: when the verified trusted base requests the group,
+        # the required matrix contains exactly the Docker and rootless Podman
+        # data-capabilities gates, atomically and independently of the
+        # changed paths.
+        data = self.qualification_catalog()
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        self.assertEqual([], validator.validate(data, requirements))
+        expected = {'include': [
+            {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
+            {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
+        ]}
+        for paths in ([], ['docs/README.md'],
+                      ['internal/runtime/container_identity.go']):
+            with self.subTest(paths=paths):
+                self.assertEqual(expected,
+                                 planner.plan_native_impact(paths, data, requirements))
+
+    def test_qualification_selection_depends_only_on_trusted_base_and_paths(self):
+        # Card 0428-429: renaming the PR head branch leaves the selected
+        # matrix unchanged. The selector receives no branch input at all, and
+        # the workflow selector step never reads the PR head ref nor hardcodes
+        # a qualification gate pair (the retired branch-name exception shape).
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        for data in (coverage, self.qualification_catalog()):
+            first = planner.plan_native_impact(['docs/README.md'], data, requirements)
+            second = planner.plan_native_impact(['docs/README.md'], data, requirements)
+            self.assertEqual(first, second)
+        help_text = subprocess.run(
+            [sys.executable, str(ROOT / 'pr-native-gate-plan.py'), '--help'],
+            check=True, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT).stdout
+        self.assertNotIn('branch', help_text.lower())
+        workflow = (ROOT.parent / '.github/workflows/ci.yml').read_text()
+        selector = workflow.split('      - name: Select exact PR native impact', 1)[1].split(
+            '\n  pr_native_selected:', 1)[0]
+        self.assertNotIn('head.ref', selector)
+        self.assertNotIn('data-capabilities', selector)
+
+    def test_malformed_or_incomplete_qualification_signal_fails_closed(self):
+        # Card 0428-429: a missing, duplicate, malformed or runtime-mismatched
+        # member fails closed before dispatch; there is no partial group.
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        docker = {'id': 'native/docker/data-capabilities', 'runtime': 'docker'}
+        podman = {'id': 'native/podman/data-capabilities', 'runtime': 'podman'}
+        group = {'id': 'compose-service-ids', 'members': [docker, podman]}
+
+        def catalog_with(signal, *, drop=None, scope_flip=None, duplicate=None):
+            data = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+            data['native_qualification_groups'] = signal
+            if drop is not None:
+                data['native_checks'] = [row for row in data['native_checks']
+                                         if row['id'] != drop]
+            if scope_flip is not None:
+                for row in data['native_checks']:
+                    if row['id'] == scope_flip:
+                        row['selection_scope'] = 'release-only'
+            if duplicate is not None:
+                data['native_checks'].append(dict(duplicate))
+            return data
+
+        docker_row = next(row for row in coverage['native_checks']
+                          if row['id'] == 'native/docker/data-capabilities')
+        cases = (
+            ('missing podman definition',
+             catalog_with([group], drop='native/podman/data-capabilities'),
+             'unknown native check'),
+            ('runtime mismatch',
+             catalog_with([{'id': 'compose-service-ids',
+                            'members': [docker, dict(podman, runtime='docker')]}]),
+             'does not match its trusted definition'),
+            ('duplicate member',
+             catalog_with([{'id': 'compose-service-ids', 'members': [docker, dict(docker)]}]),
+             'duplicate native qualification member'),
+            ('non-array signal', catalog_with('not-a-list'), 'must be an array'),
+            ('empty members',
+             catalog_with([{'id': 'compose-service-ids', 'members': []}]),
+             'non-empty array'),
+            ('release-only member',
+             catalog_with([group], scope_flip='native/podman/data-capabilities'),
+             'release-only'),
+            ('duplicate trusted definition',
+             catalog_with([group], duplicate=docker_row),
+             'duplicate trusted native definitions'),
+        )
+        for label, data, needle in cases:
+            with self.subTest(label):
+                with self.assertRaises(ValueError) as raised:
+                    planner.plan_native_impact(['docs/README.md'], data, requirements)
+                self.assertIn(needle, str(raised.exception))
+                self.assertTrue(any(needle in error for error
+                                    in validator.validate(data, requirements)),
+                                'validator must fail closed on the same signal:' + needle)
+
+    def test_candidate_coverage_cannot_alter_trusted_qualification_signal(self):
+        # Card 0428-429: a candidate-only attempt to add, remove or alter the
+        # qualification signal leaves the trusted-base result unchanged.
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        trusted_with = self.qualification_catalog()
+        signal = trusted_with['native_qualification_groups'][0]
+        expected = {'include': [
+            {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
+            {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
+        ]}
+
+        def candidate(groups):
+            row = {
+                'schema': coverage['schema'],
+                'release': coverage['release'],
+                'components': [{'id': 'candidate.doc', 'path': 'docs/README.md',
+                                'surfaces': ['source.gate.atomic.docker.data.capabilities']}],
+                'native_checks': [],
+            }
+            if groups is not None:
+                row['native_qualification_groups'] = groups
+            return row
+
+        # A candidate cannot ADD the signal: the trusted base without it
+        # selects nothing for the unrelated path.
+        self.assertEqual({'include': []}, planner.plan_native_impact(
+            ['docs/README.md'], coverage, requirements, candidate=candidate([signal])))
+        # A candidate cannot REMOVE the signal: the trusted request survives.
+        self.assertEqual(expected, planner.plan_native_impact(
+            ['docs/README.md'], trusted_with, requirements, candidate=candidate(None)))
+        # A candidate cannot ALTER the signal to a docker-only group.
+        self.assertEqual(expected, planner.plan_native_impact(
+            ['docs/README.md'], trusted_with, requirements,
+            candidate=candidate([{'id': 'compose-service-ids',
+                                  'members': [signal['members'][0]]}])))
+
+    def test_unrelated_pr_without_signal_keeps_existing_routing(self):
+        # Card 0428-429: with the trusted base not requesting the group,
+        # existing changed-path and trusted-plan selection stays unchanged;
+        # unrelated PRs acquire neither qualification gate. With the signal,
+        # existing routing entries still resolve alongside the requested pair.
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        self.assertNotIn('native_qualification_groups', coverage)
+        self.assertEqual({'include': []}, planner.plan_native_impact(
+            ['docs/README.md'], coverage, requirements))
+        data = self.qualification_catalog()
+        self.assertEqual({'include': [
+            {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
+            {'id': 'native/docker/greenfield', 'runtime': 'docker'},
+            {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
+        ]}, planner.plan_native_impact(
+            ['cmd/baha/greenfield_isolated_core_native_test.go'], data, requirements))
 
 
 if __name__ == '__main__':

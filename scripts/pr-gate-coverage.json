@@ -503,6 +503,20 @@
       "surfaces": [
         "source.gate.atomic.docker.observability",
         "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestObservabilityFullStackAcceptanceInCI"
+      ]
+    },
+    {
+      "id": "source.cmd.baha.app.observability.probe.test.go",
+      "path": "cmd/baha/app_observability_probe_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestObservabilityPrometheusProbeObservationRunsAndFailsClosed"
       ]
     },
     {
@@ -1929,6 +1943,28 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal.metrics.prometheus.render.go",
+      "path": "internal/metrics/prometheus_render.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestProviderFilesUsePinnedPrometheusAndHardenedSharedNetwork"
+      ]
+    },
+    {
+      "id": "source.internal.metrics.prometheus.test.go",
+      "path": "internal/metrics/prometheus_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestProviderFilesUsePinnedPrometheusAndHardenedSharedNetwork"
+      ]
+    },
+    {
       "id": "source.internal.metrics.realization.go",
       "path": "internal/metrics/realization.go",
       "surfaces": [
@@ -3119,6 +3155,15 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "runtime_specific": false
+    },
+    {
+      "id": "source.internal_application_identity_resolution_go",
+      "path": "internal/application/identity_resolution.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
     },
     {
       "id": "source.internal_application_external_provider_resolution_go",
@@ -5109,7 +5154,8 @@
         "source.internal_repositoryinspect_workload_source_go",
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.internal_application_identity_resolution_go"
       ],
       "selection_scope": "focused"
     },
@@ -5164,7 +5210,8 @@
         "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.internal_application_identity_resolution_go"
       ],
       "selection_scope": "focused"
     },

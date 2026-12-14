@@ -2,14 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/machine"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
+	"github.com/mcpdev80/baseharbor/internal/tenancy"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func minimalRepositorySelection(t *testing.T) application.RepositoryEnvironmentSelection {
@@ -27,6 +33,343 @@ func minimalRepositorySelection(t *testing.T) application.RepositoryEnvironmentS
 		t.Fatal(err)
 	}
 	return selection
+}
+
+func TestMCPAppAdoptExplicitAttachmentAcrossClients(t *testing.T) {
+	testIsolatedSelectionContext(t)
+	target := configureTestTarget(t)
+	firstCheckout, secondCheckout := t.TempDir(), t.TempDir()
+	firstClient, secondClient := workspaceMutationClient(t), workspaceMutationClient(t)
+	intent := application.New("attachment", "dev", false, false, false)
+	id, err := deployment.NewDeploymentIdentity(target.Name, intent.ApplicationID, intent.Name, intent.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arguments := func(root string, attachmentID any) map[string]any {
+		return map[string]any{
+			"target": target.Name, "repository": root, "attach_application_id": attachmentID,
+			"intent": map[string]any{"Version": 1, "Name": intent.Name, "Environment": intent.Environment},
+		}
+	}
+	record := deployment.DeploymentRecord{
+		Identity: id,
+		Source:   deployment.DeploymentSource{Kind: "repository", Repository: firstCheckout},
+		Applied:  deployment.AppliedDeployment{RuntimeProvider: "docker", LastAppliedRef: "first-revision"},
+	}
+	if err := deployment.SaveDeploymentRecord(record); err != nil {
+		t.Fatal(err)
+	}
+
+	assertAttachment := func(t *testing.T, client *mcp.ClientSession, root, revision string) {
+		t.Helper()
+		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "baseharbor.app.adopt", Arguments: arguments(root, id.ApplicationID),
+		})
+		if err != nil || result.IsError {
+			failure, _ := json.Marshal(result)
+			t.Fatalf("explicit MCP attachment failed: %s, %v", failure, err)
+		}
+		encoded, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var attached repositoryAttachmentResult
+		if err := json.Unmarshal(encoded, &attached); err != nil {
+			t.Fatal(err)
+		}
+		if attached.ApplicationID != id.ApplicationID || attached.Revision != revision {
+			t.Fatalf("attachment selected %+v, want application %s revision %s", attached, id.ApplicationID, revision)
+		}
+		files, err := os.ReadDir(root)
+		if err != nil || len(files) != 0 {
+			t.Fatalf("attachment changed the checkout: %v, %v", files, err)
+		}
+	}
+	assertAttachment(t, firstClient, firstCheckout, "first-revision")
+	record.References = deployment.ReferenceDimensions{
+		deployment.ReferenceApplied: {Kind: deployment.ReferenceApplied, Release: "updated-revision", At: time.Now().UTC()},
+	}
+	if err := deployment.SaveDeploymentRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	for _, client := range []struct {
+		name, root string
+		session    *mcp.ClientSession
+	}{{"first", firstCheckout, firstClient}, {"second", secondCheckout, secondClient}} {
+		t.Run(client.name, func(t *testing.T) {
+			t.Parallel()
+			assertAttachment(t, client.session, client.root, "updated-revision")
+			records, err := deployment.ListDeployments(target.Name)
+			if err != nil || len(records) != 1 || records[0].Identity != id ||
+				deployment.ReferenceDimensions(records[0].References).AppliedReference() != "updated-revision" {
+				t.Fatalf("attachment changed Core identity records: %v, %v", records, err)
+			}
+		})
+	}
+	for _, value := range []any{"", nil} {
+		root := t.TempDir()
+		result, err := secondClient.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "baseharbor.app.adopt", Arguments: arguments(root, value),
+		})
+		if err != nil || !result.IsError {
+			t.Fatalf("empty attachment selector %v was accepted: %+v, %v", value, result, err)
+		}
+		files, err := os.ReadDir(root)
+		if err != nil || len(files) != 0 {
+			t.Fatalf("rejected attachment changed the checkout: %v, %v", files, err)
+		}
+	}
+	withoutTarget := arguments(secondCheckout, id.ApplicationID)
+	delete(withoutTarget, "target")
+	result, err := secondClient.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "baseharbor.app.adopt", Arguments: withoutTarget,
+	})
+	if err != nil || !result.IsError {
+		t.Fatalf("attachment implicitly selected a Target: %+v, %v", result, err)
+	}
+	unauthenticated := workspaceMutationClientUnauthenticated(t)
+	result, err = unauthenticated.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "baseharbor.app.adopt", Arguments: arguments(secondCheckout, id.ApplicationID),
+	})
+	if err != nil || !result.IsError {
+		t.Fatalf("unauthenticated attachment was admitted: %+v, %v", result, err)
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var denied struct {
+		Error         machine.Error `json:"error"`
+		ApplicationID string        `json:"application_id"`
+		Revision      string        `json:"revision"`
+	}
+	if err := json.Unmarshal(encoded, &denied); err != nil {
+		t.Fatal(err)
+	}
+	if denied.Error.Code != machine.ErrorAuthenticationFailed || denied.ApplicationID != "" || denied.Revision != "" {
+		t.Fatalf("unexpected unauthenticated attachment response: %s", encoded)
+	}
+}
+
+func TestMCPAppAdoptAttachmentChecksTheOwningAuthority(t *testing.T) {
+	testIsolatedSelectionContext(t)
+	target := configureTestTarget(t)
+	const otherTarget = "attachment-second-core"
+	const ownerTenant = "93913ee2-a171-4906-8ca6-ba98b063a460"
+	cfg, err := deployment.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondDefinition := cfg.Targets[target.Name]
+	secondDefinition.TargetUID = mustNewTargetUIDFixture(t)
+	secondDefinition.TenantID = ownerTenant
+	cfg.Targets[otherTarget] = secondDefinition
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := registerInstallationForTarget(t, otherTarget); err != nil {
+		t.Fatal(err)
+	}
+	const env = "dev"
+	if err := deployment.SetOperatorAuthForTargetEnvironment(otherTarget, env, deployment.OperatorAuthEnvironmentConfig{
+		Provider: "external-oidc", Issuer: "https://issuer.test", ClientID: "cli-test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checkout := t.TempDir()
+	identity, err := deployment.NewDeploymentIdentity(otherTarget, application.MustNewApplicationID(), "attachment", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := deployment.DeploymentRecord{
+		Identity: identity,
+		Source:   deployment.DeploymentSource{Kind: "repository", Repository: t.TempDir()},
+		Applied:  deployment.AppliedDeployment{RuntimeProvider: "docker", LastAppliedRef: "authoritative-revision"},
+	}
+	if err := deployment.SaveDeploymentRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	operator := testOperatorContext(context.Background())
+	localTenant := &tenancy.Context{TenantID: ownerTenant, ExternalIdentityID: "test-person", Roles: []string{"editor"}}
+	otherTenant := &tenancy.Context{TenantID: "485e2434-863b-4db4-b383-dee2adda36ce", ExternalIdentityID: "test-person", Roles: []string{"editor"}}
+	otherIssuer := operatorauth.WithVerifiedTestOperatorPrincipal(context.Background(), operatorauth.TestPrincipal("https://foreign.test", "editor"))
+	ownerClaims := operatorauth.WithMembershipProvider(testOperatorContext(context.Background()), &firstRunMembershipProvider{
+		memberships: []tenancy.Membership{{TenantID: ownerTenant, Role: "editor"}},
+	})
+	for _, test := range []struct {
+		name string
+		ctx  context.Context
+		code machine.ErrorCode
+	}{
+		{"other installation", withCoreAuthority(tenancy.WithContext(operator, localTenant), target), machine.ErrorPolicyDenied},
+		{"other tenant", tenancy.WithContext(operator, otherTenant), machine.ErrorPolicyDenied},
+		{"other issuer", tenancy.WithContext(otherIssuer, localTenant), machine.ErrorAuthenticationFailed},
+		{"other tenant via verified claims", operator, machine.ErrorPolicyDenied},
+		{"owner", tenancy.WithContext(operator, localTenant), ""},
+		{"owner via verified claims", ownerClaims, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := workspaceMutationClientWithContext(t, test.ctx)
+			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
+				Name: "baseharbor.app.adopt",
+				Arguments: map[string]any{
+					"target": otherTarget, "repository": checkout, "attach_application_id": identity.ApplicationID,
+					"intent": map[string]any{"Version": 1, "Name": identity.Application, "Environment": env},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(result.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var bound struct {
+				Error         machine.Error `json:"error"`
+				ApplicationID string        `json:"application_id"`
+				Revision      string        `json:"revision"`
+			}
+			if err := json.Unmarshal(raw, &bound); err != nil {
+				t.Fatal(err)
+			}
+			if test.code == "" {
+				if result.IsError || bound.ApplicationID != identity.ApplicationID || bound.Revision != "authoritative-revision" {
+					t.Fatalf("the owner could not attach: %s", raw)
+				}
+			} else if !result.IsError || bound.Error.Code != test.code || bound.ApplicationID != "" || bound.Revision != "" {
+				t.Fatalf("attachment exposed a foreign deployment: %s", raw)
+			}
+			if files, err := os.ReadDir(checkout); err != nil || len(files) != 0 {
+				t.Fatalf("attachment changed the checkout: %v %v", files, err)
+			}
+		})
+	}
+}
+
+func TestExplicitRepositoryAttachmentReadsCurrentCoreRevision(t *testing.T) {
+	testIsolatedSelectionContext(t)
+	target := configureTestTarget(t)
+	ctx := testOperatorContext(context.Background())
+	firstCheckout := t.TempDir()
+	secondCheckout := t.TempDir()
+	m := application.WithWorkloadComponents(application.New("attachment", "dev", false, false, false), "api")
+	id, err := deployment.NewDeploymentIdentity(target.Name, m.ApplicationID, m.Name, m.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selector := repositoryAttachment{ApplicationID: id.ApplicationID, Application: m.Name, Environment: m.Environment}
+	record := deployment.DeploymentRecord{
+		Identity: id,
+		Source:   deployment.DeploymentSource{Kind: "repository", Repository: firstCheckout},
+		Applied:  deployment.AppliedDeployment{RuntimeProvider: "docker", LastAppliedRef: "first-revision"},
+	}
+	if err := deployment.SaveDeploymentRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	first, err := attachRepositoryApplication(ctx, firstCheckout, target.Name, selector)
+	if err != nil || first.ApplicationID != id.ApplicationID || first.Revision != "first-revision" {
+		t.Fatalf("first checkout: %+v, %v", first, err)
+	}
+	record.References = deployment.ReferenceDimensions{
+		deployment.ReferenceApplied: {Release: "submitted-revision"},
+	}
+	if err := deployment.SaveDeploymentRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := attachRepositoryApplication(ctx, secondCheckout, target.Name, selector)
+	if err == nil || pending.Revision != "" {
+		t.Fatalf("attachment reported a submitted revision as applied: %+v, %v", pending, err)
+	}
+	record.References = deployment.ReferenceDimensions{
+		deployment.ReferenceApplied:  {Kind: deployment.ReferenceApplied, Release: "updated-revision", At: time.Now().UTC()},
+		deployment.ReferenceIntended: {Kind: deployment.ReferenceIntended, Release: "next-revision"},
+	}
+	if err := deployment.SaveDeploymentRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{firstCheckout, secondCheckout} {
+		t.Run(filepath.Base(root), func(t *testing.T) {
+			t.Parallel()
+			result, err := attachRepositoryApplication(testOperatorContext(t.Context()), root, target.Name, selector)
+			if err != nil || result.ApplicationID != first.ApplicationID || result.Revision != "updated-revision" {
+				t.Fatalf("checkout attachment: %+v, %v", result, err)
+			}
+			files, err := os.ReadDir(root)
+			if err != nil || len(files) != 0 {
+				t.Fatalf("attachment modified the checkout: %v, %v", files, err)
+			}
+			records, err := deployment.ListDeployments(target.Name)
+			if err != nil || len(records) != 1 || records[0].Identity != id || deployment.ReferenceDimensions(records[0].References).AppliedReference() != "updated-revision" {
+				t.Fatalf("attachment changed the Core deployment: %+v, %v", records, err)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name        string
+		alter       func(*repositoryAttachment)
+		wantMessage string
+	}{
+		{"missing-id", func(a *repositoryAttachment) { a.ApplicationID = "" }, "requires an application ID"},
+		{"stale-id", func(a *repositoryAttachment) { a.ApplicationID = application.MustNewApplicationID() }, "no canonical application"},
+		{"foreign-environment", func(a *repositoryAttachment) { a.Environment = "prod" }, "no canonical application"},
+		{"foreign-name", func(a *repositoryAttachment) { a.Application = "foreign" }, "no canonical application"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := selector
+			tc.alter(&request)
+			_, err := attachRepositoryApplication(ctx, secondCheckout, target.Name, request)
+			if err == nil || !strings.Contains(err.Error(), tc.wantMessage) {
+				t.Fatalf("expected %q, got %v", tc.wantMessage, err)
+			}
+		})
+	}
+	t.Run("unauthenticated", func(t *testing.T) {
+		result, err := attachRepositoryApplication(context.Background(), secondCheckout, target.Name, selector)
+		if err == nil || machine.Classify(err).Code != machine.ErrorAuthenticationFailed || result.ApplicationID != "" || result.Revision != "" {
+			t.Fatalf("unauthenticated attachment returned %+v, %v", result, err)
+		}
+	})
+	t.Run("foreign-target", func(t *testing.T) {
+		const foreignTarget = "attachment-other-core"
+		config, err := deployment.LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		foreign := config.Targets[target.Name]
+		foreign.TargetUID = mustNewTargetUIDFixture(t)
+		config.Targets[foreignTarget] = foreign
+		if err := config.Save(); err != nil {
+			t.Fatal(err)
+		}
+		if err := registerInstallationForTarget(t, foreignTarget); err != nil {
+			t.Fatal(err)
+		}
+		result, err := attachRepositoryApplication(ctx, secondCheckout, foreignTarget, selector)
+		if err == nil || !strings.Contains(err.Error(), "no canonical application") || result.ApplicationID != "" {
+			t.Fatalf("foreign Target returned %+v, %v", result, err)
+		}
+	})
+}
+
+func TestExplicitRepositoryAttachmentRejectsAmbiguousCoreRegistry(t *testing.T) {
+	testIsolatedSelectionContext(t)
+	target, _ := seedPoisonedTwinRegistry(t)
+	records, problems, err := deployment.ListDeploymentsForDisplay(target.Name)
+	if err != nil || len(problems) != 0 || len(records) != 2 {
+		t.Fatalf("read fixture twin deployments: %v, %v, %v", records, problems, err)
+	}
+	root := t.TempDir()
+	identity := records[0].Identity
+	selector := repositoryAttachment{ApplicationID: identity.ApplicationID, Application: identity.Application, Environment: identity.Environment}
+	result, err := attachRepositoryApplication(testOperatorContext(t.Context()), root, target.Name, selector)
+	if !errors.Is(err, deployment.ErrRegistryConflict) || result.ApplicationID != "" || result.Revision != "" {
+		t.Fatalf("ambiguous attachment returned %+v, %v", result, err)
+	}
+	files, err := os.ReadDir(root)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("attachment modified the checkout: %v, %v", files, err)
+	}
 }
 
 func TestMinimalRepositoryIdentityInitializationAndReadSurfaces(t *testing.T) {

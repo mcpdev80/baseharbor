@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -126,16 +127,16 @@ type PersesPanelPlugin struct {
 	Spec json.RawMessage `json:"spec"`
 }
 
-// PersesQueryWrapper is one Perses query (go/dashboard: Query). The plugin is
-// nested under spec.plugin; the query string and datasource selector live in
-// the plugin spec, matching the v0.55.1 dashboard schema.
+// PersesQueryWrapper is one Perses query (go/dashboard: Query). The plugin
+// sits under spec.plugin and carries the query string and datasource selector
+// in its own spec (persesQueryPluginSpec), matching the v0.55.1 schema.
 type PersesQueryWrapper struct {
 	Kind string          `json:"kind"`
 	Spec PersesQuerySpec `json:"spec"`
 }
 
-// PersesQuerySpec is the spec section of a Perses query. The nested plugin
-// carries the query kind and its plugin spec carries the datasource selector.
+// PersesQuerySpec is the spec section of a Perses query; the nested plugin
+// carries the query kind and its datasource selector.
 type PersesQuerySpec struct {
 	Plugin PersesQueryPlugin `json:"plugin"`
 }
@@ -328,25 +329,9 @@ func persesDashboardVariables(m application.Manifest) []PersesDashboardVariable 
 // (prometheus.go:345). The query references the DEFINED dashboard variables
 // ($application, $env) so the selector carries no undefined placeholder.
 func persesPanelPrometheus() PersesPanel {
-	return PersesPanel{
-		Kind: PersesPanelKind,
-		Spec: PersesPanelSpec{
-			Display: PersesDisplay{Name: "BaseHarbor application up"},
-			Plugin:  PersesPanelPlugin{Kind: PersesPanelPluginStatChart, Spec: mustJSON(map[string]any{})},
-			Queries: []PersesQueryWrapper{{
-				Kind: PersesQueryWrapperTimeSeries,
-				Spec: PersesQuerySpec{
-					Plugin: PersesQueryPlugin{
-						Kind: PersesQueryPrometheus,
-						Spec: persesQueryPluginSpec(
-							`up{job="baseharbor-applications",baseharbor_application="$application",baseharbor_environment="$env"}`,
-							PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "prometheus"},
-						),
-					},
-				},
-			}},
-		},
-	}
+	return persesStatChartPanel("BaseHarbor application up",
+		`up{job="baseharbor-applications",baseharbor_application="$application",baseharbor_environment="$env"}`,
+		PersesDatasourceRef{Kind: PersesDatasourcePrometheus, Name: "prometheus"})
 }
 
 // persesPanelLoki is the BaseHarbor Loki dashboard panel set. It queries the
@@ -391,6 +376,28 @@ func persesPanelTempo() PersesPanel {
 							`{resource.service.namespace="$application" && resource.deployment.environment.name="$env"}`,
 							PersesDatasourceRef{Kind: PersesDatasourceTempo, Name: "tempo"},
 						),
+					},
+				},
+			}},
+		},
+	}
+}
+
+// persesStatChartPanel builds the shared StatChart panel shape of the native
+// dashboard panels: one query whose plugin spec carries the query string and
+// the datasource selector (persesQueryPluginSpec), rendered as JSON.
+func persesStatChartPanel(displayName, query string, datasource PersesDatasourceRef) PersesPanel {
+	return PersesPanel{
+		Kind: PersesPanelKind,
+		Spec: PersesPanelSpec{
+			Display: PersesDisplay{Name: displayName},
+			Plugin:  PersesPanelPlugin{Kind: PersesPanelPluginStatChart, Spec: mustJSON(map[string]any{})},
+			Queries: []PersesQueryWrapper{{
+				Kind: PersesQueryWrapperTimeSeries,
+				Spec: PersesQuerySpec{
+					Plugin: PersesQueryPlugin{
+						Kind: PersesQueryPrometheus,
+						Spec: persesQueryPluginSpec(query, datasource),
 					},
 				},
 			}},
@@ -483,14 +490,6 @@ func backendHasNativeMetricsSignal(backend capability.ProviderKind) bool {
 	return false
 }
 
-// persesDashboardCatalog builds the shipped Perses panel catalog for the pinned
-// release. It contains one entry per real backend (prometheus, loki, tempo)
-// with its real dashboard shape and one explicit UNAVAILABLE entry per database
-// with no native metrics signal (PostgreSQL, MongoDB). No entry ships a
-// fabricated panel or installs an exporter. This is the fixed catalog shape
-// (what ships); the per-target availability VERDICT (available vs unavailable)
-// is derived separately in PersesDashboardAvailability from the resolved
-// manifest signal.
 // persesDashboardCatalog builds the shipped Perses panel catalog for the pinned
 // release against a resolved manifest (application name + environment) so the
 // real-backend dashboards define their dashboard-level Perses variables with
@@ -694,26 +693,39 @@ func persesPanelJSON(entry PersesPanelCatalogEntry) ([]byte, error) {
 	return json.MarshalIndent(entry.Dashboard, "", "  ")
 }
 
-// PersesDashboardAvailability returns the availability verdict of every catalog
-// entry, keyed by catalog key, for the pinned release and the RESOLVED manifest.
-// Each backend answers from its OWN verified native metrics signal (pinned
-// reference catalog); a database with no native metrics signal returns
-// "unavailable" with the reason naming the missing signal. This is the
-// deterministic CLI witness that PostgreSQL/MongoDB remain explicitly
-// unavailable rather than silently omitted, and that a real backend is
-// "available" only when its signal is verified.
-func PersesDashboardAvailability(m application.Manifest) map[string]PersesDashboardAvailabilityEntry {
-	// The catalog shape is fixed (persesDashboardCatalog): three real backends
-	// with their dashboard shape + two databases always UNAVAILABLE. The
-	// per-target VERDICT (available vs unavailable) is derived from the RESOLVED
-	// manifest: a real backend is "available" only when observability is
-	// selected, Perses is pinned, and that backend's OWN native, backend-verified
-	// metrics signal resolves; every other resolved status (including the
-	// empty/absent status of an unselected manifest) reports every entry
-	// unavailable with a concrete reason naming the missing verified signal.
+// PersesDashboardAvailabilityAt returns the availability verdict of every
+// dashboard this package can report for one resolved Target. Observability
+// backends answer from their own verified native signal. The Keycloak identity
+// dashboard has no second catalog definition: it requires both the resolved
+// Perses status to be verified and the same target-bound, non-forgeable witness
+// used by dashboard provisioning. A nil, not_configured or
+// configured_unverified status therefore stays unavailable even when the
+// Keycloak signal itself matches.
+//
+// This convenience form resolves the identity witness itself, but ONLY for a
+// selected, verified Perses surface under an authenticated operator (review PR
+// #1855 MAJOR 2 — see IdentityDashboardWitnessAuthorizedForStatus); any other
+// shape resolves the zero witness without a live query, and ctx bounds the
+// witness's live query. A caller reporting MORE THAN ONE identity-derived face
+// must resolve the witness EXACTLY ONCE per status run and pass that single
+// instance to PersesDashboardAvailabilityWithWitness and
+// IdentityDashboardEligible: the witness carries a live query, so resolving it
+// once per face could observe a state change between the two queries and make
+// the two public fields contradict each other (review PR #1855 MAJOR).
+func PersesDashboardAvailabilityAt(ctx context.Context, m application.Manifest, targetStateRoot, targetName string, persesStatus *capability.PersesStatus) map[string]PersesDashboardAvailabilityEntry {
+	return PersesDashboardAvailabilityWithWitness(m, targetStateRoot, targetName, persesStatus,
+		identityDashboardSelectionWitnessForStatus(ctx, m, targetStateRoot, targetName, persesStatus))
+}
+
+// PersesDashboardAvailabilityWithWitness is PersesDashboardAvailabilityAt with
+// the identity witness supplied by the caller instead of resolved here. Both
+// identity-derived faces of one status run must share the SAME witness
+// instance, so they evaluate one live answer instead of two queries that could
+// disagree (review PR #1855 MAJOR).
+func PersesDashboardAvailabilityWithWitness(m application.Manifest, targetStateRoot, targetName string, persesStatus *capability.PersesStatus, witness capability.IdentitySelectionWitness) map[string]PersesDashboardAvailabilityEntry {
 	shape := persesDashboardCatalog()
 	selected := manifestPersesSelected(m)
-	out := make(map[string]PersesDashboardAvailabilityEntry, len(shape))
+	out := make(map[string]PersesDashboardAvailabilityEntry, len(shape)+1)
 	for key, entry := range shape {
 		if entry.Unavailable {
 			out[key] = PersesDashboardAvailabilityEntry{
@@ -738,6 +750,33 @@ func PersesDashboardAvailability(m application.Manifest) map[string]PersesDashbo
 			Datasource: entry.Datasource,
 			Reason:     reason,
 		}
+	}
+
+	persesVerified := persesStatus != nil && *persesStatus == capability.PersesStatusVerified
+	available := selected && persesVerified && witness.NonForgeableAvailable()
+	reason := ""
+	if !available {
+		switch {
+		case !selected:
+			reason = "BaseHarbor observability management UI is not selected or Perses is not pinned for this target; the identity dashboard is explicitly unavailable and no exporter is installed"
+		case !persesVerified:
+			reason = "BaseHarbor Perses is configured but not verified for this target; the identity dashboard is explicitly unavailable and no exporter is installed"
+		default:
+			reason = "BaseHarbor has no target-bound verified Keycloak identity witness for this deployment; the identity dashboard is explicitly unavailable and no exporter is installed"
+		}
+	}
+	out["keycloak-identity"] = PersesDashboardAvailabilityEntry{
+		Key:        "keycloak-identity",
+		Backend:    string(capability.ProviderKeycloak),
+		Available:  PersesDashboardUnavailable,
+		Datasource: "prometheus",
+		Reason:     reason,
+	}
+	if available {
+		entry := out["keycloak-identity"]
+		entry.Available = PersesDashboardAvailable
+		entry.Reason = ""
+		out["keycloak-identity"] = entry
 	}
 	return out
 }

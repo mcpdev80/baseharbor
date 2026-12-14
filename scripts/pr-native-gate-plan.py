@@ -70,9 +70,17 @@ def plan_native_impact(changed_paths: list[str], coverage: dict,
                        trusted_package_sources: set[str] | None = None,
                        approved_native_additions: dict[str, list[str]] | None = None) -> dict:
     """Resolve native gates after the trusted planner's package-only paths."""
+    validator = load_validator()
+    # Card 0428-429: the qualification signal is verified trusted-base policy
+    # only. Resolve it from the trusted coverage BEFORE additive candidate
+    # merging, so candidate-only content can neither add, remove nor alter the
+    # requested group. Selection depends solely on the trusted base and the
+    # changed paths, never on the PR-head branch name; a requested group joins
+    # the matrix atomically and an invalid signal fails closed without a
+    # partial group.
+    qualification_members = validator.resolve_native_qualification_groups(coverage)
     trusted_package_sources = trusted_package_sources or set()
     native_paths = [path for path in changed_paths if path not in trusted_package_sources]
-    validator = load_validator()
     _, unowned = validator.resolve_covered_gates(native_paths, coverage)
     new_sources = validator.runtime_unowned(unowned)
     if candidate is not None:
@@ -81,7 +89,12 @@ def plan_native_impact(changed_paths: list[str], coverage: dict,
             approved_native_additions=approved_native_additions)
     elif new_sources:
         raise ValueError(validator.unresolved_source_error(new_sources))
-    return resolve_matrix(native_paths, coverage)
+    matrix = resolve_matrix(native_paths, coverage)
+    include = {row["id"]: row["runtime"] for row in matrix["include"]}
+    for member in qualification_members:
+        include[member["id"]] = member["runtime"]
+    return {"include": [{"id": gate_id, "runtime": include[gate_id]}
+                        for gate_id in sorted(include)]}
 
 
 def main() -> int:

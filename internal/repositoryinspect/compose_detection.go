@@ -614,8 +614,8 @@ func composeMongoDBMarker(value string) bool {
 
 // composeMongoDBServerMarker reports whether an image reference selects a
 // MongoDB document database server. Only the final repository name segment is
-// inspected (the part after the last "/") so that org/registry namespaces such
-// as "example/mongo-backup" or "mongo-org/api" never establish server evidence.
+// inspected (the part after the last "/"), so a namespace such as
+// "mongo-org" in "mongo-org/api" never establishes server evidence.
 // Provider evidence must be a bounded repository token in that final segment:
 // "mongo", "mongodb", or a compound built from them with "-" / "_" separators
 // ("mongo-cluster", "mongodb-server", "product-mongo"). Administration clients
@@ -627,15 +627,9 @@ func composeMongoDBMarker(value string) bool {
 // server evidence.
 func composeMongoDBServerMarker(value string) bool {
 	value = strings.ToLower(strings.TrimSpace(value))
-	if composeMongoDBConsumerMarker(value) {
+	finalSegment := value[strings.LastIndex(value, "/")+1:]
+	if composeMongoDBConsumerMarker(finalSegment) {
 		return false
-	}
-	// Only inspect the final repository name segment (after the last "/")
-	// so that "example/mongo-backup:1", "mongo-org/api:1", or
-	// "percona/mongodb_exporter:0.40" do not match on their org/namespace.
-	finalSegment := value
-	if slash := strings.LastIndex(value, "/"); slash >= 0 {
-		finalSegment = value[slash+1:]
 	}
 	for _, token := range strings.FieldsFunc(finalSegment, func(r rune) bool {
 		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.')
@@ -666,6 +660,8 @@ func composeMongoDBConsumerMarker(value string) bool {
 	for _, marker := range []string{
 		"mongo-express", "mongoui", "mongo-web", "mongo-gui", "mongo-ui",
 		"mongo-scraper", "mongo-client", "mongo-tools", "mongo-shell",
+		"mongo-backup", "mongodb-backup", "mongo-exporter", "mongodb-exporter",
+		"mongo_exporter", "mongodb_exporter",
 	} {
 		if strings.Contains(value, marker) {
 			return true

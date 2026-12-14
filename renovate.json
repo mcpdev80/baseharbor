@@ -53,6 +53,17 @@
       "commitMessageExtra": "",
       "semanticCommitType": "chore",
       "semanticCommitScope": "deps"
+    },
+    {
+      "description": "Skip synthetic adoption fixture images",
+      "matchDatasources": ["docker"],
+      "matchFileNames": [
+        "testdata/adoption-parity/compose/compose.yaml",
+        "testdata/adoption-parity/quadlet/api.container",
+        "testdata/adoption-parity/quadlet/worker.container"
+      ],
+      "matchPackageNames": ["example/api", "example/worker"],
+      "enabled": false
     }
   ],
   "lockFileMaintenance": {
@@ -92,9 +103,12 @@
       "managerFilePatterns": [
         "/\\.go$/"
       ],
+      "matchStringsStrategy": "recursive",
       "matchStrings": [
-        "(?:Image|image)\\s*=\\s*\"(?<depName>(?:docker\\.io|quay\\.io|ghcr\\.io)/[^\":\\s]+):(?<currentValue>[^\"\\s@]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\""
+        "(?:Image|image)\\s*=\\s*\"[^\"\\s]+\"",
+        "\"(?<depName>(?:docker\\.io|quay\\.io|ghcr\\.io)/[^\":\\s]+):(?<currentValue>[^\"\\s@]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\""
       ],
+      "autoReplaceStringTemplate": "\"{{{depName}}}:{{{newValue}}}{{#if newDigest}}@{{{newDigest}}}{{/if}}\"",
       "datasourceTemplate": "docker"
     }
   ],

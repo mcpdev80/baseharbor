@@ -27,15 +27,18 @@ func TestKeycloakSignalIDGoldenSingleTokenStable(t *testing.T) {
 
 	projectA := bhruntime.ApplicationProjectName("cluster", "alpha", "prod")
 	projectB := bhruntime.ApplicationProjectName("cluster", "beta", "prod")
-	// These are the exact IDs emitted by baseline 0428-168. Keep them literal:
-	// deriving the expected value from keycloakMetricsSignalID would make this
-	// test self-referential and unable to catch an accidental identity change.
-	goldenA := "keycloak:bh-cluster-alpha-prod"
-	goldenB := "keycloak:bh-cluster-beta-prod"
-	if got := keycloakMetricsSignalID(projectA); got != goldenA {
+	// These are the baseline 0428-168 project identities extended by the
+	// Target-injective "@<target>" suffix (review 20cb0051 P1). Keep them
+	// literal: deriving the expected value from keycloakMetricsSignalID would
+	// make this test self-referential and unable to catch an accidental
+	// identity change. It also proves the common case still lets two distinct
+	// owners coexist.
+	goldenA := "keycloak:bh-cluster-alpha-prod@target"
+	goldenB := "keycloak:bh-cluster-beta-prod@target"
+	if got := keycloakMetricsSignalID(projectA, "target"); got != goldenA {
 		t.Fatalf("baseline 0428-168 ID for alpha changed: got %q, want %q", got, goldenA)
 	}
-	if got := keycloakMetricsSignalID(projectB); got != goldenB {
+	if got := keycloakMetricsSignalID(projectB, "target"); got != goldenB {
 		t.Fatalf("baseline 0428-168 ID for beta changed: got %q, want %q", got, goldenB)
 	}
 	if goldenA == goldenB {

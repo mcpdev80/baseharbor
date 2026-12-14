@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -74,6 +75,36 @@ func TestFullDestroyYesCannotReplacePlanOrDeletionConsent(t *testing.T) {
 		if _, err := os.Stat(root); err != nil {
 			t.Fatalf("consent denial changed ownership: %v", err)
 		}
+	}
+}
+
+func TestInstallationDestroyPreviewSharesPermanentDataLossWarning(t *testing.T) {
+	coreStopFixture(t)
+	target, err := effectiveTarget(testOperatorContext(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := []targetDestroyInventory{{Target: target}}
+	all, err := buildRuntimeDestroyImpact(testOperatorContext(t.Context()), view, []fullDestroyResult{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Effects) != 1 || all.Effects[0].Aspect != "permanent-destruction" {
+		t.Fatalf("installation preview lost its permanent-destruction effect: %+v", all.Effects)
+	}
+	effect := all.Effects[0]
+	if !strings.Contains(effect.After, destroyPermanentDataLossWarning) {
+		t.Fatalf("installation preview omits the shared permanent data-loss warning: %s", effect.After)
+	}
+	if !strings.Contains(effect.After, "also selects application deployments and installation configuration") || !strings.Contains(effect.After, "external application-owned data are preserved") {
+		t.Fatalf("installation preview lost its installation-wide deletion/preservation boundaries: %s", effect.After)
+	}
+	selected, err := buildRuntimeDestroyImpact(testOperatorContext(t.Context()), view, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(selected.Effects[0].After, destroyPermanentDataLossWarning) {
+		t.Fatal("preview without --all conflated installation-wide data loss")
 	}
 }
 
@@ -182,5 +213,10 @@ func TestInstallationDestroyCLIJSONMCPShareScopeAndRejectAmbientConsent(t *testi
 	var plan runtimeDestroyImpact
 	if json.Unmarshal(planData, &plan) != nil || plan.Scope.PlanID != report.Impact.Scope.PlanID {
 		t.Fatalf("CLI/JSON/MCP scope drift: %s", planData)
+	}
+	if len(report.Impact.Effects) != 1 || len(plan.Effects) != 1 ||
+		!strings.Contains(report.Impact.Effects[0].After, destroyPermanentDataLossWarning) ||
+		!strings.Contains(plan.Effects[0].After, destroyPermanentDataLossWarning) {
+		t.Fatalf("CLI/JSON/MCP consent-denial preview lost the shared permanent data-loss warning: %s", planData)
 	}
 }

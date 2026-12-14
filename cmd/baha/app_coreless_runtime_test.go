@@ -150,7 +150,15 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 		t.Fatalf("stale pre-up digest was not refused at candidate consent: %v\n%s", staleErr, staleOut.String())
 	}
 	currentDigest := extractCandidateConfirmDigest(staleOut.String())
-	if currentDigest == "" || currentDigest == confirmDigest || !strings.Contains(staleOut.String(), "Re-run with --confirm-candidate "+currentDigest) {
+	// Assert the EXACT remediation sentence the refusal prompt emits, not a
+	// paraphrase of it: the prompt writes "To proceed, re-run with
+	// --confirm-candidate <digest> to acknowledge this exact submission.", so a
+	// capital-R "Re-run with --confirm-candidate <digest>" substring never
+	// occurs on this path even when the current digest was published correctly.
+	// A nonempty digest that differs from the stale one is still required, and a
+	// wrong or stale digest stays refused by the checks above and below.
+	if currentDigest == "" || currentDigest == confirmDigest ||
+		!strings.Contains(staleOut.String(), "To proceed, re-run with --confirm-candidate "+currentDigest+" to acknowledge this exact submission.") {
 		t.Fatalf("up did not publish a new exact candidate confirmation digest: %s", staleOut.String())
 	}
 	configured, found, err := deployment.FindDeployment(target.Name, m.ApplicationID, m.Environment)

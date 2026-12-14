@@ -383,21 +383,54 @@ class ConservativeFallbackTests(unittest.TestCase):
         self.assertIn('source_format', ci['jobs']['pr_selected_final']['needs'])
 
 
-
-
 class ApprovedSamePRAdvisoryContract(unittest.TestCase):
-    def test_workflow_feeds_the_downloaded_trusted_plan_to_additive_checks(self):
-        workflow = (ROOT.parent / '.github/workflows/ci.yml').read_text()
-        job = workflow.split('  pr_candidate_advisory:\n', 1)[1].split(
-            '\n  candidate_docker_runtime_smoke:', 1)[0]
-        self.assertIn('name: trusted-pr-plan', job)
-        self.assertIn('BASEHARBOR_ADVISORY_TRUSTED_PLAN: pr-plan.json', job)
-        self.assertIn('git show "$BASE_SHA:scripts/$script"', job)
+    def test_exact_native_minima_are_replayed_from_committed_snapshots(self):
+        source = 'internal/application/provider_preferences.go'
+        surfaces = ['source.gate.integration.docker.coreless.lifecycle',
+                    'source.gate.integration.podman.coreless.lifecycle']
+        with tempfile.TemporaryDirectory() as tmp:
+            repository = Path(tmp)
+            scripts = repository / 'scripts'
+            scripts.mkdir()
+            minima = scripts / 'pr-native-source-minima.json'
+            schema = json.loads((ROOT / minima.name).read_text())['schema']
+
+            def git(*args):
+                return subprocess.check_output(
+                    ['git', '-C', tmp, '-c', 'user.name=CI Test',
+                     '-c', 'user.email=ci@example.invalid', *args], text=True).strip()
+
+            def commit_minima(entries):
+                minima.write_text(json.dumps({'schema': schema, 'minima': entries}))
+                git('add', str(minima))
+                git('commit', '-qm', 'Native minima fixture')
+                return git('rev-parse', 'HEAD')
+
+            git('init', '-q')
+            base = commit_minima([])
+            head = commit_minima([{'path': source, 'surfaces': surfaces}])
+            identities = {'target_base_sha': base, 'head_sha': head, 'integration_sha': head}
+            diff = {**identities, 'changes': [{'path': source, 'status': 'modified'}]}
+            plan = {**identities, 'schema': 'baseharbor.pr-gate-plan/v1',
+                    'coverage_status': 'resolved'}
+            path = repository / 'pr-plan.json'
+
+            with patch.dict(os.environ, {'BASE_SHA': base, 'HEAD_SHA': head,
+                                         'INTEGRATION_SHA': head}):
+                path.write_text(json.dumps({**plan, 'approved_native_minima_additions':
+                                            {source: surfaces}}))
+                minima.write_text('The uncommitted file must not affect the result.')
+                self.assertEqual(({}, {source: surfaces}),
+                                 planner.advisory_native_minima(path, diff, {}, repository))
+                path.write_text(json.dumps(plan))
+                with self.assertRaisesRegex(ValueError, 'lacks exact trusted native minima'):
+                    planner.advisory_native_minima(path, diff, {}, repository)
+                path.write_text(json.dumps({**plan, 'approved_native_minima_additions':
+                                            {source: surfaces[:1]}}))
+                with self.assertRaisesRegex(ValueError, 'differ from trusted PR plan'):
+                    planner.advisory_native_minima(path, diff, {}, repository)
 
     def test_advisory_rejects_divergent_trusted_head_before_reading_sources(self):
-        spec = importlib.util.spec_from_file_location('advisory_planner', ROOT / 'pr-gate-plan.py')
-        planner = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(planner)
         fields = {'target_base_sha': 'a' * 40, 'head_sha': 'b' * 40,
                   'integration_sha': 'c' * 40}
         with tempfile.TemporaryDirectory() as tmp:
@@ -406,7 +439,6 @@ class ApprovedSamePRAdvisoryContract(unittest.TestCase):
                                         'schema': 'baseharbor.pr-gate-plan/v1',
                                         'coverage_status': 'resolved'}))
             with self.assertRaisesRegex(ValueError, 'trusted identity mismatch: head_sha'):
-                from unittest.mock import patch
                 with patch.dict(os.environ, {'BASE_SHA': fields['target_base_sha'],
                                              'HEAD_SHA': fields['head_sha'],
                                              'INTEGRATION_SHA': fields['integration_sha']}):

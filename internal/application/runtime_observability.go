@@ -3,7 +3,11 @@ package application
 import (
 	"context"
 	"fmt"
+	"net"
+	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/observability"
@@ -49,10 +53,22 @@ func reconcileManagedRuntimeObservability(m Manifest, project, repositoryRoot st
 	if UsesSharedValkey(m) {
 		valkeyInstances = nil
 	}
+	valkeyEndpoints, err := ValkeyMetricsEndpoints(m, ValkeyMetricsEndpointBindingsForExport(m))
+	if err != nil {
+		return err
+	}
 	if err := reconcileRuntimeProviderObservability(m, project, "postgres", capability.ProviderPostgreSQL, capability.PostgreSQLIntegration, postgresInstances, logsEnabled, tracesEnabled); err != nil {
 		return err
 	}
 	if err := reconcileRuntimeProviderObservability(m, project, "valkey", capability.ProviderValkey, capability.ValkeyIntegration, valkeyInstances, logsEnabled, tracesEnabled); err != nil {
+		return err
+	}
+	// The explicitly configured Valkey-compatible exporter endpoints are their
+	// own runtime component sources (card 0428-183). They are reconciled here,
+	// under their own stable source IDs, so the descriptor's static
+	// Unsupported/VerifyNone declaration stays untouched and a disabled or
+	// absent binding reclaims the source instead of leaving it registered.
+	if err := reconcileValkeyMetricsEndpoints(m, project, valkeyEndpoints); err != nil {
 		return err
 	}
 	if err := reconcileApplicationMetricsSource(m, project); err != nil {
@@ -402,8 +418,12 @@ func reconcileRuntimeProviderObservability(
 			Class:            observability.SourceApplicationProvider,
 			Scope:            capability.ScopeApplication,
 			OwnerApplication: m.Name,
-			Enabled:          enabled,
-			Signals:          signals,
+			RuntimeOwner: observability.ProviderSignalRuntimeOwner{
+				Application: m.Name,
+				Project:     project,
+			},
+			Enabled: enabled,
+			Signals: signals,
 		}); err != nil {
 			return err
 		}
@@ -446,4 +466,264 @@ func VerifyManagedProviderInteractions(ctx context.Context, runtime bhruntime.Ru
 		}
 	}
 	return nil
+}
+
+// Valkey runtime metrics source binding and backend verification (card
+// 0428-183): the deployment/runtime-scoped binding of a Valkey-compatible
+// OpenMetrics endpoint to one managed Valkey instance, and its fail-closed
+// predicate. It never guesses an endpoint and never installs an exporter.
+
+// ValkeyMetricsSourceIDPrefix is the stable registry identity prefix of a bound
+// source. The full "<prefix>:<project>:<instance>" grammar keeps the registry
+// environment filter resolvable, disjoint from the provider IDs.
+const ValkeyMetricsSourceIDPrefix = "valkey-metrics:"
+
+// ValkeyBackendHealthMetric is the declared backend health contract the bound
+// exporter must answer; redis_exporter, the Valkey-compatible exporter,
+// publishes redis_up. Both it and the scrape sample must be fresh and equal to
+// 1; neither alone establishes backend verification.
+const (
+	ValkeyBackendHealthMetric = "redis_up"
+	ValkeyBackendScrapeMetric = "up"
+)
+
+// ValkeyVerificationFreshness is the maximum age of both backend samples; an
+// older sample is stale evidence. ValkeyDefaultMetricsPort and
+// ValkeyDefaultMetricsPath are declared exporter defaults, never derived from
+// the Valkey service name.
+const (
+	ValkeyVerificationFreshness = 2 * time.Minute
+	ValkeyDefaultMetricsPort    = 9121
+	ValkeyDefaultMetricsPath    = "/metrics"
+)
+
+// ValkeyMetricsEndpointEnv binds an operator-provisioned Valkey-compatible
+// exporter endpoint to one concrete managed Valkey instance. It is
+// deployment/operator state, never portable application intent: the manifest's
+// metrics sources are validated against selected workload components and cannot
+// name an external exporter. Grammar, comma-separated per instance:
+//
+//	INSTANCE=SERVICE:PORT[/PATH]
+//
+// An entry naming an unselected instance configures nothing.
+const ValkeyMetricsEndpointEnv = "BASEHARBOR_VALKEY_METRICS_ENDPOINT"
+
+// ValkeyVerificationState is the resolved verification state. The zero value is
+// the fail-closed default: an unresolved verdict never promotes the dashboard.
+type ValkeyVerificationState string
+
+const (
+	// ValkeyVerificationNotConfigured: no enabled source or no explicit binding.
+	ValkeyVerificationNotConfigured ValkeyVerificationState = "not_configured"
+	// ValkeyVerificationConfiguredUnverified: bound, but the collection path,
+	// datasource or evidence is missing, stale, unsuccessful or mismatched.
+	ValkeyVerificationConfiguredUnverified ValkeyVerificationState = "configured_unverified"
+	// ValkeyVerificationVerified: the only state exposing the real dashboard.
+	ValkeyVerificationVerified ValkeyVerificationState = "verified"
+)
+
+// ValkeyMetricsEndpoint is the explicitly configured exporter endpoint of one
+// managed Valkey instance; a partial binding is no binding at all.
+type ValkeyMetricsEndpoint struct {
+	Instance string // the concrete managed Valkey instance served
+	Service  string // the exporter's Compose service, never derived from Instance
+	Port     int    // the exporter's metrics port
+	Path     string // the exporter's absolute OpenMetrics path
+	Network  string // producer network; empty resolves the metrics provider network
+}
+
+// ValkeyMetricsSourceID is the stable registry identity of one bound source.
+func ValkeyMetricsSourceID(project, instance string) string {
+	return ValkeyMetricsSourceIDPrefix + strings.TrimSpace(project) + ":" + strings.TrimSpace(instance)
+}
+
+// SourceID is the stable registry identity of this binding within one runtime
+// project: "<prefix>:<project>:<instance>".
+func (e ValkeyMetricsEndpoint) SourceID(project string) string {
+	return ValkeyMetricsSourceIDPrefix + strings.TrimSpace(project) + ":" + strings.TrimSpace(e.Instance)
+}
+
+// Target is the dialable exporter endpoint of record.
+func (e ValkeyMetricsEndpoint) Target() string {
+	port := e.Port
+	if port <= 0 {
+		port = ValkeyDefaultMetricsPort
+	}
+	return fmt.Sprintf("%s:%d", strings.TrimSpace(e.Service), port)
+}
+
+// CollectionPath is the normalized collection path, or "" when unconfigured.
+func (e ValkeyMetricsEndpoint) CollectionPath() string {
+	path := strings.TrimSpace(e.Path)
+	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?#\r\n\x00") {
+		return ""
+	}
+	return path
+}
+
+// ValkeyMetricsEndpointBindingsForExport resolves the deployment-scoped exporter
+// bindings of the normal runtime configuration, the same resolution the
+// render-time reconciliation uses.
+func ValkeyMetricsEndpointBindingsForExport(m Manifest) []ValkeyMetricsEndpoint {
+	raw := strings.TrimSpace(os.Getenv(ValkeyMetricsEndpointEnv))
+	if raw == "" {
+		return nil
+	}
+	out := make([]ValkeyMetricsEndpoint, 0, 1)
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		instance, address, ok := strings.Cut(item, "=")
+		if !ok || strings.TrimSpace(instance) == "" || strings.TrimSpace(address) == "" {
+			continue
+		}
+		endpoint, err := parseValkeyMetricsEndpoint(strings.TrimSpace(instance), strings.TrimSpace(address))
+		if err != nil {
+			continue
+		}
+		out = append(out, endpoint)
+	}
+	return out
+}
+
+func parseValkeyMetricsEndpoint(instance, address string) (ValkeyMetricsEndpoint, error) {
+	rawPath := ValkeyDefaultMetricsPath
+	if idx := strings.Index(address, "/"); idx >= 0 {
+		rawPath, address = address[idx:], address[:idx]
+	}
+	service, rawPort, err := net.SplitHostPort(address)
+	bad := func(reason string) (ValkeyMetricsEndpoint, error) {
+		return ValkeyMetricsEndpoint{}, fmt.Errorf("valkey metrics endpoint %q: %s", address, reason)
+	}
+	if err != nil {
+		return bad("invalid endpoint")
+	}
+	port, err := strconv.Atoi(rawPort)
+	if err != nil || port < 1 || port > 65535 {
+		return bad("invalid port")
+	}
+	service = strings.TrimSpace(service)
+	if err := validateComposeServiceName(service); err != nil {
+		return bad("invalid service")
+	}
+	path := strings.TrimSpace(rawPath)
+	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?#\r\n\x00") {
+		return bad("invalid path")
+	}
+	return ValkeyMetricsEndpoint{Instance: instance, Service: service, Port: port, Path: path}, nil
+}
+
+// ValkeyMetricsEndpoints resolves the explicitly configured endpoints of a
+// deployment fail-closed: collection enabled, instances selected, and exactly
+// one complete explicit binding per selected instance. A shared-Valkey
+// deployment selects no application instance endpoint: the same
+// UsesSharedValkey clearing valkeyMetricsSourceIDs applies here, so a bound
+// endpoint can never be registered under an ID this deployment could not
+// reclaim again.
+func ValkeyMetricsEndpoints(m Manifest, bindings []ValkeyMetricsEndpoint) ([]ValkeyMetricsEndpoint, error) {
+	policy, err := MetricsPolicy(m)
+	if err != nil {
+		return nil, err
+	}
+	if !policy.Enabled || !policy.Collect[MetricsSourceApplicationProvider] {
+		return nil, nil
+	}
+	instances := ValkeyInstanceNames(m)
+	if UsesSharedValkey(m) {
+		instances = nil
+	}
+	if len(instances) == 0 {
+		return nil, nil
+	}
+	counts := map[string]int{}
+	for _, binding := range bindings {
+		if instance := strings.TrimSpace(binding.Instance); instance != "" {
+			counts[instance]++
+		}
+	}
+	out := make([]ValkeyMetricsEndpoint, 0, len(bindings))
+	for _, instance := range instances {
+		if counts[instance] != 1 {
+			// Absent (not_configured) or ambiguous: neither is a binding.
+			continue
+		}
+		var binding ValkeyMetricsEndpoint
+		for _, candidate := range bindings {
+			if strings.TrimSpace(candidate.Instance) == instance {
+				binding = candidate
+				break
+			}
+		}
+		// A partial binding has no collection path, so nothing is configured.
+		if binding.CollectionPath() == "" {
+			continue
+		}
+		out = append(out, binding)
+	}
+	return out, nil
+}
+
+// ValkeyMetricsRegistration projects one bound endpoint onto the shared runtime
+// component form, registered by the SAME reconciler and policy gate as the rest.
+func ValkeyMetricsRegistration(m Manifest, project string, binding ValkeyMetricsEndpoint) (RuntimeComponentObservability, error) {
+	if binding.CollectionPath() == "" {
+		return RuntimeComponentObservability{}, fmt.Errorf("valkey metrics endpoint for instance %q has no valid collection path", binding.Instance)
+	}
+	network := strings.TrimSpace(binding.Network)
+	if network == "" {
+		network = MetricsProviderNetworkName(m)
+	}
+	return RuntimeComponentObservability{
+		ID:               binding.SourceID(project),
+		Provider:         capability.ProviderValkey,
+		Class:            observability.SourceApplicationProvider,
+		Scope:            capability.ScopeApplication,
+		OwnerApplication: m.Name,
+		MetricsNetwork:   network,
+		MetricsTarget:    binding.Target(),
+		MetricsPath:      binding.CollectionPath(),
+	}, nil
+}
+
+// reconcileValkeyMetricsEndpoints records each bound endpoint and reclaims the
+// ones no longer configured: ReconcileProviderSignals replaces exactly the
+// sources this ID and provider own, so deactivating drops the source.
+func reconcileValkeyMetricsEndpoints(m Manifest, project string, endpoints []ValkeyMetricsEndpoint) error {
+	bound := make(map[string]struct{}, len(endpoints))
+	for _, endpoint := range endpoints {
+		id := endpoint.SourceID(project)
+		bound[id] = struct{}{}
+		registration, err := ValkeyMetricsRegistration(m, project, endpoint)
+		if err != nil {
+			return err
+		}
+		if err := ReconcileRuntimeComponentObservability(m, registration); err != nil {
+			return fmt.Errorf("reconcile valkey metrics endpoint %q: %w", endpoint.Instance, err)
+		}
+	}
+	for _, id := range valkeyMetricsSourceIDs(m, project) {
+		if _, keep := bound[id]; keep {
+			continue
+		}
+		if err := observability.PruneProviderSignals(id, capability.ProviderValkey, observability.SignalMetrics); err != nil {
+			return fmt.Errorf("reclaim valkey metrics source %q: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// valkeyMetricsSourceIDs lists the source IDs this deployment could have bound,
+// so a deactivated binding is reclaimable without scanning for foreign IDs.
+func valkeyMetricsSourceIDs(m Manifest, project string) []string {
+	instances := ValkeyInstanceNames(m)
+	if UsesSharedValkey(m) {
+		instances = nil
+	}
+	out := make([]string, 0, len(instances))
+	for _, instance := range instances {
+		out = append(out, ValkeyMetricsSourceID(project, instance))
+	}
+	return out
 }

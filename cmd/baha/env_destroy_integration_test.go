@@ -15,6 +15,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/delivery"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 )
 
 // TestEnvironmentDestroyNativeLifecycle proves KEEP retires the selected
@@ -123,6 +124,72 @@ func TestEnvironmentDestroyNativeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(providerChangeConsentEnv, string(consent))
+
+	// Card 0428-226: preview consent binds the stop plan computed for the
+	// Target resolved at preview time. Rebind the Target after that preview —
+	// without changing which Target the selection resolves to — so the stop
+	// plan re-resolves to a different PlanID. The captured preview consent must
+	// be rejected stale (stale-impact-consent) BEFORE any destructive effect:
+	// the environment identity and the running workload both survive.
+	configPath, cfgErr := deployment.ConfigPath()
+	if cfgErr != nil {
+		t.Fatalf("resolve protected config owner for target rebind: %v", cfgErr)
+	}
+	originalConfig, readErr := os.ReadFile(configPath)
+	if readErr != nil {
+		t.Fatalf("read protected config owner for target rebind: %v", readErr)
+	}
+	rebound, rebindErr := deployment.LoadConfig()
+	if rebindErr != nil {
+		t.Fatalf("load config for target rebind: %v", rebindErr)
+	}
+	definition, ok := rebound.Targets[target.Name]
+	if !ok {
+		t.Fatalf("target %q missing from config for target rebind", target.Name)
+	}
+	// The Target's deployment-policy binding changes: the same Target stays
+	// selected, resolvable and runtime-identical under Docker and rootless
+	// Podman, but the configuration content the stop-plan digest folds in is
+	// now different. The development preset imposes no admission restriction,
+	// so the probe is runtime-agnostic and inert for the lifecycle. Capture
+	// and restore the exact owner bytes so this probe never leaks a mutated
+	// binding into the real destroy below.
+	reboundDefinition := definition
+	reboundDefinition.DeploymentPolicy = &deployment.TargetDeploymentPolicy{Preset: "development", AllowDirty: true}
+	rebound.Targets[target.Name] = reboundDefinition
+	if err := rebound.Save(); err != nil {
+		t.Fatalf("rebind target for stale-consent probe: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.WriteFile(configPath, originalConfig, 0o600); err != nil {
+			t.Errorf("restore protected config owner after stale-consent probe: %v", err)
+		}
+	})
+	output.Reset()
+	rebindErr = runWithIOAsTestOperator(ctx, []string{"env", "destroy", "prod", "--keep-data", "--yes"}, &output, &output)
+	if rebindErr == nil || machine.Classify(rebindErr).CauseCode != "stale-impact-consent" {
+		t.Fatalf("target rebind after preview must reject the captured consent as stale, got %v\n%s", rebindErr, output.String())
+	}
+	if exists, err := deployment.EnvironmentStateExists(target.Name, "prod"); err != nil || !exists {
+		t.Fatalf("stale-consent rejection must retain the environment identity: exists=%t err=%v", exists, err)
+	}
+	containers, err = runtime.ListRuntimeContainers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stillRunning := false
+	for _, container := range containers {
+		if container.Project == workload.Project {
+			stillRunning = true
+		}
+	}
+	if !stillRunning {
+		t.Fatal("stale-consent rejection must leave the running workload untouched")
+	}
+	if err := os.WriteFile(configPath, originalConfig, 0o600); err != nil {
+		t.Fatalf("restore protected config owner for the real destroy: %v", err)
+	}
+
 	output.Reset()
 	if err := runWithIOAsTestOperator(ctx, []string{"env", "destroy", "prod", "--keep-data", "--yes"}, &output, &output); err != nil {
 		t.Fatalf("native env destroy: %v\n%s", err, output.String())
