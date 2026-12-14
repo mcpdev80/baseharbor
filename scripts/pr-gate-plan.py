@@ -2419,8 +2419,8 @@ def candidate_source_additions(coverage, candidate, unowned, requirements, paths
         native_minima=trusted_native_minima, **kwargs)
 
 
-# Canonical unresolved reason prefixes and the single explicitly approved CLI
-# source exception. The planner's application and CLI catch-alls raise these
+# Canonical unresolved reason prefixes and the explicitly approved CLI
+# source exceptions. The planner's application and CLI catch-alls raise these
 # reasons for production sources the trusted catalog does not own. They may be
 # retired only for a source admitted by the protected exact-PR approval and a
 # complete candidate runtime binding.
@@ -2430,6 +2430,23 @@ CLI_RUNTIME_IMPACT_UNRESOLVED = (
     'CLI runtime impact needs qualified targeted native coverage: ')
 APPROVED_CLI_RUNTIME_PATHS = frozenset({
     'cmd/baha/application_provider_authorization.go',
+})
+ENV_WIZARD_CLI_SOURCES = frozenset({
+    'cmd/baha/app_setup_env.go',
+    'cmd/baha/env_registry_authorization.go',
+    'cmd/baha/env_wizard.go',
+})
+ENV_WIZARD_DATA_GATES = frozenset({
+    'atomic/docker/data-capabilities',
+    'atomic/podman/data-capabilities',
+})
+ENV_WIZARD_DATA_SURFACES = frozenset({
+    'source.gate.atomic.docker.data.capabilities',
+    'source.gate.atomic.podman.data.capabilities',
+})
+ENV_WIZARD_NATIVE_GATES = frozenset({
+    'native/docker/data-capabilities',
+    'native/podman/data-capabilities',
 })
 
 
@@ -2452,8 +2469,8 @@ def approved_lifecycle_reasons(approved_minima, candidate_coverage, coverage,
       (a missing runtime binding keeps the source unresolved).
 
     The application catch-all is eligible only for internal/application paths.
-    The CLI catch-all is eligible only for the exact path authorized by the
-    card decision. Every unrelated reason and missing trusted owner is
+    The CLI catch-all is eligible only for the exact paths authorized by the
+    card decisions. Every unrelated reason and missing trusted owner is
     preserved verbatim.
     """
     validator = _coverage_module()
@@ -2508,6 +2525,11 @@ def approved_lifecycle_reasons(approved_minima, candidate_coverage, coverage,
         if path.startswith('internal/application/'):
             retired.add(APPLICATION_LIFECYCLE_UNRESOLVED + path)
         if path in APPROVED_CLI_RUNTIME_PATHS:
+            retired.add(CLI_RUNTIME_IMPACT_UNRESOLVED + path)
+        if (path in ENV_WIZARD_CLI_SOURCES and changed_statuses[path] == 'added'
+                and set(surfaces) == ENV_WIZARD_DATA_SURFACES
+                and ENV_WIZARD_DATA_GATES <= set(selected)
+                and ENV_WIZARD_NATIVE_GATES <= native):
             retired.add(CLI_RUNTIME_IMPACT_UNRESOLVED + path)
     return retired
 
