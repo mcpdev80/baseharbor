@@ -363,6 +363,14 @@
             "mcp_tool": "baseharbor.app.adopt"
           },
           {
+            "id": "app.attach.inspect",
+            "description": "Resolve an explicit checkout attachment to the owning Core's application identity and applied revision.",
+            "safety": "read_only",
+            "confirmation_required": false,
+            "policy_required": true,
+            "contract_version": "v1"
+          },
+          {
             "id": "app.configure",
             "description": "Configure deployment inputs through shared application initialization.",
             "safety": "mutating",
