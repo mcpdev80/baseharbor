@@ -390,9 +390,10 @@ func appExportFixtureContext(transport string) context.Context {
 		applicationBoundaryOperation("export"))
 }
 
-func appExportTestResolved() resolvedApplication {
+func appExportTestResolved(t *testing.T) resolvedApplication {
+	t.Helper()
 	return resolvedApplication{
-		Target: deployment.ResolvedTarget{Name: "export-target"},
+		Target: configureTestTarget(t),
 		Manifest: application.Manifest{
 			Version: 1, ApplicationID: "11111111-1111-4111-8111-111111111111",
 			Name: "mailflow", Environment: "dev", Services: application.Services{Secrets: true},
@@ -414,7 +415,7 @@ func TestAppExportManagedSecretsAuthorizedSelectionProducesEncryptedEntry(t *tes
 	outputPath := filepath.Join(t.TempDir(), "managed-export.bhexport")
 	var out bytes.Buffer
 	factory := func(context.Context, resolvedApplication) (appExportSecretReader, error) { return reader, nil }
-	if err := executeResolvedApplicationExport(appExportAuthorizedTestContext(), appExportTestResolved(), []string{"secrets/openbao"}, outputPath, passwordPath, &out, factory); err != nil {
+	if err := executeResolvedApplicationExport(appExportAuthorizedTestContext(), appExportTestResolved(t), []string{"secrets/openbao"}, outputPath, passwordPath, &out, factory); err != nil {
 		t.Fatalf("authorized managed-secret export failed: %v", err)
 	}
 	data, err := os.ReadFile(outputPath)
@@ -457,10 +458,14 @@ func TestAppExportManagedSecretBackendErrorsAreRedacted(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			factory := func(context.Context, resolvedApplication) (appExportSecretReader, error) { return reader, nil }
-			err := executeResolvedApplicationExport(appExportAuthorizedTestContext(), appExportTestResolved(), []string{"secrets/openbao"}, filepath.Join(t.TempDir(), "export.bhexport"), passwordPath, &out, factory)
-			if err == nil {
-				t.Fatal("managed secret backend error was accepted")
+			factoryCalled := false
+			factory := func(context.Context, resolvedApplication) (appExportSecretReader, error) {
+				factoryCalled = true
+				return reader, nil
+			}
+			err := executeResolvedApplicationExport(appExportAuthorizedTestContext(), appExportTestResolved(t), []string{"secrets/openbao"}, filepath.Join(t.TempDir(), "export.bhexport"), passwordPath, &out, factory)
+			if err == nil || !factoryCalled {
+				t.Fatal("expected a failure from the managed secret backend")
 			}
 			if strings.Contains(err.Error()+out.String(), sentinel) {
 				t.Fatalf("managed secret backend error leaked detail %q: %v", sentinel, err)

@@ -17,8 +17,9 @@ type ApplicationSecretBackup struct {
 }
 
 type ApplicationSecretBackupEntry struct {
-	Key   string
-	Value []byte
+	Key      string
+	Value    []byte
+	Category string `json:",omitempty"`
 }
 
 func ExportApplicationSecrets(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string) (ApplicationSecretBackup, error) {
@@ -34,11 +35,11 @@ func ExportApplicationSecrets(ctx context.Context, executor Executor, files bhru
 	}
 	backup := ApplicationSecretBackup{Identity: identity, Secrets: make([]ApplicationSecretBackupEntry, 0, len(keys))}
 	for _, key := range keys {
-		value, err := GetApplicationSecret(ctx, executor, files, identity, credentialsPath, key)
+		document, err := getApplicationSecretDocument(ctx, executor, files, identity, credentialsPath, key)
 		if err != nil {
 			return ApplicationSecretBackup{}, fmt.Errorf("export application secret %s: %w", key, err)
 		}
-		backup.Secrets = append(backup.Secrets, ApplicationSecretBackupEntry{Key: key, Value: append([]byte(nil), value...)})
+		backup.Secrets = append(backup.Secrets, ApplicationSecretBackupEntry{Key: key, Value: []byte(document.Value), Category: document.Category})
 	}
 	return backup, nil
 }
@@ -68,15 +69,15 @@ func RestoreApplicationSecrets(ctx context.Context, executor Executor, files bhr
 		}
 	}
 	for _, entry := range backup.Secrets {
-		if err := SetApplicationSecret(ctx, executor, files, identity, credentialsPath, entry.Key, entry.Value); err != nil {
+		if err := SetApplicationSecretWithCategory(ctx, executor, files, identity, credentialsPath, entry.Key, entry.Value, entry.Category); err != nil {
 			rollback()
 			return fmt.Errorf("restore application secret %s: %w", entry.Key, err)
 		}
 		created = append(created, entry.Key)
 	}
 	for _, entry := range backup.Secrets {
-		value, err := GetApplicationSecret(ctx, executor, files, identity, credentialsPath, entry.Key)
-		if err != nil || !bytes.Equal(value, entry.Value) {
+		document, err := getApplicationSecretDocument(ctx, executor, files, identity, credentialsPath, entry.Key)
+		if err != nil || !bytes.Equal([]byte(document.Value), entry.Value) || document.Category != entry.Category {
 			rollback()
 			return fmt.Errorf("verify restored application secret %s failed", entry.Key)
 		}
@@ -100,11 +101,8 @@ func validateApplicationSecretBackup(backup ApplicationSecretBackup) error {
 			return fmt.Errorf("duplicate application secret backup key %q", entry.Key)
 		}
 		seen[entry.Key] = struct{}{}
-		if len(entry.Value) == 0 {
-			return fmt.Errorf("application secret backup key %q has an empty value", entry.Key)
-		}
-		if len(entry.Value) > maxApplicationSecretBytes {
-			return fmt.Errorf("application secret backup key %q exceeds maximum size", entry.Key)
+		if err := validateApplicationSecretPayload(entry.Value, entry.Category); err != nil {
+			return fmt.Errorf("application secret backup key %q: %w", entry.Key, err)
 		}
 	}
 	return nil
