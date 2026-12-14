@@ -4222,7 +4222,7 @@
       "id": "atomic/docker/team-authority",
       "runtime": "docker",
       "class": "runtime",
-      "scope": "release",
+      "scope": "release-only",
       "covers": [
         "gate.team-authority"
       ],
@@ -4693,7 +4693,7 @@
       "id": "atomic/podman/team-authority",
       "runtime": "podman",
       "class": "runtime",
-      "scope": "release",
+      "scope": "release-only",
       "covers": [
         "gate.team-authority"
       ],

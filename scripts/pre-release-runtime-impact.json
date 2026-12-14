@@ -577,7 +577,7 @@
       },
       {
         "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",
-        "to_blob": "a172c6f6a0eb87543e67ab300542670469371123",
+        "to_blob": "d6f328e353354ff410a05b17cf84ff2f39ab0ffe",
         "gates": [
           "atomic/docker/failure",
           "atomic/docker/full-destroy",
