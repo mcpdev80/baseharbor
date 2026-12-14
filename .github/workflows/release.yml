@@ -36,7 +36,7 @@ jobs:
         sha="$(git rev-parse "$tag^{commit}")"
         # A squash promotion changes the commit SHA. Its source tree and the
         # exact merged PR identity are verified against qualification below.
-        git show "$sha:CHANGELOG.md" | grep -Fq "## [${tag#v}]"
+        git show "$sha:CHANGELOG.md" | grep -F "## [${tag#v}]" >/dev/null
         git cat-file -e "$sha:docs/releases/$tag.md"
         demo=""
         if git cat-file -e "$sha:docs/releases/$tag.demo-ref" 2>/dev/null; then
@@ -279,15 +279,19 @@ jobs:
           latest="$(printf '%s\n' "$stable" "$TAG" | sort -Vr | sed -n '1p')"
           if [[ "$TAG" == "$latest" ]]; then flags=(--latest); fi
         fi
-        if gh release view "$TAG" >/dev/null 2>&1; then
-          target="$RUNNER_TEMP/published-release"
-          gh release download "$TAG" --pattern 'baseharbor_linux_*.tar.gz' --pattern checksums.txt --dir "$target"
-          cmp dist/checksums.txt "$target/checksums.txt"
-          (cd "$target" && sha256sum --strict -c checksums.txt)
-        else
+        if ! gh release view "$TAG" >/dev/null 2>&1; then
           gh release create "$TAG" dist/baseharbor_linux_amd64.tar.gz dist/baseharbor_linux_arm64.tar.gz dist/checksums.txt \
             --verify-tag --title "BaseHarbor $TAG" --notes-file "docs/releases/$TAG.md" "${flags[@]}"
         fi
+        prerelease=false
+        if [[ "$TAG" == *-* ]]; then prerelease=true; fi
+        gh release view "$TAG" --json tagName,isDraft,isPrerelease \
+          | jq -e --arg tag "$TAG" --argjson prerelease "$prerelease" \
+            '.tagName == $tag and .isDraft == false and .isPrerelease == $prerelease' >/dev/null
+        target="$RUNNER_TEMP/published-release"
+        gh release download "$TAG" --pattern 'baseharbor_linux_*.tar.gz' --pattern checksums.txt --dir "$target"
+        cmp dist/checksums.txt "$target/checksums.txt"
+        (cd "$target" && sha256sum --strict -c checksums.txt)
     - name: Advance stable runtime image aliases
       if: ${{ !contains(needs.tag.outputs.tag, '-') }}
       env:

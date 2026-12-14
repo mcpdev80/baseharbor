@@ -139,6 +139,72 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         self.source = pathlib.Path(__file__).resolve().parents[1]
         self.jobs = yaml.safe_load((self.source / '.github/workflows/pre-release.yml').read_text())['jobs']
 
+    def test_publication_tag_guard_reads_the_complete_changelog(self):
+        release = yaml.safe_load((self.source / '.github/workflows/release.yml').read_text())
+        guard = next(step['run'] for step in release['jobs']['tag']['steps'] if step.get('id') == 'tag')
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            output = root / 'outputs'
+            subprocess.run(['git', 'init', '-q', directory], check=True)
+            subprocess.run(['git', 'remote', 'add', 'origin', directory], cwd=root, check=True)
+            notes = root / 'docs' / 'releases'
+            notes.mkdir(parents=True)
+            (notes / 'v0.4.28.md').write_text('release notes\n')
+            (notes / 'v0.4.28.demo-ref').write_text('a' * 40 + '\n')
+            env = {**os.environ, 'INPUT_TAG': 'v0.4.28', 'GITHUB_OUTPUT': str(output)}
+            for heading in ('## [0.4.28]', '## [0.4.27]'):
+                with self.subTest(heading=heading):
+                    (root / 'CHANGELOG.md').write_text(heading + '\n' + 'Long changelog entry.\n' * 12000)
+                    subprocess.run(['git', 'add', 'CHANGELOG.md', 'docs'], cwd=root, check=True)
+                    subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                    'commit', '-qm', heading], cwd=root, check=True)
+                    subprocess.run(['git', 'tag', '-f', 'v0.4.28'], cwd=root, check=True, capture_output=True)
+                    result = subprocess.run(['bash', '-c', guard], cwd=root, env=env, capture_output=True)
+                    self.assertEqual(result.returncode == 0, heading == '## [0.4.28]', result.stderr)
+
+    def test_new_publication_verifies_public_assets_against_qualified_archives(self):
+        release = yaml.safe_load((self.source / '.github/workflows/release.yml').read_text())
+        script = next(step['run'] for step in release['jobs']['release']['steps']
+                      if step.get('name') == 'Publish the qualified release')
+        fake_gh = """
+gh() {
+    case "$1 $2" in
+      'api --paginate') printf '%s\n' '[]' ;;
+      'release view')
+        test -f "$RUNNER_TEMP/created" || return 1
+        printf '{"tagName":"v0.4.28","isDraft":%s,"isPrerelease":false}\n' "$DRAFT" ;;
+      'release create') touch "$RUNNER_TEMP/created" ;;
+      'release download')
+        mkdir -p "${@: -1}"
+        cp dist/* "${@: -1}"
+        if [ "$CORRUPT" = true ]; then
+            printf 'corrupted' > "${@: -1}/baseharbor_linux_arm64.tar.gz"
+        fi ;;
+      *) return 1 ;;
+    esac
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for initial, draft, corrupt, expected in (
+                    (False, False, False, True), (False, False, True, False),
+                    (True, False, False, True), (True, True, False, False)):
+                with self.subTest(existing=initial, draft=draft, corrupt=corrupt):
+                    case = pathlib.Path(tempfile.mkdtemp(dir=root))
+                    dist = case / 'dist'
+                    dist.mkdir()
+                    names = ['baseharbor_linux_amd64.tar.gz', 'baseharbor_linux_arm64.tar.gz']
+                    for name in names:
+                        (dist / name).write_bytes(name.encode())
+                    (dist / 'checksums.txt').write_bytes(subprocess.check_output(['sha256sum', *names], cwd=dist))
+                    if initial:
+                        (case / 'created').touch()
+                    env = {**os.environ, 'TAG': 'v0.4.28', 'RUNNER_TEMP': str(case),
+                           'GITHUB_REPOSITORY': 'owner/project', 'DRAFT': str(draft).lower(),
+                           'CORRUPT': str(corrupt).lower()}
+                    result = subprocess.run(['bash', '-c', fake_gh + script], cwd=case, env=env, capture_output=True)
+                    self.assertEqual(result.returncode == 0, expected, result.stderr)
+
     def test_final_check_waits_for_every_required_test_job(self):
         requirements = json.loads((self.source / 'scripts/release-requirements.json').read_text())['gates']
         producers = {job for gate in requirements if 'v0.4.26' in gate['required_for'] for job in gate['jobs']}
