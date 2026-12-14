@@ -59,6 +59,9 @@ jobs:
       run_id: ${{ steps.qualified.outputs.run_id }}
       archives: ${{ steps.qualified.outputs.archives }}
       runtime: ${{ steps.qualified.outputs.runtime }}
+      runtime_index: ${{ steps.qualified.outputs.runtime_index }}
+      integration: ${{ steps.qualified.outputs.integration }}
+      promotion_pr: ${{ steps.qualified.outputs.promotion_pr }}
       candidate: ${{ steps.qualified.outputs.candidate }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -116,10 +119,12 @@ jobs:
           manifest="$RUNNER_TEMP/qualification-$id/qualified-release.json"
           if jq -e --arg tag "$TAG" --arg head "$head" --arg tree "$tree" --arg demo "$DEMO" --arg pr "$number" --arg target "$target" \
             '.tag == $tag and .candidate == $head and .tree == $tree and .demo == $demo and .pr == $pr and .target == $target
-              and (.archives | test("^[0-9a-f]{64}$")) and (.runtime | test("^[0-9a-f]{64}$"))' \
+              and (.archives | test("^[0-9a-f]{64}$")) and (.runtime | test("^[0-9a-f]{64}$"))
+              and (.runtime_index | test("^sha256:[0-9a-f]{64}$")) and (.integration | test("^[0-9a-f]{40}$"))' \
             "$manifest" >/dev/null; then
-            printf 'run_id=%s\narchives=%s\nruntime=%s\ncandidate=%s\n' "$id" \
-              "$(jq -er .archives "$manifest")" "$(jq -er .runtime "$manifest")" "$head" >> "$GITHUB_OUTPUT"
+            printf 'run_id=%s\narchives=%s\nruntime=%s\nruntime_index=%s\nintegration=%s\npromotion_pr=%s\ncandidate=%s\n' \
+              "$id" "$(jq -er .archives "$manifest")" "$(jq -er .runtime "$manifest")" \
+              "$(jq -er .runtime_index "$manifest")" "$(jq -er .integration "$manifest")" "$number" "$head" >> "$GITHUB_OUTPUT"
             exit 0
           fi
         done
@@ -156,6 +161,7 @@ jobs:
         [[ "$RUN_ID" =~ ^[0-9]+$ ]]
         gh run download "$RUN_ID" --name "release-archives-$TAG" --dir dist
         gh run download "$RUN_ID" --name "release-runtime-$TAG" --dir "$RUNNER_TEMP/qualified-runtime"
+        gh run download "$RUN_ID" --name "release-runtime-attestation-$TAG" --dir "$RUNNER_TEMP/qualified-runtime"
         printf '%s  %s\n' "$ARCHIVES" dist/checksums.txt \
           "$RUNTIME" "$RUNNER_TEMP/qualified-runtime/release-runtime.oci.tar" | sha256sum --strict -c -
         (cd dist && sha256sum --strict -c checksums.txt)
@@ -165,11 +171,13 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         TAG: ${{ needs.tag.outputs.tag }}
         CANDIDATE: ${{ needs.checks.outputs.candidate }}
+        RUNTIME_INDEX: ${{ needs.checks.outputs.runtime_index }}
+        QUALIFIED_INTEGRATION: ${{ needs.checks.outputs.integration }}
+        PROMOTION_PR: ${{ needs.checks.outputs.promotion_pr }}
       run: |
         set -euo pipefail
         sudo apt-get update -qq
         sudo apt-get install -y -qq skopeo
-        printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
         archive="oci-archive:$RUNNER_TEMP/qualified-runtime/release-runtime.oci.tar"
         image="ghcr.io/$GITHUB_REPOSITORY-runtime"
         version="${TAG#v}"
@@ -177,7 +185,15 @@ jobs:
         jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]' \
           "$RUNNER_TEMP/qualified-image" >/dev/null
         qualified="$(sha256sum "$RUNNER_TEMP/qualified-image" | cut -d' ' -f1)"
-        [[ "$qualified" =~ ^[0-9a-f]{64}$ && "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+        [[ "$qualified" =~ ^[0-9a-f]{64}$ && "$CANDIDATE" =~ ^[0-9a-f]{40}$ &&
+           "$QUALIFIED_INTEGRATION" =~ ^[0-9a-f]{40}$ && "$PROMOTION_PR" =~ ^[0-9]+$ ]]
+        test "sha256:$qualified" = "$RUNTIME_INDEX"
+        gh attestation verify "$RUNNER_TEMP/qualified-image" \
+          --repo "$GITHUB_REPOSITORY" --bundle "$RUNNER_TEMP/qualified-runtime/runtime-index-attestation.jsonl" \
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/pre-release.yml" \
+          --source-ref "refs/pull/$PROMOTION_PR/merge" --source-digest "$QUALIFIED_INTEGRATION" --format json \
+          | jq -e 'length == 1' > /dev/null
+        printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
         if skopeo inspect --raw "docker://$image:$version" \
           > "$RUNNER_TEMP/versioned-image" 2>"$RUNNER_TEMP/versioned-image-error"; then
           test "$(sha256sum "$RUNNER_TEMP/versioned-image" | cut -d' ' -f1)" = "$qualified"
@@ -204,8 +220,7 @@ jobs:
         while IFS=$'\t' read -r arch digest; do
           # The indexed platform manifest digest must resolve in the registry.
           skopeo inspect --raw "docker://$image@$digest" > "$RUNNER_TEMP/$arch-manifest"
-          config="$(jq -er .config.digest "$RUNNER_TEMP/$arch-manifest")"
-          skopeo inspect --config --format raw "docker://$image@$config" > "$RUNNER_TEMP/$arch-config"
+          skopeo inspect --config "docker://$image@$digest" > "$RUNNER_TEMP/$arch-config"
           revision="$(jq -r '.config.Labels."org.opencontainers.image.revision" // empty' "$RUNNER_TEMP/$arch-config")"
           test "$revision" = "$CANDIDATE" || {
             echo "Published OCI revision label for linux/$arch is '$revision', expected candidate $CANDIDATE" >&2
@@ -236,23 +251,10 @@ jobs:
         # be this repository's release workflow and the signed subject digest
         # must be the qualified digest just preserved above. Fail closed on a
         # missing, ambiguous or mismatched attestation identity.
-        gh attestation verify "oci://ghcr.io/$GITHUB_REPOSITORY-runtime" \
-          --digest "$DIGEST" \
+        gh attestation verify "oci://ghcr.io/$GITHUB_REPOSITORY-runtime@$DIGEST" \
           --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
-          --repo "$GITHUB_REPOSITORY" \
-          > "$RUNNER_TEMP/runtime-attestation.json"
-        python3 - "$RUNNER_TEMP/runtime-attestation.json" "$DIGEST" <<'PY'
-        import json, re, sys
-        report, digest = json.load(open(sys.argv[1])), sys.argv[2]
-        entries = report if isinstance(report, list) else [report]
-        matched = [entry for entry in entries
-                   if entry.get('verificationResult') == 'verified'
-                   and digest in json.dumps(entry.get('verificationSummary') or {})]
-        if len(matched) != 1:
-            raise SystemExit(
-                'Expected exactly one verified runtime attestation for %s, got %d.'
-                % (digest, len(matched)))
-        PY
+          --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --format json \
+          | jq -e 'length == 1' > /dev/null
     - name: Attest the release archives
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:

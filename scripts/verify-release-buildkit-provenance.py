@@ -30,10 +30,13 @@ def verify(archive, commit):
             raise ValueError('OCI JSON digest mismatch')
         return json.loads(data)
 
-    layout = json.loads(read('index.json'))
-    descriptors = layout['manifests']
-    if len(descriptors) == 1 and 'index' in descriptors[0].get('mediaType', ''):
-        descriptors = blob(descriptors[0]['digest'])['manifests']
+    layout_bytes = read('index.json')
+    descriptors = json.loads(layout_bytes)['manifests']
+    index_digest = 'sha256:' + hashlib.sha256(layout_bytes).hexdigest()
+    if (len(descriptors) == 1 and
+            descriptors[0].get('mediaType') == 'application/vnd.oci.image.index.v1+json'):
+        index_digest = descriptors[0]['digest']
+        descriptors = blob(index_digest)['manifests']
     runtime = {}
     architectures = set()
     for descriptor in descriptors:
@@ -85,7 +88,10 @@ def verify(archive, commit):
             verified[target] = runtime[target]
     if set(verified) != set(runtime):
         raise ValueError('missing platform BuildKit provenance')
-    return {arch: digest for digest, arch in sorted(verified.items())}
+    return {
+        'index_digest': index_digest,
+        'platforms': {arch: digest for digest, arch in sorted(verified.items())},
+    }
 
 
 def main():
