@@ -2152,6 +2152,26 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
 
 
 class RenovateConfigMappingTests(unittest.TestCase):
+    def test_only_adoption_parity_placeholder_images_are_excluded(self):
+        config = json.loads((ROOT.parent / 'renovate.json').read_text())
+        self.assertNotIn('ignorePaths', config)
+        disabled_rules = [rule for rule in config['packageRules']
+                          if rule.get('enabled') is False]
+        self.assertEqual(1, len(disabled_rules))
+        rule = disabled_rules[0]
+        self.assertEqual(['docker'], rule['matchDatasources'])
+        self.assertEqual(['example/api', 'example/worker'], rule['matchPackageNames'])
+        self.assertEqual([
+            'testdata/adoption-parity/compose/compose.yaml',
+            'testdata/adoption-parity/quadlet/api.container',
+            'testdata/adoption-parity/quadlet/worker.container',
+        ], rule['matchFileNames'])
+
+        compose = (ROOT.parent / rule['matchFileNames'][0]).read_text()
+        for image in ('postgres:17', 'valkey/valkey:8', 'quay.io/minio/minio:latest'):
+            with self.subTest(image=image):
+                self.assertIn(f'image: {image}', compose)
+
     def test_renovate_json_resolves_as_dependency_automation_config(self):
         # 0428-006: renovate.json and .github/renovate-global.json are
         # dependency-automation config, not product or gate source. They must
