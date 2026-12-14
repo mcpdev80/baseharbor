@@ -1702,11 +1702,11 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
       with:
-        go-version: 1.27.2
+        go-version: 1.27.4
         cache: false
-    - uses: actions/setup-node@v6
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
       with:
-        node-version: 24.14.0
+        node-version: 26.13.1
     - name: Install exact consumer dependencies
       run: npm ci --no-audit --no-fund
     - name: Check browser candidate source and fixture syntax
@@ -1919,11 +1919,11 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
       with:
-        go-version: 1.27.2
+        go-version: 1.27.4
         cache: false
-    - uses: actions/setup-node@v6
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
       with:
-        node-version: 24.14.0
+        node-version: 26.13.1
     - name: Install exact consumer dependencies
       run: npm ci --no-audit --no-fund
     - name: Check browser candidate source and fixture syntax
@@ -2136,11 +2136,11 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
       with:
-        go-version: 1.27.2
+        go-version: 1.27.4
         cache: false
-    - uses: actions/setup-node@v6
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
       with:
-        node-version: 24.14.0
+        node-version: 26.13.1
     - name: Install exact consumer dependencies
       run: npm ci --no-audit --no-fund
     - name: Check browser candidate source and fixture syntax
