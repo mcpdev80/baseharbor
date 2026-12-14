@@ -127,6 +127,9 @@ type PersesRelease struct {
 	// PrometheusPluginVersion is the pinned Prometheus datasource plugin
 	// version shipped in the selected candidate.
 	PrometheusPluginVersion string
+	// LokiPluginVersion is the pinned Loki datasource plugin version shipped in
+	// the selected candidate.
+	LokiPluginVersion string
 	// AuthenticationClass is the effective auth class this surface reports when
 	// Perses is selected. It maps to exactly one of the management
 	// authentication class strings below; it defaults to unsupported until
@@ -147,7 +150,8 @@ const (
 var PersesDefaultRelease = PersesRelease{
 	Version:                 "v0.55.1",
 	Image:                   "persesdev/perses:v0.55.1",
-	PrometheusPluginVersion: "v0.6.0",
+	PrometheusPluginVersion: "v0.59.1",
+	LokiPluginVersion:       "v0.7.1",
 	AuthenticationClass:     persesAuthUnsupported,
 }
 

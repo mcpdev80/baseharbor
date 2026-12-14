@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -671,6 +672,28 @@ func TestPersesRuntimeSmokeDockerIsolated(t *testing.T) {
 	body := fetchPersesHTTPS(t, ctx, hostPort, files.Dir)
 	if !strings.Contains(body, "BarChart") && !strings.Contains(body, "Dashboard") && !strings.Contains(body, "panels") {
 		t.Fatalf("Perses GET /api/v1/plugins must report the shipped UI plugin after extraction, got body:\n%s", body)
+	}
+	var modules []struct {
+		Metadata struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(body), &modules); err != nil {
+		t.Fatalf("decode the loaded Perses modules: %v", err)
+	}
+	loaded := make(map[string]string, len(modules))
+	for _, module := range modules {
+		loaded[module.Metadata.Name] = strings.TrimPrefix(module.Metadata.Version, "v")
+	}
+	release := capability.PersesDefaultRelease
+	for name, version := range map[string]string{
+		"Loki":       release.LokiPluginVersion,
+		"Prometheus": release.PrometheusPluginVersion,
+	} {
+		if got := loaded[name]; got == "" || got != strings.TrimPrefix(version, "v") {
+			t.Errorf("loaded Perses module %s version = %q, want %q", name, got, version)
+		}
 	}
 }
 
