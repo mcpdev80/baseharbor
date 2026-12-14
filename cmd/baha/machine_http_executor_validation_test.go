@@ -152,6 +152,9 @@ func TestHTTPExplicitRepositoryAttachmentUsesAuthorizedApplicationIdentity(t *te
 	}
 	assertAttachment("updated-revision-a", "second-revision", principalA)
 	assertAttachment("updated-revision-b", "second-revision", principalB)
+	if response := attach("updated-revision-a", scope, input, principalB); response.Code != http.StatusBadRequest {
+		t.Fatalf("a request key already bound to another actor returned %d", response.Code)
+	}
 	foreign := readExecution(attach("tenant-mismatch", scope, input, &foreignDevice), &foreignDevice)
 	if foreign.State != machine.ExecutionFailed || foreign.Error == nil || foreign.Error.Code != machine.ErrorPolicyDenied {
 		t.Fatalf("foreign workstation tenant accepted: %+v", foreign)

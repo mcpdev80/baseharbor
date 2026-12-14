@@ -366,7 +366,10 @@ func readNativeWorkstationAttachment(t *testing.T, ctx context.Context, selector
 		t.Fatal(err)
 	}
 	scope := machine.OperationContext{Application: selector.ApplicationID, Environment: selector.Environment, Target: target.Name}
-	execution, err := core.requestMachineExecution(ctx, "app.attach.inspect", scope, payload, "native-onboarding-explicit-attachment")
+	// Each subtest makes a new request under its own enrolled workstation.
+	// The Core binds an accepted idempotency key to the original actor.
+	requestKey := "native-onboarding-explicit-attachment-" + t.Name()
+	execution, err := core.requestMachineExecution(ctx, "app.attach.inspect", scope, payload, requestKey)
 	if err != nil {
 		t.Fatal(err)
 	}
