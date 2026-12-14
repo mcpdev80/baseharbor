@@ -2436,7 +2436,11 @@ UNIFIED_CLI_ADMITTED_SOURCES = {
     'cmd/baha/mcp_environment_destroy.go',
     'cmd/baha/unified_cli.go',
 }
-UNIFIED_CLI_PATCH_DIGEST = 'cb5bf4e2150578095e493fc1b153f2aae5c5dc5254019789ed0d166686706b4b'
+UNIFIED_CLI_PATCH_DIGESTS = frozenset({
+    'cb5bf4e2150578095e493fc1b153f2aae5c5dc5254019789ed0d166686706b4b',
+    # The same CLI change applied to the catalog with the trusted HA gates.
+    '7aaf4b681ee5d8ba1b0c7d7c71e12dd9267153542acf67419313e47c11e4cc6b',
+})
 UNIFIED_CLI_REFERENCE_DOCS = {
     'docs/de/reference/cli-machine-coverage.md',
     'docs/de/reference/mcp.md',
@@ -2619,7 +2623,7 @@ def exact_unified_cli_patch(diff, approved_additions, repository):
              '-O/dev/null', *identifiers, '--'], stderr=subprocess.DEVNULL)
     except (OSError, subprocess.CalledProcessError):
         return False
-    return hashlib.sha256(entries).hexdigest() == UNIFIED_CLI_PATCH_DIGEST
+    return hashlib.sha256(entries).hexdigest() in UNIFIED_CLI_PATCH_DIGESTS
 
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
