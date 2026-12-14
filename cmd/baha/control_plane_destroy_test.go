@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -116,6 +119,34 @@ func TestSelectedCoreDestroyPreservesDataSiblingAndOwnersAndAllowsRetry(t *testi
 	}
 }
 
+func TestSelectedCoreDestroyDeleteDataPreviewSharesPermanentDataLossWarning(t *testing.T) {
+	coreStopFixture(t)
+	deleted, err := buildSelectedCoreDestroyPlan(withSelectedCoreDataDeletion(testOperatorContext(t.Context()), true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deleted.Impact.Effects) != 1 {
+		t.Fatalf("selected-Core destroy must expose exactly one effect: %+v", deleted.Impact.Effects)
+	}
+	effect := deleted.Impact.Effects[0]
+	if effect.Aspect != "selected-core-destroy" || !strings.Contains(effect.After, destroyPermanentDataLossWarning) {
+		t.Fatalf("delete-data preview omits the shared permanent data-loss warning: %+v", effect)
+	}
+	if !strings.Contains(effect.After, "explicitly selected owned Core volumes") || !strings.Contains(effect.After, "External application-owned data and operator-held recovery material remain preserved") {
+		t.Fatalf("delete-data preview lost its deletion/preservation boundaries: %s", effect.After)
+	}
+	if deleted.Impact.Scope.Destructive != true {
+		t.Fatal("delete-data preview is no longer destructive")
+	}
+	kept, err := buildSelectedCoreDestroyPlan(withSelectedCoreDataDeletion(testOperatorContext(t.Context()), false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Impact.Scope.Destructive || strings.Contains(kept.Impact.Effects[0].After, destroyPermanentDataLossWarning) {
+		t.Fatal("preview without delete-data conflated runtime and data destruction")
+	}
+}
+
 func TestSelectedCoreDeleteDataRequiresFreshIndependentConsent(t *testing.T) {
 	p, _ := coreDestroyFakeFixture(t, false)
 	deleted, err := buildSelectedCoreDestroyPlan(withSelectedCoreDataDeletion(testOperatorContext(t.Context()), true))
@@ -123,8 +154,20 @@ func TestSelectedCoreDeleteDataRequiresFreshIndependentConsent(t *testing.T) {
 		t.Fatal("data selection does not invalidate consent", err)
 	}
 	ack := &application.ProviderChangeConsent{PlanID: deleted.Impact.Scope.PlanID, First: true, Second: true}
-	if _, err := authorizeRuntimeDestroyImpact(withProviderChangeConsent(testOperatorContext(t.Context()), ack), deleted.Impact, true, io.Discard); err == nil {
+	var out bytes.Buffer
+	if _, err := authorizeRuntimeDestroyImpact(withProviderChangeConsent(testOperatorContext(t.Context()), ack), deleted.Impact, true, &out); err == nil {
 		t.Fatal("missing data consent accepted")
+	}
+	var preview runtimeDestroyImpact
+	jsonStart := bytes.IndexByte(out.Bytes(), '{')
+	if jsonStart < 0 {
+		t.Fatalf("consent-denial preview has no JSON plan: %s", out.String())
+	}
+	if err := json.Unmarshal(out.Bytes()[jsonStart:], &preview); err != nil {
+		t.Fatalf("consent-denial preview is not JSON: %v %s", err, out.String())
+	}
+	if len(preview.Effects) != 1 || !strings.Contains(preview.Effects[0].After, destroyPermanentDataLossWarning) {
+		t.Fatalf("consent-denial preview lost the shared permanent data-loss warning: %s", out.String())
 	}
 }
 
