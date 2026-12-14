@@ -521,10 +521,27 @@
     }
   ],
   "reviewed_demo_changes": {
-    "scripts/acceptance.sh": {
-      "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",
-      "to_blob": "d94881533bd2b358ceaf6c8d0d0e0c12a309c383",
-      "gates": []
+    "scripts/acceptance.sh": [
+      {
+        "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",
+        "to_blob": "d94881533bd2b358ceaf6c8d0d0e0c12a309c383",
+        "gates": []
+      },
+      {
+        "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",
+        "to_blob": "ed1855cdd559f693cbe950aedb13b751a0083279",
+        "gates": ["atomic/docker/failure", "atomic/podman/failure", "atomic/docker/full-destroy", "atomic/podman/full-destroy"]
+      }
+    ],
+    "scripts/failure-runtime-diagnostics.sh": {
+      "from_blob": "af9681bd702d97275318f3c068adefdb632c83ae",
+      "to_blob": "7df9314a2bbba446f39e9692beb7bd69ebcdf915",
+      "gates": ["atomic/docker/failure", "atomic/podman/failure", "atomic/docker/full-destroy", "atomic/podman/full-destroy"]
+    },
+    "scripts/test_owned_runtime_diagnostics.py": {
+      "from_blob": "a1be9245afb5b7aa847af9a4991e5b43e557e633",
+      "to_blob": "587bee761a5a3ef8b309a9073166e3396e5cdacb",
+      "gates": ["atomic/docker/failure", "atomic/podman/failure", "atomic/docker/full-destroy", "atomic/podman/full-destroy"]
     },
     "tests/lib.sh": {
       "from_blob": "3baefc0cd1e61401cf20fc909acf53811f3f847a",

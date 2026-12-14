@@ -162,6 +162,40 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Demo:tests/lib.sh'):
             self.affected(demo_paths=[path])
 
+    def test_demo_cleanup_changes_select_failure_and_full_destroy_on_both_runtimes(self):
+        wrapper = 'scripts/acceptance.sh'
+        diagnostics = 'scripts/failure-runtime-diagnostics.sh'
+        fixture = 'scripts/test_owned_runtime_diagnostics.py'
+        reviewed = self.impact['reviewed_demo_changes']
+        gates = sorted(f'atomic/{runtime}/{check}' for runtime in ('docker', 'podman')
+                       for check in ('failure', 'full-destroy'))
+        transitions = {
+            wrapper: reviewed[wrapper][1],
+            diagnostics: reviewed[diagnostics],
+            fixture: reviewed[fixture],
+        }
+        for path, route in transitions.items():
+            with self.subTest(path=path):
+                previous = route['from_blob'].encode()
+                current = route['to_blob'].encode()
+                with patch.object(plan, 'git', side_effect=[previous, current]):
+                    overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
+                self.assertEqual(gates, self.affected(demo_paths=[path], demo_overrides=overrides))
+                for unreviewed in ((b'other-base', current), (previous, b'other-candidate')):
+                    with patch.object(plan, 'git', side_effect=unreviewed):
+                        overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
+                    with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
+                        self.affected(demo_paths=[path], demo_overrides=overrides)
+
+        historical = reviewed[wrapper][0]
+        blobs = [historical['from_blob'].encode(), historical['to_blob'].encode()]
+        with patch.object(plan, 'git', side_effect=blobs):
+            overrides = plan.reviewed_transitions([wrapper], 'old', 'new', reviewed)
+        self.assertEqual([], self.affected(demo_paths=[wrapper], demo_overrides=overrides))
+        with patch.object(plan, 'git', side_effect=blobs):
+            with self.assertRaisesRegex(ValueError, 'ambiguous reviewed transition'):
+                plan.reviewed_transitions([wrapper], 'old', 'new', {wrapper: [historical, historical]})
+
     def test_ci_sources_do_not_select_duplicate_runtime_gate(self):
         self.assertNotIn('atomic/static/ci-fast-check',
                          self.affected(['scripts/ci-fast-check.sh', 'scripts/test_pre_release_check_plan.py']))
