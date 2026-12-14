@@ -100,6 +100,13 @@ class ReleaseCheckPlanTests(unittest.TestCase):
                 'atomic/docker/reconciliation', 'atomic/podman/reconciliation',
             },
             'cmd/baha/dev_hosts.go': {'atomic/docker/guided', 'atomic/podman/guided'},
+            'cmd/baha/app_repository_identity.go': {
+                'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+            },
+            'cmd/baha/mcp_adoption_tools.go': {
+                'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+                'atomic/static/mcp', 'integration/static/public-contracts',
+            },
             'cmd/baha/management_remote_status.go': {'integration/static/public-contracts'},
             'cmd/baha/update_mutation.go': {'integration/static/public-contracts'},
             'internal/machine/error_surface.go': {'integration/static/public-contracts'},
