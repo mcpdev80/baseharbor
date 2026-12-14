@@ -69,6 +69,13 @@ for fail in false true; do
   fi
 done
 
+# Exercise the exact cleanup helper with the pinned Demo's fake runtime tests.
+# Keep these files outside the reporting fixture, which deliberately stubs cleanup.
+diagnostics="$work/diagnostics"
+mkdir -p "$diagnostics"
+git -C "$demo" archive "$demo_ref" | tar -x -C "$diagnostics"
+python3 "$diagnostics/scripts/test_owned_runtime_diagnostics.py" -v
+
 # Retain the product invariants formerly exercised by both Demo failure gates.
 go test ./internal/application -count=1 -json \
   -run '^(TestPrometheusExternalPlacementFailsClosedUntilAdapterExists|TestProviderImpactSecretReferencesNeverLeak)$' \

@@ -81,13 +81,59 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         self.assertFalse(plan.requires_perses_runtime(
             ['internal/telemetry/otlp_interaction_trace.go'], self.coverage))
 
-    def test_demo_reporting_requires_the_reporter_input(self):
+    def test_demo_reporting_requires_affected_reporting_or_cleanup_inputs(self):
         self.assertFalse(plan.requires_demo_reporting(['tests/lib.sh']))
-        self.assertTrue(plan.requires_demo_reporting(['scripts/report.sh']))
+        for path in ('scripts/report.sh', 'scripts/acceptance.sh', 'scripts/redact-runtime-diagnostics.py',
+                     'scripts/failure-runtime-diagnostics.sh', 'scripts/test_owned_runtime_diagnostics.py'):
+            with self.subTest(path=path):
+                self.assertTrue(plan.requires_demo_reporting([path]))
+
+    def test_demo_core_pin_and_mcp_fixture_select_the_static_contracts(self):
+        self.assertEqual(['atomic/static/config-matrix', 'atomic/static/mcp'],
+                         self.affected(demo_paths=['baseharbor-core.ref']))
+        self.assertEqual(['atomic/static/mcp'], self.affected(demo_paths=['tests/mcp/run.sh']))
+
+    def test_team_authority_fixture_selects_both_runtime_executors(self):
+        affected = self.affected(demo_paths=['tests/team-authority/scenario.py'])
+        self.assertEqual(['atomic/docker/team-authority', 'atomic/podman/team-authority'], affected)
+        selected = plan.select(self.inventory, 'v0.4.28', ','.join(affected))
+        for runtime in ('docker', 'podman'):
+            self.assertEqual(['team-authority'], selected['light_' + runtime])
+        self.assertFalse(set(affected) & plan.available_gates(self.inventory, 'v0.4.27'))
 
     def test_unknown_runtime_source_fails_closed_without_runtime_fallback(self):
         with self.assertRaisesRegex(ValueError, 'precise routing'):
             self.affected(['internal/unowned/release_behavior.go'])
+
+    def test_v0428_release_routes_keep_existing_gate_owners(self):
+        routes = {
+            'cmd/baha/app_doctor_collect.go': {
+                'integration/docker/coreless-lifecycle',
+                'integration/podman/coreless-lifecycle',
+            },
+            'cmd/baha/application_lifecycle_lock.go': {
+                'atomic/docker/full-destroy', 'atomic/podman/full-destroy',
+                'atomic/docker/reconciliation', 'atomic/podman/reconciliation',
+            },
+            'cmd/baha/dev_hosts.go': {'atomic/docker/guided', 'atomic/podman/guided'},
+            'cmd/baha/app_repository_identity.go': {
+                'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+                'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap',
+                'integration/static/public-contracts',
+            },
+            'cmd/baha/mcp_adoption_tools.go': {
+                'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+                'atomic/static/mcp', 'integration/static/public-contracts',
+            },
+            'cmd/baha/management_remote_status.go': {'integration/static/public-contracts'},
+            'cmd/baha/update_mutation.go': {'integration/static/public-contracts'},
+            'internal/machine/error_surface.go': {'integration/static/public-contracts'},
+        }
+        for path, gates in routes.items():
+            with self.subTest(path=path):
+                self.assertEqual(gates, set(self.affected([path])))
+        with self.assertRaisesRegex(ValueError, 'precise routing'):
+            self.affected(['cmd/baha/unmapped_release_mutation.go'])
 
     def test_actionlint_config_requires_workflow_ci(self):
         self.assertTrue(plan.requires_workflow_ci(['.github/actionlint.yaml']))
@@ -100,6 +146,19 @@ class ReleaseCheckPlanTests(unittest.TestCase):
     def test_core_bootstrap_runtime_test_selects_its_own_workflow_both_engines(self):
         self.assertTrue({'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap'}
                         .issubset(self.affected(['cmd/baha/core_installation_runtime_test.go'])))
+
+    def test_workstation_changes_select_core_bootstrap_without_archived_consumers(self):
+        bootstrap = {'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap'}
+        for path in self.impact['workstation_onboarding_inputs']:
+            with self.subTest(path=path):
+                gates = set(self.affected([path]))
+                self.assertTrue(bootstrap <= gates)
+                self.assertFalse(any(gate.endswith('/remote-target') for gate in gates))
+        self.assertTrue({'atomic/docker/team-authority', 'atomic/podman/team-authority'} <=
+                        set(self.affected(['cmd/baha/onboarding_import_command.go'])))
+        self.assertIn('integration/static/public-contracts', self.affected(['cmd/baha/machine_http_operations.go']))
+        self.assertEqual({'atomic/docker/observability', 'atomic/podman/observability'},
+                         set(self.affected(['cmd/baha/status_command.go'])))
 
     def test_reviewed_workflow_transition_matches_real_release_blobs(self):
         path = '.github/workflows/pre-release-runtime-suite.yml'
@@ -134,6 +193,40 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Demo:tests/lib.sh'):
             self.affected(demo_paths=[path])
 
+    def test_demo_cleanup_changes_select_failure_and_full_destroy_on_both_runtimes(self):
+        wrapper = 'scripts/acceptance.sh'
+        diagnostics = 'scripts/failure-runtime-diagnostics.sh'
+        fixture = 'scripts/test_owned_runtime_diagnostics.py'
+        reviewed = self.impact['reviewed_demo_changes']
+        gates = sorted(f'atomic/{runtime}/{check}' for runtime in ('docker', 'podman')
+                       for check in ('failure', 'full-destroy'))
+        transitions = {
+            wrapper: reviewed[wrapper][1],
+            diagnostics: reviewed[diagnostics],
+            fixture: reviewed[fixture][-1],
+        }
+        for path, route in transitions.items():
+            with self.subTest(path=path):
+                previous = route['from_blob'].encode()
+                current = route['to_blob'].encode()
+                with patch.object(plan, 'git', side_effect=[previous, current]):
+                    overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
+                self.assertEqual(gates, self.affected(demo_paths=[path], demo_overrides=overrides))
+                for unreviewed in ((b'other-base', current), (previous, b'other-candidate')):
+                    with patch.object(plan, 'git', side_effect=unreviewed):
+                        overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
+                    with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
+                        self.affected(demo_paths=[path], demo_overrides=overrides)
+
+        historical = reviewed[wrapper][0]
+        blobs = [historical['from_blob'].encode(), historical['to_blob'].encode()]
+        with patch.object(plan, 'git', side_effect=blobs):
+            overrides = plan.reviewed_transitions([wrapper], 'old', 'new', reviewed)
+        self.assertEqual([], self.affected(demo_paths=[wrapper], demo_overrides=overrides))
+        with patch.object(plan, 'git', side_effect=blobs):
+            with self.assertRaisesRegex(ValueError, 'ambiguous reviewed transition'):
+                plan.reviewed_transitions([wrapper], 'old', 'new', {wrapper: [historical, historical]})
+
     def test_ci_sources_do_not_select_duplicate_runtime_gate(self):
         self.assertNotIn('atomic/static/ci-fast-check',
                          self.affected(['scripts/ci-fast-check.sh', 'scripts/test_pre_release_check_plan.py']))
@@ -144,20 +237,16 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         self.assertEqual(['integration/static/live-console'], result['integration'])
         self.assertEqual(2, sum(map(len, result.values())))
 
-    def test_v0428_adds_only_fast_check_and_moves_no_other_gate(self):
-        # card 0428-208 / #1746 (Owner authorization 2026-11-23): the ci-fast-check
-        # requirement moves to v0.4.28. Card 0428-249 (Owner authorization
-        # recorded in coordinator PROTOCOL, 2026-11-25) additionally marks the
-        # fourteen atomic docker/podman lifecycle gates required for v0.4.28
-        # only; nothing else gains the tag and no v0.4.27 entry changes.
+    def test_v0428_declares_only_its_documented_atomic_and_static_gates(self):
+        # Keep the existing lifecycle gates and add a separate team check for
+        # each runtime without changing required gates for the prior release.
         self.assertIn('v0.4.28', self.inventory['releases'])
         v0427 = {g['id'] for g in self.inventory['gates'] if 'v0.4.27' in g.get('required_for', [])}
         v0428 = {g['id'] for g in self.inventory['gates'] if 'v0.4.28' in g.get('required_for', [])}
-        expected_atomic = set()
-        for runtime in ('docker', 'podman'):
-            for kind in ('guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation', 'failure', 'full-destroy'):
-                expected_atomic.add('atomic/%s/%s' % (runtime, kind))
-        self.assertEqual(len(expected_atomic), 14)
+        expected_atomic = {f'atomic/{runtime}/{name}'
+                           for runtime in ('docker', 'podman')
+                           for name in ('guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation',
+                                        'failure', 'full-destroy', 'team-authority')}
         self.assertEqual(v0428, {'atomic/static/ci-fast-check', 'atomic/static/mcp'} | expected_atomic)
         self.assertTrue({'atomic/docker/failure'} & v0427)
         selected = plan.select(self.inventory, 'v0.4.28', 'atomic/static/ci-fast-check')

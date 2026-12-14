@@ -369,6 +369,12 @@ jobs:
       with:
         go-version-file: go.mod
         cache: false
+    - name: Install interactive shells for the shell-wrapper path
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y zsh fish
     - name: Test affected packages with isolated PostgreSQL
       env:
         CHANGED_PATHS: ${{ needs.source_prepare.outputs.changed_paths }}
@@ -612,6 +618,7 @@ jobs:
     needs: source
     outputs:
       archive_sha256: ${{ steps.oci.outputs.archive_sha256 }}
+      index_digest: ${{ steps.oci.outputs.index_digest }}
     if: ${{ always() && !cancelled() && needs.source.result == 'success' && (inputs.qualify == true || needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count
       != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0') }}
     runs-on: ubuntu-latest
@@ -662,8 +669,8 @@ jobs:
         context: .
         file: deploy/control-plane/Dockerfile
         platforms: linux/amd64,linux/arm64
-        outputs: type=oci,dest=${{ runner.temp }}/release-runtime.oci.tar
-        provenance: false
+        outputs: type=oci,name=ghcr.io/${{ github.repository }}-runtime:${{ steps.metadata.outputs.version }},dest=${{ runner.temp }}/release-runtime.oci.tar
+        provenance: mode=max
         build-args: |
           VERSION=${{ steps.metadata.outputs.version }}
           COMMIT=${{ needs.source.outputs.candidate_sha }}
@@ -685,15 +692,17 @@ jobs:
         stage="$RUNNER_TEMP/release-runtime-oci"
         rm -rf "$stage"
         mkdir -p "$stage"
+        archive_sha256="$(sha256sum "$archive" | cut -d' ' -f1)"
+        provenance="$(python3 scripts/verify-release-buildkit-provenance.py "$archive" "$CANDIDATE_SHA")"
+        index_digest="$(jq -er .index_digest <<< "$provenance")"
+        [[ "$archive_sha256" =~ ^[0-9a-f]{64}$ && "$index_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
         tar -xf "$archive" -C "$stage"
-        index="$(sha256sum "$archive" | cut -d' ' -f1)"
-        [[ "$index" =~ ^[0-9a-f]{64}$ ]]
-        # The OCI layout index must resolve exactly linux/amd64 and linux/arm64.
-        platforms="$(jq -r '[.manifests[].platform | select(.os == "linux") |
-                             .architecture] | sort | join(",")' "$stage/index.json")"
-        test "$platforms" = "amd64,arm64" || {
-          echo "Release archive must resolve exactly linux/amd64 and linux/arm64, got: $platforms" >&2
-          exit 1; }
+        if [[ -f "$stage/blobs/sha256/${index_digest#sha256:}" ]]; then
+          cp "$stage/blobs/sha256/${index_digest#sha256:}" "$RUNNER_TEMP/qualified-oci-index.json"
+        else
+          cp "$stage/index.json" "$RUNNER_TEMP/qualified-oci-index.json"
+        fi
+        test "sha256:$(sha256sum "$RUNNER_TEMP/qualified-oci-index.json" | cut -d' ' -f1)" = "$index_digest"
         # Each platform manifest digest must resolve inside the archive and its
         # config must carry the candidate-bound OCI labels; the embedded baha
         # binary must report the same candidate commit. Fail closed on a
@@ -750,9 +759,8 @@ jobs:
           test "$found" = 1 || {
             echo "No layer for linux/$arch carries usr/local/bin/baha" >&2
             exit 1; }
-        done < <(jq -r '.manifests[] | select(.platform.os == "linux") |
-                        "\(.platform.architecture)\t\(.digest)"' "$stage/index.json")
-        printf 'archive_sha256=%s\n' "$index" >> "$GITHUB_OUTPUT"
+        done < <(jq -r '.platforms | to_entries[] | [.key, .value] | @tsv' <<< "$provenance")
+        printf 'archive_sha256=%s\nindex_digest=%s\n' "$archive_sha256" "$index_digest" >> "$GITHUB_OUTPUT"
     - name: Export the amd64 payload for selected runtime tests
       if: inputs.qualify == true && (needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0')
       run: |
@@ -772,6 +780,14 @@ jobs:
         overwrite: true
         retention-days: 14
         compression-level: 0
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      if: inputs.qualify == true
+      with:
+        name: release-runtime-index-${{ needs.source.outputs.tag }}
+        path: ${{ runner.temp }}/qualified-oci-index.json
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 14
     - name: Build runtime image once
       if: inputs.qualify != true
       id: runtime_image
@@ -1434,12 +1450,15 @@ jobs:
         go-version-file: go.mod
         cache: false
     - name: Build exact Core runtime image
-      if: matrix.scope == 'installation'
-      run: docker build --pull -t "$BASEHARBOR_RUNTIME_IMAGE" -f deploy/control-plane/Dockerfile .
+      if: matrix.scope == 'installation' || matrix.scope == 'workstation'
+      env:
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+      run: docker build --pull --build-arg "COMMIT=$CANDIDATE_SHA" -t "$BASEHARBOR_RUNTIME_IMAGE" -f deploy/control-plane/Dockerfile .
     - name: Publish Core runtime image for ORAS verification
-      if: matrix.scope == 'installation'
+      if: matrix.scope == 'installation' || matrix.scope == 'workstation'
       run: bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:core-bootstrap
     - name: Run the exact native Core bootstrap profile
+      if: matrix.scope != 'workstation'
       env:
         PROFILE_TESTS: ${{ matrix.tests }}
         CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
@@ -1448,6 +1467,17 @@ jobs:
         BASEHARBOR_CONSUMER_REF: ${{ needs.source.outputs.consumer_ref }}
       run: python scripts/pre-release-integration.py --gate integration/docker/core-bootstrap --candidate "$CANDIDATE_SHA"
         --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/core-bootstrap-docker" --tests "$PROFILE_TESTS"
+    - name: Run the exact native workstation onboarding profile
+      if: matrix.scope == 'workstation'
+      env:
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        bash scripts/ci-native-pr-gate.sh native/docker/onboarding
+    - name: Reset workstation fixture runtime
+      if: always() && matrix.scope == 'workstation'
+      run: bash scripts/ci-runtime-reset.sh docker
   integration_core_podman:
     name: ${{ matrix.job }}
     needs: source
@@ -1477,12 +1507,15 @@ jobs:
         go-version-file: go.mod
         cache: false
     - name: Build exact Core runtime image
-      if: matrix.scope == 'installation'
-      run: podman build --pull -t "$BASEHARBOR_RUNTIME_IMAGE" -f deploy/control-plane/Dockerfile .
+      if: matrix.scope == 'installation' || matrix.scope == 'workstation'
+      env:
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+      run: podman build --pull --build-arg "COMMIT=$CANDIDATE_SHA" -t "$BASEHARBOR_RUNTIME_IMAGE" -f deploy/control-plane/Dockerfile .
     - name: Publish Core runtime image for ORAS verification
-      if: matrix.scope == 'installation'
+      if: matrix.scope == 'installation' || matrix.scope == 'workstation'
       run: bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:core-bootstrap
     - name: Run the exact native Core bootstrap profile
+      if: matrix.scope != 'workstation'
       env:
         PROFILE_TESTS: ${{ matrix.tests }}
         CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
@@ -1491,6 +1524,17 @@ jobs:
         BASEHARBOR_CONSUMER_REF: ${{ needs.source.outputs.consumer_ref }}
       run: python scripts/pre-release-integration.py --gate integration/podman/core-bootstrap --candidate "$CANDIDATE_SHA"
         --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/core-bootstrap-podman" --tests "$PROFILE_TESTS"
+    - name: Run the exact native workstation onboarding profile
+      if: matrix.scope == 'workstation'
+      env:
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        bash scripts/ci-native-pr-gate.sh native/podman/workstation-onboarding
+    - name: Reset workstation fixture runtime
+      if: always() && matrix.scope == 'workstation'
+      run: bash scripts/ci-runtime-reset.sh podman
   integration_coreless_docker_shards:
     name: ${{ matrix.job }}
     needs: source
@@ -2320,6 +2364,56 @@ jobs:
       if: always()
       run: bash scripts/ci-runtime-reset.sh docker
 
+  runtime_attestation:
+    name: Candidate · Runtime Image Signature
+    needs: [source, runtime_candidate]
+    if: inputs.qualify == true && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+    - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+      with:
+        name: release-runtime-index-${{ needs.source.outputs.tag }}
+        path: ${{ runner.temp }}/qualified-runtime
+    - name: Check the prepared index against the runtime build
+      env:
+        DIGEST: ${{ needs.runtime_candidate.outputs.index_digest }}
+      run: |
+        set -euo pipefail
+        index="$RUNNER_TEMP/qualified-runtime/qualified-oci-index.json"
+        [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+        test "sha256:$(sha256sum "$index" | cut -d' ' -f1)" = "$DIGEST"
+    - name: Attest the qualified runtime index
+      id: runtime_attestation
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ghcr.io/${{ github.repository }}-runtime
+        subject-digest: ${{ needs.runtime_candidate.outputs.index_digest }}
+        push-to-registry: false
+    - name: Verify the candidate runtime index signature
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BUNDLE: ${{ steps.runtime_attestation.outputs.bundle-path }}
+      run: |
+        set -euo pipefail
+        gh attestation verify "$RUNNER_TEMP/qualified-runtime/qualified-oci-index.json" \
+          --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/pre-release.yml" \
+          --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --format json \
+          | jq -e 'length == 1' > /dev/null
+        cp "$BUNDLE" "$RUNNER_TEMP/runtime-index-attestation.jsonl"
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      with:
+        name: release-runtime-attestation-${{ needs.source.outputs.tag }}
+        path: ${{ runner.temp }}/runtime-index-attestation.jsonl
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 14
+
   checks:
     name: Pre-Release Checks
     needs:
@@ -2331,6 +2425,7 @@ jobs:
     - demo_reporting
     - perses_runtime
     - runtime_candidate
+    - runtime_attestation
     - adoption
     - static_gates
     - runtime_light_gates_docker
@@ -2383,6 +2478,8 @@ jobs:
             if value: required.add(key)
         if '${{ inputs.qualify }}' == 'true' or any(int(out[key]) for key in ['light_docker_execute_count','light_podman_execute_count','heavy_docker_execute_count','heavy_podman_execute_count','journey_count']):
             required.add('runtime_candidate')
+        if '${{ inputs.qualify }}' == 'true':
+            required.add('runtime_attestation')
         for gate in json.loads(out['integration']):
             _, runtime, name = gate.split('/')
             if name == 'core-bootstrap':
@@ -2415,12 +2512,15 @@ jobs:
         TARGET_BRANCH: ${{ github.base_ref }}
         ARCHIVES: ${{ needs.release_snapshot.outputs.checksum_sha256 }}
         RUNTIME: ${{ needs.runtime_candidate.outputs.archive_sha256 }}
+        RUNTIME_INDEX: ${{ needs.runtime_candidate.outputs.index_digest }}
       run: |
         set -euo pipefail
-        [[ "$ARCHIVES" =~ ^[0-9a-f]{64}$ && "$RUNTIME" =~ ^[0-9a-f]{64}$ ]]
+        [[ "$ARCHIVES" =~ ^[0-9a-f]{64}$ && "$RUNTIME" =~ ^[0-9a-f]{64}$ &&
+           "$RUNTIME_INDEX" =~ ^sha256:[0-9a-f]{64}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
         jq -n --arg tag "$TAG" --arg candidate "$CANDIDATE" --arg tree "$TREE" --arg demo "$DEMO" --arg pr "$PR" \
           --arg target "$TARGET_BRANCH" --arg archives "$ARCHIVES" --arg runtime "$RUNTIME" \
-          '{tag:$tag,candidate:$candidate,tree:$tree,demo:$demo,pr:$pr,target:$target,archives:$archives,runtime:$runtime}' > qualified-release.json
+          --arg index "$RUNTIME_INDEX" --arg integration "$GITHUB_SHA" \
+          '{tag:$tag,candidate:$candidate,tree:$tree,demo:$demo,pr:$pr,target:$target,archives:$archives,runtime:$runtime,runtime_index:$index,integration:$integration}' > qualified-release.json
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       with:
         name: qualified-release-${{ needs.source_prepare.outputs.tag }}

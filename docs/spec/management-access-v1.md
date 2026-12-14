@@ -55,11 +55,9 @@ EXACTLY one of three distinguishable states:
 - `not_configured`: the manifest does not select a working Perses surface —
   either no `perses` selection at all, or a selection with an invalid or
   unavailable pin. This is the fail-closed default, never "configured".
-- `configured_unverified`: the surface is selected and its pinned release
-  validated against the compiled default pin, but this Core defines the seam
-  only and ships no Perses health probe, so reachability stays unverified.
-  This is the only reachable state for a selected surface: selection plus a
-  valid pin but no real health-path observation is always reported here.
+- `configured_unverified`: the surface is selected with a valid pin and a live
+  observation has yet to confirm reachability. Missing authorization, failed
+  probes and missing required series leave the surface in this state.
 - `verified`: only when a real Perses health probe observes the surface. Pin
   validation alone MUST NOT emit this state.
 

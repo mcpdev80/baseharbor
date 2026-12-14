@@ -139,6 +139,89 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         self.source = pathlib.Path(__file__).resolve().parents[1]
         self.jobs = yaml.safe_load((self.source / '.github/workflows/pre-release.yml').read_text())['jobs']
 
+    def test_publication_tag_guard_reads_the_complete_changelog(self):
+        release = yaml.safe_load((self.source / '.github/workflows/release.yml').read_text())
+        guard = next(step['run'] for step in release['jobs']['tag']['steps'] if step.get('id') == 'tag')
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            output = root / 'outputs'
+            subprocess.run(['git', 'init', '-q', directory], check=True)
+            subprocess.run(['git', 'remote', 'add', 'origin', directory], cwd=root, check=True)
+            notes = root / 'docs' / 'releases'
+            notes.mkdir(parents=True)
+            (notes / 'v0.4.28.md').write_text('release notes\n')
+            (notes / 'v0.4.28.demo-ref').write_text('a' * 40 + '\n')
+            env = {**os.environ, 'INPUT_TAG': 'v0.4.28', 'GITHUB_OUTPUT': str(output),
+                   'GITHUB_REF': 'refs/tags/v0.4.28'}
+            for heading in ('## [0.4.28]', '## [0.4.27]'):
+                with self.subTest(heading=heading):
+                    (root / 'CHANGELOG.md').write_text(heading + '\n' + 'Long changelog entry.\n' * 12000)
+                    subprocess.run(['git', 'add', 'CHANGELOG.md', 'docs'], cwd=root, check=True)
+                    subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                    'commit', '-qm', heading], cwd=root, check=True)
+                    subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                    'tag', '-af', 'v0.4.28', '-m', 'Fixture tag'],
+                                   cwd=root, check=True, capture_output=True)
+                    env['GITHUB_SHA'] = subprocess.check_output(
+                        ['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+                    result = subprocess.run(['bash', '-c', guard], cwd=root, env=env, capture_output=True)
+                    self.assertEqual(result.returncode == 0, heading == '## [0.4.28]', result.stderr)
+                    if heading == '## [0.4.28]':
+                        wrong_ref = {**env, 'GITHUB_REF': 'refs/heads/main'}
+                        result = subprocess.run(['bash', '-c', guard], cwd=root, env=wrong_ref, capture_output=True)
+                        self.assertNotEqual(result.returncode, 0)
+                        subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                        'commit', '--allow-empty', '-qm', 'Unqualified workflow revision'],
+                                       cwd=root, check=True)
+                        wrong_sha = subprocess.check_output(
+                            ['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+                        result = subprocess.run(['bash', '-c', guard], cwd=root,
+                                                env={**env, 'GITHUB_SHA': wrong_sha}, capture_output=True)
+                        self.assertNotEqual(result.returncode, 0)
+
+    def test_new_publication_verifies_public_assets_against_qualified_archives(self):
+        release = yaml.safe_load((self.source / '.github/workflows/release.yml').read_text())
+        script = next(step['run'] for step in release['jobs']['release']['steps']
+                      if step.get('name') == 'Publish the qualified release')
+        fake_gh = """
+gh() {
+    case "$1 $2" in
+      'api --paginate') printf '%s\n' '[]' ;;
+      'release view')
+        test -f "$RUNNER_TEMP/created" || return 1
+        printf '{"tagName":"v0.4.28","isDraft":%s,"isPrerelease":false}\n' "$DRAFT" ;;
+      'release create') touch "$RUNNER_TEMP/created" ;;
+      'release download')
+        mkdir -p "${@: -1}"
+        cp dist/* "${@: -1}"
+        if [ "$CORRUPT" = true ]; then
+            printf 'corrupted' > "${@: -1}/baseharbor_linux_arm64.tar.gz"
+        fi ;;
+      *) return 1 ;;
+    esac
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for initial, draft, corrupt, expected in (
+                    (False, False, False, True), (False, False, True, False),
+                    (True, False, False, True), (True, True, False, False)):
+                with self.subTest(existing=initial, draft=draft, corrupt=corrupt):
+                    case = pathlib.Path(tempfile.mkdtemp(dir=root))
+                    dist = case / 'dist'
+                    dist.mkdir()
+                    names = ['baseharbor_linux_amd64.tar.gz', 'baseharbor_linux_arm64.tar.gz']
+                    for name in names:
+                        (dist / name).write_bytes(name.encode())
+                    (dist / 'checksums.txt').write_bytes(subprocess.check_output(['sha256sum', *names], cwd=dist))
+                    if initial:
+                        (case / 'created').touch()
+                    env = {**os.environ, 'TAG': 'v0.4.28', 'RUNNER_TEMP': str(case),
+                           'GITHUB_REPOSITORY': 'owner/project', 'DRAFT': str(draft).lower(),
+                           'CORRUPT': str(corrupt).lower()}
+                    result = subprocess.run(['bash', '-c', fake_gh + script], cwd=case, env=env, capture_output=True)
+                    self.assertEqual(result.returncode == 0, expected, result.stderr)
+
     def test_final_check_waits_for_every_required_test_job(self):
         requirements = json.loads((self.source / 'scripts/release-requirements.json').read_text())['gates']
         producers = {job for gate in requirements if 'v0.4.26' in gate['required_for'] for job in gate['jobs']}
@@ -320,14 +403,14 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         verify = self.step('runtime_candidate', 'Verify the runtime archive source identity')
         self.assertEqual('oci', verify['id'])
         run = verify['run']
-        for marker in ('test "$platforms" = "amd64,arm64"',
+        for marker in ('verify-release-buildkit-provenance.py',
                        'org.opencontainers.image.revision',
                        'test "$revision" = "$CANDIDATE_SHA"',
                        'test "$version" = "$EXPECTED_VERSION"',
                        'version --json',
                        'test "$commit" = "$CANDIDATE_SHA"',
                        'is missing from the archive',
-                       'printf \'archive_sha256=%s\\n\' "$index"'):
+                       'printf \'archive_sha256=%s\\nindex_digest=%s\\n\''):
             self.assertIn(marker, run)
         self.assertEqual('${{ steps.oci.outputs.archive_sha256 }}',
                          self.jobs['runtime_candidate']['outputs']['archive_sha256'])
@@ -360,7 +443,11 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
     def test_qualification_oci_identity_step_fails_closed(self):
         # Each defect the review reported must fail the step, not pass it.
         for broken in ('wrong_candidate_sha', 'wrong_version', 'no_binary_layer',
-                       'unpacked_binary_layer', 'mismatched_binary'):
+                       'unpacked_binary_layer', 'mismatched_binary',
+                       'missing_provenance', 'wrong_subject', 'wrong_provenance_commit',
+                       'wrong_provenance_revision', 'extra_runtime_platform',
+                       'unbound_runtime_config', 'unbound_runtime_layer',
+                       'mismatched_config_platform'):
             with self.subTest(broken=broken):
                 self._assert_oci_step(broken, expect_success=False)
 
@@ -417,7 +504,8 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
             revision = 'decafbad' * 5 if broken == 'wrong_candidate_sha' else candidate_sha
             label_version = '9.9.9' if broken == 'wrong_version' else version
             # A genuine OCI image config: it has rootfs.diff_ids and NO layers.
-            config = {'architecture': arch, 'os': 'linux',
+            config_arch = 'arm64' if broken == 'mismatched_config_platform' else arch
+            config = {'architecture': config_arch, 'os': 'linux',
                       'rootfs': {'type': 'layers', 'diff_ids': [base_digest]},
                       'config': {'Labels': {
                           'org.opencontainers.image.revision': revision,
@@ -434,8 +522,51 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
             manifests.append({'mediaType': 'application/vnd.oci.image.manifest.v1+json',
                               'size': 0, 'digest': manifest_digest,
                               'platform': {'os': 'linux', 'architecture': arch}})
-        (stage / 'index.json').write_text(
-            json.dumps({'schemaVersion': 2, 'manifests': manifests}))
+            if broken == 'missing_provenance':
+                continue
+            subject = 'sha256:' + '0' * 64 if broken == 'wrong_subject' else manifest_digest
+            build_commit = '0' * 40 if broken == 'wrong_provenance_commit' else candidate_sha
+            vcs_revision = '0' * 40 if broken == 'wrong_provenance_revision' else candidate_sha
+            statement = {
+                'predicateType': 'https://slsa.dev/provenance/v1',
+                'subject': [{'digest': {'sha256': subject.removeprefix('sha256:')}}],
+                'predicate': {'buildDefinition': {'externalParameters': {'request': {
+                    'args': {'build-arg:COMMIT': build_commit},
+                    'root': {'request': {'args': {'build-arg:COMMIT': build_commit,
+                                                 'vcs:revision': vcs_revision}}},
+                }}}},
+            }
+            provenance = write(f'provenance-{arch}.json', json.dumps(statement).encode())
+            attestation_config = write('attestation-config.json', b'{}')
+            attestation = write(f'attestation-{arch}.json', json.dumps({
+                'config': {'digest': attestation_config},
+                'layers': [{'digest': provenance}],
+            }).encode())
+            manifests.append({
+                'digest': attestation,
+                'platform': {'os': 'unknown', 'architecture': 'unknown'},
+                'annotations': {
+                    'vnd.docker.reference.type': 'attestation-manifest',
+                    'vnd.docker.reference.digest': manifest_digest,
+                },
+            })
+        if broken == 'extra_runtime_platform':
+            manifests.append({
+                'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+                'digest': manifest_digest,
+                'platform': {'os': 'windows', 'architecture': 'arm64'},
+            })
+        if broken == 'unbound_runtime_config':
+            config_blob = blobs / config_digest.split(':', 1)[1]
+            config_blob.write_bytes(config_blob.read_bytes() + b'\n')
+        if broken == 'unbound_runtime_layer':
+            layer_blob = blobs / base_digest.split(':', 1)[1]
+            layer_blob.write_bytes(layer_blob.read_bytes() + b'unbound bytes')
+        image_index = {'schemaVersion': 2, 'manifests': manifests}
+        image_digest = write('image-index.json', json.dumps(image_index).encode())
+        (stage / 'index.json').write_text(json.dumps({'schemaVersion': 2, 'manifests': [{
+            'mediaType': 'application/vnd.oci.image.index.v1+json', 'digest': image_digest,
+        }]}))
         if broken == 'unpacked_binary_layer':
             # Manifest still references the binary layer, but its blob is gone.
             (blobs / bin_digest.split(':', 1)[1]).unlink()
@@ -462,6 +593,7 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
             script.write_text(step_run)
             completed = subprocess.run(
                 ['bash', str(script)],
+                cwd=pathlib.Path(__file__).resolve().parents[1],
                 env={**os.environ,
                      'RUNNER_TEMP': str(runner_temp),
                      'GITHUB_OUTPUT': str(root / 'output.txt'),
@@ -473,8 +605,26 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
                 # Both platforms must have been verified, not just the first.
                 for arch in ('amd64', 'arm64'):
                     self.assertTrue((runner_temp / f'baha-{arch}').is_file(), arch)
+                index = (runner_temp / 'qualified-oci-index.json').read_bytes()
+                expected = 'sha256:' + hashlib.sha256(index).hexdigest()
+                self.assertIn(f'index_digest={expected}', (root / 'output.txt').read_text())
             else:
                 self.assertNotEqual(completed.returncode, 0, broken)
+
+    def test_qualification_requires_same_run_index_attestation(self):
+        signer = self.jobs['runtime_attestation']
+        self.assertIn('runtime_candidate', signer['needs'])
+        self.assertIn('inputs.qualify == true', signer['if'])
+        self.assertIn('head.repo.full_name == github.repository', signer['if'])
+        self.assertEqual('write', signer['permissions']['id-token'])
+        self.assertNotIn('id-token', self.jobs['runtime_candidate'].get('permissions', {}))
+        self.assertIn('runtime_attestation', self.jobs['checks']['needs'])
+        finalizer = self.step('checks', 'Require selected checks to succeed')['run']
+        self.assertIn("required.add('runtime_attestation')", finalizer)
+        signature = self.step('runtime_attestation', 'Attest the qualified runtime index')
+        self.assertEqual('${{ needs.runtime_candidate.outputs.index_digest }}',
+                         signature['with']['subject-digest'])
+        self.assertFalse(signature['with']['push-to-registry'])
 
     def test_publication_preserves_and_verifies_the_qualified_identity(self):
         # card 0428-433: the regular promotion path must preserve the qualified
@@ -497,9 +647,15 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         self.assertIn('gh attestation verify', attestation['run'])
         self.assertIn('--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"',
                       attestation['run'])
-        self.assertIn('--digest "$DIGEST"', attestation['run'])
-        self.assertIn("entry.get('verificationResult') == 'verified'", attestation['run'])
-        self.assertIn('len(matched) != 1', attestation['run'])
+        self.assertIn('oci://ghcr.io/$GITHUB_REPOSITORY-runtime@$DIGEST', attestation['run'])
+        self.assertIn('--format json', attestation['run'])
+        self.assertIn('--source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"', attestation['run'])
+        self.assertIn('test "sha256:$qualified" = "$RUNTIME_INDEX"', run)
+        signature = 'runtime-index-attestation.jsonl'
+        self.assertLess(run.index(signature), run.index('skopeo login'))
+        self.assertLess(run.index(signature), run.index('skopeo copy'))
+        self.assertIn('--source-ref "refs/pull/$PROMOTION_PR/merge"', run)
+        self.assertIn('--source-digest "$QUALIFIED_INTEGRATION"', run)
         # The attestation step must run after promotion so it verifies the
         # actually published digest.
         names = [step.get('name') for step in publish['steps']]
@@ -507,6 +663,27 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
                         names.index('Verify the signed runtime attestation identity'))
         self.assertLess(names.index('Verify the signed runtime attestation identity'),
                         names.index('Publish the qualified release'))
+
+    def test_publication_retry_accepts_repeated_verified_attestations(self):
+        release = yaml.safe_load((self.source / '.github/workflows/release.yml').read_text())
+        verify = next(step['run'] for step in release['jobs']['release']['steps']
+                      if step.get('name') == 'Verify the signed runtime attestation identity')
+        fake_gh = """
+gh() {
+    printf '%s\n' "$VERIFIED_ATTESTATIONS"
+    return "$VERIFIER_STATUS"
+}
+"""
+        for verified, verifier_status, expected in (
+                ([{}], 0, True), ([{}, {}], 0, True), ([], 0, False),
+                ({'unverified': True}, 0, False), ([{}], 1, False)):
+            with self.subTest(verified=verified, status=verifier_status):
+                env = {**os.environ, 'DIGEST': 'sha256:' + 'a' * 64, 'CANDIDATE': 'b' * 40,
+                       'GITHUB_REPOSITORY': 'owner/project', 'GITHUB_REF': 'refs/tags/v0.4.28',
+                       'GITHUB_SHA': 'c' * 40, 'VERIFIED_ATTESTATIONS': json.dumps(verified),
+                       'VERIFIER_STATUS': str(verifier_status)}
+                result = subprocess.run(['bash', '-c', fake_gh + verify], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
 
 
 if __name__ == '__main__':

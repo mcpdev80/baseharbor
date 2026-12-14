@@ -42,6 +42,16 @@ class PRUnitDatabaseRouteTests(unittest.TestCase):
         ):
             self.assertNotIn(duplicate, fixture)
 
+    def test_release_source_job_provisions_shells_and_keeps_test_and_vet(self):
+        workflow = (ROOT / '.github/workflows/pre-release.yml').read_text()
+        job = workflow.split('  source_tests:\n', 1)[1].split('  source_docs:\n', 1)[0]
+        self.assertLess(job.index('sudo apt-get install -y zsh fish'),
+                        job.index('bash scripts/pr-unit-database.sh changed-paths'))
+        fixture = (ROOT / 'scripts/pr-unit-database.sh').read_text()
+        release_case = fixture.split('  changed-paths)\n', 1)[1].split('    ;;', 1)[0]
+        self.assertIn('go test -p 1 "${packages[@]}" -count=1 -timeout 15m', release_case)
+        self.assertIn('go vet "${packages[@]}"', release_case)
+
 
 if __name__ == "__main__":
     unittest.main()
