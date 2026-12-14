@@ -31,8 +31,8 @@ for arch in amd64 arm64; do
 
   CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build     -trimpath     -ldflags "-s -w -X main.version=${version} -X main.commit=${commit} -X main.date=${build_date}"     -o "${stage}/baha"     ./cmd/baha
 
-  cp LICENSE README.md CHANGELOG.md "${stage}/"
-  tar -C "${stage}" -czf "dist/baseharbor_linux_${arch}.tar.gz"     baha LICENSE README.md CHANGELOG.md
+  cp LICENSE README.md CHANGELOG.md docs/man/baha.1 "${stage}/"
+  tar -C "${stage}" -czf "dist/baseharbor_linux_${arch}.tar.gz"     baha baha.1 LICENSE README.md CHANGELOG.md
 done
 
 (
