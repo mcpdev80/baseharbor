@@ -2448,6 +2448,9 @@ APPLICATION_LIFECYCLE_UNRESOLVED = (
     'application lifecycle/provider resolution impact needs targeted qualification: ')
 CLI_RUNTIME_IMPACT_UNRESOLVED = (
     'CLI runtime impact needs qualified targeted native coverage: ')
+OPENBAO_UNRESOLVED = (
+    'OpenBao production impact requires source/status binding or independent diff review: ')
+MIXED_REGISTRATION_UNRESOLVED = 'mixed registration/execution source needs independent diff review: '
 APPROVED_CLI_RUNTIME_PATHS = frozenset({
     'cmd/baha/application_provider_authorization.go',
 })
@@ -2456,18 +2459,36 @@ ENV_WIZARD_CLI_SOURCES = frozenset({
     'cmd/baha/env_registry_authorization.go',
     'cmd/baha/env_wizard.go',
 })
-ENV_WIZARD_DATA_GATES = frozenset({
+ADMITTED_DATA_CAPABILITY_GATES = frozenset({
     'atomic/docker/data-capabilities',
     'atomic/podman/data-capabilities',
 })
-ENV_WIZARD_DATA_SURFACES = frozenset({
+ADMITTED_DATA_CAPABILITY_SURFACES = frozenset({
     'source.gate.atomic.docker.data.capabilities',
     'source.gate.atomic.podman.data.capabilities',
 })
-ENV_WIZARD_NATIVE_GATES = frozenset({
+ADMITTED_NATIVE_DATA_CAPABILITY_GATES = frozenset({
     'native/docker/data-capabilities',
     'native/podman/data-capabilities',
 })
+APP_SECRET_CLI_SOURCES = frozenset({
+    'cmd/baha/app_secret.go',
+    'cmd/baha/app_secret_tls.go',
+    'cmd/baha/machine_http_application_secret.go',
+})
+APP_SECRET_MCP_SOURCE = 'cmd/baha/mcp_secret_tools.go'
+APP_SECRET_OPENBAO_SOURCES = frozenset({
+    'internal/openbao/application_required_secrets.go',
+    'internal/openbao/application_secret_backup.go',
+    'internal/openbao/application_secret_read.go',
+    'internal/openbao/application_secret_values.go',
+})
+APP_SECRET_OPENBAO_TESTS = {
+    'internal/openbao/application_secret_backup_integration_test.go':
+        'internal/openbao/application_secret_backup.go',
+    'internal/openbao/application_secret_values_test.go':
+        'internal/openbao/application_secret_values.go',
+}
 
 
 def approved_lifecycle_reasons(approved_minima, candidate_coverage, coverage,
@@ -2546,11 +2567,19 @@ def approved_lifecycle_reasons(approved_minima, candidate_coverage, coverage,
             retired.add(APPLICATION_LIFECYCLE_UNRESOLVED + path)
         if path in APPROVED_CLI_RUNTIME_PATHS:
             retired.add(CLI_RUNTIME_IMPACT_UNRESOLVED + path)
-        if (path in ENV_WIZARD_CLI_SOURCES and changed_statuses[path] == 'added'
-                and set(surfaces) == ENV_WIZARD_DATA_SURFACES
-                and ENV_WIZARD_DATA_GATES <= set(selected)
-                and ENV_WIZARD_NATIVE_GATES <= native):
+        if (set(surfaces) != ADMITTED_DATA_CAPABILITY_SURFACES
+                or not ADMITTED_DATA_CAPABILITY_GATES <= set(selected)
+                or not ADMITTED_NATIVE_DATA_CAPABILITY_GATES <= native):
+            continue
+        if changed_statuses[path] == 'added' and path in ENV_WIZARD_CLI_SOURCES:
             retired.add(CLI_RUNTIME_IMPACT_UNRESOLVED + path)
+        elif changed_statuses[path] == 'modified':
+            if path in APP_SECRET_CLI_SOURCES:
+                retired.add(CLI_RUNTIME_IMPACT_UNRESOLVED + path)
+            elif path == APP_SECRET_MCP_SOURCE:
+                retired.add(MIXED_REGISTRATION_UNRESOLVED + path)
+            elif path in APP_SECRET_OPENBAO_SOURCES:
+                retired.add(OPENBAO_UNRESOLVED + path)
     return retired
 
 
@@ -2792,6 +2821,10 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             legacy_path_reasons.update(exact_repository_inspection_reasons(
                 mapped, changed_statuses, approved_additions, candidate_test_sources))
             legacy_path_reasons.update(admitted_reasons)
+            for test_path, source_path in APP_SECRET_OPENBAO_TESTS.items():
+                if (changed_statuses.get(test_path) == 'modified' and test_path in resolved_paths
+                        and OPENBAO_UNRESOLVED + source_path in admitted_reasons):
+                    legacy_path_reasons.add(OPENBAO_UNRESOLVED + test_path)
             if attachment_sources:
                 legacy_path_reasons.add(
                     'mixed registration/execution source needs independent diff review: '

@@ -4654,6 +4654,39 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
                 self.plan(changes, approved={**self.minima, **additions},
                           candidate=docker_only, repository=trusted_root)
 
+    def test_application_secret_routes_require_exact_admission_and_both_data_checks(self):
+        cli = 'cmd/baha/app_secret.go'
+        mcp = 'cmd/baha/mcp_secret_tools.go'
+        openbao = 'internal/openbao/application_secret_backup.go'
+        unrelated = 'internal/openbao/unrelated_source.go'
+        sources = [cli, mcp, openbao, unrelated]
+        self.SURFACES = ['source.gate.atomic.docker.data.capabilities',
+                         'source.gate.atomic.podman.data.capabilities']
+        candidate = self.candidate(paths=sources)
+        merged = copy.deepcopy(self.trusted)
+        merged['components'].extend(candidate['components'])
+        components = [self.component_id(path) for path in sources]
+        checks = {row['id']: row for row in merged['native_checks']}
+        checks['native/docker/data-capabilities']['source_components'].extend(components)
+        podman_sources = checks['native/podman/data-capabilities']['source_components']
+        podman_sources.extend(components)
+        approved = dict.fromkeys(sources, self.SURFACES)
+        statuses = dict.fromkeys(sources, 'modified')
+        expected = {planner.CLI_RUNTIME_IMPACT_UNRESOLVED + cli,
+                    planner.MIXED_REGISTRATION_UNRESOLVED + mcp,
+                    planner.OPENBAO_UNRESOLVED + openbao}
+        self.assertEqual(expected, planner.approved_lifecycle_reasons(
+            approved, candidate, self.trusted, merged, statuses, set(sources)))
+        self.assertEqual(set(), planner.approved_lifecycle_reasons(
+            {}, candidate, self.trusted, merged, statuses, set(sources)))
+        self.assertEqual(expected - {planner.MIXED_REGISTRATION_UNRESOLVED + mcp},
+                         planner.approved_lifecycle_reasons(
+                             approved, candidate, self.trusted, merged,
+                             {**statuses, mcp: 'deleted'}, set(sources)))
+        podman_sources[:] = [component for component in podman_sources if component not in components]
+        self.assertEqual(set(), planner.approved_lifecycle_reasons(
+            approved, candidate, self.trusted, merged, statuses, set(sources)))
+
     def test_unapproved_candidate_mapping_stays_fail_closed(self):
         # Negative: without the approved minima file nothing is admitted, so a
         # candidate mapping alone can never resolve the reason. The additive
