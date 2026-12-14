@@ -1405,6 +1405,9 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             # generic tests cannot qualify changed authorizers/mutators.
             area = 'registration-mixed-unresolved'
             unresolved.append('mixed registration/execution source needs independent diff review: ' + path)
+        elif path in ('.goreleaser.yaml', 'docs/man/baha.1'):
+            area = 'cli-manual-release'
+            require(DOC_CHECKS + CLI_PACKAGE_CHECKS)
         elif (path.startswith('docs/') and path.endswith(('.md', '.rst')) or
                 path.startswith('docs/internal/') and path.endswith('.json') or
                 path.startswith('docs/example/') and path.endswith(('.yml', '.yaml')) or

@@ -795,6 +795,23 @@ class MappingTests(unittest.TestCase):
         self.assertTrue(result['unresolved_coverage'])
         self.assertEqual([], result['selected_gates'])
 
+    def test_manual_and_snapshot_packaging_select_docs_and_cli_checks(self):
+        for path in ('.goreleaser.yaml', 'docs/man/baha.1'):
+            with self.subTest(path=path):
+                result = planner.plan(diff(paths(path)), REQ, MAP_26)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertFalse(result['broad_required'])
+                self.assertEqual([], result['selected_gates'])
+                check_ids = {check['id'] for check in result['required_validation_checks']}
+                self.assertEqual(
+                    {check['id'] for check in planner.DOC_CHECKS} | {'cli-package-tests'},
+                    check_ids,
+                )
+
+    def test_unrelated_manpage_does_not_inherit_manual_routing(self):
+        result = planner.plan(diff(paths('docs/man/unowned.1')), REQ, MAP_26)
+        self.assertEqual('unresolved', result['coverage_status'], result)
+
     def test_internal_json_selects_documentation_checks(self):
         result = planner.plan(diff(paths('docs/internal/release-audit.json')), REQ, MAP_26)
         self.assertEqual('resolved', result['coverage_status'])
