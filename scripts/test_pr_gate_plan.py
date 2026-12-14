@@ -4513,6 +4513,25 @@ class EnvironmentDestroyNativeGateRoutingTests(unittest.TestCase):
         self.assertTrue(result['unresolved_coverage'])
 
 
+class ExactUnifiedCLIPatchTests(unittest.TestCase):
+    def test_requires_protected_admission_and_complete_git_delta(self):
+        approved = dict.fromkeys(planner.UNIFIED_CLI_ADMITTED_SOURCES,
+                                 ['source.gate.integration.docker.coreless.lifecycle'])
+        candidate = diff([])
+        raw = b':100644 100644 old new M\tcmd/baha/commands.go\n'
+        digest = hashlib.sha256(raw).hexdigest()
+        with patch.object(planner, 'UNIFIED_CLI_PATCH_DIGEST', digest), \
+                patch.object(planner.subprocess, 'check_output', return_value=raw) as git:
+            self.assertFalse(planner.exact_unified_cli_patch(candidate, {}, '.'))
+            self.assertFalse(planner.exact_unified_cli_patch(
+                dict(candidate, broad_required=True), approved, '.'))
+            git.assert_not_called()
+            self.assertTrue(planner.exact_unified_cli_patch(candidate, approved, '.'))
+            self.assertEqual(['d' * 40, '--'], git.call_args.args[0][-2:])
+            git.return_value = raw + b':100644 100644 old new M\tcmd/baha/mcp.go\n'
+            self.assertFalse(planner.exact_unified_cli_patch(candidate, approved, '.'))
+
+
 class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
     """0428-430: exact additive Native-Minima approval resolves scoped reasons.
 
