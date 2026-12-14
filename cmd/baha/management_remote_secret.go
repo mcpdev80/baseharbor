@@ -15,7 +15,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 )
 
-func remoteSetApplicationSecret(ctx context.Context, target deployment.ResolvedTarget, application, environment, key string, value []byte) (secretMutationResult, error) {
+func remoteSetApplicationSecret(ctx context.Context, target deployment.ResolvedTarget, application, environment, key string, value []byte, category string) (secretMutationResult, error) {
 	if target.AccessProvider == "" || target.AccessProvider == "local" || strings.TrimSpace(application) == "" ||
 		strings.TrimSpace(environment) == "" || strings.TrimSpace(key) == "" || len(value) == 0 || len(value) > maxRemoteApplicationSecretBytes {
 		return secretMutationResult{}, errors.New("remote application secret mutation requires a remote Target, complete application scope, and a secret value within 700 KiB")
@@ -27,7 +27,7 @@ func remoteSetApplicationSecret(ctx context.Context, target deployment.ResolvedT
 	}
 	input, err := json.Marshal(machineHTTPApplicationSecretInput{
 		Target: target.Name, Application: application, Environment: environment, Key: key,
-		Value: append([]byte(nil), value...),
+		Value: append([]byte(nil), value...), Category: category,
 	})
 	if err != nil {
 		return secretMutationResult{}, errors.New("encode remote application secret request")
@@ -54,7 +54,7 @@ func remoteSetApplicationSecret(ctx context.Context, target deployment.ResolvedT
 			decoder := json.NewDecoder(bytes.NewReader(result))
 			decoder.DisallowUnknownFields()
 			if decoder.Decode(&receipt) != nil || decoder.Decode(new(any)) != io.EOF || receipt.Application != application ||
-				receipt.Environment != environment || receipt.Key != key || !receipt.Updated {
+				receipt.Environment != environment || receipt.Key != key || receipt.Category != category || !receipt.Updated {
 				return secretMutationResult{}, errors.New("remote Core secret receipt is invalid or exposes secret material")
 			}
 			return receipt, nil

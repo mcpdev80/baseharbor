@@ -17,8 +17,9 @@ type machineSecretInput struct {
 }
 type machineSecretSetInput struct {
 	machineSecretInput
-	Key  string `json:"key"`
-	File string `json:"file" jsonschema:"owner-only regular file on the execution host; no secret value in tool arguments"`
+	Key      string `json:"key"`
+	Category string `json:"category,omitempty" jsonschema:"optional non-secret category for the stored value"`
+	File     string `json:"file" jsonschema:"owner-only regular file on the execution host; no secret value in tool arguments"`
 }
 type machineSecretDeleteInput struct {
 	machineSecretInput
@@ -71,7 +72,7 @@ func registerMCPSecretTools(server *mcp.Server, store application.Store) {
 		if err != nil {
 			return machineMCPFailure(err)
 		}
-		result, err := setApplicationSecret(ctx, resolved, input.Key, func() ([]byte, error) { return readProtectedSecretInput(input.File) })
+		result, err := setApplicationSecretWithCategory(ctx, resolved, input.Key, input.Category, func() ([]byte, error) { return readProtectedSecretInput(input.File) })
 		if err != nil {
 			return machineMCPFailure(err)
 		}

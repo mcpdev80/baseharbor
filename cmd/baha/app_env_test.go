@@ -159,12 +159,13 @@ func TestHumanRevealRequiresAuthorizedMembership(t *testing.T) {
 		{name: "membership without permission", group: "guest", memberships: []tenancy.Membership{{TenantID: "tenant-a", Role: "guest"}}, wantCause: "tenant_permission_denied"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			target := configureTestTarget(t)
 			principal := operatorauth.TestPrincipal("https://issuer.example", "operator-without-reveal-access")
 			principal.Groups = []string{tc.group}
 			ctx := operatorauth.WithVerifiedTestOperatorPrincipal(context.Background(), principal)
 			ctx = operatorauth.WithMembershipProvider(ctx, &firstRunMembershipProvider{memberships: tc.memberships})
 
-			err := authorizeHumanReveal(ctx, "target-a", "dev", "application-a")
+			err := authorizeHumanReveal(ctx, target.Name, "dev", "application-a")
 			if err == nil {
 				t.Fatal("verified operator without reveal permission revealed application secrets")
 			}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
-	"github.com/mcpdev80/baseharbor/internal/applicationsecret"
 	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 )
@@ -75,30 +75,9 @@ func setApplicationTLSMaterialWithKeyReader(ctx context.Context, resolved resolv
 		return fmt.Errorf("read TLS private key: %w", err)
 	}
 	defer zeroBytes(keyData)
-	certPEM, leaf, err := normalizeCertificateInput(certData)
+	certPEM, err := validateTLSMaterial(certData, keyData, chainFile, readSecretFile)
 	if err != nil {
-		return fmt.Errorf("validate TLS certificate: %w", err)
-	}
-	if chainFile != "" {
-		chainData, err := readSecretFile(chainFile)
-		if err != nil {
-			return fmt.Errorf("read TLS certificate chain: %w", err)
-		}
-		chainPEM, _, err := normalizeCertificateInput(chainData)
-		if err != nil {
-			return fmt.Errorf("validate TLS certificate chain: %w", err)
-		}
-		certPEM = append(append(certPEM, '\n'), chainPEM...)
-	}
-	if _, err := tls.X509KeyPair(certPEM, keyData); err != nil {
-		return fmt.Errorf("TLS certificate and private key do not match: %w", err)
-	}
-	now := time.Now()
-	if now.Before(leaf.NotBefore) {
-		return fmt.Errorf("TLS certificate is not valid before %s", leaf.NotBefore.UTC().Format(time.RFC3339))
-	}
-	if !now.Before(leaf.NotAfter) {
-		return fmt.Errorf("TLS certificate expired at %s", leaf.NotAfter.UTC().Format(time.RFC3339))
+		return err
 	}
 	if err := storeTLSMaterial(ctx, service, resolved.Manifest.Name, certPEM, keyData); err != nil {
 		return err
@@ -106,15 +85,56 @@ func setApplicationTLSMaterialWithKeyReader(ctx context.Context, resolved resolv
 	return nil
 }
 
-type previousSecret struct {
-	value   []byte
-	present bool
+// validateTLSMaterial verifies the certificate/key pair and the leaf validity
+// window before any secret is stored. It is fail-closed: a mismatched key, an
+// unparseable certificate or an out-of-window leaf is refused. It returns
+// normalized certificate PEM (leaf plus optional chain) for storage. The
+// caller clears the private key bytes after use.
+func validateTLSMaterial(certData, keyData []byte, chainFile string, readChain func(string) ([]byte, error)) ([]byte, error) {
+	certPEM, leaf, err := normalizeCertificateInput(certData)
+	if err != nil {
+		return nil, fmt.Errorf("validate TLS certificate: %w", err)
+	}
+	if chainFile != "" {
+		chainData, err := readChain(chainFile)
+		if err != nil {
+			return nil, fmt.Errorf("read TLS certificate chain: %w", err)
+		}
+		chainPEM, _, err := normalizeCertificateInput(chainData)
+		if err != nil {
+			return nil, fmt.Errorf("validate TLS certificate chain: %w", err)
+		}
+		certPEM = append(append(certPEM, '\n'), chainPEM...)
+	}
+	if _, err := tls.X509KeyPair(certPEM, keyData); err != nil {
+		return nil, fmt.Errorf("TLS certificate and private key do not match: %w", err)
+	}
+	now := time.Now()
+	if now.Before(leaf.NotBefore) {
+		return nil, fmt.Errorf("TLS certificate is not valid before %s", leaf.NotBefore.UTC().Format(time.RFC3339))
+	}
+	if !now.Before(leaf.NotAfter) {
+		return nil, fmt.Errorf("TLS certificate expired at %s", leaf.NotAfter.UTC().Format(time.RFC3339))
+	}
+	return certPEM, nil
 }
 
-func getPreviousSecret(ctx context.Context, service *applicationsecret.Service, app, key string) (previousSecret, error) {
-	value, err := service.Get(ctx, app, key)
+type previousSecret struct {
+	value    []byte
+	category string
+	present  bool
+}
+
+type tlsSecretStore interface {
+	GetWithCategory(context.Context, string, string) ([]byte, string, error)
+	SetWithCategory(context.Context, string, string, []byte, string) error
+	Delete(context.Context, string, string) error
+}
+
+func getPreviousSecret(ctx context.Context, service tlsSecretStore, app, key string) (previousSecret, error) {
+	value, category, err := service.GetWithCategory(ctx, app, key)
 	if err == nil {
-		return previousSecret{value: value, present: true}, nil
+		return previousSecret{value: value, category: category, present: true}, nil
 	}
 	if errors.Is(err, openbao.ErrApplicationSecretNotFound) {
 		return previousSecret{}, nil
@@ -122,18 +142,29 @@ func getPreviousSecret(ctx context.Context, service *applicationsecret.Service, 
 	return previousSecret{}, err
 }
 
-func restoreSecret(ctx context.Context, service *applicationsecret.Service, app, key string, previous previousSecret) error {
-	if previous.present {
-		return service.Set(ctx, app, key, previous.value)
+func restoreSecret(ctx context.Context, service tlsSecretStore, app, key string, previous previousSecret, attempted []byte) error {
+	current, err := getPreviousSecret(ctx, service, app, key)
+	if err != nil {
+		return err
 	}
-	err := service.Delete(ctx, app, key)
+	defer zeroBytes(current.value)
+	if current.present == previous.present && current.category == previous.category && bytes.Equal(current.value, previous.value) {
+		return nil
+	}
+	if !current.present || current.category != previous.category || !bytes.Equal(current.value, attempted) {
+		return fmt.Errorf("%s changed during the TLS update", key)
+	}
+	if previous.present {
+		return service.SetWithCategory(ctx, app, key, previous.value, previous.category)
+	}
+	err = service.Delete(ctx, app, key)
 	if errors.Is(err, openbao.ErrApplicationSecretNotFound) {
 		return nil
 	}
 	return err
 }
 
-func storeTLSMaterial(ctx context.Context, service *applicationsecret.Service, app string, certPEM, keyData []byte) error {
+func storeTLSMaterial(ctx context.Context, service tlsSecretStore, app string, certPEM, keyData []byte) error {
 	previousCert, err := getPreviousSecret(ctx, service, app, defaultTLSCertSecret)
 	if err != nil {
 		return fmt.Errorf("inspect existing TLS certificate secret: %w", err)
@@ -144,16 +175,24 @@ func storeTLSMaterial(ctx context.Context, service *applicationsecret.Service, a
 		return fmt.Errorf("inspect existing TLS private-key secret: %w", err)
 	}
 	defer zeroBytes(previousKey.value)
-	if err := service.Set(ctx, app, defaultTLSCertSecret, certPEM); err != nil {
-		return fmt.Errorf("store TLS certificate: %w", err)
+	if err := service.SetWithCategory(ctx, app, defaultTLSCertSecret, certPEM, previousCert.category); err != nil {
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		originalErr := fmt.Errorf("store TLS certificate: %w", err)
+		if rollbackErr := restoreSecret(rollbackCtx, service, app, defaultTLSCertSecret, previousCert, certPEM); rollbackErr != nil {
+			return errors.Join(originalErr, fmt.Errorf("restore previous TLS certificate: %w", rollbackErr))
+		}
+		return originalErr
 	}
-	if err := service.Set(ctx, app, defaultTLSKeySecret, keyData); err == nil {
+	if err := service.SetWithCategory(ctx, app, defaultTLSKeySecret, keyData, previousKey.category); err == nil {
 		return nil
 	} else {
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
 		originalErr := fmt.Errorf("store TLS private key: %w", err)
 		rollbackErr := errors.Join(
-			restoreSecret(ctx, service, app, defaultTLSCertSecret, previousCert),
-			restoreSecret(ctx, service, app, defaultTLSKeySecret, previousKey),
+			restoreSecret(rollbackCtx, service, app, defaultTLSCertSecret, previousCert, certPEM),
+			restoreSecret(rollbackCtx, service, app, defaultTLSKeySecret, previousKey, keyData),
 		)
 		if rollbackErr != nil {
 			return errors.Join(originalErr, fmt.Errorf("restore previous TLS secret state: %w", rollbackErr))
