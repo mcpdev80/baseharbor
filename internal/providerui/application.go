@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	PGAdminImage      = "docker.io/dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83"
-	RedisInsightImage = "docker.io/redis/redisinsight:3.10.2@sha256:2c4684628233e6f3aee1d8279b54cd19f420afb64b8ce6d9cc477919c234373d"
+	PGAdminImage      = "docker.io/dpage/pgadmin4:9.18"
+	RedisInsightImage = "docker.io/redis/redisinsight:3.8.0"
 )
 
 type Runtime interface {

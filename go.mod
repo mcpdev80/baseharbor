@@ -2,7 +2,7 @@ module github.com/mcpdev80/baseharbor
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.26.9
 
 require (
 	charm.land/bubbletea/v2 v2.2.0
@@ -15,7 +15,6 @@ require (
 	github.com/swaggest/swgui v1.8.9
 	go.mongodb.org/mongo-driver/v2 v2.10.1
 	go.yaml.in/yaml/v3 v3.0.6
-	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/crypto v0.59.0
 	golang.org/x/sys v0.50.0
 )
@@ -42,7 +41,6 @@ require (
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/vearutop/statigz v1.4.0 // indirect
-	github.com/xdg-go/pbkdf2 v1.0.0 // indirect
 	github.com/xdg-go/scram v1.4.0 // indirect
 	github.com/xdg-go/stringprep v1.0.4 // indirect
 	github.com/xo/terminfo v1.0.0 // indirect
