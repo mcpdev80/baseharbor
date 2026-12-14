@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-REQUIRED = ("CoreReady", "Invitation", "WorkstationImport", "RemoteDeployment", "RemoteDestroy")
+REQUIRED = ("CoreReady", "Invitation", "WorkstationImport", "RemoteDeployment", "PeerAttachment", "RemoteDestroy")
 
 
 def verify(events, test):
