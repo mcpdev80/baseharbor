@@ -4613,6 +4613,35 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
                 self.assertEqual([], result['unresolved_coverage'], result)
                 self.assertEqual(sorted(self.CORELESS), result['selected_gates'])
 
+    def test_environment_wizard_admissions_require_both_exact_data_capability_checks(self):
+        wizard_paths = [
+            'cmd/baha/app_setup_env.go',
+            'cmd/baha/env_registry_authorization.go',
+            'cmd/baha/env_wizard.go',
+        ]
+        surfaces = ['source.gate.atomic.docker.data.capabilities',
+                    'source.gate.atomic.podman.data.capabilities']
+        additions = dict.fromkeys(wizard_paths, surfaces)
+        with patch.object(planner, '_candidate_tree_paths', return_value=set(wizard_paths)):
+            self.SURFACES = surfaces
+            sources = [self.component_id(path) for path in wizard_paths]
+            checks = [{'id': f'native/{runtime}/data-capabilities',
+                       'source_components': sources} for runtime in ('docker', 'podman')]
+            candidate = self.candidate(paths=wizard_paths, native_checks=checks)
+            trusted_root = self.trusted_root()
+            changes = [{'path': path, 'status': 'added'} for path in wizard_paths]
+            result = self.plan(changes, approved={**self.minima, **additions},
+                               candidate=candidate, repository=trusted_root)
+            self.assertEqual('resolved', result['coverage_status'], result)
+            self.assertEqual(['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities'],
+                             result['selected_gates'])
+            with self.assertRaisesRegex(ValueError, 'missing trusted native minimum'):
+                self.plan(changes, candidate=candidate, repository=trusted_root)
+            docker_only = self.candidate(paths=wizard_paths, native_checks=checks[:1])
+            with self.assertRaisesRegex(ValueError, 'native check binding'):
+                self.plan(changes, approved={**self.minima, **additions},
+                          candidate=docker_only, repository=trusted_root)
+
     def test_unapproved_candidate_mapping_stays_fail_closed(self):
         # Negative: without the approved minima file nothing is admitted, so a
         # candidate mapping alone can never resolve the reason. The additive
