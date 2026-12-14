@@ -152,7 +152,7 @@ func runOnboardImport(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}()
 	accessName := "remote-" + strings.ReplaceAll(bundle.CoreInstallationID, "-", "")[:12]
-	_, err = createTargetDefinition(ctx, machineTargetCreateInput{
+	input := machineTargetCreateInput{
 		Name:            targetName,
 		TenantID:        bundle.InstallationID,
 		RuntimeProvider: bundle.RuntimeProvider,
@@ -161,7 +161,15 @@ func runOnboardImport(ctx context.Context, args []string, out io.Writer) error {
 		Reference:       bundle.CoreURL,
 		Scope:           "dev",
 		Default:         cfg.DefaultTarget == "",
-	})
+	}
+	if len(cfg.Targets) == 0 {
+		// The redeemed invitation and verified device certificate authorize the
+		// first local connection to this exact Core. Its operator session cannot
+		// exist before the workstation has a Target for the Core.
+		_, err = saveNewTargetDefinition(targetName, input, true)
+	} else {
+		_, err = createTargetDefinition(ctx, input)
+	}
 	if err != nil {
 		return fmt.Errorf("register verified remote Core Target: %w", err)
 	}
