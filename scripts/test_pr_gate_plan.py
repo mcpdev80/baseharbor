@@ -4613,6 +4613,24 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
                 self.assertEqual([], result['unresolved_coverage'], result)
                 self.assertEqual(sorted(self.CORELESS), result['selected_gates'])
 
+    def pre_admission_fixture(self, paths):
+        """Model registration even when the real catalog already owns these paths."""
+        root = self.trusted_root()
+        catalog_path = root / 'pr-gate-coverage.json'
+        catalog = json.loads(catalog_path.read_text())
+        ids = {row['id'] for row in catalog['components'] if row['path'] in paths}
+        catalog['components'] = [row for row in catalog['components'] if row['id'] not in ids]
+        for check in catalog['native_checks']:
+            check['source_components'] = [item for item in check.get('source_components', [])
+                                          if item not in ids]
+        catalog_path.write_text(json.dumps(catalog))
+
+        minima_path = root / 'pr-native-source-minima.json'
+        minima = json.loads(minima_path.read_text())
+        minima['minima'] = [row for row in minima['minima'] if row['path'] not in paths]
+        minima_path.write_text(json.dumps(minima))
+        return root, catalog, self.validator.load_native_source_minima(minima_path)
+
     def test_environment_wizard_admissions_require_both_exact_data_capability_checks(self):
         wizard_paths = [
             'cmd/baha/app_setup_env.go',
@@ -4628,9 +4646,9 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
             checks = [{'id': f'native/{runtime}/data-capabilities',
                        'source_components': sources} for runtime in ('docker', 'podman')]
             candidate = self.candidate(paths=wizard_paths, native_checks=checks)
-            trusted_root = self.trusted_root()
+            trusted_root, _, trusted_minima = self.pre_admission_fixture(wizard_paths)
             changes = [{'path': path, 'status': 'added'} for path in wizard_paths]
-            result = self.plan(changes, approved={**self.minima, **additions},
+            result = self.plan(changes, approved={**trusted_minima, **additions},
                                candidate=candidate, repository=trusted_root)
             self.assertEqual('resolved', result['coverage_status'], result)
             self.assertEqual(['atomic/docker/data-capabilities', 'atomic/podman/data-capabilities'],
@@ -4639,7 +4657,7 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
                 self.plan(changes, candidate=candidate, repository=trusted_root)
             docker_only = self.candidate(paths=wizard_paths, native_checks=checks[:1])
             with self.assertRaisesRegex(ValueError, 'native check binding'):
-                self.plan(changes, approved={**self.minima, **additions},
+                self.plan(changes, approved={**trusted_minima, **additions},
                           candidate=docker_only, repository=trusted_root)
 
     def test_application_secret_routes_require_exact_admission_and_both_data_checks(self):
@@ -4651,7 +4669,8 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
         self.SURFACES = ['source.gate.atomic.docker.data.capabilities',
                          'source.gate.atomic.podman.data.capabilities']
         candidate = self.candidate(paths=sources)
-        merged = copy.deepcopy(self.trusted)
+        _, trusted, _ = self.pre_admission_fixture(sources)
+        merged = copy.deepcopy(trusted)
         merged['components'].extend(candidate['components'])
         components = [self.component_id(path) for path in sources]
         checks = {row['id']: row for row in merged['native_checks']}
@@ -4664,16 +4683,16 @@ class ApprovedNativeMinimaLifecycleResolutionTests(unittest.TestCase):
                     planner.MIXED_REGISTRATION_UNRESOLVED + mcp,
                     planner.OPENBAO_UNRESOLVED + openbao}
         self.assertEqual(expected, planner.approved_lifecycle_reasons(
-            approved, candidate, self.trusted, merged, statuses, set(sources)))
+            approved, candidate, trusted, merged, statuses, set(sources)))
         self.assertEqual(set(), planner.approved_lifecycle_reasons(
-            {}, candidate, self.trusted, merged, statuses, set(sources)))
+            {}, candidate, trusted, merged, statuses, set(sources)))
         self.assertEqual(expected - {planner.MIXED_REGISTRATION_UNRESOLVED + mcp},
                          planner.approved_lifecycle_reasons(
-                             approved, candidate, self.trusted, merged,
+                             approved, candidate, trusted, merged,
                              {**statuses, mcp: 'deleted'}, set(sources)))
         podman_sources[:] = [component for component in podman_sources if component not in components]
         self.assertEqual(set(), planner.approved_lifecycle_reasons(
-            approved, candidate, self.trusted, merged, statuses, set(sources)))
+            approved, candidate, trusted, merged, statuses, set(sources)))
 
     def test_unapproved_candidate_mapping_stays_fail_closed(self):
         # Negative: without the approved minima file nothing is admitted, so a
