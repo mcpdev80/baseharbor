@@ -1428,7 +1428,7 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                 path.startswith('docs/internal/') and path.endswith('.json') or
                 path.startswith('docs/example/') and path.endswith(('.yml', '.yaml')) or
                 path in ('README.md', 'CONTRIBUTING.md', 'CHANGELOG.md',
-                         'mkdocs.yml', 'mkdocs.de.yml') or
+                         'mkdocs.yml', 'mkdocs.de.yml', 'requirements-docs.txt') or
                 path.startswith('site/')):
             area = 'documentation'
             require(DOC_CHECKS)

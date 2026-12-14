@@ -856,7 +856,7 @@ class MappingTests(unittest.TestCase):
 
     def test_documentation_requires_validation_but_zero_release_gates(self):
         for name in ['docs/how-to/example.md', 'docs/internal/reference.md',
-                     'README.md', 'CHANGELOG.md', 'mkdocs.yml']:
+                     'README.md', 'CHANGELOG.md', 'mkdocs.yml', 'requirements-docs.txt']:
             with self.subTest(path=name):
                 result = planner.plan(diff(paths(name)), REQ, MAP_26)
                 self.assertEqual('resolved', result['coverage_status'])
@@ -864,6 +864,16 @@ class MappingTests(unittest.TestCase):
                 self.assertEqual([], result['selected_gates'])
                 self.assertEqual(4, len(result['required_validation_checks']))
                 self.assertFalse(result['unresolved_coverage'])
+
+    def test_docs_requirements_with_go_dependencies_keep_both_validations(self):
+        result = planner.plan(diff(paths('requirements-docs.txt', 'go.mod', 'go.sum')),
+                              REQ_CURRENT, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertFalse(result['broad_required'])
+        self.assertEqual([], result['selected_gates'])
+        checks = {check['id'] for check in result['required_validation_checks']}
+        self.assertTrue({'documentation-audit', 'mkdocs-en-strict', 'mkdocs-de-strict',
+                         'pages-candidate-build', 'source-contracts', 'cli-guided-tests'} <= checks)
 
     def test_changelog_plus_docs_paths_classify_as_documentation(self):
         result = planner.plan(diff(paths('CHANGELOG.md', 'docs/how-to/example.md',
