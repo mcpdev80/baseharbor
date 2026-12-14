@@ -37,6 +37,30 @@
       ]
     },
     {
+      "path": "internal/repositoryinspect/capability_detection_runtime.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/repositoryinspect/compose_analysis.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/repositoryinspect/compose_detection.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/repositoryinspect/workload_source.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
       "path": "internal/serviceaccess/perses_config_render.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
