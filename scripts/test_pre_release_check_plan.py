@@ -89,6 +89,27 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'precise routing'):
             self.affected(['internal/unowned/release_behavior.go'])
 
+    def test_v0428_release_routes_keep_existing_gate_owners(self):
+        routes = {
+            'cmd/baha/app_doctor_collect.go': {
+                'integration/docker/coreless-lifecycle',
+                'integration/podman/coreless-lifecycle',
+            },
+            'cmd/baha/application_lifecycle_lock.go': {
+                'atomic/docker/full-destroy', 'atomic/podman/full-destroy',
+                'atomic/docker/reconciliation', 'atomic/podman/reconciliation',
+            },
+            'cmd/baha/dev_hosts.go': {'atomic/docker/guided', 'atomic/podman/guided'},
+            'cmd/baha/management_remote_status.go': {'integration/static/public-contracts'},
+            'cmd/baha/update_mutation.go': {'integration/static/public-contracts'},
+            'internal/machine/error_surface.go': {'integration/static/public-contracts'},
+        }
+        for path, gates in routes.items():
+            with self.subTest(path=path):
+                self.assertEqual(gates, set(self.affected([path])))
+        with self.assertRaisesRegex(ValueError, 'precise routing'):
+            self.affected(['cmd/baha/unmapped_release_mutation.go'])
+
     def test_actionlint_config_requires_workflow_ci(self):
         self.assertTrue(plan.requires_workflow_ci(['.github/actionlint.yaml']))
         self.assertFalse(plan.requires_workflow_ci(['docs/releases/v0.4.28.md']))

@@ -137,6 +137,63 @@
   "release_core_routes": [
     {
       "paths": [
+        "cmd/baha/app_doctor_collect.go",
+        "cmd/baha/app_up_lifecycle.go"
+      ],
+      "gates": [
+        "integration/docker/coreless-lifecycle",
+        "integration/podman/coreless-lifecycle"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/application_lifecycle_lock.go"
+      ],
+      "gates": [
+        "atomic/docker/reconciliation",
+        "atomic/podman/reconciliation",
+        "atomic/docker/full-destroy",
+        "atomic/podman/full-destroy"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/dev_hosts.go"
+      ],
+      "gates": [
+        "atomic/docker/guided",
+        "atomic/podman/guided"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_doctor_repair.go",
+        "cmd/baha/app_maintenance_client.go",
+        "cmd/baha/app_memory_preflight.go",
+        "cmd/baha/app_prune.go",
+        "cmd/baha/application_provider_plan.go",
+        "cmd/baha/machine_http_executor_lifecycle.go",
+        "cmd/baha/management_remote_create.go",
+        "cmd/baha/management_remote_mutation.go",
+        "cmd/baha/management_remote_reads.go",
+        "cmd/baha/management_remote_status.go",
+        "cmd/baha/node.go",
+        "cmd/baha/node_disconnect_lifecycle.go",
+        "cmd/baha/node_owner_context.go",
+        "cmd/baha/node_read.go",
+        "cmd/baha/operational_errors.go",
+        "cmd/baha/operator_operations.go",
+        "cmd/baha/runtime_explorer_authority.go",
+        "cmd/baha/update_mutation.go",
+        "cmd/baha/use_target.go",
+        "internal/machine/error_surface.go"
+      ],
+      "gates": [
+        "integration/static/public-contracts"
+      ]
+    },
+    {
+      "paths": [
         "cmd/baha/app_apply_lifecycle.go",
         "cmd/baha/app_lifecycle.go",
         "cmd/baha/app_up_noop.go",
