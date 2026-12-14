@@ -81,9 +81,12 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         self.assertFalse(plan.requires_perses_runtime(
             ['internal/telemetry/otlp_interaction_trace.go'], self.coverage))
 
-    def test_demo_reporting_requires_the_reporter_input(self):
+    def test_demo_reporting_requires_affected_reporting_or_cleanup_inputs(self):
         self.assertFalse(plan.requires_demo_reporting(['tests/lib.sh']))
-        self.assertTrue(plan.requires_demo_reporting(['scripts/report.sh']))
+        for path in ('scripts/report.sh', 'scripts/acceptance.sh', 'scripts/redact-runtime-diagnostics.py',
+                     'scripts/failure-runtime-diagnostics.sh', 'scripts/test_owned_runtime_diagnostics.py'):
+            with self.subTest(path=path):
+                self.assertTrue(plan.requires_demo_reporting([path]))
 
     def test_unknown_runtime_source_fails_closed_without_runtime_fallback(self):
         with self.assertRaisesRegex(ValueError, 'precise routing'):

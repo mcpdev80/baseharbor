@@ -10,7 +10,13 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-DEMO_REPORT_PATH = 'scripts/report.sh'
+DEMO_REPORT_INPUTS = {
+    'scripts/acceptance.sh',
+    'scripts/failure-runtime-diagnostics.sh',
+    'scripts/redact-runtime-diagnostics.py',
+    'scripts/report.sh',
+    'scripts/test_owned_runtime_diagnostics.py',
+}
 PERSES_RUNTIME = 'native/docker/perses-runtime-smoke'
 HA_OBSERVABILITY = {'ha/docker/observability', 'ha/podman/observability'}
 
@@ -188,7 +194,7 @@ def reviewed_transitions(paths, from_ref, to_ref, routes, cwd=None):
 
 
 def requires_demo_reporting(demo_paths):
-    return DEMO_REPORT_PATH in demo_paths
+    return bool(DEMO_REPORT_INPUTS.intersection(demo_paths))
 
 
 def requires_perses_runtime(paths, coverage):
