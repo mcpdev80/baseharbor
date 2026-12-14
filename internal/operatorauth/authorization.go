@@ -136,8 +136,8 @@ func AuthorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 
 // AuthorizeMachineOperationWithLocalGrant applies the same policy as
 // AuthorizeMachineOperation, with an opaque grant for the local-runtime path.
-// The grant type is intentionally unexported: callers can only pass a value
-// returned by CheckLocalRuntimeGrant.
+// The grant types are unexported and issued by the runtime and environment
+// grant checks for their respective operation scopes.
 func AuthorizeMachineOperationWithLocalGrant(ctx context.Context, request AuthorizationRequest, grant LocalOperationGrant) (AuthorizationDecision, error) {
 	return authorizeMachineOperation(ctx, request, grant, true)
 }
@@ -155,6 +155,7 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 			Environment: strings.ToLower(strings.TrimSpace(request.Context.Environment)),
 			Target:      strings.TrimSpace(request.Context.Target),
 			Workspace:   strings.TrimSpace(request.Context.Workspace),
+			Resource:    strings.TrimSpace(request.Context.Resource),
 		},
 	}
 

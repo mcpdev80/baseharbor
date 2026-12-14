@@ -113,6 +113,33 @@ func (r *localAuthorityRuntime) VerifyLocalRuntimeAuthority(context.Context) err
 	return r.localErr
 }
 
+func TestLocalRuntimeAuthorityTargetChecksPolicyWithoutCreatingAnEnvironment(t *testing.T) {
+	target := configureTestTargetEmpty(t)
+	for _, name := range []string{operatorauth.EnvIssuer, operatorauth.EnvClientID, operatorauth.EnvScopes, operatorauth.EnvCallbackPort} {
+		t.Setenv(name, "")
+	}
+	const environment = "preview"
+	ctx := withLocalInvocation(t.Context(), "cli")
+	selected, eligible, err := localRuntimeAuthorityTarget(ctx, target.Name, environment)
+	if err != nil || !eligible || selected.Name != target.Name {
+		t.Fatalf("unexpected local runtime candidate: target=%q eligible=%t error=%v", selected.Name, eligible, err)
+	}
+	if exists, err := deployment.EnvironmentStateExists(target.Name, environment); err != nil || exists {
+		t.Fatalf("looking up local Target authority created an environment: exists=%t error=%v", exists, err)
+	}
+	if err := deployment.SetOperatorAuthForTargetEnvironment(target.Name, environment, deployment.OperatorAuthEnvironmentConfig{
+		Provider: "external-oidc", Issuer: "https://issuer.example", ClientID: "operator",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, eligible, err := localRuntimeAuthorityTarget(ctx, target.Name, environment); err != nil || eligible {
+		t.Fatalf("stored operator policy must exclude the host-local path: eligible=%t error=%v", eligible, err)
+	}
+	if exists, err := deployment.EnvironmentStateExists(target.Name, environment); err != nil || exists {
+		t.Fatalf("checking configured policy created an environment: exists=%t error=%v", exists, err)
+	}
+}
+
 func TestLocalWorkloadAuthorityPreservesAllNonlocalAndPolicyBoundaries(t *testing.T) {
 	for _, scenario := range []string{"local-cli", "local-stdio", "local-podman", "http", "unmarked", "tenant", "management", "management-operation", "stored-policy", "partial-env-policy", "unknown-podman", "remote-docker", "unverified-engine", "partial-management", "damaged-management", "redirected-owner", "binding-mismatch", "missing-engine"} {
 		t.Run(scenario, func(t *testing.T) {

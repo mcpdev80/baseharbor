@@ -338,6 +338,10 @@ func runRepositoryRuntimeInitResolved(ctx context.Context, resolved resolvedAppl
 	if err := authorizeApplicationOperation(ctx, "app.configure", resolved); err != nil {
 		return err
 	}
+	return runAuthorizedRepositoryRuntimeInitResolved(ctx, resolved, repoRoot, opts, out)
+}
+
+func runAuthorizedRepositoryRuntimeInitResolved(ctx context.Context, resolved resolvedApplication, repoRoot string, opts repositoryInitOptions, out io.Writer) error {
 	current, err := loadRepositoryInitStateFromStateRoot(resolved.stateRoot())
 	if err != nil {
 		return err

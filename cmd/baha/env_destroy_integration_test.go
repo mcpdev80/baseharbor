@@ -305,7 +305,7 @@ func TestCLIEnvDestroyFailsClosedWhenAppliedIntentIsMissing(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	if err := runWithIO(context.Background(), []string{"env", "destroy", "prod", "--yes"}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "no applied intent snapshot") {
+	if err := runWithIOAsTestOperator(t.Context(), []string{"env", "destroy", "prod", "--yes"}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "no applied intent snapshot") {
 		t.Fatalf("expected fail-closed missing-intent error, got %v; stderr:%s", err, errOut.String())
 	}
 
@@ -386,7 +386,7 @@ func TestCLIEnvDestroyConfirmedJSONEmitsOneResult(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	if err := envDestroyCommandRun(context.Background(), []string{"prod", "--yes", "--json"}, &out, &errOut); err != nil {
+	if err := envDestroyCommandRun(testOperatorContext(t.Context()), []string{"prod", "--yes", "--json"}, &out, &errOut); err != nil {
 		t.Fatalf("confirmed env destroy: %v; stderr: %s", err, errOut.String())
 	}
 	var result envDestroyResult
@@ -448,7 +448,7 @@ func TestCLIEnvDestroyDeleteDataNoInputRequiresSeparateFlag(t *testing.T) {
 
 	// The explicit non-interactive consent advances to lifecycle validation,
 	// where this deliberately incomplete fixture fails closed on missing intent.
-	err := runWithIO(context.Background(), []string{"--no-input", "env", "destroy", "prod", "--delete-data", "--confirm-delete-data", "--yes"}, &out, &errOut)
+	err := runWithIOAsTestOperator(t.Context(), []string{"--no-input", "env", "destroy", "prod", "--delete-data", "--confirm-delete-data", "--yes"}, &out, &errOut)
 	if err == nil || !strings.Contains(err.Error(), "no applied intent snapshot") {
 		t.Fatalf("explicit consent should reach the scoped lifecycle, got %v", err)
 	}
