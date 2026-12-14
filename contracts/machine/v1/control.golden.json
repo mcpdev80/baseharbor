@@ -364,7 +364,7 @@
           },
           {
             "id": "app.attach.inspect",
-            "description": "Resolve an explicit checkout attachment to the owning Core's application identity and applied revision.",
+            "description": "Resolve an explicit checkout attachment to the owning Core's application identity and applied revision. The authenticated Core HTTP lookup is outside the MCP tool boundary by design.",
             "safety": "read_only",
             "confirmation_required": false,
             "policy_required": true,
