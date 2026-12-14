@@ -64,6 +64,10 @@ func createTargetDefinition(ctx context.Context, input machineTargetCreateInput)
 	if err := authorizeTargetCreation(ctx, name); err != nil {
 		return targetMutationResult{}, err
 	}
+	return saveNewTargetDefinition(name, input, false)
+}
+
+func saveNewTargetDefinition(name string, input machineTargetCreateInput, firstWorkstationTarget bool) (targetMutationResult, error) {
 	runtimeProvider, accessProvider, accessName, reference, scope, makeDefault := strings.TrimSpace(input.RuntimeProvider), strings.TrimSpace(input.AccessProvider), strings.TrimSpace(input.Access), strings.TrimSpace(input.Reference), strings.TrimSpace(input.Scope), input.Default
 	if runtimeProvider == "" || accessName == "" || reference == "" {
 		return targetMutationResult{}, machine.Wrap(machine.ErrorValidationFailed, fmt.Errorf("runtime provider, access and reference are required"), "Provide explicit target configuration.", false)
@@ -78,6 +82,9 @@ func createTargetDefinition(ctx context.Context, input machineTargetCreateInput)
 	cfg, expected, err := deployment.LoadConfigForMutation()
 	if err != nil {
 		return targetMutationResult{}, err
+	}
+	if firstWorkstationTarget && (len(cfg.Targets) != 0 || !makeDefault) {
+		return targetMutationResult{}, deployment.ErrConfigurationChanged
 	}
 	if _, exists := cfg.Targets[name]; exists {
 		return targetMutationResult{}, machine.Wrap(machine.ErrorInternal, fmt.Errorf("target %q already exists", name), "Run baha target list to inspect existing targets, or choose another target name.", false)
