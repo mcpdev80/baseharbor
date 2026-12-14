@@ -22,12 +22,6 @@
       ]
     },
     {
-      "path": "cmd/baha/onboarding_managed_service.go",
-      "surfaces": [
-        "workstation.onboarding"
-      ]
-    },
-    {
       "path": "internal/application/external_provider_resolution.go",
       "surfaces": [
         "source.gate.integration.docker.coreless.lifecycle",
