@@ -37,11 +37,6 @@
     "tests/**/README.md"
   ],
   "core": {
-    "cmd/baha/app_repository_identity.go": ["atomic/docker/lifecycle", "atomic/podman/lifecycle"],
-    "cmd/baha/mcp_adoption_tools.go": [
-      "atomic/docker/lifecycle", "atomic/podman/lifecycle",
-      "atomic/static/mcp", "integration/static/public-contracts"
-    ],
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/app_machine_adapters_test.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/ci_integration_operator_enabled.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
@@ -140,6 +135,14 @@
     "scripts/acceptance.sh"
   ],
   "release_core_routes": [
+    {
+      "paths": ["cmd/baha/app_repository_identity.go", "cmd/baha/mcp_adoption_tools.go"],
+      "gates": ["atomic/docker/lifecycle", "atomic/podman/lifecycle"]
+    },
+    {
+      "paths": ["cmd/baha/mcp_adoption_tools.go"],
+      "gates": ["atomic/static/mcp", "integration/static/public-contracts"]
+    },
     {
       "paths": [
         "cmd/baha/app_doctor_collect.go",
