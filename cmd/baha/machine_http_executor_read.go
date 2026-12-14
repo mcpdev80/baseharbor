@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/development"
 	"github.com/mcpdev80/baseharbor/internal/machine"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/orgconfig"
+	"github.com/mcpdev80/baseharbor/internal/tenancy"
 )
 
 func (e *bahaMachineExecutor) executeHTTPRead(
@@ -99,10 +103,27 @@ func (e *bahaMachineExecutor) executeHTTPRepositoryAttachment(ctx context.Contex
 	if _, _, err := applicationCoreTarget(ctx); err != nil {
 		return repositoryAttachmentResult{}, err
 	}
-	if err := authorizeRepositoryAttachment(ctx, target, selector, ""); err != nil {
+	if err := authorizeHTTPRepositoryAttachment(ctx, target, selector); err != nil {
 		return repositoryAttachmentResult{}, err
 	}
 	return readRepositoryAttachment(target, selector)
+}
+
+func authorizeHTTPRepositoryAttachment(ctx context.Context, target deployment.ResolvedTarget, selector repositoryAttachment) error {
+	principal, authenticated := operatorauth.PrincipalFromContext(ctx)
+	if !authenticated || principal.IssuerVerified || !slices.Contains(principal.Methods, "workstation-mtls") {
+		return authorizeRepositoryAttachment(ctx, target, selector, "")
+	}
+	// The HTTPS workstation middleware verifies certificate ownership and
+	// revocation and installs the bound device membership. The common policy
+	// still checks the exact Target tenant and limits the device to dev.
+	tenant, scoped := tenancy.FromContext(ctx)
+	if principal.Assurance != "verified-mutual-tls" || !scoped || target.TenantID == "" ||
+		tenant.TenantID != target.TenantID || tenant.ExternalIdentityID != "workstation/"+principal.Subject {
+		return machine.NewError(machine.ErrorPolicyDenied, "The workstation does not belong to the owning Core Target tenant.",
+			"Use a workstation enrolled on the owning Core.", false)
+	}
+	return authorizeRepositoryAttachmentScope(ctx, target, selector, "")
 }
 
 func executeHTTPApplicationList(ctx context.Context, operationContext machine.OperationContext, raw json.RawMessage) (any, error) {

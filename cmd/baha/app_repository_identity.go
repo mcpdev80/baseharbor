@@ -113,12 +113,16 @@ func authorizeRepositoryAttachment(ctx context.Context, target deployment.Resolv
 			return machine.NewAuthenticationDenied("The operator session does not match the selected environment's configured issuer.")
 		}
 	}
+	return authorizeRepositoryAttachmentScope(ctx, target, selector, manifestPath)
+}
+
+func authorizeRepositoryAttachmentScope(ctx context.Context, target deployment.ResolvedTarget, selector repositoryAttachment, manifestPath string) error {
 	operation, ok := machine.OperationByID("app.adopt")
 	if !ok {
 		return machine.NewError(machine.ErrorValidationFailed, "Unknown BaseHarbor application attachment operation.",
 			"Use a registered machine operation.", false)
 	}
-	_, err = operatorauth.AuthorizeMachineOperation(ctx, operatorauth.AuthorizationRequest{
+	_, err := operatorauth.AuthorizeMachineOperation(ctx, operatorauth.AuthorizationRequest{
 		Operation:      operation,
 		TargetTenantID: target.TenantID,
 		ApplicationID:  selector.ApplicationID,

@@ -17,6 +17,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/machinehttp"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
+	"github.com/mcpdev80/baseharbor/internal/tenancy"
 )
 
 func TestHTTPAdvertisedReadOperationsReachInputValidation(t *testing.T) {
@@ -40,6 +41,22 @@ func TestHTTPAdvertisedReadOperationsReachInputValidation(t *testing.T) {
 
 func TestHTTPExplicitRepositoryAttachmentUsesAuthorizedApplicationIdentity(t *testing.T) {
 	target := configureIsolatedTestTarget(t)
+	const tenantID = "11111111-1111-4111-8111-111111111111"
+	cfg, expected, err := deployment.LoadConfigForMutation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition := cfg.Targets[target.Name]
+	definition.TenantID = tenantID
+	cfg.Targets[target.Name] = definition
+	if err := cfg.SaveExpected(expected); err != nil {
+		t.Fatal(err)
+	}
+	if err := deployment.SetOperatorAuthForTargetEnvironment(target.Name, "dev", deployment.OperatorAuthEnvironmentConfig{
+		Provider: "external-oidc", Issuer: "https://issuer.test", ClientID: "cli-test",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	intent := application.New("shared-attachment", "dev", false, false, false)
 	id, err := deployment.NewDeploymentIdentity(target.Name, intent.ApplicationID, intent.Name, intent.Environment)
 	if err != nil {
@@ -66,13 +83,24 @@ func TestHTTPExplicitRepositoryAttachmentUsesAuthorizedApplicationIdentity(t *te
 		ApplicationID: id.ApplicationID, Application: id.Application, Environment: id.Environment,
 	}
 	principalA := operatorauth.TestPrincipal("", "workstation-a")
-	principalB := operatorauth.TestPrincipal("", "workstation-b")
+	principalB := &identity.Principal{Issuer: "spiffe://baseharbor/workstation/" + tenantID, Subject: "workstation-b",
+		Assurance: "verified-mutual-tls", Methods: []string{"workstation-mtls"}}
+	foreignDevice := *principalB
+	foreignDevice.Subject = "foreign-workstation"
+	foreignOperator := operatorauth.TestPrincipal("https://other-issuer.test", "foreign-operator")
 	request := func(method, path string, body []byte, principal *identity.Principal) *http.Request {
 		r := httptest.NewRequest(method, path, bytes.NewReader(body))
 		r.TLS = &tls.ConnectionState{}
 		if principal != nil {
 			ctx := identity.WithPrincipal(r.Context(), principal)
-			r = r.WithContext(operatorauth.WithVerifiedTestOperatorPrincipal(ctx, principal))
+			member := tenancy.Context{TenantID: tenantID, ExternalIdentityID: "operator/" + principal.Subject, Roles: []string{"editor"}}
+			if !principal.IssuerVerified {
+				member.ExternalIdentityID = "workstation/" + principal.Subject
+			}
+			if principal == &foreignDevice {
+				member.TenantID = "22222222-2222-4222-8222-222222222222"
+			}
+			r = r.WithContext(tenancy.WithContext(ctx, &member))
 		}
 		return r
 	}
@@ -124,6 +152,20 @@ func TestHTTPExplicitRepositoryAttachmentUsesAuthorizedApplicationIdentity(t *te
 	}
 	assertAttachment("updated-revision-a", "second-revision", principalA)
 	assertAttachment("updated-revision-b", "second-revision", principalB)
+	foreign := readExecution(attach("tenant-mismatch", scope, input, &foreignDevice), &foreignDevice)
+	if foreign.State != machine.ExecutionFailed || foreign.Error == nil || foreign.Error.Code != machine.ErrorPolicyDenied {
+		t.Fatalf("foreign workstation tenant accepted: %+v", foreign)
+	}
+	foreign = readExecution(attach("issuer-mismatch", scope, input, foreignOperator), foreignOperator)
+	if foreign.State != machine.ExecutionFailed || foreign.Error == nil || foreign.Error.Code != machine.ErrorAuthenticationFailed {
+		t.Fatalf("foreign operator issuer accepted: %+v", foreign)
+	}
+	staging := scope
+	staging.Environment = "staging"
+	if response := attach("device-staging", staging, repositoryAttachment{ApplicationID: id.ApplicationID,
+		Application: id.Application, Environment: staging.Environment}, principalB); response.Code != http.StatusForbidden {
+		t.Fatalf("workstation-only attachment to staging returned %d", response.Code)
+	}
 
 	wrong := scope
 	wrong.Application = "name-instead-of-the-authorized-id"
