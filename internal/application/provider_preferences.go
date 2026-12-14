@@ -31,16 +31,19 @@ func (m Manifest) ProviderPreferencesIsNil() bool {
 	return m.providerPreferences == nil
 }
 
-// CanonicalizeProviderPreferences returns a copy of the manifest whose
-// deployment-only, never-serialized providerPreferences projection is normalised
-// so that a nil (inherit) and an explicit empty selection compare equal. The
-// projection is never serialized, so this only affects in-memory manifest
-// identity (e.g. reflect.DeepEqual) used by revalidation compares.
+// CanonicalizeProviderPreferences returns a comparison copy in which an
+// explicit automatic selection (empty) equals the inherited default (nil).
+// Non-empty selections and the original manifest remain unchanged.
 func (m Manifest) CanonicalizeProviderPreferences() Manifest {
-	if m.providerPreferences != nil && len(*m.providerPreferences) == 0 {
-		m.providerPreferences = nil
-	}
+	m.providerPreferences = canonicalProviderPreferences(m.providerPreferences)
 	return m
+}
+
+func canonicalProviderPreferences(selection *[]ProviderPreference) *[]ProviderPreference {
+	if selection == nil || len(*selection) == 0 {
+		return nil
+	}
+	return selection
 }
 
 // DesiredProviderPreferencesAt reads intent from the canonical deployment owner,

@@ -285,6 +285,81 @@ class CoverageCatalogTests(unittest.TestCase):
         self.assertEqual(["TestEnvironmentDestroyNativeLifecycle"],
                          component["required_test_names"])
 
+    def test_0428_430_impact_consent_sources_resolve_both_coreless_gates(self):
+        # 0428-430: each exact impact-consent env-destroy source independently
+        # resolves the existing Docker and rootless Podman coreless-lifecycle
+        # surfaces and binds to both focused environment-destroy native checks
+        # (and their coreless-lifecycle siblings) on both runtimes, so the
+        # exact-head native execution covers Docker and rootless Podman.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        for path in ("cmd/baha/application_provider_authorization.go",
+                     "internal/application/provider_preferences.go"):
+            with self.subTest(path=path):
+                selected, unresolved = coverage_module.resolve_covered_gates([path], current)
+                self.assertEqual(["integration/docker/coreless-lifecycle",
+                                  "integration/podman/coreless-lifecycle"], selected)
+                self.assertEqual([], unresolved)
+                component = next(row for row in current["components"]
+                                 if row["path"] == path)
+                self.assertEqual(
+                    ["source.gate.integration.docker.coreless.lifecycle",
+                     "source.gate.integration.podman.coreless.lifecycle"],
+                    component["surfaces"])
+                self.assertTrue(component["runtime_specific"])
+                self.assertEqual(
+                    ["native/docker/coreless-lifecycle",
+                     "native/docker/environment-destroy",
+                     "native/podman/coreless-lifecycle",
+                     "native/podman/environment-destroy"],
+                    coverage_module.resolve_native_checks([path], current))
+
+    def test_0428_430_environment_destroy_bindings_keep_existing_components(self):
+        # The new bindings preserve every existing environment-destroy and
+        # coreless-lifecycle component.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        new_ids = {"source.cmd.bha.application.provider.authorization.go",
+                   "source.internal_application.provider.preferences.go"}
+        expected = {
+            "native/docker/coreless-lifecycle": {
+                "cmd.baha.runtime_integration_test_support_test",
+                "source.cmd.baha.app.backend.selective.runtime.test.go",
+                "source.cmd.baha.app.application.backend.runtime.test.go",
+                "source.cmd.baha.app.capability.runtime.test.go",
+                "source.cmd.baha.app.https.selective.runtime.test.go",
+                "source.cmd.baha.application.otlp.handoff.runtime.test.go",
+                "source.internal_application_external_provider_resolution_go",
+            } | new_ids,
+            "native/podman/coreless-lifecycle": {
+                "cmd.baha.runtime_integration_test_support_test",
+                "source.cmd.baha.app.backend.selective.runtime.test.go",
+                "source.cmd.baha.app.application.backend.runtime.test.go",
+                "source.cmd.baha.app.capability.runtime.test.go",
+                "source.cmd.baha.app.https.selective.runtime.test.go",
+                "source.cmd.baha.application.otlp.handoff.runtime.test.go",
+            } | new_ids,
+            "native/docker/environment-destroy": {
+                "source.cmd.baha.env.destroy.integration.test",
+                "source.internal_application_external_provider_resolution_go",
+            } | new_ids,
+            "native/podman/environment-destroy": {
+                "source.cmd.baha.env.destroy.integration.test",
+            } | new_ids,
+        }
+        for check in current["native_checks"]:
+            if check["id"] in expected:
+                self.assertEqual(expected[check["id"]],
+                                 set(check["source_components"]), check["id"])
+
+    def test_0428_430_catalog_only_and_unrelated_changes_do_not_select_the_pair(self):
+        # A catalog-only or unrelated diff must not newly select the
+        # environment-destroy native pair through these components.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        for path in ("scripts/pr-gate-coverage.json",
+                     "docs/how-to/example.md",
+                     "internal/application/provider_registry.go"):
+            with self.subTest(path=path):
+                self.assertEqual([], coverage_module.resolve_native_checks([path], current))
+
     def test_shared_backend_helper_maps_to_both_coreless_integration_gates(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         path = "cmd/baha/app_backend_shared_runtime_test.go"
