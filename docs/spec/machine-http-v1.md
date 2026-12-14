@@ -137,6 +137,19 @@ executor rejects unknown fields, duplicate keys at every depth, non-object input
 invalid UTF-8, nesting beyond 64 levels and trailing JSON values without
 including submitted field names or values in its validation failure.
 
+### Checkout attachment
+
+`app.attach.inspect` resolves an existing application on the authenticated Core.
+Set `context.application` to the canonical application ID and supply the owning
+`context.target` and `context.environment`. Pass `application_id`, `application`
+and `environment` in the input. The supplied ID and environment must match the
+authorized context. The application name confirms the selected record after
+the identity lookup.
+
+The terminal result contains `application_id`, `application`, `environment`
+and the current applied `revision`. This lookup requires the existing
+attachment authorization and creates no deployment or checkout state.
+
 ## Execution status and events
 
 `GET /api/v1/machine/executions/{execution_id}`

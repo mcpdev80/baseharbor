@@ -16,9 +16,9 @@ import (
 )
 
 type repositoryAttachment struct {
-	ApplicationID string
-	Application   string
-	Environment   string
+	ApplicationID string `json:"application_id"`
+	Application   string `json:"application"`
+	Environment   string `json:"environment"`
 }
 
 type repositoryAttachmentResult struct {
@@ -30,17 +30,11 @@ type repositoryAttachmentResult struct {
 
 func attachRepositoryApplication(ctx context.Context, root, targetName string, selector repositoryAttachment) (repositoryAttachmentResult, error) {
 	targetName = strings.TrimSpace(targetName)
-	if targetName == "" || selector.ApplicationID == "" || selector.Environment == "" || selector.Application == "" {
-		return repositoryAttachmentResult{}, errors.New("attachment requires an application ID, name, Target, and environment")
+	if err := validateRepositoryAttachmentSelector(targetName, selector); err != nil {
+		return repositoryAttachmentResult{}, err
 	}
 	if strings.TrimSpace(root) == "" {
 		return repositoryAttachmentResult{}, errors.New("attachment requires the checkout path")
-	}
-	if err := application.ValidateApplicationID(selector.ApplicationID); err != nil {
-		return repositoryAttachmentResult{}, err
-	}
-	if err := environment.ValidateName(selector.Environment); err != nil {
-		return repositoryAttachmentResult{}, err
 	}
 	// A checkout attachment observes an existing deployment. It must not
 	// obtain local workload authority that can allocate an environment ID.
@@ -64,6 +58,20 @@ func attachRepositoryApplication(ctx context.Context, root, targetName string, s
 	if err := authorizeRepositoryAttachment(ctx, target, selector, manifestPath); err != nil {
 		return repositoryAttachmentResult{}, err
 	}
+	return readRepositoryAttachment(target, selector)
+}
+
+func validateRepositoryAttachmentSelector(targetName string, selector repositoryAttachment) error {
+	if targetName == "" || selector.ApplicationID == "" || selector.Environment == "" || selector.Application == "" {
+		return errors.New("attachment requires an application ID, name, Target, and environment")
+	}
+	if err := application.ValidateApplicationID(selector.ApplicationID); err != nil {
+		return err
+	}
+	return environment.ValidateName(selector.Environment)
+}
+
+func readRepositoryAttachment(target deployment.ResolvedTarget, selector repositoryAttachment) (repositoryAttachmentResult, error) {
 	record, found, err := deployment.FindDeployment(target.Name, selector.ApplicationID, selector.Environment)
 	if err != nil {
 		return repositoryAttachmentResult{}, err

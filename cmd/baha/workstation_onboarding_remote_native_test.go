@@ -187,13 +187,14 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 				t.Fatalf("remote CLI operation %v failed over the enrolled device: %v\nstdout:\n%s\nstderr:\n%s", args, err, stdout.String(), stderr.String())
 			}
 			if len(args) > 1 && args[1] == "status" {
-				var observed application.StatusResult
+				var observed applicationStatusResult
 				if err := json.Unmarshal(stdout.Bytes(), &observed); err != nil {
 					t.Fatalf("remote Core status is not valid JSON: %v\n%s", err, stdout.String())
 				}
 				if !observed.Ready || observed.State != "running" || observed.Application != "onboard-native" {
 					t.Fatalf("remote Core did not observe the deployed workload as ready: state=%q ready=%t application=%q checks=%+v", observed.State, observed.Ready, observed.Application, observed.Checks)
 				}
+				verifyNativeWorkstationAttachment(t, ctx, observed)
 			}
 			if len(args) > 1 && args[1] == "plan" {
 				var observed applicationLifecyclePlan
@@ -241,4 +242,40 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 			t.Fatalf("remote destroy damaged the workstation's target configuration: %v", err)
 		}
 	})
+}
+
+func verifyNativeWorkstationAttachment(t *testing.T, ctx context.Context, status applicationStatusResult) {
+	t.Helper()
+	applied := status.Versions.Stages.Applied
+	if status.ApplicationID == "" || applied == nil || applied.MissingData || applied.Reference == "" {
+		t.Fatal("remote status did not include a canonical application ID and applied revision")
+	}
+	target, err := effectiveTarget(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, err := dialVerifiedRemoteCore(ctx, target.Name, target.RuntimeProvider, target.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selector := repositoryAttachment{ApplicationID: status.ApplicationID, Application: status.Application, Environment: status.Environment}
+	payload, err := json.Marshal(selector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := machine.OperationContext{Application: selector.ApplicationID, Environment: selector.Environment, Target: target.Name}
+	execution, err := core.requestMachineExecution(ctx, "app.attach.inspect", scope, payload, "native-onboarding-explicit-attachment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := core.confirmRemoteExecutionSuccess(ctx, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attached repositoryAttachmentResult
+	if err := json.Unmarshal(result, &attached); err != nil || attached.ApplicationID != selector.ApplicationID ||
+		attached.Application != selector.Application || attached.Environment != selector.Environment ||
+		attached.Revision != applied.Reference {
+		t.Fatalf("remote attachment differs from the canonical applied identity: %+v, %v", attached, err)
+	}
 }
