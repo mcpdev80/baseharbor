@@ -134,6 +134,14 @@
     "tests/pre-release-suites.json",
     "scripts/acceptance.sh"
   ],
+  "workstation_onboarding_inputs": [
+    "cmd/baha/app_repository_identity.go",
+    "cmd/baha/machine_http_executor_read.go",
+    "cmd/baha/machine_http_operations.go",
+    "cmd/baha/onboarding_managed_service.go",
+    "cmd/baha/workstation_onboarding_remote_native_test.go",
+    "scripts/ci-onboarding-native-proof.py"
+  ],
   "release_core_routes": [
     {
       "paths": ["cmd/baha/app_repository_identity.go", "cmd/baha/mcp_adoption_tools.go"],
@@ -142,6 +150,14 @@
     {
       "paths": ["cmd/baha/mcp_adoption_tools.go"],
       "gates": ["atomic/static/mcp", "integration/static/public-contracts"]
+    },
+    {
+      "paths": ["cmd/baha/machine_http_executor_read.go", "cmd/baha/machine_http_operations.go"],
+      "gates": ["integration/static/public-contracts"]
+    },
+    {
+      "paths": ["cmd/baha/status_command.go"],
+      "gates": ["atomic/docker/observability", "atomic/podman/observability"]
     },
     {
       "paths": [

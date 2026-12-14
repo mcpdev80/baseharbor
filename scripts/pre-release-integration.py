@@ -44,6 +44,7 @@ CHECKS = {
     'integration/static/public-contracts': [
         ['./contracts/...', './internal/machine', './internal/machinereadmodels'],
         ['./cmd/baha', '-run', '^TestExternalProviderRemoval'],
+        ['./cmd/baha', '-run', '^TestHTTPExplicitRepositoryAttachmentUsesAuthorizedApplicationIdentity$'],
         ['./internal/application', '-run', '^TestExternalRemoval']],
     'integration/static/configuration-policy': [
         ['./internal/orgconfig', './internal/policy'],

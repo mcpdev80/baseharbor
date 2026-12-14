@@ -102,6 +102,8 @@ class ReleaseCheckPlanTests(unittest.TestCase):
             'cmd/baha/dev_hosts.go': {'atomic/docker/guided', 'atomic/podman/guided'},
             'cmd/baha/app_repository_identity.go': {
                 'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+                'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap',
+                'integration/static/public-contracts',
             },
             'cmd/baha/mcp_adoption_tools.go': {
                 'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
@@ -128,6 +130,17 @@ class ReleaseCheckPlanTests(unittest.TestCase):
     def test_core_bootstrap_runtime_test_selects_its_own_workflow_both_engines(self):
         self.assertTrue({'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap'}
                         .issubset(self.affected(['cmd/baha/core_installation_runtime_test.go'])))
+
+    def test_workstation_changes_select_core_bootstrap_without_archived_consumers(self):
+        bootstrap = {'integration/docker/core-bootstrap', 'integration/podman/core-bootstrap'}
+        for path in self.impact['workstation_onboarding_inputs']:
+            with self.subTest(path=path):
+                gates = set(self.affected([path]))
+                self.assertTrue(bootstrap <= gates)
+                self.assertFalse(any(gate.endswith('/remote-target') for gate in gates))
+        self.assertIn('integration/static/public-contracts', self.affected(['cmd/baha/machine_http_operations.go']))
+        self.assertEqual({'atomic/docker/observability', 'atomic/podman/observability'},
+                         set(self.affected(['cmd/baha/status_command.go'])))
 
     def test_reviewed_workflow_transition_matches_real_release_blobs(self):
         path = '.github/workflows/pre-release-runtime-suite.yml'

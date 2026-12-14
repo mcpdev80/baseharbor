@@ -92,7 +92,7 @@ def exact_tests(commands):
     return [command[command.index("-run") + 1][1:-1] for command in commands]
 
 
-def select_scopes(gates, paths, qualified, ha_inputs):
+def select_scopes(gates, paths, qualified, ha_inputs, workstation_inputs=()):
     """Return each actual runner and the precise cases that must execute on it."""
     selected = []
     for runtime in RUNTIMES:
@@ -106,6 +106,11 @@ def select_scopes(gates, paths, qualified, ha_inputs):
                     inputs += CORE_RUNTIME_INPUTS
                 if not qualified or any(matches(path, inputs) for path in paths):
                     rows.append((f"bootstrap_{runtime}", scope, exact_tests([command]), inputs))
+            if qualified and set(paths).intersection(workstation_inputs):
+                inputs = (*workstation_inputs, *shared, "scripts/ci-native-pr-gate.sh")
+                rows.append((f"bootstrap_{runtime}", "workstation",
+                             ["TestGreenfieldIsolatedCoreNativeInCI",
+                              "TestWorkstationOnboardingRemoteNativeInCI"], inputs))
             require_scopes(selected, rows, bootstrap)
 
         coreless = f"integration/{runtime}/coreless-lifecycle"
@@ -243,7 +248,8 @@ def main():
     if not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
         raise ValueError("invalid changed path set for test profiles")
     impact = json.loads(Path("scripts/pre-release-runtime-impact.json").read_text())
-    scopes = select_scopes(gates, paths, qualified, impact.get("ha_observability_inputs", {}))
+    scopes = select_scopes(gates, paths, qualified, impact.get("ha_observability_inputs", {}),
+                           impact.get("workstation_onboarding_inputs", ()))
     workflow = Path(WORKFLOW).read_text()
     tree = git_tree() if scopes else {}
     rows = [(matrix, cacheable_row(matrix, scope, tests, inputs, tree, workflow))

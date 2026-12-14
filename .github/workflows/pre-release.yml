@@ -1450,12 +1450,15 @@ jobs:
         go-version-file: go.mod
         cache: false
     - name: Build exact Core runtime image
-      if: matrix.scope == 'installation'
-      run: docker build --pull -t "$BASEHARBOR_RUNTIME_IMAGE" -f deploy/control-plane/Dockerfile .
+      if: matrix.scope == 'installation' || matrix.scope == 'workstation'
+      env:
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+      run: docker build --pull --build-arg "COMMIT=$CANDIDATE_SHA" -t "$BASEHARBOR_RUNTIME_IMAGE" -f deploy/control-plane/Dockerfile .
     - name: Publish Core runtime image for ORAS verification
-      if: matrix.scope == 'installation'
+      if: matrix.scope == 'installation' || matrix.scope == 'workstation'
       run: bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:core-bootstrap
     - name: Run the exact native Core bootstrap profile
+      if: matrix.scope != 'workstation'
       env:
         PROFILE_TESTS: ${{ matrix.tests }}
         CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
@@ -1464,6 +1467,17 @@ jobs:
         BASEHARBOR_CONSUMER_REF: ${{ needs.source.outputs.consumer_ref }}
       run: python scripts/pre-release-integration.py --gate integration/docker/core-bootstrap --candidate "$CANDIDATE_SHA"
         --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/core-bootstrap-docker" --tests "$PROFILE_TESTS"
+    - name: Run the exact native workstation onboarding profile
+      if: matrix.scope == 'workstation'
+      env:
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        bash scripts/ci-native-pr-gate.sh native/docker/onboarding
+    - name: Reset workstation fixture runtime
+      if: always() && matrix.scope == 'workstation'
+      run: bash scripts/ci-runtime-reset.sh docker
   integration_core_podman:
     name: ${{ matrix.job }}
     needs: source
@@ -1493,12 +1507,15 @@ jobs:
         go-version-file: go.mod
         cache: false
     - name: Build exact Core runtime image
-      if: matrix.scope == 'installation'
-      run: podman build --pull -t "$BASEHARBOR_RUNTIME_IMAGE" -f deploy/control-plane/Dockerfile .
+      if: matrix.scope == 'installation' || matrix.scope == 'workstation'
+      env:
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+      run: podman build --pull --build-arg "COMMIT=$CANDIDATE_SHA" -t "$BASEHARBOR_RUNTIME_IMAGE" -f deploy/control-plane/Dockerfile .
     - name: Publish Core runtime image for ORAS verification
-      if: matrix.scope == 'installation'
+      if: matrix.scope == 'installation' || matrix.scope == 'workstation'
       run: bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:core-bootstrap
     - name: Run the exact native Core bootstrap profile
+      if: matrix.scope != 'workstation'
       env:
         PROFILE_TESTS: ${{ matrix.tests }}
         CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
@@ -1507,6 +1524,17 @@ jobs:
         BASEHARBOR_CONSUMER_REF: ${{ needs.source.outputs.consumer_ref }}
       run: python scripts/pre-release-integration.py --gate integration/podman/core-bootstrap --candidate "$CANDIDATE_SHA"
         --demo "$DEMO_REF" --tag "$TAG" --output "$RUNNER_TEMP/core-bootstrap-podman" --tests "$PROFILE_TESTS"
+    - name: Run the exact native workstation onboarding profile
+      if: matrix.scope == 'workstation'
+      env:
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        bash scripts/ci-native-pr-gate.sh native/podman/workstation-onboarding
+    - name: Reset workstation fixture runtime
+      if: always() && matrix.scope == 'workstation'
+      run: bash scripts/ci-runtime-reset.sh podman
   integration_coreless_docker_shards:
     name: ${{ matrix.job }}
     needs: source

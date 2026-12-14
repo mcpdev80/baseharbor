@@ -91,6 +91,8 @@ def changed_paths(base, head, cwd=None):
 def release_core_routes(path, impact):
     routes = [row['gates'] for row in impact.get('release_core_routes', [])
               if any(fnmatch.fnmatchcase(path, pattern) for pattern in row['paths'])]
+    if path in impact.get('workstation_onboarding_inputs', ()):
+        routes.append(('integration/docker/core-bootstrap', 'integration/podman/core-bootstrap'))
     if any(fnmatch.fnmatchcase(path, pattern)
            for patterns in impact.get('ha_observability_inputs', {}).values()
            for pattern in patterns):
