@@ -257,6 +257,21 @@
       ]
     },
     {
+      "id": "atomic/docker/team-authority",
+      "schema": "baseharbor.pre-release.gate-evidence/v1",
+      "jobs": [
+        "runtime_candidate",
+        "runtime_light_gates_docker"
+      ],
+      "required_for": [
+        "v0.4.28"
+      ],
+      "dependencies": [
+        "core",
+        "demo"
+      ]
+    },
+    {
       "id": "atomic/docker/data-capabilities",
       "schema": "baseharbor.pre-release.gate-evidence/v1",
       "jobs": [
@@ -616,6 +631,21 @@
         "v0.4.25",
         "v0.4.26",
         "v0.4.27",
+        "v0.4.28"
+      ],
+      "dependencies": [
+        "core",
+        "demo"
+      ]
+    },
+    {
+      "id": "atomic/podman/team-authority",
+      "schema": "baseharbor.pre-release.gate-evidence/v1",
+      "jobs": [
+        "runtime_candidate",
+        "runtime_light_gates_podman"
+      ],
+      "required_for": [
         "v0.4.28"
       ],
       "dependencies": [

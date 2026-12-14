@@ -1,6 +1,6 @@
 {
   "schema": "baseharbor.pr-gate-coverage/v1",
-  "release": "v0.4.27",
+  "release": "v0.4.28",
   "surfaces": [
     "source.gate.atomic.static.ci.fast.check",
     "adoption.conformance",
@@ -70,6 +70,7 @@
     "gate.durable-key-value",
     "gate.failure",
     "gate.full-destroy",
+    "gate.team-authority",
     "gate.guided",
     "gate.identity",
     "gate.init",
@@ -4218,6 +4219,24 @@
       "selection_scope": "focused"
     },
     {
+      "id": "atomic/docker/team-authority",
+      "runtime": "docker",
+      "class": "runtime",
+      "scope": "release-only",
+      "covers": [
+        "gate.team-authority"
+      ],
+      "kind": "runtime",
+      "demo_contract": {
+        "profile": "recovery",
+        "capabilities": [
+          "control-plane",
+          "workload"
+        ]
+      },
+      "selection_scope": "release-only"
+    },
+    {
       "id": "atomic/docker/data-capabilities",
       "runtime": "docker",
       "class": "runtime",
@@ -4669,6 +4688,24 @@
         "management_ui": "none"
       },
       "selection_scope": "focused"
+    },
+    {
+      "id": "atomic/podman/team-authority",
+      "runtime": "podman",
+      "class": "runtime",
+      "scope": "release-only",
+      "covers": [
+        "gate.team-authority"
+      ],
+      "kind": "runtime",
+      "demo_contract": {
+        "profile": "recovery",
+        "capabilities": [
+          "control-plane",
+          "workload"
+        ]
+      },
+      "selection_scope": "release-only"
     },
     {
       "id": "atomic/podman/data-capabilities",

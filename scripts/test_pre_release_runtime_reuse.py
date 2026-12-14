@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from unittest import mock
 
@@ -51,6 +52,71 @@ MANIFEST = {
 
 
 class RuntimeReuseTests(unittest.TestCase):
+    def test_v0428_qualification_keeps_all_selected_jobs_without_previous_runs(self):
+        gates = ("atomic/static/mcp,atomic/docker/lifecycle,atomic/podman/lifecycle,"
+                 "integration/docker/coreless-lifecycle,integration/podman/coreless-lifecycle")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "outputs"
+            args = ["pre-release-runtime-reuse.py", "--repo", "owner/project", "--run-id", "42",
+                    "--tag", "v0.4.28", "--candidate-sha", "a" * 40, "--demo-ref", "b" * 40,
+                    "--qualification", "true", "--qualification-base", "c" * 40,
+                    "--temp-dir", directory, "--output", str(output), "--only-gates", gates, "--token", "fixture",
+                    "--source-checks", '{"tests":"true"}']
+            with mock.patch("sys.argv", args), mock.patch.object(
+                    reuse, "request_json", side_effect=AssertionError("previous-run lookup")):
+                reuse.main()
+            outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(outputs["tests_required"], "true")
+        self.assertEqual(set(json.loads(outputs["integration"])), set(gates.split(",")[3:]))
+        for matrix, expected in (("static", "mcp"), ("light_docker", "lifecycle"),
+                                 ("light_podman", "lifecycle")):
+            row, = json.loads(outputs[matrix])
+            self.assertEqual(row["gate"], expected)
+            self.assertEqual(row["reuse_from"], "")
+            self.assertFalse(row["evidence_reuse"])
+            self.assertEqual(outputs[matrix + "_execute_count"], "1")
+
+    def test_candidate_check_requires_the_executor_for_each_gate_class(self):
+        root = Path(__file__).resolve().parent.parent
+        workflow = (root / ".github/workflows/pre-release-runtime-suite.yml").read_text()
+        integration = workflow.index("    - name: Run provider integration gate")
+        check = workflow.index("    - name: Require candidate gate execution")
+        self.assertLess(integration, check)
+        step = workflow[check:].split("\n    - name:", 1)[0]
+        script = textwrap.dedent(step.split("      run: |\n", 1)[1])
+        for gate_class in ("static", "runtime", "integration"):
+            for outcome in ("success", "skipped", "failure"):
+                with self.subTest(gate_class=gate_class, outcome=outcome):
+                    env = {"GATE_CLASS": gate_class, "REUSED_RUN": ""}
+                    for kind in ("static", "runtime", "integration"):
+                        self.assertIn(f"${{{{ steps.{kind}_gate.outcome }}}}", step)
+                        env[kind.upper() + "_GATE_OUTCOME"] = outcome if kind == gate_class else "skipped"
+                    result = subprocess.run(["bash", "-c", script], env=env, capture_output=True)
+                    self.assertEqual(result.returncode == 0, outcome == "success")
+                    if outcome == "success":
+                        env["REUSED_RUN"] = "42"
+                        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True)
+                        self.assertNotEqual(result.returncode, 0)
+
+    def test_candidate_provider_gate_rejects_a_skipped_required_test(self):
+        root = Path(__file__).resolve().parent.parent
+        workflow = (root / ".github/workflows/pre-release-runtime-suite.yml").read_text()
+        step = workflow.split("    - name: Run provider integration gate\n", 1)[1]
+        script = textwrap.dedent(step.split("\n    - name:", 1)[0].split("      run: |\n", 1)[1])
+        fake_go = """
+go() {
+    printf '%s\n' '--- PASS: TestRabbitMQRuntimeSemanticAcceptanceInCI (0.01s)' \
+        '--- PASS: TestRabbitMQManagementUIRuntimeAcceptanceInCI (0.01s)' \
+        "--- ${HA_OUTCOME}: TestRabbitMQHARuntimeFailoverAcceptanceInCI (0.01s)"
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            for outcome in ("PASS", "SKIP"):
+                with self.subTest(outcome=outcome):
+                    env = {"GATE": "rabbitmq-runtime", "RUNNER_TEMP": directory, "HA_OUTCOME": outcome}
+                    result = subprocess.run(["bash", "-c", fake_go + script], env=env, capture_output=True)
+                    self.assertEqual(result.returncode == 0, outcome == "PASS", result.stderr)
+
     def decide(self, **overrides):
         values = dict(
             job_ok=True, manifest=MANIFEST, run_id=123, tag="v0.4.27",

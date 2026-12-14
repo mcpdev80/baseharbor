@@ -769,6 +769,23 @@ def reuse_other(groups, source_checks, planner, current, args, requirements, imp
             print("Preserved unchanged release gate: " + key[0])
 
 
+def requires_fresh_qualification(tag, qualification):
+    return tag == "v0.4.28" and qualification == "true"
+
+
+def write_runtime_outputs(path, rows):
+    light = {"guided", "lifecycle", "policy", "connectivity", "reconciliation", "failure", "full-destroy"}
+    output = {"static": [row for row in rows if row["runtime"] == "static"]}
+    for runtime in ("docker", "podman"):
+        runtime_rows = [row for row in rows if row["runtime"] == runtime]
+        output["light_" + runtime] = [row for row in runtime_rows if row["gate"] in light]
+        output["heavy_" + runtime] = [row for row in runtime_rows if row["gate"] not in light]
+    with open(path, "a", encoding="utf-8") as stream:
+        for key, value in output.items():
+            stream.write(key + "=" + json.dumps(value, separators=(",", ":")) + "\n")
+            stream.write(f"{key}_execute_count={sum(not row['reuse_from'] for row in value)}\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
@@ -799,8 +816,9 @@ def main():
     planner, other = other_groups(plan_tag, args.only_gates, requirements)
     raw_source = json.loads(args.source_checks)
     source = {key: raw_source.get(key) == "true" for key in SOURCE_JOBS}
+    fresh_qualification = requires_fresh_qualification(args.tag, args.qualification)
     current = None
-    if args.qualification == "true":
+    if args.qualification == "true" and not fresh_qualification:
         try:
             current = request_json(args.repo, "actions/runs/" + str(args.run_id), args.token)
             current.update(qualification_context())
@@ -819,10 +837,12 @@ def main():
             stream.write(f"{key}_required={str(value).lower()}\n")
         for key, value in other.items():
             stream.write(f"{key}={json.dumps(value, separators=(',', ':'))}\n{key}_count={len(value)}\n")
-    if not gates:
-        with open(args.output, "a", encoding="utf-8") as stream:
-            for key in ("static", "light_docker", "heavy_docker", "light_podman", "heavy_podman"):
-                stream.write(f"{key}=[]\n{key}_execute_count=0\n")
+    if fresh_qualification or not gates:
+        rows = [{**row, "reuse_from": "", "evidence_reuse": False,
+                 "input_fingerprint": "", "workflow_version": "", "catalog_version": "",
+                 "evidence_artifact_id": "", "evidence_created_at": "",
+                 "evidence_run_created_at": "", "current_run_created_at": ""} for row in gates]
+        write_runtime_outputs(args.output, rows)
         return
     demo_repo = "https://github.com/mcpdev80/baseharbor-demo.git"
     demo_cwd = Path(args.temp_dir) / "demo-current"
@@ -857,23 +877,7 @@ def main():
                                 workflow_version, catalog_version, impact,
                                 core_cwd=base, demo_cwd=demo_cwd,
                                 qualification_base=args.qualification_base)
-    output = {
-        "static": [r for r in rows if r["runtime"] == "static"],
-        "light_docker": [r for r in rows if r["runtime"] == "docker" and r["gate"] in
-                         ("guided", "lifecycle", "policy", "connectivity", "reconciliation", "failure", "full-destroy")],
-        "heavy_docker": [r for r in rows if r["runtime"] == "docker" and r["gate"] not in
-                         ("guided", "lifecycle", "policy", "connectivity", "reconciliation", "failure", "full-destroy")],
-        "light_podman": [r for r in rows if r["runtime"] == "podman" and r["gate"] in
-                         ("guided", "lifecycle", "policy", "connectivity", "reconciliation", "failure", "full-destroy")],
-        "heavy_podman": [r for r in rows if r["runtime"] == "podman" and r["gate"] not in
-                         ("guided", "lifecycle", "policy", "connectivity", "reconciliation", "failure", "full-destroy")],
-    }
-    for key, value in list(output.items()):
-        output[key + "_execute_count"] = sum(not row["reuse_from"] for row in value)
-    with open(args.output, "a", encoding="utf-8") as stream:
-        for key, value in output.items():
-            stream.write(key + "=" + json.dumps(value, separators=(",", ":")) + "\n")
-    print(json.dumps(output, sort_keys=True))
+    write_runtime_outputs(args.output, rows)
 
 
 if __name__ == "__main__":

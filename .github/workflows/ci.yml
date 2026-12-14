@@ -658,6 +658,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/pre-release.yml
     with:
       qualify: true

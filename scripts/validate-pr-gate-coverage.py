@@ -533,6 +533,25 @@ def resolve_native_qualification_groups(coverage: dict) -> list[dict]:
     return members
 
 
+def affected_release_scope(requirements: dict, release: str) -> set[str]:
+    """Include the earlier catalogs from which affected gates can still be selected."""
+    known = requirements.get("releases", [])
+    parents = requirements.get("inherit_affected_gate_coverage", {})
+    if release not in known or not isinstance(parents, dict):
+        raise ValueError("invalid active release or inherited coverage map")
+    active = {release}
+    previous = release
+    while previous in parents:
+        parent = parents[previous]
+        if not isinstance(parent, str) or parent not in known or parent in active:
+            raise ValueError("invalid inherited release gate coverage for " + release)
+        if known.index(parent) >= known.index(previous):
+            raise ValueError("inherited release gate coverage must point to an earlier release")
+        active.add(parent)
+        previous = parent
+    return active
+
+
 def validate(coverage: dict, requirements: dict) -> list[str]:
     errors: list[str] = []
     if coverage.get("schema") != SCHEMA:
@@ -671,8 +690,12 @@ def validate(coverage: dict, requirements: dict) -> list[str]:
                        for surface in check.get("covers", []) if isinstance(surface, str)}
     for surface in sorted(component_surfaces - gate_surfaces - native_surfaces):
         errors.append(f"source component surface {surface!r} has no release gate owner")
+    try:
+        active_releases = affected_release_scope(requirements, release)
+    except ValueError as exc:
+        return errors + [str(exc)]
     required_ids = {row.get("id") for row in requirements.get("gates", [])
-                    if isinstance(row, dict) and release in row.get("required_for", [])}
+                    if isinstance(row, dict) and active_releases.intersection(row.get("required_for", []))}
     missing = sorted(required_ids - seen_gates)
     # Future coverage (Owner authorization 2026-11-23, card 0428-208/#1746): a catalog
     # gate whose required_for lists only releases NEWER than this PR's release field

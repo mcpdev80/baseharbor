@@ -579,6 +579,27 @@ class CoverageCatalogTests(unittest.TestCase):
             any("coverage catalog omits active release gates" in e for e in errors))
         self.assertTrue(any("atomic/docker/data-capabilities" in e for e in errors))
 
+    def test_inherited_affected_catalog_survives_release_rollover(self):
+        data = catalog()
+        data["release"] = "v0.4.28"
+        inventory = requirements()
+        inventory["releases"] = ["v0.4.27", "v0.4.28"]
+        inventory["inherit_affected_gate_coverage"] = {"v0.4.28": "v0.4.27"}
+        self.assertEqual([], coverage_module.validate(data, inventory))
+        removed = data["gates"].pop()["id"]
+        self.assertTrue(any("omits active release gates" in err and removed in err
+                            for err in coverage_module.validate(data, inventory)))
+
+    def test_invalid_inherited_affected_catalog_fails_closed(self):
+        for parent in ("v0.4.28", "v0.4.99"):
+            inventory = requirements()
+            inventory["releases"] = ["v0.4.27", "v0.4.28"]
+            inventory["inherit_affected_gate_coverage"] = {"v0.4.28": parent}
+            data = catalog()
+            data["release"] = "v0.4.28"
+            self.assertTrue(any("invalid inherited release gate coverage" in err
+                                for err in coverage_module.validate(data, inventory)))
+
     def test_release_field_stays_hard_required(self):
         # (c) a release field absent from the releases list is still rejected outright.
         data = catalog()

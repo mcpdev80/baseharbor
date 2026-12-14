@@ -10,12 +10,19 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-DEMO_REPORT_PATH = 'scripts/report.sh'
+DEMO_REPORT_INPUTS = {
+    'scripts/acceptance.sh',
+    'scripts/failure-runtime-diagnostics.sh',
+    'scripts/redact-runtime-diagnostics.py',
+    'scripts/report.sh',
+    'scripts/test_owned_runtime_diagnostics.py',
+}
 PERSES_RUNTIME = 'native/docker/perses-runtime-smoke'
 HA_OBSERVABILITY = {'ha/docker/observability', 'ha/podman/observability'}
 
 STATIC = ['config-matrix', 'init', 'mcp', 'agent', 'shell-ux', 'ci-fast-check']
-LIGHT = ['guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation', 'failure', 'full-destroy']
+LIGHT = ['guided', 'lifecycle', 'policy', 'connectivity', 'reconciliation', 'failure', 'full-destroy',
+         'team-authority']
 HEAVY = ['data-capabilities', 'observability', 'identity', 'security', 'backup-restore',
          'rabbitmq-runtime', 'mongodb-runtime', 'durable-key-value', 'control-plane-recovery',
          'loki-runtime', 'tempo-runtime']
@@ -91,6 +98,8 @@ def changed_paths(base, head, cwd=None):
 def release_core_routes(path, impact):
     routes = [row['gates'] for row in impact.get('release_core_routes', [])
               if any(fnmatch.fnmatchcase(path, pattern) for pattern in row['paths'])]
+    if path in impact.get('workstation_onboarding_inputs', ()):
+        routes.append(('integration/docker/core-bootstrap', 'integration/podman/core-bootstrap'))
     if any(fnmatch.fnmatchcase(path, pattern)
            for patterns in impact.get('ha_observability_inputs', {}).values()
            for pattern in patterns):
@@ -166,22 +175,27 @@ def reviewed_transitions(paths, from_ref, to_ref, routes, cwd=None):
     """Use reviewed routes only when both Git blob identities match."""
     matches = {}
     for path in paths:
-        route = routes.get(path)
-        if not route:
+        configured = routes.get(path)
+        if not configured:
             continue
         try:
             old = git('rev-parse', '--verify', '--quiet', f'{from_ref}:{path}', cwd=cwd).decode().strip()
             new = git('rev-parse', '--verify', '--quiet', f'{to_ref}:{path}', cwd=cwd).decode().strip()
         except subprocess.CalledProcessError:
             continue
-        candidates = route.get('to_blobs', [route.get('to_blob')])
-        if old == route['from_blob'] and new in candidates:
-            matches[path] = route['gates']
+        variants = configured if isinstance(configured, list) else [configured]
+        matching = [route['gates'] for route in variants
+                    if old == route['from_blob']
+                    and new in route.get('to_blobs', [route.get('to_blob')])]
+        if len(matching) > 1:
+            raise ValueError(f'ambiguous reviewed transition: {path}')
+        if matching:
+            matches[path] = matching[0]
     return matches
 
 
 def requires_demo_reporting(demo_paths):
-    return DEMO_REPORT_PATH in demo_paths
+    return bool(DEMO_REPORT_INPUTS.intersection(demo_paths))
 
 
 def requires_perses_runtime(paths, coverage):
