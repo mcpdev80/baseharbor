@@ -617,6 +617,10 @@ class CoverageCatalogTests(unittest.TestCase):
         release_planner = importlib.util.module_from_spec(release_spec)
         release_spec.loader.exec_module(release_planner)
         active_release_gates = release_planner.available_gates(requirements, current["release"])
+        release_only_gates = {
+            gate["id"] for gate in current["gates"]
+            if gate.get("selection_scope") == "release-only"
+        }
         for path, expected in legacy["core"].items():
             with self.subTest(path=path):
                 selected, _ = coverage_module.resolve_covered_gates([path], current)
@@ -630,6 +634,13 @@ class CoverageCatalogTests(unittest.TestCase):
                 # release. PR coverage remains pinned to its declared release,
                 # so only require gates active for that coverage version here.
                 expected = set(expected) & active_release_gates
+                expected_release_only = expected & release_only_gates
+                if expected_release_only:
+                    release_selected = release_planner.affected_gates(
+                        [path], [], requirements, current["release"], current, legacy)
+                    self.assertLessEqual(expected_release_only, set(release_selected))
+                    self.assertTrue(expected_release_only.isdisjoint(selected))
+                    expected -= expected_release_only
                 # The full-release impact map names the two coreless integration
                 # jobs, while PR CI executes this changed acceptance test through
                 # the corresponding native lifecycle gates.
