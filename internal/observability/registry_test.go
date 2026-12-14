@@ -1,7 +1,10 @@
 package observability
 
 import (
+	"bytes"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -399,6 +402,7 @@ func TestRegisterProviderSignalsRetainsRealizationMetadata(t *testing.T) {
 		Class:            SourceApplicationProvider,
 		Scope:            capability.ScopeApplication,
 		OwnerApplication: "demo",
+		RuntimeOwner:     ProviderSignalRuntimeOwner{Application: "demo", Project: "baseharbor-demo-dev"},
 		Enabled:          map[SignalKind]bool{SignalTraces: true},
 		Signals: map[string]ProviderSignalRuntime{
 			"traces": {Target: RuntimeTarget("baseharbor-demo-dev", "postgres")},
@@ -471,5 +475,51 @@ func TestListApplicationMetricsRequiresExplicitClassAndApplicationScope(t *testi
 	listed, err = ListApplicationMetrics(placement, []string{"demo"}, "dev")
 	if err != nil || len(listed) != 0 {
 		t.Fatalf("pruned application metrics = %#v, err=%v", listed, err)
+	}
+}
+
+func TestRegisterProviderSignalsOwnerConflictRollsBackRebooking(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	const registrationID = "keycloak:bh-target-bravo-dev"
+	for _, entry := range []struct{ id, owner string }{
+		{LegacyKeycloakMetricsID, "alpha"},
+		{registrationID, "charlie"},
+	} {
+		if err := Update(MetricsSource{
+			ID: entry.id, Provider: capability.ProviderKeycloak, Class: SourceApplicationProvider,
+			Scope: capability.ScopeApplication, OwnerApplication: entry.owner,
+			Network: "baseharbor-" + entry.owner + "-dev", Target: "keycloak:9000", Path: "/metrics", Scheme: "http",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path, err := registryPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = RegisterProviderSignals(ProviderSignalRegistration{
+		ID: registrationID, Descriptor: capability.KeycloakIntegration,
+		Class: SourceApplicationProvider, Scope: capability.ScopeApplication, OwnerApplication: "bravo",
+		Enabled: map[SignalKind]bool{SignalMetrics: true},
+		Signals: map[string]ProviderSignalRuntime{"keycloak-metrics": {Network: "baseharbor-bravo-dev", Target: "keycloak:9000"}},
+		Legacy: &LegacyReconciliation{
+			Source:  LegacySource{ID: LegacyKeycloakMetricsID, Providers: []capability.ProviderKind{capability.ProviderKeycloak}},
+			Project: "bh-target-bravo-identity-dev", CallerApplication: "bravo",
+			OwnerProjects: []map[string]string{{"alpha": "bh-target-alpha-identity-dev"}},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "already owned") {
+		t.Fatalf("expected the foreign owner conflict, got %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("rejected registration changed persisted legacy source bytes")
 	}
 }

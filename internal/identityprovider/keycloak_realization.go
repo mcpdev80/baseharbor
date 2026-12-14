@@ -239,8 +239,12 @@ func (r *localKeycloakRealization) registerKeycloakSignals() error {
 		Scope:            placement.Scope,
 		SharingBoundary:  placement.SharingBoundary,
 		OwnerApplication: r.app.Name,
-		Enabled:          map[observability.SignalKind]bool{observability.SignalMetrics: metricsEnabled},
-		Signals:          signals,
+		RuntimeOwner: observability.ProviderSignalRuntimeOwner{
+			Application: r.app.Name,
+			Project:     r.files.Project,
+		},
+		Enabled: map[observability.SignalKind]bool{observability.SignalMetrics: metricsEnabled},
+		Signals: signals,
 	}
 	registration.Legacy = &observability.LegacyReconciliation{
 		Source: observability.LegacySource{

@@ -418,8 +418,12 @@ func reconcileRuntimeProviderObservability(
 			Class:            observability.SourceApplicationProvider,
 			Scope:            capability.ScopeApplication,
 			OwnerApplication: m.Name,
-			Enabled:          enabled,
-			Signals:          signals,
+			RuntimeOwner: observability.ProviderSignalRuntimeOwner{
+				Application: m.Name,
+				Project:     project,
+			},
+			Enabled: enabled,
+			Signals: signals,
 		}); err != nil {
 			return err
 		}

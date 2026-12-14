@@ -144,6 +144,7 @@ func TestRegisterProviderSignalsConvergesPreTargetInterimRecord(t *testing.T) {
 		Class:            SourceApplicationProvider,
 		Scope:            capability.ScopeApplication,
 		OwnerApplication: "alpha",
+		RuntimeOwner:     ProviderSignalRuntimeOwner{Application: "alpha", Project: project},
 		Enabled:          map[SignalKind]bool{SignalMetrics: true},
 		Signals: map[string]ProviderSignalRuntime{"keycloak-metrics": {
 			Network: "baseharbor-alpha-dev",
@@ -207,6 +208,7 @@ func TestRegisterProviderSignalsRejectsForeignInterimConvergence(t *testing.T) {
 		Class:            SourceApplicationProvider,
 		Scope:            capability.ScopeApplication,
 		OwnerApplication: "alpha",
+		RuntimeOwner:     ProviderSignalRuntimeOwner{Application: "alpha", Project: project},
 		Enabled:          map[SignalKind]bool{SignalMetrics: true},
 		Signals: map[string]ProviderSignalRuntime{"keycloak-metrics": {
 			Network: "baseharbor-alpha-dev",
@@ -289,6 +291,7 @@ func TestRegisterProviderSignalsKeepsForeignOwnerInterimRecordVerbatim(t *testin
 		Class:            SourceApplicationProvider,
 		Scope:            capability.ScopeApplication,
 		OwnerApplication: "bravo",
+		RuntimeOwner:     ProviderSignalRuntimeOwner{Application: "bravo", Project: "bh-target-bravo-identity-dev"},
 		Enabled:          map[SignalKind]bool{SignalMetrics: true},
 		Signals: map[string]ProviderSignalRuntime{"keycloak-metrics": {
 			Network: "baseharbor-bravo-dev",
