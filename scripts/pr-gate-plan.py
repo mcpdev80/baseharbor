@@ -922,6 +922,25 @@ def supported_pr_target_branch(branch):
 
 
 
+def affected_release_scope(requirements: dict, release: str) -> set[str]:
+    """Include the earlier catalogs from which affected gates can still be selected."""
+    known = requirements.get("releases", [])
+    parents = requirements.get("inherit_affected_gate_coverage", {})
+    if release not in known or not isinstance(parents, dict):
+        raise ValueError("invalid active release or inherited coverage map")
+    active = {release}
+    previous = release
+    while previous in parents:
+        parent = parents[previous]
+        if not isinstance(parent, str) or parent not in known or parent in active:
+            raise ValueError("invalid inherited release gate coverage for " + release)
+        if known.index(parent) >= known.index(previous):
+            raise ValueError("inherited release gate coverage must point to an earlier release")
+        active.add(parent)
+        previous = parent
+    return active
+
+
 def targeted_plan(diff, requirements, mapping, repository='.',
          context_repository=None, context_target_branch=None):
     if mapping.get('schema') != 'baseharbor.pr-gate-map/v1':
@@ -932,7 +951,8 @@ def targeted_plan(diff, requirements, mapping, repository='.',
     # Release-only gates stay tied to their explicit catalog label. In particular,
     # atomic/static/ci-fast-check is introduced for v0.4.28 and must not enter the
     # v0.4.27 PR selection or the normal feature-PR CI path.
-    catalog = [g['id'] for g in requirements['gates'] if release in g['required_for']]
+    active_releases = affected_release_scope(requirements, release)
+    catalog = [g['id'] for g in requirements['gates'] if active_releases.intersection(g['required_for'])]
     if len(set(catalog)) != len(catalog) or not catalog:
         raise ValueError('duplicate or empty gate catalog')
     available = set(catalog)
@@ -2760,8 +2780,9 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             if coverage_errors:
                 raise ValueError('invalid trusted PR gate coverage catalog: ' + '; '.join(coverage_errors))
             legacy_selected = set(result['selected_gates'])
+            active_releases = affected_release_scope(requirements, result['release'])
             required = {gate['id'] for gate in requirements.get('gates', [])
-                        if result['release'] in gate.get('required_for', [])}
+                        if active_releases.intersection(gate.get('required_for', []))}
             missing = sorted(set(covered) - required)
             if missing:
                 result = dict(result)

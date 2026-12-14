@@ -38,6 +38,7 @@ REQ = {'releases': ['v0.4.26'],
        'gates': [{'id': g, 'required_for': ['v0.4.26']} for g in GATES]}
 REQ_CURRENT = json.loads((ROOT / 'release-requirements.json').read_text())
 REQ_27 = dict(REQ_CURRENT, releases=['v0.4.27'])
+MAP_27 = dict(MAP, release='v0.4.27')
 
 
 def diff(changes, broad=False):
@@ -1777,7 +1778,9 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
 
     def candidate(self, *, runtime_specific=True, path=None, component_id=None,
                   surfaces=None):
-        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        trusted = json.loads(subprocess.check_output(
+            ['git', '-C', str(ROOT), 'show',
+             self.trusted_base_sha() + ':scripts/pr-gate-coverage.json'], text=True))
         return {
             'schema': trusted['schema'],
             'release': trusted['release'],
@@ -1801,6 +1804,8 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
         trusted = json.loads(subprocess.check_output(
             ['git', '-C', str(ROOT), 'show', base + ':scripts/pr-gate-coverage.json'],
             text=True))
+        fixture_map = json.loads(subprocess.check_output(
+            ['git', '-C', str(ROOT), 'show', base + ':scripts/pr-gate-map-v1.json'], text=True))
         trusted_rows = [row for row in trusted.get('components', [])
                         if isinstance(row, dict) and
                         (row.get('path') == self.PATH or
@@ -1819,7 +1824,7 @@ class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
             (fixture_root / 'validate-pr-gate-coverage.py').write_bytes(validator)
             with patch.object(planner, 'ROOT', fixture_root):
                 return planner.plan(
-                    self.trusted_diff(path or self.PATH), REQ_CURRENT, MAP,
+                    self.trusted_diff(path or self.PATH), REQ_CURRENT, fixture_map,
                     repository=ROOT, candidate_coverage=candidate)
 
     def test_trusted_replay_without_candidate_keeps_existing_docker_route(self):
@@ -2067,7 +2072,17 @@ class SharedBackendResolutionMappingTests(unittest.TestCase):
                     {'path': path, 'status': status}
                     for path, status in changes
                 ])
-                result = planner.plan(candidate_diff, REQ_27, MAP)
+                base = os.environ.get('BASE_SHA', '').strip() or git_rev_parse(ROOT, 'HEAD')
+                with tempfile.TemporaryDirectory() as directory:
+                    fixture_root = Path(directory)
+                    for name in ('pr-gate-map-v1.json', 'pr-gate-coverage.json',
+                                 'validate-pr-gate-coverage.py', 'pr-native-source-minima.json'):
+                        (fixture_root / name).write_bytes(subprocess.check_output(
+                            ['git', '-C', str(ROOT), 'show', base + ':scripts/' + name]))
+                    fixture_map = json.loads((fixture_root / 'pr-gate-map-v1.json').read_text())
+                    self.assertEqual(MAP_27['release'], fixture_map['release'])
+                    with patch.object(planner, 'ROOT', fixture_root):
+                        result = planner.plan(candidate_diff, REQ_27, fixture_map)
                 self.assertEqual('resolved', result['coverage_status'], result)
                 self.assertFalse(result['unresolved_coverage'], result)
                 self.assertEqual(expected_gates, set(result['selected_gates']), result)
@@ -3371,7 +3386,6 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
 
     def test_1860_forward_registered_workload_recovery_test_keeps_trusted_routes(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
-        mapping = json.loads((ROOT / 'pr-gate-map-v1.json').read_text())
         source_path = 'internal/applicationbackup/recovery_manifest_workload_test.go'
         source_id = 'source.internal_applicationbackup_recovery_manifest_workload_test_go'
         new_row = {
@@ -3412,6 +3426,7 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
             git('config', 'user.name', 'candidate fixture')
             git('config', 'user.email', 'candidate@example.invalid')
             trusted = json.loads(git('show', f'{base}:scripts/pr-gate-coverage.json'))
+            mapping = json.loads(git('show', f'{base}:scripts/pr-gate-map-v1.json'))
             existing_rows = [row for row in trusted['components']
                              if row.get('path') == source_path]
             self.assertLessEqual(len(existing_rows), 1, existing_rows)
