@@ -43,6 +43,7 @@ Die aktuelle vollständige Registry wird durch Quelltests mit der tatsächlichen
 | `baseharbor.dev.domain` | `mutating` | false | false |
 | `baseharbor.dev.credentials` | `mutating` | false | false |
 | `baseharbor.app.environment` | `read_only` | false | false |
+| `baseharbor.env.destroy` | `destructive` | false | true |
 | `baseharbor.app.connection` | `read_only` | false | false |
 | `baseharbor.connectivity.list` | `read_only` | false | false |
 | `baseharbor.connectivity.connect` | `mutating` | false | false |
@@ -62,6 +63,7 @@ Die aktuelle vollständige Registry wird durch Quelltests mit der tatsächlichen
 | `baseharbor.trust.status` | `read_only` | false | false |
 | `baseharbor.trust.export` | `mutating` | false | false |
 | `baseharbor.trust.install` | `mutating` | false | true |
+| `baseharbor.trust.uninstall` | `mutating` | false | true |
 | `baseharbor.app.stop` | `mutating` | false | true |
 | `baseharbor.app.preflight` | `read_only` | false | false |
 | `baseharbor.app.perses.status` | `read_only` | false | false |
@@ -72,6 +74,11 @@ Die aktuelle vollständige Registry wird durch Quelltests mit der tatsächlichen
 | `baseharbor.secret.set` | `mutating` | false | false |
 | `baseharbor.secret.delete` | `destructive` | false | true |
 | `baseharbor.secret.tls-set` | `mutating` | false | false |
+| `baseharbor.node.add` | `mutating` | false | false |
+| `baseharbor.node.connect` | `mutating` | false | true |
+| `baseharbor.node.list` | `read_only` | false | false |
+| `baseharbor.node.status` | `read_only` | false | false |
+| `baseharbor.node.disconnect` | `destructive` | false | true |
 | `baseharbor.target.create` | `mutating` | false | false |
 | `baseharbor.target.delete` | `mutating` | false | true |
 | `baseharbor.stack.list` | `read_only` | false | false |

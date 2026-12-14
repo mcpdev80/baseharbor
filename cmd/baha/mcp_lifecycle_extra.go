@@ -18,6 +18,7 @@ func machineNoninteractiveContext(ctx context.Context) context.Context {
 	return cli.WithOutputOptions(ctx, options)
 }
 func registerMCPAdditionalLifecycleTools(server *mcp.Server, store application.Store) {
+	registerMCPEnvironmentDestroy(server)
 	mcp.AddTool(server, machineMCPTool("app.stop", "Stop owned application runtime and verify removal while preserving persistent data.", false), func(ctx context.Context, req *mcp.CallToolRequest, input machineApplicationStopInput) (*mcp.CallToolResult, any, error) {
 		ctx = machineNoninteractiveContext(withProviderChangeConsent(withTargetOverride(ctx, input.Target), input.ProviderChangeConsent))
 		resolved, err := resolveApplication(ctx, store, machineApplicationArgs(input.Name, input.Environment), "destroy")

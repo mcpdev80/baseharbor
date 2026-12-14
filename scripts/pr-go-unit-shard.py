@@ -22,6 +22,10 @@ REQUIRED_CLIENT_TESTS = {
     "TestMCPAppAdoptAttachmentChecksTheOwningAuthority",
     "TestExplicitRepositoryAttachmentReadsCurrentCoreRevision",
     "TestExplicitRepositoryAttachmentRejectsAmbiguousCoreRegistry",
+    "TestUnifiedEnvironmentWizardRoutes",
+    "TestUnifiedCLIRoutesPreserveLegacyAuthority",
+    "TestCompletionEnvironmentValues",
+    "TestMCPEnvironmentDestroyRequiresExactPlanAndDeletionConsent",
 }
 
 

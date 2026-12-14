@@ -285,7 +285,7 @@ func Operations() []Operation {
 		{ID: "app.environment", MCPTool: "baseharbor.app.environment", Description: "Inspect masked application environment contract.", Safety: SafetyReadOnly, ContractVersion: ContractVersion},
 		{ID: "env.new", Description: "Create a shared environment identity on the selected Target." + environmentCLIBoundary, Safety: SafetyMutating, ContractVersion: ContractVersion},
 		{ID: "env.edit", Description: "Rename a shared environment identity on the selected Target." + environmentCLIBoundary, Safety: SafetyMutating, ContractVersion: ContractVersion},
-		{ID: "env.destroy", Description: "Remove a shared environment identity after authorized, confirmed retirement of its scoped deployments." + environmentCLIBoundary, Safety: SafetyDestructive, ConfirmationRequired: true, ContractVersion: ContractVersion},
+		{ID: "env.destroy", MCPTool: "baseharbor.env.destroy", Description: "Remove a shared environment identity after authorized, confirmed retirement of its scoped deployments.", Safety: SafetyDestructive, ConfirmationRequired: true, ContractVersion: ContractVersion},
 		{ID: "app.environment.attach", Description: "Associate an application with a shared environment on the selected Target." + environmentCLIBoundary, Safety: SafetyMutating, ContractVersion: ContractVersion},
 		{ID: "app.environment.detach", Description: "Remove an application association from a shared environment on the selected Target." + environmentCLIBoundary, Safety: SafetyMutating, ContractVersion: ContractVersion},
 		{ID: "app.connection", MCPTool: "baseharbor.app.connection", Description: "Inspect service connection metadata without credentials.", Safety: SafetyReadOnly, ContractVersion: ContractVersion},
