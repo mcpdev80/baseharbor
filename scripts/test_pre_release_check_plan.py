@@ -203,7 +203,7 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         transitions = {
             wrapper: reviewed[wrapper][1],
             diagnostics: reviewed[diagnostics],
-            fixture: reviewed[fixture],
+            fixture: reviewed[fixture][-1],
         }
         for path, route in transitions.items():
             with self.subTest(path=path):
