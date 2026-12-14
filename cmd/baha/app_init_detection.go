@@ -50,9 +50,19 @@ func detectAppProject(root string) (appProjectDetection, error) {
 		var workload []string
 		var infrastructure []string
 		d.Ports = nil
+		// Filter out ambiguous services so a contradicted service (e.g.,
+		// "mongo-db" with a scraper image) does not appear in confirmed
+		// workload before the user has seen and confirmed the ambiguity.
+		ambiguousSet := map[string]struct{}{}
+		for _, service := range result.AmbiguousServices {
+			ambiguousSet[repositoryinspect.NormalizeWorkloadComponentID(service)] = struct{}{}
+		}
 		for _, component := range result.WorkloadEvidence.Components {
 			if component.InfrastructureClass != "" {
 				infrastructure = append(infrastructure, component.ID)
+				continue
+			}
+			if _, ambiguous := ambiguousSet[component.ID]; ambiguous {
 				continue
 			}
 			workload = append(workload, component.ID)

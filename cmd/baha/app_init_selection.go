@@ -261,8 +261,33 @@ func guidedWorkloadSelection(reader *bufio.Reader, out io.Writer, d appProjectDe
 		}
 		workloadServices = nil
 		ports = nil
+		// An unresolved Compose service may still normalize to an empty
+		// InfrastructureClass when its provider-like name is contradicted by
+		// consumer evidence (for example "mongo-db" with a scraper image): the
+		// analyzer marks it ambiguous, but only the explicit ambiguous-service
+		// confirmation below may turn it into a workload. Never adopt it here.
+		analysis := repositoryinspect.ComposeAnalysis{}
+		if selected.Kind == repositoryinspect.WorkloadSourceCompose {
+			compose = selected.Path
+			var err error
+			analysis, err = repositoryinspect.AnalyzeComposeFile(".", compose)
+			if err != nil {
+				return nil, false, "", nil, nil, nil, err
+			}
+			ambiguousServices = append([]string(nil), analysis.AmbiguousServices...)
+		} else {
+			compose = ""
+			ambiguousServices = nil
+		}
+		ambiguousSet := map[string]struct{}{}
+		for _, service := range ambiguousServices {
+			ambiguousSet[repositoryinspect.NormalizeWorkloadComponentID(service)] = struct{}{}
+		}
 		for _, component := range evidence.Components {
 			if component.InfrastructureClass != "" {
+				continue
+			}
+			if _, ambiguous := ambiguousSet[component.ID]; ambiguous {
 				continue
 			}
 			workloadServices = append(workloadServices, component.ID)
@@ -272,19 +297,10 @@ func guidedWorkloadSelection(reader *bufio.Reader, out io.Writer, d appProjectDe
 		}
 		workloadServices = uniqueSorted(workloadServices)
 		if selected.Kind == repositoryinspect.WorkloadSourceCompose {
-			compose = selected.Path
-			analysis, err := repositoryinspect.AnalyzeComposeFile(".", compose)
-			if err != nil {
-				return nil, false, "", nil, nil, nil, err
-			}
-			ambiguousServices = append([]string(nil), analysis.AmbiguousServices...)
 			for service, protocol := range analysis.WorkloadProtocols {
 				protocols[service] = protocol
 			}
 			ports = append([]repositoryinspect.PortEvidence(nil), analysis.Ports...)
-		} else {
-			compose = ""
-			ambiguousServices = nil
 		}
 	}
 
@@ -293,7 +309,13 @@ func guidedWorkloadSelection(reader *bufio.Reader, out io.Writer, d appProjectDe
 		if err != nil {
 			return nil, false, "", nil, nil, nil, err
 		}
-		workloadServices = uniqueSorted(append(workloadServices, confirmedWorkload...))
+		// A confirmed ambiguous service is a raw Compose service name; carry
+		// its logical component ID so the manifest workload binding matches
+		// the normalized component identity.
+		for _, service := range confirmedWorkload {
+			workloadServices = append(workloadServices, repositoryinspect.NormalizeWorkloadComponentID(service))
+		}
+		workloadServices = uniqueSorted(workloadServices)
 	}
 	return selected, persist, compose, workloadServices, protocols, ports, nil
 }

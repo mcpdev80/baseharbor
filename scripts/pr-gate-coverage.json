@@ -498,6 +498,24 @@
       ]
     },
     {
+      "id": "source.cmd.bha.application.provider.authorization.go",
+      "path": "cmd/baha/application_provider_authorization.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "id": "source.internal_application.provider.preferences.go",
+      "path": "internal/application/provider_preferences.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
       "id": "source.cmd.baha.app.observability.acceptance.test.go",
       "path": "cmd/baha/app_observability_acceptance_test.go",
       "surfaces": [
@@ -2249,64 +2267,6 @@
       ]
     },
     {
-      "id": "source.cmd.baha.env.wizard.test",
-      "path": "cmd/baha/env_wizard_test.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "required_test_names": [
-        "TestEnvironmentWizardNativeRegistryAuthority",
-        "TestCLIEnvNewCreatesIdentity",
-        "TestCLIEnvNewNoInputRequiresName",
-        "TestCLIEnvNewBrownfieldReusesIdentity",
-        "TestCLIEnvEditPreservesIdentity",
-        "TestCLIEnvEditNoInputRequiresNewName",
-        "TestCLIEnvShowReportsIdentity",
-        "TestCLIEnvShowDoesNotAllocateMissingIdentity",
-        "TestEnvWizardAuditDoesNotInferAuthorizationFromSuccess",
-        "TestEnvWizardPromptRequiresExplicitRenameConfirmation",
-        "TestCLIEnvDeleteIsAliasForDestroy"
-      ]
-    },
-    {
-      "id": "source.cmd.baha.app.setup.env.test",
-      "path": "cmd/baha/app_setup_env_test.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "required_test_names": [
-        "TestAppSetupEnvAttachCreatesEnvironment",
-        "TestAppSetupEnvDetachRemovesAssociation",
-        "TestAppSetupEnvJSONOutput",
-        "TestAppSetupEnvResultStructure",
-        "TestAppSetupEnvRejectsAmbiguousMutationBeforeResolvingApplication"
-      ]
-    },
-    {
-      "id": "source.internal.deployment.environment.lifecycle.test",
-      "path": "internal/deployment/environment_lifecycle_test.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "required_test_names": [
-        "TestCreateEnvironmentAllocatesIdentity",
-        "TestCreateEnvironmentBrownfieldReusesIdentity",
-        "TestEditEnvironmentPreservesIdentity",
-        "TestEditEnvironmentEmptyNameReturnsCurrent",
-        "TestEditEnvironmentSameNameReturnsCurrent",
-        "TestEnvironmentExists",
-        "TestEditEnvironmentInvalidNameFails",
-        "TestEditEnvironmentMissingIdentityDoesNotCreateSourceOrDestination",
-        "TestEditEnvironmentRejectsAReplacementIdentity"
-      ]
-    },
-    {
       "id": "cmd.baha.application_lifecycle_lock_test",
       "path": "cmd/baha/application_lifecycle_lock_test.go",
       "runtime_specific": true,
@@ -2877,6 +2837,41 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_repositoryinspect_capability_detection_runtime_go",
+      "path": "internal/repositoryinspect/capability_detection_runtime.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_repositoryinspect_compose_analysis_go",
+      "path": "internal/repositoryinspect/compose_analysis.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_repositoryinspect_compose_detection_go",
+      "path": "internal/repositoryinspect/compose_detection.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_repositoryinspect_workload_source_go",
+      "path": "internal/repositoryinspect/workload_source.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_repositoryinspect_w399_provider_discovery_repro_test_go",
+      "path": "internal/repositoryinspect/w399_provider_discovery_repro_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
       ]
     },
     {
@@ -3718,6 +3713,155 @@
         "source.gate.atomic.podman.observability"
       ],
       "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_app_secret_go",
+      "path": "cmd/baha/app_secret.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_app_secret_tls_go",
+      "path": "cmd/baha/app_secret_tls.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_machine_http_application_secret_go",
+      "path": "cmd/baha/machine_http_application_secret.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_mcp_secret_tools_go",
+      "path": "cmd/baha/mcp_secret_tools.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_applicationsecret_service_go",
+      "path": "internal/applicationsecret/service.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_required_secrets_go",
+      "path": "internal/openbao/application_required_secrets.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_secret_backup_go",
+      "path": "internal/openbao/application_secret_backup.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_secret_read_go",
+      "path": "internal/openbao/application_secret_read.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_secret_values_go",
+      "path": "internal/openbao/application_secret_values.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_secret_backup_integration_test_go",
+      "path": "internal/openbao/application_secret_backup_integration_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestApplicationSecretBackupRestoreRealOpenBao"
+      ]
+    },
+    {
+      "id": "source.cmd.baha.env.wizard.test",
+      "path": "cmd/baha/env_wizard_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestEnvironmentWizardNativeRegistryAuthority",
+        "TestCLIEnvNewCreatesIdentity",
+        "TestCLIEnvNewNoInputRequiresName",
+        "TestCLIEnvNewBrownfieldReusesIdentity",
+        "TestCLIEnvEditPreservesIdentity",
+        "TestCLIEnvEditNoInputRequiresNewName",
+        "TestCLIEnvShowReportsIdentity",
+        "TestCLIEnvShowDoesNotAllocateMissingIdentity",
+        "TestEnvWizardAuditDoesNotInferAuthorizationFromSuccess",
+        "TestEnvWizardPromptRequiresExplicitRenameConfirmation",
+        "TestCLIEnvDeleteIsAliasForDestroy"
+      ]
+    },
+    {
+      "id": "source.cmd.baha.app.setup.env.test",
+      "path": "cmd/baha/app_setup_env_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestAppSetupEnvAttachCreatesEnvironment",
+        "TestAppSetupEnvDetachRemovesAssociation",
+        "TestAppSetupEnvJSONOutput",
+        "TestAppSetupEnvResultStructure",
+        "TestAppSetupEnvRejectsAmbiguousMutationBeforeResolvingApplication"
+      ]
+    },
+    {
+      "id": "source.internal.deployment.environment.lifecycle.test",
+      "path": "internal/deployment/environment_lifecycle_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestCreateEnvironmentAllocatesIdentity",
+        "TestCreateEnvironmentBrownfieldReusesIdentity",
+        "TestEditEnvironmentPreservesIdentity",
+        "TestEditEnvironmentEmptyNameReturnsCurrent",
+        "TestEditEnvironmentSameNameReturnsCurrent",
+        "TestEnvironmentExists",
+        "TestEditEnvironmentInvalidNameFails",
+        "TestEditEnvironmentMissingIdentityDoesNotCreateSourceOrDestination",
+        "TestEditEnvironmentRejectsAReplacementIdentity"
+      ]
     },
     {
       "id": "source.cmd_baha_app_setup_env_go",
@@ -5174,12 +5318,15 @@
         "source.gate.atomic.docker.data.capabilities"
       ],
       "source_components": [
-        "source.internal_deployment_environment_identity_go",
-        "source.cmd_baha_app_setup_env_go",
-        "source.cmd_baha_env_wizard_go",
-        "source.cmd.baha.env.wizard.test",
-        "source.cmd_baha_env_registry_authorization_go",
-        "source.internal_deployment_environment_lifecycle_go",
+        "source.cmd_baha_app_secret_go",
+        "source.cmd_baha_app_secret_tls_go",
+        "source.cmd_baha_machine_http_application_secret_go",
+        "source.cmd_baha_mcp_secret_tools_go",
+        "source.internal_applicationsecret_service_go",
+        "source.internal_openbao_application_required_secrets_go",
+        "source.internal_openbao_application_secret_backup_go",
+        "source.internal_openbao_application_secret_read_go",
+        "source.internal_openbao_application_secret_values_go",
         "cmd.baha.application_lifecycle_lock_test",
         "cmd.baha.app_init_source_neutral_test",
         "cmd.baha.app_init_wizard_test",
@@ -5222,10 +5369,20 @@
         "source.cmd_baha_environment_operations_go",
         "source.internal_deployment_target_id_go",
         "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
+        "source.internal_repositoryinspect_capability_detection_runtime_go",
+        "source.internal_repositoryinspect_compose_analysis_go",
+        "source.internal_repositoryinspect_compose_detection_go",
+        "source.internal_repositoryinspect_workload_source_go",
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
         "source.internal_serviceaccess_perses_config_render_go",
-        "source.internal_application_identity_resolution_go"
+        "source.internal_application_identity_resolution_go",
+        "source.internal_deployment_environment_identity_go",
+        "source.cmd_baha_app_setup_env_go",
+        "source.cmd_baha_env_wizard_go",
+        "source.cmd.baha.env.wizard.test",
+        "source.cmd_baha_env_registry_authorization_go",
+        "source.internal_deployment_environment_lifecycle_go"
       ],
       "selection_scope": "focused"
     },
@@ -5236,12 +5393,15 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "source_components": [
-        "source.internal_deployment_environment_identity_go",
-        "source.cmd_baha_app_setup_env_go",
-        "source.cmd_baha_env_wizard_go",
-        "source.cmd.baha.env.wizard.test",
-        "source.cmd_baha_env_registry_authorization_go",
-        "source.internal_deployment_environment_lifecycle_go",
+        "source.cmd_baha_app_secret_go",
+        "source.cmd_baha_app_secret_tls_go",
+        "source.cmd_baha_machine_http_application_secret_go",
+        "source.cmd_baha_mcp_secret_tools_go",
+        "source.internal_applicationsecret_service_go",
+        "source.internal_openbao_application_required_secrets_go",
+        "source.internal_openbao_application_secret_backup_go",
+        "source.internal_openbao_application_secret_read_go",
+        "source.internal_openbao_application_secret_values_go",
         "cmd.baha.application_lifecycle_lock_test",
         "cmd.baha.app_init_source_neutral_test",
         "cmd.baha.app_init_wizard_test",
@@ -5287,7 +5447,13 @@
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
         "source.internal_serviceaccess_perses_config_render_go",
-        "source.internal_application_identity_resolution_go"
+        "source.internal_application_identity_resolution_go",
+        "source.internal_deployment_environment_identity_go",
+        "source.cmd_baha_app_setup_env_go",
+        "source.cmd_baha_env_wizard_go",
+        "source.cmd.baha.env.wizard.test",
+        "source.cmd_baha_env_registry_authorization_go",
+        "source.internal_deployment_environment_lifecycle_go"
       ],
       "selection_scope": "focused"
     },
@@ -5344,7 +5510,9 @@
         "source.cmd.baha.app.capability.runtime.test.go",
         "source.cmd.baha.app.https.selective.runtime.test.go",
         "source.cmd.baha.application.otlp.handoff.runtime.test.go",
-        "source.internal_application_external_provider_resolution_go"
+        "source.internal_application_external_provider_resolution_go",
+        "source.cmd.bha.application.provider.authorization.go",
+        "source.internal_application.provider.preferences.go"
       ],
       "selection_scope": "focused"
     },
@@ -5360,7 +5528,9 @@
         "source.cmd.baha.app.application.backend.runtime.test.go",
         "source.cmd.baha.app.capability.runtime.test.go",
         "source.cmd.baha.app.https.selective.runtime.test.go",
-        "source.cmd.baha.application.otlp.handoff.runtime.test.go"
+        "source.cmd.baha.application.otlp.handoff.runtime.test.go",
+        "source.cmd.bha.application.provider.authorization.go",
+        "source.internal_application.provider.preferences.go"
       ],
       "selection_scope": "focused"
     },
@@ -5372,7 +5542,9 @@
       ],
       "source_components": [
         "source.cmd.baha.env.destroy.integration.test",
-        "source.internal_application_external_provider_resolution_go"
+        "source.internal_application_external_provider_resolution_go",
+        "source.cmd.bha.application.provider.authorization.go",
+        "source.internal_application.provider.preferences.go"
       ],
       "selection_scope": "focused"
     },
@@ -5383,7 +5555,9 @@
         "source.gate.integration.podman.coreless.lifecycle"
       ],
       "source_components": [
-        "source.cmd.baha.env.destroy.integration.test"
+        "source.cmd.baha.env.destroy.integration.test",
+        "source.cmd.bha.application.provider.authorization.go",
+        "source.internal_application.provider.preferences.go"
       ],
       "selection_scope": "focused"
     },
