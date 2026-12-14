@@ -37,14 +37,19 @@ class V0427GateCatalogTests(unittest.TestCase):
             'integration/podman/remote-target',
             'integration/static/live-console',
         }
+        v0428_team_gates = {
+            'atomic/docker/team-authority',
+            'atomic/podman/team-authority',
+        }
         for gate in self.inventory['gates']:
             with self.subTest(gate=gate['id']):
-                if gate['id'] == 'atomic/static/ci-fast-check':
-                    self.assertNotIn('v0.4.27', gate.get('required_for', []))
-                elif gate['id'] in archived_consumer_gates:
-                    self.assertNotIn('v0.4.27', gate.get('required_for', []))
+                releases = gate.get('required_for', [])
+                if gate['id'] in v0428_team_gates:
+                    self.assertEqual(['v0.4.28'], releases)
+                elif gate['id'] in archived_consumer_gates or gate['id'] == 'atomic/static/ci-fast-check':
+                    self.assertNotIn('v0.4.27', releases)
                 else:
-                    self.assertIn('v0.4.27', gate.get('required_for', []))
+                    self.assertIn('v0.4.27', releases)
 
     def test_full_v0427_catalog_selects_without_gap(self):
         expected = [gate['id'] for gate in self.inventory['gates']
