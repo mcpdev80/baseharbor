@@ -2,10 +2,10 @@
 # Rendered by (*cli.Command).HelpSurface at COLUMNS=100 outside an application repository.
 # Regenerate with:
 # BASEHARBOR_UPDATE_MACHINE_DOCS=1 go test ./cmd/baha -run TestCLIHelpGoldenSurface
-# Help: 185 commands
+# Help: 306 commands
 
 === baha ===
-sha256 c3805471d17fbfa6286ce04b9c80d8bd373fdefcc68463e8cadb029b55ef86b8
+sha256 888d05235aa91f708e9f98086e23bf9728cf7655cd5b1006c4a1bb8f4f5839cb
 baha - BaseHarbor command-line interface
 
 Manage BaseHarbor and isolated application backend runtimes from one binary. Commands are
@@ -13,6 +13,15 @@ fail-closed: validation and preflight happen before mutation.
 
 Usage:
   baha <command> [options]
+
+Command groups:
+  app             Manage declarative application backend runtimes
+  env             Inspect and manage deployment-target environments
+  target          Inspect and manage BaseHarbor deployment targets
+  context         Select the per-terminal BaseHarbor context (Bash, Zsh or Fish)
+  platform        Manage BaseHarbor installations, Targets and providers
+  access          Guide profile assignment and deliberate offboarding of a person on a target
+  system          Manage the local client and shell integration
 
 Get started:
   new             Create an application, stack, target, provider, or workspace
@@ -37,8 +46,6 @@ Advanced and operator commands:
   provider        Author and validate Capability Provider extensions
   stack           Discover and manage reusable development Stack Profiles
   workspace       Configure local workspace sources and repository mappings
-  target          Inspect and manage BaseHarbor deployment targets
-  env             Inspect and manage deployment-target environments
   use             Select and persist the active Core or deployment target
   node            Enroll and manage remote Docker or Podman nodes
   onboard         Guided onboarding: attach a workstation to a BaseHarbor installation
@@ -46,14 +53,11 @@ Advanced and operator commands:
   user            Manage people and their enrolled workstations
   dev             Manage local development conveniences
   config          Configure BaseHarbor user preferences
-  context         Select the per-terminal BaseHarbor context (Bash, Zsh or Fish)
   shell-init      Generate BaseHarbor shell integration for Bash, Zsh or Fish
   policy          Inspect the effective BaseHarbor policy for an application environment
-  access          Guide profile assignment and deliberate offboarding of a person on a target
   agent           Discover the stable BaseHarbor machine interface
   mcp             Expose BaseHarbor semantic operations over MCP
   serve           Run the TLS-protected BaseHarbor runtime/control-plane API
-  app             Manage declarative application backend runtimes
   connect         Allow one explicit application service to reach another
   disconnect      Remove one explicit cross-application connectivity exception
   connections     List explicit cross-application connectivity policy
@@ -79,7 +83,7 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha access ===
-sha256 79734c5dc0222e5d2a84caf7964771b34f587a1073eaf031f83188c99d5fea7b
+sha256 437e95f99fdb9c9a6ce424c4fc10d19ad3c384f57d3eea04716d1cea26165c9f
 access - Guide profile assignment and deliberate offboarding of a person on a target
 
 Guided, fail-closed profile assignment and offboarding. The wizard names the person, searches and
@@ -91,8 +95,15 @@ Usage:
   baha access assign|--assign PERSON [--json] | baha access offboard|--offboard PERSON [--json]
 
 Commands:
-  assign    Guided assignment of an access profile to a person on selected Targets
-  offboard  Guided deliberate offboarding of a person from a target
+  assign       Guided assignment of an access profile to a person on selected Targets
+  offboard     Guided deliberate offboarding of a person from a target
+  grant        Manage access profile assignments
+  tenant       Initialize tenant access on a Core
+  workstation  Invite, list and revoke developer workstations connected to this Core
+  user         Manage people and their enrolled workstations
+  login        Authenticate the BaseHarbor operator through OIDC
+  logout       Remove a local BaseHarbor operator session
+  whoami       Show the authenticated BaseHarbor operator identity
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -125,12 +136,346 @@ Global options:
 Help:
   Use '<command> --help' for command-specific help.
 
+=== baha access grant ===
+sha256 4e3d2e172d7bc8b99634a80a3c6f1a12adc67e855064ee58417c95a2a37cb43a
+grant - Manage access profile assignments
+
+Usage:
+  baha access grant <command> [options]
+
+Commands:
+  assign  Guided assignment of an access profile to a person on selected Targets
+  remove  Guided deliberate offboarding of a person from a target
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access grant assign ===
+sha256 262fe3d0754589ba32bbfe0e98fa61955714010a53b837575813be7cb496a6f8
+assign - Guided assignment of an access profile to a person on selected Targets
+
+Usage:
+  baha access grant assign PERSON [--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access grant remove ===
+sha256 646ec5b7bcfcf1b3d77708e2de8b05486144acb31b3f3efa9f7062673b21cccb
+remove - Guided deliberate offboarding of a person from a target
+
+Usage:
+  baha access grant remove PERSON [--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access login ===
+sha256 16207ba39b6b5af3201078e0003d65d5997655f5ee203f051976d49218a32195
+login - Authenticate the BaseHarbor operator through OIDC
+
+Authenticates through Authorization Code + PKCE. --init-tenant is an explicit first-owner operation,
+restricted to the locally owned management Core after real OIDC login; it creates exactly one
+initial tenant and editor membership. --ca trusts the managed CA the Core bootstrapped without OS
+system-trust surgery (BASEHARBOR_OPERATOR_OIDC_CA_FILE is the state-wide alias). On non-browser
+hosts complete the PKCE flow headless with --auth-code-file (or
+BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE) and --no-browser; a fixed loopback callback port is honored
+via BASEHARBOR_OPERATOR_OIDC_CALLBACK_PORT. Existing trusted local dev without an operator OIDC
+configuration remains login-free.
+
+Usage:
+  baha access login -e ENV|--environment ENV [--init-tenant] [--tenant-slug SLUG] [--tenant-name NAME] [--ca FILE] [--auth-code-file FILE] [--no-browser]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access logout ===
+sha256 a539609902c89a299fc8245e2bdeb64c030c381fb247ccfaa07ea7a22e687fd9
+logout - Remove a local BaseHarbor operator session
+
+Usage:
+  baha access logout -e ENV|--environment ENV
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
 === baha access offboard ===
 sha256 685380db8e65a6f47ba18af6acb38d74553a722ace36dcf3d457dbfd2a05c753
 offboard - Guided deliberate offboarding of a person from a target
 
 Usage:
   baha access offboard PERSON [--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access tenant ===
+sha256 3d1a8e679777b0c47f5865cf800c6458531689d41818245b4a449149431f9bca
+tenant - Initialize tenant access on a Core
+
+Usage:
+  baha access tenant <command> [options]
+
+Commands:
+  init  Initialize tenant access on the owning Core
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access tenant init ===
+sha256 5724826da1bb17afb3eaec3bfc43521f4f5c0a9d2f2268044583b2370b9c4f80
+init - Initialize tenant access on the owning Core
+
+Usage:
+  baha access tenant init [-e ENV] [--tenant-slug SLUG --tenant-name NAME]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access user ===
+sha256 650a8ae770409d32cfb7b5ad78987da063e3fce560bc1b8e8c3ef425b7d0c395
+user - Manage people and their enrolled workstations
+
+Usage:
+  baha access user list | baha access user offboard LOGIN [--yes]
+
+Commands:
+  list      List people and their enrolled workstation counts
+  offboard  Disable a person and revoke all their workstations
+  invite    Invite a person and their first workstation on the owning Core
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access user invite ===
+sha256 5cae65068bb44cb7b17992ebf28404b5ce13ade536ceb08848e0980b59f95933
+invite - Invite a person and their first workstation on the owning Core
+
+Usage:
+  baha access user invite [--name PERSON] [--login LOGIN] [--email EMAIL] [--station DEVICE] [--certificate-ttl 5y] [--output PRIVATE_FILE]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access user list ===
+sha256 02a0daf799096768dae93808936ef053ab7be6b8d80df0dc7960051bf06613c3
+list - List people and their enrolled workstation counts
+
+Usage:
+  baha access user list
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access user offboard ===
+sha256 4b9dd4a08f94999697484f454009b26c581a4906b861b3244de83309f0be9490
+offboard - Disable a person and revoke all their workstations
+
+Usage:
+  baha access user offboard LOGIN [--yes]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access whoami ===
+sha256 a4c1271d8eccac19e66c24b1e032e1fa923db85128ad23b4b7411a8eff8857e1
+whoami - Show the authenticated BaseHarbor operator identity
+
+Usage:
+  baha access whoami -e ENV|--environment ENV
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access workstation ===
+sha256 f48447c3d7d77e1350ad83ada4a4eafbedb23271d0664e7816a366d8e20b2ecb
+workstation - Invite, list and revoke developer workstations connected to this Core
+
+Run on the Core host. New adds a device for an existing user. List shows each enrolled workstation,
+its owner and certificate expiry. Revoke disables that workstation's current certificate and
+immediately verifies the result.
+
+Usage:
+  baha access workstation new | baha access workstation list | baha access workstation revoke NAME [--yes]
+
+Commands:
+  new     Issue a one-use invitation for another workstation owned by an existing user
+  list    List enrolled workstations and certificate expiry
+  revoke  Revoke a workstation's current certificate
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access workstation list ===
+sha256 b3da772817a8467976efbed4444260f083308a30f0a7a98804d94a551933fb6a
+list - List enrolled workstations and certificate expiry
+
+Usage:
+  baha access workstation list
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access workstation new ===
+sha256 e9e81d0165afbb05f16b77da17902e9706b4fec7983207f71e82ba3d07d72aa9
+new - Issue a one-use invitation for another workstation owned by an existing user
+
+Usage:
+  baha access workstation new [--user LOGIN] [--name DEVICE] [--certificate-ttl 5y] [--output PRIVATE_FILE]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha access workstation revoke ===
+sha256 cd16a28cb096923c3dd0909268616e3ff03ebe4963eac79eb2895a93bf6d3b4d
+revoke - Revoke a workstation's current certificate
+
+Usage:
+  baha access workstation revoke NAME [--yes]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -189,7 +534,7 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha app ===
-sha256 84b582c9cc1d88a9c811665cde9b718946d963e1dfdc2c9cf629b510e69e26ce
+sha256 65a3fff226cc82df925beadcc41cb998285b7d41b1e5c9689aadda3d61f6287f
 app - Manage declarative application backend runtimes
 
 Applications are independent consumers of BaseHarbor. Put baseharbor.yaml in the application
@@ -209,6 +554,7 @@ Commands:
   show              Show a coherent application overview
   plan              Show desired resources without changing anything
   preflight         Validate an application before mutation
+  setup             Application setup operations
   edit              Edit current application needs with preview and impact consent
   footprint         Read the current application footprint
   inspect           Inspect a repository without changing it
@@ -242,6 +588,9 @@ Commands:
   versions          Show readable wanted/applied/observed versions for recorded deployments
   prune             Remove a dangling deployment record whose source repository is gone
   urls              List verified application and service GUI URLs with their accessibility
+  data              Inspect and manage application data and service access
+  source            Manage application sources and repository mappings
+  policy            Inspect the effective BaseHarbor policy for an application environment
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -361,6 +710,425 @@ creds - Show connection metadata without revealing credentials by default
 
 Usage:
   baha app creds postgres|valkey [INSTANCE] [--app NAME] [--reveal]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data ===
+sha256 ccc186a6dcf99dff475e9b85d2c9e433f4acd1487d76fb92de8f097618743448
+data - Inspect and manage application data and service access
+
+Usage:
+  baha app data <command> [options]
+
+Commands:
+  env       Show the standard environment contract for an application
+  services  Show connection metadata without revealing credentials by default
+  secrets   Manage application secret values without printing them
+  tls       Inspect and maintain application TLS certificates
+  sql       Open the managed SQL console for the current application
+  cache     Open the managed cache console for the current application
+  backup    Create one encrypted recovery unit for an application
+  restore   Restore and verify an encrypted application recovery unit
+  export    Export selected local application credentials into an encrypted file
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data backup ===
+sha256 0dd4b1c173ca1dcec27c742ada96b93df0ede3f1f68fda124bd99a03ecf2010c
+backup - Create one encrypted recovery unit for an application
+
+Creates one encrypted application recovery unit. In an interactive terminal, omitting
+--password-file starts a guided flow with hidden password entry and safe output defaults. Automation
+keeps using an owner-only --password-file; backup passwords are never accepted as command-line
+values.
+
+Usage:
+  baha app data backup [NAME] [--output FILE] [--password-file FILE] [--include-state CLASS] [--exclude-state CLASS]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data cache ===
+sha256 55bd0304e3f4f572fa47fe51807f56944e020b1e5dc8d114357446a29027618d
+cache - Open the managed cache console for the current application
+
+Usage:
+  baha app data cache [INSTANCE] [--app NAME]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data env ===
+sha256 3430da6e1a819460729bdfafe2124c14691d5b87225c7b806bb3c7cbba75f7db
+env - Show the standard environment contract for an application
+
+Shows the native runtime contract generated by 'baha app apply'. Without NAME it resolves the
+nearest repository baseharbor.yaml. Credential-bearing service URLs are masked by default; --reveal
+prints the real values. --path prints only the absolute owner-only dotenv file path.
+
+Usage:
+  baha app data env [NAME] [--format dotenv|shell|json|yaml] [--reveal] [--path]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data export ===
+sha256 9c64a60965b0beb9fc9a551d2ec6efdb7a1eb3849969cbd8e9eb91c748025d1a
+export - Export selected local application credentials into an encrypted file
+
+Opt-in, password-encrypted export of the eligible local credentials that exist for one application.
+Selects only the local developer credentials that exist for the target/environment; never exports
+remote provider secrets or fresh device identities by default, and never carries managed secret
+values unless the caller passes the fail-closed human-authorization reveal seam. The export password
+is read from a file (never argv); the ciphertext is unreadable without it. An export without any
+selected source fails closed.
+
+Usage:
+  baha app data export [NAME] [--include STATE]... --password-file FILE [--output FILE]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data restore ===
+sha256 e79ade63812a0d1548ba1794605fe352bebdda09c8fbb6b4ae16dbaf229a432a
+restore - Restore and verify an encrypted application recovery unit
+
+Validates and decrypts the complete archive before mutation. In an interactive terminal, omitting
+--password-file starts a guided flow with hidden password entry, shows the backup identity, included
+durable resources and mutation impact, and requires confirmation before restore. Automation keeps
+the deterministic --password-file path. A successful restore reports READY only after verification
+and records the verified recovery metadata.
+
+Usage:
+  baha app data restore [BACKUP] [NAME] [--password-file FILE] [--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data secrets ===
+sha256 cc1f62b468171b6daebe15d77c3e3caeb81a7ae3e5f354b8fc671eade397baec
+secrets - Manage application secret values without printing them
+
+Stores application secret values in the application's isolated managed secret namespace. Inside a
+repository containing baseharbor.yaml the application NAME may be omitted.
+
+Usage:
+  baha app data secrets <command> [options]
+
+Commands:
+  set       Create or replace one secret value from stdin or a file
+  list      List managed secrets with values masked by default
+  delete    Permanently delete one secret and all of its KV versions
+  tls-set   Validate and store a TLS certificate chain and private key
+  identity  Manage the app-scoped credential used for dynamic secret references
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data secrets delete ===
+sha256 b7cd4e28562c1f7a169d9b077ec0bd64f598daa122a1c424c7de37263b0e888c
+delete - Permanently delete one secret and all of its KV versions
+
+Without --yes, validates the application secret scope and prints a read-only deletion preview.
+Inside a repository omit NAME.
+
+Usage:
+  baha app data secrets delete [NAME] KEY [--yes]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data secrets identity ===
+sha256 47dbe68f34c67b5182211636a444bbf8ef9f4a2381ffe8e3bb38dd16925f9aae
+identity - Manage the app-scoped credential used for dynamic secret references
+
+Rotates or revokes the generated application runtime credential without changing any stored
+baseharbor:// secret references. The credential is an application identity only and never grants
+operator API access.
+
+Usage:
+  baha app data secrets identity <rotate|revoke> [NAME] [--yes]
+
+Commands:
+  rotate  Rotate the application runtime credential
+  revoke  Immediately revoke the application runtime credential
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data secrets identity revoke ===
+sha256 56c6564b818541101934fb5917ddc2dd435d30dda1d38d0b80f257750993af25
+revoke - Immediately revoke the application runtime credential
+
+Usage:
+  baha app data secrets identity revoke [NAME] [--yes]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data secrets identity rotate ===
+sha256 c130551948049d58fccf0927e11814513e7f2168da0da32f694dd0cfe67927f0
+rotate - Rotate the application runtime credential
+
+Usage:
+  baha app data secrets identity rotate [NAME] [--yes]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data secrets list ===
+sha256 4ec1d648c00d23f10e0a462f7866068430566781164fcfac7cb9faeaad969aef
+list - List managed secrets with values masked by default
+
+List managed application secret names. Use --key KEY to select one. The human terminal can show
+authorized values with --reveal. JSON output contains only metadata.
+
+Usage:
+  baha app data secrets list [NAME] [--key KEY] [--reveal]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data secrets set ===
+sha256 bb70eeb2883c75bd4a4b8e831e10e3c8cd5a2506a6ff671dad714ed2aa6435dd
+set - Create or replace one secret value from stdin or a file
+
+In an interactive terminal, omitting an input option securely prompts with terminal echo disabled.
+--stdin and --file remain deterministic automation paths. Secret values are never accepted as
+command-line arguments or printed. An optional --category stores a non-secret label with this value.
+
+Usage:
+  baha app data secrets set [NAME] KEY [--stdin | --file PATH] [--category CATEGORY]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data secrets tls-set ===
+sha256 5db246b2f39bcb6d9bde267b83d8b1ab124b28117552b18b909674bda219f8cc
+tls-set - Validate and store a TLS certificate chain and private key
+
+Validates certificate parsing, certificate/private-key matching and the leaf validity window before
+storing TLS_CERT_FILE and TLS_KEY_FILE in the application's OpenBao-backed secret scope. Certificate
+input may be PEM or DER; an optional chain file may contain PEM or DER certificate data.
+
+Usage:
+  baha app data secrets tls-set [NAME] --cert-file PATH --key-file PATH [--chain-file PATH]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data services ===
+sha256 afc44c0d1c581b4c85c4b78d852c1435fab10771b632597136710389da557ac4
+services - Show connection metadata without revealing credentials by default
+
+Usage:
+  baha app data services postgres|valkey [INSTANCE] [--app NAME] [--reveal]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data sql ===
+sha256 1b2463329eed99c4aa1939075ddd395ba0f5af3114e67ccf06bc0b1bd4f2f874
+sql - Open the managed SQL console for the current application
+
+Usage:
+  baha app data sql [INSTANCE] [--app NAME]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data tls ===
+sha256 ffcf20cd4a43be413703b366bd649183155d57a225e0ae9678ba900611327d9f
+tls - Inspect and maintain application TLS certificates
+
+Manages deployment TLS state without exposing private keys to the application. Existing-certificate
+deployments can inspect a newer certificate in the configured source directory and safely import it
+into protected BaseHarbor state.
+
+Usage:
+  baha app data tls <command>
+
+Commands:
+  update  Check for or install a newer existing TLS certificate
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app data tls update ===
+sha256 52b1d554bb4d01a08e2ed2a639d0b7ff4fb71a930151ced1fc60d257c5f60d93
+update - Check for or install a newer existing TLS certificate
+
+For TLS mode 'existing', validates the certificate/key pair in the configured source directory,
+compares it with the installed certificate and refuses certificate downgrades. Without --check, a
+newer certificate is copied into protected BaseHarbor state and the repository workload is restarted
+so the new certificate is actually served.
+
+Usage:
+  baha app data tls update [--check]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -885,6 +1653,67 @@ Global options:
 Help:
   Use '<command> --help' for command-specific help.
 
+=== baha app policy ===
+sha256 923f27c07d2a5c013064f7c653de5c1f5fd74ee73374e5984583c71bf2609e2d
+policy - Inspect the effective BaseHarbor policy for an application environment
+
+Usage:
+  baha app policy <check|explain> [NAME] [-e ENV|--environment ENV] [-o json|--output json]
+
+Commands:
+  check    Evaluate effective policy against the selected application
+  explain  Explain effective policy, defaults and bounded overrides
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app policy check ===
+sha256 32767b3fbf90d635b8fa1928f4ebd0e73e02fbc4d0f2b4075ea4d3abc71bd0b1
+check - Evaluate effective policy against the selected application
+
+Usage:
+  baha app policy check [NAME] [-e ENV|--environment ENV] [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app policy explain ===
+sha256 340f2525e51f5cf981cbe29a21d19bd13d888c23958477866aea2392d3291c5e
+explain - Explain effective policy, defaults and bounded overrides
+
+Usage:
+  baha app policy explain [NAME] [-e ENV|--environment ENV] [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
 === baha app preflight ===
 sha256 95c181bb16b809adcfe6320ff797a13bb99358ffbebb2af8574e920d08fa3fe9
 preflight - Validate an application before mutation
@@ -1222,6 +2051,216 @@ Global options:
 Help:
   Use '<command> --help' for command-specific help.
 
+=== baha app setup ===
+sha256 cb3b743617a64046ea8edcd409d5239b9ddcf4d88665c689b26fc35832451010
+setup - Application setup operations
+
+Setup operations for application initialization, configuration and environment association.
+
+Usage:
+  baha app setup <command> [options]
+
+Commands:
+  env      Manage the application in a shared environment
+  new      Create a new ecosystem-native application from a BaseHarbor contract
+  init     Create the application contract or initialize deployment settings
+  edit     Edit current application needs with preview and impact consent
+  inspect  Inspect a repository without changing it
+  destroy  Permanently remove an application and its exclusively owned data
+  prune    Remove a dangling deployment record whose source repository is gone
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app setup destroy ===
+sha256 8d74641aa58f7b23a6dcdf8b099b9df1d722f5a4b68bd5fc7b618ba5929518d1
+destroy - Permanently remove an application and its exclusively owned data
+
+Permanently removes the application, its BaseHarbor-owned runtime resources, application data,
+credentials, recovery state and deployment registration. Exclusively app-owned Compose data volumes
+are removed too. Shared, foreign or ambiguously owned resources are preserved and reported. Use
+'baha app stop' to stop runtime services while preserving data. Provider changes and permanent data
+deletion require explicit approval of the current plan.
+
+Usage:
+  baha app setup destroy [NAME] [--uuid DEPLOYMENT-ID] [--yes]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app setup edit ===
+sha256 a2dcf086bf794f0edba384fe873907a86f7bdea650fb725ae7497f46fe9dc47a
+edit - Edit current application needs with preview and impact consent
+
+Cancellation, No and EOF remain write-free; only the existing confirmed Edit handler applies a fresh
+approved plan.
+
+Usage:
+  baha app setup edit [NAME] [-e ENV|--environment ENV]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app setup env ===
+sha256 ab81d07f9828be6813511f235fabcf39c00d99862eb86c77ca4569cd33af917a
+env - Manage the application in a shared environment
+
+Associates the application with a shared environment. Without an explicit action, the interactive
+wizard asks whether to attach, edit, or detach. Noninteractive use defaults to --attach. With
+--attach, the environment is created if it does not exist, then the application is registered as a
+member. Use --edit to configure the selected environment deployment hostname or TLS. Use --detach to
+remove the application's membership without deleting the environment. The environment identity is
+shared across applications and nodes; detaching an app does not affect other members. Protected:
+requires authentication and authorization as configured.
+
+Usage:
+  baha app setup env [NAME] [-e ENV|--environment ENV] [--attach|--edit|--detach] [--hostname NAME] [--tls MODE] [--cert-dir DIR] [--no-input] [-o json|--output json|--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app setup init ===
+sha256 c4077a24eb4cabb3abc93e041762e8b782b2e6cea2ceaa78b59de4b0b5813fec
+init - Create the application contract or initialize deployment settings
+
+Without an existing baseharbor.yaml, runs the normal guided application-contract generator. With an
+existing repository manifest, asks only for the public FQDN and TLS settings. The --hostname flag is
+kept for compatibility and accepts the public FQDN. Existing certificate mode accepts one directory;
+BaseHarbor detects and validates the matching certificate/key pair and normalizes it under protected
+local state. Deployment inputs are resolved through the reusable input resolver. --input supports
+automation-safe injection for declared non-secret inputs such as hostname, tls_mode and cert_dir.
+--agents creates or idempotently updates only the bounded BaseHarbor section in AGENTS.md. Without
+baseharbor.yaml, the existing manifest flags remain available for deterministic repository-contract
+creation.
+
+Usage:
+  baha app setup init --agents [--json] | baha app setup init [--quick] [--json] | baha app setup init [--input NAME=VALUE]... [--hostname HOST] [--tls acme|existing|local] [--cert-dir DIR] [--yes] | baha app setup init [NAME] [-e ENV|--environment ENV] [--sql|--sql-instance NAME] [--cache|--cache-instance NAME] [--key-value|--key-value-instance NAME] [--document-db|--document-db-instance NAME] [--messaging-queue|--messaging-queue-instance NAME] [--messaging-pubsub|--messaging-pubsub-instance NAME] [--messaging-stream|--messaging-stream-instance NAME] [--s3|--s3-bucket NAME] [--secrets|--require-secret NAME] [--workload-component NAME]... [--workload-source KIND:PATH]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app setup inspect ===
+sha256 0dcc66cd25a44c740f7fe33b579110556664b324b92ca812eea5da9d12a051f3
+inspect - Inspect a repository without changing it
+
+Analyzes a local repository/path or remote Git URL read-only. Human output summarizes source-neutral
+workload evidence and detected capability intent; --verbose adds source provenance and detailed
+evidence. -o json, --output json and --json emit the complete shared machine-readable result.
+
+Usage:
+  baha app setup inspect [PATH] [--verbose] [-o json|--output json|--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app setup new ===
+sha256 7bbe17a1b31f12d7b36d761da84ade979b6bc03e0a29c7d14062cc5163ad1d42
+new - Create a new ecosystem-native application from a BaseHarbor contract
+
+Creates a normal ecosystem-native source repository plus baseharbor.yaml. Without arguments, guided
+setup requires an interactive terminal. Explicit NAME, --directory PARENT and deterministic flags
+work non-interactively, including with --no-input; piped input is not interpreted as wizard consent.
+The parent directory must already exist. Development integration is authoring-time only: generated
+applications use standard ecosystem libraries and do not depend on a BaseHarbor application
+framework.
+
+Usage:
+  baha app setup new [NAME] [--directory PARENT] [--stack go|nextjs|python|quarkus | --stack-profile NAME] [--emit-backstage --backstage-owner OWNER [--backstage-lifecycle LIFECYCLE]] [-e ENV|--environment ENV] [--http] [--sql] [--cache] [--key-value] [--document-db] [--queue] [--pubsub] [--stream] [--s3] [--secrets] [--require-secret NAME]... [--telemetry] [--all] [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app setup prune ===
+sha256 204c9813275c1b5d6529d5f5779a61fa1f58468e90bcb3efd43291ef2760b089
+prune - Remove a dangling deployment record whose source repository is gone
+
+Removes a SINGLE dangling deployment record whose source repository is no longer available. The
+record can no longer be resolved by the source-required lifecycle commands
+(apply/update/plan/preflight/init) and cannot be destroyed or downed, so it stays permanently
+uncollectable and `baha app list` keeps showing MISSING. prune removes ONLY that registry record: it
+never touches runtime, containers, volumes, identities, secrets, provider bindings or any other
+deployment record. It refuses when the source repository is still present (the deployment is
+recoverable) and when the given name matches more than one record (naming each). Exactly one name is
+required.
+
+Usage:
+  baha app setup prune <name>
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
 === baha app shell ===
 sha256 4fdadb95560b665e06ad84a9b9ef5b10ac92ba3d13d6ba9b0aa64940ba6db5ce
 shell - Open a shell in an application workload service
@@ -1258,6 +2297,189 @@ doctor.
 
 Usage:
   baha app show [NAME]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app source ===
+sha256 5639c8c72c30d9379b19bfcf0a306ba0fa1b18c70c3643ec52a5adda165594ad
+source - Manage application sources and repository mappings
+
+Usage:
+  baha app source <command> [options]
+
+Commands:
+  list       Show canonical source identities and local workspace mappings
+  add        Add or update one source identity without recreating the source model
+  remove     Remove one source and detach its component mappings without deleting local files
+  path       Set or show the local path of one source (checkout mapping or directory source)
+  component  Inspect and maintain unique component-to-source mappings
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app source add ===
+sha256 c74b6a84c2d78c4e738aad0f99a4c24b86e2bf36e90647109e9d27198212ed1e
+add - Add or update one source identity without recreating the source model
+
+Usage:
+  baha app source add [--manifest PATH] [--source ID=REPOSITORY] [--local ID=PATH] [--oci ID=IMAGE] [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app source component ===
+sha256 0ced875631c4b0143ddcdaa89064a377d146a2520d5abd664ab6ba78d387d551
+component - Inspect and maintain unique component-to-source mappings
+
+Usage:
+  baha app source component <list|add|remove> [options]
+
+Commands:
+  list    List unique components and the source identity each one maps to
+  add     Add or retarget the unique mapping of one component without inventing it implicitly
+  remove  Detach one component mapping without deleting sources or local files
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app source component add ===
+sha256 c918859eeb7056996ab5f0e5fe94e9cba2b33a5129ce9ef52258b9132854ea20
+add - Add or retarget the unique mapping of one component without inventing it implicitly
+
+Usage:
+  baha app source component add COMPONENT SOURCE[@SUBPATH] [--manifest PATH] [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app source component list ===
+sha256 7ef8f809cf82ac1f1190a1aa6547f659b0daa561555383ef7373381ce25d6dc7
+list - List unique components and the source identity each one maps to
+
+Usage:
+  baha app source component list [COMPONENT] [--manifest PATH] [--source ID] [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app source component remove ===
+sha256 93839de69b32153062a8f41cfd0ad30062105e1aa8a3cdea539a957168e7249d
+remove - Detach one component mapping without deleting sources or local files
+
+Usage:
+  baha app source component remove COMPONENT [--manifest PATH] [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app source list ===
+sha256 6674c7ceeb4292e909f6b0f15812f4049ab50a4e88e7bc4a6ffbb1796f58ca53
+list - Show canonical source identities and local workspace mappings
+
+Usage:
+  baha app source list [--manifest PATH] [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app source path ===
+sha256 eb05948adac6498d201a89bebc36350ac535abec76ff28d8163c5ab3261caa17
+path - Set or show the local path of one source (checkout mapping or directory source)
+
+Usage:
+  baha app source path SOURCE [PATH] [--manifest PATH] [--show-current] [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha app source remove ===
+sha256 a23ee9551010ba83d6321e8efa6a28e0cdfd5dcd16d4a19934dab2c1247c8cff
+remove - Remove one source and detach its component mappings without deleting local files
+
+Usage:
+  baha app source remove SOURCE [--manifest PATH] [--keep-components] [-o json]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -2363,14 +3585,51 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha env ===
-sha256 cd03a806537e54ac1ec8dd626dc51059254bce6706a8a4f5563c1092fbfcf6b7
+sha256 fbe99f6a5019b19a24af640544a0a1a740194f0701e00d2a62cc78ee7d1c1b0f
 env - Inspect and manage deployment-target environments
 
+Manage the durable identity of deployment-target environments. An environment is a shared,
+per-Target scope with a stable system-generated ID; the name is a mutable selector. Protected
+operations (edit, delete) require authentication and authorization as configured. Delete previews
+environment-scoped deployments and consequences with a Keep-data default and explicit delete-data
+consent. Environment and application association changes are audited by default. To disable their
+audit events for a Target, set environment-audit: false under that Target in config.yaml.
+Authentication, authorization, and consent checks still apply.
+
 Usage:
-  baha env [show|destroy <NAME>] [-o json|--output json|--json]
+  baha env [show|new|edit|delete|destroy <NAME>] [-t TARGET] [--no-input] [-o json|--output json|--json]
 
 Commands:
   destroy  Destroy an environment and its environment-scoped deployments
+  show     Show the durable identity of the selected environment
+  new      Create a new environment identity (or open the existing one)
+  edit     Rename an environment while preserving its stable identity
+  delete   Delete an environment with impact preview and Keep-data default
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha env delete ===
+sha256 359b5304aacbe07b6189c1c09b8c81db2e39056036e3c6b82c201cc7b56b6e3b
+delete - Delete an environment with impact preview and Keep-data default
+
+Deletes the selected environment. This is an alias for `baha env destroy`. Previews
+environment-scoped deployments and consequences; chooses Keep data (default) or Delete data with
+explicit final consent. Protected: requires authentication and authorization as configured. Shared
+app identities, other-environment deployments and nodes persist. Unknown ownership or impact fails
+closed.
+
+Usage:
+  baha env delete [NAME] [--keep-data|--delete-data [--confirm-delete-data]] [-t TARGET] [--no-input] [-o json|--output json|--json]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -2395,6 +3654,75 @@ Deployments in other environments, shared services and node hosts are preserved.
 
 Usage:
   baha env destroy [NAME] [--keep-data | --delete-data [--confirm-delete-data]] [--yes | --no-input] [-o json|--output json|--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha env edit ===
+sha256 0918de922e52daa118ba89d2342bca170fde7542661ec49bfa4a7941390903d8
+edit - Rename an environment while preserving its stable identity
+
+Renames the selected environment. The environment ID is preserved byte-identical; only the mutable
+name changes. Protected: requires authentication and authorization as configured. Interactive use
+prompts for the new name and confirms; --no-input requires --new-name.
+
+Usage:
+  baha env edit [NAME] [--new-name NEW] [-t TARGET] [--no-input] [-o json|--output json|--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha env new ===
+sha256 2ffda79cdf49fd3bd54ce7a570f6db6bc77b4d8988ab4bd4340218b4f178b745
+new - Create a new environment identity (or open the existing one)
+
+Creates a durable environment identity if the (Target, environment) pair does not exist yet, or
+reuses the existing identity on brownfield. The ID is a system-generated stable UUIDv4; the name is
+validated as a slug. Interactive use prompts for the name; --no-input requires NAME. No account is
+required when local access allows.
+
+Usage:
+  baha env new [NAME] [-t TARGET] [--no-input] [-o json|--output json|--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha env show ===
+sha256 94844550a89f3c5436c40db7c0e49a6579479af43507b6fef0e04743ea1fc887
+show - Show the durable identity of the selected environment
+
+Reports the durable identity of an existing environment on the effective Target. Supply NAME or set
+BASEHARBOR_ENVIRONMENT.
+
+Usage:
+  baha env show [NAME] [-t TARGET] [-o json|--output json|--json]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -2922,6 +4250,850 @@ Global options:
 Help:
   Use '<command> --help' for command-specific help.
 
+=== baha platform ===
+sha256 4b28721839aea91861736b30d9ab27db30c365c2d2131ba09c8cc6db8d587476
+platform - Manage BaseHarbor installations, Targets and providers
+
+Usage:
+  baha platform <command> [options]
+
+Commands:
+  local         Manage the local BaseHarbor Core
+  remote        Connect to an existing BaseHarbor Core
+  provider      Manage provider registrations
+  stack         Manage development stacks
+  node          Enroll and manage remote Docker or Podman nodes
+  organization  Configure versioned organization/platform defaults and references
+  secrets       Bootstrap and operate the BaseHarbor OpenBao trust plane
+  destroy       Remove the complete BaseHarbor installation with explicit consequence consent
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform destroy ===
+sha256 7f173ad0bd09884be35500e29dc092ecfad226ab0de567cfe4d08c84e7f57b9a
+destroy - Remove the complete BaseHarbor installation with explicit consequence consent
+
+Removes registered applications, owned providers and runtime resources, Core services, and
+BaseHarbor configuration/state across all configured Targets. Application source repositories and
+external infrastructure are preserved. Use 'baha app destroy NAME' to remove one application while
+keeping the installation. The command shows the concrete impact plan and requires its
+acknowledgements plus separate data-deletion consent; --yes skips none of them. Targets that cannot
+be inventoried are left untouched and retain ownership state for retry. --all remains as a
+compatibility alias.
+
+Usage:
+  baha platform destroy [--yes]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform local ===
+sha256 8307a2ffc5a7c41dca45ed5bea57671f84671ca6b7797555a46d605adfb9e200
+local - Manage the local BaseHarbor Core
+
+Usage:
+  baha platform local <command> [options]
+
+Commands:
+  serve   Run the TLS-protected BaseHarbor runtime/control-plane API
+  up      Start the local management Core
+  down    Stop the local Core after reviewing the current impact plan
+  status  Show the local management Core state
+  doctor  Diagnose the local management Core
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform local doctor ===
+sha256 befbdfc768c3962aa606137d133c9961fc7026956835bce0feff5052613b8e56
+doctor - Diagnose the local management Core
+
+Usage:
+  baha platform local doctor [--fix --yes] [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform local down ===
+sha256 02d824a6d87b6742a98dd835e912c3600a066b31ded71ee909f788634877a42f
+down - Stop the local Core after reviewing the current impact plan
+
+Usage:
+  baha platform local down [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform local serve ===
+sha256 de6185ecabd03b34c5961224ce10aae70a981ff6b1fefb52ebe21863d47a8098
+serve - Run the TLS-protected BaseHarbor runtime/control-plane API
+
+Starts the TLS-protected BaseHarbor application runtime API. A managed per-application broker is
+bound to one app/environment, requires mTLS plus the app runtime token, and authenticates to OpenBao
+only with that application's AppRole. Configure OIDC audiences plus a database URL only for the
+separate operator control-plane API. For the operator API on a Core host, see the runbook:
+https://mcpdev80.github.io/baseharbor/how-to/operator-api/.
+
+Usage:
+  baha platform local serve
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform local status ===
+sha256 5597192d8693497952a0355cd16f6698f1a11403c520212e2e95a33026944a9d
+status - Show the local management Core state
+
+Usage:
+  baha platform local status [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform local up ===
+sha256 a994470b0ab564f6f8effcabcd440f8a7808dd00039eec0dc65a7f241f4d283b
+up - Start the local management Core
+
+Usage:
+  baha platform local up [--yes] [--ha] [--trust-host-ca] [--postgres-port PORT] [--openbao-port PORT] [--recovery-file PATH]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform node ===
+sha256 bd86abef37e6c4ba602f863ef7b0cc86cec4e1a9a726248865d9f726a337d7ce
+node - Enroll and manage remote Docker or Podman nodes
+
+Usage:
+  baha platform node [add|connect|list|status|disconnect]
+
+Commands:
+  add         Create a remote Target and one-use enrollment bundle
+  connect     Enroll this host and start the rootless connector service
+  list        List configured remote connector nodes
+  status      Inspect Core enrollment state for a remote node
+  disconnect  Revoke node access after impact acknowledgement and retain recovery owners
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform node add ===
+sha256 6bdc508bb6fbd0b7a98e8c329231d6fc5ddb2d699bceaed50d19e89c91723114
+add - Create a remote Target and one-use enrollment bundle
+
+Usage:
+  baha platform node add [NODE] --runtime docker|podman [--target NAME] [--core-url https://HOST:PORT] [--core-address HOST:PORT] [--ca-file FILE] [--tenant-id UUID] [--environment ENV] [--output FILE] [--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform node connect ===
+sha256 d2a1eafc2f50aa15c94493d16e5efb58b91c3f7d2e28452e779968fe187242b7
+connect - Enroll this host and start the rootless connector service
+
+Usage:
+  baha platform node connect [ENROLLMENT-FILE] [--connector-bin FILE] [--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform node disconnect ===
+sha256 9279b7f02bef27b1be1414c5aff20db81053b8d75a6511682788a9004f2779f4
+disconnect - Revoke node access after impact acknowledgement and retain recovery owners
+
+Usage:
+  baha platform node disconnect TARGET --yes [--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform node list ===
+sha256 51ec327cf342950816ac5c741a0b99e25ec0adaa207234fd96b3f9ba02a921a2
+list - List configured remote connector nodes
+
+Usage:
+  baha platform node list [--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform node status ===
+sha256 d812fcac6975e3a8131111eab5c378212335b6532a2c68a3aaa0d7035a1cacc6
+status - Inspect Core enrollment state for a remote node
+
+Usage:
+  baha platform node status TARGET [--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform organization ===
+sha256 7c426c35396ce0f66bbb1a99a1c3ad7f2f393435b1fdfce8639607d41805b496
+organization - Configure versioned organization/platform defaults and references
+
+Organization configuration composes existing BaseHarbor targets, providers, stack profiles, trust
+and policy references. It never changes portable Application Intent and never stores plaintext
+credentials or private keys.
+
+Usage:
+  baha platform organization set|show|check|update [options]
+
+Commands:
+  set     Resolve and activate an organization configuration source
+  show    Show the active organization configuration and effective defaults
+  check   Resolve the configured source without changing the active organization configuration
+  update  Explicitly activate the currently configured source at its newly resolved immutable
+          version
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform organization check ===
+sha256 52afe3a4383876601647087093b4d400ec4fea8b5a073697ba4a2ffb5c6a97fe
+check - Resolve the configured source without changing the active organization configuration
+
+Usage:
+  baha platform organization check [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform organization set ===
+sha256 bc7fb01e167c7ae278afb23faf1b7fdadf89ebb4b81d2513a5f04401b0c83794
+set - Resolve and activate an organization configuration source
+
+Usage:
+  baha platform organization set --source oci|git|local|system [--location LOCATION] [--requested TAG|REF] [--environment ENV] [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform organization show ===
+sha256 6ea6744ea0797e7e5045ff32aa841876efb6dd66d08acbbd76a66ec12d3eef9a
+show - Show the active organization configuration and effective defaults
+
+Usage:
+  baha platform organization show [--environment ENV] [--preferences FILE] [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform organization update ===
+sha256 26221ccde04cdf35d8c6442fc32ba4c7b73fcbae015b11939f6e4e5e6ed0ea1c
+update - Explicitly activate the currently configured source at its newly resolved immutable version
+
+Usage:
+  baha platform organization update --yes [--environment ENV] [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform provider ===
+sha256 e056c030c8641ba91d239df675a152e6014902e69d9e16277c319c173d8d05e5
+provider - Manage provider registrations
+
+Usage:
+  baha platform provider <command> [options]
+
+Commands:
+  author  Build and test provider integrations
+  add     Register an externally owned Capability Provider
+  list    List registered external Capability Providers
+  show    Inspect one registered external Capability Provider
+  verify  Verify endpoint and trust for an external Capability Provider
+  remove  Remove an external provider registration without destroying foreign infrastructure
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform provider add ===
+sha256 2be949ac1ed9a57fd315cb7f04f4835f81bd3db0d5888b8c6c83046c98b67515
+add - Register an externally owned Capability Provider
+
+Registers deployment/operator state only. Credentials, trust and certificate material are referenced
+and never written into portable Application Intent.
+
+Usage:
+  baha platform provider add ID [--descriptor DIR | --provider-id ID --kind KIND --capability NAME] --endpoint URL [trust options] [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform provider author ===
+sha256 5612d7fcf6e42caf94134792f7b30e562b64f59c4cf76f22953b624772c9f19c
+author - Build and test provider integrations
+
+Usage:
+  baha platform provider author <command> [options]
+
+Commands:
+  init  Create a minimal Capability Provider authoring skeleton
+  test  Run provider contract conformance checks
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform provider author init ===
+sha256 235920d60bd0daac3d48774e0bcc9da51ea539d8ed0304bd1199403df2fbf790
+init - Create a minimal Capability Provider authoring skeleton
+
+Usage:
+  baha platform provider author init ID [--path DIR] [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform provider author test ===
+sha256 775e83f3b768e9da1586036a78df32eb8cb8fbbcbe1cfb9073763d90208781da
+test - Run provider contract conformance checks
+
+Loads provider.yaml and runs the existing transport-independent provider contract conformance
+checks. Runtime lifecycle conformance extends the same report model.
+
+Usage:
+  baha platform provider author test [PATH] [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform provider list ===
+sha256 f921f328f06cddb9639320d3f36d45c5d7b408aca7d82ef9809459a47c49604c
+list - List registered external Capability Providers
+
+Usage:
+  baha platform provider list [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform provider remove ===
+sha256 ea745686b40539b0fc1fd8ec2e22a48a1675a499f6db659b4d102655fe5e4730
+remove - Remove an external provider registration without destroying foreign infrastructure
+
+Removes only BaseHarbor registration state. It never provisions, upgrades, backs up or destroys the
+externally owned provider.
+
+Usage:
+  baha platform provider remove ID --yes [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform provider show ===
+sha256 0549d09e399c2c9748536f47fee4750d8ce47e72f5398cc85e75f555e7e1cd7b
+show - Inspect one registered external Capability Provider
+
+Usage:
+  baha platform provider show ID [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform provider verify ===
+sha256 cf669b22ec9d37e419a3ab2370ef664294c5cc783df1f4bb23236e229e91c7ae
+verify - Verify endpoint and trust for an external Capability Provider
+
+Usage:
+  baha platform provider verify ID [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform remote ===
+sha256 a3381c39e6edbf20e58cc8b0e2edee8a8236958b99ae459d4dcc879e5976adf3
+remote - Connect to an existing BaseHarbor Core
+
+Usage:
+  baha platform remote <command> [options]
+
+Commands:
+  connect  Redeem a private workstation invitation for a remote Core
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform remote connect ===
+sha256 2f828ff33bc5cee6f416c1935389538d01eebd1569077fd4d2a32f2218fe4755
+connect - Redeem a private workstation invitation for a remote Core
+
+Usage:
+  baha platform remote connect PRIVATE_FILE [--target-name NAME] [--trust-host-ca|--skip-host-trust] [--configure-hosts|--skip-hosts]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform secrets ===
+sha256 d872c338562e350b7ff1b6f0b80f0e2affc95a52b56f657bdad5b4b66926cf3d
+secrets - Bootstrap and operate the BaseHarbor OpenBao trust plane
+
+Manages the bundled OpenBao HA trust plane. Bootstrap, unseal and rotation are explicit
+security-sensitive operations; secret material is never printed by these commands.
+
+Usage:
+  baha platform secrets <command> [options]
+
+Commands:
+  status     Show OpenBao initialization, seal and manager-auth state
+  bootstrap  Initialize OpenBao and establish the BaseHarbor manager identity
+  unseal     Unseal OpenBao from an operator-held recovery file
+  rotate     Rotate OpenBao/control-plane credentials and managed service PKI
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform secrets bootstrap ===
+sha256 d66d0824c4769731342bca580a4b48064ecc79ad8be28184205312f0f7683ebe
+bootstrap - Initialize OpenBao and establish the BaseHarbor manager identity
+
+Initializes the bundled single-node OpenBao instance with one Shamir key share, stores only the
+unseal material in the explicitly selected owner-only recovery file, configures the baseharbor KV v2
+mount and a restricted manager AppRole, verifies that identity, and revokes the initial root token.
+The recovery file must be outside .baseharbor state. Options: --recovery-file PATH Required
+destination for OpenBao unseal recovery material
+
+Usage:
+  baha platform secrets bootstrap --recovery-file PATH
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform secrets rotate ===
+sha256 a4655fc7bf3c782f3609096fd677d2ba0c4be0518acf0f8ec999f7dea33ba444
+rotate - Rotate OpenBao/control-plane credentials and managed service PKI
+
+Rotates the restricted OpenBao manager AppRole credential, PostgreSQL control-plane
+administration/replication/OpenBao-storage credentials, and the managed service CA. Replacement
+credentials and trust are verified before previous material is retired. Secret values are never
+printed. Options: --recovery-file PATH Required owner-only OpenBao recovery file used if a rolling
+member restart requires unseal
+
+Usage:
+  baha platform secrets rotate --recovery-file PATH
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform secrets status ===
+sha256 1236be8ebfed2550b16efd83c832a4d562e4203d81389a44085065ab8bd0c14d
+status - Show OpenBao initialization, seal and manager-auth state
+
+Usage:
+  baha platform secrets status
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform secrets unseal ===
+sha256 5e2d820980bcdf7bc9278f074a84294f9b9b2bfd211bd2667464486cca146c3d
+unseal - Unseal OpenBao from an operator-held recovery file
+
+Reads owner-only recovery material from the explicitly supplied file and sends the unseal key to
+OpenBao over stdin. The key is never printed or placed in the host command argument list. Options:
+--recovery-file PATH Required owner-only OpenBao recovery file
+
+Usage:
+  baha platform secrets unseal --recovery-file PATH
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform stack ===
+sha256 79fb9c54d2500d4ebaac63c08cf1ce64f5086486959bb67cdee9f24e7116fee3
+stack - Manage development stacks
+
+Usage:
+  baha platform stack <command> [options]
+
+Commands:
+  list  List built-in, user and repository Stack Profiles
+  show  Show a resolved Stack Profile
+  new   Create a reusable Stack Profile
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform stack list ===
+sha256 b458fe1de77d0e29df4364673a9fbb1b3f92cef35ce3874e99c29307bec8a793
+list - List built-in, user and repository Stack Profiles
+
+Usage:
+  baha platform stack list [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform stack new ===
+sha256 4a7c5260cecec36e873aae5e9086e626db581a2678753d1d72efeb53809317a7
+new - Create a reusable Stack Profile
+
+Usage:
+  baha platform stack new [NAME --component ID:ROLE:STACK ...] [--extends NAME] [--scope user|repository] [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform stack show ===
+sha256 78715a490c70cbfd8a04bddb650d4e6d230f849a73c6688a4609bb02f1885c87
+show - Show a resolved Stack Profile
+
+Usage:
+  baha platform stack show NAME [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
 === baha policy ===
 sha256 ad10468b11c05dfa2a9ada8c3b58f353bc28dab8044e2d779928d4ca827b0dda
 policy - Inspect the effective BaseHarbor policy for an application environment
@@ -3322,8 +5494,501 @@ Global options:
 Help:
   Use '<command> --help' for command-specific help.
 
+=== baha system ===
+sha256 99e2ae6c509ff58ec66a2d501cae44e52fa8c722422b9dbbfc1842ed8bb6f472
+system - Manage the local client and shell integration
+
+Usage:
+  baha system <command> [options]
+
+Commands:
+  shell        Configure shell integration
+  domain       Show or configure the target-scoped development domain
+  credentials  Show or rotate the target-scoped development management login
+  hosts        Opt in to target-scoped workstation name resolution
+  cleanup      Remove this Target's owned workstation hosts and CA trust
+  trust        Inspect, export or explicitly install the managed local BaseHarbor CA
+  agent        Discover the stable BaseHarbor machine interface
+  mcp          Expose BaseHarbor semantic operations over MCP
+  version      Print build version
+  tui          Open the interactive BaseHarbor status dashboard
+  update       Safely inspect or update BaseHarbor itself
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system agent ===
+sha256 59f0cca0732bfb747c90b61399c961a5d10eec5c56d682cec9a65ab1a49915ed
+agent - Discover the stable BaseHarbor machine interface
+
+Exposes the versioned semantic operations that coding agents and automation may use safely.
+Discovery describes BaseHarbor operations; it does not expose shell, Docker or Compose execution.
+
+Usage:
+  baha system agent describe [-o json|--output json]
+
+Commands:
+  describe  Describe supported machine operations and contracts
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system agent describe ===
+sha256 3df4b724ef898feeeef7bfe28402d6887e84dcb1dd0610bdc241f870d7b3a43f
+describe - Describe supported machine operations and contracts
+
+Usage:
+  baha system agent describe [-o json|--output json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system cleanup ===
+sha256 5ee1ccc5a151c4bc4e0bae6e0684692fec6d407623753a4f5af3f94da8b4462c
+cleanup - Remove this Target's owned workstation hosts and CA trust
+
+Local only; keeps Core, apps, data, device enrollment and unrelated workstation settings. Modified
+hosts entries/certificates are preserved. CAs still referenced by another connection are retained.
+
+Usage:
+  baha system cleanup --yes
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system credentials ===
+sha256 4826714dd49f19fcf9ab6a5d7bef33b1b37a31e2ba2557c8256f27de9a2342fc
+credentials - Show or rotate the target-scoped development management login
+
+Shows the explicit local development management login for the effective Target. The secret is
+revealed only by this command and is never included in status, plan, doctor, evidence or application
+manifests. --reset generates a new strong password. --password-file installs an explicit password
+from an owner-only file.
+
+Usage:
+  baha system credentials [--reset] [--username USER] [--password-file FILE]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system domain ===
+sha256 5d2cf13e45f0fc317d636ed88ce46525248c9aec924b7d085d8f919a294a6ad2
+domain - Show or configure the target-scoped development domain
+
+Shows the development domain used to derive canonical local application and management URLs.
+Supplying DOMAIN updates the target-wide value; application manifests are not modified.
+
+Usage:
+  baha system domain [DOMAIN]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system hosts ===
+sha256 b0744e4ee3e5696a04a299beceb21e2e825d15029e7ec942ee170f24bc9b4895
+hosts - Opt in to target-scoped workstation name resolution
+
+Linux only. Explicitly enables managed /etc/hosts entries for observed routes of the selected
+verified Core. No DNS service is installed. Successful deployments refresh entries after opt-in;
+remove preserves unrelated or modified entries.
+
+Usage:
+  baha system hosts <status|sync|remove> [--yes]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system mcp ===
+sha256 0405417ab3910d198451600134872e0ad8e0e0d9649339b939e4982c7d73cc3a
+mcp - Expose BaseHarbor semantic operations over MCP
+
+Runs a local stdio Model Context Protocol server exposing a deliberately small BaseHarbor semantic
+tool surface. It never exposes generic shell, Docker, Compose or Podman execution.
+
+Usage:
+  baha system mcp serve
+
+Commands:
+  serve  Run the local stdio MCP server
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system mcp serve ===
+sha256 100c793a71dd6e2c55d385002ea7dab02b50ea8e840f209b92eb64ef097ecde0
+serve - Run the local stdio MCP server
+
+Uses stdin/stdout only. stdout is reserved exclusively for MCP protocol messages; diagnostics are
+returned as structured tool errors or written to stderr by the process entrypoint.
+
+Usage:
+  baha system mcp serve
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system shell ===
+sha256 1cf0b7b0b0b9e50a32ceb47446a32a4217349464e56fde7098c71cd439d2b501
+shell - Configure shell integration
+
+Usage:
+  baha system shell <command> [options]
+
+Commands:
+  init        Generate BaseHarbor shell integration for Bash, Zsh or Fish
+  completion  Generate shell completion for Bash, Zsh or Fish
+  prompt      Configure the optional BaseHarbor shell prompt segment
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system shell completion ===
+sha256 37846e0d2303fe052f89c5a01df6b095f95455265bee752a88d0f8cc31461ff0
+completion - Generate shell completion for Bash, Zsh or Fish
+
+Prints shell completion code to stdout. Completion is deterministic, read-only and never invokes
+application mutation.
+
+Usage:
+  baha system shell completion bash|zsh|fish
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system shell init ===
+sha256 df887fb3cce490f48ac484f66f6b27b721dad8a4aced5290a6bd85665f1718af
+init - Generate BaseHarbor shell integration for Bash, Zsh or Fish
+
+Generates shell-local target activation helpers and optional prompt integration. Prompt rendering
+reads only local config and repository metadata and never contacts a runtime.
+
+Usage:
+  baha system shell init bash|zsh|fish
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system shell prompt ===
+sha256 108fd0b6bce6a3f0cd3e193747394a6402b44298737d79f6bc32e2e42ae7226b
+prompt - Configure the optional BaseHarbor shell prompt segment
+
+Configures prompt presentation only. Target identity, lifecycle ownership and deployment selection
+are never changed by prompt labels or colors. With no options, interactive terminals open a compact
+setup wizard with a live preview.
+
+Usage:
+  baha system shell prompt [--enable|--disable] [--preset minimal|compact|accessible|detailed|none] [--position before-path|after-path|right] [--environment never|critical-only|always] [--show-application|--hide-application] [--text-only|--color-output] [--prod-indicator TEXT] [--label TARGET=LABEL] [--color KEY=VALUE]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system trust ===
+sha256 bbdca06b6a4183a5eb150aa9bbb8e62d32f764fef1b3a80150ccbc6d18c0f9cf
+trust - Inspect, export or explicitly install the managed local BaseHarbor CA
+
+Operates only on public trust material for the managed-local issuer. Private CA keys remain inside
+the issuer provider. External PKI and BYOC trust roots are never claimed or installed as
+BaseHarbor-owned host trust.
+
+Usage:
+  baha system trust <status|export|install|uninstall> [options]
+
+Commands:
+  status     Show whether the managed-local CA is trusted by this host
+  export     Export only the public managed-local CA certificate
+  install    Explicitly install the public CA into system and supported browser trust stores
+  uninstall  Remove only BaseHarbor-owned host trust anchors
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system trust export ===
+sha256 208539f42751db7d5c2814f4d403bd39b3855924b3794565486f291c408be447
+export - Export only the public managed-local CA certificate
+
+Exports the public CA certificate/bundle for another developer machine or client trust store.
+Private CA keys and issuer state are never exported.
+
+Usage:
+  baha system trust export --output PATH
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system trust install ===
+sha256 330882c7e6fa2a64a41d0f9e47d55c29b92e4bb0c2545370487f857e262eb4f2
+install - Explicitly install the public CA into system and supported browser trust stores
+
+Installs only the public CA from the selected local or verified remote Core into system trust and
+detected supported browser stores, and records BaseHarbor ownership. Requires --yes; browser
+certificate tools must already be installed.
+
+Usage:
+  baha system trust install --yes
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system trust status ===
+sha256 226ff364a98d2417ad72818a845757fe4bd0f5544729ee1cb25718cfa35447b8
+status - Show whether the managed-local CA is trusted by this host
+
+Usage:
+  baha system trust status
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system trust uninstall ===
+sha256 08cc1a5a121a209127e6e7f1b62fcc00822a666adf809b0ac009e1aa0beb346f
+uninstall - Remove only BaseHarbor-owned host trust anchors
+
+Inspects recorded BaseHarbor host-trust ownership before mutation. Removes only matching owned trust
+anchors; manually installed and unrelated CA certificates remain untouched. Requires explicit
+consent to uninstall; non-TTY requires --yes.
+
+Usage:
+  baha system trust uninstall [--yes] [--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system tui ===
+sha256 52fbae9f57f0c631fe187263c3abe1f8f5fa42d811a69d6aac34695f328ea0db
+tui - Open the interactive BaseHarbor status dashboard
+
+Opens a read-only terminal dashboard backed by the same application status model as 'baha status'.
+Use Tab or left/right to switch views, r to refresh and q or Ctrl-C to quit.
+
+Usage:
+  baha system tui [--json]
+
+Examples:
+  baha system tui
+  BASEHARBOR_REDUCED_MOTION=1 baha system tui
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system update ===
+sha256 56199f38101227388fb1a719f02bc845c8f3ba9faad041a7267cb7b19c42544a
+update - Safely inspect or update BaseHarbor itself
+
+Checks or installs published BaseHarbor releases. Stable is the default channel; prereleases are
+considered only when --channel rc or an explicit prerelease --version is supplied. Mutation requires
+--yes, verifies release checksums and the candidate binary before replacement, retains a recovery
+binary, and verifies the updated CLI/runtime before reporting success. --recover --version VERSION
+--yes explicitly restores the owned Core HA PostgreSQL and DCS to that update's verified backup
+point, retains displaced volumes, and does not replace the CLI. Transactions after that backup point
+are not included.
+
+Usage:
+  baha system update [--check] [--yes] [--channel stable|rc | --version VERSION] [--recover]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha system version ===
+sha256 263ec2b861de0364ed6ed82bf25bfa653f1521091b86348160a25aa401619a79
+version - Print build version
+
+Usage:
+  baha system version [-o json|--output json|--json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
 === baha target ===
-sha256 f70fab18d1f2891b1d90ad1d469ec1db0f97aaa34997f07a038a634ef4b78c62
+sha256 6fed1e7da26091da0ca174afdfe2ff01ddd03e9acb26f21f14d8f3c6bf6c0eee
 target - Inspect and manage BaseHarbor deployment targets
 
 Usage:
@@ -3337,6 +6002,8 @@ Commands:
   delete      Detach target configuration with protected recovery; preserve runtime and data
   activate    Persist the active deployment target for this user
   deactivate  Clear persisted active deployment target
+  new         Create a deployment target
+  remove      Detach target configuration with protected recovery; preserve runtime and data
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -3448,8 +6115,27 @@ Global options:
 Help:
   Use '<command> --help' for command-specific help.
 
+=== baha target new ===
+sha256 2b2551a1cd7a45fdd290059968449d84718daeeac223f74dcafbc56ccf24b109
+new - Create a deployment target
+
+Usage:
+  baha target new NAME --runtime-provider PROVIDER --access ACCESS --access-provider PROVIDER --reference REFERENCE [--scope SCOPE] [--tenant-id UUID] [--deployment-preset development|test|staging|production|custom] [--default] [--docker-endpoint SOCKET | --docker-context CONTEXT] [--docker-mode rootless|rootful]; baha target new NAME --from-recovery PATH
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
 === baha target policy ===
-sha256 e8d11a20a17b108ee7895469b9c20fbb65cd09d121f200bba10ecd18eef5b5ff
+sha256 066ca088d29541fabf7d1fb7f776289893f8fd4dab494dcc2d0ec2251010eefa
 policy - Inspect or change editable Target deployment policy
 
 Usage:
@@ -3458,6 +6144,26 @@ Usage:
 Commands:
   show  Show the persisted deployment policy of a Target
   set   Update the protected deployment policy without changing Runtime or Access
+  edit  Update the protected deployment policy without changing Runtime or Access
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha target policy edit ===
+sha256 9fc4a9dd14e609b63f4ef30ae1d24cc1792121e95ffe4d6878817764c5c4cf60
+edit - Update the protected deployment policy without changing Runtime or Access
+
+Usage:
+  baha target policy edit NAME [--deployment-preset development|test|staging|production|custom|none] [--deployment-branches BRANCHES] [--deployment-dirty yes|no] [--deployment-commit yes|no] [--deployment-remote-commit yes|no] [--deployment-approval yes|no] [--deployment-image-digest yes|no]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -3496,6 +6202,25 @@ show - Show the persisted deployment policy of a Target
 
 Usage:
   baha target policy show NAME
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  --silent            Alias for --quiet
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+  --version           Print the BaseHarbor version
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha target remove ===
+sha256 e98faca57b74148fbdb4a15adb281456d29dd9fd20fa072783a73d052248fa32
+remove - Detach target configuration with protected recovery; preserve runtime and data
+
+Usage:
+  baha target remove NAME
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output

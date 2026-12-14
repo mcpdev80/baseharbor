@@ -36,12 +36,12 @@ func envWizardCommand() *cli.Command {
 			"Environment and application association changes are audited by default. To disable their audit events for a Target, " +
 			"set environment-audit: false under that Target in config.yaml. Authentication, authorization, and consent checks still apply.",
 		Run: inspectEnvCommand,
-		Children: []*cli.Command{
+		Children: append(envDestroyCommand().Children, []*cli.Command{
 			{
 				Name:    "show",
 				Summary: "Show the durable identity of the selected environment",
-				Usage:   "baha env show [-t TARGET] [-o json|--output json|--json]",
-				Long:    "Resolves the effective Target and the selected environment (from BASEHARBOR_ENVIRONMENT) and reports its durable identity record. Read-only; never allocates or mutates.",
+				Usage:   "baha env show [NAME] [-t TARGET] [-o json|--output json|--json]",
+				Long:    "Reports the durable identity of an existing environment on the effective Target. Supply NAME or set BASEHARBOR_ENVIRONMENT.",
 				Run:     envWizardShow,
 			},
 			{
@@ -74,10 +74,9 @@ func envWizardCommand() *cli.Command {
 					"or Delete data with explicit final consent. Protected: requires authentication and " +
 					"authorization as configured. Shared app identities, other-environment deployments " +
 					"and nodes persist. Unknown ownership or impact fails closed.",
-				Run:     envDestroyCommandRun,
-				Aliases: []string{"destroy"},
+				Run: envDestroyCommandRun,
 			},
-		},
+		}...),
 	}
 }
 

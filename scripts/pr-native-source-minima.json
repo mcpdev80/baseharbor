@@ -2,6 +2,20 @@
   "schema": "baseharbor.pr-native-source-minima/v1",
   "minima": [
     {
+      "path": "cmd/baha/mcp_environment_destroy.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "path": "cmd/baha/unified_cli.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
       "path": "internal/application/external_provider_resolution.go",
       "surfaces": [
         "source.gate.integration.docker.coreless.lifecycle",
