@@ -88,6 +88,11 @@ class ReleaseCheckPlanTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(plan.requires_demo_reporting([path]))
 
+    def test_demo_core_pin_and_mcp_fixture_select_the_static_contracts(self):
+        self.assertEqual(['atomic/static/config-matrix', 'atomic/static/mcp'],
+                         self.affected(demo_paths=['baseharbor-core.ref']))
+        self.assertEqual(['atomic/static/mcp'], self.affected(demo_paths=['tests/mcp/run.sh']))
+
     def test_unknown_runtime_source_fails_closed_without_runtime_fallback(self):
         with self.assertRaisesRegex(ValueError, 'precise routing'):
             self.affected(['internal/unowned/release_behavior.go'])
