@@ -520,6 +520,23 @@ APPLICATION_IDENTITY_ATTACHMENT_REVIEWED = frozenset({
 })
 APPLICATION_IDENTITY_ATTACHMENT_SOURCE = 'internal/application/identity_resolution.go'
 APPLICATION_IDENTITY_ATTACHMENT_TEST = 'internal/application/app_binding_contract_test.go'
+# The CLI entry point shares files with lifecycle and MCP authoring code.
+# Qualify only the exact attachment patch, including its mandatory tests and
+# Go shard binding, rather than classifying either mixed file by name.
+CLI_ATTACHMENT_PATCH = {
+    'cmd/baha/app_repository_identity.go': (
+        '04dc9272ccbb189c062474b9ef05b5c23832fbd7', 'b91d6e86fff7c63deb96f77f1ff610c8270b96ee'),
+    'cmd/baha/app_repository_identity_test.go': (
+        '86f34140e110da7a5f616722b6887dcc5575ec21', 'a9f459d72c95ba6f3ce52069438144507c547cf8'),
+    'cmd/baha/mcp_adoption_tools.go': (
+        '1b06a1342f6cb08d8885107fbe2fdb0d90861941', '0861798f1d111632a0e3b8c4503a1acecc772b88'),
+    'scripts/pr-go-unit-shard.py': (
+        '2b44142536a65ebc56e72fdb5ff3b9c2891742b1', '015eb7c2b944c5ea080fc23ac66d634d1ef32f15'),
+}
+CLI_ATTACHMENT_SOURCES = frozenset({
+    'cmd/baha/app_repository_identity.go',
+    'cmd/baha/mcp_adoption_tools.go',
+})
 PROJECTION_CHECKS = CODE_CHECKS
 OPENBAO_CHECKS = [
     {'id': 'openbao-package-tests', 'owner': 'internal/openbao',
@@ -2177,6 +2194,27 @@ def has_generic_planner_route(path, reasons):
         for label in labels)
 
 
+def exact_cli_attachment_patch(diff, changed_statuses, repository):
+    """Verify the exact source, regression and shard delta in immutable Git trees."""
+    identifiers = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False or
+            any(changed_statuses.get(path) != 'modified' for path in CLI_ATTACHMENT_PATCH) or
+            any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                for sha in identifiers)):
+        return False
+    expected = {
+        f':100644 100644 {before} {after} M\t{path}'
+        for path, (before, after) in CLI_ATTACHMENT_PATCH.items()
+    }
+    try:
+        actual = subprocess.check_output(
+            ['git', '-C', str(repository), 'diff', '--raw', '--no-abbrev', '--no-renames',
+             *identifiers, '--', *CLI_ATTACHMENT_PATCH], text=True, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return set(actual.splitlines()) == expected
+
+
 # Exact reviewed terminal-only follow-up, PR #1667. This is deliberately
 # head- and path-pinned: future Rootless Docker setup changes still require
 # their declared native Docker guided gate. The existing CLI unit, build,
@@ -2584,6 +2622,12 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     repository=repository) and
                 has_generic_planner_route(path, result['reasons'])
             }
+            attachment_sources = set()
+            if (context_repository == 'mcpdev80/baseharbor' and context_target_branch == 'develop'
+                    and CLI_ATTACHMENT_SOURCES <= set(initial_source_unowned)
+                    and exact_cli_attachment_patch(diff, changed_statuses, repository)):
+                attachment_sources = CLI_ATTACHMENT_SOURCES
+                auto_sources.update(attachment_sources)
             result['trusted_package_fallback_sources'] = sorted(auto_sources)
             catalog_paths = [path for path in paths if path not in auto_sources]
             covered, unowned = _coverage_module().resolve_covered_gates(
@@ -2706,6 +2750,12 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             legacy_path_reasons.update(exact_repository_inspection_reasons(
                 mapped, changed_statuses, approved_additions, candidate_test_sources))
             legacy_path_reasons.update(admitted_reasons)
+            if attachment_sources:
+                legacy_path_reasons.add(
+                    'mixed registration/execution source needs independent diff review: '
+                    'cmd/baha/mcp_adoption_tools.go')
+                result['reasons'].append(
+                    'Exact CLI attachment patch uses the existing required Go contract tests.')
             remaining = [reason for reason in result['unresolved_coverage']
                          if reason not in legacy_path_reasons]
             if remaining != result['unresolved_coverage']:
@@ -2835,6 +2885,8 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         for reason in result['reasons']
                         if reason.endswith((': ci-executor', ': ci-planner'))
                     }
+                    if attachment_sources:
+                        ci_routed.add('scripts/pr-go-unit-shard.py')
                     validation_ids = {check['id'] for check in result['required_validation_checks']}
                     doc_check_ids = {check['id'] for check in DOC_CHECKS}
                     docs_with_existing_checks = {
