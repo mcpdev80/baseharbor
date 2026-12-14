@@ -17,6 +17,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/devgateway"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/onboardingbundle"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -43,12 +44,20 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 	if name == "" || !strings.HasPrefix(name, "w169-ci-bootstrap-") {
 		t.Fatalf("isolated Core fixture unavailable: %q", name)
 	}
+	provider, err := testruntime.Resolve(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// Stop the fixture gateway before the package removes Core's identity networks.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := devgateway.DestroyTarget(cleanupCtx, provider, name); err != nil {
+			t.Errorf("remove the isolated workstation fixture gateway: %v", err)
+		}
+	})
 	cleanupNativeWorkstationService(t, name)
 	t.Run("CoreReady", func(t *testing.T) {
-		provider, err := testruntime.Resolve(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
 		containers, err := provider.ListRuntimeContainers(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -154,6 +163,9 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 			if err != nil {
 				t.Fatalf("remote CLI operation %v failed over the enrolled device: %v\nstdout:\n%s\nstderr:\n%s", args, err, stdout.String(), stderr.String())
 			}
+			if args[0] == "up" {
+				applied = true
+			}
 			if len(args) > 1 && args[1] == "status" {
 				var observed applicationStatusResult
 				if err := json.Unmarshal(stdout.Bytes(), &observed); err != nil {
@@ -192,7 +204,6 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 				}
 			}
 		}
-		applied = true
 	})
 	t.Run("PeerAttachment", func(t *testing.T) {
 		if !applied || peerTarget == "" || workstationActor == "" {
