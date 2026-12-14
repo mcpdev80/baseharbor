@@ -1980,6 +1980,10 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'go-module-dependency'
             require(CODE_CHECKS)
             require(CLI_CHECKS)
+        elif path in ('renovate.json', '.github/renovate-global.json'):
+            # Renovate settings use the existing CI policy and planner checks.
+            area = 'dependency-automation-config'
+            require(CI_CHECKS)
         elif path in ('scripts/pr-go-unit-shard.py', 'scripts/pr-unit-database.sh',
                          'scripts/test_pr_go_unit_shard.py', 'scripts/test_pr_unit_database_route.py'):
             # Targeted Python regressions cover the Go selection and shard engine.
