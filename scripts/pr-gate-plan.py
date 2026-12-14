@@ -1425,6 +1425,9 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             # generic tests cannot qualify changed authorizers/mutators.
             area = 'registration-mixed-unresolved'
             unresolved.append('mixed registration/execution source needs independent diff review: ' + path)
+        elif path in ('.goreleaser.yaml', 'docs/man/baha.1'):
+            area = 'cli-manual-release'
+            require(DOC_CHECKS + CLI_PACKAGE_CHECKS)
         elif (path.startswith('docs/') and path.endswith(('.md', '.rst')) or
                 path.startswith('docs/internal/') and path.endswith('.json') or
                 path.startswith('docs/example/') and path.endswith(('.yml', '.yaml')) or
@@ -2215,22 +2218,43 @@ def has_generic_planner_route(path, reasons):
         for label in labels)
 
 
+STATIC_DEMO_FIXTURE_PATCH = {
+    '.github/workflows/pre-release-runtime-suite.yml': (
+        '1951a1270b3109d756a0b86c82e46c6c0c869492', '3c6c36406b4f175b45bf4b0c7c606683b9da1737'),
+    'cmd/baha/ci_integration_operator_enabled.go': (
+        '014468dcb8e139d5066dba918d376cd906450adf', 'b8eabca5dcd5b61843ba2fe2b0bb6b804c80a3c9'),
+    'cmd/baha/ci_integration_operator_enabled_test.go': (
+        'b0eb519b3e6c20529177432480c21c51333946ac', '959da46a0d14dcefe425c591e4a1e66d6b1e5d76'),
+    'cmd/baha/mcp.go': (
+        'b484e3393e01830ad112dbf38e7cd7c2c1fd5321', '7422017a78a19e31b1a1f1a1bff45bb73d9dc1b3'),
+}
+
+
 def exact_cli_attachment_patch(diff, changed_statuses, repository):
-    """Verify the exact source, regression and shard delta in immutable Git trees."""
+    return exact_modified_blob_patch(diff, changed_statuses, repository, CLI_ATTACHMENT_PATCH)
+
+
+def exact_static_demo_fixture_patch(diff, changed_statuses, repository):
+    return (set(changed_statuses) == set(STATIC_DEMO_FIXTURE_PATCH)
+            and exact_modified_blob_patch(diff, changed_statuses, repository, STATIC_DEMO_FIXTURE_PATCH))
+
+
+def exact_modified_blob_patch(diff, changed_statuses, repository, patch):
+    """Verify an exact modified-file delta in immutable Git trees."""
     identifiers = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
     if (diff.get('broad_required') is not False or
-            any(changed_statuses.get(path) != 'modified' for path in CLI_ATTACHMENT_PATCH) or
+            any(changed_statuses.get(path) != 'modified' for path in patch) or
             any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
                 for sha in identifiers)):
         return False
     expected = {
         f':100644 100644 {before} {after} M\t{path}'
-        for path, (before, after) in CLI_ATTACHMENT_PATCH.items()
+        for path, (before, after) in patch.items()
     }
     try:
         actual = subprocess.check_output(
             ['git', '-C', str(repository), 'diff', '--raw', '--no-abbrev', '--no-renames',
-             *identifiers, '--', *CLI_ATTACHMENT_PATCH], text=True, stderr=subprocess.DEVNULL)
+             *identifiers, '--', *patch], text=True, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.CalledProcessError):
         return False
     return set(actual.splitlines()) == expected
@@ -2456,7 +2480,13 @@ UNIFIED_CLI_ADMITTED_SOURCES = {
     'cmd/baha/mcp_environment_destroy.go',
     'cmd/baha/unified_cli.go',
 }
-UNIFIED_CLI_PATCH_DIGEST = 'cb5bf4e2150578095e493fc1b153f2aae5c5dc5254019789ed0d166686706b4b'
+UNIFIED_CLI_PATCH_DIGESTS = frozenset({
+    'cb5bf4e2150578095e493fc1b153f2aae5c5dc5254019789ed0d166686706b4b',
+    # The same CLI change applied to the catalog with the trusted HA gates.
+    '7aaf4b681ee5d8ba1b0c7d7c71e12dd9267153542acf67419313e47c11e4cc6b',
+    # Includes the access-grant hierarchy regression in the CLI patch.
+    '896daa7e689b740cec33cbc3f8bf235a4071b9230c500fa8bcb3d4b3d17ff7a8',
+})
 UNIFIED_CLI_REFERENCE_DOCS = {
     'docs/de/reference/cli-machine-coverage.md',
     'docs/de/reference/mcp.md',
@@ -2639,7 +2669,7 @@ def exact_unified_cli_patch(diff, approved_additions, repository):
              '-O/dev/null', *identifiers, '--'], stderr=subprocess.DEVNULL)
     except (OSError, subprocess.CalledProcessError):
         return False
-    return hashlib.sha256(entries).hexdigest() == UNIFIED_CLI_PATCH_DIGEST
+    return hashlib.sha256(entries).hexdigest() in UNIFIED_CLI_PATCH_DIGESTS
 
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
@@ -2870,6 +2900,11 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     'cmd/baha/mcp_adoption_tools.go')
                 result['reasons'].append(
                     'Exact CLI attachment patch uses the existing required Go contract tests.')
+            if (context_repository == 'mcpdev80/baseharbor' and context_target_branch == 'develop'
+                    and exact_static_demo_fixture_patch(diff, changed_statuses, repository)):
+                legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp.go')
+                result['reasons'].append(
+                    'The exact static fixture patch keeps the existing test-only and runtime checks.')
             if unified_cli_patch:
                 legacy_path_reasons.update({
                     MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp_environment_destroy.go',

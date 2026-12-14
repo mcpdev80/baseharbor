@@ -93,6 +93,45 @@ class ExactCLIAttachmentCoverageTest(unittest.TestCase):
                 {**identities, 'integration_sha': altered}, statuses, repository))
 
 
+class ExactStaticDemoFixtureCoverageTest(unittest.TestCase):
+    def test_exact_fixture_files_required_and_raw_blob_changes_rejected(self):
+        repository = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        git_init(repository)
+        files = list(planner.STATIC_DEMO_FIXTURE_PATCH)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repository), *args], text=True).strip()
+
+        for path in files:
+            fixture = repository / path
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            fixture.write_text("before fixture change\n")
+        git("add", ".")
+        git("commit", "-qm", "Fixture base")
+        base = git("rev-parse", "HEAD")
+        for path in files:
+            (repository / path).write_text("exact fixture change\n")
+        git("add", ".")
+        git("commit", "-qm", "Exact fixture patch")
+        head = git("rev-parse", "HEAD")
+        patch_ids = {
+            path: (git("rev-parse", f"{base}:{path}"), git("rev-parse", f"{head}:{path}"))
+            for path in files
+        }
+        identities = {"target_base_sha": base, "integration_sha": head, "broad_required": False}
+        statuses = dict.fromkeys(files, "modified")
+        with patch.object(planner, "STATIC_DEMO_FIXTURE_PATCH", patch_ids):
+            self.assertTrue(planner.exact_static_demo_fixture_patch(identities, statuses, repository))
+            self.assertFalse(planner.exact_static_demo_fixture_patch(
+                identities, {**statuses, "cmd/baha/unrelated.go": "modified"}, repository))
+            (repository / "cmd/baha/mcp.go").write_text("different MCP registration\n")
+            git("add", ".")
+            git("commit", "-qm", "Different MCP change")
+            different = git("rev-parse", "HEAD")
+            self.assertFalse(planner.exact_static_demo_fixture_patch(
+                {**identities, "integration_sha": different}, statuses, repository))
+
+
 def git_rev_parse(root, ref):
     result = subprocess.run(['git', '-C', str(root), 'rev-parse', ref],
                             text=True, capture_output=True)
@@ -793,6 +832,23 @@ class MappingTests(unittest.TestCase):
         self.assertEqual('unresolved', result['coverage_status'])
         self.assertTrue(result['unresolved_coverage'])
         self.assertEqual([], result['selected_gates'])
+
+    def test_manual_and_snapshot_packaging_select_docs_and_cli_checks(self):
+        for path in ('.goreleaser.yaml', 'docs/man/baha.1'):
+            with self.subTest(path=path):
+                result = planner.plan(diff(paths(path)), REQ, MAP_26)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertFalse(result['broad_required'])
+                self.assertEqual([], result['selected_gates'])
+                check_ids = {check['id'] for check in result['required_validation_checks']}
+                self.assertEqual(
+                    {check['id'] for check in planner.DOC_CHECKS} | {'cli-package-tests'},
+                    check_ids,
+                )
+
+    def test_unrelated_manpage_does_not_inherit_manual_routing(self):
+        result = planner.plan(diff(paths('docs/man/unowned.1')), REQ, MAP_26)
+        self.assertEqual('unresolved', result['coverage_status'], result)
 
     def test_internal_json_selects_documentation_checks(self):
         result = planner.plan(diff(paths('docs/internal/release-audit.json')), REQ, MAP_26)
@@ -4538,16 +4594,21 @@ class ExactUnifiedCLIPatchTests(unittest.TestCase):
                                  ['source.gate.integration.docker.coreless.lifecycle'])
         candidate = diff([])
         raw = b':100644 100644 old new M\tcmd/baha/commands.go\n'
-        digest = hashlib.sha256(raw).hexdigest()
-        with patch.object(planner, 'UNIFIED_CLI_PATCH_DIGEST', digest), \
+        original = raw + b':100644 100644 old new M\tscripts/pr-gate-coverage.json\n'
+        updated = raw + b':100644 100644 ha-old ha-new M\tscripts/pr-gate-coverage.json\n'
+        digests = {hashlib.sha256(entries).hexdigest() for entries in (original, updated)}
+        with patch.object(planner, 'UNIFIED_CLI_PATCH_DIGESTS', digests), \
                 patch.object(planner.subprocess, 'check_output', return_value=raw) as git:
             self.assertFalse(planner.exact_unified_cli_patch(candidate, {}, '.'))
             self.assertFalse(planner.exact_unified_cli_patch(
                 dict(candidate, broad_required=True), approved, '.'))
             git.assert_not_called()
-            self.assertTrue(planner.exact_unified_cli_patch(candidate, approved, '.'))
+            for entries in (original, updated):
+                with self.subTest(entries=entries):
+                    git.return_value = entries
+                    self.assertTrue(planner.exact_unified_cli_patch(candidate, approved, '.'))
             self.assertEqual(['d' * 40, '--'], git.call_args.args[0][-2:])
-            git.return_value = raw + b':100644 100644 old new M\tcmd/baha/mcp.go\n'
+            git.return_value = updated + b':100644 100644 old new M\tcmd/baha/mcp.go\n'
             self.assertFalse(planner.exact_unified_cli_patch(candidate, approved, '.'))
 
 

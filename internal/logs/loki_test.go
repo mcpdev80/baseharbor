@@ -199,8 +199,8 @@ func TestPersesLokiDatasourceEmitsNativeResource(t *testing.T) {
 	if res.Datasource.Config.Access != "proxy" {
 		t.Fatalf("datasource access = %q, want %q (every request is routed through the management proxy)", res.Datasource.Config.Access, "proxy")
 	}
-	if res.Datasource.Config.PluginVersion != "v0.6.0" {
-		t.Fatalf("datasource plugin version = %q, want the pinned Loki plugin %q", res.Datasource.Config.PluginVersion, "v0.6.0")
+	if res.Datasource.Config.PluginVersion != "v0.7.1" {
+		t.Fatalf("datasource plugin version = %q, want v0.7.1", res.Datasource.Config.PluginVersion)
 	}
 	if res.Datasource.Config.URL != fmt.Sprintf("https://127.0.0.1:%d", lokiTestPort) {
 		t.Fatalf("datasource url = %q, want the materialized Loki management endpoint over TLS", res.Datasource.Config.URL)

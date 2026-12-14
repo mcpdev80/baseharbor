@@ -221,6 +221,24 @@ class WorkflowWiring(unittest.TestCase):
         for upload in evidence_uploads:
             self.assertIn('inputs.evidence_reuse', upload.get('if', ''))
 
+    def test_targeted_full_destroy_passes_one_exact_candidate_to_the_runtime_suite(self):
+        candidate = self.targeted['jobs']['full_destroy_candidate']
+        selected = self.targeted['jobs']['selected_gate']
+        self.assertEqual("needs.resolve.outputs.gate == 'full-destroy'", candidate['if'])
+        self.assertIn('full_destroy_candidate', selected['needs'])
+        self.assertIn("needs.full_destroy_candidate.result == 'success'", selected['if'])
+        self.assertEqual('${{ needs.resolve.outputs.ref }}', candidate['steps'][0]['with']['ref'])
+        build = next(step for step in candidate['steps'] if step.get('id') == 'build')['run']
+        self.assertIn('sha=$(git rev-parse HEAD)', build)
+        self.assertIn('-X main.commit=$sha', build)
+        self.assertIn('"$out/baha-ci-operator-testonly" version | grep -F "commit $sha"', build)
+        self.assertIn('docker save -o "$out/baseharbor-runtime-pre-release.tar"', build)
+        self.assertEqual('${{ steps.build.outputs.artifact }}', candidate['steps'][-1]['with']['name'])
+        self.assertEqual('${{ needs.full_destroy_candidate.outputs.sha || needs.resolve.outputs.ref }}',
+                         selected['with']['ref'])
+        self.assertEqual("${{ needs.full_destroy_candidate.outputs.artifact || '' }}",
+                         selected['with']['candidate_artifact'])
+
     def test_observability_gate_executes_fullstack_and_rejects_skip_or_failure(self):
         steps = self.suite['jobs']['gate']['steps']
         ci = yaml.safe_load((self.workflows / 'ci.yml').read_text())
