@@ -3140,6 +3140,15 @@
       "runtime_specific": false
     },
     {
+      "id": "source.internal_application_identity_resolution_go",
+      "path": "internal/application/identity_resolution.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal_application_external_provider_resolution_go",
       "path": "internal/application/external_provider_resolution.go",
       "surfaces": [
@@ -5124,7 +5133,8 @@
         "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.internal_application_identity_resolution_go"
       ],
       "selection_scope": "focused"
     },
@@ -5179,7 +5189,8 @@
         "source.cmd_baha_app_destroy_volumes_recovery_backup_test_go",
         "source.internal_serviceaccess_perses_gateway_go",
         "source.internal_serviceaccess_perses_compose_realization_go",
-        "source.internal_serviceaccess_perses_config_render_go"
+        "source.internal_serviceaccess_perses_config_render_go",
+        "source.internal_application_identity_resolution_go"
       ],
       "selection_scope": "focused"
     },
