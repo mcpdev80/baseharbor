@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
+	"io"
+
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/development"
 	"github.com/mcpdev80/baseharbor/internal/repositoryinspect"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"io"
 )
 
 type machineApplicationCreateInput struct {
@@ -15,10 +16,11 @@ type machineApplicationCreateInput struct {
 	SourceModel *development.SourceModel `json:"source_model,omitempty" jsonschema:"optional portable immutable Git/OCI source selection, no workstation paths"`
 }
 type machineApplicationAdoptInput struct {
-	Target         string                                     `json:"target,omitempty"`
-	Repository     string                                     `json:"repository" jsonschema:"existing repository root to adopt; existing manifest is never overwritten"`
-	Intent         application.Manifest                       `json:"intent"`
-	WorkloadSource *repositoryinspect.WorkloadSourceCandidate `json:"workload_source,omitempty" jsonschema:"explicit inspected workload source choice when discovery is ambiguous"`
+	Target              string                                     `json:"target,omitempty"`
+	Repository          string                                     `json:"repository" jsonschema:"existing repository root to adopt; existing manifest is never overwritten"`
+	Intent              application.Manifest                       `json:"intent"`
+	WorkloadSource      *repositoryinspect.WorkloadSourceCandidate `json:"workload_source,omitempty" jsonschema:"explicit inspected workload source choice when discovery is ambiguous"`
+	AttachApplicationID *string                                    `json:"attach_application_id,omitempty" jsonschema:"read the existing application identity and applied revision from the explicit Target without writing the checkout"`
 }
 type machineApplicationConfigureInput struct {
 	Target               string `json:"target,omitempty"`
@@ -38,7 +40,21 @@ func registerMCPAdoptionTools(server *mcp.Server, store application.Store) {
 		}
 		return nil, result, nil
 	})
-	mcp.AddTool(server, machineApplicationAuthoringTool[machineApplicationAdoptInput]("app.adopt", "Persist explicit Application Intent and its system-owned identity with inspected source selection into an existing repository without a wizard."), func(ctx context.Context, req *mcp.CallToolRequest, input machineApplicationAdoptInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(server, machineApplicationAuthoringTool[machineApplicationAdoptInput]("app.adopt", "Persist Application Intent or explicitly attach to an existing application on the selected Target."), func(ctx context.Context, req *mcp.CallToolRequest, input machineApplicationAdoptInput) (*mcp.CallToolResult, any, error) {
+		if input.AttachApplicationID != nil {
+			if input.WorkloadSource != nil {
+				return machineMCPFailure(usageError("attachment cannot also select a workload source", "Provide the existing application ID, name, Target, and environment."))
+			}
+			result, err := attachRepositoryApplication(ctx, input.Repository, input.Target, repositoryAttachment{
+				ApplicationID: *input.AttachApplicationID,
+				Application:   input.Intent.Name,
+				Environment:   input.Intent.Environment,
+			})
+			if err != nil {
+				return machineMCPFailure(err)
+			}
+			return nil, result, nil
+		}
 		result, err := persistRepositoryApplication(withTargetOverride(ctx, input.Target), input.Repository, input.Intent, input.WorkloadSource)
 		if err != nil {
 			return machineMCPFailure(err)
