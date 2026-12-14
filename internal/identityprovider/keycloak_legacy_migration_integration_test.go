@@ -417,12 +417,10 @@ func TestRegisterKeycloakSignalsFailsClosedOnLegacyOwnerWithoutDerivableEnvironm
 	}
 }
 
-// TestRegisterKeycloakSignalsCommitsLegacyRebookBeforeRejectingCollision
-// protects the combined 0428-168 migration + 0428-166 collision path. The
-// second registration must fail without changing the existing scoped owner,
-// but a legacy source successfully rebooked by that same locked mutation must
-// still be persisted and remain usable under its derived identity.
-func TestRegisterKeycloakSignalsCommitsLegacyRebookBeforeRejectingCollision(t *testing.T) {
+// TestRegisterKeycloakSignalsRollsBackLegacyRebookOnCollision checks that a
+// rejected registration leaves both the scoped owner and the legacy source
+// unchanged. A subsequent successful registration still migrates the source.
+func TestRegisterKeycloakSignalsRollsBackLegacyRebookOnCollision(t *testing.T) {
 	dir := keycloakTestDataDir(t)
 	t.Setenv("BASEHARBOR_STATE_DIR", dir)
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderKeycloak), string(capability.ScopeApplication))
@@ -462,9 +460,21 @@ func TestRegisterKeycloakSignalsCommitsLegacyRebookBeforeRejectingCollision(t *t
 		t.Fatalf("write legacy source: %v", err)
 	}
 
+	registryPath := filepath.Join(dir, "observability", "signals.json")
+	before, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rB := &localKeycloakRealization{app: appB, namespace: "target", dataDir: dir, files: KeycloakFiles{Project: projectB, ConsumerNetwork: "baseharbor-identity"}}
-	if err := rB.registerKeycloakSignals(); err == nil {
-		t.Fatal("colliding registration must be rejected")
+	if err := rB.registerKeycloakSignals(); err == nil || !strings.Contains(err.Error(), "already owned") {
+		t.Fatalf("expected the owner conflict, got %v", err)
+	}
+	after, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("the rejected registration changed registry bytes:\nbefore=%s\nafter =%s", before, after)
 	}
 
 	// The existing scoped source must remain exactly equal across every field;
@@ -486,11 +496,14 @@ func TestRegisterKeycloakSignalsCommitsLegacyRebookBeforeRejectingCollision(t *t
 		t.Fatalf("existing scoped source %q disappeared: %#v", scopedID, sources)
 	}
 
+	if err := rA.registerKeycloakSignals(); err != nil {
+		t.Fatalf("register original owner again to migrate the legacy source: %v", err)
+	}
 	derivedID := "keycloak:" + bhruntime.ApplicationProjectName("target", legacyOwner.Name, legacyOwner.Environment) + ":" + observability.LegacyKeycloakMetricsID
 	if ok, err := observability.RegistryHasSignal(observability.LegacyKeycloakMetricsID, capability.ProviderKeycloak, observability.SignalMetrics); err != nil {
 		t.Fatal(err)
 	} else if ok {
-		t.Fatal("legacy source remains under its literal ID after rejected registration")
+		t.Fatal("legacy source remains under its literal ID after successful registration")
 	}
 	if ok, err := observability.RegistryHasSource(derivedID, capability.ProviderKeycloak, observability.SignalMetrics, legacyOwner.Name); err != nil {
 		t.Fatal(err)
