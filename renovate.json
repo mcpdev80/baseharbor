@@ -16,9 +16,6 @@
   "prConcurrentLimit": 1,
   "branchConcurrentLimit": 1,
   "pruneStaleBranches": false,
-  "ignorePaths": [
-    "testdata/**"
-  ],
   "configMigration": false,
   "groupName": "all dependencies",
   "groupSlug": "all-dependencies",
@@ -56,6 +53,17 @@
       "commitMessageExtra": "",
       "semanticCommitType": "chore",
       "semanticCommitScope": "deps"
+    },
+    {
+      "description": "Skip synthetic adoption fixture images",
+      "matchDatasources": ["docker"],
+      "matchFileNames": [
+        "testdata/adoption-parity/compose/compose.yaml",
+        "testdata/adoption-parity/quadlet/api.container",
+        "testdata/adoption-parity/quadlet/worker.container"
+      ],
+      "matchPackageNames": ["example/api", "example/worker"],
+      "enabled": false
     }
   ],
   "lockFileMaintenance": {
