@@ -89,7 +89,11 @@ func identityDashboardStatusProbe(t *testing.T, ctx context.Context, perses bool
 		Scope:            placement.Scope,
 		SharingBoundary:  placement.SharingBoundary,
 		OwnerApplication: m.Name,
-		Enabled:          map[observability.SignalKind]bool{observability.SignalMetrics: true},
+		RuntimeOwner: observability.ProviderSignalRuntimeOwner{
+			Application: m.Name,
+			Project:     project,
+		},
+		Enabled: map[observability.SignalKind]bool{observability.SignalMetrics: true},
 		Signals: map[string]observability.ProviderSignalRuntime{
 			"keycloak-metrics": {
 				Network: network,
