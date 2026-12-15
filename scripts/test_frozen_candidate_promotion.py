@@ -176,7 +176,7 @@ class Release0428Recovery(PromotionRepository):
             with self.subTest(inputs=inputs):
                 self.assertNotEqual(self.recover(self.recovered, **inputs).returncode, 0)
 
-    def test_run_uses_the_historical_sha_even_after_the_pull_request_advances(self):
+    def test_run_identity_survives_mutable_pull_request_associations(self):
         filter_expression = self.workflow.split(
             """--arg candidate "$candidate" '""", 1)[1].split("' >/dev/null", 1)[0]
         repo = 'mcpdev80/baseharbor'
@@ -200,9 +200,9 @@ class Release0428Recovery(PromotionRepository):
 
         self.assertTrue(valid(metadata))
         self.assertTrue(valid({**metadata, 'pull_requests': []}))
-        wrong_pr = {**metadata['pull_requests'][0], 'number': 2045}
-        for changed in ({'head_sha': self.recovered}, {'run_attempt': 2},
-                        {'conclusion': 'failure'}, {'pull_requests': [wrong_pr]}):
+        newer_pr = {**metadata['pull_requests'][0], 'number': 2072}
+        self.assertTrue(valid({**metadata, 'pull_requests': [newer_pr]}))
+        for changed in ({'head_sha': self.recovered}, {'run_attempt': 2}, {'conclusion': 'failure'}):
             with self.subTest(changed=changed):
                 self.assertFalse(valid({**metadata, **changed}))
 

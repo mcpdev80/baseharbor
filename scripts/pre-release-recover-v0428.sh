@@ -35,17 +35,14 @@ changed="$(git diff --no-renames --name-only "$candidate" "$tree_commit" --)"
 test "$changed" = "$(printf '%s\n' .github/workflows/ci.yml .github/workflows/release.yml \
   scripts/pre-release-recover-v0428.sh scripts/test_frozen_candidate_promotion.py scripts/test_pr_required_final.py)"
 
-# A workflow run can omit its PR association after the branch is deleted.
-# Verify the historic run and closed promotion using their fixed identifiers.
+# GitHub recomputes run-to-PR associations from the branch name. Verify the
+# historic run and closed promotion using their fixed identifiers.
 gh api "repos/$repo/actions/runs/$run" |
   jq -e --arg repo "$repo" --arg candidate "$candidate" '
     .run_attempt == 1 and .event == "pull_request" and .status == "completed"
     and .conclusion == "success" and .workflow_id == 352609139 and .path == ".github/workflows/ci.yml"
     and .head_sha == $candidate and .head_branch == "release/v0.4.28"
     and .head_repository.full_name == $repo
-    and (.pull_requests | all(.number == 2044 and .head.ref == "release/v0.4.28"
-      and .head.repo.id == 1360667669 and .base.repo.id == 1360667669
-      and .base.ref == "main"))
   ' >/dev/null
 gh api "repos/$repo/pulls/$promotion" |
   jq -e --arg merge "$original_promotion" --arg head "$original_head" --arg base "$base" '
