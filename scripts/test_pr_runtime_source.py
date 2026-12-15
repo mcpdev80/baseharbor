@@ -1,5 +1,6 @@
 """Native follow-ups accept advanced target history and reject foreign sources."""
 import importlib.util
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -38,12 +39,28 @@ class RuntimeSourceTests(unittest.TestCase):
 
     def verify(self, **overrides):
         values = dict(repository=self.root, event_base=self.event, base=self.base,
-                      head=self.head, candidate=self.candidate)
+                      head=self.head, candidate=self.candidate, target='develop')
         source.verify(**{**values, **overrides})
 
     def test_advanced_base_and_later_target_tip_are_valid(self):
         self.verify()
         self.verify(event_base=self.base)
+        self.verify(target='lane/native')
+
+    def test_release_history_is_bound_to_the_actual_pr_target(self):
+        self.git('update-ref', 'refs/heads/develop', self.event)
+        self.git('update-ref', 'refs/heads/release/v0.4.28', self.tip)
+        self.git('update-ref', 'refs/heads/release/v0.4.27', self.event)
+        command = ['python3', source.__file__, '--repository', str(self.root),
+                   '--event-base', self.event, '--base', self.base,
+                   '--head', self.head, '--candidate', self.candidate]
+        for target in ('release/v0.4.28', 'release/v0.4.27', 'develop',
+                       'release/v0.4.28:refs/heads/develop', ''):
+            with self.subTest(target=target):
+                result = subprocess.run(command, env={**os.environ, 'GITHUB_BASE_REF': target},
+                                        capture_output=True, text=True)
+                self.assertEqual(target == 'release/v0.4.28', result.returncode == 0,
+                                 result.stderr)
 
     def test_foreign_stale_or_incomplete_inputs_reject(self):
         for values in ({'base': self.event}, {'head': self.tip}, {'candidate': self.head},
