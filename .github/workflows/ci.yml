@@ -702,6 +702,7 @@ jobs:
           RECOVERED: ${{ needs.main_release_recovery.result }}
           RECOVERY: ${{ github.event.pull_request.number == 2044 && github.base_ref == 'main' && github.head_ref == 'release/v0.4.28' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
+          set -euo pipefail
           test "$POLICY" = success
           if [[ "$RECOVERY" == true ]]; then
             test "$RECOVERED" = success
