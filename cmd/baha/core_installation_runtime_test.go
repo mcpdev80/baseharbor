@@ -260,6 +260,14 @@ done
 		runFinalBugRuntimeRegression(t, ctx, target, opts)
 	}
 	if role == coreinstallation.Development && os.Getenv("BASEHARBOR_BUG_HUNT_LIFECYCLE_ACCEPTANCE") == "1" {
+		// Application Doctor reads the target policy as well as the verified
+		// fixture operator. Core bootstrap itself still begins with empty state.
+		operator := operatorauth.TestOperatorPrincipal()
+		if err := deployment.SetOperatorAuthForTargetEnvironment(target.Name, "dev", deployment.OperatorAuthEnvironmentConfig{
+			Provider: "external-oidc", Issuer: operator.Issuer, ClientID: "cli-test",
+		}); err != nil {
+			t.Fatalf("configure isolated application doctor operator policy: %v", err)
+		}
 		runManagedProviderOnlyReadinessRegression(t, ctx)
 		runManagedReadinessAndBackupRegression(t, ctx)
 		runGeneratedSecretDeliveryRegression(t, ctx)
