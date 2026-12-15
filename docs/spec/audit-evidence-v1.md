@@ -12,7 +12,7 @@ The schema version is `v1`.
 
 ## Export boundary
 
-Human inspection uses `baha app evidence`. Machine export uses `baha app evidence -o json`. MCP exposes the same typed result through `baseharbor.evidence`.
+Human inspection uses `baha app evidence`. Machine export uses `baha app evidence -o json`. MCP exposes the same typed result through `baseharbor.app.evidence`.
 
 JSON stdout is the generic integration boundary. BaseHarbor does not provision SIEM products, compliance backends or vendor-specific evidence destinations.
 

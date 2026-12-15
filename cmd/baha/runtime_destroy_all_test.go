@@ -44,7 +44,7 @@ func TestFullDestroyDryRunDoesNotMutateState(t *testing.T) {
 		t.Fatalf("root destroy did not return the installation preview: %v\n%s", err, out.String())
 	}
 	if !report.All || !report.Preview {
-		t.Fatalf("bare baha destroy did not select installation scope: %#v", report)
+		t.Fatalf("bare baha platform destroy did not select installation scope: %#v", report)
 	}
 }
 
@@ -155,7 +155,7 @@ func TestFullDestroyRemovesOwnedLocalStateButPreservesSourceRepository(t *testin
 	}
 
 	var out bytes.Buffer
-	if err := runtimeDestroyAll(currentInstallationDestroyConsent(t), []string{"--all", "--yes"}, &out, &out); err != nil {
+	if err := runtimeDestroyAll(currentInstallationDestroyConsent(t), []string{"--yes"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 
@@ -239,7 +239,7 @@ func TestFullDestroyPreservesGlobalOwnershipOnHostCAFailure(t *testing.T) {
 	}
 	defer func() { removeHostTrustForFullDestroy = original }()
 	var out bytes.Buffer
-	err = runtimeDestroyAll(currentInstallationDestroyConsent(t), []string{"--all", "--yes"}, &out, &out)
+	err = runtimeDestroyAll(currentInstallationDestroyConsent(t), []string{"--yes"}, &out, &out)
 	if err == nil {
 		t.Fatalf("unverified anchor unexpectedly permitted destroy: %s", out.String())
 	}
@@ -261,7 +261,7 @@ func TestFullDestroyJSONReportsPreservedCAOnFailure(t *testing.T) {
 	}
 	defer func() { removeHostTrustForFullDestroy = original }()
 	var out bytes.Buffer
-	err := runtimeDestroyCommand(currentInstallationDestroyConsent(t), []string{"--all", "--yes", "--json"}, &out, &out)
+	err := runtimeDestroyCommand(currentInstallationDestroyConsent(t), []string{"--yes", "--json"}, &out, &out)
 	if err == nil {
 		t.Fatal("unsafe destroy reported success")
 	}
@@ -292,7 +292,7 @@ func TestFailedRuntimeInventoryCannotRemoveOwnedHostTrust(t *testing.T) {
 	}
 	defer func() { removeHostTrustForFullDestroy = original }()
 	var out bytes.Buffer
-	err = runtimeDestroyAll(testOperatorContext(context.Background()), []string{"--all", "--yes"}, &out, &out)
+	err = runtimeDestroyAll(testOperatorContext(context.Background()), []string{"--yes"}, &out, &out)
 	if removed {
 		t.Fatalf("host CA removed despite failed installation inventory: %s", out.String())
 	}

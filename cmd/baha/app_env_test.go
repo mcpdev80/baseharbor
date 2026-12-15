@@ -26,7 +26,7 @@ import (
 // paths (which now require an authenticated operator) can be exercised in tests.
 func runWithIOAndOperator(ctx context.Context, args []string, out, errOut io.Writer, principal *identity.Principal) error {
 	_ = includeInstalledORASOnPath()
-	filtered, opts, _, target, err := extractGlobalOutputOptions(args)
+	filtered, opts, target, err := extractGlobalOutputOptions(args)
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,7 @@ TLS_PRIVATE_KEY=NEVER_EXPOSE
 		t.Fatal(err)
 	}
 	session := workspaceMutationClient(t)
-	response, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.environment", Arguments: map[string]any{"name": "demo"}})
+	response, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.data.env", Arguments: map[string]any{"name": "demo"}})
 	if err != nil || response.IsError {
 		t.Fatalf("environment query failed: %#v %v", response, err)
 	}
@@ -102,7 +102,7 @@ TLS_PRIVATE_KEY=NEVER_EXPOSE
 	}
 
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "env", "demo"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "data", "env", "demo"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	text := out.String()
@@ -128,7 +128,7 @@ TLS_PRIVATE_KEY=NEVER_EXPOSE
 	// With a verified operator the reveal returns the native service URLs.
 	operator := operatorauth.TestPrincipal("https://issuer.example", "operator-reveal")
 	out.Reset()
-	if err := runWithIOAndOperator(context.Background(), []string{"app", "env", "demo", "--reveal", "--format", "json"}, &out, &out, operator); err != nil {
+	if err := runWithIOAndOperator(context.Background(), []string{"app", "data", "env", "demo", "--reveal", "--format", "json"}, &out, &out, operator); err != nil {
 		t.Fatalf("explicit reveal with a verified operator failed: %v", err)
 	}
 	if !strings.Contains(out.String(), "postgresql://") || !strings.Contains(out.String(), "rediss://") {
@@ -136,7 +136,7 @@ TLS_PRIVATE_KEY=NEVER_EXPOSE
 	}
 
 	out.Reset()
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "env", "demo", "--path"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "data", "env", "demo", "--path"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	expectedPath, err := filepath.Abs(files.ApplicationEnv)
@@ -177,7 +177,7 @@ func TestHumanRevealRequiresAuthorizedMembership(t *testing.T) {
 }
 
 // TestAppCredsRevealRequiresVerifiedOperator proves the second human-reveal seam:
-// `baha app creds --reveal` also fails closed without an authenticated operator
+// `baha app data services --reveal` also fails closed without an authenticated operator
 // and succeeds with a verified operator, mirroring the app env path.
 func TestAppCredsRevealRequiresVerifiedOperator(t *testing.T) {
 	target := configureTestTarget(t)
@@ -217,7 +217,7 @@ func TestAppCredsRevealRequiresVerifiedOperator(t *testing.T) {
 
 	out := bytes.Buffer{}
 	// Without an operator the creds reveal must fail closed.
-	if err := runWithIO(context.Background(), []string{"app", "creds", "postgres", "--app", "demo", "--reveal"}, &out, &out); err == nil {
+	if err := runWithIO(context.Background(), []string{"app", "data", "services", "postgres", "--app", "demo", "--reveal"}, &out, &out); err == nil {
 		t.Fatalf("creds reveal without an operator should fail closed: %s", out.String())
 	} else if !strings.Contains(err.Error(), "operator authentication") && !strings.Contains(err.Error(), "authenticated BaseHarbor operator") {
 		t.Fatalf("creds reveal was denied for an unexpected reason: %v", err)
@@ -225,7 +225,7 @@ func TestAppCredsRevealRequiresVerifiedOperator(t *testing.T) {
 
 	// With a verified operator the creds reveal returns the password.
 	out.Reset()
-	if err := runWithIOAndOperator(context.Background(), []string{"app", "creds", "postgres", "--app", "demo", "--reveal"}, &out, &out, operator); err != nil {
+	if err := runWithIOAndOperator(context.Background(), []string{"app", "data", "services", "postgres", "--app", "demo", "--reveal"}, &out, &out, operator); err != nil {
 		t.Fatalf("creds reveal with a verified operator failed: %v", err)
 	}
 	if !strings.Contains(out.String(), "PASSWORD=") {

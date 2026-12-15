@@ -129,14 +129,14 @@ A provider must fail closed if it cannot satisfy the requested control-plane ava
 Operators should continue to use the same primary workflow regardless of topology:
 
 ```text
-baha up
-baha status
-baha doctor
+baha platform local up
+baha platform local status
+baha platform local doctor
 ```
 
 The CLI may expose explicit setup or migration options for choosing an availability mode, but day-to-day commands must not require operators to understand the underlying HA implementation.
 
-`baha status` and `baha doctor` must become topology-aware: in `high` mode they should validate the effective HA contract rather than only reporting that individual processes are running.
+`baha platform local status` and `baha platform local doctor` must become topology-aware: in `high` mode they should validate the effective HA contract rather than only reporting that individual processes are running.
 
 Examples of future HA-aware diagnostics include:
 

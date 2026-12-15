@@ -83,18 +83,18 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 	}
 	defer clientSession.Close()
 
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.inspect", map[string]any{"path": root})
-	planResult := callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.plan", map[string]any{})
-	_, needsConsent := callMCPAcceptanceToolToleratingConsent(t, ctx, clientSession, "baseharbor.apply", map[string]any{})
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.setup.inspect", map[string]any{"path": root})
+	planResult := callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.plan", map[string]any{})
+	_, needsConsent := callMCPAcceptanceToolToleratingConsent(t, ctx, clientSession, "baseharbor.app.up", map[string]any{})
 	if needsConsent {
 		consent := mcpAcceptanceProviderChangeConsent(t, planResult)
-		callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.apply", map[string]any{
+		callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.up", map[string]any{
 			"provider_change_consent": consent,
 		})
 	}
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.status", map[string]any{})
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.doctor", map[string]any{})
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.observe", map[string]any{})
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.status", map[string]any{})
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.doctor", map[string]any{})
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.observe", map[string]any{})
 
 	upstream := filepath.Join(t.TempDir(), "upstream")
 	mustGitUpdateTest(t, "", "clone", "--branch", "main", remote, upstream)
@@ -105,7 +105,7 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 	mustGitUpdateTest(t, upstream, "add", "README.md")
 	mustGitUpdateTest(t, upstream, "commit", "-m", "upstream update")
 	mustGitUpdateTest(t, upstream, "push", "origin", "main")
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.update", map[string]any{"no_backup": true})
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.update", map[string]any{"no_backup": true})
 
 	resolved, err := resolveApplication(ctx, application.DefaultStore(), nil, "MCP lifecycle acceptance drift")
 	if err != nil {
@@ -126,15 +126,15 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 	if !stopped {
 		t.Fatal("expected repository workload to be stopped to create repairable drift")
 	}
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.repair", map[string]any{})
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.doctor", map[string]any{})
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.repair", map[string]any{})
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.doctor", map[string]any{})
 
 	passwordPath := filepath.Join(root, "backup-password")
 	if err := os.WriteFile(passwordPath, []byte("correct horse battery staple\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	backupPath := filepath.Join(root, "mcp-lifecycle.bhbackup")
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.backup", map[string]any{
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.data.backup", map[string]any{
 		"password_file": passwordPath,
 		"output_path":   backupPath,
 	})
@@ -142,26 +142,26 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 		t.Fatalf("MCP backup archive missing: %v", err)
 	}
 
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.destroy", map[string]any{"approval": true})
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.restore", map[string]any{
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.setup.destroy", map[string]any{"approval": true})
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.data.restore", map[string]any{
 		"backup_path":   backupPath,
 		"password_file": passwordPath,
 	})
-	stopPlan := callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.plan", map[string]any{})
+	stopPlan := callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.plan", map[string]any{})
 	_, needsStopConsent := callMCPAcceptanceToolToleratingConsent(t, ctx, clientSession, "baseharbor.stop", map[string]any{})
 	if needsStopConsent {
 		callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.stop", map[string]any{
 			"provider_change_consent": mcpAcceptanceProviderChangeConsent(t, stopPlan),
 		})
 	}
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.status", map[string]any{})
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.doctor", map[string]any{})
-	destroyPlan := callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.plan", map[string]any{})
-	_, needsDestroyConsent := callMCPAcceptanceToolToleratingConsent(t, ctx, clientSession, "baseharbor.destroy", map[string]any{
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.status", map[string]any{})
+	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.doctor", map[string]any{})
+	destroyPlan := callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.plan", map[string]any{})
+	_, needsDestroyConsent := callMCPAcceptanceToolToleratingConsent(t, ctx, clientSession, "baseharbor.app.setup.destroy", map[string]any{
 		"approval": true,
 	})
 	if needsDestroyConsent {
-		callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.destroy", map[string]any{
+		callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.setup.destroy", map[string]any{
 			"approval":                true,
 			"provider_change_consent": mcpAcceptanceProviderChangeConsent(t, destroyPlan),
 		})

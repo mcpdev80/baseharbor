@@ -37,14 +37,14 @@ func TestAppNewCreateOnlyShowsExplicitInitAndUpSteps(t *testing.T) {
 	s := output.String()
 	for _, expected := range []string{
 		"Next: cd /tmp/example-project",
-		"Next: baha app init --quick",
-		"Next: baha up",
+		"Next: baha app setup init --quick",
+		"Next: baha app up",
 	} {
 		if !strings.Contains(s, expected) {
 			t.Fatalf("missing create-only step %q in %q", expected, s)
 		}
 	}
-	if strings.Index(s, "baha app init --quick") > strings.Index(s, "Next: baha up") {
+	if strings.Index(s, "baha app setup init --quick") > strings.Index(s, "Next: baha app up") {
 		t.Fatalf("up suggested before init: %q", s)
 	}
 }

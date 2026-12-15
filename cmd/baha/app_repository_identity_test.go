@@ -63,7 +63,7 @@ func TestMCPAppAdoptExplicitAttachmentAcrossClients(t *testing.T) {
 	assertAttachment := func(t *testing.T, client *mcp.ClientSession, root, revision string) {
 		t.Helper()
 		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
-			Name: "baseharbor.app.adopt", Arguments: arguments(root, id.ApplicationID),
+			Name: "baseharbor.app.setup.init", Arguments: arguments(root, id.ApplicationID),
 		})
 		if err != nil || result.IsError {
 			failure, _ := json.Marshal(result)
@@ -109,7 +109,7 @@ func TestMCPAppAdoptExplicitAttachmentAcrossClients(t *testing.T) {
 	for _, value := range []any{"", nil} {
 		root := t.TempDir()
 		result, err := secondClient.CallTool(t.Context(), &mcp.CallToolParams{
-			Name: "baseharbor.app.adopt", Arguments: arguments(root, value),
+			Name: "baseharbor.app.setup.init", Arguments: arguments(root, value),
 		})
 		if err != nil || !result.IsError {
 			t.Fatalf("empty attachment selector %v was accepted: %+v, %v", value, result, err)
@@ -122,14 +122,14 @@ func TestMCPAppAdoptExplicitAttachmentAcrossClients(t *testing.T) {
 	withoutTarget := arguments(secondCheckout, id.ApplicationID)
 	delete(withoutTarget, "target")
 	result, err := secondClient.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: "baseharbor.app.adopt", Arguments: withoutTarget,
+		Name: "baseharbor.app.setup.init", Arguments: withoutTarget,
 	})
 	if err != nil || !result.IsError {
 		t.Fatalf("attachment implicitly selected a Target: %+v, %v", result, err)
 	}
 	unauthenticated := workspaceMutationClientUnauthenticated(t)
 	result, err = unauthenticated.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: "baseharbor.app.adopt", Arguments: arguments(secondCheckout, id.ApplicationID),
+		Name: "baseharbor.app.setup.init", Arguments: arguments(secondCheckout, id.ApplicationID),
 	})
 	if err != nil || !result.IsError {
 		t.Fatalf("unauthenticated attachment was admitted: %+v, %v", result, err)
@@ -211,7 +211,7 @@ func TestMCPAppAdoptAttachmentChecksTheOwningAuthority(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			client := workspaceMutationClientWithContext(t, test.ctx)
 			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
-				Name: "baseharbor.app.adopt",
+				Name: "baseharbor.app.setup.init",
 				Arguments: map[string]any{
 					"target": otherTarget, "repository": checkout, "attach_application_id": identity.ApplicationID,
 					"intent": map[string]any{"Version": 1, "Name": identity.Application, "Environment": env},

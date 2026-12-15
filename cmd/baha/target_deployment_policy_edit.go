@@ -17,7 +17,7 @@ func targetPolicyCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "policy",
 		Summary: "Inspect or change editable Target deployment policy",
-		Usage:   "baha target policy <show|set> NAME",
+		Usage:   "baha target policy <show|edit> NAME",
 		Children: []*cli.Command{
 			{
 				Name:    "show",
@@ -28,7 +28,7 @@ func targetPolicyCommand() *cli.Command {
 			{
 				Name:    "set",
 				Summary: "Update the protected deployment policy without changing Runtime or Access",
-				Usage:   "baha target policy set NAME [--deployment-preset development|test|staging|production|custom|none] [--deployment-branches BRANCHES] [--deployment-dirty yes|no] [--deployment-commit yes|no] [--deployment-remote-commit yes|no] [--deployment-approval yes|no] [--deployment-image-digest yes|no]",
+				Usage:   "baha target policy edit NAME [--deployment-preset development|test|staging|production|custom|none] [--deployment-branches BRANCHES] [--deployment-dirty yes|no] [--deployment-commit yes|no] [--deployment-remote-commit yes|no] [--deployment-approval yes|no] [--deployment-image-digest yes|no]",
 				Run:     setTargetDeploymentPolicy,
 			},
 		},
@@ -72,7 +72,7 @@ func setTargetDeploymentPolicy(ctx context.Context, args []string, out, _ io.Wri
 			"--deployment-remote-commit", "--deployment-approval",
 			"--deployment-image-digest":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return usageError(option+" requires a value", "Run baha target policy set --help.")
+				return usageError(option+" requires a value", "Run baha target policy edit --help.")
 			}
 			value := strings.TrimSpace(args[i+1])
 			i++
@@ -85,7 +85,7 @@ func setTargetDeploymentPolicy(ctx context.Context, args []string, out, _ io.Wri
 				flags[option] = value
 			}
 		default:
-			return unknownOptionUsage("baha target policy set", option,
+			return unknownOptionUsage("baha target policy edit", option,
 				"--deployment-preset", "--deployment-branches",
 				"--deployment-dirty", "--deployment-commit",
 				"--deployment-remote-commit", "--deployment-approval",

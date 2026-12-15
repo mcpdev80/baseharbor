@@ -2,19 +2,19 @@
 
 Application-Befehle arbeiten mit dem portablen Contract und seinem Deployment-Zustand.
 
-Der Standardpfad von `baha app new` erstellt nur das Projekt: Er schreibt die
+Der Standardpfad von `baha app setup new` erstellt nur das Projekt: Er schreibt die
 Repository-Dateien und zeigt die nächsten Schritte an, registriert aber noch
 kein Deployment auf dem ausgewählten Target. `baha app list` zeigt registrierte
 Deployments; das erzeugte Projekt erscheint dort erst nach Initialisierung und
-Anwendung. Führe im erzeugten Repository `baha app init --quick` und danach
-`baha up` aus. Falls das ausgewählte Target eine Operator-Sitzung verlangt,
+Anwendung. Führe im erzeugten Repository `baha app setup init --quick` und danach
+`baha app up` aus. Falls das ausgewählte Target eine Operator-Sitzung verlangt,
 melde dich vor der Initialisierung an.
 
-Bei `baha app new` erstellt die Auswahl `run` zunächst das Projekt und zeigt
+Bei `baha app setup new` erstellt die Auswahl `run` zunächst das Projekt und zeigt
 dann die genaue Identität samt Bestätigungshash des Repository-Kandidaten an.
 Erst nach ausdrücklicher Bestätigung läuft das Deployment weiter. Bei Ablehnung
 bleiben die Projektdateien erhalten; der Assistent zeigt den späteren
-Apply-Befehl. `create-only` startet den Lifecycle nicht.
+Befehl zum Abgleichen. Wenn `baha app up` die Bestätigung anfordert, gib den exakten Digest mit `--confirm-candidate` an. `create-only` startet den Lifecycle nicht.
 
 Der vollständige lokale, Remote- und Team-Weg beginnt unter [Lokal, remote und gemeinsam entwickeln](../how-to/local-remote-team-workflow.md).
 
@@ -22,25 +22,25 @@ Der vollständige lokale, Remote- und Team-Weg beginnt unter [Lokal, remote und 
 
 | Befehl | Aufgabe |
 | --- | --- |
-| `baha new application` | Neue ecosystem-native Application erzeugen |
-| `baha app new` | Interaktiven Bedarfswizard öffnen |
-| `baha app edit` | Bestehenden Bedarf mit Vorschau und Zustimmung ändern |
+| `baha app setup new` | Neue ecosystem-native Application erzeugen |
+| `baha app setup new` | Interaktiven Bedarfswizard öffnen |
+| `baha app setup edit` | Bestehenden Bedarf mit Vorschau und Zustimmung ändern |
 | `baha app footprint show` | Target-bezogenen Footprint lesen |
-| `baha init` | Bestehendes Repository übernehmen |
-| `baha inspect` | Repository-/Application-Evidenz lesen |
+| `baha app setup init` | Bestehendes Repository übernehmen |
+| `baha app setup inspect` | Repository-/Application-Evidenz lesen |
 | `baha app show` | Aufgelösten Vertrag anzeigen |
-| `baha list` | Bekannte Applications auflisten |
-| `baha plan` | Plan anzeigen |
+| `baha app list` | Bekannte Applications auflisten |
+| `baha app plan` | Plan anzeigen |
 | `baha app preflight` | Vor Mutation validieren |
-| `baha up` / `baha app apply` | Application konvergieren/abgleichen |
-| `baha down` | Application-Runtime stoppen |
-| `baha status` | Zustand beobachten, inklusive Readiness und vereinigter Versionssektion |
-| `baha doctor` | Diagnostizieren, optional reparieren |
+| `baha app up` / `baha app up` | Application konvergieren/abgleichen |
+| `baha app down` | Application-Runtime stoppen |
+| `baha app status` | Zustand beobachten, inklusive Readiness und vereinigter Versionssektion |
+| `baha app doctor` | Diagnostizieren, optional reparieren |
 | `baha app update` | Unterstützte Application-Source aktualisieren |
-| `baha app destroy NAME` | Eine Application und ihre eigenen Ressourcen entfernen |
+| `baha app setup destroy NAME` | Eine Application und ihre eigenen Ressourcen entfernen |
 
 Auch bei einem ausgewählten Remote-Core-Target lautet der Repository-Ablauf
-`baha app init`, danach `baha up`. Die Initialisierung registriert den Vertrag
+`baha app setup init`, danach `baha app up`. Die Initialisierung registriert den Vertrag
 und speichert die Deployment-Einstellungen beim Core. App-Name und Umgebung
 kommen aus `baseharbor.yaml`; der Target-Alias legt keine Umgebung fest.
 Interaktive Aufrufe zeigen die verbleibenden Änderungen aus dem Core-Plan:
@@ -54,7 +54,7 @@ wenn noch keiner existiert. Vorhandene Zugangsdaten werden wiederverwendet.
 Ein im Initialisierungsassistenten ausdrücklich gewählter Login wird einschließlich
 Benutzername und eigenem oder erzeugtem Passwort auf dem ausgewählten Core
 konfiguriert.
-Die im Assistenten oder mit `baha dev domain DOMAIN` gewählte Entwicklungsdomain
+Die im Assistenten oder mit `baha system domain DOMAIN` gewählte Entwicklungsdomain
 wird auf dem ausgewählten Core konfiguriert und lokal projiziert. Neue
 Entwicklungsrechner erhalten die bestehende Core-Domain als Vorschlag.
 DNS-Namen müssen auf den Core zeigen; IP-Links sind davon unabhängig.
@@ -64,14 +64,14 @@ Bind-Einstellung vorliegt. `.localhost` bleibt auf Loopback beschränkt.
 Die vorbereitete pgAdmin-Verbindung öffnet die App-Datenbank und
 zeigt im Baum nur diese Datenbank. Interne Core-Datenbanken sind getrennte Ressourcen.
 Ablehnung oder Abbruch der interaktiven Bestätigung stoppt den Rollout. Starte
-`baha up` erneut zum Prüfen und Bestätigen; ein manueller Quellhash ist nicht nötig.
+`baha app up` erneut zum Prüfen und Bestätigen; ein manueller Quellhash ist nicht nötig.
 Nach erfolgreichem Remote-Deployment erscheinen eine kurze READY-Zusammenfassung
 und die App-Links. IP-Links verwenden die Core-Adresse und die tatsächlich
 veröffentlichten dynamischen Ports; kanonische URLs erscheinen ebenfalls.
 `--json` gibt den vollständigen verifizierten Beleg aus, `--verbose` weitere
 menschenlesbare Prüfergebnisse.
 
-Für ein Remote-Target wählst du mit `baha app apply NAME --workload-port VARIABLE=PORT` einen freien veröffentlichten Workload-Port. BaseHarbor prüft, ob die Variable im Compose-Workload des Repositorys vorkommt und der Port auf dem Core-Host frei ist, und speichert die Wahl für dieses Deployment. Beispiel: `--workload-port DEMO_HTTPS_PORT=8081` weicht einem Konflikt auf Port 8080 aus, ohne die Repository-Quelle zu ändern.
+Für ein Remote-Target wählst du mit `baha app up NAME --workload-port VARIABLE=PORT` einen freien veröffentlichten Workload-Port. BaseHarbor prüft, ob die Variable im Compose-Workload des Repositorys vorkommt und der Port auf dem Core-Host frei ist, und speichert die Wahl für dieses Deployment. Beispiel: `--workload-port DEMO_HTTPS_PORT=8081` weicht einem Konflikt auf Port 8080 aus, ohne die Repository-Quelle zu ändern.
 
 ## Geführte Beobachtung und Zugriffe
 
@@ -106,7 +106,7 @@ eine fehlende Wahl aus demselben geheimnissicheren Read-View, den
 - `baha app urls [NAME] [-c NAME]... [--print] [--json]` listet nur die URLs
   der Anwendung selbst und die GUI-URLs ihrer gebundenen App-/Shared-Dienste,
   jeweils mit verifiziertem oder ungeprüftem Zugriffsstatus. Nichts wird
-  geraten, erfunden oder geöffnet; das Öffnen im Browser bleibt `baha open`.
+  geraten, erfunden oder geöffnet; das Öffnen im Browser bleibt `baha app open`.
 
 Jeder Pfad autorisiert seine Operationskategorie (`app.logs`, `app.exec`,
 `app.urls`) fail-closed vor jeder Auflösung oder Ausführung, nach dem Vorbild
@@ -118,7 +118,7 @@ fortzufahren.
 In einem übergeordneten Verzeichnis ohne vorhandenen Ordner `shop-api`:
 
 ```text
-baha init my-app \
+baha app setup init my-app \
   --workload-source kubernetes:deploy/k8s \
   --workload-component api \
   --workload-component worker
@@ -144,17 +144,17 @@ baha app pull -c api --check
 Im Nichtinteraktiven behandelt `baha app pull` einen Blocker als handlungsleitende
 Fehlermeldung statt als Prompt, und der Befehl gibt niemals Geheimwerte aus.
 
-`baha app pull` ersetzt das alte `baha workspace update`. Beide verwenden natives
+`baha app pull` ersetzt das alte `baha app source update`. Beide verwenden natives
 Git und aktualisieren saubere Branches mit konfiguriertem Upstream nur, wenn ein
-strikter Fast-Forward möglich ist; `baha workspace update` arbeitet auf der
+strikter Fast-Forward möglich ist; `baha app source update` arbeitet auf der
 Workspace-Zuordnung, während `baha app pull` das Git-Repository der Application
 als Ganzes zieht. Ihr Fast-Forward-Verhalten ist dasselbe: BaseHarbor stashst
 nichts, resetet nichts, wechselt keine Branches, rebast nichts, verschmilzt
 keine divergente Historie und löst keine Konflikte.
 
-Das Scaffold deklariert SQL/Cache, ergänzt Go-Clients und Runtime-Bindungsnamen. Fachliche Endpunkte und Tabellen ergänzt du selbst. Nach `baha up` zeigen `baha app logs app` die Logs und `baha app env --format json` maskierte Bindungen.
+Das Scaffold deklariert SQL/Cache, ergänzt Go-Clients und Runtime-Bindungsnamen. Fachliche Endpunkte und Tabellen ergänzt du selbst. Nach `baha app up` zeigen `baha app logs app` die Logs und `baha app data env --format json` maskierte Bindungen.
 
-Bei vorhandenem Repository beginnst du dort mit `baha inspect .`, danach `baha init`; kein zweites Scaffold über vorhandene Dateien schreiben.
+Bei vorhandenem Repository beginnst du dort mit `baha app setup inspect .`, danach `baha app setup init`; kein zweites Scaffold über vorhandene Dateien schreiben.
 
 ## Source-neutrale Adoption
 
@@ -163,11 +163,11 @@ Compose, Repository-Quadlet und Raw Kubernetes YAML werden über denselben Sourc
 Explizite Source-/Komponentenwahl, wenn im Repository tatsächlich vorhanden:
 
 ```bash
-baha new application shop-api --stack go --http --sql --cache
+baha app setup new shop-api --stack go --http --sql --cache
 cd shop-api
-baha inspect .
+baha app setup inspect .
 baha app show
-baha plan
+baha app plan
 ```
 
 Helm und Kustomize sind noch keine Source Adapter. Eine benötigte explizite Auswahl wird in `baseharbor.repository.yaml` gespeichert.
@@ -177,7 +177,7 @@ Weitere Operationen umfassen [Backup/Restore](../how-to/backup-restore.md), Secr
 Exakte Referenz: [Application-Befehle (EN)](https://mcpdev80.github.io/baseharbor/cli/applications/).
 
 
-Technische Bezeichner: `baseharbor.yaml`, `baseharbor.workload-source-resolution/v1`, `baha status`, `baha plan`, `baha doctor`, `baha app ...`, `DATABASE_URL`, `DATABASE_CA_FILE`, `REDIS_URL`, `REDIS_CA_FILE`.
+Technische Bezeichner: `baseharbor.yaml`, `baseharbor.workload-source-resolution/v1`, `baha app status`, `baha app plan`, `baha app doctor`, `baha app ...`, `DATABASE_URL`, `DATABASE_CA_FILE`, `REDIS_URL`, `REDIS_CA_FILE`.
 
 ## Lokale Workload ohne managed Capabilities (v0.4.25)
 
@@ -192,7 +192,7 @@ app:
 ```
 
 Lege eine unterstützte, eindeutig auswählbare Compose-Workload im Repository ab
-und führe `baha app init --quick`, `baha app plan --json` und `baha app apply` aus.
+und führe `baha app setup init --quick`, `baha app plan --json` und `baha app up` aus.
 Init vergibt über den geschützten Repository-App-Store eine stabile ID, ohne das
 autorierte YAML umzuschreiben. Lesebefehle vergeben keine ID. Fehlende oder
 mehrdeutige Source ist ein Fehler und kein READY-Deployment.
@@ -201,21 +201,21 @@ Eine echte lokale Workload ohne angeforderte managed Capabilities überspringt
 im vorhandenen Lifecycle Core, managed Gateway und Broker. Es braucht weder
 Profil-Schalter noch implizites SQL oder Core-Login. Status und Doctor verwenden
 echte Workload-Beobachtungen; Stop/Up und wiederholtes Destroy behalten die
-Ownership-Prüfungen. `baha serve` erhält dadurch keine Freigabe: Seine
+Ownership-Prüfungen. `baha platform local serve` erhält dadurch keine Freigabe: Seine
 Management-Sicherheitsvoraussetzungen und die explizite Core-Installation
 bleiben erforderlich.
 
-Für ein bereits ausgewähltes Remote-Target genügt `baha app destroy NAME --yes`;
+Für ein bereits ausgewähltes Remote-Target genügt `baha app setup destroy NAME --yes`;
 Target und Repository-Umgebung werden übernommen. Die CLI zeigt den aktuellen
 Provider-Plan und fragt vor der Änderung nach Zustimmung. Aktivierte, verwaltete
 Hosts-Einträge werden danach abgeglichen. Die Target-Gateway-CA bleibt vertraut,
 solange die Core-Verbindung bestehen bleibt.
 
-`baha app stop NAME --yes` (auch als `baha down` verfügbar) entfernt die laufende
+`baha app down NAME --yes` (auch als `baha app down` verfügbar) entfernt die laufende
 Anwendung und ihre freigegebenen app-eigenen Provider-Runtimes. Persistente Daten,
 Zugangsdaten, Recovery-Zustand und Deployment-Eigentümer bleiben zur späteren
 Reaktivierung erhalten. Der aktuelle Provider-Folgenplan muss weiterhin separat
-bestätigt werden. `baha app destroy NAME --yes` löscht dauerhaft den
+bestätigt werden. `baha app setup destroy NAME --yes` löscht dauerhaft den
 BaseHarbor-eigenen Anwendungszustand, Zugangsdaten, Runtime-Ressourcen,
 Deployment-Eintrag und Compose-Datenvolumes, deren exklusive Anwendungszuordnung
 verifiziert ist. Gemeinsame, fremde, eingebundene oder nicht eindeutig
@@ -223,8 +223,7 @@ zugeordnete Daten bleiben erhalten und werden angezeigt. Gemeinsame
 Target-Infrastruktur, Repository-Quelldateien und das Vertrauen des weiterhin
 verbundenen Rechners in die Core-CA gehören nicht zu den Anwendungsdaten.
 Provider-Folgen und Datenlöschung werden im aktuellen Plan gezeigt und müssen
-ausdrücklich bestätigt werden. Ein zusätzliches `--full-reset` ist nicht nötig:
-Destroy löscht die eindeutig app-eigenen Daten immer.
+ausdrücklich bestätigt werden. Beim Zerstören werden die eindeutig app-eigenen Daten gelöscht.
 
 Plan-JSON sowie MCP/HTTP-Plan verwenden denselben `footprint`
 (`baseharbor.footprint/v1`). Ein neu geplanter Binding ist `requested/unbound`
@@ -275,7 +274,7 @@ belegen keine Pre-Release-Bereitschaft.
 Jede Anwendungs-Umgebung wird pro Target genau einmal registriert: Die
 Kombination aus application_id und Umgebung identifiziert ein Deployment, und
 Erstregistrierungen sind gegen gleichzeitige Registrierungen serialisiert,
-damit racende `baha app init`-Läufe keine Duplikate anlegen können. Namen
+damit racende `baha app setup init`-Läufe keine Duplikate anlegen können. Namen
 dürfen sich wiederholen; die Identität ist das UUID-Paar, nicht der Name.
 
 Hält ein Target, das vor dieser Serialisierung registriert wurde, bereits zwei
@@ -284,7 +283,7 @@ dem Target sichtbar und nennen beide kollidierenden Deployment-UUIDs.
 `baha app list` zeigt die Zwillinge weiterhin; jedes wird per UUID stillgelegt:
 
 ```bash
-baha app destroy --uuid <deployment-uuid> --yes
+baha app setup destroy --uuid <deployment-uuid> --yes
 ```
 
 Anschließend das Target mit `baha app list` nachprüfen. Kommandos mit `--uuid`
@@ -296,7 +295,7 @@ Zwei Selektoren werden hier oft verwechselt, und sie sind nicht austauschbar.
 `--uuid <deployment-id>` ist der **Identitäts**-Selector: er benennt das
 Deployment per UUID und wird nur von den Kommandos verstanden, die ein
 Deployment per Identität lesen — `baha app show`, `baha app status`,
-`baha app plan` und `baha app destroy`. Jeder dieser Befehle akzeptiert
+`baha app plan` und `baha app setup destroy`. Jeder dieser Befehle akzeptiert
 `--uuid` ohne Positions-`NAME`: der Selector wird vor dem `NAME`-Limit entfernt
 und leitet direkt am Registry seam weiter, sodass `baha app status --uuid <deployment-id>`
 (ohne `NAME`) das exakte Deployment per Identität auflöst. `-e/--environment`
@@ -304,10 +303,10 @@ ist **kein** Identitäts-Selector: er setzt oder überschreibt den
 Umgebungswert, und er kann ein kollidierendes Deployment nicht disambiguieren, wie
 das eine UUID tut. `baha app plan` ist die Ausnahme auf einem Remote-Target, wo
 es `--uuid` ablehnt und den registrierten `NAME` verlangt. Der Identitäts-
-Selector ist **nicht** Teil von `baha app env`; diese Wahl referenziert sein
+Selector ist **nicht** Teil von `baha app data env`; diese Wahl referenziert sein
 Deployment allein per `NAME` (plus `--format`/`--reveal`/`--path`) und lehnt
 sowohl `--uuid` als auch `-e/--environment` im eigenen Parser ab
-(`unknown option`), also ist keiner der beiden Selektoren für `app env`
-ausführbar; innerhalb einer Duplikat-Situation braucht `app env` einen anderen
+(`unknown option`), also ist keiner der beiden Selektoren für `baha app data env`
+ausführbar; innerhalb einer Duplikat-Situation braucht `baha app data env` einen anderen
 `NAME` (eine andere Umgebung oder ein ausser Dienst gestelltes Twin-Deployment),
 kein `--uuid`-Flag.

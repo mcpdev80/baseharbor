@@ -33,26 +33,26 @@ Use `baha provider --help` and the effective provider/organization configuration
 Prerequisites: the service already exists, your deployment can reach it, and its operator has supplied the endpoint, trust material and any required protected credential reference. The hostname below is illustrative; replace it with your actual service:
 
 ```bash
-baha provider add company-db \
+baha platform provider add company-db \
   --provider-id company/postgresql \
   --kind company-postgresql \
   --capability database.sql \
   --endpoint postgres://db.company.example:5432/orders \
   --trust system
-baha provider inspect company-db
-baha provider verify company-db
+baha platform provider show company-db
+baha platform provider verify company-db
 ```
 
-Endpoints must be absolute URLs without user information, query parameters or fragments. Supply credentials and TLS material through protected credential/trust references. Credential references require a resource URI; trust references may also be file paths. References must not contain inline material, user information, query parameters or fragments. `--trust system` requires the endpoint's certificate to validate with system trust; it does not bypass TLS verification. Use the explicit trust/credential reference options from `baha provider add --help` when your company PKI or service authentication needs them.
+Endpoints must be absolute URLs without user information, query parameters or fragments. Supply credentials and TLS material through protected credential/trust references. Credential references require a resource URI; trust references may also be file paths. References must not contain inline material, user information, query parameters or fragments. `--trust system` requires the endpoint's certificate to validate with system trust; it does not bypass TLS verification. Use the explicit trust/credential reference options from `baha platform provider add --help` when your company PKI or service authentication needs them.
 
-Registration records the external provider and verification checks endpoint/trust. It does not migrate application data or automatically select this provider for every SQL request: configure placement through your effective provider/organization configuration and inspect `baha plan` in the application repository.
+Registration records the external provider and verification checks endpoint/trust. It does not migrate application data or automatically select this provider for every SQL request: configure placement through your effective provider/organization configuration and inspect `baha app plan` in the application repository.
 
 Registration metadata is public. Keep API/access keys, authorization headers, passwords, tokens and other credentials in protected credential references; credential-bearing metadata keys are rejected regardless of case or separators.
 
 To remove only this registration when it is no longer needed:
 
 ```bash
-baha provider remove company-db --yes
+baha platform provider remove company-db --yes
 ```
 
 The externally operated database remains owned by its operator.

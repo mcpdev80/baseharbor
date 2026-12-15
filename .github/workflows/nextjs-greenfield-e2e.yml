@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/nextjs-844"
-          go run ./cmd/baha app new nexty --directory "$RUNNER_TEMP/nextjs-844" --stack nextjs --http
+          go run ./cmd/baha app setup new nexty --directory "$RUNNER_TEMP/nextjs-844" --stack nextjs --http
       - name: Docker build, start, HTTP 200 and destroy
         shell: bash
         run: |
@@ -107,10 +107,10 @@ jobs:
           target="gf-${RUNTIME}-${STACK}"
           name="gf-${RUNTIME}-${STACK}"
           export BASEHARBOR_TARGET="$target"
-          "$cli" target create "$target" --runtime-provider "$RUNTIME" --access local --access-provider local --reference local --default
-          "$cli" up --control-plane-only --yes
+          "$cli" target new "$target" --runtime-provider "$RUNTIME" --access local --access-provider local --reference local --default
+          "$cli" platform local up --yes
           mkdir -p "$RUNNER_TEMP/greenfield-apps"
-          "$cli" app new "$name" --directory "$RUNNER_TEMP/greenfield-apps" --stack "$STACK" --http
+          "$cli" app setup new "$name" --directory "$RUNNER_TEMP/greenfield-apps" --stack "$STACK" --http
           cd "$RUNNER_TEMP/greenfield-apps/$name"
           test -s baseharbor.yaml
           python3 "$GITHUB_WORKSPACE/scripts/ci-greenfield-apply.py" "$cli"

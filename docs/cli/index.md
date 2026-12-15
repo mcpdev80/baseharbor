@@ -9,12 +9,12 @@ This documentation follows the actual command surface and groups commands by res
 For the normal application workflow, begin with:
 
 ```text
-baha new application
-baha init
-baha up
-baha status
-baha doctor
-baha down
+baha app setup new
+baha app setup init
+baha app up
+baha app status
+baha app doctor
+baha app down
 ```
 
 ## CLI sections

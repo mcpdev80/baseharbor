@@ -47,15 +47,15 @@ func doctorCommand(ctx context.Context, args []string, out, errOut io.Writer) er
 		case "--yes":
 			approved = true
 		default:
-			return usageError("unknown argument "+arg, "Usage: baha doctor [--fix --yes]")
+			return usageError("unknown argument "+arg, "Usage: baha platform local doctor [--fix --yes]")
 		}
 	}
 
 	if approved && !fix {
-		return usageError("--yes requires --fix", "Use baha doctor --fix --yes to confirm reconvergence of existing Core components.")
+		return usageError("--yes requires --fix", "Use baha platform local doctor --fix --yes to confirm reconvergence of existing Core components.")
 	}
 	if format == outputJSON && fix {
-		return usageError("structured doctor output is read-only", "Use the explicit control-plane.repair semantic operation or human doctor --fix.")
+		return usageError("structured doctor output is read-only", "Use the platform.local.repair operation or the appropriate platform doctor command with --fix.")
 	}
 	target, err := effectiveTarget(ctx)
 	if err != nil {
@@ -66,7 +66,7 @@ func doctorCommand(ctx context.Context, args []string, out, errOut io.Writer) er
 	}
 	if format == outputJSON {
 		if fix {
-			return usageError("structured doctor output is read-only", "Use the explicit control-plane.repair semantic operation or human doctor --fix.")
+			return usageError("structured doctor output is read-only", "Use the platform.local.repair operation or the appropriate platform doctor command with --fix.")
 		}
 		result, err := inspectControlPlaneDoctor(ctx)
 		if err != nil {
@@ -95,9 +95,9 @@ func doctorCommand(ctx context.Context, args []string, out, errOut io.Writer) er
 	if !fix {
 		fmt.Fprintln(out, "\nNext:")
 		if hasAutoFixableDoctorFinding(findings) {
-			fmt.Fprintln(out, "  baha doctor --fix")
+			fmt.Fprintln(out, "  baha platform local doctor --fix")
 		}
-		fmt.Fprintln(out, "  baha doctor --json")
+		fmt.Fprintln(out, "  baha platform local doctor --json")
 		fmt.Fprintf(out, "\nDEGRADED · %d problem(s) require attention\n", len(findings))
 		return cli.Presented(errors.New("one or more checks failed"))
 	}
@@ -105,14 +105,14 @@ func doctorCommand(ctx context.Context, args []string, out, errOut io.Writer) er
 	if hasAutoFixableDoctorFinding(findings) {
 		if !approved {
 			if noInput(ctx) || !readerIsTerminal(os.Stdin) {
-				return usageError("doctor --fix requires explicit consent before modifying the Core", "Review the findings and run baha doctor --fix --yes. Only existing runtime components will be reconverged.")
+				return usageError("doctor --fix requires explicit consent before modifying the Core", "Review the findings and run baha platform local doctor --fix --yes. Only existing runtime components will be reconverged.")
 			}
 			approved, err = confirmDoctorRepair(os.Stdin, errOut)
 			if err != nil {
 				return err
 			}
 			if !approved {
-				return usageError("Core repair cancelled; no changes made", "Review the Doctor findings or run 'baha doctor --fix --yes' when ready.")
+				return usageError("Core repair cancelled; no changes made", "Review the Doctor findings or run 'baha platform local doctor --fix --yes' when ready.")
 			}
 		}
 		term.Section("Repair")
@@ -135,7 +135,7 @@ func doctorCommand(ctx context.Context, args []string, out, errOut io.Writer) er
 	renderDoctorFindings(term, remaining)
 	fmt.Fprintln(out, "\nNext:")
 	fmt.Fprintln(out, "  Resolve the remaining problems above.")
-	fmt.Fprintln(out, "  baha doctor --json")
+	fmt.Fprintln(out, "  baha platform local doctor --json")
 	fmt.Fprintf(out, "\nDEGRADED · %d problem(s) still require attention\n", len(remaining))
 	return cli.Presented(errors.New("one or more checks still require action"))
 }
@@ -160,21 +160,21 @@ func remoteCoreDoctorCommand(ctx context.Context, target deployment.ResolvedTarg
 		if result.UpdateCommand != "" {
 			fmt.Fprintf(out, "  %s\n", result.UpdateCommand)
 		}
-		fmt.Fprintln(out, "  baha doctor --fix")
-		fmt.Fprintln(out, "  baha doctor --json")
+		fmt.Fprintln(out, "  baha platform remote doctor --fix")
+		fmt.Fprintln(out, "  baha platform remote doctor --json")
 		fmt.Fprintln(out, "\nDEGRADED · remote Core checks require attention")
 		return cli.Presented(errors.New("one or more remote Core checks failed"))
 	}
 	if !approved {
 		if noInput(ctx) || !readerIsTerminal(os.Stdin) {
-			return usageError("remote Core repair requires explicit consent", "Review the remote doctor checks and run baha doctor --fix --yes to reconverge existing Core components.")
+			return usageError("remote Core repair requires explicit consent", "Review the remote doctor checks and run baha platform remote doctor --fix --yes to reconverge existing Core components.")
 		}
 		approved, err = confirmDoctorRepair(os.Stdin, errOut)
 		if err != nil {
 			return err
 		}
 		if !approved {
-			return usageError("remote Core repair cancelled; no changes made", "Review the Doctor checks or run baha doctor --fix --yes when ready.")
+			return usageError("remote Core repair cancelled; no changes made", "Review the Doctor checks or run baha platform remote doctor --fix --yes when ready.")
 		}
 	}
 	term.Section("Repair")
@@ -252,17 +252,17 @@ func classifyDoctorFindings(checks []health.Check) []doctorFinding {
 		switch check.Name {
 		case "target-selection":
 			finding.Class = doctorNeedsInput
-			finding.Action = "run baha target list, then baha target activate NAME"
+			finding.Action = "run baha target list, then baha context use NAME"
 		case "selected-runtime":
-			finding.Action = "start or configure the selected runtime; rerun baha doctor"
+			finding.Action = "start or configure the selected runtime; rerun baha platform local doctor"
 		case "target-access":
 			finding.Class = doctorNeedsInput
-			finding.Action = "reconnect the authenticated remote Target and rerun baha doctor"
+			finding.Action = "reconnect the authenticated remote Target and rerun baha platform remote doctor"
 		case "host-trust-ownership":
 			finding.Class = doctorManualAction
-			finding.Action = "inspect the host-trust ownership state; do not delete or overwrite unverified records. If ownership is valid, use 'baha trust uninstall --yes' for explicit cleanup."
+			finding.Action = "inspect the host-trust ownership state; do not delete or overwrite unverified records. If ownership is valid, use 'baha system trust uninstall --yes' for explicit cleanup."
 		case "container-runtime":
-			finding.Action = "start or install Docker/Podman, then rerun 'baha doctor'"
+			finding.Action = "start or install Docker/Podman, then rerun 'baha platform local doctor'"
 		case "compose":
 			finding.Action = "enable the Compose integration for Docker"
 		case "quadlet":
@@ -279,10 +279,10 @@ func classifyDoctorFindings(checks []health.Check) []doctorFinding {
 				finding.Action = "reconverge the existing BaseHarbor control-plane runtime"
 			case strings.Contains(check.Message, "not initialized"):
 				finding.Class = doctorNeedsInput
-				finding.Action = "run 'baha openbao bootstrap --recovery-file PATH' with an operator-selected recovery path"
+				finding.Action = "run 'baha platform secrets bootstrap --recovery-file PATH' with an operator-selected recovery path"
 			case strings.Contains(check.Message, "sealed"):
 				finding.Class = doctorNeedsInput
-				finding.Action = "run 'baha openbao unseal --recovery-file PATH' with the operator-held recovery file"
+				finding.Action = "run 'baha platform secrets unseal --recovery-file PATH' with the operator-held recovery file"
 			default:
 				finding.Action = "inspect OpenBao health before making any security-sensitive change"
 			}
@@ -356,7 +356,7 @@ func appendHostTrustOwnershipDoctor(checks []health.Check) []health.Check {
 	if len(records) == 0 {
 		return append(checks, health.Check{Name: "host-trust-ownership", OK: true, Message: "no BaseHarbor-owned host CA anchors"})
 	}
-	return append(checks, health.Check{Name: "host-trust-ownership", OK: true, Message: fmt.Sprintf("%d recorded BaseHarbor-owned CA anchor(s); inspect with 'baha trust status', remove explicitly with 'baha trust uninstall'", len(records))})
+	return append(checks, health.Check{Name: "host-trust-ownership", OK: true, Message: fmt.Sprintf("%d recorded BaseHarbor-owned CA anchor(s); inspect with 'baha system trust status', remove explicitly with 'baha system trust uninstall'", len(records))})
 }
 
 func confirmDoctorRepair(in io.Reader, out io.Writer) (bool, error) {

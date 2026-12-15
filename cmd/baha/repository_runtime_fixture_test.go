@@ -377,7 +377,7 @@ func TestRepositoryFixtureApplyUsesActualFreshAuthorityAndDoesNotRefreshStalePla
 	ambient := &application.ProviderChangeConsent{PlanID: "ambient", First: true, Second: true, DeleteData: true}
 	for _, drift := range []bool{false, true} {
 		calls := 0
-		err := runRepositoryFixtureApplyCall(withProviderChangeConsent(t.Context(), ambient), []string{"app", "apply"}, func(ctx context.Context) error {
+		err := runRepositoryFixtureApplyCall(withProviderChangeConsent(t.Context(), ambient), []string{"app", "up"}, func(ctx context.Context) error {
 			calls++
 			ack, err := invocationProviderChangeConsent(ctx)
 			if err != nil {
@@ -428,7 +428,7 @@ func TestRepositoryFixtureApplyRejectsUnknownInvalidDestructiveAndWrongOperation
 		providerImpactConsentError(destructive, &application.ProviderChangeError{Code: "impact-confirmation-required"}),
 	} {
 		calls := 0
-		err := runRepositoryFixtureApplyCall(t.Context(), []string{"app", "apply"}, func(context.Context) error {
+		err := runRepositoryFixtureApplyCall(t.Context(), []string{"app", "up"}, func(context.Context) error {
 			calls++
 			return original
 		})
@@ -439,7 +439,7 @@ func TestRepositoryFixtureApplyRejectsUnknownInvalidDestructiveAndWrongOperation
 			t.Fatal("unrelated native failure was replaced")
 		}
 	}
-	for _, command := range [][]string{{"app", "destroy", "--yes"}, {"app", "restore"}, {"app", "apply", "--delete-data"}} {
+	for _, command := range [][]string{{"app", "setup", "destroy", "--yes"}, {"app", "data", "restore"}, {"app", "up", "--delete-data"}} {
 		err := runRepositoryFixtureApplyCall(t.Context(), command, func(context.Context) error {
 			t.Fatal("different operation reached apply fixture acknowledgement")
 			return nil
@@ -508,7 +508,7 @@ func TestRepositoryFixtureStateAllowsOnlyIdentityMetadata(t *testing.T) {
 	ctx := t.Context()
 	// Exercise the actual authoring command, including InitializeIdentity and
 	// Store.Sync/ensureStateGitIgnore, instead of a reduced resolver-only setup.
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "plain", "--sql", "--cache"}, io.Discard, io.Discard); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "plain", "--sql", "--cache"}, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	selection, err := application.ResolveRepositoryEnvironment(root, "")
@@ -655,7 +655,7 @@ func TestRepositoryFixtureApplyReResolvesUnallocatedSQLCacheProposal(t *testing.
 		t.Fatal(err)
 	}
 	var identities []string
-	err := runRepositoryFixtureApplyCall(testOperatorContext(t.Context()), []string{"app", "apply"}, func(ctx context.Context) error {
+	err := runRepositoryFixtureApplyCall(testOperatorContext(t.Context()), []string{"app", "up"}, func(ctx context.Context) error {
 		resolved, err := resolveApplication(ctx, application.Store{}, nil, "apply")
 		if err != nil {
 			return err
@@ -697,7 +697,7 @@ func TestRepositoryFixtureStaleDiagnosticPreservesCauseAndOnlyHashIdentifiers(t 
 			rejected.Impacts = []application.ProviderImpact{{Notices: []string{"secret-material-never-render"}}}
 			cause := providerImpactConsentError(rejected, &application.ProviderChangeError{Code: "stale-impact-consent"})
 			calls := 0
-			err := runRepositoryFixtureApplyCall(t.Context(), []string{"app", "apply"}, func(context.Context) error {
+			err := runRepositoryFixtureApplyCall(t.Context(), []string{"app", "up"}, func(context.Context) error {
 				calls++
 				if calls == 1 {
 					return providerImpactConsentError(plan, &application.ProviderChangeError{Code: "impact-confirmation-required"})

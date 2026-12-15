@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"path/filepath"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -172,7 +171,7 @@ func executeHTTPAppNew(
 		return nil, machine.NewError(machine.ErrorValidationFailed, "Application name is required.", "Provide context.application or input.name.", false)
 	}
 
-	root, err := resolveHTTPNewApplicationRoot(name, input)
+	root, err := resolveNewApplicationRoot(name, input.Directory)
 	if err != nil {
 		return nil, err
 	}
@@ -221,23 +220,6 @@ func executeHTTPAppNew(
 		Files:           result.FilePaths,
 		Validation:      result.Validation,
 	}, nil
-}
-
-func resolveHTTPNewApplicationRoot(name string, input machineAppNewInput) (string, error) {
-	if strings.TrimSpace(input.Path) != "" {
-		if strings.TrimSpace(input.Directory) != "" {
-			return "", machine.NewError(machine.ErrorValidationFailed, "path and directory cannot be combined.", "Use directory for new clients.", false)
-		}
-		root, err := expandUserPath(input.Path)
-		if err != nil {
-			return "", err
-		}
-		if filepath.IsAbs(root) {
-			return root, nil
-		}
-		return filepath.Abs(root)
-	}
-	return resolveNewApplicationRoot(name, input.Directory)
 }
 
 func resolveHTTPDevelopmentSelection(input machineAppNewInput, registry development.Registry) (string, *development.StackProfile, error) {

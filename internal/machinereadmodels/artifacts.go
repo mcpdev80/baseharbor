@@ -22,7 +22,7 @@ func fullPage(total int) apierror.Pagination {
 	return apierror.Pagination{Page: apierror.FirstPage, PageSize: total, Total: total, TotalPages: apierror.FirstPage}
 }
 
-// RuntimeListResult is the machine read-model envelope for runtime.list: the
+// RuntimeListResult is the machine read-model envelope for platform.runtime.list: the
 // same pagination contract object every navigation list result carries, next
 // to the provider-neutral resource collection.
 type RuntimeListResult struct {
@@ -39,7 +39,7 @@ func Examples() []Example {
 	now := time.Date(2026, 10, 6, 0, 0, 0, 0, time.UTC)
 	exit := 0
 	scope := machine.OperationContext{Environment: "prod", Target: "synthetic-target", Resource: "synthetic-container"}
-	return []Example{
+	examples := []Example{
 		{"app.list", machine.ApplicationListResult{Pagination: fullPage(1), ContractVersion: "v1", Deployments: []machine.DeploymentSummary{{ContractVersion: "v1", DeploymentID: "synthetic-deployment", ApplicationID: "synthetic-application", Target: "synthetic-target", Application: "synthetic-demo", Environment: "prod", RuntimeProvider: "podman", State: "running", Ready: true, SourceKind: "repository", SourceAvailable: true}}}},
 		{"app.versions", ApplicationVersionsResult{ContractVersion: ReleaseViewContractVersion, Releases: []VersionView{{ContractVersion: ReleaseViewContractVersion, Identity: ViewIdentity{Target: "synthetic-target", Application: "synthetic-demo", Environment: "prod", SourceKind: "repository"}, Source: ViewSourceState{Available: true}, Stages: ViewStages{
 			Wanted:   &ViewStageCell{Kind: deployment.ReferenceIntended, Reference: "sha256:synthetic-intended", ObservedAt: now},
@@ -59,6 +59,10 @@ func Examples() []Example {
 		{"terminal.input", machine.TerminalInput{ContractVersion: "v1", Sequence: 1, Kind: "input", Data: []byte("synthetic input\r")}},
 		{"terminal.input", machine.TerminalInput{ContractVersion: "v1", Sequence: 2, Kind: "resize", Rows: 24, Columns: 80}},
 	}
+	for i := range examples {
+		examples[i].Operation = machine.PublicOperationID(examples[i].Operation)
+	}
+	return examples
 }
 
 func Golden() ([]byte, error) {
@@ -95,7 +99,7 @@ func Schema() ([]byte, error) {
 		if err := json.Unmarshal(raw, &definition); err != nil {
 			return nil, err
 		}
-		definitions[operation] = definition
+		definitions[machine.PublicOperationID(operation)] = definition
 	}
 	return json.MarshalIndent(map[string]any{"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": SchemaID, "description": "Core result shapes derived from the semantic Go types. Native observations do not imply health or authorization.", "$defs": definitions}, "", "  ")
 }

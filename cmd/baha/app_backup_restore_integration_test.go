@@ -95,7 +95,7 @@ services:
 	var output bytes.Buffer
 	if err := runBackupFixtureWithConsent(ctx, "apply", func(callCtx context.Context) error {
 		output.Reset()
-		args := []string{"app", "apply"}
+		args := []string{"app", "up"}
 		if digest := candidateConsentOverride(callCtx); digest != "" {
 			args = append(args, "--confirm-candidate", digest)
 		}
@@ -141,7 +141,7 @@ services:
 	}
 	backupPath := filepath.Join(runtimeRoot, "backup-cli.bhbackup")
 	output.Reset()
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "backup", "--password-file", passwordPath, "--output", backupPath}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "data", "backup", "--password-file", passwordPath, "--output", backupPath}, &output, &output); err != nil {
 		t.Fatalf("app backup: %v\n%s", err, output.String())
 	}
 	metadata, err := resolved.Store.LastBackup(m.Name)
@@ -166,14 +166,14 @@ services:
 	output.Reset()
 	if err := runBackupFixtureWithConsent(ctx, "destroy", func(callCtx context.Context) error {
 		output.Reset()
-		return runWithIOAsTestOperator(callCtx, []string{"app", "destroy", "--yes"}, &output, &output)
+		return runWithIOAsTestOperator(callCtx, []string{"app", "setup", "destroy", "--yes"}, &output, &output)
 	}); err != nil {
 		t.Fatalf("app destroy: %v\n%s", err, output.String())
 	}
 	output.Reset()
 	if err := runBackupFixtureWithConsent(ctx, "restore", func(callCtx context.Context) error {
 		output.Reset()
-		return runWithIOAsTestOperator(callCtx, []string{"app", "restore", backupPath, "--password-file", passwordPath}, &output, &output)
+		return runWithIOAsTestOperator(callCtx, []string{"app", "data", "restore", backupPath, "--password-file", passwordPath}, &output, &output)
 	}); err != nil {
 		t.Fatalf("app restore: %v\n%s", err, output.String())
 	}

@@ -7,32 +7,32 @@ Use BaseHarbor to run an existing application or create a new one. You need the 
 Open a supported application repository and run:
 
 ```bash
-baha inspect .
-baha init
-baha plan
-baha up
-baha status
+baha app setup inspect .
+baha app setup init
+baha app plan
+baha app up
+baha app status
 ```
 
 `inspect` shows detected workloads without changing files. `init` creates the portable application contract and asks only for decisions it cannot make safely. `plan` previews the deployment; `up` applies it. `status` shows the result and application URL.
 
-To diagnose a problem, run `baha doctor`. To stop the application's workload without deleting persistent data, run `baha down`. Run `baha up` to start it again.
+To diagnose a problem, run `baha app doctor`. To stop the application's workload without deleting persistent data, run `baha app down`. Run `baha app up` to start it again.
 
-For unambiguous repositories, automation can use `baha init --quick`. Ambiguous sources require an explicit choice.
+For unambiguous repositories, automation can use `baha app setup init --quick`. Ambiguous sources require an explicit choice.
 
 ## Create a new application
 
 From a directory that does not contain `orders-api`:
 
 ```bash
-baha new application orders-api --stack go --http --sql
+baha app setup new orders-api --stack go --http --sql
 cd orders-api
-baha plan
-baha up -e dev
-baha status
+baha app plan
+baha app up -e dev
+baha app status
 ```
 
-This creates a Go HTTP example with PostgreSQL requirements. Open the HTTPS URL shown by `baha status` and request `/healthz`. Docker and rootless Podman may use different ports.
+This creates a Go HTTP example with PostgreSQL requirements. Open the HTTPS URL shown by `baha app status` and request `/healthz`. Docker and rootless Podman may use different ports.
 
 ## What happens on the first run?
 

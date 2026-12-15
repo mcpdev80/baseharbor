@@ -86,7 +86,7 @@ An application must remain able to operate without BaseHarbor by using its own s
 
 Applications must not require:
 
-- `baha login`
+- `baha access login`
 - a BaseHarbor runtime token solely to use their normal application functionality
 - a mandatory BaseHarbor SDK
 - a proprietary BaseHarbor protocol for PostgreSQL, Redis/Valkey, HTTP, OIDC or AI provider traffic

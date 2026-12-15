@@ -26,7 +26,7 @@ type RegistryConflictError struct {
 func (e *RegistryConflictError) Error() string {
 	parts := make([]string, 0, len(e.DeploymentIDs))
 	for _, id := range e.DeploymentIDs {
-		parts = append(parts, "'baha app destroy --uuid "+id+" --yes'")
+		parts = append(parts, "'baha app setup destroy --uuid "+id+" --yes'")
 	}
 	return ErrRegistryConflict.Error() +
 		": multiple deployments claim application_id " + e.Key.ApplicationID +
@@ -50,7 +50,7 @@ func IsRegistryConflict(err error) bool {
 // registry-conflict error so the command surface can name every record that
 // must be retired by --uuid during recovery (0427-175). It reads the
 // structured type through errors.As and falls back to the canonical message
-// tail after "repair: baha app destroy --uuid ", so it works across every
+// tail after "repair: baha app setup destroy --uuid ", so it works across every
 // wrapping the machine layer performs.
 func RegistryConflictIDs(err error) []string {
 	if err == nil {

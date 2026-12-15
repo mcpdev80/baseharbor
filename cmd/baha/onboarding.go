@@ -198,7 +198,7 @@ func boundManagementConnectionIdentity(ctx context.Context, target string) (stri
 	if err != nil {
 		return "", machine.NewError(machine.ErrorConflict,
 			fmt.Sprintf("target %q has no verified BaseHarbor installation: %v", target, err),
-			"Verify the BaseHarbor Core for this Target with `baha up --control-plane-only` so its management connection is reachable, or select the correct Target, then re-run onboarding.", false)
+			"Verify the BaseHarbor Core for this Target with `baha platform local up` so its management connection is reachable, or select the correct Target, then re-run onboarding.", false)
 	}
 	selection := coreinstallation.ConnectionSelection{
 		InstallationID: state.ID,
@@ -307,7 +307,7 @@ func repositoryRegistrationDiscoverable() bool {
 
 // attachExistingApplication attaches the application that is already
 // registered at the installation through the single semantic registration
-// path (baha app init / app.adopt). It registers no duplicate services.
+// path (baha app setup init / app.adopt). It registers no duplicate services.
 func attachExistingApplication(ctx context.Context) error {
 	var quiet strings.Builder
 	ctx = withLocalInvocation(ctx, "cli")

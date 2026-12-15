@@ -65,7 +65,7 @@ func TestSecondSameHostCoreNativeConflictInCI(t *testing.T) {
 	second := "w169-second-core-" + bootstrapTargetSuffix()
 	var registration bytes.Buffer
 	if err := runWithIOAsTestOperator(ctx, []string{
-		"target", "create", second,
+		"target", "new", second,
 		"--runtime-provider", kind,
 		"--access", "local",
 		"--access-provider", "local",
@@ -90,7 +90,7 @@ func TestSecondSameHostCoreNativeConflictInCI(t *testing.T) {
 	}
 
 	var output bytes.Buffer
-	err = runWithIOAsTestOperator(ctx, []string{"up", "--control-plane-only", "--yes"}, &output, &output)
+	err = runWithIOAsTestOperator(ctx, []string{"platform", "local", "up", "--yes"}, &output, &output)
 	var typed *bhruntime.SharedCoreOwnerConflict
 	if !errors.As(err, &typed) {
 		t.Fatalf("second same-engine Core start did not fail closed with typed conflict: err=%v output=%s", err, output.String())

@@ -16,7 +16,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/tenancy"
 )
 
-// Card 0428-247 (Owner decision 2026-11-25): `baha target create` is a
+// Card 0428-247 (Owner decision 2026-11-25): `baha target new` is a
 // mutating operation and reaches the shared managed-operator authorization
 // boundary (createTargetDefinition → authorizeTargetCreation →
 // authorizeMCPOperation with "target.create"). The shared guard itself stays
@@ -55,8 +55,8 @@ func TestCLITargetCreateUsesManagedOperatorBoundary(t *testing.T) {
 	// Target creation is authorized by its existing managed-operator boundary,
 	// not by the local runtime grant intended for application workloads.
 	for _, args := range [][]string{
-		{"target", "create", "mcp-static", "--provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default", "--default"},
-		{"target", "create", "seam-dev", "--runtime-provider", "docker", "--access", "local", "--reference", "local"},
+		{"target", "new", "mcp-static", "--runtime-provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default", "--default"},
+		{"target", "new", "seam-dev", "--runtime-provider", "docker", "--access", "local", "--reference", "local"},
 	} {
 		if got := cliLocalWorkloadOperation(args); got != "" {
 			t.Fatalf("cliLocalWorkloadOperation(%v) = %q, want no local-workload scope", args, got)
@@ -75,11 +75,11 @@ func TestCLITargetCreateUsesManagedOperatorBoundary(t *testing.T) {
 		{"target", "list"},
 		{"target", "show", "docker-dev"},
 		{"target", "policy"},
-		{"target", "delete", "docker-dev"},
-		{"target", "activate", "docker-dev"},
-		{"target", "create"},
+		{"target", "remove", "docker-dev"},
+		{"context", "use", "docker-dev"},
+		{"target", "new"},
 		{"target"},
-		{"version"},
+		{"system", "version"},
 	} {
 		if got := cliLocalWorkloadOperation(args); got != "" {
 			t.Fatalf("cliLocalWorkloadOperation(%v) = %q, want no local-workload scope", args, got)
@@ -108,7 +108,7 @@ func TestTargetCreateCommandEntrypointDeniesUnauthenticatedCaller(t *testing.T) 
 	if err := persistOperatorAuthBoundary(target.Name, "dev", operatorauth.Config{Provider: "external-oidc", Issuer: "https://issuer.invalid.test", ClientID: "w608-missing"}); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"target", "create", "w608-denied", "--provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}
+	args := []string{"target", "new", "w608-denied", "--runtime-provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}
 	var out bytes.Buffer
 	err := runWithIO(machineNoninteractiveContext(t.Context()), args, &out, &out)
 	if err == nil {
@@ -145,7 +145,7 @@ func loginTargetCreateOperator(t *testing.T) {
 	ctx, cancel := context.WithTimeout(machineNoninteractiveContext(t.Context()), 15*time.Second)
 	defer cancel()
 	var loginOut bytes.Buffer
-	args := []string{"login", "-e", "dev", "--no-browser", "--auth-code-file", authCodePath}
+	args := []string{"access", "login", "-e", "dev", "--no-browser", "--auth-code-file", authCodePath}
 	if err := runWithIO(ctx, args, &loginOut, &loginOut); err != nil {
 		t.Fatalf("headless operator login failed at the CLI boundary: %v\n%s", err, loginOut.String())
 	}
@@ -190,7 +190,7 @@ func TestTargetCreateEntrypointAuthorizesOperatorThroughVerifiedSession(t *testi
 	loginTargetCreateOperator(t)
 
 	ctx := targetCreateSessionContext(t, operatorauth.ReadGrantingMembershipProvider{})
-	args := []string{"target", "create", "w608-session-authored", "--provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default"}
+	args := []string{"target", "new", "w608-session-authored", "--runtime-provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default"}
 	var out bytes.Buffer
 	if err := runWithIO(ctx, args, &out, &out); err != nil {
 		t.Fatalf("session-authenticated operator target create failed at the command boundary: %v\n%s", err, out.String())
@@ -248,7 +248,7 @@ func TestTargetCreateEntrypointDeniesAuthenticatedOperatorWithoutMembership(t *t
 	loginTargetCreateOperator(t)
 
 	ctx := targetCreateSessionContext(t, unboundOperatorMembershipProvider{})
-	args := []string{"target", "create", "w608-unbound-denied", "--provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default"}
+	args := []string{"target", "new", "w608-unbound-denied", "--runtime-provider", "docker", "--access", "local-docker", "--reference", "local", "--scope", "default"}
 	var out bytes.Buffer
 	err := runWithIO(ctx, args, &out, &out)
 	if err == nil {

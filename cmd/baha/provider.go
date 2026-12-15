@@ -32,8 +32,11 @@ func providerInitCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "init",
 		Summary: "Create a minimal Capability Provider authoring skeleton",
-		Usage:   "baha provider init ID [--path DIR] [-o json|--output json]",
+		Usage:   "baha platform provider author init ID [--path DIR] [-o json|--output json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
+			if len(args) == 0 {
+				return guidedCreateProvider(ctx, out, errOut)
+			}
 			id, root, format, err := parseProviderInitArgs(args)
 			if err != nil {
 				return err
@@ -49,7 +52,7 @@ func providerInitCommand() *cli.Command {
 			for _, file := range result.Files {
 				fmt.Fprintf(out, "  %s\n", file)
 			}
-			fmt.Fprintln(out, "Next: baha provider test "+result.Root)
+			fmt.Fprintln(out, "Next: baha platform provider author test "+result.Root)
 			return nil
 		},
 	}
@@ -59,7 +62,7 @@ func providerTestCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "test",
 		Summary: "Run provider contract conformance checks",
-		Usage:   "baha provider test [PATH] [-o json|--output json]",
+		Usage:   "baha platform provider author test [PATH] [-o json|--output json]",
 		Long:    "Loads provider.yaml and runs the existing transport-independent provider contract conformance checks. Runtime lifecycle conformance extends the same report model.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "provider test")
@@ -67,7 +70,7 @@ func providerTestCommand() *cli.Command {
 				return err
 			}
 			if len(filtered) > 1 {
-				return usageError("baha provider test accepts at most one PATH", "Example: baha provider test .")
+				return usageError("baha platform provider author test accepts at most one PATH", "Example: baha platform provider author test .")
 			}
 			root := "."
 			if len(filtered) == 1 {
@@ -115,10 +118,10 @@ func parseProviderInitArgs(args []string) (string, string, cliOutputFormat, erro
 		case strings.HasPrefix(arg, "--path="):
 			root = strings.TrimPrefix(arg, "--path=")
 		case strings.HasPrefix(arg, "-"):
-			return "", "", "", usageError("unknown provider init option "+arg, "Run 'baha provider init --help' for usage.")
+			return "", "", "", usageError("unknown provider init option "+arg, "Run 'baha platform provider author init --help' for usage.")
 		default:
 			if id != "" {
-				return "", "", "", usageError("baha provider init accepts one provider ID", "Example: baha provider init example/postgresql")
+				return "", "", "", usageError("baha platform provider author init accepts one provider ID", "Example: baha platform provider author init example/postgresql")
 			}
 			id = arg
 		}

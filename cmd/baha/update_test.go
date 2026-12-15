@@ -138,37 +138,30 @@ func TestCompareReleaseVersions(t *testing.T) {
 }
 
 func TestSelfUpdateCommandIsDiscoverableAndMutationRequiresConfirmation(t *testing.T) {
-	root := rootCommand()
-	var updateFound bool
-	for _, child := range root.Children {
-		if child.Name != "update" {
-			continue
-		}
-		updateFound = true
-		if child.Usage != "baha update [--check] [--yes] [--channel stable|rc | --version VERSION] [--recover]" {
-			t.Fatalf("unexpected update usage: %s", child.Usage)
-		}
-
-		server := newReleaseTestServer(t, func(w http.ResponseWriter, r *http.Request) {
-			writeReleaseTestJSON(t, w, testRelease("v0.3.0", false))
-		})
-		defer server.Close()
-		withReleaseTestServer(t, server)
-		oldVersion := version
-		version = "0.2.0"
-		t.Cleanup(func() { version = oldVersion })
-
-		var out strings.Builder
-		err := child.Run(context.Background(), nil, &out, &out)
-		if err == nil || !strings.Contains(err.Error(), "requires explicit confirmation") {
-			t.Fatalf("expected explicit confirmation error, got %v", err)
-		}
-		if !strings.Contains(out.String(), "Available version: 0.3.0") || !strings.Contains(out.String(), "No changes were made.") {
-			t.Fatalf("expected mutation preflight output, got %q", out.String())
-		}
+	child := registeredCLICommand(rootCommand(), []string{"system", "update"})
+	if child == nil || child.Run == nil {
+		t.Fatal("canonical system update command not discoverable")
 	}
-	if !updateFound {
-		t.Fatal("root update command not discoverable")
+	if child.Usage != "baha system update [--check] [--yes] [--channel stable|rc | --version VERSION] [--recover]" {
+		t.Fatalf("unexpected update usage: %s", child.Usage)
+	}
+
+	server := newReleaseTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		writeReleaseTestJSON(t, w, testRelease("v0.3.0", false))
+	})
+	defer server.Close()
+	withReleaseTestServer(t, server)
+	oldVersion := version
+	version = "0.2.0"
+	t.Cleanup(func() { version = oldVersion })
+
+	var out strings.Builder
+	err := child.Run(context.Background(), nil, &out, &out)
+	if err == nil || !strings.Contains(err.Error(), "requires explicit confirmation") {
+		t.Fatalf("expected explicit confirmation error, got %v", err)
+	}
+	if !strings.Contains(out.String(), "Available version: 0.3.0") || !strings.Contains(out.String(), "No changes were made.") {
+		t.Fatalf("expected mutation preflight output, got %q", out.String())
 	}
 }
 

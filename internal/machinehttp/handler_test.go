@@ -131,7 +131,7 @@ func TestExecutionProgressResultAndSSEAreStructuredAndSecretSafe(t *testing.T) {
 	}
 
 	body := strings.NewReader(`{
-		"operation_id":"status",
+		"operation_id":"app.status",
 		"context":{"application":"demo","environment":"prod","target":"prod-eu"},
 		"input":{"opaque":"` + secretMarker + `"}
 	}`)
@@ -301,7 +301,7 @@ func TestExecutionCannotBeReadByDifferentOperator(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body := strings.NewReader(`{"operation_id":"status","context":{"application":"demo","environment":"prod","target":"prod-eu"}}`)
+	body := strings.NewReader(`{"operation_id":"app.status","context":{"application":"demo","environment":"prod","target":"prod-eu"}}`)
 	create := withTestPrincipal(httptest.NewRequest(http.MethodPost, "/api/v1/machine/executions", body))
 	create.Header.Set("Idempotency-Key", "handler-cross-actor")
 	createRec := httptest.NewRecorder()
@@ -344,7 +344,7 @@ func TestInstallationDestroyReturnsTerminalReceiptAfterRemovingJournal(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := `{"operation_id":"installation.destroy","context":{"environment":"dev","target":"local"},"input":{"approval":true},"wait_for_terminal":true}`
+	body := `{"operation_id":"platform.destroy","context":{"environment":"dev","target":"local"},"input":{"approval":true},"wait_for_terminal":true}`
 	standard := withTestPrincipal(httptest.NewRequest(http.MethodPost, "/api/v1/machine/executions", strings.NewReader(strings.Replace(body, `,"wait_for_terminal":true`, "", 1))))
 	standard.Header.Set("Idempotency-Key", "destroy-without-terminal-mode")
 	standard = standard.WithContext(tenancy.WithContext(standard.Context(), &tenancy.Context{
@@ -369,7 +369,7 @@ func TestInstallationDestroyReturnsTerminalReceiptAfterRemovingJournal(t *testin
 	if err := json.Unmarshal(recorder.Body.Bytes(), &execution); err != nil {
 		t.Fatal(err)
 	}
-	if execution.OperationID != "installation.destroy" || execution.State != machine.ExecutionSucceeded || string(execution.Result) != `{"verified":true}` {
+	if execution.OperationID != "platform.destroy" || execution.State != machine.ExecutionSucceeded || string(execution.Result) != `{"verified":true}` {
 		t.Fatalf("terminal receipt=%#v", execution)
 	}
 	if _, err := os.Stat(stateRoot); !errors.Is(err, os.ErrNotExist) {

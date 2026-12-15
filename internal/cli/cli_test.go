@@ -12,12 +12,12 @@ import (
 )
 
 func TestNestedHelp(t *testing.T) {
-	root := &Command{Name: "baha", Usage: "baha <command>", Children: []*Command{{Name: "app", Summary: "Manage apps", Usage: "baha app <command>", Children: []*Command{{Name: "create", Summary: "Create app", Usage: "baha app create NAME"}}}}}
+	root := &Command{Name: "baha", Usage: "baha <command>", Children: []*Command{{Name: "app", Summary: "Manage apps", Usage: "baha app <command>", Children: []*Command{{Name: "create", Summary: "Create app", Usage: "baha app setup init NAME"}}}}}
 	var out bytes.Buffer
 	if err := root.Execute(context.Background(), []string{"app", "create", "--help"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
-	if got := out.String(); !strings.Contains(got, "baha app create NAME") || !strings.Contains(got, "Create app") {
+	if got := out.String(); !strings.Contains(got, "baha app setup init NAME") || !strings.Contains(got, "Create app") {
 		t.Fatalf("unexpected help output: %s", got)
 	}
 }

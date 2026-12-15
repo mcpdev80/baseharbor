@@ -263,9 +263,6 @@ func executeRemoteApplicationMaintenanceDestroy(ctx context.Context, resolved re
 		return err
 	}
 	args := append(options.applicationArgs(), "--yes")
-	if options.FullReset {
-		args = append(args, "--full-reset")
-	}
 	// Commit the durable window up front from the retained authority: the remote
 	// destroy deletes the deployment record the way a direct teardown does, so a
 	// commit after teardown would fail. Roll the window back if the owner did not
@@ -366,9 +363,6 @@ func runApplicationMaintenanceOperation(ctx context.Context, resolved resolvedAp
 			return err
 		}
 		args = append(args, "--yes")
-		if options.FullReset {
-			args = append(args, "--full-reset")
-		}
 		committed, err := commitApplicationMaintenanceWindowAuthority(ctx, resolved, authority, options.Operation, "")
 		if errors.Is(err, errMaintenanceOperationAlreadyRecorded) {
 			// The retained window already records this destroy: the durable

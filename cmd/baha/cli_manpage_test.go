@@ -71,7 +71,7 @@ Use the default masked view for application environment values when
 sharing diagnostics.
 .SH SEE ALSO
 .BR "baha help" ,
-.BR "baha agent describe"
+.BR "baha system agent describe"
 `
 
 func TestCLIManPageMatchesHelp(t *testing.T) {

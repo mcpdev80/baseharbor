@@ -82,7 +82,7 @@ func TestExtractLocalWorkloadPortsFailsClosedMirrorsRemote(t *testing.T) {
 	}
 }
 
-// TestAppApplyRunAcceptsWorkloadPort drives the real 'baha app apply' command
+// TestAppApplyRunAcceptsWorkloadPort drives the real 'baha app up' command
 // surface. The documented flag must no longer be rejected as an extra NAME;
 // the command may fail later at target/manifest resolution, but never with the
 // "accepts at most one NAME" symptom of the ignored-flag bug.
@@ -112,7 +112,7 @@ func TestUpRunAcceptsWorkloadPort(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	err := runWithIO(machineNoninteractiveContext(t.Context()),
-		[]string{"up", "--workload-port", "web=9090", "--plain"}, &out, &errOut)
+		[]string{"app", "up", "--workload-port", "web=9090", "--plain"}, &out, &errOut)
 	if err != nil && strings.Contains(err.Error(), "unknown option --workload-port") {
 		t.Fatalf("up still rejects --workload-port as unknown: %v", err)
 	}

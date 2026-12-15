@@ -123,7 +123,7 @@ func TestStatusNotAppliedRendersExpectedLifecycleState(t *testing.T) {
 	renderApplicationStatus(context.Background(), &out, &out, result)
 	got := out.String()
 
-	for _, wanted := range []string{"NOT APPLIED", "no BaseHarbor-managed application runtime state exists", "baha up", "baha app apply"} {
+	for _, wanted := range []string{"NOT APPLIED", "no BaseHarbor-managed application runtime state exists", "baha app up"} {
 		if !strings.Contains(got, wanted) {
 			t.Fatalf("not-applied status missing %q:\n%s", wanted, got)
 		}
@@ -135,7 +135,7 @@ func TestStatusNotAppliedRendersExpectedLifecycleState(t *testing.T) {
 
 // BF-04 regression: a degraded status (failed workload after a SIGKILL) must
 // surface an actionable next-step — rebuild with `baha up` or remove with
-// `baha app destroy` — rather than an opaque pointer to the verbose command.
+// `baha app setup destroy` — rather than an opaque pointer to the verbose command.
 func TestStatusDegradedRendersActionableRebuildHint(t *testing.T) {
 	result := application.StatusResult{
 		Application: "mailflow",
@@ -151,7 +151,7 @@ func TestStatusDegradedRendersActionableRebuildHint(t *testing.T) {
 	renderApplicationStatus(context.Background(), &out, &out, result)
 	got := out.String()
 
-	for _, wanted := range []string{"DEGRADED", "baha up", "baha app destroy"} {
+	for _, wanted := range []string{"DEGRADED", "baha app up", "baha app setup destroy"} {
 		if !strings.Contains(got, wanted) {
 			t.Fatalf("degraded status missing actionable hint %q:\n%s", wanted, got)
 		}

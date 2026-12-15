@@ -27,6 +27,7 @@ func TestEnsureFilesCreatesHardenedDirectedRelay(t *testing.T) {
 	}
 	text := string(data)
 	for _, want := range []string{
+		`command: ["platform", "local", "serve"]`,
 		"BASEHARBOR_CONNECTIVITY_RELAY_MODE",
 		"BASEHARBOR_RELAY_LISTEN_ADDR",
 		"BASEHARBOR_RELAY_TARGET_ADDR",

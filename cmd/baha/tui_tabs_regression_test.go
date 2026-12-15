@@ -68,7 +68,7 @@ func TestTUIAppTabsStayDistinct(t *testing.T) {
 
 func TestCoreTUIDoctorReusesFindingActions(t *testing.T) {
 	text := renderCoreTUIDoctor([]health.Check{{Name: "target-selection", OK: false, Message: "select a target"}})
-	for _, want := range []string{"FAILED", "target-selection", "baha target activate NAME"} {
+	for _, want := range []string{"FAILED", "target-selection", "baha context use NAME"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %s: %s", want, text)
 		}

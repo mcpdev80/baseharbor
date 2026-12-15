@@ -76,7 +76,7 @@ func TestRuntimeUpRequiresORASBeforeCoreBootstrap(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
 	var output bytes.Buffer
-	err := runtimeUpCommand(testOperatorContext(context.Background()), []string{"--yes"}, &output, &output)
+	err := runWithIO(testOperatorContext(context.Background()), []string{"platform", "local", "up", "--yes"}, &output, &output)
 	if err == nil || !strings.Contains(err.Error(), "ORAS is required before Core setup") {
 		t.Fatalf("baha up without ORAS error = %v", err)
 	}

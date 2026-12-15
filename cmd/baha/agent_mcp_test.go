@@ -19,7 +19,7 @@ import (
 
 func TestAgentDescribeJSON(t *testing.T) {
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"agent", "describe", "-o", "json"}, &out, &bytes.Buffer{}); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"system", "agent", "describe", "-o", "json"}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	var got agentDescription
@@ -164,15 +164,15 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		name string
 		args map[string]any
 	}{
-		{name: "baseharbor.target", args: map[string]any{}},
-		{name: "baseharbor.inspect", args: map[string]any{"path": root}},
-		{name: "baseharbor.plan", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.status", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.doctor", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.observe", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.evidence", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.policy.check", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.policy.explain", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.target.current", args: map[string]any{}},
+		{name: "baseharbor.app.setup.inspect", args: map[string]any{"path": root}},
+		{name: "baseharbor.app.plan", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.status", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.doctor", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.observe", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.evidence", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.policy.check", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.policy.explain", args: map[string]any{"name": manifest.Name}},
 	}
 	for _, tc := range calls {
 		t.Run(tc.name, func(t *testing.T) {
@@ -197,6 +197,26 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		})
 	}
 
+	t.Run("replaced tools and input fields are rejected", func(t *testing.T) {
+		oldTool, err := clientSession.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "baseharbor.apply", Arguments: map[string]any{},
+		})
+		if err == nil && (oldTool == nil || !oldTool.IsError) {
+			t.Fatal("retired baseharbor.apply tool accepted a call")
+		}
+		parent := t.TempDir()
+		path := filepath.Join(parent, "obsolete")
+		input := map[string]any{"name": "obsolete", "path": path}
+		oldInput, err := clientSession.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "baseharbor.app.setup.new", Arguments: input,
+		})
+		if err == nil && (oldInput == nil || !oldInput.IsError) {
+			t.Fatal("retired app setup path field was accepted")
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("obsolete input caused a filesystem change: %v", err)
+		}
+	})
 	t.Run("app new uses semantic greenfield flow for all reference adapters", func(t *testing.T) {
 		cases := []struct {
 			stack string
@@ -213,7 +233,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 				name := "agent-" + tc.stack
 				root := filepath.Join(parent, name)
 				result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
-					Name: "baseharbor.app.new",
+					Name: "baseharbor.app.setup.new",
 					Arguments: map[string]any{
 						"directory":    parent,
 						"name":         name,
@@ -263,7 +283,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 			t.Fatal(err)
 		}
 		result, err := unauthenticatedSession.CallTool(context.Background(), &mcp.CallToolParams{
-			Name:      "baseharbor.inspect",
+			Name:      "baseharbor.app.setup.inspect",
 			Arguments: map[string]any{"path": prodRoot},
 		})
 		if err != nil {
@@ -285,7 +305,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		parent := t.TempDir()
 		name := "managed-denied"
 		result, err := unauthenticatedSession.CallTool(context.Background(), &mcp.CallToolParams{
-			Name: "baseharbor.app.new",
+			Name: "baseharbor.app.setup.new",
 			Arguments: map[string]any{
 				"directory":   parent,
 				"name":        name,
@@ -313,7 +333,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 
 	t.Run("destroy requires explicit approval", func(t *testing.T) {
 		result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
-			Name:      "baseharbor.destroy",
+			Name:      "baseharbor.app.setup.destroy",
 			Arguments: map[string]any{"name": manifest.Name, "approval": false},
 		})
 		if err != nil {
@@ -333,7 +353,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 
 	t.Run("backup rejects inline-or-missing secret input before mutation", func(t *testing.T) {
 		result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
-			Name:      "baseharbor.backup",
+			Name:      "baseharbor.app.data.backup",
 			Arguments: map[string]any{"name": manifest.Name},
 		})
 		if err != nil {

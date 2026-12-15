@@ -83,7 +83,7 @@ func TestAmbiguousTargetProducesTypedError(t *testing.T) {
 	if !strings.Contains(err.Error(), "a, b") {
 		t.Fatalf("expected sorted choices in ambiguity error, got: %v", err)
 	}
-	if !strings.Contains(typed.Next, "baha target activate NAME") || !strings.Contains(typed.Next, "BASEHARBOR_TARGET=NAME") {
+	if !strings.Contains(typed.Next, "baha context use NAME") || !strings.Contains(typed.Next, "BASEHARBOR_TARGET=NAME") {
 		t.Fatalf("expected concrete persisted and per-command selection paths: %#v", typed)
 	}
 }

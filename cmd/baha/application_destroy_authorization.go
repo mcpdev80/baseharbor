@@ -319,7 +319,7 @@ func applicationDestructionAuthorizationError(plan applicationDestructionPlan, e
 	classified := applicationDestructionPlanError(plan, err)
 	var failure *machine.Error
 	if errors.As(classified, &failure) && failure.CauseCode == "impact-confirmation-required" {
-		failure.Next = "No changes were made. Run baha app destroy NAME --yes in an interactive terminal, review the short plan and confirm once."
+		failure.Next = "No changes were made. Run baha app setup destroy NAME --yes in an interactive terminal, review the short plan and confirm once."
 	}
 	return classified
 }

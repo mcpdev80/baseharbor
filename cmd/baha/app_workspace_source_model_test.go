@@ -33,7 +33,7 @@ func runWorkspaceSourceModelCLI(t *testing.T, args ...string) (bytes.Buffer, byt
 func runWorkspaceSourceModelCLIContext(t *testing.T, ctx context.Context, args ...string) (bytes.Buffer, bytes.Buffer, error) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	err := runWithIOAsTestOperator(ctx, append([]string{"app", "workspace"}, args...), &out, &errOut)
+	err := runWithIOAsTestOperator(ctx, append([]string{"app", "source"}, args...), &out, &errOut)
 	return out, errOut, err
 }
 
@@ -133,7 +133,7 @@ func TestWorkspaceSourceModelWritesRequireUpdatePermission(t *testing.T) {
 func TestWorkspaceSourceAddMissingIdentityValueReturnsUsageError(t *testing.T) {
 	for _, option := range []string{"--source", "--local", "--oci"} {
 		t.Run(option, func(t *testing.T) {
-			_, _, err := runWorkspaceSourceModelCLI(t, "source", "add", option)
+			_, _, err := runWorkspaceSourceModelCLI(t, "add", option)
 			if err == nil {
 				t.Fatalf("source add %s without a value succeeded", option)
 			}
@@ -210,7 +210,7 @@ func TestWorkspaceSourceAddAndRemoveDetachSafely(t *testing.T) {
 	if err := os.MkdirAll(legacy, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out, errOut, err := runWorkspaceSourceModelCLI(t, "source", "add", "--manifest", manifest, "--local", "legacy="+legacy, "-o", "json")
+	out, errOut, err := runWorkspaceSourceModelCLI(t, "add", "--manifest", manifest, "--local", "legacy="+legacy, "-o", "json")
 	if err != nil {
 		t.Fatalf("source add failed: %v\n%s\n%s", err, out.String(), errOut.String())
 	}
@@ -230,13 +230,13 @@ func TestWorkspaceSourceAddAndRemoveDetachSafely(t *testing.T) {
 	}
 
 	// Removing a still-referenced source lists its ownership and changes nothing.
-	if _, errOut, err := runWorkspaceSourceModelCLI(t, "source", "remove", "api-src", "--manifest", manifest, "--keep-components"); err == nil {
+	if _, errOut, err := runWorkspaceSourceModelCLI(t, "remove", "api-src", "--manifest", manifest, "--keep-components"); err == nil {
 		t.Fatal("removing a referenced source succeeded with --keep-components")
 	} else if !strings.Contains(errOut.String()+err.Error(), "api") {
 		t.Fatalf("referenced-source error lacks component names: %v (%s)", err, errOut.String())
 	}
 
-	out, errOut, err = runWorkspaceSourceModelCLI(t, "source", "remove", "api-src", "--manifest", manifest, "-o", "json")
+	out, errOut, err = runWorkspaceSourceModelCLI(t, "remove", "api-src", "--manifest", manifest, "-o", "json")
 	if err != nil {
 		t.Fatalf("source remove failed: %v\n%s\n%s", err, out.String(), errOut.String())
 	}
@@ -249,7 +249,7 @@ func TestWorkspaceSourceAddAndRemoveDetachSafely(t *testing.T) {
 	}
 
 	// The last remaining source cannot be removed.
-	if _, _, err := runWorkspaceSourceModelCLI(t, "source", "remove", "legacy", "--manifest", manifest); err == nil {
+	if _, _, err := runWorkspaceSourceModelCLI(t, "remove", "legacy", "--manifest", manifest); err == nil {
 		t.Fatal("removing the last source succeeded")
 	}
 	final, _, err := development.LoadSourceModel(manifest)
@@ -467,7 +467,7 @@ func TestWorkspacePathRejectsForeignCheckoutOwnership(t *testing.T) {
 	}
 }
 
-func TestWorkspaceRootNamespaceMirrorsSourceModelCommands(t *testing.T) {
+func TestWorkspaceCanonicalSourceModelRoutes(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	manifest := writeSourceModelAppManifest(t, root)
@@ -476,39 +476,39 @@ func TestWorkspaceRootNamespaceMirrorsSourceModelCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"workspace", "init", "--manifest", manifest, "--local", "mono=" + dir, "--component", "api=mono@svc"}, &out, &errOut); err != nil {
-		t.Fatalf("root-namespace init failed: %v\n%s\n%s", err, out.String(), errOut.String())
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "source", "init", "--manifest", manifest, "--local", "mono=" + dir, "--component", "api=mono@svc"}, &out, &errOut); err != nil {
+		t.Fatalf("app source init failed: %v\n%s\n%s", err, out.String(), errOut.String())
 	}
 	out.Reset()
-	if err := runWithIOAsTestOperator(context.Background(), []string{"workspace", "component", "list", "--manifest", manifest}, &out, &errOut); err != nil {
-		t.Fatalf("root-namespace component list failed: %v\n%s", err, errOut.String())
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "source", "component", "list", "--manifest", manifest}, &out, &errOut); err != nil {
+		t.Fatalf("app source component list failed: %v\n%s", err, errOut.String())
 	}
 	if !strings.Contains(out.String(), "api -> mono (local @svc)") {
-		t.Fatalf("root-namespace list output = %s", out.String())
+		t.Fatalf("app source list output = %s", out.String())
 	}
 	out.Reset()
-	if err := runWithIOAsTestOperator(context.Background(), []string{"workspace", "path", "mono", "--manifest", manifest}, &out, &errOut); err != nil {
-		t.Fatalf("root-namespace path failed: %v\n%s", err, errOut.String())
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "source", "path", "mono", "--manifest", manifest}, &out, &errOut); err != nil {
+		t.Fatalf("app source path failed: %v\n%s", err, errOut.String())
 	}
 	if !strings.Contains(out.String(), filepath.Base(dir)) {
-		t.Fatalf("root-namespace path output = %s", out.String())
+		t.Fatalf("app source path output = %s", out.String())
 	}
 	out.Reset()
-	if err := runWithIOAsTestOperator(context.Background(), []string{"workspace", "source", "add", "--manifest", manifest, "--oci", "img=ghcr.io/example/x@sha256:deadbeef"}, &out, &errOut); err != nil {
-		t.Fatalf("root-namespace source add failed: %v\n%s", err, errOut.String())
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "source", "add", "--manifest", manifest, "--oci", "img=ghcr.io/example/x@sha256:deadbeef"}, &out, &errOut); err != nil {
+		t.Fatalf("app source source add failed: %v\n%s", err, errOut.String())
 	}
-	if err := runWithIOAsTestOperator(context.Background(), []string{"workspace", "component", "remove", "api", "--manifest", manifest}, &out, &errOut); err != nil {
-		t.Fatalf("root-namespace component remove failed: %v\n%s", err, errOut.String())
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "source", "component", "remove", "api", "--manifest", manifest}, &out, &errOut); err != nil {
+		t.Fatalf("app source component remove failed: %v\n%s", err, errOut.String())
 	}
-	if err := runWithIOAsTestOperator(context.Background(), []string{"workspace", "source", "remove", "mono", "--manifest", manifest}, &out, &errOut); err != nil {
-		t.Fatalf("root-namespace source remove failed: %v\n%s", err, errOut.String())
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "source", "remove", "mono", "--manifest", manifest}, &out, &errOut); err != nil {
+		t.Fatalf("app source source remove failed: %v\n%s", err, errOut.String())
 	}
 	if !strings.Contains(out.String(), "removed source mono") {
-		t.Fatalf("root-namespace remove output = %s", out.String())
+		t.Fatalf("app source remove output = %s", out.String())
 	}
-	// Refusing the last source stays actionable in both namespaces.
-	if err := runWithIOAsTestOperator(context.Background(), []string{"workspace", "source", "remove", "img", "--manifest", manifest}, &out, &errOut); err == nil {
-		t.Fatal("root namespace removed the last source")
+	// Refusing the last source stays actionable.
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "source", "remove", "img", "--manifest", manifest}, &out, &errOut); err == nil {
+		t.Fatal("app source removed the last source")
 	}
 }
 
@@ -523,11 +523,11 @@ func TestWorkspaceSourceModelMachineParity(t *testing.T) {
 	}
 	var second bytes.Buffer
 	var first bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "workspace", "show", "--manifest", manifest, "-o", "json"}, &first, &second); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "source", "list", "--manifest", manifest, "-o", "json"}, &first, &second); err != nil {
 		t.Fatal(err)
 	}
 	var again bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "workspace", "show", "--manifest", manifest, "-o", "json"}, &again, &second); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "source", "list", "--manifest", manifest, "-o", "json"}, &again, &second); err != nil {
 		t.Fatal(err)
 	}
 	if first.String() != again.String() {
@@ -627,10 +627,10 @@ func TestWorkspaceSourceModelPreservesExistingMachineSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"agent", "describe"}, &out, &errOut); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"system", "agent", "describe"}, &out, &errOut); err != nil {
 		t.Fatalf("agent describe failed: %v\n%s", err, errOut.String())
 	}
-	for _, required := range []string{"baseharbor.workspace.init", "baseharbor.workspace.map", "baseharbor.workspace.show", "baseharbor.workspace.resolve", "baseharbor.workspace.status", "baseharbor.workspace.update"} {
+	for _, required := range []string{"baseharbor.app.source.init", "baseharbor.app.source.map", "baseharbor.app.source.list", "baseharbor.app.source.resolve", "baseharbor.app.source.status", "baseharbor.app.source.update"} {
 		if !strings.Contains(out.String(), required) {
 			t.Fatalf("agent describe lost workspace operation %s", required)
 		}

@@ -11,12 +11,23 @@ import (
 )
 
 func operatorLoginCommand() *cli.Command {
+	return operatorLogin(false)
+}
+
+func operatorLogin(allowTenantInit bool) *cli.Command {
 	return &cli.Command{
 		Name:    "login",
 		Summary: "Authenticate the BaseHarbor operator through OIDC",
-		Usage:   "baha login -e ENV|--environment ENV [--init-tenant] [--tenant-slug SLUG] [--tenant-name NAME] [--ca FILE] [--auth-code-file FILE] [--no-browser]",
-		Long:    "Authenticates through Authorization Code + PKCE. --init-tenant is an explicit first-owner operation, restricted to the locally owned management Core after real OIDC login; it creates exactly one initial tenant and editor membership. --ca trusts the managed CA the Core bootstrapped without OS system-trust surgery (BASEHARBOR_OPERATOR_OIDC_CA_FILE is the state-wide alias). On non-browser hosts complete the PKCE flow headless with --auth-code-file (or BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE) and --no-browser; a fixed loopback callback port is honored via BASEHARBOR_OPERATOR_OIDC_CALLBACK_PORT. Existing trusted local dev without an operator OIDC configuration remains login-free.",
+		Usage:   "baha access login -e ENV|--environment ENV [--ca FILE] [--auth-code-file FILE] [--no-browser]",
+		Long:    "Authenticates through Authorization Code + PKCE. First-tenant provisioning uses 'baha access tenant init' on the owning Core. --ca trusts the managed CA the Core bootstrapped without OS system-trust surgery (BASEHARBOR_OPERATOR_OIDC_CA_FILE is the state-wide alias). On non-browser hosts complete the PKCE flow headless with --auth-code-file (or BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE) and --no-browser; a fixed loopback callback port is honored via BASEHARBOR_OPERATOR_OIDC_CALLBACK_PORT. Existing trusted local dev without an operator OIDC configuration remains login-free.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
+			if !allowTenantInit {
+				for _, arg := range args {
+					if arg == "--init-tenant" || arg == "--tenant-slug" || arg == "--tenant-name" {
+						return usageError("tenant setup requires its own command", "Use 'baha access tenant init' on the owning Core.")
+					}
+				}
+			}
 			loginArgs, initTenant, tenantSlug, tenantName, err := parseInitialTenantLoginArgs(args)
 			if err != nil {
 				return err
@@ -30,10 +41,10 @@ func operatorLoginCommand() *cli.Command {
 				return err
 			}
 			if len(filtered) != 0 {
-				return usageError("baha login accepts only -e/--environment, --init-tenant, --ca, --auth-code-file and --no-browser", "Example: baha login -e test --init-tenant")
+				return usageError("baha access login accepts only -e/--environment, --ca, --auth-code-file and --no-browser", "Example: baha access login -e test")
 			}
 			if strings.TrimSpace(environment) == "" {
-				return usageError("baha login requires -e/--environment", "Example: baha login -e test")
+				return usageError("baha access login requires -e/--environment", "Example: baha access login -e test")
 			}
 			target, err := effectiveTarget(ctx)
 			if err != nil {
@@ -89,14 +100,14 @@ func operatorLogoutCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "logout",
 		Summary: "Remove a local BaseHarbor operator session",
-		Usage:   "baha logout -e ENV|--environment ENV",
+		Usage:   "baha access logout -e ENV|--environment ENV",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, environment, err := extractApplicationEnvironment(args, "logout")
 			if err != nil {
 				return err
 			}
 			if len(filtered) != 0 || strings.TrimSpace(environment) == "" {
-				return usageError("baha logout requires only -e/--environment", "Example: baha logout -e prod")
+				return usageError("baha access logout requires only -e/--environment", "Example: baha access logout -e prod")
 			}
 			target, err := effectiveTarget(ctx)
 			if err != nil {
@@ -115,7 +126,7 @@ func operatorWhoAmICommand() *cli.Command {
 	return &cli.Command{
 		Name:    "whoami",
 		Summary: "Show the authenticated BaseHarbor operator identity",
-		Usage:   "baha whoami -e ENV|--environment ENV",
+		Usage:   "baha access whoami -e ENV|--environment ENV",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			outputArgs, format, err := parseReadOutputArgs(args, "whoami")
 			if err != nil {
@@ -127,7 +138,7 @@ func operatorWhoAmICommand() *cli.Command {
 				return err
 			}
 			if len(filtered) != 0 || strings.TrimSpace(environment) == "" {
-				return usageError("baha whoami requires only -e/--environment", "Example: baha whoami -e test")
+				return usageError("baha access whoami requires only -e/--environment", "Example: baha access whoami -e test")
 			}
 			result, err := inspectOperatorIdentity(ctx, environment)
 			if err != nil {
@@ -162,7 +173,7 @@ func parseOperatorLoginArgs(args []string) ([]string, bool, error) {
 			continue
 		}
 		if initialize {
-			return nil, false, usageError("--init-tenant may be specified only once", "Use baha login -e ENV --init-tenant.")
+			return nil, false, usageError("--init-tenant may be specified only once", "Use baha access login -e ENV --init-tenant.")
 		}
 		initialize = true
 	}
@@ -207,7 +218,7 @@ func parseInitialTenantLoginArgs(args []string) ([]string, bool, string, string,
 }
 
 // parseLoginTrustArgs extracts the headless-completion and trust flags that
-// baha login supports on non-browser hosts: --ca/--auth-code-file (each with a
+// baha access login supports on non-browser hosts: --ca/--auth-code-file (each with a
 // required value, or =VALUE) and the --no-browser companion. It returns the
 // environment-cleaned args plus the optional values so the caller can strip
 // them before generic argument parsing. --no-browser is captured into noBrowser

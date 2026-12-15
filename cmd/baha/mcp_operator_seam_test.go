@@ -45,7 +45,7 @@ func TestMCPOperatorSeamReachesGateBothDirections(t *testing.T) {
 	stamped := testOperatorContext(context.Background())
 	stampedSession := workspaceMutationClientWithContext(t, stamped)
 	stampedResult, err := stampedSession.CallTool(stamped, &mcp.CallToolParams{
-		Name: "baseharbor.target.create", Arguments: input,
+		Name: "baseharbor.target.new", Arguments: input,
 	})
 	if err != nil || stampedResult == nil || stampedResult.IsError {
 		t.Fatalf("stamped managed target.create must reach the gate and be authorized: %#v %v", stampedResult, err)
@@ -56,7 +56,7 @@ func TestMCPOperatorSeamReachesGateBothDirections(t *testing.T) {
 	anonymous := operatorauth.WithEnforcement(context.Background())
 	anonymousSession := workspaceMutationClientWithContext(t, anonymous)
 	anonymousResult, err := anonymousSession.CallTool(anonymous, &mcp.CallToolParams{
-		Name: "baseharbor.target.create", Arguments: input,
+		Name: "baseharbor.target.new", Arguments: input,
 	})
 	if err != nil || anonymousResult == nil || !anonymousResult.IsError {
 		t.Fatal("managed target.create must be denied when the test context is marked anonymous")

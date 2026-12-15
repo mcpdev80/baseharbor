@@ -19,7 +19,7 @@ Both examples require a person to start the pipeline. GitHub Actions has only a
 holds its job for a manual start. Neither runs on pushes or pull requests.
 
 Choose a published semantic version, such as `0.4.28`. The workflow installs
-the matching `baha` release; `baha up --control-plane-only` resolves the
+the matching `baha` release; `baha platform local up` resolves the
 matching runtime image for the local Core. Keep the version the same for the
 entire job. Do not replace it with `latest` or a development build.
 
@@ -37,7 +37,7 @@ The helper script runs these steps in one job:
 2. Inspects the checked-out application and parses its JSON output.
 3. Shows the application plan and runs preflight.
 4. Optionally writes `APP_API_KEY` from a masked CI variable over stdin.
-5. Runs `baha up --environment dev --yes` with a five-minute timeout.
+5. Runs `baha app up --environment dev --yes` with a five-minute timeout.
 6. Reads status and the environment contract as JSON, with a two-minute status
    timeout. PostgreSQL connection metadata is optional and written to a file,
    never the job log.

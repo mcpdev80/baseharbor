@@ -78,7 +78,7 @@ var readWorkstationHostsMetadata = func(ctx context.Context, target deployment.R
 }
 
 func devHostsCommand() *cli.Command {
-	return &cli.Command{Name: "hosts", Summary: "Opt in to target-scoped workstation name resolution", Usage: "baha dev hosts <status|sync|remove> [--yes]", Long: "Linux only. Explicitly enables managed /etc/hosts entries for observed routes of the selected verified Core. No DNS service is installed. Successful deployments refresh entries after opt-in; remove preserves unrelated or modified entries.", Run: runDevHosts}
+	return &cli.Command{Name: "hosts", Summary: "Opt in to target-scoped workstation name resolution", Usage: "baha system hosts <status|sync|remove> [--yes]", Long: "Linux only. Explicitly enables managed /etc/hosts entries for observed routes of the selected verified Core. No DNS service is installed. Successful deployments refresh entries after opt-in; remove preserves unrelated or modified entries.", Run: runDevHosts}
 }
 
 func runDevHosts(ctx context.Context, args []string, out, errOut io.Writer) error {
@@ -98,7 +98,7 @@ func runDevHostsWithReader(ctx context.Context, args []string, out, errOut io.Wr
 		case "--yes", "-y":
 			yes = true
 		default:
-			return usageError("unknown hosts argument "+arg, "Usage: baha dev hosts <status|sync|remove> [--yes]")
+			return usageError("unknown hosts argument "+arg, "Usage: baha system hosts <status|sync|remove> [--yes]")
 		}
 	}
 	target, err := effectiveTarget(ctx)
@@ -304,7 +304,7 @@ func offerImportedHosts(ctx context.Context, reader *bufio.Reader, out io.Writer
 		args = append(args, "--yes")
 	}
 	if err := runDevHostsWithReader(ctx, args, out, out, reader); err != nil {
-		return fmt.Errorf("connection saved; hosts setup failed; retry baha dev hosts sync (do not import again): %w", err)
+		return fmt.Errorf("connection saved; hosts setup failed; retry baha system hosts sync (do not import again): %w", err)
 	}
 	return nil
 }

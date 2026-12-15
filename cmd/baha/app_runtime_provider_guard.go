@@ -25,12 +25,12 @@ func applyRemainingApplicationRuntimeProviderGuards(store application.Store, app
 				bhruntime.CapabilityWorkloadLifecycle,
 			})
 		case "backup":
-			guardApplicationRuntimeCommand(store, command, "app backup", backupGuardTarget, []bhruntime.RuntimeCapability{
+			guardApplicationRuntimeCommand(store, command, "app data backup", backupGuardTarget, []bhruntime.RuntimeCapability{
 				bhruntime.CapabilityWorkloadLifecycle,
 				bhruntime.CapabilityPublishedPorts,
 			})
 		case "restore":
-			guardApplicationRuntimeCommand(store, command, "app restore", restoreGuardTarget, []bhruntime.RuntimeCapability{
+			guardApplicationRuntimeCommand(store, command, "app data restore", restoreGuardTarget, []bhruntime.RuntimeCapability{
 				bhruntime.CapabilityWorkloadLifecycle,
 				bhruntime.CapabilityPublishedPorts,
 				bhruntime.CapabilityResourceOwnership,
@@ -69,17 +69,12 @@ func applyRemainingApplicationRuntimeProviderGuards(store application.Store, app
 				bhruntime.CapabilityResourceOwnership,
 			})
 		case "down":
-			guardApplicationRuntimeCommand(store, command, "app "+command.Name, destroyGuardTarget, []bhruntime.RuntimeCapability{
-				bhruntime.CapabilityWorkloadLifecycle,
-				bhruntime.CapabilityResourceOwnership,
-			})
-		case "stop":
-			guardApplicationRuntimeCommand(store, command, "app stop", destroyGuardTarget, []bhruntime.RuntimeCapability{
+			guardApplicationRuntimeCommand(store, command, "app down", destroyGuardTarget, []bhruntime.RuntimeCapability{
 				bhruntime.CapabilityWorkloadLifecycle,
 				bhruntime.CapabilityResourceOwnership,
 			})
 		case "destroy":
-			guardApplicationRuntimeCommand(store, command, "app destroy", destroyGuardTarget, []bhruntime.RuntimeCapability{
+			guardApplicationRuntimeCommand(store, command, "app setup destroy", destroyGuardTarget, []bhruntime.RuntimeCapability{
 				bhruntime.CapabilityWorkloadLifecycle,
 				bhruntime.CapabilityResourceOwnership,
 			})
@@ -99,11 +94,18 @@ func guardApplicationRuntimeCommand(store application.Store, command *cli.Comman
 			// cannot confidently identify an application target.
 			return baseRun(ctx, args, out, errOut)
 		}
-		if hasRemoteApplicationTarget(resolved) && (label == "app status" || label == "app doctor" || label == "app destroy" || label == "app stop" || label == "app down") {
-			if _, err := remoteApplicationProjectRuntime(ctx, resolved); err != nil {
-				return err
+		if hasRemoteApplicationTarget(resolved) {
+			switch label {
+			case "app status", "app doctor", "app setup destroy", "app down":
+				// These handlers verify their direct Core connection themselves.
+				// Connector Targets still require the authenticated project runtime.
+				if !remoteCoreTarget(resolved.Target) {
+					if _, err := remoteApplicationProjectRuntime(ctx, resolved); err != nil {
+						return err
+					}
+				}
+				return baseRun(ctx, args, out, errOut)
 			}
-			return baseRun(ctx, args, out, errOut)
 		}
 		if _, err := detectRuntimeForApplication(ctx, resolved, required...); err != nil {
 			return fmt.Errorf("%s runtime provider preflight: %w", label, err)

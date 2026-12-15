@@ -16,7 +16,7 @@ import (
 // observed reference that diverges from the last-applied reference, both surface
 // as DEGRADED instead of the recorded terminal/ready token. The live SIGKILL/OOM
 // case (recorded state still "ready" but the unit is gone) is reconciled by
-// `baha status`, which probes the workload; this record-only view still never lies.
+// `baha app status`, which probes the workload; this record-only view still never lies.
 func reconciledListState(record deployment.DeploymentRecord) string {
 	if record.Observed.State == "" {
 		if record.Applied.RuntimeProvider == "" {
@@ -58,10 +58,10 @@ func printListNextActions(out io.Writer, items []deployment.DeploymentRecord) {
 				changed = true
 			}
 			if !item.Observed.VerifiedAt.IsZero() {
-				fmt.Fprintf(out, "  %s/%s: %s is not applied (observed %s) - re-run 'baha up' to rebuild it, or 'baha app destroy' if it is gone for good\n",
+				fmt.Fprintf(out, "  %s/%s: %s is not applied (observed %s) - re-run 'baha app up' to rebuild it, or 'baha app setup destroy' if it is gone for good\n",
 					item.Identity.Application, item.Identity.Environment, item.Observed.State, item.Observed.VerifiedAt.UTC().Format(time.RFC3339))
 			} else {
-				fmt.Fprintf(out, "  %s/%s: %s is not applied - re-run 'baha up' to rebuild it, or 'baha app destroy' if it is gone for good\n",
+				fmt.Fprintf(out, "  %s/%s: %s is not applied - re-run 'baha app up' to rebuild it, or 'baha app setup destroy' if it is gone for good\n",
 					item.Identity.Application, item.Identity.Environment, item.Observed.State)
 			}
 		case deployment.SourceAvailable(item.Source):
@@ -70,7 +70,7 @@ func printListNextActions(out io.Writer, items []deployment.DeploymentRecord) {
 				fmt.Fprintln(out, "\nNext:")
 				changed = true
 			}
-			fmt.Fprintf(out, "  %s/%s: source repository gone (MISSING) - prune the dangling record with `baha app prune %s`, or re-run 'baha up' once the repo is restored\n",
+			fmt.Fprintf(out, "  %s/%s: source repository gone (MISSING) - prune the dangling record with `baha app setup prune %s`, or re-run 'baha app up' once the repo is restored\n",
 				item.Identity.Application, item.Identity.Environment, item.Identity.Application)
 		}
 	}

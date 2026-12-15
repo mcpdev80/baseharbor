@@ -28,7 +28,7 @@ func TestCorelessPlanCLIJSONMCPParityAndStableIdentity(t *testing.T) {
 		t.Fatalf("JSON contaminated with human output: %s", out.String())
 	}
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.plan", Arguments: map[string]any{}})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.plan", Arguments: map[string]any{}})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP: %+v %v", result, err)
 	}

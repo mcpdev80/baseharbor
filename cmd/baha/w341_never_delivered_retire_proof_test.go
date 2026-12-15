@@ -92,7 +92,7 @@ func TestW341NeverDeliveredStopThenFullReset(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := runWithIOAsTestOperator(t.Context(), []string{"app", "destroy", "--full-reset", "--yes"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(t.Context(), []string{"app", "setup", "destroy", "--yes"}, &out, &out); err != nil {
 		t.Fatalf("confirmed full reset after never-delivered app down must succeed: %v\noutput:\n%s", err, out.String())
 	}
 	if err := deployment.VerifyNeverDeliveredProof(resolved.DeploymentIdentity); !errors.Is(err, os.ErrNotExist) {

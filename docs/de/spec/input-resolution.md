@@ -22,12 +22,12 @@ Der Resolver liest selbst weder stdin noch schreibt er Dateien, wählt Provider 
 
 ## CLI-Integration v0.4
 
-Die Repository-Initialisierung nutzt `hostname`, `tls_mode` und das bei `tls_mode=existing` erforderliche `cert_dir`. `baha app init` fragt interaktiv nur fehlende Werte ab. Geschützter Deployment-Zustand und explizite Flags sind bereits aufgelöst.
+Die Repository-Initialisierung nutzt `hostname`, `tls_mode` und das bei `tls_mode=existing` erforderliche `cert_dir`. `baha app setup init` fragt interaktiv nur fehlende Werte ab. Geschützter Deployment-Zustand und explizite Flags sind bereits aufgelöst.
 
 Explizite Automatisierungseingaben:
 
 ```bash
-baha app init --yes \
+baha app setup init --yes \
   --input hostname=mail.example.com \
   --input tls_mode=existing \
   --input cert_dir=/secure/certificates
@@ -36,7 +36,7 @@ baha app init --yes \
 Kompatible dedizierte Flags:
 
 ```bash
-baha app init --yes \
+baha app setup init --yes \
   --hostname mail.example.com \
   --tls existing \
   --cert-dir /secure/certificates
@@ -44,7 +44,7 @@ baha app init --yes \
 
 Widersprüche zwischen beiden Varianten führen zum Fehler, statt stillschweigend einen Wert zu bevorzugen.
 
-`baha up` verwendet dieselben Deklarationen. Bei vollständig vorhandenem Repository-Vertrag und geschütztem Deployment-Zustand erfolgen keine Rückfragen. Interaktiv werden nur fehlende Werte angefordert. Nicht interaktive Abläufe dürfen keinen externen Zertifikatspfad erfinden.
+`baha app up` verwendet dieselben Deklarationen. Bei vollständig vorhandenem Repository-Vertrag und geschütztem Deployment-Zustand erfolgen keine Rückfragen. Interaktiv werden nur fehlende Werte angefordert. Nicht interaktive Abläufe dürfen keinen externen Zertifikatspfad erfinden.
 
 ## TLS-Fälle
 

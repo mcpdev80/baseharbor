@@ -15,7 +15,7 @@ func renderTargetRuntimeInventory(ctx context.Context, target string) string {
 	var b strings.Builder
 	fmt.Fprintln(&b, "Runtime resources (selected Target)")
 	if err := authorizeCurrentMCPContext(ctx, "runtime.list", target, "dev", ""); err != nil {
-		fmt.Fprintln(&b, "  Access unavailable or denied; see baha doctor")
+		fmt.Fprintln(&b, "  Access unavailable or denied; see baha platform local doctor")
 		return b.String()
 	}
 	resources, err := collectRuntimeResources(ctx, machineRuntimeListInput{Target: target, Kinds: []string{string(runtimeexplorer.KindContainer)}})

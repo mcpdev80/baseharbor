@@ -231,7 +231,7 @@ class WorkflowWiring(unittest.TestCase):
         build = next(step for step in candidate['steps'] if step.get('id') == 'build')['run']
         self.assertIn('sha=$(git rev-parse HEAD)', build)
         self.assertIn('-X main.commit=$sha', build)
-        self.assertIn('"$out/baha-ci-operator-testonly" version | grep -F "commit $sha"', build)
+        self.assertIn('"$out/baha-ci-operator-testonly" system version | grep -F "commit $sha"', build)
         self.assertIn('docker save -o "$out/baseharbor-runtime-pre-release.tar"', build)
         self.assertEqual('${{ steps.build.outputs.artifact }}', candidate['steps'][-1]['with']['name'])
         self.assertEqual('${{ needs.runtime_candidate.outputs.sha || needs.resolve.outputs.ref }}',
@@ -426,23 +426,26 @@ class WorkflowWiring(unittest.TestCase):
             baha.write_text('''#!/bin/sh
 set -eu
 case "$1" in
-  version)
+  system)
+    test "$2" = version
     echo "$CANDIDATE_SHA"
     ;;
-  target|doctor)
+  target|platform)
     test "$DEMO_ATOMIC_GATE" = 1
     test "$BASEHARBOR_TEST_RUNTIME" = podman
     test "$BASEHARBOR_DEMO_OPERATOR_GATE" = lifecycle
     test "$BASEHARBOR_TARGET" = atomic-podman-lifecycle
     if [ "$1" = target ]; then
-      test "$2" = create
+      test "$2" = new
       test "$3" = "$BASEHARBOR_TARGET"
     else
       test ! -e baseharbor.yaml
-      test "$#" -eq 3
-      test "$2" = --output
-      test "$3" = json
-      printf '%s\\n' "$DOCTOR_JSON"
+      test "$#" -eq 5
+      test "$2" = local
+      test "$3" = doctor
+      test "$4" = --output
+      test "$5" = json
+      printf '%s\n' "$DOCTOR_JSON"
     fi
     ;;
   *) exit 1 ;;

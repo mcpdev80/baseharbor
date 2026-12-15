@@ -94,7 +94,7 @@ func TestRejectedApplyAndTargetTeardownKeepSourcesWithoutGhostApplyingState(t *t
 		t.Fatalf("list still claims applying: %s %v", out.String(), err)
 	}
 	out.Reset()
-	if err := runWithIOAsTestOperator(context.Background(), []string{"status"}, &out, io.Discard); err != nil || !strings.Contains(out.String(), "NOT APPLIED") {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "status"}, &out, io.Discard); err != nil || !strings.Contains(out.String(), "NOT APPLIED") {
 		t.Fatalf("status disagrees: %s %v", out.String(), err)
 	}
 	// Even partial runtime state must survive, and cannot be relabeled as absent.

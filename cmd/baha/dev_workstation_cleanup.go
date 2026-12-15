@@ -16,7 +16,7 @@ import (
 )
 
 func workstationCleanupCommand() *cli.Command {
-	return &cli.Command{Name: "cleanup", Summary: "Remove this Target's owned workstation hosts and CA trust", Usage: "baha dev cleanup --yes", Long: "Local only; keeps Core, apps, data, device enrollment and unrelated workstation settings. Modified hosts entries/certificates are preserved. CAs still referenced by another connection are retained.", Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
+	return &cli.Command{Name: "cleanup", Summary: "Remove this Target's owned workstation hosts and CA trust", Usage: "baha system cleanup --yes", Long: "Local only; keeps Core, apps, data, device enrollment and unrelated workstation settings. Modified hosts entries/certificates are preserved. CAs still referenced by another connection are retained.", Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 		if len(args) != 1 || args[0] != "--yes" {
 			return errors.New("workstation cleanup requires --yes")
 		}

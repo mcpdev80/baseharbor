@@ -16,7 +16,7 @@ digest="${ref##*@}"
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
 "$runtime" run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges \
   --volume "$tmp/baha:/baha:ro" \
-  "docker.io/library/alpine@$digest" /baha version -o json | python3 -c '
+  "docker.io/library/alpine@$digest" /baha system version -o json | python3 -c '
 import json, sys
 if json.load(sys.stdin).get("commit") != sys.argv[1]:
     raise SystemExit("smoke executed a different binary")

@@ -72,11 +72,11 @@ Es handelt sich um eine inhaltliche Identität,
 kein Nachweis der privilegierten Autorität. Beglaubigungen werden separat durch
 bestehende geschützte Referenzen.
 
-`organization.check` ändert nie aktive Auflösung; eine ausdrücklich genehmigte
-`organization.update` aktiviert neue gepinnte Inhalte. Offline-Wiederverwendung löst die
+`platform.organization.check` ändert nie aktive Auflösung; eine ausdrücklich genehmigte
+`platform.organization.update` aktiviert neue gepinnte Inhalte. Offline-Wiederverwendung löst die
 aktive Eingaben; es folgt nie still einem mutierbaren Git/OCI-Tag.
 
 KLI `config organization show --preferences FILE -o json`, MCP
-`organization.inspect ` und HTTP`organization.inspect` das gleiche geringere Vertrauen akzeptieren
+`platform.organization.inspect ` und HTTP`platform.organization.inspect` das gleiche geringere Vertrauen akzeptieren
 preference-layer Array und geben das gleiche typisierte effektive Modell. Browser-Clients
 Darstellung von Kernprovenienz statt recomputing Unternehmen Regeln vor Ort.

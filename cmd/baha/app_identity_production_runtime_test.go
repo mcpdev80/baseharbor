@@ -69,7 +69,7 @@ func TestProductionIdentityRuntimeRealizedCallbackAndReapply(t *testing.T) {
 	}
 	certDir := productionIdentityCertificate(t, "oauth.example.test")
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "--hostname", "oauth.example.test", "--tls", "existing", "--cert-dir", certDir, "--yes"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--hostname", "oauth.example.test", "--tls", "existing", "--cert-dir", certDir, "--yes"}, &out, &out); err != nil {
 		t.Fatalf("production BYOC initialization failed: %v", err)
 	}
 	initial, err := resolveApplication(ctx, application.Store{}, nil, "plan")

@@ -34,7 +34,7 @@ package main
 // interrupted at provider registration, and the ONLY registry shape that
 // registration leaves behind is the one retainedUnownedProviderFixture builds
 // (owner fields set, binding row missing). Both destroy entry points —
-// standalone `baha app destroy` and the installation destroy child — funnel
+// standalone `baha app setup destroy` and the installation destroy child — funnel
 // through runPreflight → checkRetainedProviderOwnershipWithCause →
 // applicationDestroyPreflightError, so the regressions below hold identically
 // for either entry point; the engine half is pinned by
@@ -66,7 +66,7 @@ import (
 // ownership seam refuses destroy for exactly the reason the field report gave.
 // The 2026-11-16 J-Commerce guided transcript is the source evidence: apply
 // ran through Compose detection and the generated manifest, the deployment
-// interrupted at provider registration, and `baha app destroy --yes` then hit
+// interrupted at provider registration, and `baha app setup destroy --yes` then hit
 // the "retained provider ownership" refusal naming no provider at all. The
 // registration funnel (capability registry.Register during provider bind)
 // leaves exactly the shape built here: ScopeApplication, OwnershipBaseHarbor
@@ -499,7 +499,7 @@ func destroyDiagOwnershipCheckResult(extra ...error) preflight.Result {
 
 // destroyDiagSurfaces carries one error through BOTH human CLI renderings —
 // the normal run and `--verbose` — so every visibility assertion covers the
-// exact surfaces `baha app destroy` prints, plus the composed error string
+// exact surfaces `baha app setup destroy` prints, plus the composed error string
 // they render (0428-293 Codex r2).
 type destroyDiagSurfaces struct{ plain, verbose, composed string }
 
@@ -604,7 +604,7 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 	// BOTH human surfaces of this single-cause composition carry the next step
 	// in its own entry (0428-293 Codex r2).
 	// The NORMAL human path (main.go: formatCLIError -> verbose=false), i.e.
-	// exactly `baha app destroy --yes` without any diagnostic flag, carries
+	// exactly `baha app setup destroy --yes` without any diagnostic flag, carries
 	// the full structured explanation with its next step (0428-293 Codex r2).
 	var normalOut bytes.Buffer
 	formatCLIError(&normalOut, err)
@@ -630,7 +630,7 @@ func TestRetainedOwnershipPreflightErrorExplainsEachProvider(t *testing.T) {
 }
 
 // TestRetainedOwnershipFailureIsIdenticallyExplainedVerboselyAndPlain pins the
-// reported symptom directly: `baha app destroy --yes --verbose` printed the
+// reported symptom directly: `baha app setup destroy --yes --verbose` printed the
 // same generic error as the non-verbose run and neither variant identified the
 // provider. The explanation must not depend on the verbose flag, and the
 // underlying raw provider error text must never widen into the surfaced

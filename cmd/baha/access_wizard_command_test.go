@@ -28,15 +28,15 @@ func TestAccessCommandsAreDistinctFromCoreLoginAndNodeConnect(t *testing.T) {
 	root := rootCommand()
 	access := accessTestChild(t, root, "access")
 	grant := accessTestChild(t, access, "grant")
-	for _, path := range []string{"login", "target", "node"} {
-		accessTestChild(t, root, path)
-	}
+	accessTestChild(t, access, "login")
+	accessTestChild(t, root, "target")
+	accessTestChild(t, accessTestChild(t, root, "platform"), "node")
 	for _, operation := range []struct{ canonical, legacy string }{
 		{canonical: "assign", legacy: "assign"},
 		{canonical: "remove", legacy: "offboard"},
 	} {
-		if accessTestChild(t, access, operation.legacy).Run == nil || accessTestChild(t, grant, operation.canonical).Run == nil {
-			t.Fatalf("access grant %s and access %s must have executable validation", operation.canonical, operation.legacy)
+		if accessTestChild(t, grant, operation.canonical).Run == nil {
+			t.Fatalf("access grant %s must have executable validation", operation.canonical)
 		}
 		args := []string{"access", "grant", operation.canonical, "alice"}
 		if got := legacyCLIArguments(root, args); !slices.Equal(got, []string{"access", operation.legacy, "alice"}) {
@@ -55,9 +55,9 @@ func TestAccessCommandsAreDistinctFromCoreLoginAndNodeConnect(t *testing.T) {
 // Malformed subject input must be rejected before loading organization state
 // or reaching the production policy authority.
 func TestAccessCommandsFailClosedBeforeAuthorityOnMissingOrAmbiguousPerson(t *testing.T) {
-	access := accessTestChild(t, rootCommand(), "access")
-	for _, operation := range []string{"assign", "offboard"} {
-		cmd := accessTestChild(t, access, operation)
+	grant := accessTestChild(t, accessTestChild(t, rootCommand(), "access"), "grant")
+	for _, operation := range []string{"assign", "remove"} {
+		cmd := accessTestChild(t, grant, operation)
 		for _, args := range [][]string{nil, {"--json"}, {"alice", "bob"}} {
 			t.Run(operation+"/"+strings.Join(args, "-"), func(t *testing.T) {
 				var out, errOut bytes.Buffer

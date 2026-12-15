@@ -265,10 +265,10 @@ func diagnoseNamedRepositoryApplication(err error, target, name, environment, co
 		cause = "application_deployment_not_found"
 		next = fmt.Sprintf("Application %q exists in the repository but has no registered deployment on target %q.", name, target)
 		if command == "apply" {
-			next += " Run 'baha app apply' to deploy it."
+			next += " Run 'baha app up' to deploy it."
 		}
 	} else if command == "apply" {
-		next = fmt.Sprintf("Run 'baha app apply' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", manifestName, target)
+		next = fmt.Sprintf("Run 'baha app up' to use the repository manifest (%q), or pass a NAME that matches a registered application on target %q.", manifestName, target)
 	}
 	return &machine.Error{
 		Code: machine.ErrorNotFound, CauseCode: cause, Resource: resource, Next: next,

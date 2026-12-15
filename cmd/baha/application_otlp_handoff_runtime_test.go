@@ -42,7 +42,7 @@ func TestNativeOTLPHandoffFixtureAuthoredIntent(t *testing.T) {
 	}
 	var output bytes.Buffer
 	ctx := machineNoninteractiveContext(t.Context())
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "--input", "tls_mode=local", "--yes", "--json"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--input", "tls_mode=local", "--yes", "--json"}, &output, &output); err != nil {
 		t.Fatalf("actual native fixture initialization failed: %v\n%s", err, output.String())
 	}
 	resolved, err := resolveApplication(ctx, application.Store{}, nil, "plan")
@@ -107,7 +107,7 @@ func TestManagedRegisteredOTLPNativeConsumerHandoff(t *testing.T) {
 		}
 	}
 	var output bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "--input", "tls_mode=local", "--yes", "--json"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--input", "tls_mode=local", "--yes", "--json"}, &output, &output); err != nil {
 		t.Fatal("initialize native OTLP source", err)
 	}
 	t.Cleanup(func() {
@@ -142,7 +142,7 @@ func TestManagedRegisteredOTLPNativeConsumerHandoff(t *testing.T) {
 	}
 	for _, consent := range []*application.ProviderChangeConsent{nil, {PlanID: impact.PlanID, First: true}, {PlanID: "stale", First: true, Second: true}} {
 		var rejected bytes.Buffer
-		if err := runWithIOAsTestOperator(withProviderChangeConsent(ctx, consent), []string{"app", "apply", "--skip-memory-preflight"}, &rejected, &rejected); err == nil {
+		if err := runWithIOAsTestOperator(withProviderChangeConsent(ctx, consent), []string{"app", "up", "--skip-memory-preflight"}, &rejected, &rejected); err == nil {
 			t.Fatal("native replacement bypassed current confirmations")
 		}
 		assertNativeOTLPMaterialSnapshot(t, before)

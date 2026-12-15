@@ -393,7 +393,7 @@ func TestPersesStatusWitnessHumanAndMachineFaceShowSameBackends(t *testing.T) {
 		return m
 	})
 	var machineOut, machineErr bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"status", "--json"}, &machineOut, &machineErr); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "status", "--json"}, &machineOut, &machineErr); err != nil {
 		t.Fatalf("baha status --json failed: %v\nstdout: %s\nstderr: %s", err, machineOut.String(), machineErr.String())
 	}
 	var report persesBackendWitnessReport

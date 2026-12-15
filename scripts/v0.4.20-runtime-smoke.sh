@@ -15,8 +15,8 @@ fi
 
 cleanup() {
   set +e
-  "$baha" app destroy "$app" --yes >/dev/null 2>&1 || true
-  "$baha" destroy --yes >/dev/null 2>&1 || true
+  "$baha" app setup destroy "$app" --yes >/dev/null 2>&1 || true
+  "$baha" platform destroy --yes >/dev/null 2>&1 || true
   if [ "$cleanup_workdir" = "1" ]; then
     rm -rf "$workdir"
   fi
@@ -26,12 +26,12 @@ trap cleanup EXIT
 mkdir -p "$workdir"
 cd "$workdir"
 
-"$baha" target create "$target" --runtime-provider "$runtime" --access "$target" --access-provider local --reference local --default
-"$baha" up --control-plane-only --yes
-"$baha" openbao bootstrap --recovery-file "$recovery"
-"$baha" openbao status | grep -q "AppRole login succeeded"
+"$baha" target new "$target" --runtime-provider "$runtime" --access "$target" --access-provider local --reference local --default
+"$baha" platform local up --yes
+"$baha" platform secrets bootstrap --recovery-file "$recovery"
+"$baha" platform secrets status | grep -q "AppRole login succeeded"
 
-"$baha" app create "$app" --sql --cache
+"$baha" app setup init "$app" --sql --cache
 
 "$baha" app plan "$app" | tee plan.txt
 grep -q 'ensure database.sql:default' plan.txt
@@ -40,7 +40,7 @@ grep -q 'ensure cache.key-value:default' plan.txt
 grep -q 'verify cache.key-value:default' plan.txt
 
 "$baha" app preflight "$app"
-"$baha" app apply "$app"
+"$baha" app up "$app"
 
 "$baha" app status "$app" --verbose | tee status.txt
 grep -q 'authenticated SELECT 1 succeeded' status.txt
@@ -54,9 +54,9 @@ grep -q '^READY$' doctor.txt
 "$baha" app doctor "$app" | tee resume-doctor.txt
 grep -q '^READY$' resume-doctor.txt
 
-"$baha" app destroy "$app" --yes
+"$baha" app setup destroy "$app" --yes
 trap - EXIT
-"$baha" destroy --yes >/dev/null 2>&1 || true
+"$baha" platform destroy --yes >/dev/null 2>&1 || true
 if [ "$cleanup_workdir" = "1" ]; then
   rm -rf "$workdir"
 fi

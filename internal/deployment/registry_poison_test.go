@@ -88,7 +88,7 @@ func TestListDeploymentsReportsRegistryConflictOnPoisonedTarget(t *testing.T) {
 	if !strings.Contains(joined, first.DeploymentID) || !strings.Contains(joined, second.DeploymentID) {
 		t.Fatalf("the conflict must name BOTH colliding deployments for the --uuid repair: %s", joined)
 	}
-	if !strings.Contains(joined, "baha app destroy --uuid") || !strings.Contains(joined, "--yes") {
+	if !strings.Contains(joined, "baha app setup destroy --uuid") || !strings.Contains(joined, "--yes") {
 		t.Fatalf("the conflict must name the verified destroy command (lesson 162): %s", joined)
 	}
 

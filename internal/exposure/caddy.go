@@ -109,7 +109,7 @@ func (d *Driver) Preflight(ctx context.Context, resource capability.Resource, bi
 		return fmt.Errorf("Caddy cannot preflight capability %q", resource.Kind)
 	}
 	if strings.TrimSpace(d.deployment.Hostname) == "" {
-		return errors.New("managed HTTP exposure requires repository deployment initialization; run 'baha app init'")
+		return errors.New("managed HTTP exposure requires repository deployment initialization; run 'baha app setup init'")
 	}
 	if binding.HTTPExposure == nil {
 		return fmt.Errorf("HTTP exposure %q binding metadata is required", resource.Name)

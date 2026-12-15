@@ -13,35 +13,6 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/development"
 )
 
-func appWorkspaceCommand() *cli.Command {
-	return &cli.Command{
-		Name:    "workspace",
-		Summary: "Manage local multi-repository workspace mappings",
-		Usage:   "baha app workspace [<init|map|show|resolve|status|update|path|source|component> [options]]",
-		Long:    "With no subcommand, opens the guided multi-repository workspace setup. Portable source identity is kept in .baseharbor/sources.yaml while developer-local checkout paths stay in XDG configuration and never become Application Intent. Sources are Git repositories, local directories or OCI images; components are optional unique identities and several components may share one source.",
-		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
-			if len(args) != 0 {
-				return usageError("baha app workspace does not accept positional arguments", "Run 'baha app workspace' for guided setup or choose init, map, show, resolve, status or update.")
-			}
-			if noInput(ctx) || !readerIsTerminal(appWorkspaceInput) {
-				return usageError("interactive app workspace requires a terminal", "Use 'baha app workspace init' and 'baha app workspace map' for deterministic non-interactive setup.")
-			}
-			return runAppWorkspaceWizard(ctx, out)
-		},
-		Children: []*cli.Command{
-			appWorkspaceInitCommand(),
-			appWorkspaceMapCommand(),
-			appWorkspaceShowCommand(),
-			appWorkspaceResolveCommand(),
-			appWorkspaceStatusCommand(),
-			appWorkspaceUpdateCommand(),
-			appWorkspacePathCommand(),
-			appWorkspaceSourceCommand(),
-			appWorkspaceComponentCommand(),
-		},
-	}
-}
-
 func resolveWorkspaceManifest(path string) (string, application.Manifest, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -68,7 +39,7 @@ func appWorkspaceInitCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "init",
 		Summary: "Create versioned source identity metadata for a multi-repository application",
-		Usage:   "baha app workspace init [--manifest PATH] --source ID=REPOSITORY [--source ...] [--local ID=PATH] [--local ...] [--oci ID=IMAGE] --component COMPONENT=SOURCE[@SUBPATH]... [-o json]",
+		Usage:   "baha app source init [--manifest PATH] --source ID=REPOSITORY [--source ...] [--local ID=PATH] [--local ...] [--oci ID=IMAGE] --component COMPONENT=SOURCE[@SUBPATH]... [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "workspace init")
 			if err != nil {
@@ -83,7 +54,7 @@ func appWorkspaceInitCommand() *cli.Command {
 				switch arg {
 				case "--manifest", "--source", "--local", "--oci", "--component":
 					if i+1 >= len(args) {
-						return usageError(arg+" requires a value", "Run 'baha app workspace init --help'.")
+						return usageError(arg+" requires a value", "Run 'baha app source init --help'.")
 					}
 					i++
 					value := strings.TrimSpace(args[i])
@@ -125,7 +96,7 @@ func appWorkspaceInitCommand() *cli.Command {
 						components = append(components, entry)
 					}
 				default:
-					return unknownOptionUsage("baha app workspace init", arg, "--manifest", "--source", "--local", "--oci", "--component")
+					return unknownOptionUsage("baha app source init", arg, "--manifest", "--source", "--local", "--oci", "--component")
 				}
 			}
 			if len(components) == 0 {
@@ -140,7 +111,7 @@ func appWorkspaceInitCommand() *cli.Command {
 			}
 			path := result.SourceModelPath
 			fmt.Fprintf(out, "source model: %s\n", path)
-			fmt.Fprintln(out, "local checkout paths remain separate; map repository sources with 'baha app workspace map SOURCE PATH'")
+			fmt.Fprintln(out, "local checkout paths remain separate; map repository sources with 'baha app source map SOURCE PATH'")
 			return nil
 		},
 	}
@@ -150,7 +121,7 @@ func appWorkspaceMapCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "map",
 		Summary: "Map one repository source identity to an existing local checkout/worktree",
-		Usage:   "baha app workspace map SOURCE PATH [--manifest PATH] [-o json]",
+		Usage:   "baha app source map SOURCE PATH [--manifest PATH] [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "workspace map")
 			if err != nil {
@@ -162,19 +133,19 @@ func appWorkspaceMapCommand() *cli.Command {
 			for i := 0; i < len(args); i++ {
 				if args[i] == "--manifest" {
 					if i+1 >= len(args) {
-						return usageError("--manifest requires a path", "Run 'baha app workspace map --help'.")
+						return usageError("--manifest requires a path", "Run 'baha app source map --help'.")
 					}
 					i++
 					manifestArg = args[i]
 					continue
 				}
 				if strings.HasPrefix(args[i], "-") {
-					return unknownOptionUsage("baha app workspace map", args[i], "--manifest")
+					return unknownOptionUsage("baha app source map", args[i], "--manifest")
 				}
 				positional = append(positional, args[i])
 			}
 			if len(positional) != 2 {
-				return usageError("workspace map requires SOURCE and PATH", "Example: baha app workspace map api-source ~/dev/api")
+				return usageError("workspace map requires SOURCE and PATH", "Example: baha app source map api-source ~/dev/api")
 			}
 			result, err := mapApplicationWorkspace(ctx, manifestArg, positional[0], positional[1])
 			if err != nil {
@@ -197,9 +168,9 @@ func appWorkspaceMapCommand() *cli.Command {
 
 func appWorkspaceShowCommand() *cli.Command {
 	return &cli.Command{
-		Name:    "show",
+		Name:    "list",
 		Summary: "Show canonical source identities and local workspace mappings",
-		Usage:   "baha app workspace show [--manifest PATH] [-o json|--output json]",
+		Usage:   "baha app source list [--manifest PATH] [-o json|--output json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			_ = ctx
 			manifestArg := "."
@@ -208,7 +179,7 @@ func appWorkspaceShowCommand() *cli.Command {
 				switch args[i] {
 				case "--manifest":
 					if i+1 >= len(args) {
-						return usageError("--manifest requires a path", "Run 'baha app workspace show --help'.")
+						return usageError("--manifest requires a path", "Run 'baha app source list --help'.")
 					}
 					i++
 					manifestArg = args[i]
@@ -219,7 +190,7 @@ func appWorkspaceShowCommand() *cli.Command {
 					i++
 					format = outputJSON
 				default:
-					return unknownOptionUsage("baha app workspace show", args[i], "--manifest", "--output")
+					return unknownOptionUsage("baha app source list", args[i], "--manifest", "--output")
 				}
 			}
 			result, err := inspectApplicationWorkspace(ctx, manifestArg)
@@ -256,7 +227,7 @@ func appWorkspaceResolveCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "resolve",
 		Summary: "Resolve component source identity to local worktrees without using the current working directory",
-		Usage:   "baha app workspace resolve [--manifest PATH] [-o json|--output json]",
+		Usage:   "baha app source resolve [--manifest PATH] [-o json|--output json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			_ = ctx
 			manifestArg := "."
@@ -265,7 +236,7 @@ func appWorkspaceResolveCommand() *cli.Command {
 				switch args[i] {
 				case "--manifest":
 					if i+1 >= len(args) {
-						return usageError("--manifest requires a path", "Run 'baha app workspace resolve --help'.")
+						return usageError("--manifest requires a path", "Run 'baha app source resolve --help'.")
 					}
 					i++
 					manifestArg = args[i]
@@ -276,7 +247,7 @@ func appWorkspaceResolveCommand() *cli.Command {
 					i++
 					format = outputJSON
 				default:
-					return unknownOptionUsage("baha app workspace resolve", args[i], "--manifest", "--output")
+					return unknownOptionUsage("baha app source resolve", args[i], "--manifest", "--output")
 				}
 			}
 			manifestPath, manifest, err := resolveWorkspaceManifest(manifestArg)

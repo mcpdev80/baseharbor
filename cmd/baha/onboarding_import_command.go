@@ -178,10 +178,10 @@ func runOnboardImport(ctx context.Context, args []string, out io.Writer) error {
 		// Selection is a convenience, never a replacement for authorization:
 		// every later API operation verifies the current device certificate.
 		if err := writePersistedTarget(targetName); err != nil {
-			return fmt.Errorf("Core Target enrolled, but activate it with baha target activate %s: %w", targetName, err)
+			return fmt.Errorf("Core Target enrolled, but activate it with baha context use %s: %w", targetName, err)
 		}
 	}
-	_, err = fmt.Fprintf(out, "Remote Core %s connected. Workstation Target: %s (Core Target: %s)\nUse it with: baha use %s\n", bundle.CoreInstallationID, targetName, bundle.CoreTarget, targetName)
+	_, err = fmt.Fprintf(out, "Remote Core %s connected. Workstation Target: %s (Core Target: %s)\nUse it with: baha context use %s\n", bundle.CoreInstallationID, targetName, bundle.CoreTarget, targetName)
 	if err != nil {
 		return err
 	}
@@ -197,10 +197,10 @@ func parseOnboardImportArgs(args []string) (invitationPath, targetName string, e
 		arg := args[i]
 		switch {
 		case arg == "--target":
-			return "", "", usageError("use --target-name for the imported workstation alias", "Run baha onboard --import PATH [--target-name NAME].")
+			return "", "", usageError("use --target-name for the imported workstation alias", "Run baha platform remote connect PATH [--target-name NAME].")
 		case arg == "--target-name":
 			if targetProvided || i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return "", "", usageError("--target-name requires one Target name", "Run baha onboard --import PATH [--target-name NAME].")
+				return "", "", usageError("--target-name requires one Target name", "Run baha platform remote connect PATH [--target-name NAME].")
 			}
 			i++
 			targetProvided = true
@@ -213,16 +213,16 @@ func parseOnboardImportArgs(args []string) (invitationPath, targetName string, e
 			targetName = strings.TrimSpace(strings.TrimPrefix(arg, "--target-name="))
 		default:
 			if strings.HasPrefix(arg, "-") || invitationPath != "" {
-				return "", "", usageError("baha onboard --import needs one private invitation file", "Run baha onboard --import PATH [--target-name NAME].")
+				return "", "", usageError("baha platform remote connect needs one private invitation file", "Run baha platform remote connect PATH [--target-name NAME].")
 			}
 			invitationPath = arg
 		}
 	}
 	if invitationPath == "" {
-		return "", "", usageError("baha onboard --import needs one private invitation file", "Run baha onboard --import PATH [--target-name NAME].")
+		return "", "", usageError("baha platform remote connect needs one private invitation file", "Run baha platform remote connect PATH [--target-name NAME].")
 	}
 	if targetProvided && targetName == "" {
-		return "", "", usageError("--target-name requires one Target name", "Run baha onboard --import PATH [--target-name NAME].")
+		return "", "", usageError("--target-name requires one Target name", "Run baha platform remote connect PATH [--target-name NAME].")
 	}
 	return invitationPath, targetName, nil
 }

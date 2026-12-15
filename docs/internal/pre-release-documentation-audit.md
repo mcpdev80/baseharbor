@@ -152,7 +152,7 @@ The external demo is part of release validation and must be reviewed before pinn
 - [ ] Machine safety metadata and secret-safety assertions remain current.
 - [ ] Docker acceptance uses the normal Docker path.
 - [ ] Podman acceptance proves native Quadlet behavior and blocks `podman compose` fallback.
-- [ ] Guided pristine-repository flow remains covered: `baha app init -> baha up -> READY`.
+- [ ] Guided pristine-repository flow remains covered: `baha app setup init -> baha app up -> READY`.
 - [ ] Lifecycle/capability/security/reconciliation/recovery gates remain coherent with the release.
 - [ ] Demo `main` contains the exact test implementation intended for release validation before the BaseHarbor pre-release run begins.
 - [ ] The exact merged Demo commit SHA is recorded in `docs/releases/vX.Y.Z.demo-ref` (or hotfix equivalent). Older v0.4.24/v0.4.25 consumer matrices remain historical and unchanged.

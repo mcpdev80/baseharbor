@@ -64,7 +64,7 @@ func TestFullDestroyYesCannotReplacePlanOrDeletionConsent(t *testing.T) {
 	}
 	for _, ack := range []*application.ProviderChangeConsent{nil, {PlanID: valid.PlanID, First: true, DeleteData: true}, {PlanID: valid.PlanID, First: true, Second: true}, {PlanID: "stale", First: true, Second: true, DeleteData: true}} {
 		var out bytes.Buffer
-		err := runtimeDestroyAll(withProviderChangeConsent(testOperatorContext(t.Context()), ack), []string{"--all", "--yes"}, &out, &out)
+		err := runtimeDestroyAll(withProviderChangeConsent(testOperatorContext(t.Context()), ack), []string{"--yes"}, &out, &out)
 		if err == nil {
 			t.Fatalf("missing or stale consent deleted state: %s", out.String())
 		}
@@ -190,7 +190,7 @@ func TestInstallationDestroyCLIJSONMCPShareScopeAndRejectAmbientConsent(t *testi
 	t.Setenv("BASEHARBOR_STATE_DIR", filepath.Join(t.TempDir(), "state"))
 	t.Setenv(providerChangeConsentEnv, `{"plan_id":"ambient","first":true,"second":true,"delete_data":true}`)
 	var out bytes.Buffer
-	err := runtimeDestroyCommand(withProviderChangeConsent(testOperatorContext(t.Context()), nil), []string{"--all", "--yes", "--json"}, &out, &out)
+	err := runtimeDestroyCommand(withProviderChangeConsent(testOperatorContext(t.Context()), nil), []string{"--yes", "--json"}, &out, &out)
 	var cliFailure *machine.Error
 	if !errors.As(err, &cliFailure) || cliFailure.Code != machine.ErrorApprovalRequired {
 		t.Fatalf("CLI destruction bypass: %v", err)
@@ -200,7 +200,7 @@ func TestInstallationDestroyCLIJSONMCPShareScopeAndRejectAmbientConsent(t *testi
 		t.Fatalf("missing JSON preview on consent denial: %s", out.String())
 	}
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(testOperatorContext(t.Context()), &mcp.CallToolParams{Name: "baseharbor.installation.destroy", Arguments: map[string]any{"approval": true}})
+	result, err := session.CallTool(testOperatorContext(t.Context()), &mcp.CallToolParams{Name: "baseharbor.platform.destroy", Arguments: map[string]any{"approval": true}})
 	if err != nil || !result.IsError {
 		t.Fatalf("MCP bypassed plan consent: %+v %v", result, err)
 	}

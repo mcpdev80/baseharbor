@@ -85,7 +85,7 @@ does not mandate an unconditional stack:
   exposes readiness per capability; a capability the operation does not use is
   neither provisioned nor required. A cached capability does not establish
   live readiness.
-- **No mandatory server.** The control-plane server (`baha serve`) is a remote
+- **No mandatory server.** The control-plane server (`baha platform local serve`) is a remote
   boundary. Local execution is independent from the server being present or
   reachable.
 

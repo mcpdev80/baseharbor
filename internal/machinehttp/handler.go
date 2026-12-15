@@ -93,12 +93,13 @@ func New(executor Executor, stateRoot string) (*Handler, error) {
 	}
 	for _, id := range executor.SupportedOperationIDs() {
 		operation, exists := machine.OperationByID(id)
-		if _, duplicate := h.operationByID[id]; !exists || duplicate {
+		publicID := machine.PublicOperationID(id)
+		if _, duplicate := h.operationByID[publicID]; !exists || duplicate {
 			return nil, errors.New("invalid machine HTTP operation support registry")
 		}
-		h.operationByID[id] = operation
+		h.operationByID[publicID] = operation
 	}
-	for _, operation := range machine.Operations() {
+	for _, operation := range machine.PublicOperations() {
 		if _, supported := h.operationByID[operation.ID]; supported {
 			h.operations = append(h.operations, operation)
 		}
@@ -168,7 +169,7 @@ func (h *Handler) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 	discovery := machine.MachineDiscovery()
 	discovery.Operations = h.operations
 	discovery.HTTP = machine.MachineHTTPBindings()
-	if _, supported := h.operationByID["installation.destroy"]; supported {
+	if _, supported := h.operationByID[machine.PublicOperationID("installation.destroy")]; supported {
 		discovery.Capabilities = append(discovery.Capabilities, CapabilityTerminalInstallationDestroy)
 	}
 	if _, ok := h.executor.(TerminalExecutor); ok {
@@ -205,12 +206,12 @@ func (h *Handler) handleExecute(w http.ResponseWriter, r *http.Request) {
 	}
 	if operation.ID == "installation.destroy" && !request.WaitForTerminal {
 		writeMachineError(w, http.StatusBadRequest, machine.NewError(machine.ErrorValidationFailed,
-			"installation.destroy requires a terminal receipt on the authenticated request.", "Set wait_for_terminal to true after confirming the Core advertises execution.terminal.installation-destroy.", false))
+			"platform.destroy requires a terminal receipt on the authenticated request.", "Set wait_for_terminal to true after confirming the Core advertises execution.terminal.installation-destroy.", false))
 		return
 	}
 	if request.WaitForTerminal && operation.ID != "installation.destroy" {
 		writeMachineError(w, http.StatusBadRequest, machine.NewError(machine.ErrorValidationFailed,
-			"wait_for_terminal is supported only for installation.destroy.", "Omit the field for other machine operations.", false))
+			"wait_for_terminal is supported only for platform.destroy.", "Omit the field for other machine operations.", false))
 		return
 	}
 
@@ -250,7 +251,7 @@ func (h *Handler) handleExecute(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Location", "/api/v1/machine/executions/"+execution.ExecutionID)
 	// Admission is already durable. Frame and flush its complete JSON body so
 	// clients can observe progress while this handler awaits the terminal commit.
-	body, err := json.Marshal(execution)
+	body, err := json.Marshal(publicExecution(execution))
 	if err != nil {
 		return
 	}
@@ -301,7 +302,7 @@ func (h *Handler) handleTerminalInstallationDestroy(w http.ResponseWriter, ctx c
 	if !created {
 		if execution.State == machine.ExecutionSucceeded || execution.State == machine.ExecutionFailed {
 			w.Header().Set("Location", "/api/v1/machine/executions/"+execution.ExecutionID)
-			writeJSON(w, http.StatusOK, execution)
+			writeJSON(w, http.StatusOK, publicExecution(execution))
 			return
 		}
 		writeMachineError(w, http.StatusConflict, machine.NewError(machine.ErrorConflict,
@@ -348,7 +349,7 @@ func (h *Handler) handleTerminalInstallationDestroy(w http.ResponseWriter, ctx c
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(execution)
+	_ = json.NewEncoder(w).Encode(publicExecution(execution))
 }
 
 func (h *Handler) runExecution(parent context.Context, executionID string, operation machine.Operation, operationContext machine.OperationContext, input json.RawMessage) error {
@@ -375,6 +376,11 @@ func (h *Handler) runExecution(parent context.Context, executionID string, opera
 	return h.executions.succeed(executionID, result)
 }
 
+func publicExecution(execution machine.Execution) machine.Execution {
+	execution.OperationID = machine.PublicOperationID(execution.OperationID)
+	return execution
+}
+
 func (h *Handler) handleExecution(w http.ResponseWriter, r *http.Request) {
 	if _, ok := identity.FromContext(r.Context()); !ok {
 		writeMachineError(w, http.StatusUnauthorized, machine.NewError(machine.ErrorAuthenticationFailed, "Authenticated operator identity is required.", "Authenticate with the configured OIDC provider.", false))
@@ -390,7 +396,7 @@ func (h *Handler) handleExecution(w http.ResponseWriter, r *http.Request) {
 		writeMachineError(w, http.StatusForbidden, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, execution)
+	writeJSON(w, http.StatusOK, publicExecution(execution))
 }
 
 func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -435,6 +441,7 @@ func serveExecutionEvents(w http.ResponseWriter, r *http.Request, history []mach
 
 	writer := streamDeadlineWriter{ResponseWriter: w, ctx: r.Context()}
 	for _, event := range history {
+		event.OperationID = machine.PublicOperationID(event.OperationID)
 		if err := writeSSEEvent(writer, event); err != nil {
 			return
 		}
@@ -456,6 +463,7 @@ func serveExecutionEvents(w http.ResponseWriter, r *http.Request, history []mach
 			if !open {
 				return
 			}
+			event.OperationID = machine.PublicOperationID(event.OperationID)
 			if err := writeSSEEvent(writer, event); err != nil {
 				return
 			}

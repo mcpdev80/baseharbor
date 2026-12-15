@@ -11,11 +11,11 @@ Wähle Messaging nach benötigter Semantik, nicht nach einem vorhandenen RabbitM
 Mit `baha` und konfiguriertem Runtime-Target:
 
 ```bash
-baha app new mail-worker --stack go --queue
+baha app setup new mail-worker --stack go --queue
 cd mail-worker
-baha plan
-baha up -e dev
-baha app env --format json
+baha app plan
+baha app up -e dev
+baha app data env --format json
 ```
 
 Das Scaffold bereitet AMQP vor und deklariert `AMQP_URL`/`RABBITMQ_CA_FILE`. Veröffentlichung, Verarbeitung, Acknowledgements und Retries implementierst du selbst.
@@ -28,7 +28,7 @@ queue, err := channel.QueueDeclare("outgoing-mail", true, false, false, false, n
 
 Vor Veröffentlichung nach `queue.Name` den Fehler prüfen. Durable Queue allein garantiert keine Zustellung; Persistent Messages, Publisher Confirms und Consumer Acknowledgements müssen zur Fachsemantik passen.
 
-Weitere Scaffolds aus dem übergeordneten Verzeichnis sind `baha app new event-feed --stack go --pubsub` und `baha app new audit-events --stack go --stream`. Sie erzeugen keine vollständige Subscriber-/Replay-Implementierung. Jede deployte Application mit `baha doctor` prüfen.
+Weitere Scaffolds aus dem übergeordneten Verzeichnis sind `baha app setup new event-feed --stack go --pubsub` und `baha app setup new audit-events --stack go --stream`. Sie erzeugen keine vollständige Subscriber-/Replay-Implementierung. Jede deployte Application mit `baha app doctor` prüfen.
 
 [Kanonische Anleitung (EN)](https://mcpdev80.github.io/baseharbor/how-to/messaging/).
 
@@ -36,6 +36,6 @@ Weitere Scaffolds aus dem übergeordneten Verzeichnis sind `baha app new event-f
 ## Weitere technische Beispiele
 
 ```bash
-baha app new event-feed --stack go --pubsub
-baha app new audit-events --stack go --stream
+baha app setup new event-feed --stack go --pubsub
+baha app setup new audit-events --stack go --stream
 ```

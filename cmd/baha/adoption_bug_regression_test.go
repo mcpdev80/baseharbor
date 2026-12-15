@@ -34,7 +34,7 @@ func TestQuickAdoptionCarriesExposureAndRepeatedInitPreservesContract(t *testing
 			configureTestTarget(t)
 			root := httpsAdoptionFixture(t, false)
 			t.Chdir(root)
-			args := []string{"app", "init", "--quick", "--no-input"}
+			args := []string{"app", "setup", "init", "--quick", "--no-input"}
 			if jsonMode {
 				args = append(args, "--json")
 			}
@@ -88,7 +88,7 @@ func TestQuickAdoptionCarriesExposureAndRepeatedInitPreservesContract(t *testing
 func TestQuickAdoptionRejectsAmbiguousHTTPSPortsBeforeWriting(t *testing.T) {
 	configureTestTarget(t)
 	t.Chdir(httpsAdoptionFixture(t, true))
-	err := runWithIOAsTestOperator(context.Background(), []string{"app", "init", "--quick", "--no-input"}, io.Discard, io.Discard)
+	err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "--quick", "--no-input"}, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Fatalf("ambiguous port accepted: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestApplicationHelpAndCommandRegistryHaveUniqueChildren(t *testing.T) {
 	}
 	walk(rootCommand())
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "--help"}, &out, io.Discard); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "--help"}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(out.String(), "Create a new ecosystem-native application") != 1 {

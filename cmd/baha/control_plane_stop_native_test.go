@@ -42,7 +42,7 @@ func TestCoreStopRetainsOriginalSQLCredentialsAndRunningSibling(t *testing.T) {
 		kind = "docker"
 	}
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"target", "create", "core-stop-native", "--provider", kind, "--access", "core-stop-native", "--reference", "local", "--default"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"target", "new", "core-stop-native", "--runtime-provider", kind, "--access", "core-stop-native", "--reference", "local", "--default"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	pg, err := selectControlPlanePort(&out, "PostgreSQL", "--postgres-port", 0, bhruntime.DefaultPostgresPort, 15432)
@@ -133,7 +133,7 @@ func TestCoreStopRetainsOriginalSQLCredentialsAndRunningSibling(t *testing.T) {
 		t.Fatal("sibling not verified running")
 	}
 	out.Reset()
-	err = runWithIOAsTestOperator(withProviderChangeConsent(ctx, nil), []string{"down", "--json"}, &out, io.Discard)
+	err = runWithIOAsTestOperator(withProviderChangeConsent(ctx, nil), []string{"platform", "local", "down", "--json"}, &out, io.Discard)
 	var failure *machine.Error
 	if !errors.As(err, &failure) || failure.Code != machine.ErrorApprovalRequired || out.Len() != 0 {
 		t.Fatal("native CLI omitted stop acknowledgement bypass", err)
@@ -144,7 +144,7 @@ func TestCoreStopRetainsOriginalSQLCredentialsAndRunningSibling(t *testing.T) {
 	}
 	consent := &application.ProviderChangeConsent{PlanID: plan.Scope.PlanID, First: true, Second: true}
 	session := workspaceMutationClient(t)
-	response, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.control-plane.stop", Arguments: machineControlPlaneStopInput{ProviderChangeConsent: consent}})
+	response, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.platform.local.down", Arguments: machineControlPlaneStopInput{ProviderChangeConsent: consent}})
 	if err != nil || response.IsError {
 		observed, observeErr := provider.ListRuntimeContainers(ctx)
 		if observeErr != nil {
@@ -230,7 +230,7 @@ func nativeCoreStopRetry(ctx context.Context, session *mcp.ClientSession, oldID 
 		return errors.New("changed native process state retained the old acknowledgement")
 	}
 	old := &application.ProviderChangeConsent{PlanID: oldID, First: true, Second: true}
-	response, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.control-plane.stop", Arguments: machineControlPlaneStopInput{ProviderChangeConsent: old}})
+	response, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.platform.local.down", Arguments: machineControlPlaneStopInput{ProviderChangeConsent: old}})
 	if err != nil {
 		return err
 	}
@@ -243,7 +243,7 @@ func nativeCoreStopRetry(ctx context.Context, session *mcp.ClientSession, oldID 
 		return errors.New("old native-state acknowledgement failed without the required stale-plan cause")
 	}
 	ack := &application.ProviderChangeConsent{PlanID: current.Scope.PlanID, First: true, Second: true}
-	response, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.control-plane.stop", Arguments: machineControlPlaneStopInput{ProviderChangeConsent: ack}})
+	response, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.platform.local.down", Arguments: machineControlPlaneStopInput{ProviderChangeConsent: ack}})
 	if err != nil {
 		return err
 	}

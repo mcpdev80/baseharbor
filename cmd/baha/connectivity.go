@@ -28,8 +28,8 @@ func connectCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "connect",
 		Summary: "Allow one explicit application service to reach another",
-		Usage:   "baha connect SOURCE TARGET",
-		Long:    "Creates one directional deny-by-default exception such as 'baha connect app-a/api app-b/sql'. BaseHarbor resolves environment, runtime network and target port from current runtime state. Qualify app@environment/service or service:port only when runtime state is ambiguous.",
+		Usage:   "baha app connection add SOURCE TARGET",
+		Long:    "Creates one directional deny-by-default exception such as 'baha app connection add app-a/api app-b/sql'. BaseHarbor resolves environment, runtime network and target port from current runtime state. Qualify app@environment/service or service:port only when runtime state is ambiguous.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "connect")
 			if err != nil {
@@ -37,7 +37,7 @@ func connectCommand() *cli.Command {
 			}
 			args = filtered
 			if len(args) != 2 {
-				return usageError("baha connect requires SOURCE and TARGET", "Example: baha connect app-a/api app-b/sql")
+				return usageError("baha app connection add requires SOURCE and TARGET", "Example: baha app connection add app-a/api app-b/sql")
 			}
 			sourceInput, err := parseConnectivityEndpointInput(args[0])
 			if err != nil {
@@ -70,7 +70,7 @@ func disconnectCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "disconnect",
 		Summary: "Remove one explicit cross-application connectivity exception",
-		Usage:   "baha disconnect SOURCE TARGET",
+		Usage:   "baha app connection remove SOURCE TARGET",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "disconnect")
 			if err != nil {
@@ -79,7 +79,7 @@ func disconnectCommand() *cli.Command {
 			args = filtered
 
 			if len(args) != 2 {
-				return usageError("baha disconnect requires SOURCE and TARGET", "Example: baha disconnect app-a/api app-b/sql")
+				return usageError("baha app connection remove requires SOURCE and TARGET", "Example: baha app connection remove app-a/api app-b/sql")
 			}
 			source, err := parseConnectivityEndpointInput(args[0])
 			if err != nil {
@@ -108,7 +108,7 @@ func connectionsCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "connections",
 		Summary: "List explicit cross-application connectivity policy",
-		Usage:   "baha connections",
+		Usage:   "baha app connection list",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "connections")
 			if err != nil {
@@ -117,7 +117,7 @@ func connectionsCommand() *cli.Command {
 			args = filtered
 
 			if len(args) != 0 {
-				return usageError("baha connections does not accept arguments", "Run 'baha connections --help' for usage.")
+				return usageError("baha app connection list does not accept arguments", "Run 'baha app connection list --help' for usage.")
 			}
 			rules, err := listConnectivityRules(ctx)
 			if err != nil {

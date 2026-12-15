@@ -20,8 +20,8 @@ Git and OCI organization sources resolve to immutable revision/digest identity b
 ## Policy
 
 ```text
-baha policy check
-baha policy explain
+baha app policy check
+baha app policy explain
 ```
 
 Policy remains separate from organization defaults: a default may be overridden where allowed, while mandatory policy is authoritative.
@@ -33,17 +33,17 @@ See [Organization / Platform Configuration](../explanation/organization-configur
 Your platform team has supplied an existing, valid organization configuration directory at `$HOME/company/baseharbor-config`. Activate it for development, then inspect the resolved result:
 
 ```bash
-baha config organization set --source local \
+baha platform organization set --source local \
   --location "$HOME/company/baseharbor-config" --environment dev
-baha config organization show --environment dev -o json
-baha config organization check
+baha platform organization show --environment dev -o json
+baha platform organization check
 ```
 
 The directory must contain a supported organization artifact, not an application `baseharbor.yaml`. Inside your application repository, evaluate the environment you plan to deploy:
 
 ```bash
-baha policy check -e test
-baha policy explain -e test
+baha app policy check -e test
+baha app policy explain -e test
 ```
 
 `check` reports whether the operation's resolved context satisfies policy; `explain` helps locate the governing rule. Fix a missing provider or denied policy requirement before applying. Activating defaults does not override mandatory policy.

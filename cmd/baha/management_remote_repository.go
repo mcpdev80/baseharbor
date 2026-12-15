@@ -128,7 +128,7 @@ func removeStaleRemoteRepositoryIdentity(owner application.Store, name, expected
 		return fmt.Errorf("inspect stale repository application identity: %w", err)
 	}
 	if current.ApplicationID != expectedID {
-		return errors.New("repository application identity changed during remote registration; retry baha app init")
+		return errors.New("repository application identity changed during remote registration; retry baha app setup init")
 	}
 	if err := owner.Delete(name); err != nil {
 		return fmt.Errorf("remove repository identity absent from the selected Core: %w", err)
@@ -172,7 +172,7 @@ func finishRemoteRepositoryInit(ctx context.Context, out io.Writer) error {
 	if err := initializeRemoteRepository(ctx, target, root, m, repositoryInitOptions{}, out); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Application initialized on remote Core Target %s.\nNext: run 'baha up'.\n", target.Name)
+	fmt.Fprintf(out, "Application initialized on remote Core Target %s.\nNext: run 'baha app up'.\n", target.Name)
 	return nil
 }
 

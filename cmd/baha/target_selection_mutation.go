@@ -25,7 +25,7 @@ func targetSelectionDetached(raw []byte) (string, bool) {
 }
 
 func targetSelectionDetachedError(name string) error {
-	return &machine.Error{Code: machine.ErrorConflict, CauseCode: "target_selection_detached", Message: "The selected Target definition was detached; automatic access remains disabled.", Resource: name, Next: "Restore the preserved Target definition, or explicitly activate another Target or deactivate selection. No alternate runtime or authentication is selected automatically."}
+	return &machine.Error{Code: machine.ErrorConflict, CauseCode: "target_selection_detached", Message: "The selected Target definition was detached; automatic access remains disabled.", Resource: name, Next: "Restore the preserved Target definition, choose a Target explicitly with baha context use NAME, or clear the saved selection with baha context clear --persisted."}
 }
 
 func lockTargetSelectionOwner() (func(), error) {

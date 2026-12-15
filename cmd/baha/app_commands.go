@@ -24,8 +24,8 @@ func appCreateCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "create",
 		Summary: "Create an application manifest in BaseHarbor state",
-		Usage:   "baha app create NAME [--environment ENV] [--sql|--sql-instance NAME] [--cache|--cache-instance NAME] [--key-value|--key-value-instance NAME] [--document-db|--document-db-instance NAME] [--messaging-queue|--messaging-queue-instance NAME] [--messaging-pubsub|--messaging-pubsub-instance NAME] [--messaging-stream|--messaging-stream-instance NAME] [--s3|--s3-bucket NAME] [--secrets|--require-secret NAME]...",
-		Long:    "Creates BaseHarbor-managed declarative application source on the effective Target; it does not start containers. For a repository-owned source-of-truth manifest prefer 'baha app init'. Services are requested explicitly; application identity is assigned by BaseHarbor.",
+		Usage:   "baha app setup register NAME [--environment ENV] [--sql|--sql-instance NAME] [--cache|--cache-instance NAME] [--key-value|--key-value-instance NAME] [--document-db|--document-db-instance NAME] [--messaging-queue|--messaging-queue-instance NAME] [--messaging-pubsub|--messaging-pubsub-instance NAME] [--messaging-stream|--messaging-stream-instance NAME] [--s3|--s3-bucket NAME] [--secrets|--require-secret NAME]...",
+		Long:    "Creates BaseHarbor-managed declarative application source on the effective Target; it does not start containers. For a repository-owned source-of-truth manifest prefer 'baha app setup init'. Services are requested explicitly; application identity is assigned by BaseHarbor.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "app create")
 			if err != nil {
@@ -108,6 +108,7 @@ func appListCommand() *cli.Command {
 		Name:    "list",
 		Summary: "List registered deployments for the effective target",
 		Usage:   "baha app list [--all-targets]",
+		Long:    "Lists applications on the selected Target. With multiple configured Targets and no effective selection, listing fails closed. Use 'baha app list --all-targets' for a read-only inventory with a TARGET column. Use 'baha target list' and 'baha context use NAME' to select a Target for the current shell.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "app list")
 			if err != nil {
@@ -504,7 +505,7 @@ func collectApplicationPreflight(ctx context.Context, resolved resolvedApplicati
 			}},
 			preflight.Check{Name: "OpenBao application provisioning", Run: func(ctx context.Context) error {
 				if platformFiles.Compose == "" {
-					return errors.New("BaseHarbor control-plane runtime is not materialized; run 'baha up' first")
+					return errors.New("BaseHarbor control-plane runtime is not materialized; run 'baha platform local up' first")
 				}
 				return openbao.CheckApplicationProvisioning(ctx, compose, platformFiles, identity)
 			}},
@@ -539,9 +540,9 @@ func collectApplicationPreflight(ctx context.Context, resolved resolvedApplicati
 		} else {
 			fmt.Fprintf(out, "  %-24s %-38s %s\n", "REQUIRED SECRET", "STATUS", "ACTION")
 			for _, name := range application.RequiredSecretNames(m) {
-				fmt.Fprintf(out, "  %-24s %-38s %s\n", name, "unknown - secret scope not materialized yet", "baha app secret set "+name)
+				fmt.Fprintf(out, "  %-24s %-38s %s\n", name, "unknown - secret scope not materialized yet", "baha app data secrets set "+name)
 			}
-			fmt.Fprintln(out, "Secret presence becomes verifiable after the application secret scope is materialized by 'baha app apply'.")
+			fmt.Fprintln(out, "Secret presence becomes verifiable after the application secret scope is materialized by 'baha app up'.")
 		}
 	}
 	// Human diagnostics have already been rendered. Structured consumers receive
