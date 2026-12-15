@@ -36,6 +36,13 @@ func TestAppBackupGuidedRuntimeFixtureSelectsNativeTarget(t *testing.T) {
 			if err != nil || cfg.DefaultTarget != target.Name {
 				t.Fatalf("default Target not persisted: %+v %v", cfg, err)
 			}
+			stateRoot, err := targetRuntimeStateRoot(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(stateRoot, "installation.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("guided bootstrap must begin without a synthetic Core owner: %v", err)
+			}
 			if _, err := os.Stat(filepath.Join(root, "cfg")); err != nil {
 				t.Fatalf("isolated config directory was not created: %v", err)
 			}
@@ -420,6 +427,9 @@ func TestGuidedBackupFixtureSecretsUseResolvedDeploymentScope(t *testing.T) {
 	configureAppBackupRuntimeTarget(t, filepath.Join(root, "config"), filepath.Join(root, "data"))
 	target, err := effectiveTarget(t.Context())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registerInstallationForTarget(t, target.Name); err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(root, "bin")
