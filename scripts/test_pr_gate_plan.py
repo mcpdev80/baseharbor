@@ -4624,6 +4624,52 @@ class ExactUnifiedCLIPatchTests(unittest.TestCase):
             self.assertFalse(planner.exact_unified_cli_patch(candidate, approved, '.'))
 
 
+class ExactCanonicalOnlyCLIPatchTests(unittest.TestCase):
+    def test_requires_full_diff_protected_admission_and_existing_checks(self):
+        raw = b':100644 100644 old new M\tcmd/baha/commands.go\n'
+        digest = hashlib.sha256(raw).hexdigest()
+        approved = dict.fromkeys(planner.CANONICAL_ONLY_ADMITTED_SOURCES, ['workstation.onboarding'])
+        candidate = diff([])
+        arguments = {
+            'diff': candidate,
+            'approved_additions': approved,
+            'repository': '.',
+            'gates': planner.CANONICAL_ONLY_REQUIRED_GATES,
+            'native': planner.CANONICAL_ONLY_REQUIRED_NATIVE,
+            'validations': planner.CANONICAL_ONLY_REQUIRED_VALIDATIONS,
+            'context_repository': 'mcpdev80/baseharbor',
+            'context_target_branch': 'develop',
+        }
+        def qualifies(**overrides):
+            return planner.exact_canonical_only_cli_patch(**{**arguments, **overrides})
+
+        with patch.object(planner, 'CANONICAL_ONLY_PATCH_DIGEST', digest), \
+                patch.object(planner.subprocess, 'check_output', return_value=raw) as git:
+            for overrides in (
+                {'approved_additions': {}},
+                {'approved_additions': {**approved, 'cmd/baha/extra.go': ['workstation.onboarding']}},
+                {'context_repository': 'other/baseharbor'},
+                {'context_target_branch': 'release/v0.4.28'},
+                {'gates': arguments['gates'] - {'atomic/static/mcp'}},
+                {'native': arguments['native'] - {'native/podman/coreless-lifecycle'}},
+                {'validations': arguments['validations'] - {'ci-actionlint'}},
+                {'diff': dict(candidate, broad_required=True)},
+            ):
+                with self.subTest(overrides=overrides):
+                    self.assertFalse(qualifies(**overrides))
+            git.assert_not_called()
+            self.assertTrue(qualifies())
+            self.assertEqual(['d' * 40, '--'], git.call_args.args[0][-2:])
+            git.return_value += b':100644 100644 old new M\tcmd/baha/mcp.go\n'
+            self.assertFalse(qualifies())
+
+    def test_document_coverage_cannot_consume_workflow_or_new_files(self):
+        self.assertTrue(planner.canonical_only_cli_resolves_document('docs/de/releases/v0.4.28.md', 'modified'))
+        self.assertTrue(planner.canonical_only_cli_resolves_document('docs/man/baha.1', 'modified'))
+        self.assertFalse(planner.canonical_only_cli_resolves_document('docs/new.md', 'added'))
+        self.assertFalse(planner.canonical_only_cli_resolves_document('.github/workflows/ci.yml', 'modified'))
+
+
 class ExactRemoteAttachmentPatchTests(unittest.TestCase):
     def test_requires_matching_source_admission_and_complete_delta(self):
         candidate = diff([])
