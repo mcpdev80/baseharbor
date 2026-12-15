@@ -372,7 +372,7 @@ func TestContextualCLIErrorHintsAndContracts(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
 		want string
-	}{{[]string{"app", "down", "--yes"}, "--yes"}, {[]string{"app", "down", "--bogus"}, "--bogus"}} {
+	}{{[]string{"platform", "local", "down", "--yes"}, "--yes"}, {[]string{"platform", "local", "down", "--bogus"}, "--bogus"}} {
 		out.Reset()
 		err := runWithIOAsTestOperator(context.Background(), tc.args, &out, &out)
 		formatCLIError(&out, err)

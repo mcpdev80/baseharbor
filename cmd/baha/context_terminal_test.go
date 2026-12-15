@@ -285,7 +285,8 @@ func TestCompletionWorksWithHookInstalled(t *testing.T) {
 func TestShellAbsentFallbackHints(t *testing.T) {
 	// Non-interactive / non-TTY: context use must not panic or fail closed; it
 	// emits the snippet (the fallback is the snippet itself, no marker written).
-	os.Unsetenv(contextShellVar)
+	configureTestTargetEmpty(t)
+	t.Setenv(contextShellVar, "")
 	var out, errOut bytes.Buffer
 	if err := runContextUse(context.Background(), []string{"docker-dev"}, &out, &errOut); err != nil {
 		t.Fatalf("context use in non-interactive mode: %v", err)

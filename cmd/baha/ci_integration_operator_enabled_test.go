@@ -255,6 +255,16 @@ func TestCIIntegrationOperatorRuntimeConfigMatrixAllowsOnlyMaskedEnvironment(t *
 	if !ciIntegrationManagedLocalGate(masked, target) {
 		t.Fatal("configuration matrix did not admit its exact masked environment probe")
 	}
+	status := []string{"app", "status", "-o", "json"}
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(withTargetOverride(t.Context(), "other"), status)); ok {
+		t.Fatal("canonical app status probe admitted a Target override")
+	}
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(t.Context(), status)); !ok {
+		t.Fatal("configuration matrix did not authenticate the canonical app status probe")
+	}
+	if _, found, err := resolveStoredOperatorAuthBoundary(target.Name, "dev"); err != nil || !found {
+		t.Fatalf("configuration matrix did not configure its isolated operator boundary: %v", err)
+	}
 	for _, args := range [][]string{
 		{"app", "env", "--format", "json", "--reveal"},
 		{"app", "env", "--path"},

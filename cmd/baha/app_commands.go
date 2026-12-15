@@ -108,6 +108,7 @@ func appListCommand() *cli.Command {
 		Name:    "list",
 		Summary: "List registered deployments for the effective target",
 		Usage:   "baha app list [--all-targets]",
+		Long:    "Lists applications on the selected Target. With multiple configured Targets and no effective selection, listing fails closed. Use 'baha app list --all-targets' for a read-only inventory with a TARGET column. Use 'baha target list' and 'baha context use NAME' to select a Target for the current shell.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "app list")
 			if err != nil {

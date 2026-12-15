@@ -1051,8 +1051,13 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha app list ===
-sha256 acda22cb48389a4e1c0c68d47edb2dc8b0397689532ea53bf9c92baa1d6a5396
+sha256 ade3d645e3e17a55e0575aee88dcca3f0b1db9d3b3a3bf6ae58a1b9b694fd5d5
 list - List registered deployments for the effective target
+
+Lists applications on the selected Target. With multiple configured Targets and no effective
+selection, listing fails closed. Use 'baha app list --all-targets' for a read-only inventory with a
+TARGET column. Use 'baha target list' and 'baha context use NAME' to select a Target for the current
+shell.
 
 Usage:
   baha app list [--all-targets]

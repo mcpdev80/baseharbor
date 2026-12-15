@@ -73,7 +73,7 @@ func TestOrganizationCLIJSONAndMCPShareEffectiveResolution(t *testing.T) {
 
 	var out bytes.Buffer
 	if err := runWithIOAsTestOperator(context.Background(), []string{
-		"config", "organization", "set",
+		"platform", "organization", "set",
 		"--source", "local",
 		"--location", source,
 		"--environment", "dev",
@@ -172,7 +172,7 @@ func TestOrganizationCheckDoesNotReplaceAndUpdateRequiresApproval(t *testing.T) 
 
 	var out bytes.Buffer
 	if err := runWithIOAsTestOperator(context.Background(), []string{
-		"config", "organization", "set", "--source", "local", "--location", source, "-o", "json",
+		"platform", "organization", "set", "--source", "local", "--location", source, "-o", "json",
 	}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}

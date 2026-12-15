@@ -71,8 +71,10 @@ func withCIIntegrationOperator(ctx context.Context, args []string) context.Conte
 			return ciIntegrationOperatorContext(ctx)
 		}
 	}
-	if os.Getenv("GATE") == "config-matrix" && ciIntegrationConfigMatrixMaskedEnvironment(args) &&
-		targetOverrideFromContext(ctx) != "" {
+	matrixStatus := os.Getenv("GATE") == "config-matrix" &&
+		equalArgs(args, []string{"app", "status", "-o", "json"})
+	if os.Getenv("GATE") == "config-matrix" && targetOverrideFromContext(ctx) != "" &&
+		(ciIntegrationConfigMatrixMaskedEnvironment(args) || matrixStatus) {
 		return ctx
 	}
 	target, err := cfg.ResolveTarget(strings.TrimSpace(os.Getenv("BASEHARBOR_TARGET")), "")
@@ -85,7 +87,7 @@ func withCIIntegrationOperator(ctx context.Context, args []string) context.Conte
 		// operator boundary. Once Core is installed, local runtime grants are not
 		// available for this operation; use only the exact gate-scoped test
 		// operator so CI does not try to start an interactive OIDC setup.
-		if ciIntegrationReadOnlyStatus(args) {
+		if ciIntegrationReadOnlyStatus(args) || matrixStatus {
 			if err := ciIntegrationConfigureStatusOperatorBoundary(target.Name); err != nil {
 				ciIntegrationOperatorTrace("managed-local-status-boundary-failed", args, target, err)
 				return ctx
