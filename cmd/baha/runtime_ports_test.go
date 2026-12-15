@@ -367,24 +367,13 @@ func TestUpNameResumesThroughCommandEntrypoint(t *testing.T) {
 		t.Fatalf("up NAME did not resolve the registered deployment: %v", registeredErr)
 	}
 
-	// --- (2) NAME-resolution parity: both entrypoints must resolve the
-	// registered NAME. Their lifecycle outcomes are intentionally different:
-	// 'up' may provision an application from source, whereas 'app up' only
-	// resumes materialized runtime state and can return not-applied. A failed
-	// resume must never be mistaken for an unknown deployment name.
-	var appUpOut bytes.Buffer
-	appUpErr := runWithIOAsTestOperator(machineNoninteractiveContext(t.Context()),
-		[]string{"app", "up", name, "--yes", "--skip-memory-preflight", "--plain"},
-		&appUpOut, &appUpOut)
-	if appUpErr != nil && strings.Contains(appUpErr.Error(), "no registered deployment") {
-		t.Fatalf("app up NAME did not resolve the registered deployment: %v", appUpErr)
-	}
-	if appUpErr != nil && !strings.Contains(appUpErr.Error(), "runtime has not been applied") {
-		t.Fatalf("app up NAME failed beyond the expected resume boundary: %v", appUpErr)
+	// An unconfirmed repository candidate must reach the exact source
+	// consent challenge before the runtime can mutate the registered deployment.
+	if registeredErr != nil && backupFixtureCandidateConsentDigest(registeredErr) == "" &&
+		!strings.Contains(registeredErr.Error(), "runtime has not been applied") {
+		t.Fatalf("app up NAME failed outside the expected source or runtime boundary: %v", registeredErr)
 	}
 
-	// --- (3) unknown NAME through the command entrypoint fails closed: the top-level
-	// `up` must not resolve an unregistered NAME, nor fall back to another deployment.
 	// --- (3) unknown NAME inside the same repository fails closed at
 	// resolveRegisteredApplication (the entrypoint-routed path for a repo-present
 	// `up NAME`). A NAME that was not threaded through the entrypoint would not

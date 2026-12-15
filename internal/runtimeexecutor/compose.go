@@ -306,7 +306,7 @@ func composeYAMLForNetworks(image string, identity openbao.RuntimeExecutorMTLSFi
 	b.WriteString("  executor:\n")
 	fmt.Fprintf(&b, "    image: %s\n", strconv.Quote(image))
 	b.WriteString("    restart: unless-stopped\n")
-	b.WriteString("    command: [\"serve\"]\n")
+	b.WriteString("    command: [\"platform\", \"local\", \"serve\"]\n")
 	b.WriteString("    environment:\n")
 	b.WriteString("      BASEHARBOR_RUNTIME_EXECUTOR_MODE: \"true\"\n")
 	b.WriteString("      BASEHARBOR_EXECUTOR_LISTEN_ADDR: \"0.0.0.0:9443\"\n")

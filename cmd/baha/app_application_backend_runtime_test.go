@@ -227,16 +227,17 @@ func qualifyApplicationBackendLifecycle(t *testing.T, service string) {
 
 func applySelectiveBackendIntentWithLocalGrant(t *testing.T, ctx context.Context) {
 	t.Helper()
-	resolved, plan := waitForCompleteApplicationBackendPlan(t, ctx)
-	applyCtx, candidateDigest := withConfirmCandidateDigestForResolved(ctx, resolved)
-	if resolved.FromRepository && candidateDigest == "" {
-		t.Fatal("repository candidate has no verifiable confirmation digest")
-	}
-	if impact := plan.ProviderPlan.Impact; impact != nil {
-		applyCtx = withProviderChangeConsent(applyCtx, &application.ProviderChangeConsent{PlanID: impact.PlanID, First: true, Second: true})
-	}
+	_, plan := waitForCompleteApplicationBackendPlan(t, ctx)
 	var output bytes.Buffer
-	if err := runWithIO(applyCtx, []string{"app", "up", "--skip-memory-preflight"}, &output, &output); err != nil {
+	run := func(applyCtx context.Context) error {
+		args := []string{"app", "up", "--skip-memory-preflight"}
+		if digest := candidateConsentOverride(applyCtx); digest != "" {
+			args = append(args, "--confirm-candidate", digest)
+		}
+		output.Reset()
+		return runWithIO(applyCtx, args, &output, &output)
+	}
+	if err := runBackupFixtureWithConsent(ctx, "apply", run); err != nil {
 		t.Logf("Coreless local grant failed application backend plan: complete=%t changes=%+v", plan.ProviderPlan.Complete, plan.ProviderPlan.Changes)
 		t.Fatalf("apply application backend with local runtime grant: %v\n%s", err, output.String())
 	}

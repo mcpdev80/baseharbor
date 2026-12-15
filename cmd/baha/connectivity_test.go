@@ -51,15 +51,9 @@ func TestConnectivityServiceAliasMatchesManagedInstances(t *testing.T) {
 
 func TestConnectivityCommandsAreDiscoverable(t *testing.T) {
 	root := rootCommand()
-	want := map[string]bool{"connect": false, "disconnect": false, "connections": false}
-	for _, child := range root.Children {
-		if _, ok := want[child.Name]; ok {
-			want[child.Name] = true
-		}
-	}
-	for name, found := range want {
-		if !found {
-			t.Fatalf("%s command is missing", name)
+	for _, verb := range []string{"add", "remove", "list"} {
+		if registeredCLICommand(root, []string{"app", "connection", verb}) == nil {
+			t.Fatalf("app connection %s command is missing", verb)
 		}
 	}
 }

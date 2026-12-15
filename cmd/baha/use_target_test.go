@@ -65,19 +65,12 @@ func verifiedCoreForTarget(t *testing.T, name string) (coreinstallation.State, s
 }
 
 func TestUseTargetCommandRegistered(t *testing.T) {
-	root := rootCommand()
-	var found bool
-	for _, command := range root.Children {
-		if command.Name == "use" {
-			found = command.Run != nil
-			if command.Usage != "baha context use [TARGET]" {
-				t.Fatalf("unexpected use contract: %q", command.Usage)
-			}
-			break
-		}
-	}
-	if !found {
+	command := registeredCLICommand(rootCommand(), []string{"context", "use"})
+	if command == nil || command.Run == nil {
 		t.Fatal("baha context use is not registered")
+	}
+	if command.Usage != "baha context use [--shell bash|zsh|fish] [TARGET]" {
+		t.Fatalf("unexpected use contract: %q", command.Usage)
 	}
 }
 

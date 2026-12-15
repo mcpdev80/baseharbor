@@ -105,7 +105,7 @@ func TestTargetDeleteRefusesWhileCollectableOrphansAttached(t *testing.T) {
 	if !strings.Contains(err.Error(), id) {
 		t.Fatalf("orphan refusal did not name the attached record UUID %q: %v", id, err)
 	}
-	if !strings.Contains(err.Error(), "destroy --all") {
+	if !strings.Contains(err.Error(), "baha platform destroy") {
 		t.Fatalf("orphan refusal did not point at the collect path: %v", err)
 	}
 

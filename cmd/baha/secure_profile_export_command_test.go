@@ -110,7 +110,7 @@ func TestSecureProfileExportCommandPathAssemblesProductionWiring(t *testing.T) {
 
 	// Invoke through the FULL production command path, with the same
 	// invocation context runWithIO builds for every real CLI call: rootCommand()
-	// -> "app" -> "secure-profile" -> "export" -> executeSecureProfileExport.
+	// -> "app" -> "data" -> "secure-profile" -> "export" -> executeSecureProfileExport.
 	// Without NAME, the real resolver discovers the application from the
 	// repository manifest in the current directory.
 	ctx := localWorkloadScope(
@@ -118,7 +118,7 @@ func TestSecureProfileExportCommandPathAssemblesProductionWiring(t *testing.T) {
 		applicationBoundaryOperation("secure-profile"))
 	var out, errOut bytes.Buffer
 	if err := root.Execute(ctx, []string{
-		"app", "secure-profile", "export",
+		"app", "data", "secure-profile", "export",
 		"--password-file", passwordPath,
 		"--output", outputPath,
 	}, &out, &errOut); err != nil {

@@ -159,6 +159,23 @@
   ],
   "components": [
     {
+      "id": "source.canonical-cli.connectivity-relay-compose",
+      "path": "internal/connectivityrelay/compose.go",
+      "surfaces": [
+        "source.gate.atomic.docker.connectivity",
+        "source.gate.atomic.podman.connectivity"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.managed-core-service",
+      "path": "cmd/baha/onboarding_managed_service.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd_baha_app_status_collect_go",
       "path": "cmd/baha/app_status_collect.go",
       "runtime_specific": true,
@@ -5618,7 +5635,8 @@
         "source.canonical-cli.cmd.baha.serve.operator.trust",
         "source.canonical-cli.cmd.baha.trust",
         "source.canonical-cli.cmd.baha.trust.operations",
-        "source.canonical-cli.cmd.baha.client.commands.core.integration.test"
+        "source.canonical-cli.cmd.baha.client.commands.core.integration.test",
+        "source.canonical-cli.managed-core-service"
       ],
       "selection_scope": "focused"
     },
@@ -5639,7 +5657,8 @@
         "source.canonical-cli.cmd.baha.serve.operator.trust",
         "source.canonical-cli.cmd.baha.trust",
         "source.canonical-cli.cmd.baha.trust.operations",
-        "source.canonical-cli.cmd.baha.client.commands.core.integration.test"
+        "source.canonical-cli.cmd.baha.client.commands.core.integration.test",
+        "source.canonical-cli.managed-core-service"
       ],
       "selection_scope": "focused"
     },

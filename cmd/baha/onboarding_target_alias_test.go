@@ -49,7 +49,7 @@ func TestImportTargetNameSurvivesGlobalOptionExtraction(t *testing.T) {
 	if len(filtered) != len(args) {
 		t.Fatalf("global option extraction changed import arguments: %#v", filtered)
 	}
-	if _, name, err := parseOnboardImportArgs(filtered[2:]); err != nil || name != "docker-vm-main" {
+	if _, name, err := parseOnboardImportArgs(filtered[3:]); err != nil || name != "docker-vm-main" {
 		t.Fatalf("custom alias did not reach importer: %q (%v)", name, err)
 	}
 }

@@ -32,8 +32,8 @@ func TestCLIJSONAndMCPShareApplicationOverviewAndDevelopmentDomain(t *testing.T)
 		input map[string]any
 	}{
 		{[]string{"app", "show", "parity-demo", "--json"}, "app.show", map[string]any{"name": "parity-demo"}},
-		{[]string{"system", "domain", "--json"}, "dev.domain", map[string]any{}},
-		{[]string{"access", "whoami", "-e", "dev", "--json"}, "operator.identity", map[string]any{"environment": "dev"}},
+		{[]string{"system", "domain", "--json"}, "system.domain", map[string]any{}},
+		{[]string{"access", "whoami", "-e", "dev", "--json"}, "access.whoami", map[string]any{"environment": "dev"}},
 	} {
 		out.Reset()
 		errOut.Reset()

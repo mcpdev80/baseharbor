@@ -229,7 +229,7 @@ func TestBlankUsageHintDoesNotReachRendererSilently(t *testing.T) {
 
 func TestUnknownCommandSuggestsNearestMatch(t *testing.T) {
 	var out bytes.Buffer
-	err := runWithIOAsTestOperator(context.Background(), []string{"statsu"}, &out, &out)
+	err := runWithIOAsTestOperator(context.Background(), []string{"app", "statsu"}, &out, &out)
 	if err == nil {
 		t.Fatal("expected typo to fail")
 	}

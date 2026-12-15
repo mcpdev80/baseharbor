@@ -41,7 +41,7 @@ func TestCore921ActualCommandTreeHelpAndReadOnlyEntry(t *testing.T) {
 	var foundEdit, foundFootprint bool
 	for _, row := range currentCommandCoverage() {
 		if row.Command == "baha app setup edit" {
-			foundEdit = row.Operation == "app.edit" && row.MCPTool == "baseharbor.app.setup.edit"
+			foundEdit = row.Operation == "app.setup.edit" && row.MCPTool == "baseharbor.app.setup.edit"
 		}
 		if row.Command == "baha app footprint show" {
 			foundFootprint = row.Operation == "app.footprint.show" && row.MCPTool == "baseharbor.app.footprint.show"
