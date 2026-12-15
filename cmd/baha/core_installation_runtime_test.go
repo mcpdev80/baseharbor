@@ -63,7 +63,7 @@ func runCoreOnlyBootstrapRuntime(t *testing.T, role coreinstallation.MachineRole
 
 func runCoreOnlyBootstrapRuntimeWithHA(t *testing.T, role coreinstallation.MachineRole, ha bool) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	ctx, cancel := context.WithTimeout(testOperatorContext(t.Context()), 12*time.Minute)
 	defer cancel()
 	if os.Getenv("BASEHARBOR_FINAL_BUG_ACCEPTANCE") == "1" {
 		t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())

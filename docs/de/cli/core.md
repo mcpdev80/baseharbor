@@ -6,7 +6,7 @@ nicht automatisch zu. Siehe [Befehle für Sicherheit und Vertrauen](security-tru
 
 ## Entwicklungsrechner verbinden
 
-Führe auf dem Core-Rechner außerhalb eines Anwendungsordners `baha platform local up` und danach
+Melde auf dem Core-Rechner einen Operator an, wie unter [Einrichtung und Konvergenz](#einrichtung-und-konvergenz) beschrieben. Führe außerhalb eines Anwendungsordners `baha platform local up` und danach
 `baha access user invite` aus. `baha platform local up` prüft ORAS und lädt das BaseHarbor-Runtime-Image
 anhand seines unveränderlichen Digests, bevor es den Core startet. Fehlt ORAS,
 erklärt Baha den Zweck und fragt vor der Installation.
@@ -27,12 +27,12 @@ getrennt. Siehe [Befehle für Sicherheit und Vertrauen](security-trust.md).
 
 | Befehl | Aufgabe | Eingriff |
 | --- | --- | --- |
-| `baha app setup init` | Aktuelles Repository übernehmen und benötigten Core einrichten | Verändernd |
-| `baha platform local up` | Core wiederverwenden/einrichten und Application abgleichen | Verändernd |
-| `baha platform local down` | Im Repository die Application, sonst die Control Plane stoppen | Verändernd |
-| `baha platform local status` | Im Repository Application-, sonst Control-Plane-Status | Lesend |
+| `baha app setup init` | Aktuelles Repository initialisieren oder übernehmen | Verändernd |
+| `baha platform local up` | Lokalen Core starten oder abgleichen | Verändernd |
+| `baha platform local down` | Lokalen Core stoppen und Daten behalten | Verändernd |
+| `baha platform local status` | Status des lokalen Cores anzeigen | Lesend |
 | `baha app plan` | Application-Plan anzeigen | Lesend |
-| `baha platform local doctor` | Application/Control Plane diagnostizieren | Standardmäßig lesend |
+| `baha platform local doctor` | Lokalen Core diagnostizieren | Standardmäßig lesend |
 | `baha platform destroy` | Gesamte Installation über konfigurierte Targets entfernen | Destruktiv |
 | `baha system update` | Unterstützten Update-Pfad ausführen | Verändernd |
 | `baha system version` | Build-Version anzeigen | Lesend |
@@ -48,7 +48,14 @@ baha platform local up --ha --yes
 
 ## Einrichtung und Konvergenz
 
-Der Core benötigt SQL, Secrets und Identity mit PostgreSQL, OpenBao und Keycloak. Ohne Repository/Application ist `baha platform local up` der explizite Core-only-Pfad. Beim ersten Application-Ablauf wird fehlender Core angeboten und nach geprüfter Readiness derselbe Ablauf fortgesetzt. TLS und geschützte Zugangsdaten bleiben verpflichtend.
+Für einen neuen Core brauchst du vor dem Start einen bestehenden externen
+OIDC-Anbieter und eine Datenbank für Operator-Mitgliedschaften. Setze
+`BASEHARBOR_API_DATABASE_URL` auf diese Datenbank und melde dich mit
+`baha access login -e dev` an. Die verifizierten Ansprüche des Operators müssen
+einer Mitgliedschaft entsprechen, die das Einrichten des Cores erlaubt.
+Siehe [Operator-Zugriff](../explanation/authentication.md#operator-zugriff).
+
+Der Core benötigt SQL, Secrets und Identity mit PostgreSQL, OpenBao und Keycloak. `baha platform local up` richtet den Core ein. Verwende `baha app up` für den Abgleich einer Anwendung. TLS und geschützte Zugangsdaten bleiben verpflichtend.
 
 Frische Standard-Targets verwenden einen nativen PostgreSQL- und einen OpenBao-Server; Endpunkte, Administration und Bootstrap sind zusätzliche Dienste. Identity kann weitere Abhängigkeiten benötigen. Capability-Anzahl ist keine Container-Anzahl. [Gemessene Topologien](../explanation/core-resources.md) sind von Planungsbudgets zu unterscheiden.
 

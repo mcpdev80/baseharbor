@@ -221,6 +221,30 @@ class WorkflowWiring(unittest.TestCase):
         for upload in evidence_uploads:
             self.assertIn('inputs.evidence_reuse', upload.get('if', ''))
 
+    def test_shell_ux_executes_the_packaged_cli_from_path(self):
+        step = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'static_gate')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            artifact = root / 'pre-release-candidate'
+            artifact.mkdir()
+            demo = root / 'demo'
+            script_dir = demo / 'tests' / 'shell-ux'
+            script_dir.mkdir(parents=True)
+            for name in ('baha', 'baha-ci-operator-testonly'):
+                binary = artifact / name
+                binary.write_text('#!/bin/sh\nprintf "%s\\n" "$CANDIDATE_SHA"\n')
+                binary.chmod(0o644)
+            (script_dir / 'run.sh').write_text(
+                'set -eu\n'
+                'test "$BAHA" = "$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly"\n'
+                'PATH="$RUNNER_TEMP/pre-release-candidate:$PATH" baha system version\n')
+            run = step['run'].replace('${{ steps.demo.outputs.workdir }}', str(demo))
+            run = run.replace('${{ inputs.candidate_artifact }}', 'pre-release-source-candidate')
+            env = dict(os.environ, GATE='shell-ux', RUNNER_TEMP=tmp, CANDIDATE_SHA=FULL_A,
+                       GOFLAGS='-tags=baseharbor_ci_operator_testonly', ARTIFACT_DIR=str(root / 'out'))
+            completed = subprocess.run(['bash', '-c', run], env=env, text=True, capture_output=True)
+            self.assertEqual(0, completed.returncode, completed.stderr + completed.stdout)
+
     def test_targeted_full_destroy_passes_one_exact_candidate_to_the_runtime_suite(self):
         candidate = self.targeted['jobs']['runtime_candidate']
         selected = self.targeted['jobs']['selected_gate']

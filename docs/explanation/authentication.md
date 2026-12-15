@@ -70,7 +70,7 @@ The same Target owns one development domain, default `baha.localhost`. With the 
 
 BaseHarbor operator identity is a third boundary and is not interchangeable with application-user identity.
 
-- Unconfigured `dev` can use trusted-local operator mode without login. After explicit first-owner initialization, its saved OIDC boundary is used for ordinary login.
+- Eligible local workload operations can use a verified runtime grant. Core startup requires an authenticated operator whose claims resolve to a permitted tenant membership. See [local Core startup](../cli/core.md#baha-platform-local-up).
 - `test` and `prod` require a valid OIDC operator session scoped to the effective Target and Environment.
 - The CLI uses Authorization Code + PKCE and stores only short-lived owner-only local session state.
 - Managed Keycloak and external OIDC can provide the operator boundary.
