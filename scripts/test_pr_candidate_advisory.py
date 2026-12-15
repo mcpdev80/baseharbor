@@ -1023,7 +1023,7 @@ class CandidateGateTests(unittest.TestCase):
         self.assertIn("steps.integration_gate.outcome", suite)
         self.assertIn('test "$INTEGRATION_GATE_OUTCOME" = success', suite)
         self.assertLess(suite.index("id: integration_gate"),
-                        suite.index("name: Require candidate runtime gate execution"))
+                        suite.index("name: Require candidate gate execution"))
         self.assertIn("test \"$RUNTIME_GATE_OUTCOME\" = success", suite)
         self.assertIn("test -z \"$REUSED_RUN\"", suite)
 
