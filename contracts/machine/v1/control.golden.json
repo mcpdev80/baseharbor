@@ -534,7 +534,7 @@
           },
           {
             "id": "secret.reveal",
-            "description": "Verified operators can use --reveal with baha app data env, baha app data services, and baha app data secrets list. The local CLI requires human operator authorization for this operation.",
+            "description": "Verified operators can use --reveal with baha app data env, baha app data services, and baha app data secrets list. This operation requires a human operator and stays outside the MCP tool boundary by design.",
             "safety": "read_only",
             "confirmation_required": false,
             "policy_required": true,
