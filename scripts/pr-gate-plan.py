@@ -2500,6 +2500,7 @@ UNIFIED_CLI_REQUIRED_GATES = {
 # Canonical-only command and machine API migration. The existing protected
 # PR/base/head approval remains mandatory for this exact product delta.
 CANONICAL_ONLY_PATCH_DIGEST = 'febb104907c8abb9516e3b5982448072177b64675587e11312bec069f66becdb'
+CANONICAL_ONLY_V0428_PATCH_DIGEST = '4a2b5f98ec79fd390a49802cff9c6b919eb763e76097e62682f5c5cfaa389c27'
 CANONICAL_ONLY_ADMITTED_SOURCES = frozenset({
     'cmd/baha/access_wizard_command.go',
     'cmd/baha/app_commands.go',
@@ -2765,14 +2766,18 @@ def exact_admitted_patch(diff, approved_additions, admitted_sources, digests, re
 def exact_canonical_only_cli_patch(diff, approved_additions, repository, gates,
                                    native, validations, context_repository,
                                    context_target_branch):
+    digest = {
+        'develop': CANONICAL_ONLY_PATCH_DIGEST,
+        'release/v0.4.28': CANONICAL_ONLY_V0428_PATCH_DIGEST,
+    }.get(context_target_branch)
     return (
         context_repository == 'mcpdev80/baseharbor'
-        and context_target_branch == 'develop'
+        and digest is not None
         and CANONICAL_ONLY_REQUIRED_GATES <= set(gates)
         and CANONICAL_ONLY_REQUIRED_NATIVE <= set(native)
         and CANONICAL_ONLY_REQUIRED_VALIDATIONS <= set(validations)
         and exact_admitted_patch(diff, approved_additions, CANONICAL_ONLY_ADMITTED_SOURCES,
-                                 {CANONICAL_ONLY_PATCH_DIGEST}, repository)
+                                 {digest}, repository)
     )
 
 

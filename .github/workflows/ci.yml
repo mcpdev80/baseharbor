@@ -846,7 +846,8 @@ jobs:
           if [[ "$controller" == "$effective_base" ]] &&
              python3 "$RUNNER_TEMP/pr-gate-plan.py" --help | grep -q -- --approved-candidate-native-minima &&
              ! git diff --quiet "$effective_base" "$INTEGRATION_SHA" -- scripts/pr-native-source-minima.json; then
-            if [[ "$BASE_REF" != develop || "$SAME_REPOSITORY" != true ]] ||
+            if [[ "$SAME_REPOSITORY" != true ||
+                  ( "$BASE_REF" != develop && ( "$BASE_REF" != release/v0.4.28 || "$OWNER_AUTHORED" != true ) ) ]] ||
                ! grep -Fxq -- "$PR_NUMBER:$effective_base:$HEAD_SHA" <<< "$APPROVED_SAME_PR_MINIMA"; then
               echo 'Native minima changes require an independent, exact PR/base/head approval.' >&2
               exit 1

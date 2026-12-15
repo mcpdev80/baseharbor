@@ -4649,7 +4649,7 @@ class ExactCanonicalOnlyCLIPatchTests(unittest.TestCase):
                 {'approved_additions': {}},
                 {'approved_additions': {**approved, 'cmd/baha/extra.go': ['workstation.onboarding']}},
                 {'context_repository': 'other/baseharbor'},
-                {'context_target_branch': 'release/v0.4.28'},
+                {'context_target_branch': 'release/v0.4.29'},
                 {'gates': arguments['gates'] - {'atomic/static/mcp'}},
                 {'native': arguments['native'] - {'native/podman/coreless-lifecycle'}},
                 {'validations': arguments['validations'] - {'ci-actionlint'}},
@@ -4659,6 +4659,9 @@ class ExactCanonicalOnlyCLIPatchTests(unittest.TestCase):
                     self.assertFalse(qualifies(**overrides))
             git.assert_not_called()
             self.assertTrue(qualifies())
+            self.assertFalse(qualifies(context_target_branch='release/v0.4.28'))
+            with patch.object(planner, 'CANONICAL_ONLY_V0428_PATCH_DIGEST', digest):
+                self.assertTrue(qualifies(context_target_branch='release/v0.4.28'))
             self.assertEqual(['d' * 40, '--'], git.call_args.args[0][-2:])
             git.return_value += b':100644 100644 old new M\tcmd/baha/mcp.go\n'
             self.assertFalse(qualifies())
