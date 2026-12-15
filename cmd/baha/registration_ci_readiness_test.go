@@ -31,7 +31,7 @@ func TestAppRegistrationCICommandHelpAndJSONDiscovery(t *testing.T) {
 		}
 		seen[child.Name] = true
 	}
-	for _, required := range []string{"list", "show"} {
+	for _, required := range []string{"setup", "list", "show"} {
 		if !seen[required] {
 			t.Fatalf("required existing app command %q is not registered", required)
 		}

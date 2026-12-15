@@ -169,7 +169,7 @@ func resolveRepositoryLifecycleIntent(ctx context.Context, target deployment.Res
 	}
 	if m.ApplicationID == "" {
 		if command != "init" && command != "apply" && command != "up" {
-			return selection, &machine.Error{Code: machine.ErrorCapabilityMissing, CauseCode: "application_initialization_required", Message: "Application identity has not been initialized.", Next: "Run baha app init once; the authored manifest will remain unchanged."}
+			return selection, &machine.Error{Code: machine.ErrorCapabilityMissing, CauseCode: "application_initialization_required", Message: "Application identity has not been initialized.", Next: "Run baha app setup init once; the authored manifest will remain unchanged."}
 		}
 		if err := preflightRepositoryWorkload(resolvedApplication{Manifest: m, RepositoryRoot: selection.RepositoryRoot, FromRepository: true}); err != nil {
 			return selection, err

@@ -132,7 +132,7 @@ func (f *remoteJourneyCore) Execute(_ context.Context, op machine.Operation, sco
 				if f.previewOverride != nil {
 					f.previewOverride(&preview)
 				}
-				return nil, &machine.Error{Code: machine.ErrorApprovalRequired, CauseCode: "candidate_confirmation_required", Message: "Candidate approval required", Details: preview, Next: "Re-run baha app apply demo --confirm-candidate " + digest}
+				return nil, &machine.Error{Code: machine.ErrorApprovalRequired, CauseCode: "candidate_confirmation_required", Message: "Candidate approval required", Details: preview, Next: "Re-run baha app up demo --confirm-candidate " + digest}
 			}
 			f.applied++
 		}
@@ -495,7 +495,7 @@ func TestRemoteRepositoryDeclineExplainsCancellationWithoutManualHashInstruction
 			if !cli.IsPresented(err) {
 				t.Fatalf("cancellation left a raw error for main to print: %v", err)
 			}
-			if !strings.Contains(output.String(), "Deployment cancelled") || !strings.Contains(output.String(), "run baha up") || strings.Contains(output.String(), "--confirm-candidate") {
+			if !strings.Contains(output.String(), "Deployment cancelled") || !strings.Contains(output.String(), "run baha app up") || strings.Contains(output.String(), "--confirm-candidate") {
 				t.Fatalf("obsolete cancellation guidance: %s", output.String())
 			}
 			if f.applyCalls != 1 || f.applied != 0 {

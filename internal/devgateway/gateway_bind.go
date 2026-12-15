@@ -26,7 +26,7 @@ func validatedGatewayBindAddress(routes []Route, host string) (string, error) {
 	for _, route := range routes {
 		name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(route.Host), "."))
 		if name == "localhost" || strings.HasSuffix(name, ".localhost") {
-			return "", errors.New("development gateway LAN listener requires a configured resolvable target domain; *.localhost is loopback-only (configure: baha dev domain DOMAIN)")
+			return "", errors.New("development gateway LAN listener requires a configured resolvable target domain; *.localhost is loopback-only (configure: baha system domain DOMAIN)")
 		}
 	}
 	return ip.String(), nil

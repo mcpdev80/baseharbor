@@ -137,8 +137,8 @@ func renderApplicationStatusWithExtra(ctx context.Context, out, errOut io.Writer
 		term.Result("NOT APPLIED", "application", "no BaseHarbor-managed application runtime state exists")
 		fmt.Fprintln(out, "\nNOT APPLIED")
 		fmt.Fprintln(out, "\nNext:")
-		fmt.Fprintln(out, "  baha up")
-		fmt.Fprintln(out, "  baha app apply")
+		fmt.Fprintln(out, "  baha app up")
+		fmt.Fprintln(out, "  baha app up")
 		return
 	}
 	if result.State == "stopped" {
@@ -205,9 +205,9 @@ func renderApplicationStatusWithExtra(ctx context.Context, out, errOut io.Writer
 	} else {
 		fmt.Fprintln(out, "\nDEGRADED")
 		fmt.Fprintln(out, "\nNext:")
-		fmt.Fprintln(out, "  baha up # rebuild the failed/degraded workload (unit is not active)")
-		fmt.Fprintln(out, "  baha app destroy # or remove it if the workload is gone for good")
-		fmt.Fprintln(out, "  baha doctor # see which managed capability or workload check failed")
+		fmt.Fprintln(out, "  baha app up # rebuild the failed/degraded workload (unit is not active)")
+		fmt.Fprintln(out, "  baha app setup destroy # or remove it if the workload is gone for good")
+		fmt.Fprintln(out, "  baha app doctor # see which managed capability or workload check failed")
 	}
 }
 
@@ -468,8 +468,8 @@ func renderCollectedApplicationDoctor(ctx context.Context, out, errOut io.Writer
 		term.Section("Application")
 		term.Result("NOT APPLIED", "application", "no BaseHarbor-managed application runtime state exists")
 		fmt.Fprintln(out, "\nNext:")
-		fmt.Fprintln(out, "  baha up")
-		fmt.Fprintln(out, "  baha app apply")
+		fmt.Fprintln(out, "  baha app up")
+		fmt.Fprintln(out, "  baha app up")
 		fmt.Fprintln(out, "\nNOT APPLIED")
 		return
 	}
@@ -590,8 +590,8 @@ func renderApplicationDoctor(
 		return
 	}
 	fmt.Fprintln(out, "\nNext:")
-	fmt.Fprintln(out, "  baha status --verbose")
-	fmt.Fprintln(out, "  baha doctor --verbose")
+	fmt.Fprintln(out, "  baha app status --verbose")
+	fmt.Fprintln(out, "  baha app doctor --verbose")
 	fmt.Fprintln(out, "  baha app doctor --fix")
 	fmt.Fprintln(out, "\nDEGRADED · one or more checks require attention")
 }

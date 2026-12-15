@@ -16,7 +16,7 @@ import (
 func appEditRegisteredCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name: "edit", Summary: "Edit current application needs with preview and impact consent",
-		Usage: "baha app edit [NAME] [-e ENV|--environment ENV]",
+		Usage: "baha app setup edit [NAME] [-e ENV|--environment ENV]",
 		Long:  "Cancellation, No and EOF remain write-free; only the existing confirmed Edit handler applies a fresh approved plan.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			if noInput(ctx) || !readerIsTerminal(appNewInput) {

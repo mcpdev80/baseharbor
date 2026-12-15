@@ -35,7 +35,7 @@ func TestRemoteCoreVersionMismatchFailsDoctorAndOffersCoreUpdate(t *testing.T) {
 	if report.Ready {
 		t.Fatal("version mismatch must fail doctor readiness")
 	}
-	if report.UpdateCommand != "baha update --version 0.4.28 --yes (on the Core host)" {
+	if report.UpdateCommand != "baha system update --version 0.4.28 --yes (on the Core host)" {
 		t.Fatalf("update command = %q", report.UpdateCommand)
 	}
 	if len(report.Checks) != 2 || report.Checks[1].Name != "BaseHarbor version" || report.Checks[1].Ready {

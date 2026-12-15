@@ -222,7 +222,7 @@ func TestSelectControlPlanePortPreservesExplicitIntent(t *testing.T) {
 		t.Fatal("expected explicit occupied port to fail closed")
 	}
 	message := err.Error()
-	if !strings.Contains(message, "already in use") || !strings.Contains(message, "Retry with 'baha up --postgres-port") {
+	if !strings.Contains(message, "already in use") || !strings.Contains(message, "Retry with 'baha platform local up --postgres-port") {
 		t.Fatalf("error = %q, want exact retry command", message)
 	}
 }
@@ -361,30 +361,19 @@ func TestUpNameResumesThroughCommandEntrypoint(t *testing.T) {
 	t.Chdir(repoRoot)
 	var registeredOut bytes.Buffer
 	registeredErr := runWithIOAsTestOperator(machineNoninteractiveContext(t.Context()),
-		[]string{"up", name, "--yes", "--skip-memory-preflight", "--plain"},
+		[]string{"app", "up", name, "--yes", "--skip-memory-preflight", "--plain"},
 		&registeredOut, &registeredOut)
 	if registeredErr != nil && strings.Contains(registeredErr.Error(), "no registered deployment") {
 		t.Fatalf("up NAME did not resolve the registered deployment: %v", registeredErr)
 	}
 
-	// --- (2) NAME-resolution parity: both entrypoints must resolve the
-	// registered NAME. Their lifecycle outcomes are intentionally different:
-	// 'up' may provision an application from source, whereas 'app up' only
-	// resumes materialized runtime state and can return not-applied. A failed
-	// resume must never be mistaken for an unknown deployment name.
-	var appUpOut bytes.Buffer
-	appUpErr := runWithIOAsTestOperator(machineNoninteractiveContext(t.Context()),
-		[]string{"app", "up", name, "--yes", "--skip-memory-preflight", "--plain"},
-		&appUpOut, &appUpOut)
-	if appUpErr != nil && strings.Contains(appUpErr.Error(), "no registered deployment") {
-		t.Fatalf("app up NAME did not resolve the registered deployment: %v", appUpErr)
-	}
-	if appUpErr != nil && !strings.Contains(appUpErr.Error(), "runtime has not been applied") {
-		t.Fatalf("app up NAME failed beyond the expected resume boundary: %v", appUpErr)
+	// An unconfirmed repository candidate must reach the exact source
+	// consent challenge before the runtime can mutate the registered deployment.
+	if registeredErr != nil && backupFixtureCandidateConsentDigest(registeredErr) == "" &&
+		!strings.Contains(registeredErr.Error(), "runtime has not been applied") {
+		t.Fatalf("app up NAME failed outside the expected source or runtime boundary: %v", registeredErr)
 	}
 
-	// --- (3) unknown NAME through the command entrypoint fails closed: the top-level
-	// `up` must not resolve an unregistered NAME, nor fall back to another deployment.
 	// --- (3) unknown NAME inside the same repository fails closed at
 	// resolveRegisteredApplication (the entrypoint-routed path for a repo-present
 	// `up NAME`). A NAME that was not threaded through the entrypoint would not
@@ -392,7 +381,7 @@ func TestUpNameResumesThroughCommandEntrypoint(t *testing.T) {
 	t.Chdir(repoRoot)
 	var unknownOut bytes.Buffer
 	unknownErr := runWithIOAsTestOperator(machineNoninteractiveContext(t.Context()),
-		[]string{"up", "does-not-exist-xyz", "--yes", "--skip-memory-preflight", "--plain"},
+		[]string{"app", "up", "does-not-exist-xyz", "--yes", "--skip-memory-preflight", "--plain"},
 		&unknownOut, &unknownOut)
 	if unknownErr == nil {
 		t.Fatal("up NAME with an unregistered NAME inside the repo must fail closed; got success")

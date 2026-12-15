@@ -18,7 +18,7 @@ func TestDeclaredExposureWithRemovedGatewayRoutesDoesNotBlameManifest(t *testing
 		t.Fatalf("missing stopped-route finding: %+v", c.result)
 	}
 	check := c.result.Checks[0]
-	if check.OK || !strings.Contains(check.Detail, "stopped") || !strings.Contains(check.Detail, "baha up") || strings.Contains(check.Detail, "defines no canonical route") || strings.Contains(check.Detail, "declare the required") {
+	if check.OK || !strings.Contains(check.Detail, "stopped") || !strings.Contains(check.Detail, "baha app up") || strings.Contains(check.Detail, "defines no canonical route") || strings.Contains(check.Detail, "declare the required") {
 		t.Fatalf("misdiagnosed declared exposure: %+v", check)
 	}
 }

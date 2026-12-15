@@ -283,13 +283,13 @@ gh() {
         self.assertEqual(set(matrix['stack']), {'go', 'nextjs', 'python', 'quarkus'})
         self.assertEqual(len(matrix['runtime']) * len(matrix['stack']), 8)
         commands = '\n'.join(step.get('run', '') for step in workflow['jobs']['greenfield-native']['steps'])
-        for command in ('app new ', 'ci-greenfield-apply.py', ' app status -o json',
+        for command in ('app setup new ', 'ci-greenfield-apply.py', ' app status -o json',
                         ' app doctor', 'test -s baseharbor.yaml',
                         "status.get('ready') is not True", "check.get('name') == 'workload'"):
             self.assertIn(command, commands)
         apply_script = (self.source / 'scripts/ci-greenfield-apply.py').read_text()
         for guard in ('"impact-confirmation-required"', '"destructive"', '"confirmations_required"',
-                      '"plan_id"', '"--confirm-candidate"', '"up", "--yes"'):
+                      '"plan_id"', '"--confirm-candidate"', '"app", "up", "--yes"'):
             self.assertIn(guard, apply_script)
         self.assertNotIn('greenfield_native', self.jobs['checks']['needs'])
 
@@ -326,8 +326,8 @@ gh() {
                 GREENFIELD_APPLY.apply('/tmp/baha', target)
 
         self.assertEqual([call[0] for call in calls], [
-            ['/tmp/baha', 'up', '--yes', '--verbose'],
-            ['/tmp/baha', 'up', '--yes', '--verbose'],
+            ['/tmp/baha', 'app', 'up', '--yes', '--verbose'],
+            ['/tmp/baha', 'app', 'up', '--yes', '--verbose'],
         ])
         self.assertNotIn('BASEHARBOR_PROVIDER_CHANGE_CONSENT', calls[0][1])
         self.assertEqual(calls[1][1]['BASEHARBOR_PROVIDER_CHANGE_CONSENT'], expected_consent)
@@ -407,7 +407,7 @@ gh() {
                        'org.opencontainers.image.revision',
                        'test "$revision" = "$CANDIDATE_SHA"',
                        'test "$version" = "$EXPECTED_VERSION"',
-                       'version --json',
+                       'system version --json',
                        'test "$commit" = "$CANDIDATE_SHA"',
                        'is missing from the archive',
                        'printf \'archive_sha256=%s\\nindex_digest=%s\\n\''):
@@ -479,10 +479,10 @@ gh() {
         bin_dir.mkdir(parents=True, exist_ok=True)
         reported = 'cafebabe' * 5 if broken == 'mismatched_binary' else candidate_sha
         # Stand-in for the packaged CLI: reports its build commit like the
-        # real 'baha version --json'.
+        # real 'baha system version --json'.
         (bin_dir / 'baha').write_text(
             '#!/bin/sh\n'
-            'if [ "$1" = version ] && [ "$2" = --json ]; then\n'
+            'if [ "$1" = system ] && [ "$2" = version ] && [ "$3" = --json ]; then\n'
             '  echo "{"\n'
             '  echo "  \\"commit\\": \\"' + reported + '\\""\n'
             '  echo "}"\n'

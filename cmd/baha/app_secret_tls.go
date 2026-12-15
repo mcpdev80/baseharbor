@@ -27,7 +27,7 @@ func appSecretTLSSetCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "tls-set",
 		Summary: "Validate and store a TLS certificate chain and private key",
-		Usage:   "baha app secret tls-set [NAME] --cert-file PATH --key-file PATH [--chain-file PATH]",
+		Usage:   "baha app data secrets tls-set [NAME] --cert-file PATH --key-file PATH [--chain-file PATH]",
 		Long:    "Validates certificate parsing, certificate/private-key matching and the leaf validity window before storing TLS_CERT_FILE and TLS_KEY_FILE in the application's OpenBao-backed secret scope. Certificate input may be PEM or DER; an optional chain file may contain PEM or DER certificate data.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "secret tls-set")
@@ -207,7 +207,7 @@ func parseTLSSetArgs(args []string) (name, certFile, keyFile, chainFile string, 
 		arg := args[i]
 		next := func(option string) (string, error) {
 			if i+1 >= len(args) {
-				return "", usageError(option+" requires a path", "Run 'baha app secret tls-set --help' for usage.")
+				return "", usageError(option+" requires a path", "Run 'baha app data secrets tls-set --help' for usage.")
 			}
 			i++
 			return args[i], nil
@@ -226,7 +226,7 @@ func parseTLSSetArgs(args []string) (name, certFile, keyFile, chainFile string, 
 		case strings.HasPrefix(arg, "--chain-file="):
 			chainFile = strings.TrimPrefix(arg, "--chain-file=")
 		case strings.HasPrefix(arg, "-"):
-			return "", "", "", "", usageError("unknown option "+arg, "Run 'baha app secret tls-set --help' for usage.")
+			return "", "", "", "", usageError("unknown option "+arg, "Run 'baha app data secrets tls-set --help' for usage.")
 		default:
 			positional = append(positional, arg)
 		}
@@ -235,7 +235,7 @@ func parseTLSSetArgs(args []string) (name, certFile, keyFile, chainFile string, 
 		}
 	}
 	if len(positional) > 1 {
-		return "", "", "", "", usageError("baha app secret tls-set accepts at most one NAME", "Inside an application repository omit NAME.")
+		return "", "", "", "", usageError("baha app data secrets tls-set accepts at most one NAME", "Inside an application repository omit NAME.")
 	}
 	if len(positional) == 1 {
 		name = positional[0]

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Native Core acceptance exercises the same verified OCI resolution required by
-# `baha up`. Provision the pinned CLI dependency explicitly; CI cannot answer
+# `baha app up`. Provision the pinned CLI dependency explicitly; CI cannot answer
 # the interactive installation-consent prompt.
 version=1.3.6
 case "$(uname -m)" in

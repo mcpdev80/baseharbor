@@ -145,7 +145,7 @@ func runAppSetupEnv(ctx context.Context, store application.Store, args []string,
 	if appID == "" {
 		return machine.NewError(machine.ErrorConflict,
 			"application has no stable ID; cannot associate with environment",
-			"Ensure the application manifest includes an application_id, or run 'baha app init' to generate one.", false)
+			"Ensure the application manifest includes an application_id, or run 'baha app setup init' to generate one.", false)
 	}
 	if action == "--edit" {
 		return editAppEnvironment(ctx, store, resolved, envName, editArgs, wizardInput, format, out, errOut)

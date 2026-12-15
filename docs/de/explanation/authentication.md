@@ -47,7 +47,7 @@ Autorisierungs-URL aus; der Autorisierungscode wird headless abgeschlossen:
 
 ```sh
 # 1. Start the login; it prints the authorization URL and waits for the code.
-baha login -e dev --init-tenant --auth-code-file /tmp/baha-auth-code --no-browser
+baha access tenant init -e dev --auth-code-file /tmp/baha-auth-code --no-browser
 
 # 2. In another shell, open the printed URL in a real browser, authenticate, and copy the
 #    returned authorization code into the file.
@@ -57,12 +57,12 @@ printf 'MjM0UTflfn...authorization-code...' > /tmp/baha-auth-code
 `BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE` ist der zustandsübergreifende Alias von `--auth-code-file`,
 und `BASEHARBOR_NO_BROWSER=1` ist der Alias von `--no-browser`. Der Callback-Port wird mit
 `BASEHARBOR_OPERATOR_OIDC_CALLBACK_PORT` Ende-Ende eingehalten, sodass die ausgegebene Loopback-URL
-dirett ansteuerbar ist. Dieselbe headless-Grenze gilt für `baha node add`, das die Operator-Sitzung
+dirett ansteuerbar ist. Dieselbe headless-Grenze gilt für `baha platform node add`, das die Operator-Sitzung
 dieselbe abgeschlossen hat, bevor es einen Remote-Node enrollt.
 
 ## Erster Operator und Tenant
 
-Der explizite Befehl `baha login -e dev --init-tenant` initialisiert nach verifiziertem PKCE-Login den Tenant `default` und die `editor`-Membership des ersten Operators. Er setzt lokalen Core-Besitz, Core-Readiness, gültige OIDC-Identität und eine geschützte PostgreSQL-TLS-Verbindung voraus; Wiederholung durch denselben Owner bleibt idempotent. Fremde Übernahmen und Remote-Targets werden abgewiesen. Die [vollständige Einrichtung einschließlich Connector und Issuer/Audience-Abgleich](../cli/security-trust.md) ist gesondert dokumentiert. Umsetzung in Core-PR #1437, native Abnahme offen.
+Der explizite Befehl `baha access tenant init -e dev` initialisiert nach verifiziertem PKCE-Login den Tenant `default` und die `editor`-Membership des ersten Operators. Er setzt lokalen Core-Besitz, Core-Readiness, gültige OIDC-Identität und eine geschützte PostgreSQL-TLS-Verbindung voraus; Wiederholung durch denselben Owner bleibt idempotent. Fremde Übernahmen und Remote-Targets werden abgewiesen. Die [vollständige Einrichtung einschließlich Connector und Issuer/Audience-Abgleich](../cli/security-trust.md) ist gesondert dokumentiert. Umsetzung in Core-PR #1437, native Abnahme offen.
 
 ## Verifikation und Tenant
 
@@ -80,7 +80,7 @@ Standardbindungen sind `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_SCOPES`, optional 
 
 Ein Development-Target besitzt ein separates Management-Konto, standardmäßig `developer`, mit starkem generiertem Passwort. Managed OIDC kann diese lokale Identität zentralisieren; andere Provider-UIs verwenden native Adapter. `test` und `prod` verwenden diese gemeinsame Dev-Zugangsdaten nicht.
 
-Nur `baha dev credentials` zeigt Zugangsdaten ausdrücklich an. Status, Doctor, Plan und Evidence enthalten das Passwort nicht. Die Target-Domain ist standardmäßig `baha.localhost`; Browser- und interne Workload-Endpunkte werden passend zum jeweiligen Netz realisiert.
+Nur `baha system credentials` zeigt Zugangsdaten ausdrücklich an. Status, Doctor, Plan und Evidence enthalten das Passwort nicht. Die Target-Domain ist standardmäßig `baha.localhost`; Browser- und interne Workload-Endpunkte werden passend zum jeweiligen Netz realisiert.
 
 Weiter: [Security-/Trust-Befehle](../cli/security-trust.md), [Sicherheit](security.md), [technische Erklärung (EN)](https://mcpdev80.github.io/baseharbor/explanation/authentication/).
 
@@ -103,4 +103,4 @@ post-resolution request phase
 ```
 
 
-Technische Kennungen: `internal/auth.OIDCVerifier`, `github.com/coreos/go-oidc/v3/oidc`, `https://auth.<domain>`, `https://auth-admin.<domain>`, `baha login -e ENV`, `baha whoami -e ENV`, `baha logout -e ENV`, `baseharbor.tenant_id`, `0004_identity_membership_resolution`, `memberships`, `FOR SELECT`, `database.IdentityTenantResolver`, `set_config`, `tenancy.Resolve`, `ErrNoMembership`, `ErrAmbiguousTenant`.
+Technische Kennungen: `internal/auth.OIDCVerifier`, `github.com/coreos/go-oidc/v3/oidc`, `https://auth.<domain>`, `https://auth-admin.<domain>`, `baha access login -e ENV`, `baha access whoami -e ENV`, `baha access logout -e ENV`, `baseharbor.tenant_id`, `0004_identity_membership_resolution`, `memberships`, `FOR SELECT`, `database.IdentityTenantResolver`, `set_config`, `tenancy.Resolve`, `ErrNoMembership`, `ErrAmbiguousTenant`.

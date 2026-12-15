@@ -26,7 +26,7 @@ existing system-owned Store/backup adapters may use it. `YAML` serializes intern
 records, while `AuthoredYAML` omits the ID from developer outputs. Internal IDs and
 machine results remain valid and must never be regenerated during reading.
 
-MCP `app.create` and `app.adopt` accept the same typed intent without
+MCP `baseharbor.app.setup.register` and `baseharbor.app.setup.init` accept the same typed intent without
 `ApplicationID`. Their input schemas derive from the canonical Manifest types,
 omit that system-owned field and reject a supplied value before mutation.
 `Version`, `Name` and `Environment` are required; omitted requirement sections

@@ -13,8 +13,8 @@ baha.localhost
 The guided setup asks for this value once. Change or inspect it later with:
 
 ```bash
-baha dev domain
-baha dev domain dev.example.internal
+baha system domain
+baha system domain dev.example.internal
 ```
 
 BaseHarbor derives browser-facing names automatically; applications do not carry these local names in `baseharbor.yaml`.
@@ -47,16 +47,16 @@ services:
 
 Supported values are `http` and `https`. An invalid declared value fails closed. For `https`, the development gateway uses the BaseHarbor-projected workload CA and the Compose service name as TLS SNI; it never disables certificate verification. Omitting the label preserves the conventional HTTP workload default. BaseHarbor-managed provider and control-plane services are unaffected by this workload choice and keep their mandatory TLS boundaries.
 
-`baha status`, `baha doctor` and structured status output use canonical browser URLs in development. Internal loopback ports remain available only to lifecycle/readiness internals and verbose diagnostics.
+`baha app status`, `baha app doctor` and structured status output use canonical browser URLs in development. Internal loopback ports remain available only to lifecycle/readiness internals and verbose diagnostics.
 
 ## Development management login
 
 A development Target/environment owns one management login when Identity or a management UI is selected. The default username is `developer`, but it is only a default. BaseHarbor generates a strong password unless the guided setup receives an explicit password.
 
 ```bash
-baha dev credentials
-baha dev credentials --username USER
-baha dev credentials --reset
+baha system credentials
+baha system credentials --username USER
+baha system credentials --reset
 ```
 
 Changing the username or password updates the Target/environment development credential used by compatible shared management surfaces. Later applications in the same Target/environment reuse that identity instead of creating per-application UI credentials.
@@ -70,17 +70,17 @@ This convenience boundary applies only to `dev`. Test/prod continue to require i
 Inside an application repository:
 
 ```bash
-baha app sql
-baha app cache
+baha app data sql
+baha app data cache
 ```
 
 If an application declares multiple logical instances, select one explicitly:
 
 ```bash
-baha app sql primary
-baha app sql analytics
-baha app cache cache
-baha app cache sessions
+baha app data sql primary
+baha app data sql analytics
+baha app data cache cache
+baha app data cache sessions
 ```
 
 `psql` uses the materialized owner-only PostgreSQL binding and passes the password through the child-process environment rather than a command-line argument. `redis` prefers `valkey-cli` and falls back to `redis-cli`; authentication is likewise supplied through the client environment.
@@ -90,8 +90,8 @@ The required client must be installed locally. BaseHarbor does not hide a missin
 For stored application state outside a repository, select the application explicitly:
 
 ```bash
-baha app sql --app mailflow
-baha app cache cache --app mailflow
+baha app data sql --app mailflow
+baha app data cache cache --app mailflow
 ```
 
 ## Connection metadata
@@ -99,8 +99,8 @@ baha app cache cache --app mailflow
 Connection metadata is masked by default:
 
 ```bash
-baha app creds postgres
-baha app creds valkey cache
+baha app data services postgres
+baha app data services valkey cache
 ```
 
 Output includes resource, instance, host, port and non-secret database/user metadata. Password and credential-bearing URI remain masked.
@@ -108,10 +108,10 @@ Output includes resource, instance, host, port and non-secret database/user meta
 Explicit reveal is a separate action:
 
 ```bash
-baha app creds postgres --reveal
+baha app data services postgres --reveal
 ```
 
-Unconfigured `dev` remains trusted-local without `baha login`. After the optional first-owner initialization via `baha login -e dev --init-tenant`, regular login uses the stored OIDC boundary; see [operator bootstrap](../cli/security-trust.md). The same application operations against `test` or `prod` require the configured Target/Environment OIDC operator boundary. Use `baha login -e test`, `baha whoami -e test` and `baha logout -e test` explicitly when needed. Advanced RBAC/JIT/break-glass governance remains a later platform-access layer.
+Unconfigured `dev` remains trusted-local without `baha access login`. After the optional first-owner initialization via `baha access tenant init -e dev`, regular login uses the stored OIDC boundary; see [operator bootstrap](../cli/security-trust.md). The same application operations against `test` or `prod` require the configured Target/Environment OIDC operator boundary. Use `baha access login -e test`, `baha access whoami -e test` and `baha access logout -e test` explicitly when needed. Advanced RBAC/JIT/break-glass governance remains a later platform-access layer.
 
 ## Workload logs
 

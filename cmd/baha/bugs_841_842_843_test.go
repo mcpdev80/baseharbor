@@ -57,17 +57,11 @@ func TestAppShowMachineShape(t *testing.T) {
 }
 
 func TestAppInitUsageIncludesDeterministicWorkloadFlags(t *testing.T) {
-	command := rootCommand()
-	var appUsage string
-	for _, child := range command.Children {
-		if child.Name == "app" {
-			for _, nested := range child.Children {
-				if nested.Name == "init" {
-					appUsage = nested.Usage
-				}
-			}
-		}
+	command := registeredCLICommand(rootCommand(), []string{"app", "setup", "init"})
+	if command == nil {
+		t.Fatal("canonical app setup init command not registered")
 	}
+	appUsage := command.Usage
 	for _, flag := range []string{"--workload-component", "--workload-source"} {
 		if !strings.Contains(appUsage, flag) {
 			t.Errorf("help missing %s: %s", flag, appUsage)

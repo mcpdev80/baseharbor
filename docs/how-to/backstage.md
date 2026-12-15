@@ -9,7 +9,7 @@ A Backstage custom action can invoke the supported BaseHarbor machine interface 
 For CLI-based actions:
 
 ```bash
-baha app new catalog-api --stack go --all --emit-backstage --backstage-owner platform-team --output json
+baha app setup new catalog-api --stack go --all --emit-backstage --backstage-owner platform-team --output json
 ```
 
 The JSON result is the automation contract. Do not parse human output.
@@ -17,7 +17,7 @@ The JSON result is the automation contract. Do not parse human output.
 For MCP-capable integrations, call:
 
 ```text
-baseharbor.app.new
+baseharbor.app.setup.new
 ```
 
 with the same semantic inputs:
@@ -40,7 +40,7 @@ The portal owns repository creation, credentials, publishing and registration. B
 
 ## Catalog ingestion
 
-When explicitly requested, `baha app new` emits an application-owned `catalog-info.yaml`.
+When explicitly requested, `baha app setup new` emits an application-owned `catalog-info.yaml`.
 
 BaseHarbor only projects stable repository metadata:
 

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
-	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
@@ -58,14 +57,24 @@ func TestRemoteCoreHandshakePinsInstallationIssuerTenantAndCA(t *testing.T) {
 				OperationID string                   `json:"operation_id"`
 				Context     machine.OperationContext `json:"context"`
 			}
-			needsApplication := func(operation string) bool {
-				return operation == "status" || operation == "plan" || operation == "doctor" || operation == "app.preflight" || operation == "apply" || operation == "update" || operation == "destroy" || operation == "app.stop" || operation == "app.create"
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				http.Error(w, "invalid machine request", http.StatusBadRequest)
+				return
 			}
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||
-				(request.OperationID != "status" && request.OperationID != "plan" && request.OperationID != "doctor" && request.OperationID != "app.preflight" && request.OperationID != "app.list" && request.OperationID != "control-plane.status" && request.OperationID != "control-plane.doctor" && request.OperationID != "control-plane.repair" && request.OperationID != "apply" && request.OperationID != "update" && request.OperationID != "destroy" && request.OperationID != "app.stop" && request.OperationID != "app.create") || request.Context.Target != node.Name ||
-				request.Context.Environment != "dev" || (needsApplication(request.OperationID) && request.Context.Application != "demo") ||
+			internalOperation := ""
+			for _, id := range []string{"status", "plan", "doctor", "app.preflight", "app.list",
+				"control-plane.status", "control-plane.doctor", "control-plane.repair",
+				"apply", "update", "destroy", "app.stop", "app.create"} {
+				if request.OperationID == machine.PublicOperationID(id) {
+					internalOperation = id
+					break
+				}
+			}
+			needsApplication := internalOperation != "app.list" && !strings.HasPrefix(internalOperation, "control-plane.")
+			if internalOperation == "" || request.Context.Target != node.Name ||
+				request.Context.Environment != "dev" || (needsApplication && request.Context.Application != "demo") ||
 				r.Header.Get("Idempotency-Key") == "" {
-				http.Error(w, "invalid status request", http.StatusBadRequest)
+				http.Error(w, "invalid machine request", http.StatusBadRequest)
 				return
 			}
 			execution = machine.Execution{
@@ -76,40 +85,40 @@ func TestRemoteCoreHandshakePinsInstallationIssuerTenantAndCA(t *testing.T) {
 				State:           machine.ExecutionSucceeded,
 				Result:          json.RawMessage(`{"contract_version":"v1","target":"` + node.Name + `","application":"demo","environment":"dev","state":"running","ready":true,"checks":[]}`),
 			}
-			if request.OperationID != "status" {
-				execution.Result = json.RawMessage(`{"contract_version":"v1","operation":"` + request.OperationID + `","target":"` + node.Name + `","application":"demo","environment":"dev","state":"running","verified":true,"status":{"contract_version":"v1","target":"` + node.Name + `","application":"demo","environment":"dev","state":"running","ready":true,"checks":[]}}`)
-				if request.OperationID == "app.create" {
+			if internalOperation != "status" {
+				execution.Result = json.RawMessage(`{"contract_version":"v1","operation":"` + internalOperation + `","target":"` + node.Name + `","application":"demo","environment":"dev","state":"running","verified":true,"status":{"contract_version":"v1","target":"` + node.Name + `","application":"demo","environment":"dev","state":"running","ready":true,"checks":[]}}`)
+				if internalOperation == "app.create" {
 					execution.Result = json.RawMessage(`{"application":"demo","application_id":"33333333-3333-4333-8333-333333333333","environment":"dev","manifest":"/srv/baseharbor/demo/baseharbor.yaml"}`)
 				}
-				if request.OperationID == "destroy" {
+				if internalOperation == "destroy" {
 					execution.Result = json.RawMessage(`{"contract_version":"v1","operation":"destroy","target":"` + node.Name + `","application":"demo","environment":"dev","state":"destroyed","verified":true}`)
 				}
-				if request.OperationID == "app.stop" {
+				if internalOperation == "app.stop" {
 					execution.Result = json.RawMessage(`{"application":"demo","environment":"dev","state":"stopped","data_preserved":true}`)
 				}
-				if request.OperationID == "plan" {
+				if internalOperation == "plan" {
 					execution.Result = json.RawMessage(`{"contract_version":"v1","application":"demo","environment":"dev","actions":[],"footprint":{},"provider_plan":{}}`)
 				}
-				if request.OperationID == "doctor" {
+				if internalOperation == "doctor" {
 					execution.Result = json.RawMessage(`{"contract_version":"v1","target":"` + node.Name + `","application":"demo","environment":"dev","state":"running","healthy":true,"checks":[]}`)
 				}
-				if request.OperationID == "app.list" {
+				if internalOperation == "app.list" {
 					execution.Result = json.RawMessage(`{"contract_version":"v1","deployments":[]}`)
 				}
-				if request.OperationID == "app.preflight" {
+				if internalOperation == "app.preflight" {
 					execution.Result = json.RawMessage(`{"contract_version":"v1","application":"demo","environment":"dev","passed":true,"checks":[]}`)
 				}
-				if request.OperationID == "control-plane.status" {
+				if internalOperation == "control-plane.status" {
 					execution.Result = json.RawMessage(`{"target":"` + node.Name + `","state":"running","ready":true,"running":["core"],"checks":[],"availability_satisfied":true}`)
 				}
-				if request.OperationID == "control-plane.doctor" {
+				if internalOperation == "control-plane.doctor" {
 					result, _ := json.Marshal(controlPlaneDoctorReport{
 						Ready: doctorReady, CoreVersion: version, CoreCommit: commit,
 						Checks: []publicControlPlaneCheck{{Name: "target-access", Ready: doctorReady}},
 					})
 					execution.Result = result
 				}
-				if request.OperationID == "control-plane.repair" {
+				if internalOperation == "control-plane.repair" {
 					repairCalled = true
 					doctorReady = true
 					execution.Result = json.RawMessage(`{"target":"` + node.Name + `","state":"running","ready":true,"running":["core"],"checks":[],"availability_satisfied":true}`)
@@ -228,13 +237,7 @@ func TestRemoteCoreHandshakePinsInstallationIssuerTenantAndCA(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix:///tmp/no-local-docker-for-remote-doctor.sock")
 	root := rootCommand()
 	for _, commandName := range []string{"status", "doctor"} {
-		var command *cli.Command
-		for _, child := range root.Children {
-			if child.Name == commandName {
-				command = child
-				break
-			}
-		}
+		command := registeredCLICommand(root, []string{"platform", "remote", commandName})
 		if command == nil {
 			t.Fatalf("root command %q is missing", commandName)
 		}
@@ -255,13 +258,7 @@ func TestRemoteCoreHandshakePinsInstallationIssuerTenantAndCA(t *testing.T) {
 			}
 		})
 	}
-	var remoteDoctor *cli.Command
-	for _, child := range root.Children {
-		if child.Name == "doctor" {
-			remoteDoctor = child
-			break
-		}
-	}
+	remoteDoctor := registeredCLICommand(root, []string{"platform", "remote", "doctor"})
 	doctorReady = false
 	var repairedOutput, repairedStderr bytes.Buffer
 	if remoteDoctor == nil || remoteDoctor.Run(withTargetOverride(ctx, node.Name), []string{"--fix", "--yes"}, &repairedOutput, &repairedStderr) != nil || !repairCalled || !strings.Contains(repairedOutput.String(), "READY") {
@@ -287,16 +284,17 @@ func TestRemoteCoreHandshakePinsInstallationIssuerTenantAndCA(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, commandName := range []string{"status", "doctor"} {
-		var command *cli.Command
-		for _, child := range root.Children {
-			if child.Name == commandName {
-				command = child
-				break
-			}
-		}
+		command := registeredCLICommand(root, []string{"app", commandName})
 		var output, stderr bytes.Buffer
-		if command == nil || command.Run(withTargetOverride(ctx, node.Name), nil, &output, &stderr) != nil {
-			t.Fatalf("repository %s did not infer the selected remote application: output=%s stderr=%s", commandName, output.String(), stderr.String())
+		var args []string
+		if commandName == "status" {
+			args = []string{"-o", "json"}
+		}
+		if command == nil {
+			t.Fatalf("repository command app %s is missing", commandName)
+		}
+		if err := command.Run(withTargetOverride(ctx, node.Name), args, &output, &stderr); err != nil {
+			t.Fatalf("repository %s did not infer the selected remote application: %v; output=%s stderr=%s", commandName, err, output.String(), stderr.String())
 		}
 		if commandName == "status" {
 			var observed struct {

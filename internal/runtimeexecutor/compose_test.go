@@ -182,6 +182,7 @@ func TestComposeYAMLUsesNonRootPreparedStateVolume(t *testing.T) {
 		t.Fatalf("runtime executor compose unexpectedly contains privileged state init service:\n%s", got)
 	}
 	for _, want := range []string{
+		`command: ["platform", "local", "serve"]`,
 		"runtime-resource-state:/var/lib/baseharbor/runtime-resources",
 		"read_only: true",
 		"cap_drop:",

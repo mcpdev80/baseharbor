@@ -89,7 +89,7 @@ Antrag:
 
 ```json
 {
-  "operation_id": "status",
+  "operation_id": "app.status",
   "context": {
     "application": "demo",
     "environment": "prod",
@@ -121,7 +121,7 @@ Consumer müssen den Fehlerzustand beibehalten und die Folgen anzeigen. Die Deta
 erteilen keine Freigabe; ein erneuter Versuch benötigt weiterhin die Bestätigungen
 für den aktuellen Plan und eine separate ausdrückliche Zustimmung zur Datenlöschung.
 
-Unterstützt der Core einen terminalen Abschluss für `installation.destroy`,
+Unterstützt der Core einen terminalen Abschluss für `platform.destroy`,
 weist Discovery die Fähigkeit `execution.terminal.installation-destroy` aus.
 Nur für diese Operation darf ein Client `wait_for_terminal: true` senden. Der
 Core gibt die terminale `Execution v1` samt `Location` mit HTTP `200` über
@@ -184,7 +184,7 @@ Die semantische Maschinenregistrierung umfasst strukturierte Navigationsvorgäng
 
 `target.list` gibt geheime Target-Zusammenfassungen zurück, die Laufzeitanbieter, Zugriffsreferenz, Umfang und Selektorstatus enthalten.
 
-Anbieter Listing/Inspektion und Organisation Inspektion nutzen ihre bestehenden Maschinenoperationen.`workspace.list `, ` workspace.resolve `und` workspace.status`Bereitstellung der strukturierten Arbeitsraum-Navigationsfläche.
+Anbieter Listing/Inspektion und Organisation Inspektion nutzen ihre bestehenden Maschinenoperationen.`app.source.inventory `, ` app.source.resolve `und` app.source.status`Bereitstellung der strukturierten Arbeitsraum-Navigationsfläche.
 
 Dies sind semantische Maschinenoperationen und bleiben daher konsequent für MCP und HTTP verfügbar.
 
@@ -346,7 +346,7 @@ abbildet.
 
 ### Verbrauch von Navigationsergebnissen
 
-`app.list `, ` target.list `, ` workspace.list `und` runtime.list`die erzeugten
+`app.list `, ` target.list `, ` app.source.inventory `und` platform.runtime.list`die erzeugten
 [read-model schema](https://github.com/mcpdev80/baseharbor/blob/HEAD/contracts/machine/v1/read-models.schema.json)und
 [synthetic examples](https://github.com/mcpdev80/baseharbor/blob/HEAD/contracts/machine/v1/read-models.golden.json). Das
 Quelle ist Cores semantische Go-Typen, geteilt über CLI JSON, MCP und HTTP.
@@ -365,7 +365,7 @@ Browser oder eine echte PTY/Runtime Reise.
 
 ## Verwaltete Vertrauensrotation
 
-`openbao.rotate` wird nur beworben, wenn der HTTP Semantic Executor implementiert
+`platform.secrets.rotate` wird nur beworben, wenn der HTTP Semantic Executor implementiert
 es. Wählen Sie ein explizites Installationsziel und Umgebung und senden
 `{"approval":true}`. Fehlende Genehmigung, falsch aufeinander abgestimmte Eingabeziel und Anwendung
 oder Workspace Selektoren werden vor dem Laufzeitzugriff abgelehnt. Core wählt die

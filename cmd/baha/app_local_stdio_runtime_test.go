@@ -16,7 +16,7 @@ func TestLocalStdioRuntimeAuthorityProcess(t *testing.T) {
 	if os.Getenv("BASEHARBOR_TEST_LOCAL_STDIO_HELPER") != "1" {
 		t.Skip("subprocess entry for the isolated actual local stdio runtime acceptance")
 	}
-	if err := runWithIO(context.Background(), []string{"mcp", "serve"}, os.Stdout, os.Stderr); err != nil {
+	if err := runWithIO(context.Background(), []string{"system", "mcp", "serve"}, os.Stdout, os.Stderr); err != nil {
 		os.Exit(1)
 	}
 	os.Exit(0)
@@ -41,9 +41,9 @@ func qualifyActualLocalStdioWorkloadAuthority(t *testing.T, ctx context.Context,
 	if confirmCandidate == "" {
 		t.Fatal("actual local stdio apply lacks an exact candidate consent digest")
 	}
-	for _, tool := range []string{"baseharbor.plan", "baseharbor.apply", "baseharbor.status", "baseharbor.doctor"} {
+	for _, tool := range []string{"baseharbor.app.plan", "baseharbor.app.up", "baseharbor.app.status", "baseharbor.app.doctor"} {
 		arguments := map[string]any{"target": target.Name, "environment": manifest.Environment, "name": manifest.Name}
-		if tool == "baseharbor.apply" {
+		if tool == "baseharbor.app.up" {
 			arguments["confirm_candidate"] = confirmCandidate
 		}
 		callMCPAcceptanceTool(t, ctx, session, tool, arguments)

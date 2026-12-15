@@ -64,11 +64,11 @@ func mapApplicationWorkspace(ctx context.Context, manifestArg, source, checkout 
 		}
 		repository := strings.TrimSpace(workspaceGitValue(ctx, checkout, "config", "--get", "remote.origin.url"))
 		if repository == "" {
-			return workspaceMutationResult{}, usageError("cannot bootstrap workspace source without a stable Git origin", "Configure remote.origin.url, or run 'baha app workspace init --source ID=REPOSITORY --component COMPONENT=ID' explicitly.")
+			return workspaceMutationResult{}, usageError("cannot bootstrap workspace source without a stable Git origin", "Configure remote.origin.url, or run 'baha app source init --source ID=REPOSITORY --component COMPONENT=ID' explicitly.")
 		}
 		components := application.WorkloadComponentNames(manifest)
 		if len(components) != 1 {
-			return workspaceMutationResult{}, usageError("cannot infer the first workspace component", "Run 'baha app workspace init --source ID=REPOSITORY --component COMPONENT=ID' explicitly for zero- or multi-component applications.")
+			return workspaceMutationResult{}, usageError("cannot infer the first workspace component", "Run 'baha app source init --source ID=REPOSITORY --component COMPONENT=ID' explicitly for zero- or multi-component applications.")
 		}
 		model = development.SourceModel{
 			SchemaVersion: development.SourceModelVersion,
@@ -100,7 +100,7 @@ func mapApplicationWorkspace(ctx context.Context, manifestArg, source, checkout 
 		}
 	}
 	if !found {
-		return workspaceMutationResult{}, usageError("unknown source "+sourceID, "Run 'baha app workspace show' to inspect source identities.")
+		return workspaceMutationResult{}, usageError("unknown source "+sourceID, "Run 'baha app source list' to inspect source identities.")
 	}
 	mapping, _, err := development.LoadWorkspaceMapping(manifestPath, manifest.Name)
 	if os.IsNotExist(err) {

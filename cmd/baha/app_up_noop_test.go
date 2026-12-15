@@ -24,6 +24,7 @@ func TestDecideRepositoryUp(t *testing.T) {
 		{"running", true, false, false, repositoryUpApply},
 		{"running", false, true, true, repositoryUpApply},
 		{"stopped", true, true, true, repositoryUpStart},
+		{"stopped", false, true, true, repositoryUpStart},
 		{"stopped", true, false, true, repositoryUpApply},
 		{"not_applied", true, true, true, repositoryUpApply},
 	}

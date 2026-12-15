@@ -15,7 +15,7 @@ func TestRemoteApplyCompletionIsReadableAndNeverDumpsReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := output.String()
-	for _, want := range []string{"READY · demo", "dev-docker-1", "Environment: dev", "Open (IP): http://192.168.50.5:43373", "Open (URL): https://example.test:28443", "baha status", "baha doctor"} {
+	for _, want := range []string{"READY · demo", "dev-docker-1", "Environment: dev", "Open (IP): http://192.168.50.5:43373", "Open (URL): https://example.test:28443", "baha app status", "baha app doctor"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing useful completion %q: %s", want, text)
 		}

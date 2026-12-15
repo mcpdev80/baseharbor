@@ -46,7 +46,7 @@ jobs:
           export XDG_DATA_HOME="$workdir/xdg-data"
           export BASEHARBOR_TARGET=ci
           recovery="$workdir/openbao-recovery.json"
-          /tmp/baha target create ci --provider docker --access local-docker --reference local --scope default --default >/dev/null
+          /tmp/baha target new ci --runtime-provider docker --access local-docker --reference local --scope default --default >/dev/null
 
           cleanup() {
             status=$?
@@ -70,21 +70,21 @@ jobs:
 
             docker ps -q | xargs -r docker unpause >/dev/null 2>&1
             cd "$workdir" >/dev/null 2>&1 || true
-            /tmp/baha destroy --yes >/dev/null 2>&1 || true
+            /tmp/baha platform destroy --yes >/dev/null 2>&1 || true
             exit "$status"
           }
           trap cleanup EXIT
 
-          /tmp/baha up --control-plane-only --yes --postgres-port 15432 --openbao-port 18200
-          # 'baha up' already bootstraps an uninitialized managed trust plane
+          /tmp/baha platform local up --yes --postgres-port 15432 --openbao-port 18200
+          # 'baha app up' already bootstraps an uninitialized managed trust plane
           # (repository_up.go:198). Gate the explicit bootstrap on the plan's
           # ACTUAL initialization state; a second initialize would hit the
           # write-once guard ("OpenBao is already initialized", runs
           # 41344157140/41354601797 at the same line).
-          if /tmp/baha openbao status --json 2>/dev/null | grep -q '"initialized":false'; then
-            /tmp/baha openbao bootstrap --recovery-file "$recovery"
+          if /tmp/baha platform secrets status --json 2>/dev/null | grep -q '"initialized":false'; then
+            /tmp/baha platform secrets bootstrap --recovery-file "$recovery"
           fi
-          /tmp/baha openbao status | grep -q "AppRole login succeeded"
+          /tmp/baha platform secrets status | grep -q "AppRole login succeeded"
 
           mkdir -p "$workdir/app-a"
           cd "$workdir/app-a"
@@ -115,7 +115,7 @@ jobs:
               command: ["sleep 3600"]
           EOF
 
-          /tmp/baha app apply | tee /tmp/runtime-s3-a-apply.out
+          /tmp/baha app up | tee /tmp/runtime-s3-a-apply.out
           grep -q "application and requested infrastructure verified" /tmp/runtime-s3-a-apply.out
 
           app_a="$(docker ps -q --filter label=com.docker.compose.project=baseharbor-workload-ci-runtime-s3-a-dev --filter label=com.docker.compose.service=api)"
@@ -225,7 +225,7 @@ jobs:
               command: ["sleep 3600"]
           EOF
 
-          /tmp/baha app apply | tee /tmp/runtime-s3-b-apply.out
+          /tmp/baha app up | tee /tmp/runtime-s3-b-apply.out
           app_b="$(docker ps -q --filter label=com.docker.compose.project=baseharbor-workload-ci-runtime-s3-b-dev --filter label=com.docker.compose.service=api)"
           test -n "$app_b"
 
@@ -294,11 +294,11 @@ jobs:
           set -e
           test "$deleted_rc" -ne 0
 
-          /tmp/baha app destroy --yes
+          /tmp/baha app setup destroy --yes
           cd "$workdir/app-b"
-          /tmp/baha app destroy --yes
+          /tmp/baha app setup destroy --yes
           cd "$workdir"
-          /tmp/baha destroy --yes
+          /tmp/baha platform destroy --yes
 
           test -z "$(docker ps -aq --filter label=com.docker.compose.project=baseharbor-runtime-executor-ci)"
           test ! -e "$XDG_DATA_HOME/baseharbor/targets/ci/runtime-executor"

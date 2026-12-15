@@ -49,6 +49,6 @@ func renderRemoteApplyCompletion(ctx context.Context, out io.Writer, raw json.Ra
 	if cli.OutputOptionsFromContext(ctx).Verbose {
 		renderApplicationStatus(ctx, out, out, receipt.Status.StatusResult)
 	}
-	fmt.Fprintln(out, "\nNext: baha status · baha doctor")
+	fmt.Fprintln(out, "\nNext: baha app status · baha app doctor")
 	return nil
 }

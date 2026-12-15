@@ -2,7 +2,7 @@
 
 BaseHarbor application secret operations have one trusted orchestration boundary: `internal/applicationsecret.Service`.
 
-The `baha app secret` commands and the HTTP application-secret handler use that service instead of implementing independent OpenBao workflows. This keeps validation, runtime resolution, provider access, timeouts and secret metadata semantics in one place.
+The `baha app data secrets` commands and the HTTP application-secret handler use that service instead of implementing independent OpenBao workflows. This keeps validation, runtime resolution, provider access, timeouts and secret metadata semantics in one place.
 
 ## HTTP contract
 

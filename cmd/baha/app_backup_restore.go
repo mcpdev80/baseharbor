@@ -27,7 +27,7 @@ func appBackupCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "backup",
 		Summary: "Create one encrypted recovery unit for an application",
-		Usage:   "baha app backup [NAME] --password-file FILE [--output FILE] [--include-state CLASS] [--exclude-state CLASS]",
+		Usage:   "baha app data backup [NAME] --password-file FILE [--output FILE] [--include-state CLASS] [--exclude-state CLASS]",
 		Long:    "Discovers typed application recovery state, applies optional state-class selectors, quiesces the workload, captures selected BaseHarbor-owned durable state into one encrypted recovery unit, and explicitly records external or unsupported contributors.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return executeApplicationBackupLifecycle(ctx, store, args, out, errOut)
@@ -39,7 +39,7 @@ func appRestoreCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "restore",
 		Summary: "Restore and verify an encrypted application recovery unit",
-		Usage:   "baha app restore BACKUP [NAME] --password-file FILE",
+		Usage:   "baha app data restore BACKUP [NAME] --password-file FILE",
 		Long:    "Validates and decrypts the recovery unit before mutation, follows its typed recovery manifest, reconstructs ephemeral identities, restores selected durable state while the workload remains stopped, then runs final status and doctor verification.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return executeApplicationRestoreLifecycle(ctx, store, args, out, errOut)
@@ -595,7 +595,7 @@ func parseAppBackupArgs(args []string) (name, outputPath, passwordPath string, e
 		case "--output":
 			i++
 			if i >= len(args) || args[i] == "" {
-				return "", "", "", usageError("--output requires a file path", "Run 'baha app backup --help' for usage.")
+				return "", "", "", usageError("--output requires a file path", "Run 'baha app data backup --help' for usage.")
 			}
 			outputPath = args[i]
 		case "--password-file":
@@ -615,10 +615,10 @@ func parseAppBackupArgs(args []string) (name, outputPath, passwordPath string, e
 			}
 		default:
 			if strings.HasPrefix(args[i], "-") {
-				return "", "", "", usageError("unknown option "+args[i], "Run 'baha app backup --help' for usage.")
+				return "", "", "", usageError("unknown option "+args[i], "Run 'baha app data backup --help' for usage.")
 			}
 			if name != "" {
-				return "", "", "", usageError("baha app backup accepts at most one NAME", "Inside an application repository omit NAME.")
+				return "", "", "", usageError("baha app data backup accepts at most one NAME", "Inside an application repository omit NAME.")
 			}
 			name = args[i]
 		}
@@ -640,7 +640,7 @@ func parseAppRestoreArgs(args []string) (backupPath, name, passwordPath string, 
 			continue
 		}
 		if strings.HasPrefix(args[i], "-") {
-			return "", "", "", usageError("unknown option "+args[i], "Run 'baha app restore --help' for usage.")
+			return "", "", "", usageError("unknown option "+args[i], "Run 'baha app data restore --help' for usage.")
 		}
 		if backupPath == "" {
 			backupPath = args[i]
@@ -650,10 +650,10 @@ func parseAppRestoreArgs(args []string) (backupPath, name, passwordPath string, 
 			name = args[i]
 			continue
 		}
-		return "", "", "", usageError("baha app restore accepts BACKUP and optional NAME", "Run 'baha app restore --help' for usage.")
+		return "", "", "", usageError("baha app data restore accepts BACKUP and optional NAME", "Run 'baha app data restore --help' for usage.")
 	}
 	if backupPath == "" || passwordPath == "" {
-		return "", "", "", usageError("BACKUP and --password-file are required", "Run 'baha app restore --help' for usage.")
+		return "", "", "", usageError("BACKUP and --password-file are required", "Run 'baha app data restore --help' for usage.")
 	}
 	return backupPath, name, passwordPath, nil
 }

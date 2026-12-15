@@ -48,7 +48,7 @@ func TestEnvironmentWizardNativeRegistryAuthority(t *testing.T) {
 		}
 	}
 	run(wizard, "new", "empty", "--json")
-	run(wizard, "delete", "empty", "--yes", "--json")
+	run(envDestroyCommand(), "destroy", "empty", "--yes", "--json")
 	if _, err := deployment.ReadEnvironment(target.Name, "empty"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("verified local delete did not remove the empty environment: %v", err)
 	}
@@ -134,25 +134,17 @@ func TestCLIEnvDeleteChecksConfiguredAuthorityForAnEmptyEnvironment(t *testing.T
 		t.Fatal(err)
 	}
 	foreign := operatorauth.WithVerifiedTestOperatorPrincipal(t.Context(), operatorauth.TestPrincipal("https://foreign.test", "editor"))
-	for _, test := range []struct {
-		command *cli.Command
-		verb    string
-	}{
-		{envWizardCommand(), "delete"},
-		{envDestroyCommand(), "destroy"},
-	} {
-		var output bytes.Buffer
-		if err := test.command.Execute(foreign, []string{test.verb, name, "--yes", "--json"}, &output, io.Discard); err == nil ||
-			!strings.Contains(err.Error(), "configured issuer") || output.Len() != 0 {
-			t.Fatalf("%s allowed an empty protected environment to be deleted: %v %q", test.verb, err, output.String())
-		}
-		after, err := deployment.ReadEnvironment(target.Name, name)
-		if err != nil || after.Identity != before.Identity {
-			t.Fatalf("%s changed the identity of the protected environment: %+v %v", test.verb, after, err)
-		}
+	var refused bytes.Buffer
+	if err := envDestroyCommand().Execute(foreign, []string{"destroy", name, "--yes", "--json"}, &refused, io.Discard); err == nil ||
+		!strings.Contains(err.Error(), "configured issuer") || refused.Len() != 0 {
+		t.Fatalf("destroy allowed an empty protected environment to be deleted: %v %q", err, refused.String())
+	}
+	after, err := deployment.ReadEnvironment(target.Name, name)
+	if err != nil || after.Identity != before.Identity {
+		t.Fatalf("destroy changed the identity of the protected environment: %+v %v", after, err)
 	}
 	var output bytes.Buffer
-	if err := envWizardCommand().Execute(testOperatorContext(t.Context()), []string{"delete", name, "--yes", "--json"}, &output, io.Discard); err != nil {
+	if err := envDestroyCommand().Execute(testOperatorContext(t.Context()), []string{"destroy", name, "--yes", "--json"}, &output, io.Discard); err != nil {
 		t.Fatalf("authorized deletion: %v", err)
 	}
 	if _, err := deployment.ReadEnvironment(target.Name, name); !errors.Is(err, os.ErrNotExist) {
@@ -214,7 +206,7 @@ func TestEnvironmentAuditCanBeDisabledIndependentlyOfAuthorization(t *testing.T)
 	wizardApp := appSetupCommand(application.Store{})
 	run(wizardApp, "env", manifest.Name, "-e", "staging", "--attach", "--json")
 	run(wizardApp, "env", manifest.Name, "-e", "staging", "--detach", "--json")
-	run(wizard, "delete", "staging", "--keep-data", "--yes", "--json")
+	run(envDestroyCommand(), "destroy", "staging", "--keep-data", "--yes", "--json")
 	if _, err := deployment.ReadEnvironment(target.Name, "staging"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("confirmed deletion left the environment identity: %v", err)
 	}
@@ -375,7 +367,7 @@ func TestCLIEnvDeleteScopesPreviewAndApplyToExplicitTarget(t *testing.T) {
 	}
 	ctx := withTargetOverride(testOperatorContext(t.Context()), "sandbox")
 	var output bytes.Buffer
-	if err := envWizardCommand().Execute(ctx, []string{"delete", name, "--json"}, &output, io.Discard); err != nil {
+	if err := envDestroyCommand().Execute(ctx, []string{"destroy", name, "--json"}, &output, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	var preview envDestroyPlanResult
@@ -383,7 +375,7 @@ func TestCLIEnvDeleteScopesPreviewAndApplyToExplicitTarget(t *testing.T) {
 		t.Fatalf("delete preview selected the wrong target: %s (%v)", output.String(), err)
 	}
 	output.Reset()
-	if err := envWizardCommand().Execute(ctx, []string{"delete", name, "--yes", "--json"}, &output, io.Discard); err != nil {
+	if err := envDestroyCommand().Execute(ctx, []string{"destroy", name, "--yes", "--json"}, &output, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	var result envDestroyResult
@@ -638,35 +630,6 @@ func TestCLIEnvShowReportsIdentity(t *testing.T) {
 	}
 }
 
-// TestCLIEnvDeleteIsAliasForDestroy verifies `baha env delete` works as an
-// alias for `baha env destroy`.
-func TestCLIEnvDeleteIsAliasForDestroy(t *testing.T) {
-	stateDir := t.TempDir()
-	t.Setenv("BASEHARBOR_STATE_DIR", stateDir)
-	t.Setenv("BASEHARBOR_ENVIRONMENT", "dev")
-
-	// Create the environment first.
-	var out, errOut bytes.Buffer
-	err := envWizardNew(testOperatorContext(context.Background()), []string{"dev", "--json"}, &out, &errOut)
-	if err != nil {
-		t.Fatalf("env new failed: %v", err)
-	}
-
-	// Delete it (preview only, no --yes).
-	var out2, errOut2 bytes.Buffer
-	err = envDestroyCommandRun(context.Background(), []string{"dev", "--json"}, &out2, &errOut2)
-	if err != nil {
-		t.Fatalf("env delete failed: %v", err)
-	}
-	var preview envDestroyPlanResult
-	if err := json.Unmarshal(out2.Bytes(), &preview); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
-	if preview.Environment != "dev" {
-		t.Errorf("expected environment dev, got %q", preview.Environment)
-	}
-}
-
 func TestUnifiedEnvironmentWizardRoutes(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	ctx := testOperatorContext(t.Context())
@@ -689,9 +652,14 @@ func TestUnifiedEnvironmentWizardRoutes(t *testing.T) {
 		t.Fatalf("environment show did not report the same identity: %+v, %v", shown, err)
 	}
 
-	destroy := run("env", "destroy", "registry-probe", "--json")
-	if deletion := run("env", "delete", "registry-probe", "--json"); !bytes.Equal(destroy, deletion) {
-		t.Fatalf("environment delete and destroy previews differ:\n%s\n%s", deletion, destroy)
+	var preview envDestroyPlanResult
+	if err := json.Unmarshal(run("env", "destroy", "registry-probe", "--json"), &preview); err != nil || preview.Environment != "registry-probe" {
+		t.Fatalf("environment destroy did not preview the registered environment: %+v, %v", preview, err)
+	}
+	var output, diagnostics bytes.Buffer
+	err := root.Execute(ctx, []string{"env", "delete", "registry-probe", "--json"}, &output, &diagnostics)
+	if cli.ExitCode(err) != 2 || !strings.Contains(err.Error(), `unknown command "delete"`) || output.Len() != 0 {
+		t.Fatalf("retired env delete must fail before dispatch: %v, output %q", err, output.String())
 	}
 	if _, err := deployment.ReadEnvironment(created.Target, "registry-probe"); err != nil {
 		t.Fatalf("preview changed the registered environment: %v", err)

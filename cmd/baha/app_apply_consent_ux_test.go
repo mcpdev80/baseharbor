@@ -13,7 +13,7 @@ import (
 )
 
 // TestApplyFromRepositoryWithNameShowsBetterDiagnosis tests that when a user
-// runs `baha app apply j-commerce` from inside a repository that contains
+// runs `baha app up j-commerce` from inside a repository that contains
 // baseharbor.yaml, but the application "j-commerce" is not registered, the
 // error message distinguishes between:
 // 1. No application registered with that name
@@ -78,13 +78,13 @@ func TestApplyFromRepositoryWithNameShowsBetterDiagnosis(t *testing.T) {
 	}
 
 	// Apply-specific check: the guidance should suggest deployment
-	if !strings.Contains(machineErr.Next, "apply") {
-		t.Errorf("apply diagnosis should suggest deployment via apply, got Next: %s", machineErr.Next)
+	if !strings.Contains(machineErr.Next, "baha app up") {
+		t.Errorf("apply diagnosis should suggest deployment via app up, got Next: %s", machineErr.Next)
 	}
 }
 
 // TestApplyWithoutNameResolvesRepositoryManifest tests the baseline behavior:
-// `baha app apply` without a name resolves the manifest in the current
+// `baha app up` without a name resolves the manifest in the current
 // repository. This is the working case that the issue contrasts with the
 // named variant.
 func TestApplyWithoutNameResolvesRepositoryManifest(t *testing.T) {
@@ -171,7 +171,7 @@ func TestConsentPromptSeparation(t *testing.T) {
 }
 
 // TestApplyWithNameInsideRepositorySuggestsCorrectName tests that when a user
-// runs `baha app apply wrong-name` inside a repository with "demo" manifest,
+// runs `baha app up wrong-name` inside a repository with "demo" manifest,
 // the error suggests the correct name.
 func TestApplyWithNameInsideRepositorySuggestsCorrectName(t *testing.T) {
 	configureTestTarget(t)
@@ -346,8 +346,8 @@ func TestShowPlanPreflightDiagnosisDoesNotPushDeployment(t *testing.T) {
 			}
 
 			// Should NOT push deployment: no "apply" suggestion in Next.
-			// Check case-insensitively so "or run 'baha app apply'" is also caught.
-			if strings.Contains(strings.ToLower(machineErr.Next), "baha app apply") {
+			// Check case-insensitively so "or run 'baha app up'" is also caught.
+			if strings.Contains(strings.ToLower(machineErr.Next), "baha app up") {
 				t.Errorf("%s diagnosis should not push deployment, got Next: %s", cmd, machineErr.Next)
 			}
 
@@ -360,7 +360,7 @@ func TestShowPlanPreflightDiagnosisDoesNotPushDeployment(t *testing.T) {
 }
 
 // TestApplyWithNameMatchingManifestNotMisreportedAsMismatch tests that when a
-// user runs `baha app apply demo` inside a repository whose manifest is also
+// user runs `baha app up demo` inside a repository whose manifest is also
 // named "demo" (but no deployment is registered on the target), the error does
 // NOT claim a name mismatch. The name is correct; the application simply has
 // not been deployed yet.
@@ -405,8 +405,8 @@ func TestApplyWithNameMatchingManifestNotMisreportedAsMismatch(t *testing.T) {
 	}
 
 	// For apply, the guidance should suggest deployment.
-	if !strings.Contains(machineErr.Next, "apply") {
-		t.Errorf("apply diagnosis should suggest deployment via apply, got Next: %s", machineErr.Next)
+	if !strings.Contains(machineErr.Next, "baha app up") {
+		t.Errorf("apply diagnosis should suggest deployment via app up, got Next: %s", machineErr.Next)
 	}
 
 	// Resource must include the environment when set.
@@ -496,7 +496,7 @@ func TestShowWithNameMatchingManifestDoesNotPushDeployment(t *testing.T) {
 			}
 
 			// Must NOT push deployment.
-			if strings.Contains(strings.ToLower(machineErr.Next), "baha app apply") {
+			if strings.Contains(strings.ToLower(machineErr.Next), "baha app up") {
 				t.Errorf("%s diagnosis should not push deployment, got Next: %s", cmd, machineErr.Next)
 			}
 		})

@@ -11,23 +11,23 @@ Die Maschinenschnittstelle ist ein Adapter über den gemeinsamen BaseHarbor-Life
 Der semantische Operationssatz von v1 umfasst den derzeit unterstützten Application-Lifecycle:
 
 ```text
-inspect
-plan
-apply
-status
-doctor
-observe
-evidence
-update
-repair
-backup
-restore
-destroy
-policy.check
-policy.explain
+app.setup.inspect
+app.plan
+app.up
+app.status
+app.doctor
+app.observe
+app.evidence
+app.update
+app.repair
+app.data.backup
+app.data.restore
+app.setup.destroy
+app.policy.check
+app.policy.explain
 ```
 
-`apply` steht für die semantische Konvergenz. MCP bildet nicht jeden menschenlesbaren CLI-Alias oder Darstellungsbefehl ab.
+`app.up` gleicht die Anwendung mit dem gewünschten Zustand ab. Die MCP-Namen und Schemas liefert der Client über `tools/list`.
 
 ## Sicherheitsklassen
 
@@ -37,7 +37,7 @@ Jede Maschinenoperation deklariert genau eine Klasse:
 - `mutating`: zustandsverändernd;
 - `destructive`: destruktiv.
 
-Destruktive Operationen deklarieren, ob eine ausdrückliche Freigabe erforderlich ist. `destroy` verlangt vor jeder Änderung eine explizite Zustimmung.
+Destruktive Operationen deklarieren, ob eine ausdrückliche Freigabe erforderlich ist. `app.setup.destroy` verlangt vor jeder Änderung eine explizite Zustimmung.
 
 Unbekannte oder nicht aufgelöste Sicherheitsanforderungen werden abgelehnt (*fail closed*).
 
@@ -99,7 +99,7 @@ Die typisierte Registry unter `internal/machine` ist die maßgebliche Definition
 
 ## Zustimmung zur Core- und Installationszerstörung
 
-`control-plane.destroy` und `installation.destroy` akzeptieren
+`platform.local.destroy` und `platform.destroy` akzeptieren
 `provider_change_consent` zusätzlich zum üblichen `approval`. Die Ausführung
 erfordert beide Stufen für den aktuellen gemeinsamen Scope. Installationszerstörung
 und ausgewählte Core-Volume-Löschung erfordern zusätzlich unabhängige Zustimmung
@@ -123,7 +123,7 @@ Verbraucherfunktionen separat verifiziert wurden.
 
 ## Application-Stop über HTTP
 
-Die Core-Discovery enthält jetzt die vorhandene Operation `app.stop`. Der
+Die Core-Discovery enthält jetzt die vorhandene Operation `app.down`. Der
 HTTP-Adapter nutzt dieselbe ausgewählte Deployment-Bindung, denselben
 Provider-Folgenscope, unabhängige planbezogene Bestätigungen,
 Eigentümerrevalidierung und tatsächliches Stop-Ergebnis wie CLI/JSON/MCP.
@@ -140,10 +140,10 @@ ist weiter offen.
 
 ### Ausgewählter Core-Stop
 
-`control-plane.stop` akzeptiert `target` und optional `provider_change_consent`
+`platform.local.down` akzeptiert `target` und optional `provider_change_consent`
 mit derselben aktuellen Bereichsplan-ID und unabhängigen Bestätigungsstufen wie
 andere Provider-Änderungen. Allgemeine Freigabe und `--yes` ersetzen diese nicht.
-Das lokale `baha down --json` im Core-Modus und die MCP-Operation nutzen dieselbe
+Das lokale `baha platform local down --json` im Core-Modus und die MCP-Operation nutzen dieselbe
 PostgreSQL-/OpenBao-Stop-Autorität und das typisierte Ergebnis: `target`, `state`,
 `runtime` und `provider_change_result`. Andere Provider, Workloads und Verbindungen
 bleiben angefordert und laufend. Die native Prüfung kontrolliert ausgewählte

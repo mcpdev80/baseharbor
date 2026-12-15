@@ -69,7 +69,7 @@ func preflightNewTargetRecoveryFile(ctx context.Context, explicit string) (strin
 		}
 		return "", "", usageError(
 			fmt.Sprintf("OpenBao recovery output %s already exists at %s", kind, path),
-			fmt.Sprintf("Use a fresh path with 'baha up --recovery-file PATH'. BaseHarbor never overwrites recovery material. No control-plane resources were changed. Existing recovery material at %s was preserved.", path),
+			fmt.Sprintf("Use a fresh path with 'baha platform local up --recovery-file PATH'. BaseHarbor never overwrites recovery material. No control-plane resources were changed. Existing recovery material at %s was preserved.", path),
 		)
 	}
 	if !errors.Is(statErr, os.ErrNotExist) {

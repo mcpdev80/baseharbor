@@ -303,7 +303,7 @@ func (c *Command) decorateUsageError(args []string, err error) error {
 var helpUsageFlagPattern = regexp.MustCompile(`--[A-Za-z0-9][A-Za-z0-9-]*|-[A-Za-z]`)
 
 func (c *Command) knownFlags() []string {
-	flags := []string{"-h", "--help", "-q", "--quiet", "--silent", "-v", "--verbose", "--plain", "--no-color", "--no-input", "--non-interactive", "--version"}
+	flags := []string{"-h", "--help", "-q", "--quiet", "-v", "--verbose", "--plain", "--no-color", "--no-input"}
 	for _, flag := range helpUsageFlagPattern.FindAllString(c.Usage, -1) {
 		if !containsString(flags, flag) {
 			flags = append(flags, flag)
@@ -513,12 +513,10 @@ func (c *Command) renderHelp(w io.Writer) {
 	}
 	fmt.Fprintln(w, "\nGlobal options:")
 	writeHelpOption(w, width, "-q, --quiet", "Suppress progress and non-essential human output")
-	writeHelpOption(w, width, "--silent", "Alias for --quiet")
 	writeHelpOption(w, width, "-v, --verbose", "Show diagnostic runtime details")
 	writeHelpOption(w, width, "--plain", "Stable styling-free line-oriented human output")
 	writeHelpOption(w, width, "--no-color", "Disable ANSI color")
 	writeHelpOption(w, width, "--no-input", "Never prompt; fail with an actionable error instead")
-	writeHelpOption(w, width, "--version", "Print the BaseHarbor version")
 	fmt.Fprintln(w, "\nHelp:")
 	fmt.Fprintln(w, "  Use '<command> --help' for command-specific help.")
 }

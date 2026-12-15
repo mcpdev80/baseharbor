@@ -143,7 +143,7 @@ func (c runtimeBrokerComposeConfig) writeService(b *strings.Builder) {
 	fmt.Fprintf(b, "  %s:\n", ServiceName)
 	fmt.Fprintf(b, "    image: %s\n", strconv.Quote(c.image))
 	b.WriteString("    restart: unless-stopped\n")
-	b.WriteString("    command: [\"serve\"]\n")
+	b.WriteString("    command: [\"platform\", \"local\", \"serve\"]\n")
 	c.writeEnvironment(b)
 	c.writePortsAndSecurity(b)
 	c.writeServiceVolumes(b)

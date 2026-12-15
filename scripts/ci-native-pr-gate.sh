@@ -16,7 +16,7 @@ prepare_exact_runtime_image() {
   CGO_ENABLED=0 go build -trimpath \
     -ldflags="-s -w -X main.commit=${source_sha} -X main.date=unknown" \
     -o "$build_dir/baha" ./cmd/baha
-  "$build_dir/baha" version -o json | python3 -c '
+  "$build_dir/baha" system version -o json | python3 -c '
 import json, sys
 version = json.load(sys.stdin)
 if version.get("commit") != sys.argv[1]:
@@ -25,7 +25,7 @@ if version.get("commit") != sys.argv[1]:
   cp deploy/control-plane/Dockerfile.binary "$build_dir/Dockerfile"
   "$runtime" build --pull --tag "$image" "$build_dir"
   "$runtime" image inspect "$image" >/dev/null
-  "$runtime" run --rm "$image" version -o json | python3 -c '
+  "$runtime" run --rm "$image" system version -o json | python3 -c '
 import json, sys
 version = json.load(sys.stdin)
 if version.get("commit") != sys.argv[1]:

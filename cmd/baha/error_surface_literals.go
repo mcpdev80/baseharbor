@@ -130,11 +130,11 @@ func assertCanonicalAuthenticationVocabulary(t *testing.T) {
 		"Authenticate and retry.",
 		"Authenticate with the configured OIDC provider.",
 		"Log in to the registered Core Target/environment.",
-		"Run the Core's first-owner onboarding or baha login, then retry.",
+		"Run the Core's first-owner onboarding or baha access login, then retry.",
 		"Authenticate the operator for the selected Target and environment, then retry the same operation.",
-		"Run 'baha login' for the selected Core Target/environment and retry.",
-		"Run 'baha login' for the Core Target/environment and retry.",
-		"Run baha login for the selected Target/environment.",
+		"Run 'baha access login' for the selected Core Target/environment and retry.",
+		"Run 'baha access login' for the Core Target/environment and retry.",
+		"Run baha access login for the selected Target/environment.",
 	}
 	for _, source := range sources {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(source)))

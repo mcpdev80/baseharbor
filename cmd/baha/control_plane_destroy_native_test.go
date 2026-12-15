@@ -48,7 +48,7 @@ func nativeCoreDestroyRetention(t *testing.T, ctx context.Context, provider bhru
 	}
 	ack := &application.ProviderChangeConsent{PlanID: p.Impact.Scope.PlanID, First: true, Second: true}
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.control-plane.destroy", Arguments: machineControlPlaneDestroyInput{Approval: true, ProviderChangeConsent: ack}})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.platform.local.destroy", Arguments: machineControlPlaneDestroyInput{Approval: true, ProviderChangeConsent: ack}})
 	if err != nil || result.IsError {
 		t.Fatalf("acknowledged active-binding Core destroy: %+v %v", result, err)
 	}
@@ -111,7 +111,7 @@ func nativeCoreDeleteData(t *testing.T, ctx context.Context, provider bhruntime.
 	}
 	ack.DeleteData = true
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.control-plane.destroy", Arguments: machineControlPlaneDestroyInput{Approval: true, DeleteData: true, ProviderChangeConsent: ack}})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.platform.local.destroy", Arguments: machineControlPlaneDestroyInput{Approval: true, DeleteData: true, ProviderChangeConsent: ack}})
 	if err != nil || result.IsError {
 		t.Fatalf("native confirmed Core data deletion: %+v %v", result, err)
 	}

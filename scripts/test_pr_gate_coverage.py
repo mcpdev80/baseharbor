@@ -311,7 +311,10 @@ class CoverageCatalogTests(unittest.TestCase):
         new_ids = {"source.cmd.bha.application.provider.authorization.go",
                    "source.internal_application.provider.preferences.go",
                    "source.cmd.baha.mcp.environment.destroy",
-                   "source.cmd.baha.unified.cli"}
+                   "source.cmd.baha.unified.cli",
+                   "source.canonical-cli.internal.application.runtime.inspect",
+                   "source.canonical-cli.cmd.baha.app.mcp.lifecycle.acceptance.test",
+                   "source.canonical-cli.cmd.baha.app.runtime.retirement.native.test"}
         expected = {
             "native/docker/coreless-lifecycle": {
                 "cmd.baha.runtime_integration_test_support_test",

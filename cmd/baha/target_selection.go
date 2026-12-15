@@ -77,7 +77,7 @@ func selectedTargetName(explicit, environment string, cfg deployment.Config) (st
 	}
 	if persisted != "" {
 		if _, ok := cfg.Targets[persisted]; !ok && persisted != "local" {
-			return "", machine.NewError(machine.ErrorNotFound, fmt.Sprintf("activated target %q no longer exists", persisted), "Run baha target deactivate and choose an existing target.", false)
+			return "", machine.NewError(machine.ErrorNotFound, fmt.Sprintf("activated target %q no longer exists", persisted), "Run baha context clear --persisted and choose an existing target.", false)
 		}
 		return persisted, nil
 	}
@@ -101,7 +101,7 @@ func selectedTargetName(explicit, environment string, cfg deployment.Config) (st
 		sort.Strings(choices)
 		return "", machine.NewError(machine.ErrorConflict,
 			fmt.Sprintf("multiple deployment targets configured; choose one of: %s", strings.Join(choices, ", ")),
-			"Run baha target activate NAME, or set BASEHARBOR_TARGET=NAME for this command. Use baha target list to inspect available targets.", false)
+			"Run baha context use NAME, or set BASEHARBOR_TARGET=NAME for this command. Use baha target list to inspect available targets.", false)
 	}
 	return "", nil
 }

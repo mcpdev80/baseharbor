@@ -209,10 +209,10 @@ und in der englischen
 ## Weitere unveränderte technische Beispiele
 
 ```bash
-eval "$(baha target activate docker-dev)"
+eval "$(baha context use docker-dev)"
 baha target -o json
-baha config prompt
-source <(baha shell-init bash)
+baha system shell prompt
+source <(baha system shell init bash)
 ```
 
 ```text
@@ -233,7 +233,7 @@ Color: soft green
 ```
 
 
-Technische Kennungen: `baha.localhost`, `auth.<domain>`, `auth-admin.<domain>`, `secrets.<domain>`, `metrics.<domain>`, `baha shell-init zsh`, `baha shell-init fish`.
+Technische Kennungen: `baha.localhost`, `auth.<domain>`, `auth-admin.<domain>`, `secrets.<domain>`, `metrics.<domain>`, `baha system shell init zsh`, `baha system shell init fish`.
 
 ## Isoliertes State-Verzeichnis
 

@@ -1,6 +1,6 @@
 # Core-Bediene-API starten
 
-Die Core-Bediene-API ist die authentifizizierte HTTPS-Oberfläche, die `baha serve`
+Die Core-Bediene-API ist die authentifizizierte HTTPS-Oberfläche, die `baha platform local serve`
 auf dem Rechner startet, dem ein BaseHarbor-Core gehört. Entwicklungspc und
 Console erreichen sie über TLS statt über SSH. Diese Seite sagt, welcher Prozess
 welche Routen bedient, welche `BASEHARBOR_*`-Variablen die Bediene-API verlangt
@@ -13,7 +13,7 @@ es dokumentiert manuell nachgeprüfte Pfade und kennzeichnet den Rest.
 
 ## Welcher Prozess die Bediene-API bedient
 
-`baha serve` ist ein Befehl mit drei klar getrennten Modi, ausgewählt über
+`baha platform local serve` ist ein Befehl mit drei klar getrennten Modi, ausgewählt über
 Umgebungsvariablen. Nur die ersten beiden betreffen die Bediene-API.
 
 - Steuerungs-/Bediene-API (dieses Runbook): `BASEHARBOR_RUNTIME_APP_NAME` leer.
@@ -25,7 +25,7 @@ Umgebungsvariablen. Nur die ersten beiden betreffen die Bediene-API.
 
 Die öffentliche HTTP-API ist aktiv, wenn `BASEHARBOR_API_OIDC_ISSUER` gesetzt
 ist oder mindestens ein `BASEHARBOR_API_OIDC_AUDIENCES`-Eintrag vorliegt. Ohne
-sie startet `baha serve` nur die Runtime-Oberfläche; Anfragen unter `/api/`
+sie startet `baha platform local serve` nur die Runtime-Oberfläche; Anfragen unter `/api/`
 werden gar nicht bedient.
 
 ## Voraussetzungen
@@ -33,9 +33,9 @@ werden gar nicht bedient.
 Der Server lehnt den Start ab, bevor er lauscht, wenn eine Anforderung fehlt. Alle
 Schritte laufen auf dem Core-Rechner.
 
-1. `baha up` ist fertig und `baha status` meldet einen READY-Core (PostgreSQL,
+1. `baha platform local up` ist fertig und `baha platform local status` meldet einen READY-Core (PostgreSQL,
    OpenBao und Keycloak dieser Installation).
-2. Das First-Owner-Onboarding lief: `baha login -e dev --init-tenant` (siehe
+2. Das First-Owner-Onboarding lief: `baha access tenant init -e dev` (siehe
    [Authentifizierung](../explanation/authentication.md)). Es legt den
    OIDC-Issuer und -Client fest, gegen den die API später prüft.
 3. Die echte Nicht-Loopback-Adresse des Core-Rechners ist bekannt (DNS oder
@@ -56,7 +56,7 @@ BASEHARBOR_API_OIDC_AUDIENCES
 ```
 
 Zusätzlich verlangt jede aktivierte Bediene-API `BASEHARBOR_API_DATABASE_URL`.
-Der DSN muss die Core-Datenbank erreichen; `baha serve` prüft das Migrationsschema
+Der DSN muss die Core-Datenbank erreichen; `baha platform local serve` prüft das Migrationsschema
 bei jedem Start gegen die ausgelieferten Migrationen und öffnet den Lauscher nur,
 wenn Zustand und Schema zusammenpassen. Die Maschinen-API verlangt ein dauerhaftes
 Operationsverzeichnis (`BASEHARBOR_RUNTIME_OPERATIONS_DIR`). In der
@@ -74,10 +74,10 @@ Standardwerte aus dem READY-Zustand abgeleitet; keine Zertifikatsvariablen und
 kein wiederholter Issuer sind nötig:
 
 ```bash
-BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true baha serve
+BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true baha platform local serve
 ```
 
-`baha serve` wählt dann das eigene Core-Target als Genehmigungsinstanz, bindet
+`baha platform local serve` wählt dann das eigene Core-Target als Genehmigungsinstanz, bindet
 Issuer und Audience aus dem geprüften Realm, schaltet die
 Workstation-Registrierung ein, setzt den Lauscher auf die LAN-Adresse des
 Rechners Port `18443` und das Maschinen-Operationsverzeichnis unter dem
@@ -95,11 +95,11 @@ BASEHARBOR_MANAGED_CORE_TLS=true \
 BASEHARBOR_API_LISTEN_ADDR=<lan-ip>:18443 \
 BASEHARBOR_API_PUBLIC_URL=https://<lan-ip>:18443 \
 BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true \
-baha serve
+baha platform local serve
 ```
 
 Der Core prüft seinen OIDC-Issuer über dieselbe verwaltete
-Vertrauensauflösung wie `baha login`: zuerst
+Vertrauensauflösung wie `baha access login`: zuerst
 `BASEHARBOR_OPERATOR_OIDC_CA_FILE`, dann die vom Bootstrap geschriebene
 verwaltete CA, dann der Systembestand. Die verwaltete CA wird nur ergänzt;
 die TLS-Prüfung wird nie abgeschaltet.
@@ -152,21 +152,21 @@ Target mit Verbindungsprofil wie in
 [Target-Befehle](https://mcpdev80.github.io/baseharbor/cli/targets/#remote-core-owned-dockerpodman) anlegen:
 
 ```bash
-baha target create vm-core --runtime-provider docker \
+baha target new vm-core --runtime-provider docker \
   --access vm-core-management --access-provider baseharbor-core \
   --reference vm-core --tenant-id <tenant-uuid>
-BASEHARBOR_CONNECTION_PROFILE=<profile> baha use vm-core
+BASEHARBOR_CONNECTION_PROFILE=<profile> baha context use vm-core
 baha --target vm-core status
 ```
 
 `BASEHARBOR_CONNECTION_PROFILE` hinterlegt die HTTPS-CA und die
-Operator-Sitzung muss vor `baha use` gültig sein. Autorität für Quellprüfung,
+Operator-Sitzung muss vor `baha context use` gültig sein. Autorität für Quellprüfung,
 Zustimmung und Lifecycle bleibt beim Core.
 
 ## Verifikation und Grenzen
 
 Die Routen- und Konfigurationsangaben oben stammen aus dem Code auf `develop`
-und wurden zweimal gegen einen echten `baha serve`-Prozess geprüft: einmal mit
+und wurden zweimal gegen einen echten `baha platform local serve`-Prozess geprüft: einmal mit
 PostgreSQL auf dem Host und lokaler HTTPS-OIDC-Attrappe, einmal mit PostgreSQL
 und OIDC-Anbieter in Containern auf einem Docker-Netz. Beide Läufe nutzten ein
 selbstsigniertes Blatt, den ausgelieferten Migrationsstand und gesetztes
@@ -191,10 +191,10 @@ Abschnitten. Eine unbekannte Issuer-Kette wird über
 Der Start auf dem Core-Rechner bleibt:
 
 ```bash
-BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true baha serve
+BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true baha platform local serve
 ```
 
-Der Weg `baha up` und `baha onboard` bleibt die dokumentierte
+Der Weg `baha platform local up` und `baha access user invite` bleibt die dokumentierte
 Workstation-Anmeldung; die OIDC-/PostgreSQL-Konfiguration hier ist ihre
 Serverseite, kein zusätzlicher Schritt.
 

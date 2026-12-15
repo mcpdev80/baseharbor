@@ -50,7 +50,7 @@ func TestCompletionEnvironmentValues(t *testing.T) {
 	}
 
 	root := rootCommand()
-	if got := completeCommandLine(t.Context(), root, []string{"up", "-e", ""}); len(got) != 0 {
+	if got := completeCommandLine(t.Context(), root, []string{"app", "up", "-e", ""}); len(got) != 0 {
 		t.Fatalf("an ambiguous state root yielded environment candidates: %v", got)
 	}
 	if err := writePersistedTarget("primary"); err != nil {
@@ -60,10 +60,10 @@ func TestCompletionEnvironmentValues(t *testing.T) {
 		words []string
 		want  []string
 	}{
-		{words: []string{"up", "-e", ""}, want: []string{"review-blue", "review-green"}},
-		{words: []string{"up", "-e", "review-g"}, want: []string{"review-green"}},
-		{words: []string{"up", "-t", "secondary", "-e", ""}, want: []string{"staging"}},
-		{words: []string{"up", "--target=unknown", "--environment", ""}},
+		{words: []string{"app", "up", "-e", ""}, want: []string{"review-blue", "review-green"}},
+		{words: []string{"app", "up", "-e", "review-g"}, want: []string{"review-green"}},
+		{words: []string{"app", "up", "-t", "secondary", "-e", ""}, want: []string{"staging"}},
+		{words: []string{"app", "up", "--target=unknown", "--environment", ""}},
 	} {
 		var got []string
 		for _, candidate := range completeCommandLine(t.Context(), root, tc.words) {
@@ -103,18 +103,18 @@ func TestCompletionCommandGeneratesSupportedShells(t *testing.T) {
 }
 
 func TestGlobalOutputOptions(t *testing.T) {
-	filtered, opts, showVersion, _, err := extractGlobalOutputOptions([]string{"--quiet", "--no-color", "status"})
+	filtered, opts, _, err := extractGlobalOutputOptions([]string{"--quiet", "--no-color", "app", "status"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !opts.Quiet || !opts.NoColor || opts.Verbose || showVersion {
+	if !opts.Quiet || !opts.NoColor || opts.Verbose {
 		t.Fatalf("unexpected options: %+v", opts)
 	}
-	if strings.Join(filtered, " ") != "status" {
+	if strings.Join(filtered, " ") != "app status" {
 		t.Fatalf("unexpected forwarded args: %v", filtered)
 	}
 
-	if _, _, _, _, err := extractGlobalOutputOptions([]string{"--quiet", "--verbose", "status"}); err == nil {
+	if _, _, _, err := extractGlobalOutputOptions([]string{"--quiet", "--verbose", "app", "status"}); err == nil {
 		t.Fatal("quiet + verbose must fail")
 	}
 }
@@ -137,13 +137,13 @@ func TestCompletionIncludesConfiguredApplicationsReadOnly(t *testing.T) {
 	}
 }
 
-func TestGlobalOutputOptionsIncludePlainNoInputAndVersion(t *testing.T) {
-	filtered, opts, showVersion, _, err := extractGlobalOutputOptions([]string{"--plain", "--no-input", "--version"})
+func TestGlobalOutputOptionsPreserveCommandVersionOption(t *testing.T) {
+	filtered, opts, _, err := extractGlobalOutputOptions([]string{"--plain", "--no-input", "system", "update", "--version", "0.4.28"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(filtered) != 0 || !opts.Plain || !opts.NonInteractive || !showVersion {
-		t.Fatalf("filtered=%v opts=%+v showVersion=%v", filtered, opts, showVersion)
+	if strings.Join(filtered, " ") != "system update --version 0.4.28" || !opts.Plain || !opts.NonInteractive {
+		t.Fatalf("filtered=%v opts=%+v", filtered, opts)
 	}
 }
 
@@ -153,7 +153,7 @@ func TestBashCompletionUsesCurrentCursorWord(t *testing.T) {
 		"COMP_CWORD",
 		"COMP_WORDS[@]:1:COMP_CWORD-1",
 		"COMP_WORDS[COMP_CWORD]",
-		"command baha __complete",
+		"command baha system shell __complete",
 	} {
 		if !strings.Contains(script, wanted) {
 			t.Fatalf("bash completion script missing %q:\n%s", wanted, script)
@@ -168,7 +168,7 @@ func TestCompletionAfterSubcommandSpaceReturnsChildren(t *testing.T) {
 	for _, candidate := range candidates {
 		values[candidate.Value] = true
 	}
-	for _, wanted := range []string{"status", "doctor", "apply", "up"} {
+	for _, wanted := range []string{"setup", "data", "source", "status", "doctor", "up"} {
 		if !values[wanted] {
 			t.Fatalf("completion after 'baha app ' missing %q: %#v", wanted, candidates)
 		}

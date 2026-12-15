@@ -11,23 +11,23 @@ The machine interface is an adapter over the shared BaseHarbor lifecycle. It is 
 The v1 semantic operation set covers the currently supported application lifecycle:
 
 ```text
-inspect
-plan
-apply
-status
-doctor
-observe
-evidence
-update
-repair
-backup
-restore
-destroy
-policy.check
-policy.explain
+app.setup.inspect
+app.plan
+app.up
+app.status
+app.doctor
+app.observe
+app.evidence
+app.update
+app.repair
+app.data.backup
+app.data.restore
+app.setup.destroy
+app.policy.check
+app.policy.explain
 ```
 
-`apply` represents the semantic converge operation; MCP does not mirror every human CLI alias or presentation command.
+`app.up` converges the desired application. Discover the MCP names and schemas through the client’s `tools/list` interface.
 
 ## Safety classes
 
@@ -37,7 +37,7 @@ Every machine operation declares one of:
 - `mutating`;
 - `destructive`.
 
-Destructive operations declare whether explicit approval is required. `destroy` requires explicit approval before any mutation.
+Destructive operations declare whether explicit approval is required. `app.setup.destroy` requires explicit approval before any mutation.
 
 Unknown or unresolved safety requirements fail closed.
 
@@ -99,7 +99,7 @@ The typed machine operation registry in `internal/machine` is the authoritative 
 
 ## Core and installation destruction consent
 
-`control-plane.destroy` and `installation.destroy` accept
+`platform.local.destroy` and `platform.destroy` accept
 `provider_change_consent` in addition to ordinary `approval`. Execution requires
 both stages for the current aggregate scope. Installation destruction and selected
 Core volume deletion additionally require independent consent `delete_data=true`.
@@ -121,7 +121,7 @@ partial until all actual consumer functions are separately verified.
 
 ## Application stop through HTTP
 
-Core discovery now includes the existing `app.stop` operation. Its HTTP adapter
+Core discovery now includes the existing `app.down` operation. Its HTTP adapter
 uses the same selected deployment, provider consequence scope, independent
 plan-bound acknowledgements, ownership revalidation and actual stop result as
 CLI/JSON/MCP. The input accepts `provider_change_consent`; generic approval
@@ -136,10 +136,10 @@ native runtime qualification; final v0.4.25 ecosystem acceptance remains open.
 
 ### Selected Core stop
 
-`control-plane.stop` accepts `target` and optional `provider_change_consent`
+`platform.local.down` accepts `target` and optional `provider_change_consent`
 with the same current scope plan ID and independent acknowledgement stages as
 other provider changes. Generic approval and `--yes` do not supply these stages.
-The local Core-mode `baha down --json` and MCP operation share the selected
+The local Core-mode `baha platform local down --json` and MCP operation share the selected
 PostgreSQL/OpenBao stop authority and typed result: `target`, `state`, `runtime`
 and `provider_change_result`. Other providers, workloads and connectivity stay
 requested and running. The native verifier checks selected process state,

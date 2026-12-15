@@ -52,7 +52,7 @@ func appInitOrConfigureCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "init",
 		Summary: "Create the application contract or initialize deployment settings",
-		Usage:   "baha app init [--hostname HOST] [--tls acme|existing|local] [--cert-dir DIR] [--yes]",
+		Usage:   "baha app setup init [--hostname HOST] [--tls acme|existing|local] [--cert-dir DIR] [--yes]",
 		Long:    "Without an existing baseharbor.yaml, runs the normal guided application-contract generator. With an existing repository manifest, asks only for the public FQDN and TLS settings. The --hostname flag is kept for compatibility and accepts the public FQDN. Existing certificate mode accepts one directory; BaseHarbor detects and validates the matching certificate/key pair and normalizes it under protected local state.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			cwd, err := os.Getwd()
@@ -95,7 +95,7 @@ func parseRepositoryInitOptions(args []string) (repositoryInitOptions, error) {
 		arg := args[i]
 		next := func(option string) (string, error) {
 			if i+1 >= len(args) {
-				return "", usageError(option+" requires a value", "Run 'baha app init --help' for usage.")
+				return "", usageError(option+" requires a value", "Run 'baha app setup init --help' for usage.")
 			}
 			i++
 			return strings.TrimSpace(args[i]), nil
@@ -117,7 +117,7 @@ func parseRepositoryInitOptions(args []string) (repositoryInitOptions, error) {
 		case strings.HasPrefix(arg, "--cert-dir="):
 			opts.CertDir = strings.TrimSpace(strings.TrimPrefix(arg, "--cert-dir="))
 		default:
-			return repositoryInitOptions{}, unknownOptionUsage("baha app init", arg, "--hostname", "--tls", "--cert-dir", "--yes", "-y")
+			return repositoryInitOptions{}, unknownOptionUsage("baha app setup init", arg, "--hostname", "--tls", "--cert-dir", "--yes", "-y")
 		}
 		if err != nil {
 			return repositoryInitOptions{}, err
@@ -149,7 +149,7 @@ func runRepositoryRuntimeInit(ctx context.Context, resolved resolvedApplication,
 	development := devaccess.Enabled(resolved.Manifest.Environment)
 	if development {
 		if strings.TrimSpace(opts.Hostname) != "" {
-			return usageError("development hostnames are derived from the target development domain", "Use 'baha dev domain [DOMAIN]' to change the target-wide development domain.")
+			return usageError("development hostnames are derived from the target development domain", "Use 'baha system domain [DOMAIN]' to change the target-wide development domain.")
 		}
 		if strings.TrimSpace(opts.TLSMode) != "" && strings.TrimSpace(opts.TLSMode) != "local" {
 			return usageError("development TLS is managed locally by BaseHarbor", "Remove --tls or use --tls local.")
@@ -261,7 +261,7 @@ func runRepositoryRuntimeInit(ctx context.Context, resolved resolvedApplication,
 		fmt.Fprintf(out, "Certificate source: %s\n", certDir)
 	}
 	fmt.Fprintln(out, "Ports remain managed automatically by BaseHarbor.")
-	fmt.Fprintln(out, "next: run 'baha up'")
+	fmt.Fprintln(out, "next: run 'baha app up'")
 	return nil
 }
 

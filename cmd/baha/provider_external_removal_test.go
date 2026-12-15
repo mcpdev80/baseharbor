@@ -58,7 +58,7 @@ func TestExternalProviderRemovalTransportsShareScopeAndExplicitStages(t *testing
 				if err := json.Unmarshal(raw, &args); err != nil {
 					return nil, err
 				}
-				result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.provider.remove", Arguments: args})
+				result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.platform.provider.remove", Arguments: args})
 				if err != nil {
 					return nil, err
 				}

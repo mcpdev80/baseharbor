@@ -78,7 +78,7 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var missingOut bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"up", "--yes", "--skip-memory-preflight"}, &missingOut, &missingOut); err == nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "up", "--yes", "--skip-memory-preflight"}, &missingOut, &missingOut); err == nil {
 		t.Fatal("empty repository reported successful deployment")
 	}
 	if _, err := os.Stat(filepath.Join(root, ".baseharbor", "apps")); !errors.Is(err, os.ErrNotExist) {
@@ -90,7 +90,7 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "--quick", "--json"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--quick", "--json"}, &out, &out); err != nil {
 		t.Fatalf("minimal initialization: %v\n%s", err, out.String())
 	}
 	initialized, err := resolveApplication(ctx, application.Store{}, nil, "plan")
@@ -143,7 +143,7 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 		t.Fatalf("runtime input preparation did not leave an unconsented configured record: found=%t state=%q consent=%+v err=%v", found, beforeRefusal.Observed.State, beforeRefusal.Consent, err)
 	}
 	cleanupRequired = true
-	staleUp := []string{"up", "--yes", "--skip-memory-preflight", "--confirm-candidate", confirmDigest}
+	staleUp := []string{"app", "up", "--yes", "--skip-memory-preflight", "--confirm-candidate", confirmDigest}
 	var staleOut bytes.Buffer
 	staleErr := runWithIO(ctx, staleUp, &staleOut, &staleOut)
 	if staleErr == nil || !strings.Contains(staleErr.Error(), "candidate confirm digest does not match") {
@@ -170,7 +170,7 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 	}
 	t.Log("stale pre-up candidate digest refused; configured runtime intent remains unconsented")
 
-	confirmedUp := []string{"up", "--yes", "--skip-memory-preflight", "--confirm-candidate", currentDigest}
+	confirmedUp := []string{"app", "up", "--yes", "--skip-memory-preflight", "--confirm-candidate", currentDigest}
 	// --yes authorizes attempting the stop; the provider consequence plan still
 	// requires its own current acknowledgement, which this first stop omits.
 	for _, command := range [][]string{{"app", "plan", "--json"}, confirmedUp, {"app", "status", "--json"}, {"app", "doctor", "--json"}, {"app", "down", "--yes"}, confirmedUp} {
@@ -233,14 +233,14 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 			if err := os.WriteFile(files.Compose, original, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if rejected == nil {
-				t.Fatal("damaged/foreign runtime accepted for mutation")
+			if rejected == nil || !strings.Contains(rejected.Error(), "runtime definition differs") {
+				t.Fatalf("resume did not reject the damaged runtime definition before mutation: %v", rejected)
 			}
 			assertCorelessHost(t, ctx, runtime, target)
 			t.Logf("stopped preserved; changed managed Compose refused: %v", rejected)
 		}
 	}
-	t.Log("Actual top-level baha up and stopped-workload reapply preserve a fresh zero-Core host and the canonical application identity.")
+	t.Log("Canonical baha app up and stopped-workload reapply preserve a fresh zero-Core host and the canonical application identity.")
 	resolved, err := resolveApplication(ctx, application.Store{}, nil, "status")
 	if err != nil || resolved.Manifest.ApplicationID != m.ApplicationID {
 		t.Fatalf("application identity drifted: %v", err)
@@ -274,7 +274,7 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 		t.Fatalf("build destruction plan: %v", err)
 	}
 	ack := corelessAcceptanceDestroyConsent(plan)
-	if err := runWithIO(withProviderChangeConsent(ctx, ack), []string{"app", "destroy", "--yes"}, &out, &out); err != nil {
+	if err := runWithIO(withProviderChangeConsent(ctx, ack), []string{"app", "setup", "destroy", "--yes"}, &out, &out); err != nil {
 		t.Fatalf("destroy: %v\n%s", err, out.String())
 	}
 	destroyed = true
@@ -283,7 +283,7 @@ func TestCorelessFreshWorkloadRuntimeLifecycle(t *testing.T) {
 		t.Fatalf("full destroy retained deployment owner: found=%t err=%v", found, err)
 	}
 	out.Reset()
-	if err := runWithIO(ctx, []string{"app", "destroy", "--yes"}, &out, &out); err != nil {
+	if err := runWithIO(ctx, []string{"app", "setup", "destroy", "--yes"}, &out, &out); err != nil {
 		t.Fatalf("repeated destroy of a destroyed application should be idempotent: %v\n%s", err, out.String())
 	}
 	// The registered identity survives the completed full destroy, so the

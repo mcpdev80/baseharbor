@@ -507,7 +507,7 @@ jobs:
         mkdir -p "$RUNNER_TEMP/pre-release-candidate"
         tar -xzf "$RUNNER_TEMP/pre-release-archives/baseharbor_linux_amd64.tar.gz" \
           -C "$RUNNER_TEMP/pre-release-candidate" baha
-        "$RUNNER_TEMP/pre-release-candidate/baha" version | grep -F "${{ needs.source_prepare.outputs.candidate_sha }}"
+        "$RUNNER_TEMP/pre-release-candidate/baha" system version | grep -F "${{ needs.source_prepare.outputs.candidate_sha }}"
     - name: Build exact diagnostic candidate binary
       if: inputs.qualify != true
       id: candidate_binary
@@ -516,7 +516,7 @@ jobs:
         set -euo pipefail
         mkdir -p "$RUNNER_TEMP/pre-release-candidate"
         CGO_ENABLED=0 go build -trimpath             -ldflags="-s -w -X main.version=${{ needs.source_prepare.outputs.tag }} -X main.commit=${{ needs.source_prepare.outputs.candidate_sha }} -X main.date=unknown"             -o "$RUNNER_TEMP/pre-release-candidate/baha" ./cmd/baha
-        "$RUNNER_TEMP/pre-release-candidate/baha" version | grep -F "${{ needs.source_prepare.outputs.candidate_sha }}"
+        "$RUNNER_TEMP/pre-release-candidate/baha" system version | grep -F "${{ needs.source_prepare.outputs.candidate_sha }}"
     - name: Produce baha-ci-operator-testonly candidate binary
       id: operator_testonly
       shell: bash
@@ -749,7 +749,7 @@ jobs:
             binary="$RUNNER_TEMP/baha-$arch"
             cp "$outdir/usr/local/bin/baha" "$binary"
             chmod +x "$binary"
-            commit="$("$binary" version --json | jq -r '.commit // empty')"
+            commit="$("$binary" system version --json | jq -r '.commit // empty')"
             test "$commit" = "$CANDIDATE_SHA" || {
               echo "Embedded baha commit for linux/$arch is '$commit', expected candidate $CANDIDATE_SHA" >&2
               exit 1; }
@@ -1255,7 +1255,7 @@ jobs:
         test -s "$archive"
         "${{ matrix.runtime }}" load -i "$archive"
         "${{ matrix.runtime }}" image inspect "$BASEHARBOR_RUNTIME_IMAGE" >/dev/null
-        "$RUNNER_TEMP/pre-release-candidate/baha" version | grep -F "${{ needs.source.outputs.candidate_sha }}"
+        "$RUNNER_TEMP/pre-release-candidate/baha" system version | grep -F "${{ needs.source.outputs.candidate_sha }}"
     - name: Publish exact candidate image for ORAS verification
       run: bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:pre-release
     - name: Checkout exact demo revision

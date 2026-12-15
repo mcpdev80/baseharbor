@@ -37,6 +37,7 @@ func runContextShowCommand(t *testing.T, args ...string) string {
 // --- (a) snippet emission ---------------------------------------------------
 
 func TestContextUseEmitsExportSnippet(t *testing.T) {
+	configureTestTargetEmpty(t)
 	var out, errOut bytes.Buffer
 	if err := runContextUse(context.Background(), []string{"--shell", "bash", "docker-dev"}, &out, &errOut); err != nil {
 		t.Fatalf("runContextUse: %v", err)
@@ -48,6 +49,8 @@ func TestContextUseEmitsExportSnippet(t *testing.T) {
 }
 
 func TestContextUseFishSnippet(t *testing.T) {
+	configureTestTargetEmpty(t)
+	configureSecondContextTarget(t)
 	var out, errOut bytes.Buffer
 	if err := runContextUse(context.Background(), []string{"--shell", "fish", "prod"}, &out, &errOut); err != nil {
 		t.Fatalf("runContextUse fish: %v", err)
@@ -202,6 +205,34 @@ func TestContextClearUnsetsInProcess(t *testing.T) {
 	}
 }
 
+func TestContextClearPersistedRecoversAnExistingInstallation(t *testing.T) {
+	configureTestTarget(t)
+	t.Setenv(contextShellVar, "")
+	if err := writePersistedTarget("removed-target"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := effectiveContextOrigin(context.Background()); err == nil {
+		t.Fatal("the stale persisted selection must fail closed")
+	}
+	var out bytes.Buffer
+	clear := contextClearCommand()
+	if err := clear.Run(context.Background(), []string{"--shell", "bash"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if selected, err := readPersistedTarget(); err != nil || selected != "removed-target" {
+		t.Fatalf("ordinary clear must leave the saved selection in place, got %q, %v", selected, err)
+	}
+	if err := clear.Run(context.Background(), []string{"--shell", "bash", "--persisted"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if selected, err := readPersistedTarget(); err != nil || selected != "" {
+		t.Fatalf("explicit clear left a saved selection, got %q, %v", selected, err)
+	}
+	if origin, target, err := effectiveContextOrigin(context.Background()); err != nil || origin != "configured-default" || target != "docker-dev" {
+		t.Fatalf("expected the existing configured default, got %q, %q, %v", origin, target, err)
+	}
+}
+
 // --- hook emission / wrapper (b) ---------------------------------------------
 
 func TestCompletionHookEmitted(t *testing.T) {
@@ -256,7 +287,7 @@ func TestContextWrapperCallsRealCommandViaCommand(t *testing.T) {
 
 // TestCompletionWorksWithHookInstalled asserts the interactive wrapper does not
 // break the existing completion: the completion function still targets 'baha'
-// and the wrapper forwards to 'command baha __complete'.
+// and the wrapper forwards to 'command baha system shell __complete'.
 func TestCompletionWorksWithHookInstalled(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		var out bytes.Buffer
@@ -282,7 +313,8 @@ func TestCompletionWorksWithHookInstalled(t *testing.T) {
 func TestShellAbsentFallbackHints(t *testing.T) {
 	// Non-interactive / non-TTY: context use must not panic or fail closed; it
 	// emits the snippet (the fallback is the snippet itself, no marker written).
-	os.Unsetenv(contextShellVar)
+	configureTestTargetEmpty(t)
+	t.Setenv(contextShellVar, "")
 	var out, errOut bytes.Buffer
 	if err := runContextUse(context.Background(), []string{"docker-dev"}, &out, &errOut); err != nil {
 		t.Fatalf("context use in non-interactive mode: %v", err)
@@ -367,7 +399,7 @@ func TestInteractiveGuardPresent(t *testing.T) {
 //     guard and the test failed.)
 //
 //   mutant C — remove the completion's __complete forwarding through the
-//     wrapper (the wrapper must still reach 'command baha __complete'):
+//     wrapper (the wrapper must still reach 'command baha system shell __complete'):
 //     TestCompletionWorksWithHookInstalled must go red; without the wrapper
 //     forwarding, completion through the interactive function would break.
 //

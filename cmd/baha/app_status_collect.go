@@ -651,7 +651,7 @@ func (c *applicationStatusCollection) collectCanonicalDevelopmentCheck(ctx conte
 	}
 	if len(hosts) == 0 {
 		if requiresDeclaredDevelopmentGatewaySurface(c.manifest) {
-			c.result.AddCheck("canonical-development-urls", false, "declared development routes are not installed or have been stopped; run 'baha up' to restore them, then 'baha status' and 'baha doctor'")
+			c.result.AddCheck("canonical-development-urls", false, "declared development routes are not installed or have been stopped; run 'baha app up' to restore them, then 'baha app status' and 'baha app doctor'")
 		}
 		return
 	}

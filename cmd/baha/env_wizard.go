@@ -27,7 +27,7 @@ func envWizardCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "env",
 		Summary: "Inspect and manage deployment-target environments",
-		Usage:   "baha env [show|new|edit|delete|destroy <NAME>] [-t TARGET] [--no-input] [-o json|--output json|--json]",
+		Usage:   "baha env [show|new|edit|destroy <NAME>] [-t TARGET] [--no-input] [-o json|--output json|--json]",
 		Long: "Manage the durable identity of deployment-target environments. " +
 			"An environment is a shared, per-Target scope with a stable system-generated ID; " +
 			"the name is a mutable selector. Protected operations (edit, delete) require " +
@@ -64,17 +64,6 @@ func envWizardCommand() *cli.Command {
 					"as configured. Interactive use prompts for the new name and confirms; --no-input " +
 					"requires --new-name.",
 				Run: envWizardEdit,
-			},
-			{
-				Name:    "delete",
-				Summary: "Delete an environment with impact preview and Keep-data default",
-				Usage:   "baha env delete [NAME] [--keep-data|--delete-data [--confirm-delete-data]] [-t TARGET] [--no-input] [-o json|--output json|--json]",
-				Long: "Deletes the selected environment. This is an alias for `baha env destroy`. " +
-					"Previews environment-scoped deployments and consequences; chooses Keep data (default) " +
-					"or Delete data with explicit final consent. Protected: requires authentication and " +
-					"authorization as configured. Shared app identities, other-environment deployments " +
-					"and nodes persist. Unknown ownership or impact fails closed.",
-				Run: envDestroyCommandRun,
 			},
 		}...),
 	}

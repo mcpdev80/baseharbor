@@ -26,7 +26,7 @@ func runOnboardInvite(ctx context.Context, args []string, out io.Writer) error {
 		switch flag {
 		case "--target", "--station", "--core-url", "--output", "--certificate-ttl", "--name", "--login", "--email":
 			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" {
-				return usageError(flag+" requires a value", "Use baha onboard --invite --help.")
+				return usageError(flag+" requires a value", "Use baha access user invite --help.")
 			}
 			value := strings.TrimSpace(args[i+1])
 			i++
@@ -54,7 +54,7 @@ func runOnboardInvite(ctx context.Context, args []string, out io.Writer) error {
 				ttlSet = true
 			}
 		default:
-			return unknownOptionUsage("baha onboard --invite", flag,
+			return unknownOptionUsage("baha access user invite", flag,
 				"--target", "--name", "--login", "--email", "--station", "--core-url", "--output", "--certificate-ttl")
 		}
 	}
@@ -119,7 +119,7 @@ func runOnboardInvite(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	if coreURL == "" {
-		// The owner need not start baha serve or set environment variables.
+		// The owner need not start baha platform local serve or set environment variables.
 		// A managed user service is installed and checked against the
 		// installation's pinned CA before the one-use grant is minted.
 		target, err = ensureLocalOnboardingTenant(ctx, target)
@@ -172,7 +172,7 @@ var readOnboardInitialPasswordForInvite = readOnboardInitialPassword
 func readOnboardInitialPassword(out io.Writer, reader *bufio.Reader) ([]byte, error) {
 	file, ok := onboardingInput.(*os.File)
 	if !ok || !readerIsTerminal(file) {
-		return nil, errors.New("setting the initial user password requires an interactive terminal; rerun baha onboard --invite from a terminal")
+		return nil, errors.New("setting the initial user password requires an interactive terminal; rerun baha access user invite from a terminal")
 	}
 	for {
 		first, err := readHiddenTerminalLineBuffered(file, reader, out, "Initial password (hidden): ")

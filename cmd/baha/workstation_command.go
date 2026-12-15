@@ -22,25 +22,25 @@ func workstationCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "workstation",
 		Summary: "Invite, list and revoke developer workstations connected to this Core",
-		Usage:   "baha workstation new | baha workstation list | baha workstation revoke NAME [--yes]",
+		Usage:   "baha access workstation new | baha access workstation list | baha access workstation revoke NAME [--yes]",
 		Long:    "Run on the Core host. New adds a device for an existing user. List shows each enrolled workstation, its owner and certificate expiry. Revoke disables that workstation's current certificate and immediately verifies the result.",
 		Children: []*cli.Command{
 			{
 				Name:    "new",
 				Summary: "Issue a one-use invitation for another workstation owned by an existing user",
-				Usage:   "baha workstation new [--user LOGIN] [--name DEVICE] [--certificate-ttl 5y] [--output PRIVATE_FILE]",
+				Usage:   "baha access workstation new [--user LOGIN] [--name DEVICE] [--certificate-ttl 5y] [--output PRIVATE_FILE]",
 				Run:     workstationNewCommand,
 			},
 			{
 				Name:    "list",
 				Summary: "List enrolled workstations and certificate expiry",
-				Usage:   "baha workstation list",
+				Usage:   "baha access workstation list",
 				Run:     workstationListCommand,
 			},
 			{
 				Name:    "revoke",
 				Summary: "Revoke a workstation's current certificate",
-				Usage:   "baha workstation revoke NAME [--yes]",
+				Usage:   "baha access workstation revoke NAME [--yes]",
 				Run:     workstationRevokeCommand,
 			},
 		},
@@ -101,7 +101,7 @@ func openWorkstationAuthority(ctx context.Context) (*workstationAuthority, error
 
 func workstationListCommand(ctx context.Context, args []string, out, _ io.Writer) error {
 	if len(args) != 0 {
-		return usageError("baha workstation list does not accept arguments", "Run baha workstation list.")
+		return usageError("baha access workstation list does not accept arguments", "Run baha access workstation list.")
 	}
 	owner, err := openWorkstationAuthority(ctx)
 	if err != nil {
@@ -145,7 +145,7 @@ func workstationNewCommand(ctx context.Context, args []string, out, _ io.Writer)
 	ttlSet := false
 	for i := 0; i < len(args); i++ {
 		if i+1 >= len(args) {
-			return usageError("workstation new option requires a value", "Run baha workstation new --help.")
+			return usageError("workstation new option requires a value", "Run baha access workstation new --help.")
 		}
 		value := args[i+1]
 		switch args[i] {
@@ -163,7 +163,7 @@ func workstationNewCommand(ctx context.Context, args []string, out, _ io.Writer)
 			ttl = parsed
 			ttlSet = true
 		default:
-			return unknownOptionUsage("baha workstation new", args[i], "--user", "--name", "--station", "--output", "--certificate-ttl")
+			return unknownOptionUsage("baha access workstation new", args[i], "--user", "--name", "--station", "--output", "--certificate-ttl")
 		}
 		i++
 	}
@@ -184,10 +184,10 @@ func workstationNewCommand(ctx context.Context, args []string, out, _ io.Writer)
 	}
 	if login == "" {
 		if noInput(ctx) || !readerIsTerminal(onboardingInput) {
-			return errors.New("choose an existing user with --user LOGIN; see baha user list")
+			return errors.New("choose an existing user with --user LOGIN; see baha access user list")
 		}
 		if len(active) == 0 {
-			return errors.New("there are no active users; create the first user with baha onboard --invite")
+			return errors.New("there are no active users; create the first user with baha access user invite")
 		}
 		fmt.Fprintln(out, "Choose the person who owns this workstation:")
 		for i, user := range active {
@@ -206,7 +206,7 @@ func workstationNewCommand(ctx context.Context, args []string, out, _ io.Writer)
 	}
 	user, ok, err := owner.store.WorkstationUserByLogin(ctx, owner.target.TenantID, login)
 	if err != nil || !ok || user.Status != "active" {
-		return fmt.Errorf("active user %q was not found; run baha user list", login)
+		return fmt.Errorf("active user %q was not found; run baha access user list", login)
 	}
 	if station == "" {
 		if noInput(ctx) || !readerIsTerminal(onboardingInput) {
@@ -268,12 +268,12 @@ func workstationRevokeCommand(ctx context.Context, args []string, out, errOut io
 			continue
 		}
 		if strings.HasPrefix(arg, "-") || name != "" {
-			return usageError("expected one workstation name and optional --yes", "Run baha workstation revoke NAME [--yes].")
+			return usageError("expected one workstation name and optional --yes", "Run baha access workstation revoke NAME [--yes].")
 		}
 		name = arg
 	}
 	if name == "" {
-		return usageError("workstation name is required", "Run baha workstation list, then baha workstation revoke NAME.")
+		return usageError("workstation name is required", "Run baha access workstation list, then baha access workstation revoke NAME.")
 	}
 	owner, err := openWorkstationAuthority(ctx)
 	if err != nil {
@@ -315,7 +315,7 @@ func workstationRevokeCommand(ctx context.Context, args []string, out, errOut io
 	}
 	verified, err := owner.authority.RevokedState(ctx, scope)
 	if err != nil || !verified {
-		return errors.New("revocation was requested but could not be verified; check baha workstation list before continuing")
+		return errors.New("revocation was requested but could not be verified; check baha access workstation list before continuing")
 	}
 	fmt.Fprintf(out, "Workstation %s revoked and verified.\n", name)
 	return nil

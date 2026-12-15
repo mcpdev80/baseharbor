@@ -33,7 +33,7 @@ func (e *bahaMachineExecutor) executeHTTPAppConfigure(
 		return nil, err
 	}
 	if strings.TrimSpace(input.SourceSnapshotDigest) == "" || e.sourceTransfers == nil {
-		return nil, machine.NewError(machine.ErrorSourceMissing, "Remote application configuration needs the current verified repository source.", "Run baha app init from the matching application repository.", false)
+		return nil, machine.NewError(machine.ErrorSourceMissing, "Remote application configuration needs the current verified repository source.", "Run baha app setup init from the matching application repository.", false)
 	}
 	manifest, root, err := e.sourceTransfers.Current(input.Target, input.Name, input.Environment)
 	if err != nil || manifest.Digest != input.SourceSnapshotDigest {
@@ -66,7 +66,7 @@ func (e *bahaMachineExecutor) executeHTTPAppConfigure(
 	}
 	state, err := loadRepositoryInitStateFromStateRoot(resolved.stateRoot())
 	if err != nil || state.Hostname == "" || state.TLSMode == "" || string(state.RuntimeProvider) != resolved.Target.RuntimeProvider {
-		return nil, machine.NewError(machine.ErrorVerificationFailed, "Core did not verify the configured application deployment inputs.", "Run baha app init again after inspecting the selected Target and Core state.", false)
+		return nil, machine.NewError(machine.ErrorVerificationFailed, "Core did not verify the configured application deployment inputs.", "Run baha app setup init again after inspecting the selected Target and Core state.", false)
 	}
 	return struct {
 		ContractVersion string `json:"contract_version"`

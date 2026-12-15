@@ -45,7 +45,7 @@ func remoteCreateIntentFromRepository(args []string, fallback application.Manife
 		default:
 			return application.Manifest{}, false, usageError(
 				"service options cannot override a matching repository manifest",
-				"Run baha app create NAME from the repository to register its full baseharbor.yaml contract, or create a target-managed application outside that repository with explicit service options.",
+				"Run baha app setup init NAME from the repository to register its full baseharbor.yaml contract, or create a target-managed application outside that repository with explicit service options.",
 			)
 		}
 		if requestedEnvironment != "" && requestedEnvironment != manifest.Environment {

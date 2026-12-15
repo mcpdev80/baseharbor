@@ -205,7 +205,7 @@ func TestFullDestroyPreservesOperatorRecoveryFileWithoutReadingContents(t *testi
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := runtimeDestroyCommand(currentInstallationDestroyConsent(t), []string{"--all", "--yes", "-o", "json"}, &out, &out); err != nil {
+	if err := runtimeDestroyCommand(currentInstallationDestroyConsent(t), []string{"--yes", "-o", "json"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	var report destroyReport

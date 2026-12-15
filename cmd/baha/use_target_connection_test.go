@@ -212,7 +212,7 @@ func TestBindExplicitSelectionFailsClosedOnAbsentCore(t *testing.T) {
 // missing or unreachable Core must not promise a plain, cwd-dependent `baha up`
 // (which, inside an Application repository, runs application-lifecycle handling
 // and does NOT set up the Management-Core). The emitted repair hint must name
-// the actual Core-setup path `baha up --control-plane-only`. This runs in the
+// the actual Core-setup path `baha platform local up`. This runs in the
 // normal go-unit-tests job and guards both the absent-Core and the unreadable
 // (unverifiable) boundary.
 func TestRecoveryHintNamesCoreSetupPath(t *testing.T) {
@@ -234,7 +234,7 @@ func TestRecoveryHintNamesCoreSetupPath(t *testing.T) {
 	}
 	defer os.Chmod(runtimeRoot, 0700)
 	assertRecoveryHintNamesCoreSetup(t, targetName)
-	// Production `baha use` seam: the missing-Core recovery hint must likewise
+	// Production `baha context use` seam: the missing-Core recovery hint must likewise
 	// name `--control-plane-only` (use_target.go bindExplicitSelectionToConnection).
 	// A separate, coreless Target so the load seam is hit deterministically and
 	// independent of the verified Target bootstrapped above.
@@ -257,7 +257,7 @@ func assertRecoveryHintNamesCoreSetup(t *testing.T, targetName string) {
 	assertRecoveryHintNamesCoreSetupTyped(t, targetName, err)
 }
 
-// assertRecoveryHintNamesCoreSetupProduction covers the `baha use` production
+// assertRecoveryHintNamesCoreSetupProduction covers the `baha context use` production
 // seam (use_target.go bindExplicitSelectionToConnection), whose missing/unreachable
 // Core recovery hint must likewise name `--control-plane-only` rather than a
 // bare, cwd-dependent `baha up` that, inside an Application repository, runs
@@ -284,10 +284,10 @@ func assertRecoveryHintNamesCoreSetupTyped(t *testing.T, targetName string, err 
 	if hint == "" {
 		t.Fatalf("recovery hint must name the Core-setup path, got empty Next for %q", targetName)
 	}
-	if !strings.Contains(hint, "--control-plane-only") {
-		t.Fatalf("recovery hint for %q must name `baha up --control-plane-only`, got: %q", targetName, hint)
+	if !strings.Contains(hint, "baha platform local up") {
+		t.Fatalf("recovery hint for %q must name `baha platform local up`, got: %q", targetName, hint)
 	}
-	if strings.Contains(hint, "with `baha up --control-plane-only`") == false {
-		t.Fatalf("recovery hint for %q must name the Core-setup path as `baha up --control-plane-only`, got: %q", targetName, hint)
+	if strings.Contains(hint, "with `baha platform local up`") == false {
+		t.Fatalf("recovery hint for %q must name the Core-setup path as `baha platform local up`, got: %q", targetName, hint)
 	}
 }

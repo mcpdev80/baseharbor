@@ -45,7 +45,7 @@ func performSelfUpdate(ctx context.Context, check selfUpdateCheck, opts selfUpda
 		return errors.New("refusing to install an older BaseHarbor release through self-update")
 	}
 	if check.Relation == "development-build" && opts.Version == "" {
-		return usageError("automatic self-update from a development build requires an explicit target version", "Use 'baha update --version VERSION' after reviewing the target release.")
+		return usageError("automatic self-update from a development build requires an explicit target version", "Use 'baha system update --version VERSION' after reviewing the target release.")
 	}
 	if check.Relation != "update-available" && check.Relation != "development-build" {
 		return fmt.Errorf("refusing self-update because installed/target version ordering is %q", check.Relation)
@@ -290,7 +290,7 @@ func extractBahaCandidate(archive []byte, dir string) (string, error) {
 func verifyCandidateVersion(ctx context.Context, path, target string) error {
 	// Read the structured version so changes to the human banner do not affect
 	// verification. Keep stderr separate from the version report.
-	cmd := exec.CommandContext(ctx, path, "version", "-o", "json")
+	cmd := exec.CommandContext(ctx, path, "system", "version", "-o", "json")
 	output, err := cmd.Output()
 	if err != nil {
 		if detail, ok := err.(*exec.ExitError); ok {
@@ -419,13 +419,13 @@ func writeAtomicFile(path string, data []byte, mode os.FileMode) error {
 func verifySelfUpdateRuntime(ctx context.Context, executable, target string, controlPlaneExists, localApplicationExists bool, out, errOut io.Writer) error {
 	env := selfUpdateEnvironment(target)
 	if controlPlaneExists {
-		if err := runUpdatedBaha(ctx, executable, env, out, errOut, "status"); err != nil {
+		if err := runUpdatedBaha(ctx, executable, env, out, errOut, "app", "status"); err != nil {
 			return fmt.Errorf("verify existing BaseHarbor control plane: %w", err)
 		}
 		fmt.Fprintln(out, "[OK] control-plane     status verified with updated CLI")
 	}
 	if localApplicationExists {
-		if err := runUpdatedBaha(ctx, executable, env, out, errOut, "app", "apply"); err != nil {
+		if err := runUpdatedBaha(ctx, executable, env, out, errOut, "app", "up"); err != nil {
 			return fmt.Errorf("reconcile current application with updated runtime image %s: %w", defaultRuntimeImage(target), err)
 		}
 		fmt.Fprintf(out, "[OK] application       current repository reconciled with runtime image %s\n", defaultRuntimeImage(target))

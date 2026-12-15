@@ -9,7 +9,7 @@ import (
 
 func TestRootAgentsHelpSeparatesDocumentationFromDeployment(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for _, args := range [][]string{{"app", "init", "--help"}, {"init", "--help"}} {
+	for _, args := range [][]string{{"app", "setup", "init", "--help"}, {"app", "setup", "init", "--help"}} {
 		var out bytes.Buffer
 		if err := runWithIOAsTestOperator(context.Background(), args, &out, &out); err != nil {
 			t.Fatal(err)

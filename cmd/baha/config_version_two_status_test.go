@@ -30,7 +30,7 @@ func TestConfigVersionTwoStatusSurfacesVersionErrorNotSizeLimit(t *testing.T) {
 
 	out := &bytes.Buffer{}
 	errOut := &bytes.Buffer{}
-	err := rootCommand().Execute(context.Background(), []string{"status"}, out, errOut)
+	err := rootCommand().Execute(context.Background(), []string{"app", "status"}, out, errOut)
 
 	// The command seam returns the error; the CLI boundary formats it the same
 	// way as main, so render it before asserting on the visible text.

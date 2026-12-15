@@ -65,7 +65,7 @@ func persesProbeStatusRepository(t *testing.T, ctx context.Context) {
 func runStatusJSON(t *testing.T, ctx context.Context) (map[string]any, error) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	err := runWithIO(ctx, []string{"status", "--json"}, &out, &errOut)
+	err := runWithIO(ctx, []string{"app", "status", "--json"}, &out, &errOut)
 	var status map[string]any
 	if err != nil {
 		return status, err

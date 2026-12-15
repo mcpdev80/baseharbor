@@ -33,7 +33,7 @@ func TestCoreBootstrapRetainsApplicationSharedNetworkAndSQL(t *testing.T) {
 		t.Fatal("explicit native runtime required")
 	}
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"target", "create", "shared-network-native", "--provider", kind, "--access", "shared-network-native", "--reference", "local", "--default"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"target", "new", "shared-network-native", "--runtime-provider", kind, "--access", "shared-network-native", "--reference", "local", "--default"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(t.TempDir())
@@ -45,7 +45,7 @@ func TestCoreBootstrapRetainsApplicationSharedNetworkAndSQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "--quick", "--json"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--quick", "--json"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	applySelectiveIdentityIntent(t, ctx)
@@ -74,7 +74,7 @@ func TestCoreBootstrapRetainsApplicationSharedNetworkAndSQL(t *testing.T) {
 			return
 		}
 		ack := &application.ProviderChangeConsent{PlanID: plan.Scope.PlanID, First: true, Second: true, DeleteData: true}
-		if err := executeApplicationDestroyLifecycle(withProviderChangeConsent(cleanup, ack), application.Store{}, []string{"--yes", "--full-reset"}, io.Discard, io.Discard); err != nil {
+		if err := executeApplicationDestroyLifecycle(withProviderChangeConsent(cleanup, ack), application.Store{}, []string{"--yes"}, io.Discard, io.Discard); err != nil {
 			t.Errorf("fixture application reset failed; owner retained: %v", err)
 			return
 		}

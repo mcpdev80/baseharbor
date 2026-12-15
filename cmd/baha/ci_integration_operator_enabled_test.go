@@ -30,7 +30,7 @@ func TestCIIntegrationOperatorTraceKeepsMachineErrorStreamClean(t *testing.T) {
 	os.Stderr = writer
 	defer func() { os.Stderr = previousStderr }()
 
-	ciIntegrationOperatorTrace("managed-local-gate", []string{"destroy", "--all", "--yes", "--json"}, deployment.ResolvedTarget{Name: "atomic-docker-guided", RuntimeProvider: "docker", AccessProvider: "local"}, nil)
+	ciIntegrationOperatorTrace("managed-local-gate", []string{"destroy", "--yes", "--json"}, deployment.ResolvedTarget{Name: "atomic-docker-guided", RuntimeProvider: "docker", AccessProvider: "local"}, nil)
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -45,14 +45,14 @@ func TestCIIntegrationOperatorTraceKeepsMachineErrorStreamClean(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `decision=managed-local-gate command="destroy --all --yes --json"`) {
+	if !strings.Contains(string(data), `decision=managed-local-gate command="destroy --yes --json"`) {
 		t.Fatalf("test-only operator trace missing from job summary: %s", data)
 	}
 	data, err = os.ReadFile(filepath.Join(dir, "runtime-diagnostics", "ci-operator.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `decision=managed-local-gate command="destroy --all --yes --json"`) {
+	if !strings.Contains(string(data), `decision=managed-local-gate command="destroy --yes --json"`) {
 		t.Fatalf("test-only operator trace missing from runtime diagnostics: %s", data)
 	}
 }
@@ -65,7 +65,7 @@ func TestCIIntegrationStaticMCPAdmissionIsFixtureAndCommandScoped(t *testing.T) 
 	target := configureIsolatedEmptyRuntimeTarget(t, "mcp-static", "docker")
 	t.Setenv("BASEHARBOR_TARGET", target.Name)
 	for _, args := range [][]string{
-		{"init", "--quick", "--json"},
+		{"app", "init", "--quick", "--json"},
 		{"app", "footprint", "show", "-o", "json"},
 		{"mcp", "serve"},
 	} {
@@ -78,7 +78,7 @@ func TestCIIntegrationStaticMCPAdmissionIsFixtureAndCommandScoped(t *testing.T) 
 	}
 	for _, args := range [][]string{
 		{"init"},
-		{"init", "--quick", "--json", "--force"},
+		{"app", "init", "--quick", "--json", "--force"},
 		{"app", "apply", "--yes"},
 		{"mcp", "serve", "--listen", "0.0.0.0"},
 	} {
@@ -86,20 +86,20 @@ func TestCIIntegrationStaticMCPAdmissionIsFixtureAndCommandScoped(t *testing.T) 
 			t.Errorf("noncanonical static MCP command %q was admitted", args)
 		}
 	}
-	if ciIntegrationManagedLocalGate([]string{"init", "--quick", "--json"}, deployment.ResolvedTarget{
+	if ciIntegrationManagedLocalGate([]string{"app", "init", "--quick", "--json"}, deployment.ResolvedTarget{
 		Name: "other", RuntimeProvider: "docker", AccessProvider: "local",
 	}) {
 		t.Fatal("static MCP admission escaped its exact fixture Target")
 	}
 	t.Setenv("BASEHARBOR_TEST_RUNTIME", "docker")
-	if ciIntegrationManagedLocalGate([]string{"init", "--quick", "--json"}, target) {
+	if ciIntegrationManagedLocalGate([]string{"app", "init", "--quick", "--json"}, target) {
 		t.Fatal("static MCP admission escaped the static runtime")
 	}
-	if !ciIntegrationStaticMCPTargetCreate([]string{"target", "create", "mcp-static", "--provider", "docker",
+	if !ciIntegrationStaticMCPTargetCreate([]string{"target", "create", "mcp-static", "--runtime-provider", "docker",
 		"--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}) {
 		t.Fatal("canonical static MCP fixture Target bootstrap was not recognized")
 	}
-	if ciIntegrationStaticMCPTargetCreate([]string{"target", "create", "other", "--provider", "docker"}) {
+	if ciIntegrationStaticMCPTargetCreate([]string{"target", "create", "other", "--runtime-provider", "docker"}) {
 		t.Fatal("static MCP fixture bootstrap admitted another Target")
 	}
 }
@@ -112,7 +112,7 @@ func TestCIIntegrationOperatorStaticConfigMatrixAdmitsOnlyFixturePlanAndAdoption
 	t.Setenv("BASEHARBOR_TARGET", "config-matrix-static")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	ctx := context.Background()
-	bootstrap := []string{"target", "create", "config-matrix-static", "--provider", "docker",
+	bootstrap := []string{"target", "create", "config-matrix-static", "--runtime-provider", "docker",
 		"--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}
 	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(ctx, bootstrap)); !ok {
 		t.Fatal("static configuration fixture could not create its disposable Target")
@@ -174,7 +174,7 @@ func TestCIIntegrationOperatorStaticShellFixtureExposesOnlySourceAdoption(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 1 || listed.Tools[0].Name != "baseharbor.app.adopt" {
+	if len(listed.Tools) != 1 || listed.Tools[0].Name != "baseharbor.app.setup.init" {
 		t.Fatalf("Shell UX MCP tools = %v, want only app.adopt", listed.Tools)
 	}
 	outside := machineApplicationAdoptInput{
@@ -182,10 +182,55 @@ func TestCIIntegrationOperatorStaticShellFixtureExposesOnlySourceAdoption(t *tes
 		Intent:     application.Manifest{Version: 1, Name: "demo", Environment: "dev"},
 	}
 	result, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
-		Name: "baseharbor.app.adopt", Arguments: outside,
+		Name: "baseharbor.app.setup.init", Arguments: outside,
 	})
 	if err != nil || !result.IsError {
 		t.Fatalf("Shell UX MCP allowed adoption outside the fixture: %v, %v", result, err)
+	}
+}
+
+func TestCIIntegrationOperatorStaticInitOnlyAuthorizesTheSourceFixture(t *testing.T) {
+	t.Setenv("DEMO_ATOMIC_GATE", "1")
+	t.Setenv("BASEHARBOR_TEST_RUNTIME", "static")
+	t.Setenv("GATE", "init")
+	t.Setenv("BASEHARBOR_DEMO_OPERATOR_GATE", "init")
+	state := t.TempDir()
+	const target = "init-source-fixture"
+	t.Setenv("BASEHARBOR_TARGET", target)
+	t.Chdir(t.TempDir())
+	t.Setenv("BASEHARBOR_STATE_DIR", "")
+	quick := []string{"app", "init", "--quick", "--json"}
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(t.Context(), quick)); ok {
+		t.Fatal("static init escaped its explicitly selected state")
+	}
+	t.Setenv("BASEHARBOR_STATE_DIR", state)
+	bootstrap := []string{"target", "new", target, "--runtime-provider", "docker",
+		"--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}
+	if err := runWithIO(t.Context(), bootstrap, io.Discard, io.Discard); err != nil {
+		t.Fatalf("static init fixture bootstrap: %v", err)
+	}
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(t.Context(), quick)); !ok {
+		t.Fatal("static init refused exact source-only initialization")
+	}
+	for _, args := range [][]string{
+		{"app", "init"}, {"app", "init", "--quick", "--dry-run"}, {"app", "apply"},
+		{"serve"}, {"target", "delete", target}, {"mcp", "serve", "--listen", "127.0.0.1"},
+	} {
+		if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(t.Context(), args)); ok {
+			t.Errorf("static init admitted unrelated arguments %q", args)
+		}
+	}
+	t.Setenv("BASEHARBOR_TARGET", "other")
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(t.Context(), quick)); ok {
+		t.Fatal("static init admitted a different Target")
+	}
+	t.Setenv("BASEHARBOR_TARGET", target)
+	ctx := withCIIntegrationOperator(context.Background(), []string{"mcp", "serve"})
+	if _, ok := operatorauth.PrincipalFromContext(ctx); !ok {
+		t.Fatal("static init fixture did not authenticate the isolated source author")
+	}
+	if _, ok := ctx.Value(ciMCPSourceFixtureKey{}).(func(*mcp.Server)); !ok {
+		t.Fatal("static init did not select the bounded source-authoring server")
 	}
 }
 
@@ -209,6 +254,16 @@ func TestCIIntegrationOperatorRuntimeConfigMatrixAllowsOnlyMaskedEnvironment(t *
 	}
 	if !ciIntegrationManagedLocalGate(masked, target) {
 		t.Fatal("configuration matrix did not admit its exact masked environment probe")
+	}
+	status := []string{"app", "status", "-o", "json"}
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(withTargetOverride(t.Context(), "other"), status)); ok {
+		t.Fatal("canonical app status probe admitted a Target override")
+	}
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(t.Context(), status)); !ok {
+		t.Fatal("configuration matrix did not authenticate the canonical app status probe")
+	}
+	if _, found, err := resolveStoredOperatorAuthBoundary(target.Name, "dev"); err != nil || !found {
+		t.Fatalf("configuration matrix did not configure its isolated operator boundary: %v", err)
 	}
 	for _, args := range [][]string{
 		{"app", "env", "--format", "json", "--reveal"},
@@ -376,15 +431,15 @@ func TestCIIntegrationOperatorIsExplicitlyScopedToManagedLocalGate(t *testing.T)
 	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), plan)); ok {
 		t.Fatal("Coreless local lifecycle unexpectedly received the managed-gate operator")
 	}
-	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), []string{"init"})); !ok {
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), []string{"app", "init"})); !ok {
 		t.Fatal("exact guided init on the disposable gate target did not receive its CI operator")
 	}
-	for _, args := range [][]string{{"init", "--fix"}, {"init", "--json"}, {"version"}} {
+	for _, args := range [][]string{{"app", "init", "--fix"}, {"app", "init", "--json"}, {"init"}, {"version"}} {
 		if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), args)); ok {
 			t.Errorf("noncanonical or unrelated command %v unexpectedly received the CI operator", args)
 		}
 	}
-	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), []string{"destroy", "--all", "--yes", "--json"})); !ok {
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), []string{"destroy", "--yes", "--json"})); !ok {
 		t.Fatal("exact managed local gate did not receive its CI operator for empty-target cleanup")
 	}
 	for _, args := range [][]string{{"doctor"}, {"doctor", "--json"}, {"doctor", "--output", "json"}} {
@@ -450,8 +505,8 @@ func TestCIIntegrationOperatorAllowsRootDestroyOnlyForGuidedGate(t *testing.T) {
 	t.Setenv("BASEHARBOR_DEMO_OPERATOR_GATE", "guided")
 	target := configureIsolatedEmptyRuntimeTarget(t, "atomic-docker-guided", "docker")
 	t.Setenv("BASEHARBOR_TARGET", target.Name)
-	rootDestroy := []string{"destroy", "--all", "--yes"}
-	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), []string{"destroy", "--all", "--yes", "--json"})); !ok {
+	rootDestroy := []string{"destroy", "--yes"}
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), []string{"destroy", "--yes", "--json"})); !ok {
 		t.Fatal("exact guided atomic gate did not receive its CI operator for JSON cleanup of an empty Target")
 	}
 	if err := registerInstallationForTarget(t, target.Name); err != nil {
@@ -460,10 +515,10 @@ func TestCIIntegrationOperatorAllowsRootDestroyOnlyForGuidedGate(t *testing.T) {
 	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), rootDestroy)); !ok {
 		t.Fatal("exact guided atomic gate did not receive its CI operator for the documented root destroy step")
 	}
-	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), []string{"destroy", "--all", "--json"})); !ok {
+	if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), []string{"destroy", "--json"})); !ok {
 		t.Fatal("exact guided atomic gate did not receive its CI operator for the read-only destroy ownership preview")
 	}
-	for _, args := range [][]string{{"destroy", "--all", "--force"}, {"destroy", "--all", "--json", "--yes"}, {"destroy", "--all", "--yes", "--force"}} {
+	for _, args := range [][]string{{"destroy", "--all", "--yes"}, {"destroy", "--json", "--yes"}, {"destroy", "--yes", "--force"}} {
 		if _, ok := operatorauth.PrincipalFromContext(withCIIntegrationOperator(context.Background(), args)); ok {
 			t.Fatal("guided root destroy exception unexpectedly authorized a noncanonical cleanup command")
 		}

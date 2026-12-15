@@ -773,7 +773,7 @@ jobs:
           go version -m "$build/baha" | tee "$out/binary-build.txt"
           grep -Eq '^[[:space:]]*build[[:space:]]+CGO_ENABLED=0$' "$out/binary-build.txt"
           sha256sum "$build/baha" | tee "$out/host-binary.sha256"
-          "$build/baha" version --json > "$out/host-version.json"
+          "$build/baha" system version --json > "$out/host-version.json"
           cp deploy/control-plane/Dockerfile.binary "$build/Dockerfile"
           sha256sum "$build/Dockerfile" > "$out/runtime-dockerfile.sha256"
           podman build --pull --label "org.opencontainers.image.revision=$source_sha" \
@@ -785,7 +785,7 @@ jobs:
             | tee "$out/runtime-image-revision.txt"
           podman run --rm --network none --entrypoint sha256sum "$image" /usr/local/bin/baha \
             | tee "$out/image-binary.sha256"
-          podman run --rm --network none "$image" version --json > "$out/image-version.json"
+          podman run --rm --network none "$image" system version --json > "$out/image-version.json"
           python3 - <<'PYTHON'
           import json, os, re
           from pathlib import Path
@@ -833,7 +833,7 @@ jobs:
           podman version | tee "$out/runtime-version.txt"
           podman info --format '{{.Host.Security.Rootless}}' | tee "$out/rootless.txt"
           test "$(cat "$out/rootless.txt")" = true
-          "$RUNNER_TEMP/podman-backup-runtime-build/baha" target create podman-backup-restore \
+          "$RUNNER_TEMP/podman-backup-runtime-build/baha" target new podman-backup-restore \
             --provider podman --access podman-backup-restore \
             --reference local --default
           go test ./cmd/baha -run '^TestAppBackupRestoreCLIRealDisasterRecovery$' \

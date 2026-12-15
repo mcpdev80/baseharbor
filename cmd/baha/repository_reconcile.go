@@ -9,7 +9,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/repositoryinspect"
 )
 
-// reportRepositoryContractEvolution gives normal repository-first `baha up`
+// reportRepositoryContractEvolution gives normal repository-first `baha app up`
 // enough awareness to notice capability evolution without turning heuristic
 // detection into mutation or authorization.
 func reportRepositoryContractEvolution(ctx context.Context, out, errOut io.Writer, resolved resolvedApplication) {
@@ -55,5 +55,5 @@ func reportRepositoryContractEvolution(ctx context.Context, out, errOut io.Write
 		fmt.Fprintf(out, "  [%s] %s%s%s\n", strings.ToUpper(string(item.State)), label, direction, operations)
 	}
 	fmt.Fprintln(out, "Repository evolution was detected; no contract changes or runtime permissions were applied.")
-	fmt.Fprintln(out, "Run 'baha app inspect .' to review the supporting evidence.")
+	fmt.Fprintln(out, "Run 'baha app setup inspect .' to review the supporting evidence.")
 }

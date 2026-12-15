@@ -52,7 +52,7 @@ func appExportCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "export",
 		Summary: "Export selected local application credentials into an encrypted file",
-		Usage:   "baha app export [NAME] [--include STATE]... --password-file FILE [--output FILE]",
+		Usage:   "baha app data export [NAME] [--include STATE]... --password-file FILE [--output FILE]",
 		Long: "Opt-in, password-encrypted export of the eligible local credentials that exist for one application.\n" +
 			"Selects only the local developer credentials that exist for the target/environment; never exports remote\n" +
 			"provider secrets or fresh device identities by default, and never carries managed secret values unless the\n" +
@@ -182,7 +182,7 @@ func executeResolvedApplicationExport(ctx context.Context, resolved resolvedAppl
 				}
 			}
 			if !match {
-				return usageError("unknown export state "+state, "Select from an available source, e.g. local.developer-credentials. Run 'baha app export --help' for usage.")
+				return usageError("unknown export state "+state, "Select from an available source, e.g. local.developer-credentials. Run 'baha app data export --help' for usage.")
 			}
 		}
 	}
@@ -458,7 +458,7 @@ func parseAppExportArgs(args []string) (name, outputPath, passwordPath string, e
 		case "--output":
 			i++
 			if i >= len(args) || args[i] == "" {
-				return "", "", "", usageError("--output requires a file path", "Run 'baha app export --help' for usage.")
+				return "", "", "", usageError("--output requires a file path", "Run 'baha app data export --help' for usage.")
 			}
 			outputPath = args[i]
 		case "--password-file":
@@ -469,10 +469,10 @@ func parseAppExportArgs(args []string) (name, outputPath, passwordPath string, e
 			passwordPath = args[i]
 		default:
 			if strings.HasPrefix(args[i], "-") {
-				return "", "", "", usageError("unknown option "+args[i], "Run 'baha app export --help' for usage.")
+				return "", "", "", usageError("unknown option "+args[i], "Run 'baha app data export --help' for usage.")
 			}
 			if name != "" {
-				return "", "", "", usageError("baha app export accepts at most one NAME", "Inside an application repository omit NAME.")
+				return "", "", "", usageError("baha app data export accepts at most one NAME", "Inside an application repository omit NAME.")
 			}
 			name = args[i]
 		}
