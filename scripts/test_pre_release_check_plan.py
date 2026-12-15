@@ -206,17 +206,19 @@ class ReleaseCheckPlanTests(unittest.TestCase):
             fixture: reviewed[fixture][-1],
         }
         for path, route in transitions.items():
-            with self.subTest(path=path):
-                previous = route['from_blob'].encode()
-                current = route['to_blob'].encode()
-                with patch.object(plan, 'git', side_effect=[previous, current]):
-                    overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
-                self.assertEqual(gates, self.affected(demo_paths=[path], demo_overrides=overrides))
-                for unreviewed in ((b'other-base', current), (previous, b'other-candidate')):
-                    with patch.object(plan, 'git', side_effect=unreviewed):
+            previous = route['from_blob'].encode()
+            candidates = route.get('to_blobs', [route.get('to_blob')])
+            for blob in candidates:
+                with self.subTest(path=path, candidate=blob):
+                    current = blob.encode()
+                    with patch.object(plan, 'git', side_effect=[previous, current]):
                         overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
-                    with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
-                        self.affected(demo_paths=[path], demo_overrides=overrides)
+                    self.assertEqual(gates, self.affected(demo_paths=[path], demo_overrides=overrides))
+                    for unreviewed in ((b'other-base', current), (previous, b'other-candidate')):
+                        with patch.object(plan, 'git', side_effect=unreviewed):
+                            overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
+                        with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
+                            self.affected(demo_paths=[path], demo_overrides=overrides)
 
         historical = reviewed[wrapper][0]
         blobs = [historical['from_blob'].encode(), historical['to_blob'].encode()]

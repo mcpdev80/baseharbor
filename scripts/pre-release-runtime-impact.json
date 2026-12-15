@@ -590,7 +590,7 @@
     ],
     "scripts/failure-runtime-diagnostics.sh": {
       "from_blob": "af9681bd702d97275318f3c068adefdb632c83ae",
-      "to_blob": "7df9314a2bbba446f39e9692beb7bd69ebcdf915",
+      "to_blobs": ["7df9314a2bbba446f39e9692beb7bd69ebcdf915", "1df2a715f0205b21f175281929b04319dbe965b9"],
       "gates": ["atomic/docker/failure", "atomic/podman/failure", "atomic/docker/full-destroy", "atomic/podman/full-destroy"]
     },
     "scripts/test_owned_runtime_diagnostics.py": [
@@ -606,7 +606,7 @@
       },
       {
         "from_blob": "a1be9245afb5b7aa847af9a4991e5b43e557e633",
-        "to_blob": "3a4748a21b4beddee70f03e8618a81e1dddc9661",
+        "to_blobs": ["3a4748a21b4beddee70f03e8618a81e1dddc9661", "46aeae045b236ab336ff9543ba80837e4f4ce587"],
         "gates": [
           "atomic/docker/failure",
           "atomic/podman/failure",
