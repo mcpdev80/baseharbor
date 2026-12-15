@@ -2034,15 +2034,16 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha context ===
-sha256 1acef54d85e5bd493a589e5840bac676390edf48ef78adbdb0e30ebb9853c224
+sha256 ff7004e3df3fb7c5fb262f0d39b359a3e4939ce94e566069193db4756a859bf3
 context - Select the per-terminal BaseHarbor context (Bash, Zsh or Fish)
 
-Select the per-terminal deployment context without changing the per-user persisted selection.
-'context use' prints the shell snippet that sets BASEHARBOR_TARGET for the current shell process
-only; with the one-time hook installed via 'baha system shell completion bash|zsh|fish' the shell
-evaluates that snippet automatically, so each independent terminal keeps its own selection in its
-own environment. 'context clear' unsets the selection in the current process and prints a hint.
-'context show' reports the effective selection and which precedence level won.
+Select the per-terminal deployment context. The persisted selection stays in place unless explicitly
+cleared. 'context use' prints the shell snippet that sets BASEHARBOR_TARGET for the current shell
+process only; with the one-time hook installed via 'baha system shell completion bash|zsh|fish' the
+shell evaluates that snippet automatically, so each independent terminal keeps its own selection in
+its own environment. 'context clear' unsets the terminal selection. Add --persisted to clear the
+saved selection for this installation as well. 'context show' reports the effective selection and
+which precedence level won.
 
 Usage:
   baha context use [--shell bash|zsh|fish] [TARGET] | clear | show
@@ -2063,11 +2064,14 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha context clear ===
-sha256 a5e1f66c48e31e318fe299d76f2b87c2d48f46d8fa35777f09a354f5ad780aae
+sha256 f36029c21f1e1a570fd37d4244570e1172bb06264564521a6df8e4f174027f6b
 clear - Clear the per-terminal selection in the current process
 
+Clear the terminal selection. Use --persisted to also clear the saved Target selection for this
+installation. The Target definition, runtime and data stay in place.
+
 Usage:
-  baha context clear [--shell bash|zsh|fish]
+  baha context clear [--shell bash|zsh|fish] [--persisted]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output

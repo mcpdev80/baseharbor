@@ -12,6 +12,7 @@ baha context use
 baha context clear
 ```
 
+Use `baha context clear --persisted` to also clear the saved selection for this installation, including a selection carried over from an older release. The Target definition, runtime and data stay in place.
 
 ## Local Core isolation boundary
 

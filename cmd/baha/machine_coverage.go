@@ -167,7 +167,7 @@ var cliPresentationCommands = map[string]string{
 	"baha shell-init":                  "Shell-local helpers; explicit Target selection remains product functionality.",
 	"baha context":                     "Command group for the per-terminal context surface; invoke its use/clear/show subcommands.",
 	"baha context use":                 "Emits the shell snippet that sets BASEHARBOR_TARGET for the current shell process only; no on-disk state. The per-terminal value lives in the shell-process environment (carried via the completion hook); machine clients resolve the same precedence through explicit --target, the BASEHARBOR_TARGET env, or the configured default target.",
-	"baha context clear":               "Process-level unset of the per-terminal BASEHARBOR_TARGET plus a hint; nothing is persisted, so machine clients simply omit --target to resolve configured defaults.",
+	"baha context clear":               "Workstation context reset. Clears the terminal override and explicitly clears the local saved Target selection with --persisted. Machine clients set the Target on each request.",
 	"baha context show":                "Repository-bound presentation of the effective per-terminal selection and the winning precedence level (explicit flag, shell-env, or configured default); machine clients read the same decision through their own explicit-argument resolution.",
 	"baha prompt":                      "Displays shell-local context; target inspection is the semantic equivalent.",
 	"baha version":                     "Executable build identity is provided by agent describe and MCP initialization.",

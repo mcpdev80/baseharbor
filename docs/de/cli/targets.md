@@ -2,7 +2,7 @@
 
 Targets wählen Deployment-Ziel, Runtime und Zugriffsweg. Sie sind keine Capability- oder Delivery-Provider-Auswahl.
 
-`baha target`, `list`, `show`, `create`, `delete`, `activate` und `deactivate` bilden den Target-Bereich.
+`baha target list` und `baha target show` zeigen vorhandene Targets. Mit `baha target new` legst du ein Target an. Mit `baha target remove` entfernst du es aus der Konfiguration.
 
 Die Auflösung verwendet zuerst globales `--target NAME`, dann das aktivierte Shell-Target, Organisations-/Plattform-Defaults und das konfigurierte Standardtarget. Vor Mutation zeigt `baha target show` Ziel und Herkunft.
 
@@ -18,6 +18,8 @@ baha target remove
 baha context use
 baha context clear
 ```
+
+Mit `baha context clear --persisted` setzt du auch die gespeicherte Auswahl dieser Installation zurück, etwa eine Auswahl aus einem früheren Release. Target-Definition, Laufzeit und Daten bleiben erhalten.
 
 ## Grenze der lokalen Core-Isolation
 

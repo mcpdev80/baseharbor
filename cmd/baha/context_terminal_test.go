@@ -205,6 +205,34 @@ func TestContextClearUnsetsInProcess(t *testing.T) {
 	}
 }
 
+func TestContextClearPersistedRecoversAnExistingInstallation(t *testing.T) {
+	configureTestTarget(t)
+	t.Setenv(contextShellVar, "")
+	if err := writePersistedTarget("removed-target"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := effectiveContextOrigin(context.Background()); err == nil {
+		t.Fatal("the stale persisted selection must fail closed")
+	}
+	var out bytes.Buffer
+	clear := contextClearCommand()
+	if err := clear.Run(context.Background(), []string{"--shell", "bash"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if selected, err := readPersistedTarget(); err != nil || selected != "removed-target" {
+		t.Fatalf("ordinary clear must leave the saved selection in place, got %q, %v", selected, err)
+	}
+	if err := clear.Run(context.Background(), []string{"--shell", "bash", "--persisted"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if selected, err := readPersistedTarget(); err != nil || selected != "" {
+		t.Fatalf("explicit clear left a saved selection, got %q, %v", selected, err)
+	}
+	if origin, target, err := effectiveContextOrigin(context.Background()); err != nil || origin != "configured-default" || target != "docker-dev" {
+		t.Fatalf("expected the existing configured default, got %q, %q, %v", origin, target, err)
+	}
+}
+
 // --- hook emission / wrapper (b) ---------------------------------------------
 
 func TestCompletionHookEmitted(t *testing.T) {

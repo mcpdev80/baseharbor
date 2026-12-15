@@ -101,7 +101,7 @@ Inspect current data with `baha system agent describe -o json` (`cli_coverage`).
 | `baha app version` | presentation |  |  | Repository-bound presentation of the app.versions read model for the current deployment; machine clients invoke app.versions with explicit identity. |
 | `baha app versions` | semantic | CLI -o json / typed MCP result | baseharbor.app.versions |  |
 | `baha context` | presentation |  |  | Command group; invoke its supported subcommands. |
-| `baha context clear` | presentation |  |  | Process-level unset of the per-terminal BASEHARBOR_TARGET plus a hint; nothing is persisted, so machine clients simply omit --target to resolve configured defaults. |
+| `baha context clear` | presentation |  |  | Workstation context reset. Clears the terminal override and explicitly clears the local saved Target selection with --persisted. Machine clients set the Target on each request. |
 | `baha context show` | presentation |  |  | Repository-bound presentation of the effective per-terminal selection and the winning precedence level (explicit flag, shell-env, or configured default); machine clients read the same decision through their own explicit-argument resolution. |
 | `baha context use` | presentation |  |  | Emits the shell snippet that sets BASEHARBOR_TARGET for the current shell process only; no on-disk state. The per-terminal value lives in the shell-process environment (carried via the completion hook); machine clients resolve the same precedence through explicit --target, the BASEHARBOR_TARGET env, or the configured default target. |
 | `baha env` | presentation |  |  | Command group for inspecting and maintaining durable Target environment identities. |

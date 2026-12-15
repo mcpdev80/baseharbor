@@ -103,7 +103,7 @@ Find exact options with `baha COMMAND --help`. [Global options](global-options.m
 | `baha app version` | Show separated wanted/applied/observed release and component versions | `baha app version [NAME] [-c COMPONENT[,COMPONENT]] [-o json\|--output json]` | [↗](applications.md) |
 | `baha app versions` | Show readable wanted/applied/observed versions for recorded deployments | `baha app versions [--all-targets] [-c COMPONENT[,COMPONENT]] [-o json\|--output json]` | [↗](applications.md) |
 | `baha context` | Select the per-terminal BaseHarbor context (Bash, Zsh or Fish) | `baha context use [--shell bash\|zsh\|fish] [TARGET] \| clear \| show` | [↗](applications.md) |
-| `baha context clear` | Clear the per-terminal selection in the current process | `baha context clear [--shell bash\|zsh\|fish]` | [↗](applications.md) |
+| `baha context clear` | Clear the per-terminal selection in the current process | `baha context clear [--shell bash\|zsh\|fish] [--persisted]` | [↗](applications.md) |
 | `baha context show` | Report the effective per-terminal selection and winning precedence level | `baha context show` | [↗](applications.md) |
 | `baha context use` | Emit the per-terminal activation snippet for TARGET | `baha context use [--shell bash\|zsh\|fish] [TARGET]` | [↗](applications.md) |
 | `baha env` | Inspect and manage deployment-target environments | `baha env [show\|new\|edit\|destroy <NAME>] [-t TARGET] [--no-input] [-o json\|--output json\|--json]` | [↗](applications.md) |

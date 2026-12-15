@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/cli"
@@ -18,11 +19,11 @@ func contextCommand() *cli.Command {
 		Name:    "context",
 		Summary: "Select the per-terminal BaseHarbor context (Bash, Zsh or Fish)",
 		Usage:   "baha context use [--shell bash|zsh|fish] [TARGET] | clear | show",
-		Long: "Select the per-terminal deployment context without changing the per-user persisted selection.\n\n" +
+		Long: "Select the per-terminal deployment context. The persisted selection stays in place unless explicitly cleared.\n\n" +
 			"'context use' prints the shell snippet that sets BASEHARBOR_TARGET for the current shell process only; " +
 			"with the one-time hook installed via 'baha system shell completion bash|zsh|fish' the shell evaluates that snippet automatically, " +
 			"so each independent terminal keeps its own selection in its own environment. " +
-			"'context clear' unsets the selection in the current process and prints a hint. 'context show' reports the effective selection and which precedence level won.",
+			"'context clear' unsets the terminal selection. Add --persisted to clear the saved selection for this installation as well. 'context show' reports the effective selection and which precedence level won.",
 		Children: []*cli.Command{
 			contextUseCommand(),
 			contextClearCommand(),
@@ -46,7 +47,8 @@ func contextClearCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "clear",
 		Summary: "Clear the per-terminal selection in the current process",
-		Usage:   "baha context clear [--shell bash|zsh|fish]",
+		Usage:   "baha context clear [--shell bash|zsh|fish] [--persisted]",
+		Long:    "Clear the terminal selection. Use --persisted to also clear the saved Target selection for this installation. The Target definition, runtime and data stay in place.",
 		Run:     runContextClear,
 	}
 }
@@ -68,21 +70,28 @@ func supportedShells() []string {
 }
 
 // contextResolveShell returns the shell name from --shell, or the detected shell.
-func contextResolveShell(args []string) (string, error) {
+func contextResolveShell(args []string, action string) (string, error) {
 	shell := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--shell", "-s":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return "", usageError("--shell requires a value", "Use: baha context use --shell bash|zsh|fish TARGET")
+				return "", usageError("--shell requires a value", "Pass --shell bash|zsh|fish.")
 			}
 			shell = args[i+1]
 			i++
 		case "--no-input":
 			// consumed, no-op
+		case "--persisted":
+			if action != "clear" {
+				return "", unknownOptionUsage("baha context use", args[i], "--shell", "--no-input")
+			}
 		default:
 			if strings.HasPrefix(args[i], "-") {
-				return "", unknownOptionUsage("baha context use", args[i], "--shell", "--no-input")
+				return "", unknownOptionUsage("baha context "+action, args[i], "--shell", "--no-input")
+			}
+			if action == "clear" {
+				return "", usageError("context clear does not accept a Target", "Use 'baha context clear' or add --persisted to clear the saved selection.")
 			}
 		}
 	}
@@ -100,7 +109,7 @@ func contextResolveShell(args []string) (string, error) {
 
 // runContextUse validates the target and emits the activation snippet.
 func runContextUse(ctx context.Context, args []string, out, errOut io.Writer) error {
-	shell, err := contextResolveShell(args)
+	shell, err := contextResolveShell(args, "use")
 	if err != nil {
 		return err
 	}
@@ -141,8 +150,14 @@ func runContextUse(ctx context.Context, args []string, out, errOut io.Writer) er
 
 // runContextClear unsets the selection in the current process and prints a hint.
 func runContextClear(ctx context.Context, args []string, out, errOut io.Writer) error {
-	if _, err := contextResolveShell(args); err != nil {
+	if _, err := contextResolveShell(args, "clear"); err != nil {
 		return err
+	}
+	if slices.Contains(args, "--persisted") {
+		if err := clearPersistedTarget(); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Cleared the saved Target selection for this installation.")
 	}
 	if os.Getenv(contextShellVar) != "" {
 		os.Unsetenv(contextShellVar)

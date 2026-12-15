@@ -322,6 +322,7 @@
         "cmd/baha/target_definition*",
         "cmd/baha/target_mutation.go",
         "cmd/baha/target_selection.go",
+        "cmd/baha/target_selection_mutation.go",
         "cmd/baha/target_state_layout.go",
         "internal/deployment/environment_*",
         "internal/deployment/target_id.go",

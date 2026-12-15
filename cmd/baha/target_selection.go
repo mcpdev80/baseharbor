@@ -77,7 +77,7 @@ func selectedTargetName(explicit, environment string, cfg deployment.Config) (st
 	}
 	if persisted != "" {
 		if _, ok := cfg.Targets[persisted]; !ok && persisted != "local" {
-			return "", machine.NewError(machine.ErrorNotFound, fmt.Sprintf("activated target %q no longer exists", persisted), "Run baha context clear and choose an existing target.", false)
+			return "", machine.NewError(machine.ErrorNotFound, fmt.Sprintf("activated target %q no longer exists", persisted), "Run baha context clear --persisted and choose an existing target.", false)
 		}
 		return persisted, nil
 	}

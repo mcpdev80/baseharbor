@@ -51,7 +51,7 @@ func resolveTargetBelowStateRoot(ctx context.Context, cfg deployment.Config, sta
 		// through an organization default or the builtin fallback.
 		return deployment.ResolvedTarget{}, machine.NewError(machine.ErrorNotFound,
 			fmt.Sprintf("activated target %q no longer exists", persisted),
-			"Run baha context clear and choose an existing target.", false)
+			"Run baha context clear --persisted and choose an existing target.", false)
 	}
 	if configured {
 		// A dedicated state root never consults foreign registrations: an
