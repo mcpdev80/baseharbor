@@ -11,8 +11,8 @@ Inspect current data with `baha system agent describe -o json` (`cli_coverage`).
 | `baha access grant` | presentation |  |  | Command group; invoke its supported subcommands. |
 | `baha access grant assign` | excluded |  |  | Guided, human interactive profile assignment folds every decision into the single production policy authority (policy.Aggregate/policy.ResolveFinding); no typed MCP operation, so excluded from the machine tool boundary by design. |
 | `baha access grant remove` | excluded |  |  | Guided, human interactive offboarding re-checks the current configuration at submit time and folds every decision into the single production policy authority; no typed MCP operation, so excluded from the machine tool boundary by design. |
-| `baha access login` | excluded |  |  | Authorization Code/PKCE browser handoff establishes the operator's local protected session before semantic requests; operator.identity verifies that boundary without returning tokens. |
-| `baha access logout` | excluded |  |  | Removes a client-local protected login session; performed by the authentication client, outside server product actions. operator.identity reports the resulting boundary. |
+| `baha access login` | excluded |  |  | Authorization Code/PKCE browser handoff establishes the operator's local protected session before semantic requests; baseharbor.access.whoami verifies that boundary without returning tokens. |
+| `baha access logout` | excluded |  |  | Removes a client-local protected login session; performed by the authentication client, outside server product actions. baseharbor.access.whoami reports the resulting boundary. |
 | `baha access tenant` | presentation |  |  | Command group; invoke its supported subcommands. |
 | `baha access tenant init` | excluded |  |  | First-owner initialization uses the protected OIDC and PKCE enrollment flow. |
 | `baha access user` | presentation |  |  | Command group; invoke its supported subcommands. |
@@ -31,7 +31,7 @@ Inspect current data with `baha system agent describe -o json` (`cli_coverage`).
 | `baha app connection remove` | semantic | CLI -o json / typed MCP result | baseharbor.app.connection.remove |  |
 | `baha app data` | presentation |  |  | Command group; invoke its supported subcommands. |
 | `baha app data backup` | semantic | CLI -o json / typed MCP result | baseharbor.app.data.backup |  |
-| `baha app data cache` | excluded |  |  | Interactive database terminal and arbitrary command passthrough are excluded; app.connection supplies secret-safe connection metadata for an operator-owned client. |
+| `baha app data cache` | excluded |  |  | Interactive database terminal and arbitrary command passthrough are excluded; baseharbor.app.data.services supplies secret-safe connection metadata for an operator-owned client. |
 | `baha app data env` | semantic | CLI --format json (masked) / typed MCP result | baseharbor.app.data.env | MCP exposes masked values only. --reveal and loading the protected local dotenv file are execution-host credential access and are explicitly excluded modes. |
 | `baha app data export` | presentation |  |  | Operator-local, password-locked file export of explicitly selected local credentials; no runtime mutation or machine tool, and fails closed on an empty selection. Ciphertext opens only with the export password; managed-secret sources require the human-authorization reveal seam. |
 | `baha app data restore` | semantic | CLI -o json / typed MCP result | baseharbor.app.data.restore |  |
@@ -46,7 +46,7 @@ Inspect current data with `baha system agent describe -o json` (`cli_coverage`).
 | `baha app data secure-profile` | presentation |  |  | Command group; invoke its supported subcommands. |
 | `baha app data secure-profile export` | presentation |  |  | Operator-local, password-locked file export of opt-in local credentials; no runtime mutation or machine tool. Ciphertext opens only with the export password. |
 | `baha app data services` | semantic | CLI -o json / typed MCP result | baseharbor.app.data.services | MCP exposes connection metadata without passwords or credential-bearing URIs; CLI credential reveal is operator-local and excluded from MCP. |
-| `baha app data sql` | excluded |  |  | Interactive database terminal and raw SQL passthrough are excluded; app.connection supplies secret-safe connection metadata for an operator-owned client. |
+| `baha app data sql` | excluded |  |  | Interactive database terminal and raw SQL passthrough are excluded; baseharbor.app.data.services supplies secret-safe connection metadata for an operator-owned client. |
 | `baha app data tls` | presentation |  |  | Command group; invoke its supported subcommands. |
 | `baha app data tls update` | semantic | CLI -o json / typed MCP result | baseharbor.app.data.tls.update |  |
 | `baha app doctor` | semantic | CLI -o json / typed MCP result | baseharbor.app.doctor |  |
@@ -78,7 +78,7 @@ Inspect current data with `baha system agent describe -o json` (`cli_coverage`).
 | `baha app setup new` | semantic | CLI -o json / typed MCP result | baseharbor.app.setup.new |  |
 | `baha app setup prune` | semantic | CLI -o json / typed MCP result | baseharbor.app.setup.prune | Registry-only removal of a dangling deployment record whose source repository is gone; never loads source or runtime, and refuses when source is present or multiple records match. |
 | `baha app setup register` | semantic | CLI -o json / typed MCP result | baseharbor.app.setup.register |  |
-| `baha app shell` | excluded |  |  | Interactive container terminal is host/TTY dependent and would grant arbitrary exec; use typed lifecycle and app.environment instead. It is the shell default of the guided app.exec path. |
+| `baha app shell` | excluded |  |  | Interactive container terminal is host/TTY dependent and would grant arbitrary exec; use typed lifecycle operations and baseharbor.app.data.env for structured inspection. |
 | `baha app show` | semantic | CLI -o json / typed MCP result | baseharbor.app.show |  |
 | `baha app source` | presentation |  |  | Guided source configuration. Machine clients use app.source.init and app.source.map. |
 | `baha app source add` | presentation |  |  | Adds a source to the portable model. Machine clients configure it with app.source.init. |
@@ -156,7 +156,7 @@ Inspect current data with `baha system agent describe -o json` (`cli_coverage`).
 | `baha system cleanup` | excluded |  |  | Workstation-local removal of owned hosts and CA trust, preserving other connections; explicit host operator approval required. No Core or application mutation. |
 | `baha system credentials` | semantic | CLI -o json / typed MCP result | baseharbor.system.credentials | Ensure/reset/configuration use the shared authority. MCP returns username and protected file reference; CLI password display is an excluded operator-local mode. |
 | `baha system domain` | semantic | CLI -o json / typed MCP result | baseharbor.system.domain |  |
-| `baha system hosts` | excluded |  |  | Workstation-local hosts-file opt-in and ownership cleanup; cannot mutate the MCP server host on behalf of a remote client. Names come from authenticated control-plane.status metadata. |
+| `baha system hosts` | excluded |  |  | Workstation-local hosts-file opt-in and ownership cleanup; cannot mutate the MCP server host on behalf of a remote client. Names come from authenticated baseharbor.platform.local.status metadata. |
 | `baha system mcp` | presentation |  |  | Command group; invoke its supported subcommands. |
 | `baha system mcp serve` | presentation |  |  | Starts the local MCP transport; clients launch it before discovery. |
 | `baha system shell` | presentation |  |  | Command group; invoke its supported subcommands. |

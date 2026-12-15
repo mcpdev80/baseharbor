@@ -110,7 +110,7 @@
       }
     },
     {
-      "operation": "workspace.list",
+      "operation": "app.source.inventory",
       "value": {
         "pagination": {
           "page": 1,
@@ -134,7 +134,7 @@
       }
     },
     {
-      "operation": "runtime.list",
+      "operation": "platform.runtime.list",
       "value": {
         "pagination": {
           "page": 1,
@@ -168,7 +168,7 @@
       }
     },
     {
-      "operation": "runtime.list",
+      "operation": "platform.runtime.list",
       "value": {
         "pagination": {
           "page": 1,
@@ -181,7 +181,7 @@
       }
     },
     {
-      "operation": "runtime.capabilities",
+      "operation": "platform.runtime.capabilities",
       "value": {
         "contract_version": "baseharbor.runtime-explorer/v1",
         "provider": "podman",

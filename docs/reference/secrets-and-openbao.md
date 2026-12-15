@@ -178,7 +178,7 @@ x-baseharbor:
       source: target-development-password
 ```
 
-On `baha app up` or `baha app up`, BaseHarbor reads the authoritative value from the Target's OpenBao-backed development credential authority, synchronizes it into the application's own OpenBao secret scope, verifies the stored value and projects it into the declared workload binding. A changed Target credential is synchronized on the next lifecycle run. This source is rejected outside `dev`/`development`, for optional secrets, and when combined with generation. It deliberately gives that application workload access to the selected Target's development management login; use it only when the app is intended to display or use that login, such as the local BaseHarbor demo.
+On `baha app up`, BaseHarbor reads the authoritative value from the Target's OpenBao-backed development credential authority, synchronizes it into the application's own OpenBao secret scope, verifies the stored value and projects it into the declared workload binding. A changed Target credential is synchronized on the next lifecycle run. This source is rejected outside `dev`/`development`, for optional secrets, and when combined with generation. It deliberately gives that application workload access to the selected Target's development management login; use it only when the app is intended to display or use that login, such as the local BaseHarbor demo.
 
 ## Static runtime delivery
 

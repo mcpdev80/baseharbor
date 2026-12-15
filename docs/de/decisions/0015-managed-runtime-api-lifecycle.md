@@ -14,7 +14,7 @@ Die Laufzeit-API ist ein control-plane-Service von BaseHarbor, der vom gleichen 
 
 - `baha platform local up` Startet die Laufzeit-API zusammen mit den BaseHarbor Control-Plane Abhängigkeiten.
 - Anwendungen werden nie gestartet oder überwacht `baha platform local serve` sich selbst.
-- `baha app apply/up` Nur die von BaseHarbor injizierte stabile Laufzeit-API-Endpunkt- und App-scoped-Laufzeitidentität verbrauchen.
+- Mit `baha app up` gestartete Anwendungen verwenden den stabilen Runtime-API-Endpunkt und ihre von BaseHarbor bereitgestellte Runtime-Identität.
 - Laufzeit API-Transport bleibt TLS-only.
 - Die Laufzeit-only-Operation erfordert keine humane OIDC oder die Operator Control-Plane Datenbank API.
 - Aktivierung des Betreibers `/api/...` Die Oberfläche bleibt ein separates explizites Anliegen und erfordert weiterhin OIDC plus die Kontrollebenendatenbank.
@@ -34,4 +34,4 @@ Das Token wird nur in Workload-Dienste eingebunden, die explizit die Laufzeit-Id
 
 ## Folgen
 
-Der nächste Operationsabschnitt muss ein eigenständiges Service-Artefakt, TLS-Materiallebenszyklus, Gesundheits- und Lesekontrollen, stabile Endpunkt-Entdeckung und `baha up/down/status/doctor` Abdeckung. Eine saubere BaseHarbor-Installation darf nicht von einem Operator abhängen, der einen interaktiven CLI-Prozess am Leben erhält.
+Der nächste Operationsabschnitt muss ein eigenständiges Service-Artefakt, TLS-Materiallebenszyklus, Gesundheits- und Lesekontrollen, stabile Endpunkt-Entdeckung und CLI-Abdeckung für `baha app up`, `baha app down`, `baha app status` und `baha app doctor`. Eine saubere BaseHarbor-Installation darf nicht von einem Operator abhängen, der einen interaktiven CLI-Prozess am Leben erhält.

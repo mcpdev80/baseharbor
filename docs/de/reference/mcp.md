@@ -176,22 +176,22 @@ Manche Clients wandeln den Servernamen `baha` und MCP-Toolpunkte in durch Unters
 {
   "permission": {
     "baha_*": "ask",
-    "baha_baseharbor_target": "allow",
-    "baha_baseharbor_status": "allow",
-    "baha_baseharbor_workspace_resolve": "allow",
-    "baha_baseharbor_workspace_status": "allow",
-    "baha_baseharbor_inspect": "allow",
-    "baha_baseharbor_plan": "allow",
-    "baha_baseharbor_doctor": "allow",
-    "baha_baseharbor_observe": "allow",
-    "baha_baseharbor_evidence": "allow",
-    "baha_baseharbor_policy_check": "allow",
-    "baha_baseharbor_policy_explain": "allow"
+    "baha_baseharbor_target_current": "allow",
+    "baha_baseharbor_app_status": "allow",
+    "baha_baseharbor_app_source_resolve": "allow",
+    "baha_baseharbor_app_source_status": "allow",
+    "baha_baseharbor_app_setup_inspect": "allow",
+    "baha_baseharbor_app_plan": "allow",
+    "baha_baseharbor_app_doctor": "allow",
+    "baha_baseharbor_app_observe": "allow",
+    "baha_baseharbor_app_evidence": "allow",
+    "baha_baseharbor_app_policy_check": "allow",
+    "baha_baseharbor_app_policy_explain": "allow"
   }
 }
 ```
 
-Die genaue Schreibweise ist clientspezifisch. Die Sicherheitsregel ist verbindlich: Lesen, Planen und Verifizieren können automatisch erlaubt sein. `apply`, `update`, `workspace.update`, `repair`, `backup`, `restore` und `destroy` bleiben freigabepflichtig.
+Die genaue Schreibweise ist clientspezifisch. Die Sicherheitsregel ist verbindlich: Lesen, Planen und Verifizieren können automatisch erlaubt sein. `baseharbor.app.up`, `baseharbor.app.update`, `baseharbor.app.source.update`, `baseharbor.app.repair`, `baseharbor.app.data.backup`, `baseharbor.app.data.restore` und `baseharbor.app.setup.destroy` bleiben freigabepflichtig.
 
 `baseharbor.app.setup.inspect` ist lesend, kann aber Repository-Pfade oder Git-URLs untersuchen. Umgebungen mit strengen Informationsgrenzen können deshalb `ask` verlangen, auch wenn kein Zustand verändert wird.
 
@@ -241,7 +241,7 @@ Die Ausgabe enthält `validation_scope: repository_capability_evidence` und `bui
 
 ## CLI-Abdeckung
 
-Die [CLI-/Maschinen-Matrix](cli-machine-coverage.md) erfasst sämtliche unterstützten sichtbaren Befehle und Aliase. Unklassifizierte neue Befehle führen zum Fehler im generierten Inventory-Test. Host-, Interaktiv- und Transportausnahmen werden mit Begründung und sicheren Alternativen erfasst. `workspace.init` und `workspace.map` akzeptieren typisierte Eingaben und nutzen dieselben Operationen wie die nicht interaktiven CLI-/JSON-Pfade.
+Die [CLI-/Maschinen-Matrix](cli-machine-coverage.md) erfasst sämtliche unterstützten sichtbaren Befehle. Unklassifizierte neue Befehle führen zum Fehler im generierten Inventory-Test. Host-, Interaktiv- und Transportausnahmen werden mit Begründung und sicheren Alternativen erfasst. `baseharbor.app.source.init` und `baseharbor.app.source.map` akzeptieren typisierte Eingaben und nutzen dieselben Operationen wie die nicht interaktiven CLI-/JSON-Pfade.
 
 ## Typisierte Operationsbeispiele
 
@@ -249,7 +249,7 @@ Die [Rezepte für Maschinenoperationen](../how-to/machine-operations.md) beschre
 
 ## Explizite Verfügbarkeit der Control Plane
 
-`baseharbor.platform.local.up` richtet den verpflichtenden SQL-/Secrets-/Identity-Core ohne Application-Repository ein. `machine_role` wählt mit `development` oder `deployment` passende Vorgaben; `ha` ist ein Boolean mit Standard `false`. Weitere Eingaben sind Target, Ports und ein geschützter Recovery-Dateipfad. Der Lifecycle wählt bei neuen Targets die Standardtopologie und verweigert unvereinbare HA-Wünsche, wenn bereits ein Single-Server-Zustand besteht. `control-plane.status` meldet tatsächliche Mitglieder und Verfügbarkeit; Einzelserverbetrieb verspricht keinen Failover.
+`baseharbor.platform.local.up` richtet den verpflichtenden SQL-/Secrets-/Identity-Core ohne Application-Repository ein. `machine_role` wählt mit `development` oder `deployment` passende Vorgaben; `ha` ist ein Boolean mit Standard `false`. Weitere Eingaben sind Target, Ports und ein geschützter Recovery-Dateipfad. Der Lifecycle wählt bei neuen Targets die Standardtopologie und verweigert unvereinbare HA-Wünsche, wenn bereits ein Single-Server-Zustand besteht. `baseharbor.platform.local.status` meldet tatsächliche Mitglieder und Verfügbarkeit; Einzelserverbetrieb verspricht keinen Failover.
 
 ```json
 {"name":"baseharbor.platform.local.up","arguments":{"target":"local","ha":false}}
@@ -257,6 +257,6 @@ Die [Rezepte für Maschinenoperationen](../how-to/machine-operations.md) beschre
 
 ## Node- und Trust-Werkzeuge
 
-Die typisierten Node-Operationen `baseharbor.platform.node.add`, `baseharbor.platform.node.connect`, `baseharbor.platform.node.list`, `baseharbor.platform.node.status` und `baseharbor.platform.node.disconnect` bilden denselben sicheren Enrollment- und Lifecycle-Vertrag wie die CLI ab. Enrollment-Geheimnisse werden nicht als MCP-Ergebnis zurückgegeben; `node.add` liefert ausschließlich den Pfad zur owner-only Enrollment-Datei. `node.connect` und `node.disconnect` benötigen ausdrückliche Freigabe.
+Die typisierten Node-Operationen `baseharbor.platform.node.add`, `baseharbor.platform.node.connect`, `baseharbor.platform.node.list`, `baseharbor.platform.node.status` und `baseharbor.platform.node.disconnect` bilden denselben sicheren Enrollment- und Lifecycle-Vertrag wie die CLI ab. Enrollment-Geheimnisse werden nicht als MCP-Ergebnis zurückgegeben; `baseharbor.platform.node.add` liefert ausschließlich den Pfad zur owner-only Enrollment-Datei. `baseharbor.platform.node.connect` und `baseharbor.platform.node.disconnect` benötigen ausdrückliche Freigabe.
 
 `baseharbor.system.trust.uninstall` entfernt ausschließlich von BaseHarbor verwaltetes Host-Trust-Material und bewahrt fremde Zertifikate auf.

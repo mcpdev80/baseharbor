@@ -14,7 +14,7 @@ The runtime API is a BaseHarbor control-plane service managed by the same lifecy
 
 - `baha platform local up` starts the runtime API together with the BaseHarbor control-plane dependencies.
 - Applications never start or supervise `baha platform local serve` themselves.
-- `baha app apply/up` only consume the stable runtime API endpoint and app-scoped runtime identity injected by BaseHarbor.
+- Applications started with `baha app up` consume the stable runtime API endpoint and app-scoped runtime identity injected by BaseHarbor.
 - Runtime API transport remains TLS-only.
 - Runtime-only operation does not require human OIDC or the operator control-plane database API.
 - Enabling the operator `/api/...` surface remains a separate explicit concern and still requires OIDC plus the control-plane database.
@@ -34,4 +34,4 @@ The token is mounted only into workload services that explicitly consume the run
 
 ## Consequences
 
-The next operations slice must provide a self-contained service artifact, TLS material lifecycle, health/readiness checks, stable endpoint discovery, and `baha up/down/status/doctor` coverage. A clean BaseHarbor installation must not depend on an operator keeping an interactive CLI process alive.
+The next operations slice must provide a self-contained service artifact, TLS material lifecycle, health/readiness checks, stable endpoint discovery, and CLI coverage for `baha app up`, `baha app down`, `baha app status` and `baha app doctor`. A clean BaseHarbor installation must not depend on an operator keeping an interactive CLI process alive.

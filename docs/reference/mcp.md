@@ -135,7 +135,7 @@ The complete current registry is checked against actual MCP discovery by the sou
 
 These are BaseHarbor lifecycle operations, not wrappers around CLI commands.
 
-`baseharbor.app.up` is the semantic converge operation rather than a 1:1 mirror of every human CLI alias.
+`baseharbor.app.up` converges the desired application. Discover the available MCP operations through `tools/list`.
 
 `baseharbor.app.evidence` is read-only and returns the same deterministic evidence bundle as `baha app evidence -o json`, including recovery contributor evidence and bounded audit history.
 
@@ -177,22 +177,22 @@ For clients that normalize the server name `baha` plus MCP tool dots into unders
 {
   "permission": {
     "baha_*": "ask",
-    "baha_baseharbor_target": "allow",
-    "baha_baseharbor_status": "allow",
-    "baha_baseharbor_workspace_resolve": "allow",
-    "baha_baseharbor_workspace_status": "allow",
-    "baha_baseharbor_inspect": "allow",
-    "baha_baseharbor_plan": "allow",
-    "baha_baseharbor_doctor": "allow",
-    "baha_baseharbor_observe": "allow",
-    "baha_baseharbor_evidence": "allow",
-    "baha_baseharbor_policy_check": "allow",
-    "baha_baseharbor_policy_explain": "allow"
+    "baha_baseharbor_target_current": "allow",
+    "baha_baseharbor_app_status": "allow",
+    "baha_baseharbor_app_source_resolve": "allow",
+    "baha_baseharbor_app_source_status": "allow",
+    "baha_baseharbor_app_setup_inspect": "allow",
+    "baha_baseharbor_app_plan": "allow",
+    "baha_baseharbor_app_doctor": "allow",
+    "baha_baseharbor_app_observe": "allow",
+    "baha_baseharbor_app_evidence": "allow",
+    "baha_baseharbor_app_policy_check": "allow",
+    "baha_baseharbor_app_policy_explain": "allow"
   }
 }
 ```
 
-Permission-key syntax is client-specific. The behavioral rule is not: read-only understanding/planning/verification may be allowed automatically, while `apply`, lifecycle `update`, `workspace.update`, `repair`, `backup`, `restore` and `destroy` remain approval-gated.
+Permission-key syntax is client-specific. The behavioral rule is not: read-only understanding/planning/verification may be allowed automatically, while `baseharbor.app.up`, lifecycle `baseharbor.app.update`, `baseharbor.app.source.update`, `baseharbor.app.repair`, `baseharbor.app.data.backup`, `baseharbor.app.data.restore` and `baseharbor.app.setup.destroy` remain approval-gated.
 
 `baseharbor.app.setup.inspect` is read-only but can inspect repository paths or Git URLs. Environments with stricter information-boundary requirements may therefore keep it on `ask` even though it does not mutate state.
 
@@ -243,7 +243,7 @@ The result identifies `validation_scope: repository_capability_evidence` and `bu
 
 ## CLI coverage
 
-The [CLI / machine matrix](cli-machine-coverage.md) includes every supported visible command and alias. Unclassified new commands fail the generated inventory check; host, interactive and transport exclusions include reasons and safe alternatives. `workspace.init` and `workspace.map` accept typed inputs and use the same shared operations as the noninteractive CLI/JSON paths.
+The [CLI / machine matrix](cli-machine-coverage.md) includes every supported visible command. Unclassified new commands fail the generated inventory check; host, interactive and transport exclusions include reasons and safe alternatives. `baseharbor.app.source.init` and `baseharbor.app.source.map` accept typed inputs and use the same shared operations as the noninteractive CLI/JSON paths.
 
 
 ## Typed operation examples
@@ -252,7 +252,7 @@ Follow [machine operation recipes](../how-to/machine-operations.md) for applicat
 
 ## Explicit control-plane availability
 
-`baseharbor.platform.local.up` bootstraps the mandatory SQL/Secrets/Identity Core without an Application repository. It accepts `machine_role` (`development` or `deployment`) to select defaults, plus `ha` (boolean, default `false`) alongside target, ports and the protected recovery-file reference. The same lifecycle selects the standard topology for a fresh target and rejects an incompatible HA request for retained single-server state. `control-plane.status` reports actual running members and availability; single-server mode never claims failover.
+`baseharbor.platform.local.up` bootstraps the mandatory SQL/Secrets/Identity Core without an Application repository. It accepts `machine_role` (`development` or `deployment`) to select defaults, plus `ha` (boolean, default `false`) alongside target, ports and the protected recovery-file reference. The same lifecycle selects the standard topology for a fresh target and rejects an incompatible HA request for retained single-server state. `baseharbor.platform.local.status` reports actual running members and availability; single-server mode never claims failover.
 
 ```json
 {"name":"baseharbor.platform.local.up","arguments":{"target":"local","ha":false}}

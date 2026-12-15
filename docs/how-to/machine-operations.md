@@ -1,6 +1,6 @@
 # Automate supported operations
 
-`baha app down` (also `baha app down`) and `baseharbor.app.down` share the current consequence plan.
+`baha app down` and `baseharbor.app.down` share the current consequence plan.
 Review affected functions, consumers and retained owner locations before
 confirming. Unknown or alternative-less consequences require **Warning** and
 two explicit acknowledgements. MCP supplies `provider_change_consent` with the
@@ -89,9 +89,9 @@ baha --no-input app data secrets set API_TOKEN --file /secure/orders-api-token -
 baha --no-input app data secrets list --json
 ```
 
-MCP `baseharbor.app.data.secrets.set` uses `{"key":"API_TOKEN","file":"/secure/orders-api-token"}` in the current repository. It reads the protected regular file after authorization and secret-scope validation. Results contain metadata only. Delete through `baseharbor.app.data.secrets.delete` with `{"key":"API_TOKEN","approval":true}` after reviewing the intended deletion. TLS material uses `secret.tls-set` with `certificate_file` and protected `private_key_file`.
+MCP `baseharbor.app.data.secrets.set` uses `{"key":"API_TOKEN","file":"/secure/orders-api-token"}` in the current repository. It reads the protected regular file after authorization and secret-scope validation. Results contain metadata only. Delete through `baseharbor.app.data.secrets.delete` with `{"key":"API_TOKEN","approval":true}` after reviewing the intended deletion. TLS material uses `baseharbor.app.data.secrets.tls-set` with `certificate_file` and protected `private_key_file`.
 
-`app.environment` always masks credentials, including unknown provider fields. `app.connection` returns host/port/database/username metadata without passwords or credential-bearing URIs. Interactive database clients remain operator-local.
+`baseharbor.app.data.env` always masks credentials, including unknown provider fields. `baseharbor.app.data.services` returns host/port/database/username metadata without passwords or credential-bearing URIs. Interactive database clients remain operator-local.
 
 ## Review and install public host trust
 
@@ -103,15 +103,15 @@ baha --no-input system trust export --output /tmp/baseharbor-public-ca.pem --jso
 baha --no-input system trust install --yes --json
 ```
 
-MCP `trust.status` inspects public CA trust, `trust.export` writes a new public CA file, and `trust.install` requires `approval=true`. Installation affects the MCP execution host. External/operator-owned PKI is never claimed or installed as BaseHarbor-owned trust. No private issuer keys leave the provider.
+MCP `baseharbor.system.trust.status` inspects public CA trust, `baseharbor.system.trust.export` writes a new public CA file, and `baseharbor.system.trust.install` requires `approval=true`. Installation affects the MCP execution host. External/operator-owned PKI is never claimed or installed as BaseHarbor-owned trust. No private issuer keys leave the provider.
 
 ## Operate the control plane
 
-`baseharbor.platform.local.up` accepts explicit `postgres_port`, `openbao_port` and protected `recovery_file`. It retains host memory and port preflight. Inspect with `control-plane.status` and `control-plane.doctor`; reconverge existing configuration through `control-plane.repair`; stop owned resources through `control-plane.stop` without deleting persistent data.
+`baseharbor.platform.local.up` accepts explicit `postgres_port`, `openbao_port` and protected `recovery_file`. It retains host memory and port preflight. Inspect with `baseharbor.platform.local.status` and `baseharbor.platform.local.doctor`; reconverge existing configuration through `baseharbor.platform.local.repair`; stop owned resources through `baseharbor.platform.local.down` without deleting persistent data.
 
-`openbao.bootstrap`, `openbao.unseal` and `openbao.rotate` use a protected recovery-file reference, never a key/token in tool arguments. `openbao.status` reports initialization, seal and manager readiness only.
+`baseharbor.platform.secrets.bootstrap`, `baseharbor.platform.secrets.unseal` and `baseharbor.platform.secrets.rotate` use a protected recovery-file reference, never a key/token in tool arguments. `baseharbor.platform.secrets.status` reports initialization, seal and manager readiness only.
 
-Destruction is separate: `control-plane.destroy` requires explicit approval and refuses active application-owned bindings. `installation.destroy` authorizes every discovered registered deployment before any cleanup and requires explicit approval; it preserves external application source/data. Review the full intended scope before invoking it.
+Destruction is separate: `baseharbor.platform.local.destroy` requires explicit approval and refuses active application-owned bindings. `baseharbor.platform.destroy` authorizes every discovered registered deployment before any cleanup and requires explicit approval; it preserves external application source/data. Review the full intended scope before invoking it.
 
 ## Test an external provider
 

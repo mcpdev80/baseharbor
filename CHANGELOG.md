@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The CLI and JSON output use the grouped command paths. MCP tools and Machine HTTP operation names use the corresponding namespaces. Update integrations to the names advertised by discovery.
+- The CLI and JSON output use the grouped command paths. MCP tools, Machine HTTP operation names and the published read-model schemas use the corresponding namespaces. Update integrations to the names advertised by discovery.
 
 ### Added
 
