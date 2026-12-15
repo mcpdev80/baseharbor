@@ -368,7 +368,7 @@ func seedOwnerlessOrphanWithSource(t *testing.T, target, deploymentID string) st
 
 // TestTargetDeleteHealPathReachesRecordWithOwnerRestored proves the documented
 // recovery prerequisites actually allow the normal (healed) path to reach the
-// record, execute `baha app destroy`, and remove it. This runs the real
+// record, execute `baha app setup destroy`, and remove it. This runs the real
 // app-destroy lifecycle's ownership-verified cleanup + record removal against
 // the Core-owner-restored Target, so the advertised healing path is executed,
 // not merely asserted to be reachable. The Core and source fixtures are
@@ -377,7 +377,7 @@ func TestTargetDeleteHealPathReachesRecordWithOwnerRestored(t *testing.T) {
 	target := configureTestTarget(t) // registers the authoritative Core owner
 
 	// Seed a real deployment record with a real, available source directory via
-	// registerTestDeployment (the same seam `baha app apply` uses). The record
+	// registerTestDeployment (the same seam `baha app up` uses). The record
 	// identity is the shared testDeploymentID with matching directory name, so
 	// it is a genuine collectable orphan (decode-uuid == folder name) whose
 	// source resolves on disk.
@@ -387,7 +387,7 @@ func TestTargetDeleteHealPathReachesRecordWithOwnerRestored(t *testing.T) {
 
 	// The record is loadable once its Core owner is present and its source is
 	// available: this is the documented heal, via ListDeployments (the path
-	// `baha app destroy` exercises).
+	// `baha app setup destroy` exercises).
 	records, err := deployment.ListDeployments(target.Name)
 	if err != nil {
 		t.Fatalf("record not reachable after owner restored: %v", err)
@@ -405,7 +405,7 @@ func TestTargetDeleteHealPathReachesRecordWithOwnerRestored(t *testing.T) {
 	// Execute the app-destroy lifecycle's ownership-verified cleanup + record
 	// removal. removeApplicationState verifies the application state is gone and
 	// then deletes the deployment record (app_destroy_lifecycle.go:570-603) —
-	// exactly the "baha app destroy removes the record after verified
+	// exactly the "baha app setup destroy removes the record after verified
 	// destruction" the recovery text promises. A simple non-secret manifest
 	// needs no live runtime, so no containers or engines are touched.
 	store := application.Store{Root: filepath.Join(t.TempDir(), "apps"), Namespace: target.Name}

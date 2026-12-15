@@ -107,7 +107,7 @@ func TestW287DestroyAfterFailedApplyReturnsZero(t *testing.T) {
 	ack := &application.ProviderChangeConsent{PlanID: plan.Scope.PlanID, First: true, Second: true, DeleteData: true}
 	destroyCtx := withProviderChangeConsent(testOperatorContext(context.Background()), ack)
 	var out bytes.Buffer
-	derr := runWithIOAsTestOperator(destroyCtx, []string{"app", "destroy", "--yes", "--full-reset", "--json"}, &out, &out)
+	derr := runWithIOAsTestOperator(destroyCtx, []string{"app", "setup", "destroy", "--yes", "--json"}, &out, &out)
 	if derr != nil {
 		t.Fatalf("destroy of failed-apply application must return rc=0, got: %v\noutput:\n%s", derr, out.String())
 	}
@@ -159,12 +159,12 @@ func TestW287DestroyFailedApplyIdempotent(t *testing.T) {
 	ack := &application.ProviderChangeConsent{PlanID: plan.Scope.PlanID, First: true, Second: true, DeleteData: true}
 	destroyCtx := withProviderChangeConsent(testOperatorContext(context.Background()), ack)
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(destroyCtx, []string{"app", "destroy", "--yes", "--full-reset"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(destroyCtx, []string{"app", "setup", "destroy", "--yes"}, &out, &out); err != nil {
 		t.Fatalf("first failed-apply destroy: %v", err)
 	}
 	// Second destroy: record is gone, so the never-delivered/absent path retires with rc=0.
 	out.Reset()
-	if err := runWithIOAsTestOperator(testOperatorContext(context.Background()), []string{"app", "destroy", "--yes"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(testOperatorContext(context.Background()), []string{"app", "setup", "destroy", "--yes"}, &out, &out); err != nil {
 		t.Fatalf("second failed-apply destroy must return rc=0, got: %v", err)
 	}
 }

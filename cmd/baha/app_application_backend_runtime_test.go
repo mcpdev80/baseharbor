@@ -51,7 +51,7 @@ func TestSelectiveApplicationBackendIntentInitializesFromActualCLI(t *testing.T)
 			for _, enabled := range []bool{true, false, true} {
 				writeApplicationBackendIntent(t, service, enabled)
 				var output bytes.Buffer
-				if err := runWithIOAsTestOperator(machineNoninteractiveContext(context.Background()), []string{"app", "init", "--quick", "--json"}, &output, &output); err != nil {
+				if err := runWithIOAsTestOperator(machineNoninteractiveContext(context.Background()), []string{"app", "setup", "init", "--quick", "--json"}, &output, &output); err != nil {
 					t.Fatalf("actual CLI initialization for backend=%s enabled=%t: %v\n%s", service, enabled, err, output.String())
 				}
 			}
@@ -100,7 +100,7 @@ func qualifyApplicationBackendLifecycle(t *testing.T, service string) {
 	// there is no application UID yet to bind the local runtime grant to. Use
 	// the explicit test operator only for this bootstrap boundary; subsequent
 	// lifecycle operations retain the Coreless local-runtime grant path.
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "--quick", "--json"}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--quick", "--json"}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("initialize application backend: %v", err)
 	}
 	t.Cleanup(func() {
@@ -236,7 +236,7 @@ func applySelectiveBackendIntentWithLocalGrant(t *testing.T, ctx context.Context
 		applyCtx = withProviderChangeConsent(applyCtx, &application.ProviderChangeConsent{PlanID: impact.PlanID, First: true, Second: true})
 	}
 	var output bytes.Buffer
-	if err := runWithIO(applyCtx, []string{"app", "apply", "--skip-memory-preflight"}, &output, &output); err != nil {
+	if err := runWithIO(applyCtx, []string{"app", "up", "--skip-memory-preflight"}, &output, &output); err != nil {
 		t.Logf("Coreless local grant failed application backend plan: complete=%t changes=%+v", plan.ProviderPlan.Complete, plan.ProviderPlan.Changes)
 		t.Fatalf("apply application backend with local runtime grant: %v\n%s", err, output.String())
 	}

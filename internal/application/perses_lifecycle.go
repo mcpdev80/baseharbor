@@ -75,7 +75,7 @@ type PersesLifecyclePlan struct {
 	// writes ManifestAfter back to the repository manifest and reconciles.
 	ManifestAfter Manifest
 	// RequiresReconcile reports that the repository manifest was changed and the
-	// existing 'baha app apply' reconciliation must run to converge runtime.
+	// existing 'baha app up' reconciliation must run to converge runtime.
 	RequiresReconcile bool
 	// BackendPreserved reports that the plan never removes a backend data owner
 	// (Prometheus, Loki, Tempo); it is always true for every plan this adapter

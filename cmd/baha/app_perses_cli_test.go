@@ -66,7 +66,7 @@ type persesStatusReport struct {
 func runPersesStatusCommand(t *testing.T, ctx context.Context) persesStatusReport {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	err := runWithIOAsTestOperator(ctx, []string{"status", "--json"}, &out, &errOut)
+	err := runWithIOAsTestOperator(ctx, []string{"app", "status", "--json"}, &out, &errOut)
 	if err != nil && !strings.Contains(err.Error(), "container runtime orchestration not found") {
 		t.Fatalf("baha status --json failed: %v\nstdout: %s\nstderr: %s", err, out.String(), errOut.String())
 	}

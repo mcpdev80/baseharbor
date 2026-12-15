@@ -66,7 +66,7 @@ func publicApplicationAccessURLs(address string, state exposure.State) []string 
 // appURLsCommand is the guided URL surface (card 0428-063): it lists exactly
 // the actual app URLs and bound app/shared-service GUI URLs the status read
 // view already renders, with the verified/unknown accessibility of each. It
-// is the explicit app-namespace successor surface of `baha open`: the app-bound
+// is the explicit app-namespace successor surface of `baha app open`: the app-bound
 // endpoints over verified deployment state plus the GUI surfaces; nothing
 // unrelated is listed and no URL is ever invented. Authorization (app.urls)
 // runs fail-closed before any listing. -c filters the listing to named
@@ -76,7 +76,7 @@ func appURLsCommand(store application.Store) *cli.Command {
 		Name:    "urls",
 		Summary: "List verified application and service GUI URLs with their accessibility",
 		Usage:   "baha app urls [NAME] [-c NAME]... [--print] [--json] [-e ENV|--environment ENV]",
-		Long:    "Lists the application's own URLs and the GUI URLs of its bound app/shared services from the same secret-safe read view 'baha app status' renders. Every entry carries verified or unverified accessibility; nothing is guessed, invented or opened. --print emits only the verified URLs (scriptable), --json emits the structured list. -c filters to named components or bound services and fails closed on an unknown name. This surface is presentation-only: typed clients inspect app status instead. Opening the primary endpoint in the system browser remains 'baha open'.",
+		Long:    "Lists the application's own URLs and the GUI URLs of its bound app/shared services from the same secret-safe read view 'baha app status' renders. Every entry carries verified or unverified accessibility; nothing is guessed, invented or opened. --print emits only the verified URLs (scriptable), --json emits the structured list. -c filters to named components or bound services and fails closed on an unknown name. This surface is presentation-only: typed clients inspect app status instead. Opening the primary endpoint in the system browser remains 'baha app open'.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "app urls")
 			if err != nil {

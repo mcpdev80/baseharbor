@@ -143,7 +143,7 @@ ist weiter offen.
 `control-plane.stop` akzeptiert `target` und optional `provider_change_consent`
 mit derselben aktuellen Bereichsplan-ID und unabhängigen Bestätigungsstufen wie
 andere Provider-Änderungen. Allgemeine Freigabe und `--yes` ersetzen diese nicht.
-Das lokale `baha down --json` im Core-Modus und die MCP-Operation nutzen dieselbe
+Das lokale `baha platform local down --json` im Core-Modus und die MCP-Operation nutzen dieselbe
 PostgreSQL-/OpenBao-Stop-Autorität und das typisierte Ergebnis: `target`, `state`,
 `runtime` und `provider_change_result`. Andere Provider, Workloads und Verbindungen
 bleiben angefordert und laufend. Die native Prüfung kontrolliert ausgewählte

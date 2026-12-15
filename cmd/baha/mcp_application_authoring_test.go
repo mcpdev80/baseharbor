@@ -53,7 +53,7 @@ func TestMCPAuthoringAssignsCanonicalIdentityWithoutClientID(t *testing.T) {
 					t.Fatal("machine output differs from existing canonical owner")
 				}
 				before, _ := os.ReadFile(created.Manifest)
-				repeated, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.adopt", Arguments: args})
+				repeated, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup.init", Arguments: args})
 				if err != nil || !repeated.IsError {
 					t.Fatal("existing authored source overwritten")
 				}
@@ -68,7 +68,7 @@ func TestMCPAuthoringAssignsCanonicalIdentityWithoutClientID(t *testing.T) {
 				if err != nil || !found || record.Source.Manifest != created.Manifest {
 					t.Fatal("machine-generated identity was not durably registered")
 				}
-				repeated, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.create", Arguments: args})
+				repeated, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup.register", Arguments: args})
 				if err != nil || !repeated.IsError {
 					t.Fatal("repeated creation allocated a second owner for the same app")
 				}
@@ -189,7 +189,7 @@ func TestMCPAuthoringWorkloadComposeIsOptional(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := map[string]any{"repository": root, "intent": map[string]any{"Version": 1, "Name": "coreless", "Environment": "dev", "Workload": map[string]any{"Components": []string{"api"}}}}
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.adopt", Arguments: args})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup.init", Arguments: args})
 	if err != nil || result.IsError {
 		failure, _ := json.Marshal(result)
 		t.Fatalf("valid intent without Compose rejected: %v %s", err, failure)
@@ -212,7 +212,7 @@ func TestMCPAuthoringSchemaStillRejectsMissingRequiredField(t *testing.T) {
 	}
 	before, _ := os.ReadDir(root)
 	args := map[string]any{"repository": root, "intent": map[string]any{"Version": 1, "Environment": "dev", "Workload": map[string]any{"Components": []string{"api"}}}}
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.adopt", Arguments: args})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup.init", Arguments: args})
 	if err != nil || !result.IsError {
 		t.Fatalf("missing required field Name accepted: %+v", result)
 	}

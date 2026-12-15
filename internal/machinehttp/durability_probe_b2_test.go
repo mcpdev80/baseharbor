@@ -32,7 +32,7 @@ func TestReviewProbeCompleteJSONWithoutFinalNewlineFailsClosed(t *testing.T) {
 		StartedAt   *time.Time             `json:"started_at,omitempty"`
 	}{
 		ExecutionID: "complete-exec",
-		OperationID: "status",
+		OperationID: "app.status",
 		State:       machine.ExecutionRunning,
 	})
 	if err != nil {
@@ -48,7 +48,7 @@ func TestReviewProbeCompleteJSONWithoutFinalNewlineFailsClosed(t *testing.T) {
 		State       machine.ExecutionState `json:"state"`
 	}{
 		ExecutionID: "complete-exec",
-		OperationID: "status",
+		OperationID: "app.status",
 		State:       machine.ExecutionPending,
 	})
 	if err != nil {

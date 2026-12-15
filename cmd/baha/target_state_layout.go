@@ -51,7 +51,7 @@ func resolveTargetBelowStateRoot(ctx context.Context, cfg deployment.Config, sta
 		// through an organization default or the builtin fallback.
 		return deployment.ResolvedTarget{}, machine.NewError(machine.ErrorNotFound,
 			fmt.Sprintf("activated target %q no longer exists", persisted),
-			"Run baha target deactivate and choose an existing target.", false)
+			"Run baha context clear and choose an existing target.", false)
 	}
 	if configured {
 		// A dedicated state root never consults foreign registrations: an
@@ -97,7 +97,7 @@ func resolveTargetBelowStateRootFallback(cfg deployment.Config, selected string)
 		sort.Strings(choices)
 		return deployment.ResolvedTarget{}, machine.NewError(machine.ErrorConflict,
 			fmt.Sprintf("multiple deployment targets configured; choose one of: %s", strings.Join(choices, ", ")),
-			"Run baha target activate NAME below the state root, or set BASEHARBOR_TARGET=NAME for this command. Use baha target list to inspect available targets.", false)
+			"Run baha context use NAME below the state root, or set BASEHARBOR_TARGET=NAME for this command. Use baha target list to inspect available targets.", false)
 	}
 	return cfg.ResolveTarget(selected, "")
 }

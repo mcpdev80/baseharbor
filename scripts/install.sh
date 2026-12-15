@@ -72,5 +72,5 @@ if [ -f "$tmp/extract/baha.1" ]; then
 fi
 
 printf 'Installed BaseHarbor to %s\n' "$INSTALL_DIR/baha"
-"$INSTALL_DIR/baha" version
-printf 'To uninstall later: run "baha destroy --all" first, then remove %s\n' "$INSTALL_DIR/baha"
+"$INSTALL_DIR/baha" system version
+printf 'To uninstall later: run "baha platform destroy" first, then remove %s\n' "$INSTALL_DIR/baha"

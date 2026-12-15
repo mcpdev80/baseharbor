@@ -4,24 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-
-	"github.com/mcpdev80/baseharbor/internal/application"
-	"github.com/mcpdev80/baseharbor/internal/cli"
 )
-
-func rootStatusCommand(store application.Store) *cli.Command {
-	return &cli.Command{
-		Name:    "status",
-		Summary: "Show application status in a repository, otherwise control-plane status",
-		Usage:   "baha status [-o json|--output json]",
-		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
-			if inApplicationRepository() {
-				return appStatusCommandWithTLS(store).Run(ctx, args, out, errOut)
-			}
-			return controlPlaneStatusCLI(ctx, args, out)
-		},
-	}
-}
 
 func controlPlaneStatusCLI(ctx context.Context, args []string, out io.Writer) error {
 	filtered, format, err := parseReadOutputArgs(args, "status")

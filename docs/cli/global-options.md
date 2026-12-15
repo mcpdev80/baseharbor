@@ -5,11 +5,11 @@ These options are processed before command dispatch.
 | Option | Meaning |
 | --- | --- |
 | `--target NAME` / `--target=NAME` | Override Target resolution |
-| `-q`, `--quiet`, `--silent` | Concise output |
+| `-q`, `--quiet` | Concise output |
 | `-v`, `--verbose` | Diagnostic output |
 | `--no-color` | Disable color |
 | `--plain` | Plain output |
-| `--no-input`, `--non-interactive` | Never prompt for user input |
+| `--no-input` | Never prompt for user input |
 | `--version` | Show BaseHarbor version |
 
 `--quiet` and `--verbose` are mutually exclusive.

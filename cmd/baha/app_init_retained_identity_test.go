@@ -55,15 +55,15 @@ func TestRepositoryReinitializationReusesActualIdentityOwners(t *testing.T) {
 				t.Fatal("fixture deployment unavailable", err)
 			}
 			if mode == "deterministic" || mode == "conflicting-owners" {
-				err = runWithIOAsTestOperator(context.Background(), []string{"app", "init", "demo", "--sql", "--workload-component", "api", "--workload-source", "compose:compose.yaml"}, &bytes.Buffer{}, &bytes.Buffer{})
+				err = runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "demo", "--sql", "--workload-component", "api", "--workload-source", "compose:compose.yaml"}, &bytes.Buffer{}, &bytes.Buffer{})
 			} else if strings.HasPrefix(mode, "quick") {
-				args := []string{"app", "init", "--quick", "--no-input"}
+				args := []string{"app", "setup", "init", "--quick", "--no-input"}
 				if mode == "quick-json" {
 					args = append(args, "--json")
 				}
 				err = runWithIOAsTestOperator(context.Background(), args, &bytes.Buffer{}, &bytes.Buffer{})
 			} else {
-				err = runWithIOAsTestOperator(context.Background(), []string{"app", "init", "--quick", "--no-input"}, &bytes.Buffer{}, &bytes.Buffer{})
+				err = runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "--quick", "--no-input"}, &bytes.Buffer{}, &bytes.Buffer{})
 			}
 			if mode == "conflicting-owners" {
 				if err == nil || !strings.Contains(err.Error(), "conflicting application IDs") {

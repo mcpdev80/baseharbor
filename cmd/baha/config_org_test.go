@@ -103,7 +103,7 @@ func TestOrganizationCLIJSONAndMCPShareEffectiveResolution(t *testing.T) {
 	t.Cleanup(func() { _ = clientSession.Close() })
 
 	result, err := clientSession.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{
-		Name:      "baseharbor.organization.inspect",
+		Name:      "baseharbor.platform.organization.inspect",
 		Arguments: map[string]any{"environment": "dev"},
 	})
 	if err != nil {
@@ -179,7 +179,7 @@ func TestOrganizationCheckDoesNotReplaceAndUpdateRequiresApproval(t *testing.T) 
 	write("parity-next")
 
 	out.Reset()
-	if err := runWithIOAsTestOperator(context.Background(), []string{"config", "organization", "check", "-o", "json"}, &out, &bytes.Buffer{}); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"platform", "organization", "check", "-o", "json"}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	var check organizationCheckView
@@ -198,11 +198,11 @@ func TestOrganizationCheckDoesNotReplaceAndUpdateRequiresApproval(t *testing.T) 
 		t.Fatalf("check silently replaced active config: %+v", active.Config)
 	}
 
-	if err := runWithIOAsTestOperator(context.Background(), []string{"config", "organization", "update"}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"platform", "organization", "update"}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
 		t.Fatal("organization update must require explicit --yes")
 	}
 	out.Reset()
-	if err := runWithIOAsTestOperator(context.Background(), []string{"config", "organization", "update", "--yes", "-o", "json"}, &out, &bytes.Buffer{}); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"platform", "organization", "update", "--yes", "-o", "json"}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	active, err = orgconfig.LoadActive()

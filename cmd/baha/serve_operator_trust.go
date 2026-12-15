@@ -13,8 +13,8 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 )
 
-// resolveServeOperatorOIDCTrustFile gives `baha serve` the same managed operator
-// CA trust `baha login` already applies, so a managed Keycloak issuer verifies
+// resolveServeOperatorOIDCTrustFile gives `baha platform local serve` the same managed operator
+// CA trust `baha access login` already applies, so a managed Keycloak issuer verifies
 // without OS system-trust surgery.
 //
 // Resolution keeps the documented precedence: an explicit

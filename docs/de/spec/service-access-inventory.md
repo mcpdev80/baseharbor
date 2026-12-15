@@ -8,7 +8,7 @@ Dieses Inventar erfasst die tatsächliche verwaltete Netzwerkservice-Grenze hint
 
 • Umwelt • Zugang für Menschen/Entwickler • Arbeitsbelastung/Dienstleistung
 | --- | --- | --- | --- |
-Der lokale/loopback-Zugriff ist Null-Zeremonie und nein `baha login` wird benötigt. native Anmeldeinformationen oder automatisch projizierte Service-Bindungen; mTLS bleibt dort verfügbar, wo die Laufzeit bereits verwendet wird.
+Der lokale/loopback-Zugriff ist Null-Zeremonie und nein `baha access login` wird benötigt. native Anmeldeinformationen oder automatisch projizierte Service-Bindungen; mTLS bleibt dort verfügbar, wo die Laufzeit bereits verwendet wird.
 Test-Voraussetzungen für BaseHarbor-Anwendungsoperationen erfordern einen authentifizierten OIDC-Operator für Ziel/Umwelt; Management-UIs bleiben standardmäßig eingeschränkt/nicht öffentlich , geschützte generierte Anmeldeinformationen, mTLS oder ein anderer konfigurierter Service-Access-Mechanismus .
 Die Anwendung von BaseHarbor erfordert einen authentifizierten OIDC-Operator für Ziel/Umwelt; kein anonymer Management/Beobachtbarkeitszugriff ist obligatorisch; native Authentizität, mTLS, Scoped Token oder ein konfigurierter externer Adapter können die Richtlinien erfüllen.
 

@@ -82,10 +82,10 @@ class CIConsumptionExamples(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("fixture-secret-must-not-be-printed", result.stdout + result.stderr)
         calls = log.read_text().splitlines()
-        self.assertTrue(any("up --control-plane-only --yes" in call for call in calls))
-        self.assertTrue(any("app secret set API_KEY --stdin" in call for call in calls))
-        self.assertTrue(any("up --environment dev --yes" in call for call in calls))
-        self.assertTrue(any("app creds postgres -o json" in call for call in calls))
+        self.assertTrue(any("platform local up --yes" in call for call in calls))
+        self.assertTrue(any("app data secrets set API_KEY --stdin" in call for call in calls))
+        self.assertTrue(any("app up --environment dev --yes" in call for call in calls))
+        self.assertTrue(any("app data services postgres -o json" in call for call in calls))
 
     def test_json_outputs_are_parseable(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

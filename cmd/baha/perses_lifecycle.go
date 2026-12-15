@@ -25,7 +25,7 @@ import (
 //   - enable/disable edit the repository manifest services.perses field and then
 //     converge runtime: machine transports (MCP stdio, HTTP/remote) run the
 //     shared apply lifecycle immediately; the direct human CLI defers the
-//     convergence to a later 'baha app apply' and prints the actionable
+//     convergence to a later 'baha app up' and prints the actionable
 //     deferred-apply notice (the repository manifest is the source of truth).
 //   - status reports the Perses surface and the applied alert evaluator's live
 //     rule-health verdict.
@@ -56,7 +56,7 @@ func persesEnableCommand(store application.Store) *cli.Command {
 		Name:    "enable",
 		Summary: "Select the optional Perses management-ui surface",
 		Usage:   "baha app perses enable [NAME] [--json]",
-		Long:    "Selects the optional Perses realization of the observability management-ui surface by setting services.perses in the repository manifest. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app apply' and reports the deferred action. Fail-closed: requires a verified application owner and the observability management-ui surface with managed Prometheus metrics sources.",
+		Long:    "Selects the optional Perses realization of the observability management-ui surface by setting services.perses in the repository manifest. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app up' and reports the deferred action. Fail-closed: requires a verified application owner and the observability management-ui surface with managed Prometheus metrics sources.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return runPersesLifecycleCommand(ctx, store, args, out, errOut, application.PersesLifecycleEnable, true)
 		},
@@ -68,7 +68,7 @@ func persesDisableCommand(store application.Store) *cli.Command {
 		Name:    "disable",
 		Summary: "Deselect the optional Perses management-ui surface",
 		Usage:   "baha app perses disable [NAME] [--json]",
-		Long:    "Deselects the optional Perses realization of the observability management-ui surface by clearing services.perses in the repository manifest. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app apply' and reports the deferred action. The backend observability surface (Prometheus) is preserved. Reports not_configured.",
+		Long:    "Deselects the optional Perses realization of the observability management-ui surface by clearing services.perses in the repository manifest. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app up' and reports the deferred action. The backend observability surface (Prometheus) is preserved. Reports not_configured.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return runPersesLifecycleCommand(ctx, store, args, out, errOut, application.PersesLifecycleDisable, false)
 		},
@@ -111,7 +111,7 @@ func persesRemoveCommand(store application.Store) *cli.Command {
 		Name:    "remove",
 		Summary: "Ownership-safe retirement of the owned Perses surface",
 		Usage:   "baha app perses remove [NAME] [--json]",
-		Long:    "Disables the optional Perses surface and retires only the BaseHarbor-owned Perses runtime resources. Prometheus, Loki, Tempo and foreign data are preserved and never removed. Fail-closed: requires a verified application owner. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app apply' and reports the deferred action. This operation converges the manifest and ownership-safe removal plan.",
+		Long:    "Disables the optional Perses surface and retires only the BaseHarbor-owned Perses runtime resources. Prometheus, Loki, Tempo and foreign data are preserved and never removed. Fail-closed: requires a verified application owner. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app up' and reports the deferred action. This operation converges the manifest and ownership-safe removal plan.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return runPersesLifecycleCommand(ctx, store, args, out, errOut, application.PersesLifecycleRemove, false)
 		},
@@ -132,7 +132,7 @@ type persesLifecycleResult struct {
 	DeferredAction    string `json:"deferred_action,omitempty"`
 }
 
-const persesDeferredApplyNotice = "Converging runtime deferred: run 'baha app apply' to reconcile the changed manifest."
+const persesDeferredApplyNotice = "Converging runtime deferred: run 'baha app up' to reconcile the changed manifest."
 
 type persesStatusResult struct {
 	State   string `json:"state"`
@@ -152,7 +152,7 @@ type persesStatusResult struct {
 }
 
 // persesDirectCLIApplyDeferred reports whether the shared apply lifecycle after
-// a manifest change is deferred to a later human 'baha app apply'. Only the
+// a manifest change is deferred to a later human 'baha app up'. Only the
 // direct human CLI invocation ("cli") defers; it must print the actionable
 // deferred-apply notice. MCP stdio, HTTP, remote and every other machine
 // transport leave this false and run the shared apply lifecycle immediately,

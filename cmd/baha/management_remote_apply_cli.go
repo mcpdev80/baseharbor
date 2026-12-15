@@ -42,7 +42,7 @@ func bindRemoteApplyConsent(ctx context.Context, payload json.RawMessage) (json.
 }
 
 func remoteApplicationApplyCLI(ctx context.Context, target deployment.ResolvedTarget, args []string, out, errOut io.Writer) error {
-	args, format, err := parseReadOutputArgs(args, "app apply")
+	args, format, err := parseReadOutputArgs(args, "app up")
 	if err != nil {
 		return err
 	}
@@ -51,7 +51,7 @@ func remoteApplicationApplyCLI(ctx context.Context, target deployment.ResolvedTa
 	}
 	var filtered []string
 	for _, arg := range args {
-		if arg == "--yes" || arg == "-y" {
+		if arg == "--yes" {
 			ctx = withAssumeYes(ctx, true)
 		} else {
 			filtered = append(filtered, arg)
@@ -232,7 +232,7 @@ func remoteChallengeCandidateDigest(next string) string {
 
 func presentRemoteDeploymentCancellation(out io.Writer, cause error) error {
 	fmt.Fprintln(out, "Deployment cancelled; no rollout was started.")
-	fmt.Fprintln(out, "To try again, run baha up from this application's repository.")
+	fmt.Fprintln(out, "To try again, run baha app up from this application's repository.")
 	return cli.Presented(cause)
 }
 

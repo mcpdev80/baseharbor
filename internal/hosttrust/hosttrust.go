@@ -469,7 +469,7 @@ type systemBackend struct {
 
 func DetectSystemBackend() (Backend, error) {
 	if runtime.GOOS != "linux" {
-		return nil, fmt.Errorf("automatic host trust installation is not supported on %s; use 'baha trust export' and install the public CA with the platform trust tooling", runtime.GOOS)
+		return nil, fmt.Errorf("automatic host trust installation is not supported on %s; use 'baha system trust export' and install the public CA with the platform trust tooling", runtime.GOOS)
 	}
 	if path, err := exec.LookPath("update-ca-certificates"); err == nil && path != "" {
 		return &systemBackend{
@@ -483,7 +483,7 @@ func DetectSystemBackend() (Backend, error) {
 			extension: ".pem", refreshCmd: []string{"update-ca-trust", "extract"},
 		}, nil
 	}
-	return nil, errors.New("no supported Linux system trust updater found; use 'baha trust export' and install the public CA manually")
+	return nil, errors.New("no supported Linux system trust updater found; use 'baha system trust export' and install the public CA manually")
 }
 
 var resolveBackend = backendByName

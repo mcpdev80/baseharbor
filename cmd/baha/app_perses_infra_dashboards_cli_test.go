@@ -41,7 +41,7 @@ type persesInfraStatusReport struct {
 func runPersesInfraStatusCommand(t *testing.T, ctx context.Context) persesInfraStatusReport {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	err := runWithIO(ctx, []string{"status", "--json"}, &out, &errOut)
+	err := runWithIO(ctx, []string{"app", "status", "--json"}, &out, &errOut)
 	if err != nil && !strings.Contains(err.Error(), "container runtime orchestration not found") {
 		t.Fatalf("baha status --json failed: %v\nstdout: %s\nstderr: %s", err, out.String(), errOut.String())
 	}

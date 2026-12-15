@@ -16,7 +16,7 @@ func openBaoCommand() *cli.Command {
 	command := &cli.Command{
 		Name:    "openbao",
 		Summary: "Bootstrap and operate the BaseHarbor OpenBao trust plane",
-		Usage:   "baha openbao <command> [options]",
+		Usage:   "baha platform secrets <command> [options]",
 		Long:    "Manages the bundled OpenBao HA trust plane. Bootstrap, unseal and rotation are explicit security-sensitive operations; secret material is never printed by these commands.",
 	}
 	command.Children = []*cli.Command{
@@ -32,7 +32,7 @@ func openBaoStatusCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "status",
 		Summary: "Show OpenBao initialization, seal and manager-auth state",
-		Usage:   "baha openbao status",
+		Usage:   "baha platform secrets status",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "openbao status")
 			if err != nil {
@@ -40,7 +40,7 @@ func openBaoStatusCommand() *cli.Command {
 			}
 			args = filtered
 			if len(args) != 0 {
-				return usageError("baha openbao status does not accept arguments", "Run 'baha openbao status --help' for usage.")
+				return usageError("baha platform secrets status does not accept arguments", "Run 'baha platform secrets status --help' for usage.")
 			}
 			checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
@@ -82,7 +82,7 @@ func openBaoBootstrapCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "bootstrap",
 		Summary: "Initialize OpenBao and establish the BaseHarbor manager identity",
-		Usage:   "baha openbao bootstrap --recovery-file PATH",
+		Usage:   "baha platform secrets bootstrap --recovery-file PATH",
 		Long:    "Initializes the bundled single-node OpenBao instance with one Shamir key share, stores only the unseal material in the explicitly selected owner-only recovery file, configures the baseharbor KV v2 mount and a restricted manager AppRole, verifies that identity, and revokes the initial root token. The recovery file must be outside .baseharbor state.\n\nOptions:\n  --recovery-file PATH  Required destination for OpenBao unseal recovery material",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "openbao bootstrap")
@@ -138,7 +138,7 @@ func openBaoUnsealCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "unseal",
 		Summary: "Unseal OpenBao from an operator-held recovery file",
-		Usage:   "baha openbao unseal --recovery-file PATH",
+		Usage:   "baha platform secrets unseal --recovery-file PATH",
 		Long:    "Reads owner-only recovery material from the explicitly supplied file and sends the unseal key to OpenBao over stdin. The key is never printed or placed in the host command argument list.\n\nOptions:\n  --recovery-file PATH  Required owner-only OpenBao recovery file",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "openbao unseal")
@@ -173,7 +173,7 @@ func openBaoRotateCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "rotate",
 		Summary: "Rotate OpenBao/control-plane credentials and managed service PKI",
-		Usage:   "baha openbao rotate --recovery-file PATH",
+		Usage:   "baha platform secrets rotate --recovery-file PATH",
 		Long:    "Rotates the restricted OpenBao manager AppRole credential, PostgreSQL control-plane administration/replication/OpenBao-storage credentials, and the managed service CA. Replacement credentials and trust are verified before previous material is retired. Secret values are never printed.\n\nOptions:\n  --recovery-file PATH  Required owner-only OpenBao recovery file used if a rolling member restart requires unseal",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "openbao rotate")
@@ -232,18 +232,18 @@ func parseRecoveryFileArg(command string, args []string) (string, error) {
 		switch {
 		case arg == "--recovery-file":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return "", usageError("--recovery-file requires PATH", "Example: baha openbao "+command+" --recovery-file /secure/openbao-recovery.json")
+				return "", usageError("--recovery-file requires PATH", "Example: baha platform secrets "+command+" --recovery-file /secure/openbao-recovery.json")
 			}
 			i++
 			path = args[i]
 		case strings.HasPrefix(arg, "--recovery-file="):
 			path = strings.TrimPrefix(arg, "--recovery-file=")
 		default:
-			return "", usageError("unknown argument "+arg, "Run 'baha openbao "+command+" --help' for usage.")
+			return "", usageError("unknown argument "+arg, "Run 'baha platform secrets "+command+" --help' for usage.")
 		}
 	}
 	if strings.TrimSpace(path) == "" {
-		return "", usageError("baha openbao "+command+" requires --recovery-file PATH", "The recovery file must be stored outside .baseharbor state.")
+		return "", usageError("baha platform secrets "+command+" requires --recovery-file PATH", "The recovery file must be stored outside .baseharbor state.")
 	}
 	return path, nil
 }

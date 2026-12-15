@@ -143,7 +143,7 @@ func diagnoseDevelopmentGatewayVerification(err error) error {
 	}
 	for _, code := range []string{"502", "503", "504"} {
 		if strings.Contains(err.Error(), "HTTP "+code) {
-			return fmt.Errorf("development application upstream is unavailable (HTTP %s): check the selected Target, the workload listener against exposure.http.port, and gateway network connectivity; retry baha status and baha doctor", code)
+			return fmt.Errorf("development application upstream is unavailable (HTTP %s): check the selected Target, the workload listener against exposure.http.port, and gateway network connectivity; retry baha app status and baha app doctor", code)
 		}
 	}
 	return fmt.Errorf("verify development gateway upstream: %w", err)

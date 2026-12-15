@@ -32,8 +32,8 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/tenancy"
 )
 
-// The regressions below exercise the production read path that `baha node list`
-// and `baha node status` actually take in the field: local node registration ->
+// The regressions below exercise the production read path that `baha platform node list`
+// and `baha platform node status` actually take in the field: local node registration ->
 // requestNodeLifecycle -> the real Core lifecycle status handler
 // (internal/targetenrollment HTTPHandler over a NodeLifecycleStore) ->
 // classifyNodeTrust -> the rendered CLI output. No test helper reimplements the
@@ -196,7 +196,7 @@ func (a *nodeCoreAuthority) setError(err error) {
 }
 
 // nodeCoreFixture wires the real Core enrollment HTTP surface in-process and
-// leaves behind the CLI state a real `baha node add` produces: node registration
+// leaves behind the CLI state a real `baha platform node add` produces: node registration
 // file, operator session and deployment config with a connector access entry.
 func nodeCoreFixture(t *testing.T, initial targetenrollment.NodeStatus) *nodeCoreAuthority {
 	t.Helper()
@@ -344,7 +344,7 @@ func nodeServerCertificate(t *testing.T, issuer *serviceaccess.LocalIssuer, host
 }
 
 // requestNodeGrantThroughProductionAddPath obtains a bootstrap authorization
-// through requestNodeAuthorization, the exact HTTP call `baha node add` makes in
+// through requestNodeAuthorization, the exact HTTP call `baha platform node add` makes in
 // production. A nil authority uses the CLI's default grant lifetime.
 func requestNodeGrantThroughProductionAddPath(t *testing.T, authority *nodeCoreAuthority) targetenrollment.Bootstrap {
 	t.Helper()
@@ -401,7 +401,7 @@ func nodeRedeemGrant(t *testing.T, authority *nodeCoreAuthority, bootstrap targe
 	}
 }
 
-// nodeCoreFixtureWithGrant leaves the CLI state `baha node add` produces after a
+// nodeCoreFixtureWithGrant leaves the CLI state `baha platform node add` produces after a
 // successful grant issuance: the local record carries the Core grant expiry and
 // Core's enrollment row is still unredeemed (no certificate at all).
 func nodeCoreFixtureWithGrant(t *testing.T, grantExpiry time.Time) *nodeCoreAuthority {
@@ -446,7 +446,7 @@ func readNodeRecordRaw(t *testing.T, target string) map[string]any {
 
 // TestNodeListStateTableDrivesProductionRedemptionPath is the load-bearing
 // regression for the trust state: every case drives the production path in the
-// same shape `baha node connect` and `baha node list` take in the field — a
+// same shape `baha platform node connect` and `baha platform node list` take in the field — a
 // grant Core really issued, a CSR Core really redeems through
 // Authority.Enroll -> RecordIssued, then the CLI's own lifecycle read,
 // classification and rendered output. No case presets a state label.

@@ -19,14 +19,14 @@ import (
 // first create, and never leaks the ID into the authored, versioned baseharbor.yaml
 // or into normal machine output. The ID stays system-owned and Target-local per
 // docs/spec/application-contract-v1.md §Stable identity. Tests drive the real
-// CLI entry point (baha app init --quick) against a tmp-root, never internal seams.
+// CLI entry point (baha app setup init --quick) against a tmp-root, never internal seams.
 
 func canonicalOwnerStore(root string) application.Store {
 	return application.Store{Root: filepath.Join(root, ".baseharbor", "apps")}
 }
 
 // TestUIDAppSliceFirstCreateThenCheckoutReuseIdentityNoAuthoredLeak runs the real
-// 'baha app init --quick' twice against the same checkout root (a team checkout:
+// 'baha app setup init --quick' twice against the same checkout root (a team checkout:
 // the canonical store travels with the checkout). The first init allocates the
 // system-owned identity once; the second must reuse it with no drift and no
 // second canonical owner. The authored manifest must never carry the ID.
@@ -45,7 +45,7 @@ func TestUIDAppSliceFirstCreateThenCheckoutReuseIdentityNoAuthoredLeak(t *testin
 	}
 
 	var out, errOut bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "init", "--quick", "--no-input"}, &out, &errOut); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "--quick", "--no-input"}, &out, &errOut); err != nil {
 		t.Fatalf("checkout init: %v %s", err, errOut.String())
 	}
 
@@ -80,7 +80,7 @@ func TestUIDAppSliceFirstCreateThenCheckoutReuseIdentityNoAuthoredLeak(t *testin
 	// A second init on the same checkout must refuse (already exists) and must
 	// neither drift the identity nor create a second canonical owner.
 	out.Reset()
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "init", "--quick", "--no-input"}, &out, &errOut); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "--quick", "--no-input"}, &out, &errOut); err != nil {
 		t.Fatalf("repeat init: %v %s", err, errOut.String())
 	}
 	if !strings.Contains(out.String(), "already exists") {
@@ -159,7 +159,7 @@ func TestUIDAppSliceLegacyImportReusesExistingCanonicalIdentity(t *testing.T) {
 	existingID := legacy.ApplicationID
 
 	var out, errOut bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "init", "--quick", "--no-input"}, &out, &errOut); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "--quick", "--no-input"}, &out, &errOut); err != nil {
 		t.Fatalf("legacy init: %v %s", err, errOut.String())
 	}
 
@@ -227,7 +227,7 @@ func TestUIDAppSliceConcurrentFirstCreateConvergesOnOneOwner(t *testing.T) {
 	const racers = 6
 	var wg sync.WaitGroup
 	// All racers carry the SAME application identity (one ApplicationID,
-	// exactly what a second racing 'baha app init' process sees): the store's
+	// exactly what a second racing 'baha app setup init' process sees): the store's
 	// atomic first-create must serialize them onto one canonical owner. Fresh
 	// per-racer IDs would not be the documented single-owner guard.
 	sharedID := application.MustNewApplicationID()
@@ -254,7 +254,7 @@ func TestUIDAppSliceConcurrentFirstCreateConvergesOnOneOwner(t *testing.T) {
 			}
 			var out, errOut bytes.Buffer
 			// Exercise the CLI surface used by the other tests in this slice.
-			err := runWithIOAsTestOperator(context.Background(), []string{"app", "init", "--quick", "--no-input"}, &out, &errOut)
+			err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "--quick", "--no-input"}, &out, &errOut)
 			// Read the identity this racer's init converged on: the canonical
 			// store holds exactly one owner for the name once first create is
 			// serialized, whether this racer won it or met the fail-closed
@@ -362,7 +362,7 @@ func TestUIDAppSliceNoIDLeakIntoNormalMachineOutput(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "init", "--quick", "--no-input"}, &out, &errOut); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "--quick", "--no-input"}, &out, &errOut); err != nil {
 		t.Fatalf("init: %v %s", err, errOut.String())
 	}
 	initOut := out.String()

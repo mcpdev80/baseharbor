@@ -66,7 +66,7 @@ func TestParseLogsArgs(t *testing.T) {
 }
 
 // TestAppCredsRevealWritesPerRevealAuditEvent pins the access-wizard
-// fail-closed fix: the human `baha app creds --reveal` path must (a) keep the
+// fail-closed fix: the human `baha app data services --reveal` path must (a) keep the
 // value masked by default, (b) still print the real value on explicit
 // `--reveal`, (c) write a per-reveal audit event (operation
 // "connection-reveal") to the target-state store, and (d) never leak the
@@ -104,7 +104,7 @@ func TestAppCredsRevealWritesPerRevealAuditEvent(t *testing.T) {
 
 	// Default: masked, no secret in output.
 	var out bytes.Buffer
-	if err := runConnectionRevealWithOperator([]string{"app", "creds", "postgres", "default", "--app", "demo"}, &out, &out); err != nil {
+	if err := runConnectionRevealWithOperator([]string{"app", "data", "services", "postgres", "default", "--app", "demo"}, &out, &out); err != nil {
 		t.Fatalf("creds default failed: %v", err)
 	}
 	if text := out.String(); strings.Contains(text, "postgresql://") || strings.Contains(text, "PASSWORD=<masked>") == false {
@@ -114,7 +114,7 @@ func TestAppCredsRevealWritesPerRevealAuditEvent(t *testing.T) {
 	// Explicit human reveal still prints the real value AND records an audit
 	// event with operation "connection-reveal".
 	out.Reset()
-	if err := runConnectionRevealWithOperator([]string{"app", "creds", "postgres", "default", "--app", "demo", "--reveal"}, &out, &out); err != nil {
+	if err := runConnectionRevealWithOperator([]string{"app", "data", "services", "postgres", "default", "--app", "demo", "--reveal"}, &out, &out); err != nil {
 		t.Fatalf("creds --reveal failed: %v", err)
 	}
 	if !strings.Contains(out.String(), "PASSWORD=") || !strings.Contains(out.String(), "URI=") {
@@ -130,7 +130,7 @@ func TestAppCredsRevealWritesPerRevealAuditEvent(t *testing.T) {
 
 	// JSON --reveal stays blocked (contract §7).
 	out.Reset()
-	err = runConnectionRevealWithOperator([]string{"app", "creds", "postgres", "default", "--app", "demo", "--reveal", "--json"}, &out, &out)
+	err = runConnectionRevealWithOperator([]string{"app", "data", "services", "postgres", "default", "--app", "demo", "--reveal", "--json"}, &out, &out)
 	if err == nil {
 		t.Fatal("expected JSON --reveal to be blocked")
 	}
@@ -177,7 +177,7 @@ func TestAppCredsRevealFailsClosedWhenAuditWriteFails(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	err = runConnectionRevealWithOperator([]string{"app", "creds", "postgres", "default", "--app", "demo", "--reveal"}, &out, &errOut)
+	err = runConnectionRevealWithOperator([]string{"app", "data", "services", "postgres", "default", "--app", "demo", "--reveal"}, &out, &errOut)
 	if err == nil {
 		t.Fatal("expected connection reveal to fail when its audit event cannot be written")
 	}

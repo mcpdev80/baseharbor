@@ -148,14 +148,14 @@ func TestCoreStopCLIJSONAndMCPExposeSameCurrentScopeWithoutEnvironmentConsentReu
 	// verified, then prove that MCP ignores it as well.
 	t.Setenv(providerChangeConsentEnv, "")
 	var out bytes.Buffer
-	err := runWithIOAsTestOperator(withProviderChangeConsent(t.Context(), nil), []string{"down", "--json"}, &out, io.Discard)
+	err := runWithIOAsTestOperator(withProviderChangeConsent(t.Context(), nil), []string{"platform", "local", "down", "--json"}, &out, io.Discard)
 	var cliFailure *machine.Error
 	if !errors.As(err, &cliFailure) || cliFailure.Code != machine.ErrorApprovalRequired || out.Len() != 0 {
 		t.Fatalf("CLI stop bypass or JSON progress leak: %v %s", err, out.String())
 	}
 	t.Setenv(providerChangeConsentEnv, `{"plan_id":"ambient","first":true,"second":true}`)
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "baseharbor.control-plane.stop", Arguments: machineControlPlaneStopInput{}})
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "baseharbor.platform.local.down", Arguments: machineControlPlaneStopInput{}})
 	if err != nil || !result.IsError {
 		t.Fatalf("MCP stop bypass: %+v %v", result, err)
 	}

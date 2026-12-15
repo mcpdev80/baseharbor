@@ -19,7 +19,7 @@ func TestMCPStackCreateListShowShareCLIJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: "baseharbor.stack.create", Arguments: machineStackCreateInput{Profile: options.Profile, Scope: options.Scope}})
+	result, err := session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: "baseharbor.platform.stack.new", Arguments: machineStackCreateInput{Profile: options.Profile, Scope: options.Scope}})
 	if err != nil || result.IsError {
 		t.Fatalf("create: %#v %v", result, err)
 	}
@@ -34,9 +34,9 @@ func TestMCPStackCreateListShowShareCLIJSON(t *testing.T) {
 	if cliResult.Profile.Metadata.Name != "team-fixture" || len(cliResult.Sources) == 0 {
 		t.Fatalf("show: %#v", cliResult)
 	}
-	for _, tool := range []string{"baseharbor.stack.list", "baseharbor.stack.show"} {
+	for _, tool := range []string{"baseharbor.platform.stack.list", "baseharbor.platform.stack.show"} {
 		arguments := map[string]any{}
-		if tool == "baseharbor.stack.show" {
+		if tool == "baseharbor.platform.stack.show" {
 			arguments["name"] = "team-fixture"
 		}
 		result, err := session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: tool, Arguments: arguments})
@@ -49,7 +49,7 @@ func TestMCPStackCreateListShowShareCLIJSON(t *testing.T) {
 			t.Fatalf("%s missing profile", tool)
 		}
 	}
-	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.stack.create", Arguments: machineStackCreateInput{Profile: options.Profile}})
+	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.platform.stack.new", Arguments: machineStackCreateInput{Profile: options.Profile}})
 	if err != nil || !result.IsError {
 		t.Fatal("duplicate accepted")
 	}
@@ -66,7 +66,7 @@ func TestStackManagedDenialPrecedesCLIAndMCPWrites(t *testing.T) {
 		t.Fatal("managed mutation accepted")
 	}
 	session := workspaceMutationClientUnauthenticated(t)
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.stack.create", Arguments: machineStackCreateInput{Profile: options.Profile}})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.platform.stack.new", Arguments: machineStackCreateInput{Profile: options.Profile}})
 	if err != nil || !result.IsError {
 		t.Fatalf("managed mutation accepted: %#v %v", result, err)
 	}

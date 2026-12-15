@@ -12,17 +12,17 @@ func TestApplicationSecretCommandsAreDiscoverable(t *testing.T) {
 	if app == nil {
 		t.Fatal("app command is missing")
 	}
-	secret := findSecretTestChild(app, "secret")
+	secret := registeredCLICommand(app, []string{"data", "secrets"})
 	if secret == nil {
-		t.Fatal("app secret command is missing")
+		t.Fatal("app data secrets command is missing")
 	}
 	for _, name := range []string{"set", "list", "delete", "tls-set"} {
 		child := findSecretTestChild(secret, name)
 		if child == nil {
-			t.Fatalf("app secret %s command is missing", name)
+			t.Fatalf("app data secrets %s command is missing", name)
 		}
 		if child.Usage == "" || child.Summary == "" || child.Long == "" {
-			t.Fatalf("app secret %s help metadata is incomplete", name)
+			t.Fatalf("app data secrets %s help metadata is incomplete", name)
 		}
 	}
 }

@@ -58,7 +58,7 @@ func promptGuidedBackupToRestore(in io.Reader, out io.Writer) (string, error) {
 		return "", err
 	}
 	if len(candidates) == 0 {
-		return "", usageError("no saved BaseHarbor archives found in the user backup directory", "Create a backup with baha app backup or pass an explicit BACKUP path to baha app restore.")
+		return "", usageError("no saved BaseHarbor archives found in the user backup directory", "Create a backup with baha app data backup or pass an explicit BACKUP path to baha app restore.")
 	}
 	fmt.Fprintln(out, "Available encrypted BaseHarbor backups (newest first):")
 	for index, candidate := range candidates {

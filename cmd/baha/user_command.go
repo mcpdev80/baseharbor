@@ -15,15 +15,15 @@ import (
 )
 
 func userCommand() *cli.Command {
-	return &cli.Command{Name: "user", Summary: "Manage people and their enrolled workstations", Usage: "baha user list | baha user offboard LOGIN [--yes]", Children: []*cli.Command{
-		{Name: "list", Summary: "List people and their enrolled workstation counts", Usage: "baha user list", Run: userListCommand},
-		{Name: "offboard", Summary: "Disable a person and revoke all their workstations", Usage: "baha user offboard LOGIN [--yes]", Run: userOffboardCommand},
+	return &cli.Command{Name: "user", Summary: "Manage people and their enrolled workstations", Usage: "baha access user list | baha access user offboard LOGIN [--yes]", Children: []*cli.Command{
+		{Name: "list", Summary: "List people and their enrolled workstation counts", Usage: "baha access user list", Run: userListCommand},
+		{Name: "offboard", Summary: "Disable a person and revoke all their workstations", Usage: "baha access user offboard LOGIN [--yes]", Run: userOffboardCommand},
 	}}
 }
 
 func userListCommand(ctx context.Context, args []string, out, _ io.Writer) error {
 	if len(args) != 0 {
-		return usageError("baha user list does not accept arguments", "Run baha user list.")
+		return usageError("baha access user list does not accept arguments", "Run baha access user list.")
 	}
 	owner, err := openWorkstationAuthority(ctx)
 	if err != nil {
@@ -55,12 +55,12 @@ func userOffboardCommand(ctx context.Context, args []string, out, _ io.Writer) e
 			continue
 		}
 		if strings.HasPrefix(arg, "-") || login != "" {
-			return usageError("expected one login and optional --yes", "Run baha user offboard LOGIN [--yes].")
+			return usageError("expected one login and optional --yes", "Run baha access user offboard LOGIN [--yes].")
 		}
 		login = arg
 	}
 	if login == "" {
-		return usageError("user login is required", "Run baha user list, then baha user offboard LOGIN.")
+		return usageError("user login is required", "Run baha access user list, then baha access user offboard LOGIN.")
 	}
 	owner, err := openWorkstationAuthority(ctx)
 	if err != nil {

@@ -27,7 +27,7 @@ Perses ist eine OPTIONALE, provider-eigene Management- und Visualisierungs-Oberf
 - Authentifizierung ist opt-in; wenn aktiviert, ist die von upstream verpflichtende Verschlüsselungsschlüssel-Anforderung einzuhalten. Externe Benachrichtigungen und Routing bleiben standardmäßig deaktiviert.
 - Metrics-, Logs- und Traces-Fähigkeiten dürfen nie falsch deklariert werden und die Prometheus-Management-Oberfläche darf nie stillschweigend ersetzt werden.
 
-Der öffentliche Status (`baha status --json`, `baha app status --json`) meldet die Perses-Management-Oberfläche über das maschinenlesbare Feld `perses` mit genau einem von drei unterscheidbaren Zuständen:
+Der öffentliche Status (`baha app status --json`, `baha app status --json`) meldet die Perses-Management-Oberfläche über das maschinenlesbare Feld `perses` mit genau einem von drei unterscheidbaren Zuständen:
 
 - `not_configured`: das Manifest wählt keine funktionierende Perses-Oberfläche — entweder gar keine `perses`-Auswahl oder eine Auswahl mit ungültigem oder nicht verfügbarem Pin. Das ist der Fail-Closed-Standardfall, nie „configured“.
 - `configured_unverified`: die Oberfläche ist ausgewählt und ihre angepinnte Verfassung gegen den einkompilierten Standard-Pin geprüft; dieses Core definiert nur die Nahtstelle und liefert keine Perses-Prüfung, daher bleibt die Erreichbarkeit ungeprüft. Das ist der einzige erreichbare Zustand einer ausgewählten Oberfläche: eine Auswahl mit gültigem Pin ohne echte Beobachtung des Gesundheitspfads wird immer hier gemeldet.

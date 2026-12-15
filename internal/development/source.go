@@ -115,7 +115,7 @@ func (m SourceModel) Validate() error {
 		return fmt.Errorf("source model application is required")
 	}
 	if len(m.Sources) == 0 {
-		return fmt.Errorf("%w: run 'baha app workspace init' to create %s", ErrWorkspaceModelMissing, SourceModelRelativePath)
+		return fmt.Errorf("%w: run 'baha app source init' to create %s", ErrWorkspaceModelMissing, SourceModelRelativePath)
 	}
 	sourceIDs := map[string]SourceDefinition{}
 	for _, source := range m.Sources {
@@ -305,7 +305,7 @@ func LoadSourceModel(manifestPath string) (SourceModel, string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return SourceModel{}, path, fmt.Errorf("%w: run 'baha app workspace init' to create %s", ErrWorkspaceModelMissing, SourceModelRelativePath)
+			return SourceModel{}, path, fmt.Errorf("%w: run 'baha app source init' to create %s", ErrWorkspaceModelMissing, SourceModelRelativePath)
 		}
 		return SourceModel{}, path, err
 	}

@@ -48,7 +48,7 @@ Perses release actually ships and supports their plugin) already declare.
 - Never false-declare metrics/logs/traces application capabilities and never
   replace the Prometheus management UI silently.
 
-The public status (`baha status --json`, `baha app status --json`) reports the
+The public status (`baha app status --json`, `baha app status --json`) reports the
 Perses management surface through a machine-readable `perses` field holding
 EXACTLY one of three distinguishable states:
 

@@ -5,11 +5,11 @@ Applications konsumieren S3-kompatible Bindungen, ohne das Storage-Produkt im po
 Mit `baha` und konfiguriertem Runtime-Target:
 
 ```bash
-baha app new media-api --stack go --http --s3
+baha app setup new media-api --stack go --http --s3
 cd media-api
-baha plan
-baha up -e dev
-baha app env --format json
+baha app plan
+baha app up -e dev
+baha app data env --format json
 ```
 
 Das Go-Scaffold bereitet AWS SDK und `HeadBucket`-Verifikation vor; es erzeugt keinen Upload-Endpunkt.
@@ -32,7 +32,7 @@ _, err := s3Client.PutObject(ctx, &s3.PutObjectInput{
 })
 ```
 
-SDK-Fehler behandeln, bevor der Objektschlüssel in Geschäftsdaten landet. Zugangsdaten bleiben in Bindungen; speichere Objektschlüssel statt credential-haltiger URLs. `baha doctor` prüft Storage, Uploads gehören in [Backup/Restore](backup-restore.md).
+SDK-Fehler behandeln, bevor der Objektschlüssel in Geschäftsdaten landet. Zugangsdaten bleiben in Bindungen; speichere Objektschlüssel statt credential-haltiger URLs. `baha app doctor` prüft Storage, Uploads gehören in [Backup/Restore](backup-restore.md).
 
 ## Laufzeit- und Host-Voraussetzungen
 

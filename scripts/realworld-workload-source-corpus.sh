@@ -45,7 +45,7 @@ inspect_case() {
     FAILURES=$((FAILURES + 1))
     return
   fi
-  if ! "${BAHA}" app inspect "${dest}/${subpath}" -o json >"${output}" 2>"${output}.stderr"; then
+  if ! "${BAHA}" app setup inspect "${dest}/${subpath}" -o json >"${output}" 2>"${output}.stderr"; then
     echo "FAIL ${category} #${number} ${repo}:${subpath}: inspection failed" >&2
     cat "${output}" >&2 || true
     cat "${output}.stderr" >&2 || true

@@ -3870,7 +3870,7 @@
         "TestCLIEnvShowDoesNotAllocateMissingIdentity",
         "TestEnvWizardAuditDoesNotInferAuthorizationFromSuccess",
         "TestEnvWizardPromptRequiresExplicitRenameConfirmation",
-        "TestCLIEnvDeleteIsAliasForDestroy"
+        "TestUnifiedEnvironmentWizardRoutes"
       ]
     },
     {
@@ -3948,6 +3948,302 @@
     {
       "id": "source.internal_deployment_environment_identity_go",
       "path": "internal/deployment/environment_identity.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.access.wizard.command",
+      "path": "cmd/baha/access_wizard_command.go",
+      "surfaces": [
+        "workstation.onboarding",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.operator.auth",
+      "path": "cmd/baha/operator_auth.go",
+      "surfaces": [
+        "workstation.onboarding",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.serve.operator.trust",
+      "path": "cmd/baha/serve_operator_trust.go",
+      "surfaces": [
+        "workstation.onboarding",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.trust",
+      "path": "cmd/baha/trust.go",
+      "surfaces": [
+        "workstation.onboarding",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.trust.operations",
+      "path": "cmd/baha/trust_operations.go",
+      "surfaces": [
+        "workstation.onboarding",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.app.init.dev.access",
+      "path": "cmd/baha/app_init_dev_access.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.human.new",
+      "path": "cmd/baha/human_new.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.internal.repositoryinspect.compose.secret.sources",
+      "path": "internal/repositoryinspect/compose_secret_sources.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.app.commands",
+      "path": "cmd/baha/app_commands.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.app.runtime.identity",
+      "path": "cmd/baha/app_runtime_identity.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.machine.http.dev.credentials",
+      "path": "cmd/baha/machine_http_dev_credentials.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.internal.application.access",
+      "path": "internal/application/access.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.policy",
+      "path": "cmd/baha/policy.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.policy",
+        "source.gate.atomic.podman.policy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.target.deployment.policy.edit",
+      "path": "cmd/baha/target_deployment_policy_edit.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.policy",
+        "source.gate.atomic.podman.policy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.mcp.tools",
+      "path": "cmd/baha/mcp_tools.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "gate.mcp"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.internal.application.runtime.inspect",
+      "path": "internal/application/runtime_inspect.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.internal.application.perses.management.ui",
+      "path": "internal/application/perses_management_ui.go",
+      "surfaces": [
+        "gate.perses-runtime-smoke",
+        "source.gate.integration.static.public.contracts"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.internal.runtime.shared.core.conflict",
+      "path": "internal/runtime/shared_core_conflict.go",
+      "surfaces": [
+        "installation.second-target-conflict",
+        "control-plane.bootstrap"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.app.mcp.lifecycle.acceptance.test",
+      "path": "cmd/baha/app_mcp_lifecycle_acceptance_test.go",
+      "surfaces": [
+        "gate.mcp",
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.app.mcp.provider.edit.native.test",
+      "path": "cmd/baha/app_mcp_provider_edit_native_test.go",
+      "surfaces": [
+        "gate.mcp",
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
+      "path": "cmd/baha/app_registry_poison_native_acceptance_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy",
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
+      "path": "cmd/baha/app_registry_poison_subprocess_acceptance_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy",
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.application.full.reset.native.test",
+      "path": "cmd/baha/application_full_reset_native_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy",
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.app.runtime.retirement.native.test",
+      "path": "cmd/baha/app_runtime_retirement_native_test.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.client.commands.core.integration.test",
+      "path": "cmd/baha/client_commands_core_integration_test.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.connectivity.integration.test",
+      "path": "cmd/baha/connectivity_integration_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.connectivity",
+        "source.gate.atomic.podman.connectivity"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.control.plane.destroy.native.test",
+      "path": "cmd/baha/control_plane_destroy_native_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.full.destroy",
+        "installation.destroy-retry"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.control.plane.stop.native.test",
+      "path": "cmd/baha/control_plane_stop_native_test.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.core.network.binding.native.test",
+      "path": "cmd/baha/core_network_binding_native_test.go",
+      "surfaces": [
+        "control-plane.bootstrap",
+        "gate.docker-runtime-smoke",
+        "gate.podman-runtime-smoke"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.r27.wizard.review.acceptance.test",
+      "path": "cmd/baha/r27_wizard_review_acceptance_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.canonical-cli.cmd.baha.target.definition.native.test",
+      "path": "cmd/baha/target_definition_native_test.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -5264,7 +5560,8 @@
         "gate.docker-runtime-smoke"
       ],
       "source_components": [
-        "source.scripts.ci.fast.check"
+        "source.scripts.ci.fast.check",
+        "source.canonical-cli.cmd.baha.core.network.binding.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -5275,7 +5572,8 @@
         "gate.podman-runtime-smoke"
       ],
       "source_components": [
-        "source.scripts.ci.fast.check"
+        "source.scripts.ci.fast.check",
+        "source.canonical-cli.cmd.baha.core.network.binding.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -5287,7 +5585,8 @@
       ],
       "source_components": [
         "podman.installation-destroy",
-        "podman.installation-destroy-tests"
+        "podman.installation-destroy-tests",
+        "source.canonical-cli.cmd.baha.control.plane.destroy.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -5313,7 +5612,13 @@
         "workstation.checkout-attachment",
         "workstation.operator-api-runbook",
         "workstation.remote-workstation-runbook",
-        "workstation.onboarding-contract"
+        "workstation.onboarding-contract",
+        "source.canonical-cli.cmd.baha.access.wizard.command",
+        "source.canonical-cli.cmd.baha.operator.auth",
+        "source.canonical-cli.cmd.baha.serve.operator.trust",
+        "source.canonical-cli.cmd.baha.trust",
+        "source.canonical-cli.cmd.baha.trust.operations",
+        "source.canonical-cli.cmd.baha.client.commands.core.integration.test"
       ],
       "selection_scope": "focused"
     },
@@ -5328,7 +5633,13 @@
         "workstation.checkout-attachment",
         "workstation.operator-api-runbook",
         "workstation.remote-workstation-runbook",
-        "workstation.onboarding-contract"
+        "workstation.onboarding-contract",
+        "source.canonical-cli.cmd.baha.access.wizard.command",
+        "source.canonical-cli.cmd.baha.operator.auth",
+        "source.canonical-cli.cmd.baha.serve.operator.trust",
+        "source.canonical-cli.cmd.baha.trust",
+        "source.canonical-cli.cmd.baha.trust.operations",
+        "source.canonical-cli.cmd.baha.client.commands.core.integration.test"
       ],
       "selection_scope": "focused"
     },
@@ -5345,7 +5656,8 @@
         "source.internal_logs_testdata_perses-loki-datasource_loki_json",
         "source.internal_metrics_perses_dashboard_provision_go",
         "source.internal_metrics_perses_dashboard_provision_test_go",
-        "source.internal_metrics_perses_dashboard_provision_native_test_go"
+        "source.internal_metrics_perses_dashboard_provision_native_test_go",
+        "source.canonical-cli.internal.application.perses.management.ui"
       ],
       "selection_scope": "focused"
     },
@@ -5356,7 +5668,8 @@
         "installation.second-target-conflict"
       ],
       "source_components": [
-        "podman.second-target-conflict-tests"
+        "podman.second-target-conflict-tests",
+        "source.canonical-cli.internal.runtime.shared.core.conflict"
       ],
       "selection_scope": "focused"
     },
@@ -5431,7 +5744,19 @@
         "source.cmd_baha_env_wizard_go",
         "source.cmd.baha.env.wizard.test",
         "source.cmd_baha_env_registry_authorization_go",
-        "source.internal_deployment_environment_lifecycle_go"
+        "source.internal_deployment_environment_lifecycle_go",
+        "source.canonical-cli.cmd.baha.app.commands",
+        "source.canonical-cli.cmd.baha.app.runtime.identity",
+        "source.canonical-cli.cmd.baha.machine.http.dev.credentials",
+        "source.canonical-cli.internal.application.access",
+        "source.canonical-cli.cmd.baha.policy",
+        "source.canonical-cli.cmd.baha.target.deployment.policy.edit",
+        "source.canonical-cli.cmd.baha.mcp.tools",
+        "source.canonical-cli.cmd.baha.app.mcp.provider.edit.native.test",
+        "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
+        "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
+        "source.canonical-cli.cmd.baha.application.full.reset.native.test",
+        "source.canonical-cli.cmd.baha.target.definition.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -5502,7 +5827,19 @@
         "source.cmd_baha_env_wizard_go",
         "source.cmd.baha.env.wizard.test",
         "source.cmd_baha_env_registry_authorization_go",
-        "source.internal_deployment_environment_lifecycle_go"
+        "source.internal_deployment_environment_lifecycle_go",
+        "source.canonical-cli.cmd.baha.app.commands",
+        "source.canonical-cli.cmd.baha.app.runtime.identity",
+        "source.canonical-cli.cmd.baha.machine.http.dev.credentials",
+        "source.canonical-cli.internal.application.access",
+        "source.canonical-cli.cmd.baha.policy",
+        "source.canonical-cli.cmd.baha.target.deployment.policy.edit",
+        "source.canonical-cli.cmd.baha.mcp.tools",
+        "source.canonical-cli.cmd.baha.app.mcp.provider.edit.native.test",
+        "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
+        "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
+        "source.canonical-cli.cmd.baha.application.full.reset.native.test",
+        "source.canonical-cli.cmd.baha.target.definition.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -5522,7 +5859,11 @@
         "source.cmd.baha.app.runtime.retirement.go",
         "source.cmd_baha_app_lifecycle_go",
         "source.cmd.baha.app.core.requirement.go",
-        "source.cmd_baha_app_destroy_retry_go"
+        "source.cmd_baha_app_destroy_retry_go",
+        "source.canonical-cli.cmd.baha.app.init.dev.access",
+        "source.canonical-cli.cmd.baha.human.new",
+        "source.canonical-cli.internal.repositoryinspect.compose.secret.sources",
+        "source.canonical-cli.cmd.baha.r27.wizard.review.acceptance.test"
       ],
       "selection_scope": "focused"
     },
@@ -5542,7 +5883,11 @@
         "source.cmd.baha.app.runtime.retirement.go",
         "source.cmd_baha_app_lifecycle_go",
         "source.cmd.baha.app.core.requirement.go",
-        "source.cmd_baha_app_destroy_retry_go"
+        "source.cmd_baha_app_destroy_retry_go",
+        "source.canonical-cli.cmd.baha.app.init.dev.access",
+        "source.canonical-cli.cmd.baha.human.new",
+        "source.canonical-cli.internal.repositoryinspect.compose.secret.sources",
+        "source.canonical-cli.cmd.baha.r27.wizard.review.acceptance.test"
       ],
       "selection_scope": "focused"
     },
@@ -5563,7 +5908,10 @@
         "source.cmd.baha.application.otlp.handoff.runtime.test.go",
         "source.internal_application_external_provider_resolution_go",
         "source.cmd.bha.application.provider.authorization.go",
-        "source.internal_application.provider.preferences.go"
+        "source.internal_application.provider.preferences.go",
+        "source.canonical-cli.internal.application.runtime.inspect",
+        "source.canonical-cli.cmd.baha.app.mcp.lifecycle.acceptance.test",
+        "source.canonical-cli.cmd.baha.app.runtime.retirement.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -5583,7 +5931,10 @@
         "source.cmd.baha.app.https.selective.runtime.test.go",
         "source.cmd.baha.application.otlp.handoff.runtime.test.go",
         "source.cmd.bha.application.provider.authorization.go",
-        "source.internal_application.provider.preferences.go"
+        "source.internal_application.provider.preferences.go",
+        "source.canonical-cli.internal.application.runtime.inspect",
+        "source.canonical-cli.cmd.baha.app.mcp.lifecycle.acceptance.test",
+        "source.canonical-cli.cmd.baha.app.runtime.retirement.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -5599,7 +5950,10 @@
         "source.cmd.baha.env.destroy.integration.test",
         "source.internal_application_external_provider_resolution_go",
         "source.cmd.bha.application.provider.authorization.go",
-        "source.internal_application.provider.preferences.go"
+        "source.internal_application.provider.preferences.go",
+        "source.canonical-cli.internal.application.runtime.inspect",
+        "source.canonical-cli.cmd.baha.app.mcp.lifecycle.acceptance.test",
+        "source.canonical-cli.cmd.baha.app.runtime.retirement.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -5614,7 +5968,10 @@
         "source.cmd.baha.unified.cli",
         "source.cmd.baha.env.destroy.integration.test",
         "source.cmd.bha.application.provider.authorization.go",
-        "source.internal_application.provider.preferences.go"
+        "source.internal_application.provider.preferences.go",
+        "source.canonical-cli.internal.application.runtime.inspect",
+        "source.canonical-cli.cmd.baha.app.mcp.lifecycle.acceptance.test",
+        "source.canonical-cli.cmd.baha.app.runtime.retirement.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -5650,7 +6007,8 @@
       ],
       "source_components": [
         "runtime.podman-service-stop",
-        "runtime.podman-service-stop-tests"
+        "runtime.podman-service-stop-tests",
+        "source.canonical-cli.cmd.baha.control.plane.stop.native.test"
       ],
       "selection_scope": "focused"
     }

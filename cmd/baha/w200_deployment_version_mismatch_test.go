@@ -83,7 +83,7 @@ func TestAppDestroyReportsVersionMismatchNotNotRegistered(t *testing.T) {
 	versionMismatchDeployment(t, target, "olddestroy", "app-olddestroy-0001")
 
 	var out, errOut bytes.Buffer
-	err := runWithIO(context.Background(), []string{"app", "destroy", "olddestroy", "--yes"}, &out, &errOut)
+	err := runWithIO(context.Background(), []string{"app", "setup", "destroy", "olddestroy", "--yes"}, &out, &errOut)
 	if err == nil {
 		t.Fatalf("destroy of a version-gated record must fail closed")
 	}

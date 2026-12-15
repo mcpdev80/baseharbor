@@ -91,7 +91,7 @@ Core-Typen und verpflichtet kein unbedingtes Stack:
   `installation.json` zeigt Bereitschaft pro Fähigkeit; eine Fähigkeit, die die
   Operation nicht verwendet, wird weder bereitgestellt oder verlangt. Eine gecachte
   Fähigkeit stellt keine Live-Bereitschaft her.
-- **Keine Server-Pflicht.** Der Control-Plane-Server (`baha serve`) ist eine
+- **Keine Server-Pflicht.** Der Control-Plane-Server (`baha platform local serve`) ist eine
   Remote-Grenze. Die lokale Ausführung ist unabhängig davon, ob der Server präsent
   oder erreichbar ist.
 

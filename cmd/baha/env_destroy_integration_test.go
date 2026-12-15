@@ -63,7 +63,7 @@ func TestEnvironmentDestroyNativeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "--quick", "--json"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--quick", "--json"}, &output, &output); err != nil {
 		t.Fatalf("initialize native environment workload: %v\n%s", err, output.String())
 	}
 	destroyed := false

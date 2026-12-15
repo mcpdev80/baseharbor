@@ -246,7 +246,7 @@ func decodeApplicationSecretDocument(out string) (applicationSecretDocument, err
 func listApplicationSecretKeysWithToken(ctx context.Context, executor Executor, files bhruntime.Files, token string, identity ApplicationIdentity) ([]string, error) {
 	out, err := execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv list -format=json -mount=baseharbor %s`, applicationSecretPath(identity)))
 	if err != nil {
-		return nil, errors.New("list application secrets failed; run 'baha app apply NAME' to reconcile the managed secret namespace")
+		return nil, errors.New("list application secrets failed; run 'baha app up NAME' to reconcile the managed secret namespace")
 	}
 	return parseApplicationSecretKeyList(out)
 }

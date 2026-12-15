@@ -1,6 +1,6 @@
 # Lokaler Developer-Zugriff
 
-Verwende logische Application-/Ressourcennamen statt generierter Container-Namen und Ports. Unkonfiguriertes lokales `dev` braucht im trusted-local-Modus keinen Operator-Login; nach `baha login -e dev --init-tenant` verwendet dieser Core die gespeicherte OIDC-Grenze (siehe [Operator-Bootstrap](../cli/security-trust.md)). test/prod verwenden ihre OIDC-/Policy-Grenze.
+Verwende logische Application-/Ressourcennamen statt generierter Container-Namen und Ports. Unkonfiguriertes lokales `dev` braucht im trusted-local-Modus keinen Operator-Login; nach `baha access tenant init -e dev` verwendet dieser Core die gespeicherte OIDC-Grenze (siehe [Operator-Bootstrap](../cli/security-trust.md)). test/prod verwenden ihre OIDC-/Policy-Grenze.
 
 ## Kanonische URLs
 
@@ -8,7 +8,7 @@ Verwende logische Application-/Ressourcennamen statt generierter Container-Namen
 baha.localhost
 ```
 
-Der Standard ist `baha.localhost`; `baha dev domain dev.example.internal` ändert ihn ausdrücklich. Application-Routen verwenden `<app>.<domain>`, Management-Routen semantische Hosts wie `pgadmin`, `auth`, `auth-admin`, `storage`, `secrets` und `metrics`.
+Der Standard ist `baha.localhost`; `baha system domain dev.example.internal` ändert ihn ausdrücklich. Application-Routen verwenden `<app>.<domain>`, Management-Routen semantische Hosts wie `pgadmin`, `auth`, `auth-admin`, `storage`, `secrets` und `metrics`.
 
 Der Target-Gateway verwendet HTTPS mit verifiziertem Upstream-TLS. Docker nutzt normalerweise Port 443, rootless Podman den unprivilegierten Port 8443. Die gemeldete kanonische URL ist maßgeblich; Fallback-Ports können abweichen.
 
@@ -17,8 +17,8 @@ Für einen intern HTTPS-fähigen Repository-Workload ist das Service-Label `io.b
 ## Management-Zugangsdaten
 
 ```bash
-baha dev domain
-baha dev domain dev.example.internal
+baha system domain
+baha system domain dev.example.internal
 ```
 
 Der Standardbenutzer `developer` ist änderbar mit `--username USER`; `--reset` rotiert ausdrücklich. Die Target-/Environment-lokale Management-Identität bleibt von Datenbank-, S3-, Runtime- und Operator-Zugangsdaten getrennt. Normale Status-/Doctor-Ausgaben zeigen das Passwort nicht.
@@ -40,9 +40,9 @@ secrets.<domain>
 metrics.<domain>
 ```
 
-Mehrere Instanzen werden explizit gewählt, etwa `baha app sql analytics` oder `baha app cache cache`. Außerhalb eines Repositorys ist eine Application mit `--app NAME` nötig. Passwörter gehen über die Child-Prozess-Umgebung, nicht über Befehlsargumente. Ein fehlender Client wird nicht durch eine fremde Container-Shell ersetzt.
+Mehrere Instanzen werden explizit gewählt, etwa `baha app data sql analytics` oder `baha app data cache cache`. Außerhalb eines Repositorys ist eine Application mit `--app NAME` nötig. Passwörter gehen über die Child-Prozess-Umgebung, nicht über Befehlsargumente. Ein fehlender Client wird nicht durch eine fremde Container-Shell ersetzt.
 
-`baha app creds postgres` zeigt standardmäßig maskierte Metadaten. `--reveal` ist eine separate bewusste Aktion.
+`baha app data services postgres` zeigt standardmäßig maskierte Metadaten. `--reveal` ist eine separate bewusste Aktion.
 
 ## Workload-Zugriff
 
@@ -61,35 +61,35 @@ Die Services müssen im Application Contract ausgewählt sein. Zugriff benutzt d
 ## Ergänzende technische Beispiele
 
 ```bash
-baha dev credentials
-baha dev credentials --username USER
-baha dev credentials --reset
+baha system credentials
+baha system credentials --username USER
+baha system credentials --reset
 ```
 
 ```bash
-baha app sql
-baha app cache
+baha app data sql
+baha app data cache
 ```
 
 ```bash
-baha app sql primary
-baha app sql analytics
-baha app cache cache
-baha app cache sessions
+baha app data sql primary
+baha app data sql analytics
+baha app data cache cache
+baha app data cache sessions
 ```
 
 ```bash
-baha app sql --app mailflow
-baha app cache cache --app mailflow
+baha app data sql --app mailflow
+baha app data cache cache --app mailflow
 ```
 
 ```bash
-baha app creds postgres
-baha app creds valkey cache
+baha app data services postgres
+baha app data services valkey cache
 ```
 
 ```bash
-baha app creds postgres --reveal
+baha app data services postgres --reveal
 ```
 
 ```bash
@@ -108,7 +108,7 @@ baha app exec worker ./bin/worker --version
 ```
 
 
-Technische Bezeichner: `baseharbor.yaml`, `https://<host>:8443`, `baha status`, `baha doctor`, `valkey-cli`, `redis-cli`, `baha login`, `baha login -e test`, `baha whoami -e test`, `baha logout -e test`.
+Technische Bezeichner: `baseharbor.yaml`, `https://<host>:8443`, `baha app status`, `baha app doctor`, `valkey-cli`, `redis-cli`, `baha access login`, `baha access login -e test`, `baha access whoami -e test`, `baha access logout -e test`.
 
 
 ### Next.js-Upstream-Port stimmt nicht überein (P0 #844)

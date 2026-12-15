@@ -116,7 +116,7 @@ func TestApplicationCapabilityLifecycleExistingCore(t *testing.T) {
 			})
 			if kind == "https" {
 				out.Reset()
-				if err := runWithIO(ctx, []string{"app", "init", "--input", "tls_mode=local", "--yes"}, &out, &out); err != nil {
+				if err := runWithIO(ctx, []string{"app", "setup", "init", "--input", "tls_mode=local", "--yes"}, &out, &out); err != nil {
 					t.Fatalf("HTTPS inputs: %v\n%s", err, out.String())
 				}
 			}
@@ -130,7 +130,7 @@ func TestApplicationCapabilityLifecycleExistingCore(t *testing.T) {
 				}
 				secretsBaseline = runtimeContainerSnapshotSet(containers)
 			}
-			for _, command := range [][]string{{"app", "apply", "--skip-memory-preflight"}, {"app", "status", "--json"}, {"app", "doctor", "--json"}} {
+			for _, command := range [][]string{{"app", "up", "--skip-memory-preflight"}, {"app", "status", "--json"}, {"app", "doctor", "--json"}} {
 				out.Reset()
 				commandCtx := ctx
 				if len(command) > 1 && command[1] == "apply" {
@@ -191,7 +191,7 @@ func TestApplicationCapabilityLifecycleExistingCore(t *testing.T) {
 					t.Fatal(err)
 				}
 				out.Reset()
-				if err := runWithIO(coreBootstrapFixtureConsent(t, ctx), []string{"app", "apply", "--skip-memory-preflight"}, &out, &out); err != nil {
+				if err := runWithIO(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--skip-memory-preflight"}, &out, &out); err != nil {
 					t.Fatalf("capability removal: %v\n%s", err, out.String())
 				}
 				if err := os.Chdir(appRoot); err != nil {
@@ -225,7 +225,7 @@ func TestApplicationCapabilityLifecycleExistingCore(t *testing.T) {
 					t.Fatal(err)
 				}
 				out.Reset()
-				if err := runWithIO(coreBootstrapFixtureConsent(t, ctx), []string{"app", "apply", "--skip-memory-preflight"}, &out, &out); err != nil {
+				if err := runWithIO(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--skip-memory-preflight"}, &out, &out); err != nil {
 					t.Fatalf("reattach retained test scope: %v\n%s", err, out.String())
 				}
 				if err := os.Chdir(appRoot); err != nil {
@@ -284,7 +284,7 @@ func qualifyCoreBackedSecretsLifecycle(t *testing.T, ctx context.Context, runtim
 			t.Fatalf("write Core-backed Secrets intent enabled=%t: %v", enabled, err)
 		}
 		var out bytes.Buffer
-		if err := runWithIO(coreBootstrapFixtureConsent(t, ctx), []string{"app", "apply", "--skip-memory-preflight"}, &out, &out); err != nil {
+		if err := runWithIO(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--skip-memory-preflight"}, &out, &out); err != nil {
 			t.Fatalf("Core-backed Secrets apply enabled=%t: %v\n%s", enabled, err, out.String())
 		}
 		current, err := resolveApplication(ctx, application.Store{}, nil, "status")
@@ -334,7 +334,7 @@ func qualifyCoreBackedSecretsLifecycle(t *testing.T, ctx context.Context, runtim
 		t.Fatalf("restore Core-backed Secrets intent for reactivation: %v", err)
 	}
 	var out bytes.Buffer
-	if err := runWithIO(coreBootstrapFixtureConsent(t, ctx), []string{"app", "apply", "--skip-memory-preflight"}, &out, &out); err != nil {
+	if err := runWithIO(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--skip-memory-preflight"}, &out, &out); err != nil {
 		t.Fatalf("reactivate Core-backed Secrets application: %v\n%s", err, out.String())
 	}
 	reactivated, err := resolveApplication(ctx, application.Store{}, nil, "status")
@@ -453,7 +453,7 @@ func TestApplicationCapabilityLifecycleFootprintShowDigestConsent(t *testing.T) 
 	// First apply carries no context digest: the fail-closed candidate choke
 	// point must refuse and print the exact confirm digest to re-run with.
 	out.Reset()
-	err = runWithIO(ctx, []string{"app", "apply", "--skip-memory-preflight"}, &out, &out)
+	err = runWithIO(ctx, []string{"app", "up", "--skip-memory-preflight"}, &out, &out)
 	if err == nil {
 		t.Fatalf("apply without --confirm-candidate digest must fail closed")
 	}
@@ -472,7 +472,7 @@ func TestApplicationCapabilityLifecycleFootprintShowDigestConsent(t *testing.T) 
 	// The single re-invocation through the existing consent helper binds the
 	// identical submission the production choke point fingerprinted.
 	out.Reset()
-	if err := runWithIO(coreBootstrapFixtureConsent(t, ctx), []string{"app", "apply", "--skip-memory-preflight"}, &out, &out); err != nil {
+	if err := runWithIO(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--skip-memory-preflight"}, &out, &out); err != nil {
 		t.Fatalf("consented re-apply after digest capture: %v\n%s", err, out.String())
 	}
 
@@ -556,7 +556,7 @@ func qualifyCoreBackedManagedSecretOperations(t *testing.T, ctx context.Context,
 	}
 	defer session.Close()
 	response, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "baseharbor.secret.set",
+		Name: "baseharbor.app.data.secrets.set",
 		Arguments: map[string]any{
 			"target": resolved.Target.Name, "application": resolved.Manifest.Name, "environment": resolved.Manifest.Environment,
 			"key": "QUALIFY_MCP", "file": file, "category": category,
@@ -613,7 +613,7 @@ func qualifyCoreBackedManagedSecretOperations(t *testing.T, ctx context.Context,
 	_, wrongKey, _ := testTLSMaterial(t, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 	defer clear(wrongKey)
 	var output bytes.Buffer
-	err = runWithIO(ctx, []string{"app", "secret", "tls-set", "--cert-file", certPath, "--key-file", write("wrong.pem", wrongKey), "--json"}, &output, &output)
+	err = runWithIO(ctx, []string{"app", "data", "secrets", "tls-set", "--cert-file", certPath, "--key-file", write("wrong.pem", wrongKey), "--json"}, &output, &output)
 	if err == nil || !strings.Contains(err.Error(), "do not match") {
 		t.Fatalf("different TLS private key was not rejected: %v", err)
 	}

@@ -125,10 +125,10 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 		// configure the app and infer its name/environment from the manifest.
 		// Noninteractive clients still need the exact candidate approval.
 		for _, args := range [][]string{
-			{"app", "init"},
+			{"app", "setup", "init"},
 			{"app", "plan", "onboard-native", "--environment", "dev", "--json"},
 			{"app", "list", "--json"},
-			{"up"},
+			{"app", "up"},
 			{"app", "status", "onboard-native", "--environment", "dev", "--json"},
 			{"app", "doctor", "onboard-native", "--environment", "dev", "--json"},
 		} {
@@ -234,7 +234,7 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 		t.Chdir(workloadDir)
 		var stdout, stderr bytes.Buffer
 		destroyCtx := withApplicationInput(ctx, strings.NewReader("y\ny\n"))
-		if err := runWithIOAsTestOperator(destroyCtx, []string{"app", "destroy", "onboard-native", "--yes"}, &stdout, &stderr); err != nil {
+		if err := runWithIOAsTestOperator(destroyCtx, []string{"app", "setup", "destroy", "onboard-native", "--yes"}, &stdout, &stderr); err != nil {
 			t.Fatalf("remote application destroy failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
 		}
 		if _, err := deployment.LoadConfig(); err != nil {

@@ -7,7 +7,7 @@ BaseHarbor treats backup as one encrypted application recovery unit rather than 
 From a repository containing `baseharbor.yaml`, an interactive terminal can use the guided flow:
 
 ```bash
-baha app backup
+baha app data backup
 ```
 
 Before mutation, BaseHarbor shows the application/environment, target archive, durable PostgreSQL resources, whether managed secrets are included, and the temporary snapshot impact. Password entry disables terminal echo, requires confirmation, and never places the password in argv. Interactive short-password or confirmation errors are retried instead of immediately aborting.
@@ -15,13 +15,13 @@ Before mutation, BaseHarbor shows the application/environment, target archive, d
 Automation keeps the deterministic password-file path:
 
 ```bash
-baha app backup --password-file ./backup-password.txt
+baha app data backup --password-file ./backup-password.txt
 ```
 
 Choose an explicit output path when needed:
 
 ```bash
-baha app backup \
+baha app data backup \
   --password-file ./backup-password.txt \
   --output ./mailflow-production.bhbackup
 ```
@@ -37,7 +37,7 @@ After a successful backup, BaseHarbor records non-secret metadata such as archiv
 Interactive restore:
 
 ```bash
-baha app restore ./mailflow-production.bhbackup
+baha app data restore ./mailflow-production.bhbackup
 ```
 
 The archive is decrypted and validated before destructive mutation. BaseHarbor then shows the application identity/environment, archive creation time, included managed resources and restore impact. Interactive restore defaults to **No** and proceeds only after explicit confirmation.
@@ -47,7 +47,7 @@ Warning: restoring can overwrite newer owned data. The current plan identifies t
 Automation remains available with:
 
 ```bash
-baha app restore ./mailflow-production.bhbackup \
+baha app data restore ./mailflow-production.bhbackup \
   --password-file ./backup-password.txt
 ```
 
@@ -70,7 +70,7 @@ Non-interactive `--password-file` automation retains deterministic command behav
 Automation can select typed state classes explicitly:
 
 ```bash
-baha app backup \
+baha app data backup \
   --include-state observability.logs \
   --exclude-state workload.storage \
   --password-file ./backup-password.txt

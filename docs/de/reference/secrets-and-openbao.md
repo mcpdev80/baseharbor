@@ -5,14 +5,14 @@ BaseHarbor verwendet OpenBao als gebündelten verwalteten geheimen Anbieter, wä
 ## Plattform-Stiefelband
 
 ```bash
-baha up
-baha openbao bootstrap --recovery-file /secure/off-host/openbao-recovery.json
-baha openbao status
+baha platform local up
+baha platform secrets bootstrap --recovery-file /secure/off-host/openbao-recovery.json
+baha platform secrets status
 ```
 
 Bootstrap initialisiert und entsiegelt OpenBao, ermöglicht die `baseharbor/` KV v2 mount und AppRolle auth, erstellt die eingeschränkte BaseHarbor-Manager-Identität, überprüft sie und widerruft das ursprüngliche Root-Token. Die Recovery-Datei ist owner-only, muss außerhalb BaseHarbor-managed Zustand leben, und wird nie überschrieben oder gedruckt.
 
-Für normale `baha up` onboarding, BaseHarbor schlägt vor, die Ziel-Scope-Standard `$XDG_DATA_HOME/baseharbor-recovery/<target>/openbao-recovery.json` (or `~/.local/share/baseharbor-recovery/<target>/openbao-recovery.json `). Nach erfolgreichem Bootstrap wird nur die absolute Pfadreferenz in der Target-Konfiguration beibehalten. Das Recovery-Material selbst wird nie in den BaseHarbor-Laufzeit-/Anwendungszustand kopiert.` baha up `löst automatisch den fortbestehenden Pfad; eine explizite`--recovery-file PATH` Übertreibt es immer.
+Für normale `baha platform local up` onboarding, BaseHarbor schlägt vor, die Ziel-Scope-Standard `$XDG_DATA_HOME/baseharbor-recovery/<target>/openbao-recovery.json` (or `~/.local/share/baseharbor-recovery/<target>/openbao-recovery.json `). Nach erfolgreichem Bootstrap wird nur die absolute Pfadreferenz in der Target-Konfiguration beibehalten. Das Recovery-Material selbst wird nie in den BaseHarbor-Laufzeit-/Anwendungszustand kopiert.` baha platform local up `löst automatisch den fortbestehenden Pfad; eine explizite`--recovery-file PATH` Übertreibt es immer.
 
 Der persistente Manager Bootstrap Zustand ist Eigentümer-nur unter dem effektiven Ziel `$XDG_DATA_HOME/baseharbor/targets/<target>/runtime/` Verzeichnis (oder die entsprechende `~/.local/share` fallback) und enthält keinen Root Token oder Unseal-Schlüssel.
 
@@ -42,7 +42,7 @@ services:
     enabled: true
 ```
 
-`baha app apply` Bestimmungen für einen isolierten Anwendungs-/Umweltnamenraum:
+`baha app up` Bestimmungen für einen isolierten Anwendungs-/Umweltnamenraum:
 
 ```text
 baseharbor/apps/<app>/<environment>/
@@ -50,7 +50,7 @@ baseharbor/apps/<app>/<environment>/
 
 Jede Anwendung erhält ihre eigene OpenBao-Richtlinie und AppRolle. Diese Identität kann nur auf den exakten Anwendungs-/Umweltnamensraum zugreifen. Cross-Application- und Cross-Environment-Zugriff fehlgeschlagen.
 
-`baha app stop` (und `baha down`) bewahrt den Secret-Namensraum und persistente Daten. `baha app destroy --yes` entfernt verwaltete Anwendungsgeheimnisse, Richtlinie, AppRole, BaseHarbor-eigenen Zustand und exklusiv app-eigene persistente Daten. Repository-Quelldateien und gemeinsam genutzte Target-Ressourcen bleiben erhalten.
+`baha app down` (und `baha platform local down`) bewahrt den Secret-Namensraum und persistente Daten. `baha app setup destroy --yes` entfernt verwaltete Anwendungsgeheimnisse, Richtlinie, AppRole, BaseHarbor-eigenen Zustand und exklusiv app-eigene persistente Daten. Repository-Quelldateien und gemeinsam genutzte Target-Ressourcen bleiben erhalten.
 
 ## Erzeugte Anwendungsgeheimnisse
 
@@ -79,7 +79,7 @@ Unterstützte Generatoren sind absichtlich klein und begrenzt:
 - `random ` verwendet ein kryptographisch sicheres URL-sicheres 64-Zeichen-Alphabet und erfordert`length` zwischen 16 und 4096.
 - `hex ` kryptografisch gesicherte zufällige Bytes erzeugt und Hex-encodiert;`bytes` muss zwischen 16 und 1024 liegen.
 
-`baha app apply ` erzeugt nur explizit deklarierte Werte, die derzeit fehlen, schreibt sie direkt über den verifizierten OpenBao-Anwendungs-geheimen Pfad und führt dann das normale obligatorisch-geheime Bereitschafts-Gate aus. Generierte Werte werden nie ausgedruckt, geschrieben in`baseharbor.yaml`, oder exportiert als eine spezielle BaseHarbor Metadaten-Datei.
+`baha app up ` erzeugt nur explizit deklarierte Werte, die derzeit fehlen, schreibt sie direkt über den verifizierten OpenBao-Anwendungs-geheimen Pfad und führt dann das normale obligatorisch-geheime Bereitschafts-Gate aus. Generierte Werte werden nie ausgedruckt, geschrieben in`baseharbor.yaml`, oder exportiert als eine spezielle BaseHarbor Metadaten-Datei.
 
 Generierung ist idempotent. Wenn bereits ein generiertes Geheimnis existiert, lässt BaseHarbor es unverändert. Ist ein vorhandener Wert vorhanden, aber unbrauchbar, ersetzt BaseHarbor es auch nicht automatisch; Sanierung bleibt eine explizite Operator-Aktion.`apply`.
 
@@ -87,8 +87,8 @@ Die Ausgabe von Readiness unterscheidet die Fälle:
 
 ```text
 REQUIRED SECRET    STATUS                                      ACTION
-SECRET_KEY         missing - will be generated automatically   baha app apply
-OPENAI_API_KEY     missing - user input required                baha app secret set OPENAI_API_KEY
+SECRET_KEY         missing - will be generated automatically   baha app up
+OPENAI_API_KEY     missing - user input required                baha app data secrets set OPENAI_API_KEY
 ```
 
 Dies folgt der Entwicklerregel: Geben Sie nur Werte an, die BaseHarbor nicht sicher kennen oder generieren kann.
@@ -100,19 +100,19 @@ Geheime Werte werden niemals als positionale Kommandozeilenargumente akzeptiert 
 Interaktiver Terminal-Eingang ist der normale menschliche Pfad:
 
 ```bash
-baha app secret set API_TOKEN
+baha app data secrets set API_TOKEN
 ```
 
 Der Wert wird mit terminal echo deaktiviert eingegeben. Automatisierung hält den expliziten stdin-Pfad:
 
 ```bash
-printf '%s' "$API_KEY" | baha app secret set API_TOKEN --stdin
+printf '%s' "$API_KEY" | baha app data secrets set API_TOKEN --stdin
 ```
 
 Direkt aus einer Datei:
 
 ```bash
-baha app secret set TLS_KEY_FILE --file ./private-key.pem
+baha app data secrets set TLS_KEY_FILE --file ./private-key.pem
 ```
 
 Wann `--stdin` or `--file` verwendet wird, ist diese explizite Quelle maßgeblich. Ohne jede Option benötigt BaseHarbor ein interaktives Terminal und Eingabeaufforderung sicher. Eingabe ist auf 1 MiB begrenzt und muss nicht leer sein.
@@ -120,13 +120,13 @@ Wann `--stdin` or `--file` verwendet wird, ist diese explizite Quelle maßgeblic
 Konfigurierte Namen ohne Werte auflisten:
 
 ```bash
-baha app secret list
+baha app data secrets list
 ```
 
 Löschen mit einer ausdrücklichen Bestätigung:
 
 ```bash
-baha app secret delete API_TOKEN --yes
+baha app data secrets delete API_TOKEN --yes
 ```
 
 ## Geprüfter TLS-Import
@@ -134,7 +134,7 @@ baha app secret delete API_TOKEN --yes
 Zertifikat und privates Material können vor der Lagerung gemeinsam validiert werden:
 
 ```bash
-baha app secret tls-set \
+baha app data secrets tls-set \
   --cert-file ./certificate.pem \
   --key-file ./private-key.pem \
   --chain-file ./intermediate.pem
@@ -167,7 +167,7 @@ Fehlende erforderliche Geheimnisse blockieren das Starten von Workloads. Fehlend
 
 Generierte Werte werden in beiden Gruppen unterstützt. Der geführte Init-Fluss kann fragen, ob ein nicht erzeugtes Geheimnis bei der ersten Anwendung eingegeben oder später konfiguriert werden soll; das ist an Bord von UX, nicht ein separater portabler Geheimtyp.
 
-Entwicklungsanwendungen können ein erforderliches Geheimnis ausdrücklich aus dem verwalteten Entwicklungs-Login des aktuellen Targets beziehen: mit `source: target-development-username` oder `source: target-development-password`. Compose-Repositories können diese Quellen in der standardisierten `x-baseharbor`-Erweiterung deklarieren; `baha app init` übernimmt sie automatisch in `baseharbor.yaml`:
+Entwicklungsanwendungen können ein erforderliches Geheimnis ausdrücklich aus dem verwalteten Entwicklungs-Login des aktuellen Targets beziehen: mit `source: target-development-username` oder `source: target-development-password`. Compose-Repositories können diese Quellen in der standardisierten `x-baseharbor`-Erweiterung deklarieren; `baha app setup init` übernimmt sie automatisch in `baseharbor.yaml`:
 
 ```yaml
 x-baseharbor:
@@ -178,7 +178,7 @@ x-baseharbor:
       source: target-development-password
 ```
 
-Bei `baha app apply` oder `baha app up` liest BaseHarbor den maßgeblichen Wert aus der OpenBao-gestützten Entwicklungs-Credential-Autorität des Targets, synchronisiert ihn in den eigenen OpenBao-Secret-Scope der Anwendung, prüft den gespeicherten Wert und projiziert ihn in die deklarierte Workload-Bindung. Ein geändertes Target-Credential wird beim nächsten Lifecycle-Aufruf synchronisiert. Diese Quelle ist außerhalb von `dev`/`development`, für optionale Secrets und in Kombination mit Generierung unzulässig. Sie gibt dem Workload der Anwendung ausdrücklich Zugriff auf den Entwicklungs-Login des gewählten Targets; verwende sie nur, wenn die Anwendung diesen Login anzeigen oder verwenden soll, wie die lokale BaseHarbor-Demo.
+Bei `baha app up` oder `baha app up` liest BaseHarbor den maßgeblichen Wert aus der OpenBao-gestützten Entwicklungs-Credential-Autorität des Targets, synchronisiert ihn in den eigenen OpenBao-Secret-Scope der Anwendung, prüft den gespeicherten Wert und projiziert ihn in die deklarierte Workload-Bindung. Ein geändertes Target-Credential wird beim nächsten Lifecycle-Aufruf synchronisiert. Diese Quelle ist außerhalb von `dev`/`development`, für optionale Secrets und in Kombination mit Generierung unzulässig. Sie gibt dem Workload der Anwendung ausdrücklich Zugriff auf den Entwicklungs-Login des gewählten Targets; verwende sie nur, wenn die Anwendung diesen Login anzeigen oder verwenden soll, wie die lokale BaseHarbor-Demo.
 
 ## Statische Laufzeitbereitstellung
 
@@ -249,7 +249,7 @@ Die TLS Runtime API unterstützt das Erstellen, Auflösen, Drehen und Löschen v
 
 Ein Workload erhält eine BaseHarbor-generierte Laufzeit-Identität durch eine geschützte Token-Datei, niemals durch das Manifest oder Git. Die Identität ist auf genau eine Anwendung/Umgebung beschränkt und kann nicht auf Operator-APIs oder die Geheimnisse einer anderen Anwendung zugreifen. Runtime-Identitätsrotation/Revokation ändert nicht gespeicherte Geheimreferenzen.
 
-Die Laufzeit-API benötigt kein menschliches OIDC-Login.`baha serve ` kann im Runtime-only-Modus mit TLS plus Applikations-Laufzeitidentitäten ausgeführt werden. Wenn OIDC-Emittent/Publikume zusätzlich konfiguriert sind, ist der Mensch/Operator`/api/` surface ist aktiviert und erfordert weiterhin die Control-Plane-Datenbank, OIDC-Verifikation, Mietverhältnisse, RBAC- und Eigentumskontrollen.
+Die Laufzeit-API benötigt kein menschliches OIDC-Login.`baha platform local serve ` kann im Runtime-only-Modus mit TLS plus Applikations-Laufzeitidentitäten ausgeführt werden. Wenn OIDC-Emittent/Publikume zusätzlich konfiguriert sind, ist der Mensch/Operator`/api/` surface ist aktiviert und erfordert weiterhin die Control-Plane-Datenbank, OIDC-Verifikation, Mietverhältnisse, RBAC- und Eigentumskontrollen.
 
 Eine konfigurierte Laufzeit-URL muss absolut HTTPS sein. Netzwerk-Erreichbarkeit allein wird nie vertrauenswürdig.
 

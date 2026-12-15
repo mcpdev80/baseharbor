@@ -5,29 +5,29 @@
 Nach erfolgreichem lokalem Deployment:
 
 ```text
-baha trust status
-baha trust export --output PATH
-baha trust install --yes
+baha system trust status
+baha system trust export --output PATH
+baha system trust install --yes
 ```
 
-Exportiert wird die öffentliche managed-local CA, kein privater Schlüssel. Installation ins Host-Vertrauen ist eine ausdrücklich genehmigte Host-Mutation mit `baha trust install --yes`. Externe Firmen-/BYOC-CAs bleiben Operator-Besitz. Danach den Status erneut prüfen.
+Exportiert wird die öffentliche managed-local CA, kein privater Schlüssel. Installation ins Host-Vertrauen ist eine ausdrücklich genehmigte Host-Mutation mit `baha system trust install --yes`. Externe Firmen-/BYOC-CAs bleiben Operator-Besitz. Danach den Status erneut prüfen.
 
 ## OpenBao
 
 ```text
-baha openbao status
-baha openbao bootstrap --recovery-file PATH
-baha openbao unseal --recovery-file PATH
-baha openbao rotate --recovery-file PATH
+baha platform secrets status
+baha platform secrets bootstrap --recovery-file PATH
+baha platform secrets unseal --recovery-file PATH
+baha platform secrets rotate --recovery-file PATH
 ```
 
 Rotation ersetzt Manager-AppRole, Control-Plane-Datenbankzugangsdaten und managed Service-PKI. Neue Pfade werden geprüft, bevor altes Material zurückgezogen wird. Recovery-Material bleibt geschützt beim Operator/Core, nicht im Browser-Eingabevertrag.
 
 ## Operator und Verbindungen
 
-`baha login`, `baha whoami` und `baha logout` verwalten die Operator-Sitzung. Lokales Development kann trusted-local bleiben; test/prod folgen der konfigurierten OIDC-Grenze. Tokens nicht in Befehlsargumente kopieren.
+`baha access login`, `baha access whoami` und `baha access logout` verwalten die Operator-Sitzung. Lokales Development kann trusted-local bleiben; test/prod folgen der konfigurierten OIDC-Grenze. Tokens nicht in Befehlsargumente kopieren.
 
-`baha connect`, `baha disconnect` und `baha connections` verwalten explizite Verbindungen. Zugangsdaten, private Schlüssel und Secret-Werte gehören nicht in Application Intent oder normale Maschinenausgabe.
+`baha app connection add`, `baha app connection remove` und `baha app connection list` verwalten explizite Verbindungen. Zugangsdaten, private Schlüssel und Secret-Werte gehören nicht in Application Intent oder normale Maschinenausgabe.
 
 Weiter: [Sicherheit](../explanation/security.md), [Authentifizierung](../explanation/authentication.md), [exakte Befehle (EN)](https://mcpdev80.github.io/baseharbor/cli/security-trust/).
 
@@ -36,16 +36,16 @@ Weiter: [Sicherheit](../explanation/security.md), [Authentifizierung](../explana
 
 Die Verbindung eines Entwicklungsrechners mit seinem Core ist eine separate
 Geräte-Einschreibung, keine OIDC-Anmeldung eines Operators und keine
-Node-Connector-Einschreibung. Auf der Core-VM `baha up` und danach
-`baha onboard --invite` ausführen. Der Dialog fragt nach vollständigem Namen,
+Node-Connector-Einschreibung. Auf der Core-VM `baha platform local up` und danach
+`baha access user invite` ausführen. Der Dialog fragt nach vollständigem Namen,
 Login, E-Mail, Gerätenamen und Zertifikatslaufzeit und fragt anschließend
 verdeckt nach einem initialen Passwort. Keycloak verlangt beim ersten Login,
 dieses temporäre Passwort zu ändern. Die E-Mail-Adresse dient nur als
 Kontaktinformation; SMTP ist nicht erforderlich. BaseHarbor speichert das
 Passwort nicht. Die private JSON-Einladung auf die Workstation
-übertragen und dort mit `baha onboard --import FILE` importieren. Übernimm den
+übertragen und dort mit `baha platform remote connect FILE` importieren. Übernimm den
 Vorschlag für den lokalen Alias oder gib `--target-name NAME` an; wähle ihn danach
-mit `baha use NAME` aus. Der Alias ist vom Core-Target in der Einladung
+mit `baha context use NAME` aus. Der Alias ist vom Core-Target in der Einladung
 getrennt. Die Einladung registriert eine Geräteidentität mit minimalen Rechten,
 keine Operator-Rolle. Siehe den
 [Ablauf Core-zu-Workstation](../spec/zero-friction-workstation-onboarding-v0427.md).
@@ -60,7 +60,7 @@ auf den lokalen Core-Besitzer beschränkt. Er entzieht weder den Operator-Zugang
 einer Person noch löscht er die lokale Target-Konfiguration der Workstation.
 
 Menschliche Operatoren melden sich weiterhin über die konfigurierte
-OIDC-Grenze mit `baha login` an. Die Geräteeinschreibung verändert oder
+OIDC-Grenze mit `baha access login` an. Die Geräteeinschreibung verändert oder
 umgeht diese Authentifizierungsrichtlinie nicht.
 
 
@@ -73,7 +73,7 @@ Firefox-Profile in Snap und Flatpak. Private Schlüssel und Browser-Einstellunge
 werden nicht importiert. Browser danach neu starten. Fehler einzelner
 Browser-Speicher werden gesondert angezeigt.
 
-Für Skripte bestätigt `baha onboard --import FILE --trust-host-ca` die Installation;
+Für Skripte bestätigt `baha platform remote connect FILE --trust-host-ca` die Installation;
 `--skip-host-trust` lässt die Zertifikatsspeicher unverändert. Ohne ausdrückliche
 Zustimmung verändert ein nichtinteraktiver Import das Host-Vertrauen nicht.
 Die Systeminstallation kann sudo benötigen. Für Browser wird NSS `certutil`
@@ -85,46 +85,46 @@ Scheitert die Vertrauensinstallation, bleibt die Verbindung gespeichert.
 Die Einmal-Einladung nicht erneut importieren: Mit
 `baha --target NAME trust install --yes` wiederholen. Der Befehl prüft den
 Remote-Core und installiert das Vertrauen auf dem Entwicklungsrechner, ohne
-einen lokalen Core zu starten. `baha trust uninstall --yes` entfernt nur erfasste,
+einen lokalen Core zu starten. `baha system trust uninstall --yes` entfernt nur erfasste,
 unveränderte BaseHarbor-Zertifikate aus System und Browsern. Vom Betreiber
 installierte Zertifikate bleiben erhalten.
 
 ## Weitere Befehlsbeispiele
 
 ```text
-baha login
-baha logout
-baha whoami
+baha access login
+baha access logout
+baha access whoami
 ```
 
 ```text
-baha workstation list
-baha user list
-baha workstation new
-baha workstation revoke marcel-dev-pc
-baha user offboard LOGIN
+baha access workstation list
+baha access user list
+baha access workstation new
+baha access workstation revoke marcel-dev-pc
+baha access user offboard LOGIN
 ```
 
 ```text
-baha connect
-baha disconnect
-baha connections
+baha app connection add
+baha app connection remove
+baha app connection list
 ```
 
 ```bash
-baha trust status
-baha trust export --output ./baseharbor-dev-ca.pem
+baha system trust status
+baha system trust export --output ./baseharbor-dev-ca.pem
 ```
 
 ```bash
-baha trust install --yes
+baha system trust install --yes
 ```
 
 ```bash
-baha whoami
-baha login
-baha whoami
-baha logout
+baha access whoami
+baha access login
+baha access whoami
+baha access logout
 ```
 
 ## Optionale Namensauflösung auf dem Entwicklerrechner

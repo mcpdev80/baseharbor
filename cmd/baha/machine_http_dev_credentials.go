@@ -34,7 +34,7 @@ func executeHTTPDevelopmentCredentials(ctx context.Context, operationContext mac
 	previous, previousErr := devaccess.Load(target, "dev")
 	candidate := devaccess.Credentials{Username: strings.TrimSpace(input.Username), Password: input.Password}
 	if !input.Reset && previousErr == nil && previous != candidate {
-		return nil, machine.NewError(machine.ErrorConflict, "Target developer credentials differ from the Workstation's protected copy.", "Use 'baha dev credentials --reset' to rotate the Target credential explicitly.", false)
+		return nil, machine.NewError(machine.ErrorConflict, "Target developer credentials differ from the Workstation's protected copy.", "Use 'baha system credentials --reset' to rotate the Target credential explicitly.", false)
 	}
 	if input.Reset || errors.Is(previousErr, os.ErrNotExist) {
 		if _, err := devaccess.Configure(target, "dev", candidate.Username, candidate.Password); err != nil {
@@ -57,7 +57,7 @@ func executeHTTPDevelopmentCredentials(ctx context.Context, operationContext mac
 	}
 	if authoritative != candidate {
 		rollback()
-		return nil, machine.NewError(machine.ErrorConflict, "The managed Target credential differs from the Workstation's protected copy.", "Use 'baha dev credentials --reset' to rotate the Target credential explicitly.", false)
+		return nil, machine.NewError(machine.ErrorConflict, "The managed Target credential differs from the Workstation's protected copy.", "Use 'baha system credentials --reset' to rotate the Target credential explicitly.", false)
 	}
 	path, err := devaccess.Path(target, "dev")
 	if err != nil {

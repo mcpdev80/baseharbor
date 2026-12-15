@@ -35,7 +35,9 @@ const (
 func decideRepositoryUp(state string, runtimeDefinitionOK, fingerprintMatch, controlFingerprintMatch bool) repositoryUpDecision {
 	switch state {
 	case "stopped":
-		if runtimeDefinitionOK && fingerprintMatch {
+		if fingerprintMatch {
+			// Resume verifies the existing runtime definition before mutation.
+			// A damaged generated file must not turn a resume into re-apply.
 			return repositoryUpStart
 		}
 	case "running":

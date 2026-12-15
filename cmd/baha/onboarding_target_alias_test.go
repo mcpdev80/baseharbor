@@ -41,8 +41,8 @@ func TestParseOnboardImportSupportsOptionalTargetAlias(t *testing.T) {
 }
 
 func TestImportTargetNameSurvivesGlobalOptionExtraction(t *testing.T) {
-	args := []string{"onboard", "--import", "invite.json", "--target-name", "docker-vm-main"}
-	filtered, _, _, globalTarget, err := extractGlobalOutputOptions(args)
+	args := []string{"platform", "remote", "connect", "invite.json", "--target-name", "docker-vm-main"}
+	filtered, _, globalTarget, err := extractGlobalOutputOptions(args)
 	if err != nil || globalTarget != "" {
 		t.Fatalf("import target name was consumed as a global target: %v (%v)", globalTarget, err)
 	}

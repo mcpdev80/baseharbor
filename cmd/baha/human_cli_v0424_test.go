@@ -28,7 +28,7 @@ func TestRootDownDistinguishesUnknownOptionsFromPositionals(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, tc := range []struct{ arg, want string }{{"--bogus", "unknown option --bogus"}, {"--yes", "down does not accept --yes"}, {"foo", "positional arguments"}} {
 		var out bytes.Buffer
-		err := runWithIOAsTestOperator(context.Background(), []string{"down", tc.arg}, &out, &out)
+		err := runWithIOAsTestOperator(context.Background(), []string{"app", "down", tc.arg}, &out, &out)
 		var usage *cli.UsageError
 		if !errors.As(err, &usage) || !strings.Contains(usage.Message, tc.want) {
 			t.Fatalf("%s: %v", tc.arg, err)
@@ -55,7 +55,7 @@ func TestHumanNewExplicitObjectKinds(t *testing.T) {
 
 func TestHumanOpenFailsClosedBeforeBrowserInvocation(t *testing.T) {
 	var out bytes.Buffer
-	err := runWithIOAsTestOperator(context.Background(), []string{"open", "--unknown"}, &out, &out)
+	err := runWithIOAsTestOperator(context.Background(), []string{"app", "open", "--unknown"}, &out, &out)
 	if err == nil || !strings.Contains(err.Error(), "unknown open option") {
 		t.Fatalf("unrecognized open options must fail before target lookup: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestHumanOpenFailsClosedBeforeBrowserInvocation(t *testing.T) {
 
 func TestTargetDeleteUnknownFlagIsNotNameError(t *testing.T) {
 	var out bytes.Buffer
-	err := runWithIOAsTestOperator(context.Background(), []string{"target", "delete", "example", "--bogus"}, &out, &out)
+	err := runWithIOAsTestOperator(context.Background(), []string{"target", "remove", "example", "--bogus"}, &out, &out)
 	if err == nil || !strings.Contains(err.Error(), "unknown target delete option --bogus") {
 		t.Fatalf("target delete must reject undeclared options: %v", err)
 	}

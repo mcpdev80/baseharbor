@@ -78,7 +78,7 @@ func removeExternalProviderWithImpact(ctx context.Context, id string, in io.Read
 // constructor so the F7 surface regression pins its actionable contract
 // directly instead of only through the source scan.
 func providerExternalRemovalConsumerAuthorityError() error {
-	return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "provider_consumer_authority_unverifiable", Message: "An affected provider consumer has no verified application/environment authority.", Next: "Inspect the consumer registrations on the Target and re-run 'baha provider remove' once every affected consumer resolves to an application/environment authority; ambiguous ownership is never inferred."}
+	return &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "provider_consumer_authority_unverifiable", Message: "An affected provider consumer has no verified application/environment authority.", Next: "Inspect the consumer registrations on the Target and re-run 'baha platform provider remove' once every affected consumer resolves to an application/environment authority; ambiguous ownership is never inferred."}
 }
 
 func authorizeExternalProviderRemovalScope(ctx context.Context, scope application.ProviderImpactScope) error {

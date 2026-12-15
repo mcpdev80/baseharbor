@@ -16,7 +16,7 @@ func TestParseDestroyArgsRequiresExplicitConfirmationOnlyForMutation(t *testing.
 		t.Fatalf("unexpected preview parse result: name=%q confirmed=%t", name, confirmed)
 	}
 
-	name, confirmed, fullReset, err = parseDestroyArgs([]string{"--yes", "--full-reset", "demo"})
+	name, confirmed, fullReset, err = parseDestroyArgs([]string{"--yes", "demo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestParseDestroyArgsRejectsUnknownOption(t *testing.T) {
 }
 
 // TestParseDestroyArgsAcceptsUUIDSelector (0427-175): the registry-conflict
-// repair advertises 'baha app destroy --uuid <id> --yes'. The option pair
+// repair advertises 'baha app setup destroy --uuid <id> --yes'. The option pair
 // is consumed by extractApplicationUUID/extractApplicationEnvironment, so the
 // positional parser must neither mistake it for a NAME nor reject it as an
 // unknown option.
@@ -41,8 +41,8 @@ func TestParseDestroyArgsAcceptsUUIDSelector(t *testing.T) {
 	// extractApplicationEnvironment produced (the FLAG consumed, the bare VALUE
 	// left behind), so both the pair form and the split form must parse.
 	for _, raw := range [][]string{
-		{"--uuid", "d-1", "--full-reset", "--yes"},
-		{"--full-reset", "--yes"}, // same pair after the splitter consumed it
+		{"--uuid", "d-1", "--yes"},
+		{"--yes"}, // same pair after the splitter consumed it
 	} {
 		name, confirmed, fullReset, err := parseDestroyArgs(mustSplit(t, raw...))
 		if err != nil || name != "" || !confirmed || !fullReset {

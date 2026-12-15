@@ -28,6 +28,11 @@ func withCIIntegrationOperator(ctx context.Context, args []string) context.Conte
 	}
 	if os.Getenv("BASEHARBOR_TEST_RUNTIME") == "static" {
 		switch os.Getenv("GATE") {
+		case "init":
+			if !deployment.StateRootSelected() {
+				return ctx
+			}
+			return withCIStaticFixtureOperator(ctx, args, "init", "init-source-fixture")
 		case "config-matrix":
 			return withCIStaticFixtureOperator(ctx, args, "config-matrix", "config-matrix-static")
 		case "shell-ux":
@@ -254,7 +259,7 @@ func ciIntegrationManagedLocalGateReason(args []string, target deployment.Resolv
 	}
 	// On a selected disposable local Target, guided acceptance starts from a
 	// clean installation and drives the root init wizard before workload
-	// operations exist. Keep this bootstrap exception exact to `baha init`.
+	// operations exist. Keep this bootstrap exception exact to `baha app setup init`.
 	if !managedWorkload && ciIntegrationRootInit(args) {
 		managedWorkload = true
 	}
@@ -307,7 +312,7 @@ func withCIStaticFixtureOperator(ctx context.Context, args []string, gate, name 
 	}
 	target, targetErr := cfg.ResolveTarget(name, "")
 	if targetErr != nil {
-		if equalArgs(args, []string{"target", "create", name, "--provider", "docker",
+		if equalArgs(args, []string{"target", "create", name, "--runtime-provider", "docker",
 			"--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}) {
 			return ciIntegrationOperatorContext(ctx)
 		}
@@ -322,7 +327,11 @@ func withCIStaticFixtureOperator(ctx context.Context, args []string, gate, name 
 			equalArgs(args, []string{"app", "plan", "-o", "json"})) {
 		return ciIntegrationOperatorContext(ctx)
 	}
-	if gate == "shell-ux" && equalArgs(args, []string{"mcp", "serve"}) {
+	if gate == "init" && (equalArgs(args, []string{"app", "init", "--quick"}) ||
+		equalArgs(args, []string{"app", "init", "--quick", "--json"})) {
+		return ciIntegrationOperatorContext(ctx)
+	}
+	if (gate == "shell-ux" || gate == "init") && equalArgs(args, []string{"mcp", "serve"}) {
 		repository, err := os.Getwd()
 		if err == nil {
 			return context.WithValue(ciIntegrationOperatorContext(ctx), ciMCPSourceFixtureKey{}, func(server *mcp.Server) {
@@ -354,13 +363,13 @@ func registerCIStaticSourceAdoption(server *mcp.Server, repository string) {
 // in the test-only tagged binary and only after the exact static mcp Target and
 // gate have been validated above.
 func ciIntegrationStaticMCPCommand(args []string) bool {
-	return equalArgs(args, []string{"init", "--quick", "--json"}) ||
+	return equalArgs(args, []string{"app", "init", "--quick", "--json"}) ||
 		equalArgs(args, []string{"app", "footprint", "show", "-o", "json"}) ||
 		equalArgs(args, []string{"mcp", "serve"})
 }
 
 func ciIntegrationStaticMCPTargetCreate(args []string) bool {
-	return equalArgs(args, []string{"target", "create", "mcp-static", "--provider", "docker",
+	return equalArgs(args, []string{"target", "create", "mcp-static", "--runtime-provider", "docker",
 		"--access", "local-docker", "--reference", "local", "--scope", "default", "--default"})
 }
 
@@ -478,7 +487,7 @@ func ciIntegrationAppExecFixtureDemoApp(args []string) bool {
 	return true
 }
 
-// ciIntegrationConfigOrganizationSet admits `baha config organization set` on
+// ciIntegrationConfigOrganizationSet admits `baha platform organization set` on
 // the policy gate ONLY when its --location points at the disposable, per-run
 // artifact config root ($ARTIFACT_DIR/policy-organization). That exact location
 // is provably throwaway (a temp fixture directory that never persists real
@@ -512,7 +521,7 @@ func ciIntegrationConfigOrganizationSet(args []string) bool {
 	return strings.HasSuffix(args[6], filepath.Join(artifacts, locationPrefix))
 }
 
-// ciIntegrationPolicyExplain admits the exact, read-only `baha policy explain`
+// ciIntegrationPolicyExplain admits the exact, read-only `baha app policy explain`
 // form on the policy gate, with or without a single `-e <env>` deployment
 // context selector. It only explains effective policy, defaults and bounded
 // overrides. `policy check` stays outside the synthetic operator.
@@ -527,7 +536,7 @@ func ciIntegrationPolicyExplain(args []string) bool {
 	}
 }
 
-// ciIntegrationAppInspectDot admits the exact read-only `baha app inspect .`
+// ciIntegrationAppInspectDot admits the exact read-only `baha app setup inspect .`
 // repository-inspection form on the connectivity gate, with or without a single
 // `-o json` output flag. Any other PATH, `--verbose`, `-o text`, or extra
 // argument stays fail-closed on the OIDC path.
@@ -555,7 +564,7 @@ func ciIntegrationTargetOutputJSON(args []string) bool {
 	return (args[1] == "-o" && args[2] == "json") || (args[1] == "--output" && args[2] == "json")
 }
 
-// ciIntegrationAppListAllTargets admits the exact read-only `baha list
+// ciIntegrationAppListAllTargets admits the exact read-only `baha app list
 // --all-targets` inventory. Any other list flag or positional argument stays
 // outside the synthetic operator and fails closed.
 func ciIntegrationAppListAllTargets(args []string) bool {
@@ -563,17 +572,18 @@ func ciIntegrationAppListAllTargets(args []string) bool {
 }
 
 func ciIntegrationRootInit(args []string) bool {
-	return len(args) == 1 && args[0] == "init"
+	return equalArgs(args, []string{"app", "init"})
 }
 
 func ciIntegrationRootDestroy(args []string) bool {
-	plain := len(args) == 3 && args[0] == "destroy" && args[1] == "--all" && args[2] == "--yes"
-	json := len(args) == 4 && args[0] == "destroy" && args[1] == "--all" && args[2] == "--yes" && args[3] == "--json"
-	return plain || json
+	return equalArgs(args, []string{"destroy", "--yes"}) ||
+		equalArgs(args, []string{"destroy", "--yes", "--json"}) ||
+		equalArgs(args, []string{"destroy", "--yes", "-o", "json"})
 }
 
 func ciIntegrationRootDestroyPreview(args []string) bool {
-	return len(args) == 3 && args[0] == "destroy" && args[1] == "--all" && args[2] == "--json"
+	return equalArgs(args, []string{"destroy", "--json"}) ||
+		equalArgs(args, []string{"destroy", "-o", "json"})
 }
 
 func ciIntegrationOperatorTrace(reason string, args []string, target deployment.ResolvedTarget, err error) {

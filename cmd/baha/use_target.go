@@ -4,45 +4,42 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 
-	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 )
 
-// useTargetCommand exposes the existing guided/persisted target activation.
-// The target command remains the single implementation of selection rules.
-//
-// The explicit selection is bound to the single production management-connection
-// boundary: a managed connection must be verified (live, current, not foreign
-// or revoked) before the selection can be acted on. The connection, Target and
-// installation are three distinct authorities (coreinstallation.ConnectionSelection);
-// a Target without a verified connection fails closed with a typed error and
-// persists no selection.
-func useTargetCommand() *cli.Command {
-	return &cli.Command{
-		Name:    "use",
-		Summary: "Select and persist the active Core or deployment target",
-		Usage:   "baha use [TARGET]",
-		Long:    "Select a configured Target interactively or persist an explicit selection. Equivalent to baha target activate.",
-		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
-			for _, child := range targetCommand().Children {
-				if child.Name == "activate" && child.Run != nil {
-					return child.Run(ctx, args, out, errOut)
-				}
-			}
-			return errors.New("target activation is unavailable")
-		},
+// A fresh local Target can be selected before its Core is bootstrapped.
+func validateContextTarget(ctx context.Context, name string) error {
+	config, err := deployment.LoadConfig()
+	if err != nil {
+		return err
 	}
+	if _, found := config.Targets[name]; !found && name != "local" {
+		return machine.NewError(machine.ErrorNotFound, fmt.Sprintf("target %q is not configured", name), "Run 'baha target list' to choose an existing Target.", false)
+	}
+	target, err := config.ResolveTarget(name, "")
+	if err != nil {
+		return err
+	}
+	if target.AccessProvider == "" || target.AccessProvider == "local" {
+		root, err := targetRuntimeStateRootByName(name)
+		if err != nil {
+			return err
+		}
+		if _, err := coreinstallation.Load(root); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
+	return bindExplicitSelectionToConnection(ctx, name)
 }
 
 // bindExplicitSelectionToConnection resolves the genuine installation for the
 // explicitly selected Target and verifies its management connection through the
 // single production boundary (cmd/baha/use_target.go). It is the production
-// entry point wired into `baha target activate`: it must run before any
+// entry point wired into `baha context use`: it must run before any
 // selection is persisted, so a Target without a verified management connection
 // fails closed and persists no selection.
 //
@@ -107,14 +104,14 @@ func bindExplicitSelectionToConnection(
 			return machine.NewError(
 				machine.ErrorConflict,
 				fmt.Sprintf("target %q has no verified management connection; the installation identity is required", target),
-				"Install a BaseHarbor Core for this Target with `baha up --control-plane-only` so the management connection is present, then re-run baha use.",
+				"Install a BaseHarbor Core for this Target with `baha platform local up` so the management connection is present, then re-run baha context use.",
 				false,
 			)
 		}
 		return machine.NewError(
 			machine.ErrorConflict,
 			fmt.Sprintf("target %q has no verified management connection: %v", target, err),
-			"Install a BaseHarbor Core for this Target with `baha up --control-plane-only` so the management connection is present, then re-run baha use.",
+			"Install a BaseHarbor Core for this Target with `baha platform local up` so the management connection is present, then re-run baha context use.",
 			false,
 		)
 	}
@@ -134,7 +131,7 @@ func bindExplicitSelectionToConnection(
 			return machine.NewError(
 				machine.ErrorConflict,
 				fmt.Sprintf("target %q has no verified management connection: %v", target, err),
-				"Verify the BaseHarbor Core for this Target with `baha up --control-plane-only` so its management connection is reachable, then re-run baha use.",
+				"Verify the BaseHarbor Core for this Target with `baha platform local up` so its management connection is reachable, then re-run baha context use.",
 				false,
 			)
 		}
@@ -145,7 +142,7 @@ func bindExplicitSelectionToConnection(
 			return machine.NewError(
 				machine.ErrorConflict,
 				fmt.Sprintf("target %q has no verified management connection: %v", target, err),
-				"Verify the BaseHarbor Core for this Target with `baha up --control-plane-only` so its management connection is reachable, then re-run baha use.",
+				"Verify the BaseHarbor Core for this Target with `baha platform local up` so its management connection is reachable, then re-run baha context use.",
 				false,
 			)
 		}

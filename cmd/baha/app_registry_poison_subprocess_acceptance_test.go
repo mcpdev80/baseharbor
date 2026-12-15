@@ -151,7 +151,7 @@ func seedSingleAppliedFixture(t *testing.T, ctx context.Context) appliedFixture 
 }
 
 // runDestroySubprocess invokes the REAL compiled baha binary as an OUTSIDE
-// process: "<binary> app destroy --uuid <id> --full-reset --yes". The process
+// process: "<binary> app setup destroy --uuid <id> --yes". The process
 // runs with an ISOLATED BASEHARBOR_STATE_DIR (so it never touches the host or
 // the test process's state) and in its OWN working directory, exactly as an
 // operator would run it. Output is captured verbatim so the caller can assert
@@ -220,7 +220,7 @@ func assertByteIdentical(t *testing.T, path string, before []byte) []byte {
 // is the r8 acceptance proof (0427-175, r8 STRATEGIEWECHSEL): the repair the
 // conflict text ADVERTISES,
 //
-//	baha app destroy --uuid <deployment-id> --full-reset --yes
+//	baha app setup destroy --uuid <deployment-id> --yes
 //
 // is run as a REAL SUBPROCESS of a freshly compiled baha binary — not as a
 // Go-test-internal call of the destroy lifecycle. The process runs with an
@@ -229,7 +229,7 @@ func assertByteIdentical(t *testing.T, path string, before []byte) []byte {
 // '.owner' band) and leaves the OTHER twin (record + band) byte-identical, then
 // the strict inventory seam is healthy with exactly the survivor.
 func TestRegistryConflictRepairViaSubprocessDeletesSelectedTwinOnlyAndKeepsSibling(t *testing.T) {
-	// The advertised --full-reset repair reaches provider authorization
+	// The advertised repair reaches provider authorization
 	// (authorizeApplicationDestruction), which requires verified runtime
 	// ownership: a real applied runtime. Without a native runtime the destroy
 	// stops at authorization (stale-impact-consent / incomplete deployment
@@ -237,7 +237,7 @@ func TestRegistryConflictRepairViaSubprocessDeletesSelectedTwinOnlyAndKeepsSibli
 	// removeApplicationState, so the real-binary subprocess proof runs on a
 	// named SSH host with a verified runtime under the native acceptance gate.
 	if os.Getenv("BASEHARBOR_APP_FULL_RESET_ACCEPTANCE") != "1" {
-		t.Skip("real-binary --full-reset repair subprocess needs a verified native runtime")
+		t.Skip("real-binary repair subprocess needs a verified native runtime")
 	}
 	ctx := t.Context()
 	single := seedSingleAppliedFixture(t, ctx)
@@ -304,7 +304,7 @@ func TestRegistryConflictRepairViaSubprocessDeletesSelectedTwinOnlyAndKeepsSibli
 		t.Fatal(berr)
 	}
 	out, errOut, derr := runDestroySubprocess(t, single.bin, single.storeRoot, single.root,
-		[]string{"app", "destroy", "--uuid", single.id, "--full-reset", "--yes"})
+		[]string{"app", "setup", "destroy", "--uuid", single.id, "--yes"})
 	if derr != nil {
 		t.Fatalf("the advertised repair must reach the deletion as a real subprocess, not stop at the poison gate or a stale scope: %v\nstdout:\n%s\nstderr:\n%s", derr, out, errOut)
 	}
@@ -359,7 +359,7 @@ func TestRegistryConflictSelectorGuardRefusesDriftByUnit(t *testing.T) {
 	// Build an execution resolving keeper. resolveApplication routes --uuid to
 	// the matching record, so the resolved twin IS keeper here.
 	execution, err := newApplicationDestroyExecution(t.Context(), application.Store{},
-		[]string{"--uuid", keeper, "--full-reset", "--yes"}, io.Discard, io.Discard)
+		[]string{"--uuid", keeper, "--yes"}, io.Discard, io.Discard)
 	if err != nil {
 		t.Fatalf("build execution for drift cell: %v", err)
 	}

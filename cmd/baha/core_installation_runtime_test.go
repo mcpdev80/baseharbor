@@ -465,7 +465,7 @@ func runManagedProviderOnlyReadinessRegression(t *testing.T, ctx context.Context
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
 	var output runtimeAcceptanceOutput
-	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"app", "apply"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up"}, &output, &output); err != nil {
 		t.Fatalf("provider-only apply: %v\n%s", err, output.String())
 	}
 	resolved, err := resolveApplication(ctx, application.DefaultStore(), nil, "readiness regression")
@@ -539,7 +539,7 @@ func runManagedReadinessAndBackupRegression(t *testing.T, ctx context.Context) {
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
 	var output runtimeAcceptanceOutput
-	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"app", "apply"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up"}, &output, &output); err != nil {
 		runtime, runtimeErr := detectRuntimeForTarget(ctx, mustEffectiveTestTarget(t, ctx))
 		if runtimeErr == nil {
 			containers, _ := runtime.ListRuntimeContainers(ctx)
@@ -600,7 +600,7 @@ func runManagedReadinessAndBackupRegression(t *testing.T, ctx context.Context) {
 	for _, name := range []string{"first", "second"} {
 		archive := filepath.Join(t.TempDir(), name+".bhbackup")
 		output.Reset()
-		if err := runWithIOAsTestOperator(ctx, []string{"app", "backup", "--password-file", password, "--output", archive}, &output, &output); err != nil {
+		if err := runWithIOAsTestOperator(ctx, []string{"app", "data", "backup", "--password-file", password, "--output", archive}, &output, &output); err != nil {
 			t.Fatalf("backup: %v\n%s", err, output.String())
 		}
 		info, err := os.Stat(archive)
@@ -642,7 +642,7 @@ func runGeneratedSecretDeliveryRegression(t *testing.T, ctx context.Context) {
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
 	var output runtimeAcceptanceOutput
-	err = runWithIOAsTestOperator(generatedCoreBootstrapFixtureConsent(t, ctx), []string{"up", "--yes"}, &output, &output)
+	err = runWithIOAsTestOperator(generatedCoreBootstrapFixtureConsent(t, ctx), []string{"platform", "local", "up", "--yes"}, &output, &output)
 	var missing *machine.Error
 	if !errors.As(err, &missing) || missing.Code != machine.ErrorRequiredSecretMissing {
 		t.Fatalf("non-TTY first up must fail closed for missing secret: %v\n%s", err, output.String())
@@ -652,10 +652,10 @@ func runGeneratedSecretDeliveryRegression(t *testing.T, ctx context.Context) {
 	if err := os.WriteFile(secretPath, payload, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "secret", "set", "API_TOKEN", "--file", secretPath}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "data", "secrets", "set", "API_TOKEN", "--file", secretPath}, &output, &output); err != nil {
 		t.Fatalf("supply required managed secret: %v\n%s", err, output.String())
 	}
-	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"up", "--yes"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"platform", "local", "up", "--yes"}, &output, &output); err != nil {
 		t.Fatalf("resume generated application: %v\n%s", err, output.String())
 	}
 	status, err := collectApplicationStatus(ctx, application.DefaultStore(), nil)
@@ -797,7 +797,7 @@ func resetCoreBootstrapFixtureApplication(t *testing.T, ctx context.Context) {
 	}
 	ack := &application.ProviderChangeConsent{PlanID: plan.Scope.PlanID, First: true, Second: true, DeleteData: true}
 	var out runtimeAcceptanceOutput
-	if err := runWithIOAsTestOperator(withProviderChangeConsent(ctx, ack), []string{"app", "destroy", "--yes", "--full-reset"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(withProviderChangeConsent(ctx, ack), []string{"app", "setup", "destroy", "--yes"}, &out, &out); err != nil {
 		t.Errorf("fixture reset failed; owner/source retained: %v\n%s", err, out.String())
 	}
 }

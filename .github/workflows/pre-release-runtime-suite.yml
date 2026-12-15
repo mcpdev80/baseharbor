@@ -262,7 +262,7 @@ jobs:
       env:
         GATE: ${{ inputs.gate }}
         CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
-        GOFLAGS: ${{ (inputs.gate == 'mcp' || inputs.gate == 'config-matrix' || inputs.gate == 'shell-ux') && '-tags=baseharbor_ci_operator_testonly' || '' }}
+        GOFLAGS: ${{ (inputs.gate == 'mcp' || inputs.gate == 'config-matrix' || inputs.gate == 'shell-ux' || inputs.gate == 'init') && '-tags=baseharbor_ci_operator_testonly' || '' }}
       run: |
         set -euo pipefail
         exec > >(tee "$RUNNER_TEMP/gate-output.log") 2>&1
@@ -270,15 +270,15 @@ jobs:
         export DEMO_ROOT="$workdir"
         export ARTIFACT_DIR
         mkdir -p "$ARTIFACT_DIR"
-        if [[ "$GATE" == mcp || "$GATE" == config-matrix || "$GATE" == shell-ux ]]; then
+        if [[ "$GATE" == mcp || "$GATE" == config-matrix || "$GATE" == shell-ux || "$GATE" == init ]]; then
           test "$GOFLAGS" = "-tags=baseharbor_ci_operator_testonly"
         fi
         if [ -n "${{ inputs.candidate_artifact }}" ]; then
-          if [[ "$GATE" == mcp || "$GATE" == config-matrix || "$GATE" == shell-ux ]]; then
+          if [[ "$GATE" == mcp || "$GATE" == config-matrix || "$GATE" == shell-ux || "$GATE" == init ]]; then
             testonly="$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly"
             test -s "$testonly"
             chmod 0755 "$testonly"
-            "$testonly" version | grep -F "$CANDIDATE_SHA"
+            "$testonly" system version | grep -F "$CANDIDATE_SHA"
             export BAHA="$testonly"
           else
             chmod 0755 "$RUNNER_TEMP/pre-release-candidate/baha"
@@ -297,10 +297,21 @@ jobs:
             export XDG_CACHE_HOME="$fixture/cache" BASEHARBOR_STATE_DIR="$fixture/state"
             export BASEHARBOR_TARGET=config-matrix-static BASEHARBOR_DEMO_OPERATOR_GATE=config-matrix
             export DEMO_ATOMIC_GATE=1
-            "$BAHA" target create "$BASEHARBOR_TARGET" --provider docker --access local-docker --reference local --scope default --default
+            "$BAHA" target new "$BASEHARBOR_TARGET" --runtime-provider docker --access local-docker --reference local --scope default --default
             DEMO_SUITE=static bash "$workdir/tests/config-matrix/run.sh"
             ;;
-          init) bash "$workdir/tests/init/run.sh" ;;
+          init)
+            export BASEHARBOR_DEMO_OPERATOR_GATE=init DEMO_ATOMIC_GATE=1
+            if [ -n "${{ inputs.candidate_artifact }}" ]; then
+              export BAHA_INSPECT="$RUNNER_TEMP/pre-release-candidate/baha"
+              chmod 0755 "$BAHA_INSPECT"
+              "$BAHA_INSPECT" system version | grep -F "$CANDIDATE_SHA"
+            else
+              export BAHA_INSPECT="$RUNNER_TEMP/atomic-bin/baha-inspect"
+              GOFLAGS='' go build -trimpath -o "$BAHA_INSPECT" ./cmd/baha
+            fi
+            bash "$workdir/tests/init/run.sh"
+            ;;
           mcp) bash "$workdir/tests/mcp/run.sh" ;;
           agent) bash "$workdir/tests/agent/run.sh" ;;
           shell-ux)
@@ -342,7 +353,7 @@ jobs:
           testonly="$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly"
           test -s "$testonly"
           chmod 0755 "$testonly"
-          "$testonly" version | grep -F "$CANDIDATE_SHA"
+          "$testonly" system version | grep -F "$CANDIDATE_SHA"
           prebuilt=(BASEHARBOR_PREBUILT_BINARY="$testonly")
         fi
         # Ordinary PRs test the synthetic integration commit. A promotion
@@ -483,7 +494,7 @@ jobs:
           if [ "$doctor_changed" = true ]; then
             candidate_baha="$workdir/.tools/bin/baha"
             test -x "$candidate_baha"
-            "$candidate_baha" version | grep -F "$CANDIDATE_SHA"
+            "$candidate_baha" system version | grep -F "$CANDIDATE_SHA"
             export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/config"
             export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/data"
             export XDG_CACHE_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/cache"
@@ -493,8 +504,8 @@ jobs:
             export BASEHARBOR_DEMO_OPERATOR_GATE="$GATE"
             export DEMO_ATOMIC_GATE=1
             cd "$(mktemp -d "$RUNNER_TEMP/control-plane-doctor.XXXXXX")"
-            "$candidate_baha" target create "$BASEHARBOR_TARGET" --provider podman --access local-podman --reference local --scope default --default
-            "$candidate_baha" doctor --output json > "$RUNNER_TEMP/podman-control-plane-doctor.json"
+            "$candidate_baha" target new "$BASEHARBOR_TARGET" --runtime-provider podman --access local-podman --reference local --scope default --default
+            "$candidate_baha" platform local doctor --output json > "$RUNNER_TEMP/podman-control-plane-doctor.json"
             jq -e '(.checks | type == "array") and ([.checks[] | select(.name == "podman" and .ready == true)] | length == 1) and ([.checks[] | select(.name == "quadlet" and .ready == true)] | length == 1) and ([.checks[] | select(.name == "Docker engine")] | length == 0)' "$RUNNER_TEMP/podman-control-plane-doctor.json"
           fi
         fi

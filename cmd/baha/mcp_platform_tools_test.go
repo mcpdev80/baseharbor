@@ -66,7 +66,7 @@ func TestDevelopmentCredentialsMCPNeverReturnsProtectedValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.dev.credentials", Arguments: map[string]any{"username": "developer", "password_file": protected}})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.system.credentials", Arguments: map[string]any{"username": "developer", "password_file": protected}})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP development configuration failed: %#v %v", result, err)
 	}
@@ -78,7 +78,7 @@ func TestDevelopmentCredentialsMCPNeverReturnsProtectedValue(t *testing.T) {
 	if err != nil || stored.Username != "developer" || stored.Password != "NEVER_EXPOSE_DEVELOPMENT_PASSWORD" {
 		t.Fatalf("credential authority changed input: %v", err)
 	}
-	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.dev.credentials", Arguments: map[string]any{"reset": true}})
+	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.system.credentials", Arguments: map[string]any{"reset": true}})
 	if err != nil || result.IsError {
 		t.Fatal("credential reset failed")
 	}

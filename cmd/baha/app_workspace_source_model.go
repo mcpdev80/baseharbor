@@ -74,7 +74,7 @@ type sourceModelContext struct {
 func sourceDefinitionFromFlags(sourceKind, value, option string) (development.SourceDefinition, error) {
 	id, identity, ok := strings.Cut(value, "=")
 	if !ok || strings.TrimSpace(id) == "" || strings.TrimSpace(identity) == "" {
-		return development.SourceDefinition{}, usageError(option+" requires ID=VALUE", "Run 'baha app workspace "+sourceKind+" --help'.")
+		return development.SourceDefinition{}, usageError(option+" requires ID=VALUE", "Run 'baha app source "+sourceKind+" --help'.")
 	}
 	id = strings.TrimSpace(id)
 	identity = strings.TrimSpace(identity)
@@ -122,7 +122,7 @@ func appWorkspaceSourceAddCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "add",
 		Summary: "Add or update one source identity without recreating the source model",
-		Usage:   "baha app workspace source add [--manifest PATH] [--source ID=REPOSITORY] [--local ID=PATH] [--oci ID=IMAGE] [-o json]",
+		Usage:   "baha app source add [--manifest PATH] [--source ID=REPOSITORY] [--local ID=PATH] [--oci ID=IMAGE] [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			manifestArg := "."
 			format := outputHuman
@@ -131,7 +131,7 @@ func appWorkspaceSourceAddCommand() *cli.Command {
 				switch args[i] {
 				case "--manifest":
 					if i+1 >= len(args) {
-						return usageError("--manifest requires a path", "Run 'baha app workspace source add --help'.")
+						return usageError("--manifest requires a path", "Run 'baha app source add --help'.")
 					}
 					i++
 					manifestArg = args[i]
@@ -147,7 +147,7 @@ func appWorkspaceSourceAddCommand() *cli.Command {
 				case "--source", "--local", "--oci":
 					option := args[i]
 					if i+1 >= len(args) {
-						return usageError(option+" requires a value", "Run 'baha app workspace source add --help'.")
+						return usageError(option+" requires a value", "Run 'baha app source add --help'.")
 					}
 					i++
 					definition, err := sourceDefinitionFromFlags("source add", args[i], option)
@@ -156,11 +156,11 @@ func appWorkspaceSourceAddCommand() *cli.Command {
 					}
 					definitions = append(definitions, definition)
 				default:
-					return unknownOptionUsage("baha app workspace source add", args[i], "--manifest", "--source", "--local", "--oci", "--output")
+					return unknownOptionUsage("baha app source add", args[i], "--manifest", "--source", "--local", "--oci", "--output")
 				}
 			}
 			if len(definitions) == 0 {
-				return usageError("source add requires at least one --source, --local or --oci mapping", "Example: baha app workspace source add --local legacy=/home/dev/legacy-app")
+				return usageError("source add requires at least one --source, --local or --oci mapping", "Example: baha app source add --local legacy=/home/dev/legacy-app")
 			}
 			manifestPath, state, err := loadWorkspaceSourceModel(ctx, manifestArg)
 			if err != nil {
@@ -203,7 +203,7 @@ func appWorkspaceSourceRemoveCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "remove",
 		Summary: "Remove one source and detach its component mappings without deleting local files",
-		Usage:   "baha app workspace source remove SOURCE [--manifest PATH] [--keep-components] [-o json]",
+		Usage:   "baha app source remove SOURCE [--manifest PATH] [--keep-components] [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			manifestArg := "."
 			format := outputHuman
@@ -213,7 +213,7 @@ func appWorkspaceSourceRemoveCommand() *cli.Command {
 				switch args[i] {
 				case "--manifest":
 					if i+1 >= len(args) {
-						return usageError("--manifest requires a path", "Run 'baha app workspace source remove --help'.")
+						return usageError("--manifest requires a path", "Run 'baha app source remove --help'.")
 					}
 					i++
 					manifestArg = args[i]
@@ -230,13 +230,13 @@ func appWorkspaceSourceRemoveCommand() *cli.Command {
 					keepComponents = true
 				default:
 					if strings.HasPrefix(args[i], "-") {
-						return unknownOptionUsage("baha app workspace source remove", args[i], "--manifest", "--keep-components", "--output")
+						return unknownOptionUsage("baha app source remove", args[i], "--manifest", "--keep-components", "--output")
 					}
 					positional = append(positional, args[i])
 				}
 			}
 			if len(positional) != 1 {
-				return usageError("source remove requires exactly one SOURCE", "Example: baha app workspace source remove legacy")
+				return usageError("source remove requires exactly one SOURCE", "Example: baha app source remove legacy")
 			}
 			sourceID := strings.TrimSpace(positional[0])
 			manifestPath, state, err := loadWorkspaceSourceModel(ctx, manifestArg)
@@ -254,7 +254,7 @@ func appWorkspaceSourceRemoveCommand() *cli.Command {
 				}
 			}
 			if keepComponents && len(referenced) > 0 {
-				return usageError("source "+sourceID+" is still referenced by component(s) "+strings.Join(referenced, ", "), "Detach those components first with 'baha app workspace component remove NAME', run without --keep-components to detach them here, or retarget them with 'baha app workspace component add'.")
+				return usageError("source "+sourceID+" is still referenced by component(s) "+strings.Join(referenced, ", "), "Detach those components first with 'baha app source component remove NAME', run without --keep-components to detach them here, or retarget them with 'baha app source component add'.")
 			}
 			sourceModelPath, mappingPath, detached, removedMapping, err := development.SaveRemovableSource(manifestPath, model.Application, model, sourceID)
 			if err != nil {
@@ -284,33 +284,18 @@ func appWorkspaceSourceRemoveCommand() *cli.Command {
 	}
 }
 
-func appWorkspaceSourceCommand() *cli.Command {
-	return &cli.Command{
-		Name:    "source",
-		Summary: "Add or remove individual application sources",
-		Usage:   "baha app workspace source <add|remove> [options]",
-		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
-			return usageError("workspace source requires add or remove", "Run 'baha app workspace source add --help' or 'baha app workspace source remove --help'.")
-		},
-		Children: []*cli.Command{
-			appWorkspaceSourceAddCommand(),
-			appWorkspaceSourceRemoveCommand(),
-		},
-	}
-}
-
 func appWorkspaceComponentListCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "list",
 		Summary: "List unique components and the source identity each one maps to",
-		Usage:   "baha app workspace component list [COMPONENT] [--manifest PATH] [--source ID] [-o json]",
+		Usage:   "baha app source component list [COMPONENT] [--manifest PATH] [--source ID] [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			manifestArg, format, sourceFilter, positional, err := parseWorkspaceComponentListArgs(args)
 			if err != nil {
 				return err
 			}
 			if len(positional) > 1 {
-				return usageError("component list accepts at most one optional component filter", "Example: baha app workspace component list [COMPONENT]")
+				return usageError("component list accepts at most one optional component filter", "Example: baha app source component list [COMPONENT]")
 			}
 			manifestPath, state, err := loadWorkspaceSourceModel(ctx, manifestArg)
 			if err != nil {
@@ -377,7 +362,7 @@ func appWorkspaceComponentAddCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "add",
 		Summary: "Add or retarget the unique mapping of one component without inventing it implicitly",
-		Usage:   "baha app workspace component add COMPONENT SOURCE[@SUBPATH] [--manifest PATH] [-o json]",
+		Usage:   "baha app source component add COMPONENT SOURCE[@SUBPATH] [--manifest PATH] [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			manifestArg := "."
 			format := outputHuman
@@ -385,7 +370,7 @@ func appWorkspaceComponentAddCommand() *cli.Command {
 			for i := 0; i < len(args); i++ {
 				if args[i] == "--manifest" {
 					if i+1 >= len(args) {
-						return usageError("--manifest requires a path", "Run 'baha app workspace component add --help'.")
+						return usageError("--manifest requires a path", "Run 'baha app source component add --help'.")
 					}
 					i++
 					manifestArg = args[i]
@@ -400,12 +385,12 @@ func appWorkspaceComponentAddCommand() *cli.Command {
 					continue
 				}
 				if strings.HasPrefix(args[i], "-") {
-					return unknownOptionUsage("baha app workspace component add", args[i], "--manifest", "--output")
+					return unknownOptionUsage("baha app source component add", args[i], "--manifest", "--output")
 				}
 				positional = append(positional, args[i])
 			}
 			if len(positional) != 2 {
-				return usageError("component add requires COMPONENT and SOURCE[@SUBPATH]", "Example: baha app workspace component add api backend@services/api")
+				return usageError("component add requires COMPONENT and SOURCE[@SUBPATH]", "Example: baha app source component add api backend@services/api")
 			}
 			componentName := strings.TrimSpace(positional[0])
 			source, subPath, hasSubPath := strings.Cut(strings.TrimSpace(positional[1]), "@")
@@ -451,7 +436,7 @@ func appWorkspaceComponentRemoveCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "remove",
 		Summary: "Detach one component mapping without deleting sources or local files",
-		Usage:   "baha app workspace component remove COMPONENT [--manifest PATH] [-o json]",
+		Usage:   "baha app source component remove COMPONENT [--manifest PATH] [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			manifestArg := "."
 			format := outputHuman
@@ -460,7 +445,7 @@ func appWorkspaceComponentRemoveCommand() *cli.Command {
 				switch args[i] {
 				case "--manifest":
 					if i+1 >= len(args) {
-						return usageError("--manifest requires a path", "Run 'baha app workspace component remove --help'.")
+						return usageError("--manifest requires a path", "Run 'baha app source component remove --help'.")
 					}
 					i++
 					manifestArg = args[i]
@@ -475,13 +460,13 @@ func appWorkspaceComponentRemoveCommand() *cli.Command {
 					format = outputJSON
 				default:
 					if strings.HasPrefix(args[i], "-") {
-						return unknownOptionUsage("baha app workspace component remove", args[i], "--manifest", "--output")
+						return unknownOptionUsage("baha app source component remove", args[i], "--manifest", "--output")
 					}
 					positional = append(positional, args[i])
 				}
 			}
 			if len(positional) != 1 {
-				return usageError("component remove requires exactly one COMPONENT", "Example: baha app workspace component remove worker")
+				return usageError("component remove requires exactly one COMPONENT", "Example: baha app source component remove worker")
 			}
 			manifestPath, state, err := loadWorkspaceSourceModel(ctx, manifestArg)
 			if err != nil {
@@ -516,7 +501,7 @@ func appWorkspaceComponentRemoveCommand() *cli.Command {
 			}
 			fmt.Fprintf(out, "detached component %s\n", componentName)
 			if remaining := development.SourceComponentNames(model, sourceID); len(remaining) == 0 && len(model.Sources) > 1 {
-				fmt.Fprintf(out, "source %s is now unowned; remove it with 'baha app workspace source remove %s'\n", sourceID, sourceID)
+				fmt.Fprintf(out, "source %s is now unowned; remove it with 'baha app source remove %s'\n", sourceID, sourceID)
 			}
 			fmt.Fprintf(out, "source model: %s\n", path)
 			return nil
@@ -528,9 +513,9 @@ func appWorkspaceComponentCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "component",
 		Summary: "Inspect and maintain unique component-to-source mappings",
-		Usage:   "baha app workspace component <list|add|remove> [options]",
+		Usage:   "baha app source component <list|add|remove> [options]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
-			return usageError("workspace component requires list, add or remove", "Run 'baha app workspace component list --help'.")
+			return usageError("workspace component requires list, add or remove", "Run 'baha app source component list --help'.")
 		},
 		Children: []*cli.Command{
 			appWorkspaceComponentListCommand(),
@@ -544,8 +529,7 @@ func appWorkspacePathCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "path",
 		Summary: "Set or show the local path of one source (checkout mapping or directory source)",
-		Usage:   "baha app workspace path SOURCE [PATH] [--manifest PATH] [--show-current] [-o json]",
-		Aliases: []string{"paths"},
+		Usage:   "baha app source path SOURCE [PATH] [--manifest PATH] [--show-current] [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			manifestArg := "."
 			format := outputHuman
@@ -555,7 +539,7 @@ func appWorkspacePathCommand() *cli.Command {
 				switch args[i] {
 				case "--manifest":
 					if i+1 >= len(args) {
-						return usageError("--manifest requires a path", "Run 'baha app workspace path --help'.")
+						return usageError("--manifest requires a path", "Run 'baha app source path --help'.")
 					}
 					i++
 					manifestArg = args[i]
@@ -572,7 +556,7 @@ func appWorkspacePathCommand() *cli.Command {
 					format = outputJSON
 				default:
 					if strings.HasPrefix(args[i], "-") {
-						return unknownOptionUsage("baha app workspace path", args[i], "--manifest", "--show-current", "--output")
+						return unknownOptionUsage("baha app source path", args[i], "--manifest", "--show-current", "--output")
 					}
 					positional = append(positional, args[i])
 				}
@@ -581,7 +565,7 @@ func appWorkspacePathCommand() *cli.Command {
 				return usageError("--show-current cannot be combined with a new path", "Choose one of them.")
 			}
 			if len(positional) == 0 {
-				return usageError("path requires SOURCE", "Example: baha app workspace path api-source ~/dev/api")
+				return usageError("path requires SOURCE", "Example: baha app source path api-source ~/dev/api")
 			}
 			sourceID := strings.TrimSpace(positional[0])
 			manifestPath, state, err := loadWorkspaceSourceModel(ctx, manifestArg)
@@ -603,7 +587,7 @@ func appWorkspacePathCommand() *cli.Command {
 				}
 			}
 			if !found {
-				return usageError("unknown source "+sourceID, "Run 'baha app workspace show' to inspect source identities.")
+				return usageError("unknown source "+sourceID, "Run 'baha app source list' to inspect source identities.")
 			}
 			authorizationOperation := "workspace.show"
 			if len(positional) == 2 && !showCurrent {
@@ -654,7 +638,7 @@ func appWorkspacePathCommand() *cli.Command {
 					return writePathResult(out, format, result, sourceID, current)
 				}
 				if len(positional) > 2 {
-					return usageError("path accepts SOURCE and one PATH", "Example: baha app workspace path legacy ~/srv/legacy")
+					return usageError("path accepts SOURCE and one PATH", "Example: baha app source path legacy ~/srv/legacy")
 				}
 				resolved, err := filepath.Abs(strings.TrimSpace(positional[1]))
 				if err != nil {
@@ -672,7 +656,7 @@ func appWorkspacePathCommand() *cli.Command {
 				return writePathResult(out, format, result, sourceID, resolved)
 			case development.SourceRepository:
 				if len(positional) > 2 || (len(positional) == 2 && showCurrent) {
-					return usageError("path accepts SOURCE and one PATH", "Example: baha app workspace path api-source ~/dev/api")
+					return usageError("path accepts SOURCE and one PATH", "Example: baha app source path api-source ~/dev/api")
 				}
 				mapping, mappingPath, mapErr := development.LoadWorkspaceMapping(manifestPath, state.Manifest.Name)
 				if os.IsNotExist(mapErr) {
@@ -698,12 +682,12 @@ func appWorkspacePathCommand() *cli.Command {
 				}
 				info, err := os.Stat(abs)
 				if err != nil || !info.IsDir() {
-					return usageError("workspace source path is not an existing directory", "Point at an existing Git checkout/worktree; 'baha app workspace path' never creates or deletes directories.")
+					return usageError("workspace source path is not an existing directory", "Point at an existing Git checkout/worktree; 'baha app source path' never creates or deletes directories.")
 				}
 				// Ownership-safe: a path may belong to exactly one source of
 				// this application. The declared repository identity stays
 				// portable metadata; the Git state of a checkout belongs to
-				// 'baha app workspace status', not to this mapping.
+				// 'baha app source status', not to this mapping.
 				for id, mapped := range mapping.Sources {
 					mappedAbs, mapErr := filepath.Abs(strings.TrimSpace(mapped))
 					if mapErr == nil && id != sourceID && mappedAbs == abs {
@@ -724,7 +708,7 @@ func appWorkspacePathCommand() *cli.Command {
 				fmt.Fprintf(out, "workspace state: %s\n", path)
 				return nil
 			default:
-				return usageError("OCI sources do not have local paths", "Inspect the image identity with 'baha app workspace show'.")
+				return usageError("OCI sources do not have local paths", "Inspect the image identity with 'baha app source list'.")
 			}
 		},
 	}
@@ -736,7 +720,7 @@ func writePathResult(out io.Writer, format cliOutputFormat, result sourceMutatio
 	}
 	if strings.TrimSpace(current) == "" {
 		fmt.Fprintf(out, "%s: UNMAPPED\n", sourceID)
-		fmt.Fprintln(out, "next: baha app workspace path "+sourceID+" <existing-directory>")
+		fmt.Fprintln(out, "next: baha app source path "+sourceID+" <existing-directory>")
 		return nil
 	}
 	fmt.Fprintf(out, "%s -> %s\n", sourceID, displayUserPath(current))
@@ -768,13 +752,13 @@ func parseWorkspaceComponentListArgs(args []string) (manifestArg string, format 
 		switch args[i] {
 		case "--manifest":
 			if i+1 >= len(args) {
-				return "", outputHuman, "", nil, usageError("--manifest requires a path", "Run 'baha app workspace component list --help'.")
+				return "", outputHuman, "", nil, usageError("--manifest requires a path", "Run 'baha app source component list --help'.")
 			}
 			i++
 			manifestArg = args[i]
 		case "--source":
 			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" {
-				return "", outputHuman, "", nil, usageError("--source requires a source id", "Run 'baha app workspace component list --help'.")
+				return "", outputHuman, "", nil, usageError("--source requires a source id", "Run 'baha app source component list --help'.")
 			}
 			i++
 			sourceFilter = strings.TrimSpace(args[i])
@@ -789,7 +773,7 @@ func parseWorkspaceComponentListArgs(args []string) (manifestArg string, format 
 			format = outputJSON
 		default:
 			if strings.HasPrefix(args[i], "-") {
-				return "", outputHuman, "", nil, unknownOptionUsage("baha app workspace component list", args[i], "--manifest", "--source", "--output")
+				return "", outputHuman, "", nil, unknownOptionUsage("baha app source component list", args[i], "--manifest", "--source", "--output")
 			}
 			positional = append(positional, args[i])
 		}

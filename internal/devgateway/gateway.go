@@ -273,7 +273,7 @@ func OwnerRoutesPresent(ctx context.Context, runtime Runtime, target, owner stri
 		return false, err
 	}
 	if len(entries) > 0 {
-		return false, errors.New("development gateway registration is missing but retained state exists; run baha doctor before retrying destroy")
+		return false, errors.New("development gateway registration is missing but retained state exists; run baha platform local doctor before retrying destroy")
 	}
 	inventory, ok := runtime.(interface {
 		ListOwnedProjectResources(context.Context, string) ([]bhruntime.ProjectResource, error)

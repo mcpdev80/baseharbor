@@ -89,7 +89,7 @@ Request:
 
 ```json
 {
-  "operation_id": "status",
+  "operation_id": "app.status",
   "context": {
     "application": "demo",
     "environment": "prod",

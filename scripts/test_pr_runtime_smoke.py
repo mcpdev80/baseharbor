@@ -46,7 +46,7 @@ class RuntimeSmokeTests(unittest.TestCase):
                 self.assertEqual([x.split()[0] for x in calls], ["pull", "image", "run"])
                 self.assertIn("--rm --network=none --cap-drop=ALL", calls[-1])
                 self.assertIn(":/baha:ro", calls[-1])
-                self.assertTrue(calls[-1].endswith("/baha version -o json"))
+                self.assertTrue(calls[-1].endswith("/baha system version -o json"))
 
     def test_wrong_candidate_and_engine_failure_fail_closed(self):
         for kwargs in ({"actual": "b" * 40}, {"return_code": 9}):

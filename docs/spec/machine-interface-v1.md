@@ -139,7 +139,7 @@ native runtime qualification; final v0.4.25 ecosystem acceptance remains open.
 `control-plane.stop` accepts `target` and optional `provider_change_consent`
 with the same current scope plan ID and independent acknowledgement stages as
 other provider changes. Generic approval and `--yes` do not supply these stages.
-The local Core-mode `baha down --json` and MCP operation share the selected
+The local Core-mode `baha platform local down --json` and MCP operation share the selected
 PostgreSQL/OpenBao stop authority and typed result: `target`, `state`, `runtime`
 and `provider_change_result`. Other providers, workloads and connectivity stay
 requested and running. The native verifier checks selected process state,

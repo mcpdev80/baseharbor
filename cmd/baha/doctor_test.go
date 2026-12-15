@@ -10,7 +10,7 @@ func TestClassifyDoctorFindings(t *testing.T) {
 	checks := []health.Check{
 		{Name: "os", OK: true, Message: "linux/amd64"},
 		{Name: "postgres", OK: false, Message: "connection failed on 127.0.0.1:5432"},
-		{Name: "openbao", OK: false, Message: "initialized but sealed; run 'baha openbao unseal --recovery-file PATH'"},
+		{Name: "openbao", OK: false, Message: "initialized but sealed; run 'baha platform secrets unseal --recovery-file PATH'"},
 		{Name: "container-runtime", OK: false, Message: "docker/podman daemon not reachable"},
 	}
 

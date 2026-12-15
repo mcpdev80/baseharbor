@@ -15,7 +15,7 @@ func TestCLIJSONAndMCPShareApplicationOverviewAndDevelopmentDomain(t *testing.T)
 	configureTestTarget(t)
 	t.Chdir(t.TempDir())
 	var out, errOut bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "create", "parity-demo", "--sql", "--json"}, &out, &errOut); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "register", "parity-demo", "--sql", "--json"}, &out, &errOut); err != nil {
 		t.Fatalf("create: %v %s", err, errOut.String())
 	}
 	var created applicationAdoptionResult
@@ -32,8 +32,8 @@ func TestCLIJSONAndMCPShareApplicationOverviewAndDevelopmentDomain(t *testing.T)
 		input map[string]any
 	}{
 		{[]string{"app", "show", "parity-demo", "--json"}, "app.show", map[string]any{"name": "parity-demo"}},
-		{[]string{"dev", "domain", "--json"}, "dev.domain", map[string]any{}},
-		{[]string{"whoami", "-e", "dev", "--json"}, "operator.identity", map[string]any{"environment": "dev"}},
+		{[]string{"system", "domain", "--json"}, "dev.domain", map[string]any{}},
+		{[]string{"access", "whoami", "-e", "dev", "--json"}, "operator.identity", map[string]any{"environment": "dev"}},
 	} {
 		out.Reset()
 		errOut.Reset()

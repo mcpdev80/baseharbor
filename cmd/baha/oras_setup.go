@@ -40,7 +40,7 @@ func ensureORASForCoreUpWith(ctx context.Context, in io.Reader, out io.Writer, a
 	}
 	fmt.Fprintln(out, "ORAS is missing. Baha uses it to resolve OCI image references to immutable digests and verify runtime artifacts; the container engine's mutable tag pull cannot provide that identity check.")
 	if !interactive {
-		return errors.New("ORAS is required before Core setup; install it manually or rerun 'baha up' in an interactive terminal to approve a user-local installation")
+		return errors.New("ORAS is required before Core setup; install it manually or rerun 'baha platform local up' in an interactive terminal to approve a user-local installation")
 	}
 	accepted, err := promptYesNo(orasPromptReader(in), out, "Install ORAS v"+orasSetupVersion+" for your user under ~/.local/bin?", false)
 	if err != nil {

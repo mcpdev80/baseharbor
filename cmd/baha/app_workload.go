@@ -100,7 +100,7 @@ func selectedRepositoryComposeSource(repositoryRoot string, manifest application
 			CauseCode: "workload_source_inspection_failed",
 			Message:   "BaseHarbor could not resolve the repository workload source before runtime realization.",
 			Resource:  repositoryRoot,
-			Next:      "Run 'baha app inspect . --verbose' and resolve the reported source ambiguity or invalid source metadata.",
+			Next:      "Run 'baha app setup inspect . --verbose' and resolve the reported source ambiguity or invalid source metadata.",
 			Cause:     err,
 		}
 	}
@@ -110,7 +110,7 @@ func selectedRepositoryComposeSource(repositoryRoot string, manifest application
 			CauseCode: "workload_source_selection_required",
 			Message:   "The portable workload has no unambiguous repository source selected for runtime realization.",
 			Resource:  repositoryRoot,
-			Next:      "Select the authoritative workload source with 'baha app init' or commit baseharbor.repository.yaml when multiple sources are intentional.",
+			Next:      "Select the authoritative workload source with 'baha app setup init' or commit baseharbor.repository.yaml when multiple sources are intentional.",
 		}
 	}
 	if result.SelectedWorkloadSource.Kind != repositoryinspect.WorkloadSourceCompose {

@@ -179,14 +179,14 @@ func installCore(ctx context.Context, in io.Reader, out io.Writer, opts runtimeU
 		state, rerr := coreinstallation.Run(ctx, root, spec, steps)
 		if rerr == nil {
 			fmt.Fprintln(out, "BaseHarbor Core READY: SQL + Secrets + Identity.")
-			fmt.Fprintln(out, "Next: run 'baha status' and 'baha doctor'.")
+			fmt.Fprintln(out, "Next: run 'baha platform local status' and 'baha platform local doctor'.")
 		}
 		return state, rerr
 	}
 	state, err := coreinstallation.Run(ctx, root, spec, steps)
 	if err == nil {
 		fmt.Fprintln(out, "BaseHarbor Core READY: SQL + Secrets + Identity.")
-		fmt.Fprintln(out, "Next: run 'baha status' and 'baha doctor'.")
+		fmt.Fprintln(out, "Next: run 'baha platform local status' and 'baha platform local doctor'.")
 	}
 	return state, err
 }

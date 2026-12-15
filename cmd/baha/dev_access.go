@@ -30,14 +30,14 @@ func devCommand() *cli.Command {
 			{
 				Name:    "credentials",
 				Summary: "Show or rotate the target-scoped development management login",
-				Usage:   "baha dev credentials [--reset] [--username USER] [--password-file FILE]",
+				Usage:   "baha system credentials [--reset] [--username USER] [--password-file FILE]",
 				Long:    "Shows the explicit local development management login for the effective Target. The secret is revealed only by this command and is never included in status, plan, doctor, evidence or application manifests. --reset generates a new strong password. --password-file installs an explicit password from an owner-only file.",
 				Run:     devCredentialsCommand,
 			},
 			{
 				Name:    "domain",
 				Summary: "Show or configure the target-scoped development domain",
-				Usage:   "baha dev domain [DOMAIN]",
+				Usage:   "baha system domain [DOMAIN]",
 				Long:    "Shows the development domain used to derive canonical local application and management URLs. Supplying DOMAIN updates the target-wide value; application manifests are not modified.",
 				Run:     devDomainCommand,
 			},
@@ -52,7 +52,7 @@ func devDomainCommand(ctx context.Context, args []string, out, errOut io.Writer)
 	}
 	args = filtered
 	if len(args) > 1 {
-		return usageError("baha dev domain accepts at most one domain", "Run 'baha dev domain --help' for usage.")
+		return usageError("baha system domain accepts at most one domain", "Run 'baha system domain --help' for usage.")
 	}
 	result, err := configureDevelopmentDomain(ctx, firstArgument(args))
 	if err != nil {
@@ -67,7 +67,7 @@ func devDomainCommand(ctx context.Context, args []string, out, errOut io.Writer)
 	fmt.Fprintf(out, "  Domain  %s\n", domain)
 	fmt.Fprintln(out, "  Scope   target / dev")
 	if len(args) == 1 {
-		fmt.Fprintln(out, "Run 'baha up' to reconcile canonical development routes.")
+		fmt.Fprintln(out, "Run 'baha app up' to reconcile canonical development routes.")
 	}
 	return nil
 }
@@ -87,7 +87,7 @@ func devCredentialsCommand(ctx context.Context, args []string, out, errOut io.Wr
 			reset = true
 		case "--username", "--password-file":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return usageError(args[i]+" requires a value", "Run 'baha dev credentials --help' for usage.")
+				return usageError(args[i]+" requires a value", "Run 'baha system credentials --help' for usage.")
 			}
 			value := strings.TrimSpace(args[i+1])
 			i++
@@ -97,7 +97,7 @@ func devCredentialsCommand(ctx context.Context, args []string, out, errOut io.Wr
 				passwordFile = value
 			}
 		default:
-			return unknownOptionUsage("baha dev credentials", args[i], "--reset", "--username", "--password-file")
+			return unknownOptionUsage("baha system credentials", args[i], "--reset", "--username", "--password-file")
 		}
 	}
 
@@ -134,7 +134,7 @@ func writeDeveloperCredentials(out io.Writer, format cliOutputFormat, username, 
 		return err
 	}
 	if reset || usernameChanged || passwordFileSet {
-		if _, err := fmt.Fprintln(out, "Run 'baha up' to reconcile the updated login into selected development management UIs."); err != nil {
+		if _, err := fmt.Fprintln(out, "Run 'baha app up' to reconcile the updated login into selected development management UIs."); err != nil {
 			return err
 		}
 	}

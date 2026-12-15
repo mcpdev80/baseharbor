@@ -234,17 +234,25 @@ func TestHTTPActualCoreExecutorStartsAndAdvertisesCanonicalOperations(t *testing
 	if len(discovery.Operations) == 0 || len(discovery.Operations) != len(supported) {
 		t.Fatal("actual Core HTTP support and discovery differ")
 	}
+	catalog := make(map[string]machine.Operation)
+	for _, operation := range machine.PublicOperations() {
+		catalog[operation.ID] = operation
+	}
 	seen := map[string]bool{}
 	for _, operation := range discovery.Operations {
-		canonical, exists := machine.OperationByID(operation.ID)
+		canonical, exists := catalog[operation.ID]
 		if !exists || canonical != operation || seen[operation.ID] {
 			t.Fatal("actual Core HTTP operation differs from canonical metadata", operation.ID)
 		}
 		seen[operation.ID] = true
 	}
-	for _, id := range supported {
-		if !seen[id] {
-			t.Fatal("supported operation missing from real discovery", id)
+	for _, internalID := range supported {
+		publicID := machine.PublicOperationID(internalID)
+		if !seen[publicID] {
+			t.Fatal("supported operation missing from real discovery", publicID)
+		}
+		if publicID != internalID && seen[internalID] {
+			t.Fatal("internal operation unexpectedly exposed in discovery", internalID)
 		}
 	}
 }

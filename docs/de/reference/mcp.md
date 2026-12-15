@@ -5,18 +5,18 @@ BaseHarbor bietet Coding-Agenten eine bewusst begrenzte MCP-Schnittstelle.
 Den lokalen MCP-Server starten:
 
 ```bash
-baha mcp serve
+baha system mcp serve
 ```
 
 Die verfügbaren Maschinenoperationen ermitteln:
 
 ```bash
-baha agent describe -o json
+baha system agent describe -o json
 ```
 
 ## Semantische Tools
 
-Für `baseharbor.app.create` und `baseharbor.app.adopt` enthält `intent` die Felder
+Für `baseharbor.app.setup.register` und `baseharbor.app.setup.init` enthält `intent` die Felder
 `Version`, `Name`, `Environment` und die Anforderungen der Anwendung. Lass
 `ApplicationID` weg: BaseHarbor vergibt und speichert die ID bei autorisierter
 Erstellung und gibt sie im Ergebnis zurück. `tools/list` liefert das vollständige
@@ -28,118 +28,118 @@ Die aktuelle vollständige Registry wird durch Quelltests mit der tatsächlichen
 
 | Tool | Safety | Policy required | Approval required |
 | --- | --- | --- | --- |
-| `baseharbor.installation.destroy` | `destructive` | false | true |
-| `baseharbor.release.check` | `read_only` | false | false |
-| `baseharbor.control-plane.status` | `read_only` | false | false |
-| `baseharbor.control-plane.doctor` | `read_only` | false | false |
-| `baseharbor.control-plane.up` | `mutating` | false | false |
-| `baseharbor.control-plane.stop` | `mutating` | false | false |
-| `baseharbor.control-plane.repair` | `mutating` | false | false |
-| `baseharbor.control-plane.destroy` | `destructive` | false | true |
-| `baseharbor.openbao.status` | `read_only` | false | false |
-| `baseharbor.openbao.bootstrap` | `mutating` | false | false |
-| `baseharbor.openbao.unseal` | `mutating` | false | false |
-| `baseharbor.openbao.rotate` | `mutating` | false | false |
-| `baseharbor.dev.domain` | `mutating` | false | false |
-| `baseharbor.dev.credentials` | `mutating` | false | false |
-| `baseharbor.app.environment` | `read_only` | false | false |
+| `baseharbor.platform.destroy` | `destructive` | false | true |
+| `baseharbor.system.release.check` | `read_only` | false | false |
+| `baseharbor.platform.local.status` | `read_only` | false | false |
+| `baseharbor.platform.local.doctor` | `read_only` | false | false |
+| `baseharbor.platform.local.up` | `mutating` | false | false |
+| `baseharbor.platform.local.down` | `mutating` | false | false |
+| `baseharbor.platform.local.repair` | `mutating` | false | false |
+| `baseharbor.platform.local.destroy` | `destructive` | false | true |
+| `baseharbor.platform.secrets.status` | `read_only` | false | false |
+| `baseharbor.platform.secrets.bootstrap` | `mutating` | false | false |
+| `baseharbor.platform.secrets.unseal` | `mutating` | false | false |
+| `baseharbor.platform.secrets.rotate` | `mutating` | false | false |
+| `baseharbor.system.domain` | `mutating` | false | false |
+| `baseharbor.system.credentials` | `mutating` | false | false |
+| `baseharbor.app.data.env` | `read_only` | false | false |
 | `baseharbor.env.destroy` | `destructive` | false | true |
-| `baseharbor.app.connection` | `read_only` | false | false |
-| `baseharbor.connectivity.list` | `read_only` | false | false |
-| `baseharbor.connectivity.connect` | `mutating` | false | false |
-| `baseharbor.connectivity.disconnect` | `mutating` | false | false |
-| `baseharbor.operator.identity` | `read_only` | false | false |
-| `baseharbor.provider.init` | `mutating` | false | false |
-| `baseharbor.provider.test` | `read_only` | false | false |
-| `baseharbor.workspace.show` | `read_only` | false | false |
+| `baseharbor.app.data.services` | `read_only` | false | false |
+| `baseharbor.app.connection.list` | `read_only` | false | false |
+| `baseharbor.app.connection.add` | `mutating` | false | false |
+| `baseharbor.app.connection.remove` | `mutating` | false | false |
+| `baseharbor.access.whoami` | `read_only` | false | false |
+| `baseharbor.platform.provider.author.init` | `mutating` | false | false |
+| `baseharbor.platform.provider.author.test` | `read_only` | false | false |
+| `baseharbor.app.source.list` | `read_only` | false | false |
 | `baseharbor.app.versions` | `read_only` | false | false |
 | `baseharbor.app.show` | `read_only` | false | false |
-| `baseharbor.app.create` | `mutating` | false | false |
-| `baseharbor.app.adopt` | `mutating` | false | false |
-| `baseharbor.app.configure` | `mutating` | false | false |
-| `baseharbor.runtime-identity.rotate` | `mutating` | false | true |
-| `baseharbor.runtime-identity.revoke` | `destructive` | false | true |
-| `baseharbor.tls.update` | `mutating` | false | false |
-| `baseharbor.trust.status` | `read_only` | false | false |
-| `baseharbor.trust.export` | `mutating` | false | false |
-| `baseharbor.trust.install` | `mutating` | false | true |
-| `baseharbor.trust.uninstall` | `mutating` | false | true |
-| `baseharbor.app.stop` | `mutating` | false | true |
+| `baseharbor.app.setup.register` | `mutating` | false | false |
+| `baseharbor.app.setup.init` | `mutating` | false | false |
+| `baseharbor.app.setup.configure` | `mutating` | false | false |
+| `baseharbor.app.data.secrets.identity.rotate` | `mutating` | false | true |
+| `baseharbor.app.data.secrets.identity.revoke` | `destructive` | false | true |
+| `baseharbor.app.data.tls.update` | `mutating` | false | false |
+| `baseharbor.system.trust.status` | `read_only` | false | false |
+| `baseharbor.system.trust.export` | `mutating` | false | false |
+| `baseharbor.system.trust.install` | `mutating` | false | true |
+| `baseharbor.system.trust.uninstall` | `mutating` | false | true |
+| `baseharbor.app.down` | `mutating` | false | true |
 | `baseharbor.app.preflight` | `read_only` | false | false |
 | `baseharbor.app.perses.status` | `read_only` | false | false |
 | `baseharbor.app.perses.enable` | `mutating` | false | true |
 | `baseharbor.app.perses.disable` | `mutating` | false | true |
 | `baseharbor.app.perses.remove` | `destructive` | false | true |
-| `baseharbor.secret.list` | `read_only` | false | false |
-| `baseharbor.secret.set` | `mutating` | false | false |
-| `baseharbor.secret.delete` | `destructive` | false | true |
-| `baseharbor.secret.tls-set` | `mutating` | false | false |
-| `baseharbor.node.add` | `mutating` | false | false |
-| `baseharbor.node.connect` | `mutating` | false | true |
-| `baseharbor.node.list` | `read_only` | false | false |
-| `baseharbor.node.status` | `read_only` | false | false |
-| `baseharbor.node.disconnect` | `destructive` | false | true |
-| `baseharbor.target.create` | `mutating` | false | false |
-| `baseharbor.target.delete` | `mutating` | false | true |
-| `baseharbor.stack.list` | `read_only` | false | false |
-| `baseharbor.stack.show` | `read_only` | false | false |
-| `baseharbor.stack.create` | `mutating` | false | false |
-| `baseharbor.workspace.init` | `mutating` | false | false |
-| `baseharbor.workspace.map` | `mutating` | false | false |
-| `baseharbor.target` | `read_only` | false | false |
+| `baseharbor.app.data.secrets.list` | `read_only` | false | false |
+| `baseharbor.app.data.secrets.set` | `mutating` | false | false |
+| `baseharbor.app.data.secrets.delete` | `destructive` | false | true |
+| `baseharbor.app.data.secrets.tls-set` | `mutating` | false | false |
+| `baseharbor.platform.node.add` | `mutating` | false | false |
+| `baseharbor.platform.node.connect` | `mutating` | false | true |
+| `baseharbor.platform.node.list` | `read_only` | false | false |
+| `baseharbor.platform.node.status` | `read_only` | false | false |
+| `baseharbor.platform.node.disconnect` | `destructive` | false | true |
+| `baseharbor.target.new` | `mutating` | false | false |
+| `baseharbor.target.remove` | `mutating` | false | true |
+| `baseharbor.platform.stack.list` | `read_only` | false | false |
+| `baseharbor.platform.stack.show` | `read_only` | false | false |
+| `baseharbor.platform.stack.new` | `mutating` | false | false |
+| `baseharbor.app.source.init` | `mutating` | false | false |
+| `baseharbor.app.source.map` | `mutating` | false | false |
+| `baseharbor.target.current` | `read_only` | false | false |
 | `baseharbor.target.list` | `read_only` | false | false |
-| `baseharbor.runtime.capabilities` | `read_only` | true | false |
-| `baseharbor.runtime.list` | `read_only` | true | false |
-| `baseharbor.runtime.inspect` | `read_only` | true | false |
-| `baseharbor.runtime.metrics` | `read_only` | true | false |
-| `baseharbor.runtime.start` | `mutating` | true | true |
-| `baseharbor.runtime.stop` | `mutating` | true | true |
-| `baseharbor.runtime.restart` | `mutating` | true | true |
+| `baseharbor.platform.runtime.capabilities` | `read_only` | true | false |
+| `baseharbor.platform.runtime.list` | `read_only` | true | false |
+| `baseharbor.platform.runtime.inspect` | `read_only` | true | false |
+| `baseharbor.platform.runtime.metrics` | `read_only` | true | false |
+| `baseharbor.platform.runtime.start` | `mutating` | true | true |
+| `baseharbor.platform.runtime.stop` | `mutating` | true | true |
+| `baseharbor.platform.runtime.restart` | `mutating` | true | true |
 | `baseharbor.app.list` | `read_only` | false | false |
-| `baseharbor.app.prune` | `destructive` | false | true |
-| `baseharbor.inspect` | `read_only` | false | false |
-| `baseharbor.workspace.list` | `read_only` | false | false |
-| `baseharbor.workspace.resolve` | `read_only` | false | false |
-| `baseharbor.workspace.status` | `read_only` | false | false |
-| `baseharbor.workspace.update` | `mutating` | false | false |
+| `baseharbor.app.setup.prune` | `destructive` | false | true |
+| `baseharbor.app.setup.inspect` | `read_only` | false | false |
+| `baseharbor.app.source.inventory` | `read_only` | false | false |
+| `baseharbor.app.source.resolve` | `read_only` | false | false |
+| `baseharbor.app.source.status` | `read_only` | false | false |
+| `baseharbor.app.source.update` | `mutating` | false | false |
 | `baseharbor.app.pull` | `mutating` | true | true |
-| `baseharbor.app.edit` | `mutating` | true | true |
+| `baseharbor.app.setup.edit` | `mutating` | true | true |
 | `baseharbor.app.footprint.show` | `read_only` | false | false |
-| `baseharbor.app.new` | `mutating` | false | false |
-| `baseharbor.plan` | `read_only` | false | false |
-| `baseharbor.apply` | `mutating` | true | false |
-| `baseharbor.status` | `read_only` | false | false |
-| `baseharbor.doctor` | `read_only` | false | false |
-| `baseharbor.observe` | `read_only` | false | false |
-| `baseharbor.evidence` | `read_only` | false | false |
-| `baseharbor.update` | `mutating` | true | false |
-| `baseharbor.repair` | `mutating` | true | false |
-| `baseharbor.backup` | `mutating` | false | false |
-| `baseharbor.restore` | `mutating` | true | false |
-| `baseharbor.destroy` | `destructive` | true | true |
-| `baseharbor.policy.check` | `read_only` | true | false |
-| `baseharbor.provider.list` | `read_only` | false | false |
-| `baseharbor.provider.inspect` | `read_only` | false | false |
-| `baseharbor.provider.verify` | `read_only` | false | false |
-| `baseharbor.provider.add` | `mutating` | true | false |
-| `baseharbor.provider.remove` | `destructive` | true | true |
-| `baseharbor.organization.inspect` | `read_only` | false | false |
-| `baseharbor.organization.check` | `read_only` | false | false |
-| `baseharbor.organization.set` | `mutating` | true | false |
-| `baseharbor.organization.update` | `mutating` | true | true |
-| `baseharbor.policy.explain` | `read_only` | false | false |
+| `baseharbor.app.setup.new` | `mutating` | false | false |
+| `baseharbor.app.plan` | `read_only` | false | false |
+| `baseharbor.app.up` | `mutating` | true | false |
+| `baseharbor.app.status` | `read_only` | false | false |
+| `baseharbor.app.doctor` | `read_only` | false | false |
+| `baseharbor.app.observe` | `read_only` | false | false |
+| `baseharbor.app.evidence` | `read_only` | false | false |
+| `baseharbor.app.update` | `mutating` | true | false |
+| `baseharbor.app.repair` | `mutating` | true | false |
+| `baseharbor.app.data.backup` | `mutating` | false | false |
+| `baseharbor.app.data.restore` | `mutating` | true | false |
+| `baseharbor.app.setup.destroy` | `destructive` | true | true |
+| `baseharbor.app.policy.check` | `read_only` | true | false |
+| `baseharbor.platform.provider.list` | `read_only` | false | false |
+| `baseharbor.platform.provider.show` | `read_only` | false | false |
+| `baseharbor.platform.provider.verify` | `read_only` | false | false |
+| `baseharbor.platform.provider.add` | `mutating` | true | false |
+| `baseharbor.platform.provider.remove` | `destructive` | true | true |
+| `baseharbor.platform.organization.inspect` | `read_only` | false | false |
+| `baseharbor.platform.organization.check` | `read_only` | false | false |
+| `baseharbor.platform.organization.set` | `mutating` | true | false |
+| `baseharbor.platform.organization.update` | `mutating` | true | true |
+| `baseharbor.app.policy.explain` | `read_only` | false | false |
 
 <!-- END GENERATED MCP REGISTRY -->
 
-`baseharbor.target` liefert das wirksame Target und den aus dem Repository aufgelösten Application-/Environment-Kontext. Ein optionaler Target-Selektor ist zulässig; die Semantik entspricht `baha target -o json`.
+`baseharbor.target.current` liefert das wirksame Target und den aus dem Repository aufgelösten Application-/Environment-Kontext. Ein optionaler Target-Selektor ist zulässig; die Semantik entspricht `baha target -o json`.
 
 Diese Tools führen BaseHarbor-Lifecycle-Operationen aus und sind keine Wrapper um CLI-Befehle.
 
-`baseharbor.apply` bedeutet semantische Konvergenz statt einer vollständigen Abbildung aller menschenlesbaren CLI-Aliase.
+`baseharbor.app.up` bedeutet semantische Konvergenz statt einer vollständigen Abbildung aller menschenlesbaren CLI-Aliase.
 
-`baseharbor.evidence` ist lesend und liefert dasselbe deterministische Evidence-Bundle wie `baha app evidence -o json`, einschließlich Recovery-Beiträgen und begrenzter Audit-Historie.
+`baseharbor.app.evidence` ist lesend und liefert dasselbe deterministische Evidence-Bundle wie `baha app evidence -o json`, einschließlich Recovery-Beiträgen und begrenzter Audit-Historie.
 
-`baseharbor.destroy` ist destruktiv und verlangt eine ausdrückliche Zustimmung.
+`baseharbor.app.setup.destroy` ist destruktiv und verlangt eine ausdrückliche Zustimmung.
 
 Backup und Restore akzeptieren einen lokalen Passwortdateipfad, der nur dem Eigentümer zugänglich ist. Klartextpasswörter werden nicht als MCP-Argumente entgegengenommen.
 
@@ -164,7 +164,7 @@ MCP definiert kein eigenes RBAC-Modell. Jedes mutierende oder destruktive Tool d
 - Ausgaben sind secret-sicher.
 - Runtime-spezifische Realisierungsdetails werden nicht zu MCP-Semantik.
 
-Die maßgebliche Operations- und Sicherheitsdefinition ist der versionierte Machine Contract aus `baha agent describe -o json` und der typisierten Maschinen-Registry.
+Die maßgebliche Operations- und Sicherheitsdefinition ist der versionierte Machine Contract aus `baha system agent describe -o json` und der typisierten Maschinen-Registry.
 
 ## Client-Berechtigungen
 
@@ -193,9 +193,9 @@ Manche Clients wandeln den Servernamen `baha` und MCP-Toolpunkte in durch Unters
 
 Die genaue Schreibweise ist clientspezifisch. Die Sicherheitsregel ist verbindlich: Lesen, Planen und Verifizieren können automatisch erlaubt sein. `apply`, `update`, `workspace.update`, `repair`, `backup`, `restore` und `destroy` bleiben freigabepflichtig.
 
-`baseharbor.inspect` ist lesend, kann aber Repository-Pfade oder Git-URLs untersuchen. Umgebungen mit strengen Informationsgrenzen können deshalb `ask` verlangen, auch wenn kein Zustand verändert wird.
+`baseharbor.app.setup.inspect` ist lesend, kann aber Repository-Pfade oder Git-URLs untersuchen. Umgebungen mit strengen Informationsgrenzen können deshalb `ask` verlangen, auch wenn kein Zustand verändert wird.
 
-Für `baseharbor.destroy` ist zusätzlich die ausdrückliche destruktive BaseHarbor-Freigabe erforderlich. Eine Client-Berechtigung allein reicht nicht aus.
+Für `baseharbor.app.setup.destroy` ist zusätzlich die ausdrückliche destruktive BaseHarbor-Freigabe erforderlich. Eine Client-Berechtigung allein reicht nicht aus.
 
 ## Lifecycle-Timeouts
 
@@ -229,15 +229,15 @@ destruction requires explicit BaseHarbor approval too
 
 ## Development- und Workspace-Tools
 
-`baseharbor.app.new` ist die semantische Greenfield-Erzeugung. Sie verwendet denselben Application Contract, Stack Profile, Development Plan und dasselbe Adaptermodell wie die CLI, ohne eine generische Shell anzubieten.
+`baseharbor.app.setup.new` ist die semantische Greenfield-Erzeugung. Sie verwendet denselben Application Contract, Stack Profile, Development Plan und dasselbe Adaptermodell wie die CLI, ohne eine generische Shell anzubieten.
 
 Die Ausgabe enthält `validation_scope: repository_capability_evidence` und `build_verified: false`. Ein erfolgreich inspiziertes Repository beweist weder den Build noch die Runtime-Bereitschaft.
 
-`baseharbor.workspace.resolve` löst lesend die kanonischen Component-/Source-Identitäten anhand der lokalen XDG-Workspace-Zuordnung auf.
+`baseharbor.app.source.resolve` löst lesend die kanonischen Component-/Source-Identitäten anhand der lokalen XDG-Workspace-Zuordnung auf.
 
-`baseharbor.workspace.status` zeigt denselben Git-Zustand je Repository wie die CLI. Optionales Fetch aktualisiert nur die Remote-Tracking-Daten; es verändert keine ausgecheckten Commits.
+`baseharbor.app.source.status` zeigt denselben Git-Zustand je Repository wie die CLI. Optionales Fetch aktualisiert nur die Remote-Tracking-Daten; es verändert keine ausgecheckten Commits.
 
-`baseharbor.workspace.update` verwendet dieselbe abgesicherte native Git-Logik wie `baha app workspace update`: Nur saubere, nicht divergierte Branches mit konfiguriertem Upstream dürfen Fast-Forward ausführen. MCP umgeht weder Dirty-, Diverged-, Detached- noch Missing-Upstream-Sperren. `check=true` prüft nur den geplanten Ablauf.
+`baseharbor.app.source.update` verwendet dieselbe abgesicherte native Git-Logik wie `baha app source update`: Nur saubere, nicht divergierte Branches mit konfiguriertem Upstream dürfen Fast-Forward ausführen. MCP umgeht weder Dirty-, Diverged-, Detached- noch Missing-Upstream-Sperren. `check=true` prüft nur den geplanten Ablauf.
 
 ## CLI-Abdeckung
 
@@ -249,14 +249,14 @@ Die [Rezepte für Maschinenoperationen](../how-to/machine-operations.md) beschre
 
 ## Explizite Verfügbarkeit der Control Plane
 
-`baseharbor.control-plane.up` richtet den verpflichtenden SQL-/Secrets-/Identity-Core ohne Application-Repository ein. `machine_role` wählt mit `development` oder `deployment` passende Vorgaben; `ha` ist ein Boolean mit Standard `false`. Weitere Eingaben sind Target, Ports und ein geschützter Recovery-Dateipfad. Der Lifecycle wählt bei neuen Targets die Standardtopologie und verweigert unvereinbare HA-Wünsche, wenn bereits ein Single-Server-Zustand besteht. `control-plane.status` meldet tatsächliche Mitglieder und Verfügbarkeit; Einzelserverbetrieb verspricht keinen Failover.
+`baseharbor.platform.local.up` richtet den verpflichtenden SQL-/Secrets-/Identity-Core ohne Application-Repository ein. `machine_role` wählt mit `development` oder `deployment` passende Vorgaben; `ha` ist ein Boolean mit Standard `false`. Weitere Eingaben sind Target, Ports und ein geschützter Recovery-Dateipfad. Der Lifecycle wählt bei neuen Targets die Standardtopologie und verweigert unvereinbare HA-Wünsche, wenn bereits ein Single-Server-Zustand besteht. `control-plane.status` meldet tatsächliche Mitglieder und Verfügbarkeit; Einzelserverbetrieb verspricht keinen Failover.
 
 ```json
-{"name":"baseharbor.control-plane.up","arguments":{"target":"local","ha":false}}
+{"name":"baseharbor.platform.local.up","arguments":{"target":"local","ha":false}}
 ```
 
 ## Node- und Trust-Werkzeuge
 
-Die typisierten Node-Operationen `baseharbor.node.add`, `baseharbor.node.connect`, `baseharbor.node.list`, `baseharbor.node.status` und `baseharbor.node.disconnect` bilden denselben sicheren Enrollment- und Lifecycle-Vertrag wie die CLI ab. Enrollment-Geheimnisse werden nicht als MCP-Ergebnis zurückgegeben; `node.add` liefert ausschließlich den Pfad zur owner-only Enrollment-Datei. `node.connect` und `node.disconnect` benötigen ausdrückliche Freigabe.
+Die typisierten Node-Operationen `baseharbor.platform.node.add`, `baseharbor.platform.node.connect`, `baseharbor.platform.node.list`, `baseharbor.platform.node.status` und `baseharbor.platform.node.disconnect` bilden denselben sicheren Enrollment- und Lifecycle-Vertrag wie die CLI ab. Enrollment-Geheimnisse werden nicht als MCP-Ergebnis zurückgegeben; `node.add` liefert ausschließlich den Pfad zur owner-only Enrollment-Datei. `node.connect` und `node.disconnect` benötigen ausdrückliche Freigabe.
 
-`baseharbor.trust.uninstall` entfernt ausschließlich von BaseHarbor verwaltetes Host-Trust-Material und bewahrt fremde Zertifikate auf.
+`baseharbor.system.trust.uninstall` entfernt ausschließlich von BaseHarbor verwaltetes Host-Trust-Material und bewahrt fremde Zertifikate auf.

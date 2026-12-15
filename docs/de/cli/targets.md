@@ -13,10 +13,10 @@ Die Auflösung verwendet zuerst globales `--target NAME`, dann das aktivierte Sh
 baha target
 baha target list
 baha target show
-baha target create
-baha target delete
-baha target activate
-baha target deactivate
+baha target new
+baha target remove
+baha context use
+baha context clear
 ```
 
 ## Grenze der lokalen Core-Isolation
@@ -27,7 +27,7 @@ Ein Host besitzt derzeit **eine lokale Core-Management-Instanz**. Mehrere Target
 access "local" already exists with different provider/reference
 ```
 
-Zuerst die registrierten Targets mit `baha target list` prüfen. Den bestehenden lokalen Access nur wiederverwenden, wenn der gemeinsame Core gewollt ist. Für eine isolierte Docker-/Podman-Installation einen **separaten Host** mit dem vorhandenen `baha node add` / `baha node connect`-Enrollment anbinden. Die lokale Access-Registry nicht überschreiben oder löschen, um Isolation zu erzwingen.
+Zuerst die registrierten Targets mit `baha target list` prüfen. Den bestehenden lokalen Access nur wiederverwenden, wenn der gemeinsame Core gewollt ist. Für eine isolierte Docker-/Podman-Installation einen **separaten Host** mit dem vorhandenen `baha platform node add` / `baha platform node connect`-Enrollment anbinden. Die lokale Access-Registry nicht überschreiben oder löschen, um Isolation zu erzwingen.
 
 
 Im Application-Repository mit funktionierender Runtime:
@@ -38,7 +38,7 @@ runtime != capability != delivery
 
 ## Target-Definition entfernen und wiederherstellen
 
-`baha target delete NAME` entfernt den ausgewählten Konfigurationseintrag nach
+`baha target remove NAME` entfernt den ausgewählten Konfigurationseintrag nach
 **Achtung** und zwei ausdrücklichen Bestätigungen seines aktuellen Folgenplans.
 Bestehende Deployments, Provider-Bindungen, native Prozesse, Volumes, Daten und
 Zugriffsdefinitionen bleiben erhalten. Der Befehl sichert eine geschützte Kopie der
@@ -52,9 +52,9 @@ Die ursprüngliche Definition lässt sich mit der ausgegebenen Recovery-Datei
 wiederherstellen. Danach das wiederhergestellte Target bewusst auswählen:
 
 ```bash
-baha target delete docker-dev -o json
-baha target create docker-dev --from-recovery /path/from/recovery_file -o json
-baha target activate docker-dev
+baha target remove docker-dev -o json
+baha target new docker-dev --from-recovery /path/from/recovery_file -o json
+baha context use docker-dev
 ```
 
 Ohne Zustimmung liefert der JSON-Aufruf den aktuellen strukturierten Plan.
@@ -82,7 +82,7 @@ Target
 Runtime Provider und Target Access Provider sind getrennt:
 
 ```bash
-baha target create docker-dev \
+baha target new docker-dev \
   --runtime-provider docker \
   --access local-docker \
   --access-provider local \
@@ -92,26 +92,26 @@ baha target create docker-dev \
 Entfernte Docker-/Podman-Hosts werden nicht mehr durch manuelles Erstellen des Connector-Access-Eintrags aufgenommen. Auf dem Core-System wird der geführte Node-Workflow verwendet:
 
 ```bash
-baha node add node-a --runtime podman
-baha node list
-baha node status node-a
+baha platform node add node-a --runtime podman
+baha platform node list
+baha platform node status node-a
 ```
 
 Der Standardweg verwendet ein geschütztes Core-Verbindungsprofil mit verifizierten öffentlichen API-/Connector-Endpunkten und gepinnter CA. Die Tenant-UUID kommt ausschließlich aus der authentifizierten Operator-Mitgliedschaft, nicht aus einer manuellen Eingabe. Im erweiterten Pfad dürfen Endpunkte und CA individuell gesetzt werden, aber keine fremde Tenant-Zugehörigkeit. Bei fehlender oder mehrdeutiger öffentlicher TLS-Identität wird sicher abgebrochen.
 
-`baha node add` erzeugt das Remote-Target und genau eine owner-only Enrollment-Datei mit kurzlebiger Einmal-Autorisierung. Diese Datei wird auf den Remote-Host kopiert und dort konsumiert:
+`baha platform node add` erzeugt das Remote-Target und genau eine owner-only Enrollment-Datei mit kurzlebiger Einmal-Autorisierung. Diese Datei wird auf den Remote-Host kopiert und dort konsumiert:
 
 ```bash
-baha node connect /path/to/node-a.json
+baha platform node connect /path/to/node-a.json
 ```
 
-Der Connector erzeugt seinen privaten Schlüssel ausschließlich lokal, verwendet die bestehende Bootstrap-API und baut anschließend die outbound-initiierte mTLS-Verbindung als rootless User-Service auf. Token und Nonce werden weder als Prozessargumente noch in Logs ausgegeben. Non-TTY-Automation verwendet die expliziten Optionen aus `baha node add --help` und fragt niemals interaktiv nach.
+Der Connector erzeugt seinen privaten Schlüssel ausschließlich lokal, verwendet die bestehende Bootstrap-API und baut anschließend die outbound-initiierte mTLS-Verbindung als rootless User-Service auf. Token und Nonce werden weder als Prozessargumente noch in Logs ausgegeben. Non-TTY-Automation verwendet die expliziten Optionen aus `baha platform node add --help` und fragt niemals interaktiv nach.
 
 Zum Trennen wird der Zustand geprüft und der konkrete aktuelle Plan in zwei ausdrücklichen Schritten bestätigt:
 
 ```bash
-baha node status node-a
-baha node disconnect node-a --yes
+baha platform node status node-a
+baha platform node disconnect node-a --yes
 ```
 
 Disconnect widerruft den Connector-Zugang und übergibt sein aktuelles Zertifikat zum Widerruf an den Aussteller. Target-Definition, Node-Registrierung, Provider-Bindings und Deployment-Recovery bleiben erhalten. Native Workloads, Provider-Daten und fremde Infrastruktur werden nicht gelöscht; erhaltenes Material belegt keinen weiter funktionierenden Service-Zugang.
@@ -148,15 +148,15 @@ Technische Bezeichner: `runtime_provider`.
 Wenn Docker oder Podman auf demselben Host wie Core läuft, benötigt der Entwicklungsrechner keinen Node Connector. Er verwendet ein Target mit dem Access-Provider `baseharbor-core` sowie dem Namen und der Runtime der Core-Installation. Die `--tenant-id` muss zur tatsächlichen Operator-Mitgliedschaft passen und wird anhand des hinterlegten HTTPS-/OIDC-Profils und des aktiven Core geprüft. Die lokale Runtime des Entwicklungsrechners bleibt ungenutzt.
 
 ```bash
-baha target create vm-core --runtime-provider docker --access vm-core-management --access-provider baseharbor-core --reference vm-core --tenant-id 11111111-1111-4111-8111-111111111111
-baha use vm-core
+baha target new vm-core --runtime-provider docker --access vm-core-management --access-provider baseharbor-core --reference vm-core --tenant-id 11111111-1111-4111-8111-111111111111
+baha context use vm-core
 ```
 
-Vor `baha use` sind `BASEHARBOR_CONNECTION_PROFILE` und eine gültige Operator-Sitzung erforderlich. Das Target legt nur eine Client-Route an. Quellprüfung, Zustimmung und Anwendungsablauf bleiben beim Core.
+Vor `baha context use` sind `BASEHARBOR_CONNECTION_PROFILE` und eine gültige Operator-Sitzung erforderlich. Das Target legt nur eine Client-Route an. Quellprüfung, Zustimmung und Anwendungsablauf bleiben beim Core.
 
 ## Geführte Rootless-Docker-Einrichtung beim ersten Start
 
-Für ein neues, noch nicht konfiguriertes lokales Docker-Target prüft `baha up` den ausgewählten Rootless-Daemon vor dem Download des Core-Images. Ist der Socket nicht erreichbar, erklärt BaseHarbor das Problem und den konkreten Reparaturplan. Dazu können die Installation des Ubuntu-/Debian-Pakets `uidmap` mit `sudo`, die Konfiguration per `dockerd-rootless-setuptool.sh install --force` und das Aktivieren des systemd-Benutzerdienstes gehören. **Vor Systemänderungen ist eine gesonderte ausdrückliche Zustimmung erforderlich** (Vorgabe: Nein); `--yes` erlaubt keine stille Rechteerweiterung.
+Für ein neues, noch nicht konfiguriertes lokales Docker-Target prüft `baha platform local up` den ausgewählten Rootless-Daemon vor dem Download des Core-Images. Ist der Socket nicht erreichbar, erklärt BaseHarbor das Problem und den konkreten Reparaturplan. Dazu können die Installation des Ubuntu-/Debian-Pakets `uidmap` mit `sudo`, die Konfiguration per `dockerd-rootless-setuptool.sh install --force` und das Aktivieren des systemd-Benutzerdienstes gehören. **Vor Systemänderungen ist eine gesonderte ausdrückliche Zustimmung erforderlich** (Vorgabe: Nein); `--yes` erlaubt keine stille Rechteerweiterung.
 
 System-Docker bleibt unverändert und wird nicht automatisch als Ersatz verwendet. Nach der Einrichtung stellt BaseHarbor den ursprünglichen Docker-Kontext wieder her und prüft den tatsächlich ausgewählten Rootless-Endpunkt. Bereits vorhandene Benutzerdienste werden gestartet statt neu installiert. Explizite Docker-Endpoints/-Kontexte, Remote-Targets und Podman bleiben von dieser lokalen Reparatur unberührt.
 
@@ -169,7 +169,7 @@ Rootless-Docker ist der Standard. Vor jeder Lifecycle-Aktion löst der Provider 
 Bei einem neuen Target gilt die Reihenfolge: expliziter Target-Endpoint oder -Kontext, `DOCKER_CONTEXT`, `DOCKER_HOST`, aktiver Docker-Kontext. Beim Kontext `default` ohne ausdrücklichen Rootful-Wunsch wählt BaseHarbor `/run/user/<uid>/docker.sock`. Ein aktiver Rootless-Kontext wird auf seinen tatsächlichen Socket aufgelöst. Anwendungsvariablen können diese Auswahl nicht überschreiben.
 
 ```bash
-baha target create local-dev --runtime-provider docker --access local-docker --reference local --docker-context rootless --default
+baha target new local-dev --runtime-provider docker --access local-docker --reference local --docker-context rootless --default
 baha target show local-dev --json
 baha --target local-dev status --json
 baha --target local-dev doctor --json
@@ -183,8 +183,8 @@ Vorhandene Rootful-Installationen bleiben erhalten. Ihre Wartung erfordert die e
 
 ## Editierbare Deployment-Policies
 
-Neue Targets können mit `baha target create NAME ... --deployment-preset development|test|staging|production|custom` editierbare Best-Practice-Vorlagen verwenden. Der Wizard schlägt `development` vor; Abweichungen müssen bewusst gewählt werden. Bestehende Targets bekommen durch das Upgrade keine neuen Regeln.
+Neue Targets können mit `baha target new NAME ... --deployment-preset development|test|staging|production|custom` editierbare Best-Practice-Vorlagen verwenden. Der Wizard schlägt `development` vor; Abweichungen müssen bewusst gewählt werden. Bestehende Targets bekommen durch das Upgrade keine neuen Regeln.
 
-`baha target policy show NAME` zeigt die gespeicherte Policy. Mit `baha target policy set NAME --deployment-preset test` wird ein Preset neu angewendet. Einzelne Werte lassen sich ohne Zurücksetzen der anderen Vorgaben ändern, z. B. mit `baha target policy set NAME --deployment-dirty yes`. Weitere Optionen: `--deployment-branches`, `--deployment-commit`, `--deployment-remote-commit`, `--deployment-approval`, `--deployment-image-digest`. `--deployment-preset none` entfernt eine lokale Target-Policy ausdrücklich.
+`baha target policy show NAME` zeigt die gespeicherte Policy. Mit `baha target policy edit NAME --deployment-preset test` wird ein Preset neu angewendet. Einzelne Werte lassen sich ohne Zurücksetzen der anderen Vorgaben ändern, z. B. mit `baha target policy edit NAME --deployment-dirty yes`. Weitere Optionen: `--deployment-branches`, `--deployment-commit`, `--deployment-remote-commit`, `--deployment-approval`, `--deployment-image-digest`. `--deployment-preset none` entfernt eine lokale Target-Policy ausdrücklich.
 
 Änderungen laufen über den geschützten Konfigurations-Owner mit Compare-and-Swap. Laufzeit, Tenant, Zugriffsrechte und Deployments bleiben unberührt. Die Funktion gilt derzeit nur für Targets, die lokal zu Core gehören. Änderungen an entfernten Targets werden bis zu einer authentifizierten Core-Operator-API abgewiesen. Lokale Workstation-Dateien dürfen die Core-Policy nicht ersetzen. Ohne vom Core bestätigte Herkunftsdaten werden restriktive Deployments abgewiesen.

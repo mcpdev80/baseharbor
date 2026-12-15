@@ -24,8 +24,8 @@ import (
 func TestCore921ActualCommandTreeHelpAndReadOnlyEntry(t *testing.T) {
 	var output, errors bytes.Buffer
 	for _, path := range [][]string{
-		{"app", "new", "--help"},
-		{"app", "edit", "--help"},
+		{"app", "setup", "new", "--help"},
+		{"app", "setup", "edit", "--help"},
 		{"app", "footprint", "show", "--help"},
 	} {
 		output.Reset()
@@ -40,8 +40,8 @@ func TestCore921ActualCommandTreeHelpAndReadOnlyEntry(t *testing.T) {
 	}
 	var foundEdit, foundFootprint bool
 	for _, row := range currentCommandCoverage() {
-		if row.Command == "baha app edit" {
-			foundEdit = row.Operation == "app.edit" && row.MCPTool == "baseharbor.app.edit"
+		if row.Command == "baha app setup edit" {
+			foundEdit = row.Operation == "app.edit" && row.MCPTool == "baseharbor.app.setup.edit"
 		}
 		if row.Command == "baha app footprint show" {
 			foundFootprint = row.Operation == "app.footprint.show" && row.MCPTool == "baseharbor.app.footprint.show"
@@ -67,13 +67,13 @@ func TestCore921MCPRealDiscoveryAndRejectIncompleteEdit(t *testing.T) {
 		}
 		found[tool.Name] = true
 	}
-	for _, name := range []string{"baseharbor.app.new", "baseharbor.app.edit", "baseharbor.app.footprint.show"} {
+	for _, name := range []string{"baseharbor.app.setup.new", "baseharbor.app.setup.edit", "baseharbor.app.footprint.show"} {
 		if !found[name] {
 			t.Fatalf("real MCP tools/list missing %s", name)
 		}
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "baseharbor.app.edit",
+		Name:      "baseharbor.app.setup.edit",
 		Arguments: map[string]any{"target": "docker-dev", "phase": "apply"},
 	})
 	if err == nil && result != nil && !result.IsError {
@@ -90,13 +90,13 @@ func TestCore921MCPEditSchemaIsSnakeCaseAndPhaseConditional(t *testing.T) {
 	}
 	var edit *mcp.Tool
 	for _, tool := range tools.Tools {
-		if tool.Name == "baseharbor.app.edit" {
+		if tool.Name == "baseharbor.app.setup.edit" {
 			edit = tool
 			break
 		}
 	}
 	if edit == nil {
-		t.Fatal("baseharbor.app.edit missing from real tools/list")
+		t.Fatal("baseharbor.app.setup.edit missing from real tools/list")
 	}
 	if edit.InputSchema == nil {
 		t.Fatal("edit tool declares no input schema")
@@ -180,7 +180,7 @@ func TestCore921MCPProposeReachesHandlerWithZeroWrites(t *testing.T) {
 	// reaches the real edit handler. It fails closed on the missing snapshot with
 	// a typed conflict, never mutating state.
 	result, callErr := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "baseharbor.app.edit",
+		Name: "baseharbor.app.setup.edit",
 		Arguments: map[string]any{
 			"target":  "docker-dev",
 			"phase":   "propose",
@@ -254,7 +254,7 @@ func TestCore921MCPEditHandlerLevelNegatives(t *testing.T) {
 	// public boundary, not the internal_error fallthrough from an unclassified
 	// domain error.
 	structuredCode := func(label string, arguments map[string]any, wantCode string) string {
-		result, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.edit", Arguments: arguments})
+		result, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.setup.edit", Arguments: arguments})
 		if callErr != nil {
 			t.Fatalf("%s: call failed: %v", label, callErr)
 		}
@@ -428,7 +428,7 @@ func core921MCPEditConsentAndPartialExecutionThroughSDK(t *testing.T) {
 					request.Choices = append(request.Choices, appMachineDesiredChoice{Requirement: requirement, InstanceID: "provider-" + string(requirement.Kind) + "-" + requirement.Name})
 				}
 			}
-			proposed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.edit", Arguments: appMCPEditInput{
+			proposed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.setup.edit", Arguments: appMCPEditInput{
 				Target: target.Name, Phase: "propose", Desired: request,
 			}})
 			if err != nil || proposed == nil || proposed.IsError {
@@ -468,7 +468,7 @@ func core921MCPEditConsentAndPartialExecutionThroughSDK(t *testing.T) {
 				t.Fatal(err)
 			}
 			beforeDeployment := deploymentSnapshot(t)
-			applied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.edit", Arguments: appMCPEditInput{
+			applied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.setup.edit", Arguments: appMCPEditInput{
 				Target: target.Name, Phase: "apply", Desired: proposal.Desired, Proposal: &proposal, Consent: &consent,
 			}})
 			if err != nil || applied == nil {
@@ -585,7 +585,7 @@ func core921PendingPartialMCPReportsFailure(t *testing.T) {
 		for _, requirement := range requirements {
 			request.Choices = append(request.Choices, appMachineDesiredChoice{Requirement: requirement, InstanceID: "provider-" + string(requirement.Kind) + "-" + requirement.Name})
 		}
-		proposed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.edit", Arguments: appMCPEditInput{
+		proposed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.setup.edit", Arguments: appMCPEditInput{
 			Target: target.Name, Phase: "propose", Desired: request,
 		}})
 		if err != nil || proposed == nil || proposed.IsError {
@@ -596,7 +596,7 @@ func core921PendingPartialMCPReportsFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		consent := application.ProviderChangeConsent{PlanID: proposal.Plan.PlanID, First: true, Second: true}
-		applied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.edit", Arguments: appMCPEditInput{
+		applied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.setup.edit", Arguments: appMCPEditInput{
 			Target: target.Name, Phase: "apply", Desired: proposal.Desired, Proposal: &proposal, Consent: &consent,
 		}})
 		if err != nil || applied == nil {
@@ -736,7 +736,7 @@ func core921MCPFreshClientProposeBootstrapThroughStdio(t *testing.T) {
 				desired["snapshot_revision"] = "snapshot-old"
 			}
 			ctx := t.Context()
-			proposed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.edit", Arguments: map[string]any{
+			proposed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.setup.edit", Arguments: map[string]any{
 				"target": target.Name, "phase": "propose", "desired": desired,
 			}})
 			if err != nil || proposed == nil {
@@ -776,7 +776,7 @@ func core921MCPFreshClientProposeBootstrapThroughStdio(t *testing.T) {
 			}
 			// Apply uses only values returned across the public JSON boundary.
 			consent := application.ProviderChangeConsent{PlanID: proposal.Plan.PlanID, First: true, Second: true}
-			applied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.edit", Arguments: appMCPEditInput{
+			applied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.setup.edit", Arguments: appMCPEditInput{
 				Target: target.Name, Phase: "apply", Desired: proposal.Desired, Proposal: &proposal, Consent: &consent,
 			}})
 			if err != nil || applied == nil {

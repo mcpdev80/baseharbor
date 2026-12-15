@@ -16,7 +16,7 @@ func TestMCPTargetCreateAndDeleteRequireCurrentConsentAndPreserveOwnedState(t *t
 	configureTestTarget(t)
 	session := workspaceMutationClient(t)
 	input := machineTargetCreateInput{Name: "podman-fixture", RuntimeProvider: "podman", Access: "local-podman", Reference: "local"}
-	result, err := session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: "baseharbor.target.create", Arguments: input})
+	result, err := session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: "baseharbor.target.new", Arguments: input})
 	if err != nil || result.IsError {
 		t.Fatalf("create: %#v %v", result, err)
 	}
@@ -38,7 +38,7 @@ func TestMCPTargetCreateAndDeleteRequireCurrentConsentAndPreserveOwnedState(t *t
 	if err := os.WriteFile(owned, []byte("owned"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	result, err = session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: "baseharbor.target.delete", Arguments: machineTargetDeleteInput{Name: input.Name}})
+	result, err = session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: "baseharbor.target.remove", Arguments: machineTargetDeleteInput{Name: input.Name}})
 	if err != nil || !result.IsError {
 		t.Fatal("target with owned state deleted")
 	}
@@ -62,7 +62,7 @@ func TestMCPTargetCreateAndDeleteRequireCurrentConsentAndPreserveOwnedState(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err = session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: "baseharbor.target.create", Arguments: machineTargetCreateInput{Name: input.Name, RecoveryFile: deleted.RecoveryFile, ProviderChangeConsent: &application.ProviderChangeConsent{PlanID: restore.Scope.PlanID, First: true, Second: true}}})
+	result, err = session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: "baseharbor.target.new", Arguments: machineTargetCreateInput{Name: input.Name, RecoveryFile: deleted.RecoveryFile, ProviderChangeConsent: &application.ProviderChangeConsent{PlanID: restore.Scope.PlanID, First: true, Second: true}}})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP restoration: %#v %v", result, err)
 	}

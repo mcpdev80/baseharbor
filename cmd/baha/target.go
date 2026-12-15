@@ -212,7 +212,7 @@ func targetCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "target",
 		Summary: "Inspect and manage BaseHarbor deployment targets",
-		Usage:   "baha target [list|show|policy|create|delete|activate|deactivate] [-o json|--output json|--json]",
+		Usage:   "baha target [list|show|policy|new|remove] [-o json|--output json|--json]",
 		Run:     inspectTargetCommand,
 		Children: []*cli.Command{
 			{
@@ -297,69 +297,14 @@ func targetCommand() *cli.Command {
 			{
 				Name:    "create",
 				Summary: "Create a deployment target",
-				Usage:   "baha target create NAME --runtime-provider PROVIDER --access ACCESS --access-provider PROVIDER --reference REFERENCE [--scope SCOPE] [--tenant-id UUID] [--deployment-preset development|test|staging|production|custom] [--default] [--docker-endpoint SOCKET | --docker-context CONTEXT] [--docker-mode rootless|rootful]; baha target create NAME --from-recovery PATH",
+				Usage:   "baha target new NAME --runtime-provider PROVIDER --access ACCESS --access-provider PROVIDER --reference REFERENCE [--scope SCOPE] [--tenant-id UUID] [--deployment-preset development|test|staging|production|custom] [--default] [--docker-endpoint SOCKET | --docker-context CONTEXT] [--docker-mode rootless|rootful]; baha target new NAME --from-recovery PATH",
 				Run:     createTarget,
 			},
 			{
 				Name:    "delete",
 				Summary: "Detach target configuration with protected recovery; preserve runtime and data",
-				Usage:   "baha target delete NAME",
+				Usage:   "baha target remove NAME",
 				Run:     deleteTarget,
-			},
-			{
-				Name:    "activate",
-				Summary: "Persist the active deployment target for this user",
-				Usage:   "baha target activate NAME",
-				Long:    "Persists per-user target selection across CLI processes. --target and BASEHARBOR_TARGET override the persisted selection.",
-				Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
-					if len(args) == 1 && strings.HasPrefix(args[0], "-") {
-						return unknownOptionUsage("baha target activate", args[0])
-					}
-					if len(args) == 0 {
-						return guidedTargetActivation(ctx, out, errOut)
-					}
-					if len(args) != 1 {
-						return usageError("baha target activate requires NAME", "Example: baha target activate docker-dev")
-					}
-					cfg, err := deployment.LoadConfig()
-					if err != nil {
-						return err
-					}
-					if _, ok := cfg.Targets[args[0]]; !ok && args[0] != "local" {
-						return machine.NewError(machine.ErrorNotFound, fmt.Sprintf("target %q is not configured", args[0]), "Run baha target list to choose an existing deployment Target.", false)
-					}
-					// Bind the explicit selection through the single production
-					// management-connection boundary BEFORE persisting: a Target
-					// without a verified management connection fails closed and
-					// persists no selection. Explicit selection wins
-					// deterministically over any context-derived connection.
-					if err := bindExplicitSelectionToConnection(ctx, args[0]); err != nil {
-						return err
-					}
-					if err := writePersistedTarget(args[0]); err != nil {
-						return err
-					}
-					fmt.Fprintf(out, "Active target: %s\n", args[0])
-					return nil
-				},
-			},
-			{
-				Name:    "deactivate",
-				Summary: "Clear persisted active deployment target",
-				Usage:   "baha target deactivate",
-				Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
-					if len(args) != 0 && strings.HasPrefix(args[0], "-") {
-						return unknownOptionUsage("baha target deactivate", args[0])
-					}
-					if len(args) != 0 {
-						return usageError("baha target deactivate does not accept arguments", "Example: baha target deactivate")
-					}
-					if err := clearPersistedTarget(); err != nil {
-						return err
-					}
-					fmt.Fprintln(out, "Active target cleared")
-					return nil
-				},
 			},
 		},
 	}
@@ -507,13 +452,13 @@ func createTarget(ctx context.Context, args []string, out, errOut io.Writer) err
 	if len(args) == 0 {
 		return runGuidedNewLocalTarget(ctx, out, errOut)
 	}
-	filtered, format, err := parseReadOutputArgs(args, "target create")
+	filtered, format, err := parseReadOutputArgs(args, "target new")
 	if err != nil {
 		return err
 	}
 	args = filtered
 	if len(args) == 0 {
-		return usageError("baha target create requires NAME", "Example: baha target create docker-dev --provider docker --access local-docker --reference local")
+		return usageError("baha target new requires NAME", "Example: baha target new docker-dev --runtime-provider docker --access local-docker --reference local")
 	}
 	name := args[0]
 	if err := deployment.ValidateTargetName(name); err != nil {
@@ -543,14 +488,14 @@ func createTarget(ctx context.Context, args []string, out, errOut io.Writer) err
 	makeDefault := false
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
-		case "--provider", "--runtime-provider", "--access-provider", "--access", "--reference", "--scope", "--tenant-id", "--docker-endpoint", "--docker-context", "--docker-mode", "--deployment-preset", "--deployment-branches", "--deployment-dirty", "--deployment-commit", "--deployment-remote-commit", "--deployment-approval", "--deployment-image-digest":
+		case "--runtime-provider", "--access-provider", "--access", "--reference", "--scope", "--tenant-id", "--docker-endpoint", "--docker-context", "--docker-mode", "--deployment-preset", "--deployment-branches", "--deployment-dirty", "--deployment-commit", "--deployment-remote-commit", "--deployment-approval", "--deployment-image-digest":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return usageError(args[i]+" requires a value", "Run 'baha target create --help' for usage.")
+				return usageError(args[i]+" requires a value", "Run 'baha target new --help' for usage.")
 			}
 			key, value := args[i], strings.TrimSpace(args[i+1])
 			i++
 			switch key {
-			case "--provider", "--runtime-provider":
+			case "--runtime-provider":
 				runtimeProvider = value
 			case "--access-provider":
 				accessProvider = value
@@ -578,17 +523,17 @@ func createTarget(ctx context.Context, args []string, out, errOut io.Writer) err
 		case "--default":
 			makeDefault = true
 		default:
-			return unknownOptionUsage("baha target create", args[i], "--provider", "--runtime-provider", "--access-provider", "--access", "--reference", "--scope", "--tenant-id", "--default", "--docker-endpoint", "--docker-context", "--docker-mode", "--deployment-preset", "--deployment-branches", "--deployment-dirty", "--deployment-commit", "--deployment-remote-commit", "--deployment-approval", "--deployment-image-digest")
+			return unknownOptionUsage("baha target new", args[i], "--runtime-provider", "--runtime-provider", "--access-provider", "--access", "--reference", "--scope", "--tenant-id", "--default", "--docker-endpoint", "--docker-context", "--docker-mode", "--deployment-preset", "--deployment-branches", "--deployment-dirty", "--deployment-commit", "--deployment-remote-commit", "--deployment-approval", "--deployment-image-digest")
 		}
 	}
 	if runtimeProvider == "" || accessName == "" || reference == "" {
-		return usageError("target create requires --runtime-provider (or legacy --provider), --access and --reference", "Example: baha target create docker-dev --runtime-provider docker --access local-docker --access-provider local --reference local")
+		return usageError("target new requires --runtime-provider, --access and --reference", "Example: baha target new docker-dev --runtime-provider docker --access local-docker --access-provider local --reference local")
 	}
 	if accessProvider == "" {
 		if reference == "local" {
 			accessProvider = "local"
 		} else {
-			return usageError("non-local target access requires --access-provider", "Example: baha target create docker-remote --runtime-provider docker --access node-a --access-provider baseharbor-node-connector --reference node-a")
+			return usageError("non-local target access requires --access-provider", "Example: baha target new docker-remote --runtime-provider docker --access node-a --access-provider baseharbor-node-connector --reference node-a")
 		}
 	}
 	policy, err := resolveTargetDeploymentPolicyFlags(deploymentPreset, deploymentBranches, policyFlags)
@@ -611,7 +556,7 @@ func createTarget(ctx context.Context, args []string, out, errOut io.Writer) err
 }
 
 func deleteTarget(ctx context.Context, args []string, out, errOut io.Writer) error {
-	filtered, format, err := parseReadOutputArgs(args, "target delete")
+	filtered, format, err := parseReadOutputArgs(args, "target remove")
 	if err != nil {
 		return err
 	}
@@ -626,14 +571,14 @@ func deleteTarget(ctx context.Context, args []string, out, errOut io.Writer) err
 			// already consumed by parseReadOutputArgs; ignore if still present
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return &cli.UsageError{Message: "unknown target delete option " + arg, Hint: "Use baha target delete NAME. --yes honours the two non-destructive consequence acknowledgements for config-only detachment on the local path.", NoSuggestions: arg == "--yes" || arg == "-y"}
+				return &cli.UsageError{Message: "unknown target remove option " + arg, Hint: "Use baha target remove NAME. --yes honours the two non-destructive consequence acknowledgements for config-only detachment on the local path.", NoSuggestions: arg == "--yes" || arg == "-y"}
 			}
 			kept = append(kept, arg)
 		}
 	}
 	args = kept
 	if len(args) != 1 {
-		return usageError("baha target delete requires NAME", "Example: baha target delete docker-dev")
+		return usageError("baha target remove requires NAME", "Example: baha target remove docker-dev")
 	}
 	if yes {
 		ctx = withAssumeYes(ctx, true)

@@ -21,7 +21,7 @@ func TestSecondSameHostUpNamesOwningTargetAndRefuses(t *testing.T) {
 	if !strings.Contains(message, "boot") {
 		t.Fatalf("conflict must name the owning target, got: %s", message)
 	}
-	if !strings.Contains(message, "baha use") || !strings.Contains(message, "baha up --target") {
+	if !strings.Contains(message, "baha context use") || !strings.Contains(message, "baha platform local up --target") {
 		t.Fatalf("conflict must offer concrete options (use/up --target), got: %s", message)
 	}
 	if !strings.Contains(message, "cannot silently share") {

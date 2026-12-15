@@ -25,7 +25,7 @@ Manifest v1 readers remain backward compatible with existing explicit `enabled: 
 
 ### 2. Inspection is continuous and delta-oriented
 
-`baha app inspect` is safe to run repeatedly throughout development.
+`baha app setup inspect` is safe to run repeatedly throughout development.
 
 Inspection produces repository evidence and reconciles it against the explicit contract into four states:
 
@@ -95,7 +95,7 @@ This allows the system to understand code evolution without turning every detect
 
 For a development environment, uncommitted repository source is valid input to normal convergence. Developers must not need to commit or push a small application-code change merely to run it through the local BaseHarbor runtime.
 
-`baha up` distinguishes the complete repository desired-state fingerprint from a narrower control-state fingerprint covering the portable application contract and protected deployment settings. When only repository workload source/configuration changed and the existing deployment is READY, BaseHarbor may use a workload-only reconciliation path. Contract or deployment-control changes continue through full capability/provider reconciliation.
+`baha app up` distinguishes the complete repository desired-state fingerprint from a narrower control-state fingerprint covering the portable application contract and protected deployment settings. When only repository workload source/configuration changed and the existing deployment is READY, BaseHarbor may use a workload-only reconciliation path. Contract or deployment-control changes continue through full capability/provider reconciliation.
 
 This does not weaken Git safety semantics. `baha app update` is the separate operation that mutates Git source from an upstream and therefore remains clean-tree, fast-forward-only and non-destructive.
 
@@ -104,7 +104,7 @@ This does not weaken Git safety semantics. `baha app update` is the separate ope
 - BaseHarbor can accompany an application from first bootstrap through later capability additions.
 - Existing manifest v1 files remain readable.
 - Canonical manifest output becomes sparse and omits disabled capabilities.
-- Future `baha up` reconciliation can reuse the same inspect/reconcile core instead of inventing a second scanner.
+- Future `baha app up` reconciliation can reuse the same inspect/reconcile core instead of inventing a second scanner.
 - Future runtime resource APIs must authorize operations explicitly and resolve them through the existing capability/provider boundary.
 - Metrics/Prometheus work in v0.4.8 can model application-provided OpenMetrics separately from the selected metrics backend/provider.
 - Missing evidence can never cause destructive infrastructure changes.

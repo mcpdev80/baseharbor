@@ -32,7 +32,7 @@ func remoteMutationArgs(operation string, args []string) (string, string, json.R
 	name, candidate, consentPath := "", "", ""
 	hostname, tlsMode, certificateDirectory := "", "", ""
 	candidateSeen, consentSeen := false, false
-	approval, noBackup, fullReset, skipMemory := false, false, operation == "destroy", false
+	approval, noBackup, skipMemory := false, false, false
 	for i := 0; i < len(filtered); i++ {
 		arg := filtered[i]
 		switch {
@@ -40,8 +40,6 @@ func remoteMutationArgs(operation string, args []string) (string, string, json.R
 			approval = true
 		case arg == "--no-backup":
 			noBackup = true
-		case arg == "--full-reset":
-			fullReset = true
 		case arg == "--skip-memory-preflight":
 			skipMemory = true
 		case arg == "--hostname":
@@ -138,9 +136,9 @@ func remoteMutationArgs(operation string, args []string) (string, string, json.R
 				return "", "", nil, usageError("invalid candidate confirmation digest", "Provide the exact lowercase SHA-256 digest displayed by the candidate validation.")
 			}
 		}
-		if approval || noBackup || fullReset {
+		if approval || noBackup {
 			return "", "", nil, usageError("remote apply received unsupported lifecycle flags",
-				"Use baha app apply NAME --environment dev [--skip-memory-preflight].")
+				"Use baha app up NAME --environment dev [--skip-memory-preflight].")
 		}
 		payload, err := json.Marshal(struct {
 			Name                  string                             `json:"name"`
@@ -152,7 +150,7 @@ func remoteMutationArgs(operation string, args []string) (string, string, json.R
 		}{name, environment, skipMemory, candidate, consent, workloadPorts})
 		return name, environment, payload, err
 	case "update":
-		if !noBackup || approval || fullReset || skipMemory || candidate != "" || consent != nil || len(workloadPorts) > 0 {
+		if !noBackup || approval || skipMemory || candidate != "" || consent != nil || len(workloadPorts) > 0 {
 			return "", "", nil, usageError("remote update requires explicit --no-backup and no unsupported flags",
 				"Remote update with a backup requires a password file on the Core host; use baha app update NAME --environment dev --no-backup only if you accept that risk.")
 		}
@@ -162,7 +160,7 @@ func remoteMutationArgs(operation string, args []string) (string, string, json.R
 		}{environment, true})
 		return name, environment, payload, err
 	case "app.stop":
-		if approval || noBackup || fullReset || skipMemory || candidate != "" || len(workloadPorts) > 0 {
+		if approval || noBackup || skipMemory || candidate != "" || len(workloadPorts) > 0 {
 			return "", "", nil, usageError("remote stop received unsupported lifecycle flags",
 				"Use baha app down NAME --environment dev [--provider-consent-file PATH].")
 		}
@@ -175,19 +173,18 @@ func remoteMutationArgs(operation string, args []string) (string, string, json.R
 	case "destroy":
 		if !approval || noBackup || skipMemory || candidate != "" || len(workloadPorts) > 0 {
 			return "", "", nil, usageError("remote destroy requires explicit --yes approval",
-				"Run baha app destroy NAME --yes; the current provider plan will be shown before removal.")
+				"Run baha app setup destroy NAME --yes; the current provider plan will be shown before removal.")
 		}
 		payload, err := json.Marshal(struct {
 			Name                  string                             `json:"name"`
 			Environment           string                             `json:"environment"`
 			Approval              bool                               `json:"approval"`
-			FullReset             bool                               `json:"full_reset,omitempty"`
 			ProviderChangeConsent *application.ProviderChangeConsent `json:"provider_change_consent,omitempty"`
-		}{name, environment, true, fullReset, consent})
+		}{name, environment, true, consent})
 		return name, environment, payload, err
 	case "app.configure":
-		if candidate != "" || consent != nil || noBackup || fullReset || skipMemory || certificateDirectory != "" || len(workloadPorts) > 0 {
-			return "", "", nil, usageError("remote app init received an unsupported option", "Use baha app init --tls local on a remote development Target; certificate paths on the workstation cannot be read by the Core host.")
+		if candidate != "" || consent != nil || noBackup || skipMemory || certificateDirectory != "" || len(workloadPorts) > 0 {
+			return "", "", nil, usageError("remote app init received an unsupported option", "Use baha app setup init --tls local on a remote development Target; certificate paths on the workstation cannot be read by the Core host.")
 		}
 		if tlsMode == "existing" {
 			return "", "", nil, usageError("remote existing-certificate initialization is unavailable", "Install or securely import the certificate on the Core host before selecting TLS mode existing.")

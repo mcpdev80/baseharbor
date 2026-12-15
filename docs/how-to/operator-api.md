@@ -1,6 +1,6 @@
 # Run the Core operator API
 
-The Core operator API is the authenticated HTTPS surface that `baha serve` starts
+The Core operator API is the authenticated HTTPS surface that `baha platform local serve` starts
 on the machine that owns a BaseHarbor Core. Workstations and Console reach it
 over TLS instead of SSH. This page states which process serves which routes,
 which `BASEHARBOR_*` variables the operator API requires and which are optional,
@@ -13,7 +13,7 @@ runbook; it documents the manually verified paths and marks the rest.
 
 ## Which process serves the operator API
 
-`baha serve` is a single command with three mutually distinct modes, selected by
+`baha platform local serve` is a single command with three mutually distinct modes, selected by
 environment variables. Only the first two are the operator API.
 
 - Operator control plane (this runbook): `BASEHARBOR_RUNTIME_APP_NAME` unset.
@@ -24,7 +24,7 @@ environment variables. Only the first two are the operator API.
 
 The operator HTTP API is enabled when `BASEHARBOR_API_OIDC_ISSUER` or at least
 one `BASEHARBOR_API_OIDC_AUDIENCES` entry is configured. Without them,
-`baha serve` starts only the runtime surface; requests under `/api/` are not
+`baha platform local serve` starts only the runtime surface; requests under `/api/` are not
 served at all.
 
 ## Prerequisites
@@ -32,9 +32,9 @@ served at all.
 The server fails closed before it opens the listener when any requirement is
 missing. Run these on the Core host.
 
-1. `baha up` has finished and `baha status` reports a READY Core (PostgreSQL,
+1. `baha platform local up` has finished and `baha platform local status` reports a READY Core (PostgreSQL,
    OpenBao and Keycloak managed by this installation).
-2. The first-owner onboarding ran: `baha login -e dev --init-tenant` (see
+2. The first-owner onboarding ran: `baha access tenant init -e dev` (see
    [authentication](../explanation/authentication.md)). This establishes the
    operator OIDC issuer/client the API later verifies against.
 3. The Core host's real, non-loopback address is known to DNS or to the
@@ -54,7 +54,7 @@ BASEHARBOR_API_OIDC_AUDIENCES
 ```
 
 `BASEHARBOR_API_DATABASE_URL` is additionally required whenever the operator
-API is enabled. The DSN must reach the Core database; `baha serve` verifies the
+API is enabled. The DSN must reach the Core database; `baha platform local serve` verifies the
 migration schema against the shipped migrations on every start and opens the
 listener only when state and schema agree. The machine API requires a durable
 operations directory (`BASEHARBOR_RUNTIME_OPERATIONS_DIR`). The managed-Core
@@ -71,10 +71,10 @@ from the READY Core state; no certificate variables and no issuer repetition
 are needed:
 
 ```bash
-BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true baha serve
+BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true baha platform local serve
 ```
 
-`baha serve` then selects the owned Core Target as the enrollment authority,
+`baha platform local serve` then selects the owned Core Target as the enrollment authority,
 binds the operator OIDC issuer and audience from the verified realm, enables
 workstation enrollment, defaults the listener to the host's LAN address on port
 `18443` and sets the machine operations directory under the Target state root.
@@ -91,11 +91,11 @@ BASEHARBOR_MANAGED_CORE_TLS=true \
 BASEHARBOR_API_LISTEN_ADDR=<lan-ip>:18443 \
 BASEHARBOR_API_PUBLIC_URL=https://<lan-ip>:18443 \
 BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true \
-baha serve
+baha platform local serve
 ```
 
 The Core verifies its own OIDC issuer through the managed trust resolution that
-`baha login` uses: `BASEHARBOR_OPERATOR_OIDC_CA_FILE` first, then the managed CA
+`baha access login` uses: `BASEHARBOR_OPERATOR_OIDC_CA_FILE` first, then the managed CA
 the Core bootstrap wrote, then the system pool. The managed CA is additive;
 TLS verification is never disabled.
 
@@ -145,21 +145,21 @@ Core-owned remote Target and connection profile as described in
 [Target commands](../cli/targets.md#remote-core-owned-dockerpodman):
 
 ```bash
-baha target create vm-core --runtime-provider docker \
+baha target new vm-core --runtime-provider docker \
   --access vm-core-management --access-provider baseharbor-core \
   --reference vm-core --tenant-id <tenant-uuid>
-BASEHARBOR_CONNECTION_PROFILE=<profile> baha use vm-core
+BASEHARBOR_CONNECTION_PROFILE=<profile> baha context use vm-core
 baha --target vm-core status
 ```
 
 `BASEHARBOR_CONNECTION_PROFILE` pins the HTTPS CA and the operator session must
-be valid before `baha use`. The Core stays the authority for source admission,
+be valid before `baha context use`. The Core stays the authority for source admission,
 consent and lifecycle.
 
 ## Verification and limits
 
 The route and configuration claims above come from the code on `develop` and
-were exercised against a real `baha serve` process twice: once with an on-host
+were exercised against a real `baha platform local serve` process twice: once with an on-host
 PostgreSQL and a local HTTPS OIDC stub, once with PostgreSQL and the OIDC
 provider in containers on a Docker network. Both used a self-signed leaf, the
 shipped migration state and `BASEHARBOR_RUNTIME_OPERATIONS_DIR` set.
@@ -182,10 +182,10 @@ through `BASEHARBOR_OPERATOR_OIDC_CA_FILE`, which both runs used. The startup on
 the Core host remains:
 
 ```bash
-BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true baha serve
+BASEHARBOR_WORKSTATION_ENROLLMENT_ENABLED=true baha platform local serve
 ```
 
-The `baha up` and `baha onboard` invitation path remains the documented
+The `baha platform local up` and `baha access user invite` invitation path remains the documented
 workstation attachment; the OIDC/PostgreSQL configuration here is its server
 side, not an extra step.
 

@@ -131,7 +131,7 @@ func verifyDualDockerCLIAndMCP(t *testing.T, ctx context.Context, target deploym
 		t.Fatal(err)
 	}
 	defer session.Close()
-	for _, tool := range []string{"baseharbor.control-plane.status", "baseharbor.control-plane.doctor", "baseharbor.control-plane.up"} {
+	for _, tool := range []string{"baseharbor.platform.local.status", "baseharbor.platform.local.doctor", "baseharbor.platform.local.up"} {
 		result := callMCPAcceptanceTool(t, ctx, session, tool, map[string]any{"target": target.Name})
 		data, err := json.Marshal(result.StructuredContent)
 		if err != nil {

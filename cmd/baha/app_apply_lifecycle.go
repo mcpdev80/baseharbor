@@ -553,7 +553,7 @@ func (e *applicationApplyExecution) recordVerifiedDeployment(ctx context.Context
 	}
 	e.term.Section("Application")
 	if e.resolved.FromRepository && !e.term.Quiet() {
-		fmt.Fprintln(e.out, "  Environment contract: baha app env --path")
+		fmt.Fprintln(e.out, "  Environment contract: baha app data env --path")
 	}
 	return reportApplicationConvergence(e.term, status)
 }

@@ -255,7 +255,7 @@ func finishAppNewWizard(ctx context.Context, reader *bufio.Reader, root string, 
 			return promptErr
 		}
 		if !confirmed {
-			fmt.Fprintf(out, "Candidate not bound. Project files remain at %s; run baha app apply --confirm-candidate %s from that directory when ready.\n", displayUserPath(root), digest)
+			fmt.Fprintf(out, "Candidate not bound. Project files remain at %s; run baha app up --confirm-candidate %s from that directory when ready.\n", displayUserPath(root), digest)
 			return nil
 		}
 		err = appNewLifecycleExecutor(ctx, application.DefaultStore(), []string{"--confirm-candidate", digest}, out, errOut)

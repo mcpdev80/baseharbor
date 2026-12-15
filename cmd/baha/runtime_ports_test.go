@@ -222,7 +222,7 @@ func TestSelectControlPlanePortPreservesExplicitIntent(t *testing.T) {
 		t.Fatal("expected explicit occupied port to fail closed")
 	}
 	message := err.Error()
-	if !strings.Contains(message, "already in use") || !strings.Contains(message, "Retry with 'baha up --postgres-port") {
+	if !strings.Contains(message, "already in use") || !strings.Contains(message, "Retry with 'baha platform local up --postgres-port") {
 		t.Fatalf("error = %q, want exact retry command", message)
 	}
 }
@@ -361,7 +361,7 @@ func TestUpNameResumesThroughCommandEntrypoint(t *testing.T) {
 	t.Chdir(repoRoot)
 	var registeredOut bytes.Buffer
 	registeredErr := runWithIOAsTestOperator(machineNoninteractiveContext(t.Context()),
-		[]string{"up", name, "--yes", "--skip-memory-preflight", "--plain"},
+		[]string{"app", "up", name, "--yes", "--skip-memory-preflight", "--plain"},
 		&registeredOut, &registeredOut)
 	if registeredErr != nil && strings.Contains(registeredErr.Error(), "no registered deployment") {
 		t.Fatalf("up NAME did not resolve the registered deployment: %v", registeredErr)
@@ -392,7 +392,7 @@ func TestUpNameResumesThroughCommandEntrypoint(t *testing.T) {
 	t.Chdir(repoRoot)
 	var unknownOut bytes.Buffer
 	unknownErr := runWithIOAsTestOperator(machineNoninteractiveContext(t.Context()),
-		[]string{"up", "does-not-exist-xyz", "--yes", "--skip-memory-preflight", "--plain"},
+		[]string{"app", "up", "does-not-exist-xyz", "--yes", "--skip-memory-preflight", "--plain"},
 		&unknownOut, &unknownOut)
 	if unknownErr == nil {
 		t.Fatal("up NAME with an unregistered NAME inside the repo must fail closed; got success")

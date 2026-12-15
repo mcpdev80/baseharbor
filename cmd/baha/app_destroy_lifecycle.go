@@ -143,7 +143,7 @@ func finishUninitializedRepositoryDestroy(ctx context.Context, target deployment
 
 func newApplicationDestroyExecution(ctx context.Context, store application.Store, args []string, out, errOut io.Writer) (*applicationDestroyExecution, error) {
 	// --uuid DEPLOYMENT-ID is the identity the registry-conflict repair
-	// advertises ('baha app destroy --uuid <id> --full-reset', 0427-175), so it
+	// advertises ('baha app setup destroy --uuid <id>', 0427-175), so it
 	// must be routed to the resolver instead of dropped. extractApplicationUUID
 	// reads the selector from the raw command arguments; the positional scan
 	// uses the same list with the whole option pair removed, because the
@@ -173,7 +173,7 @@ func newApplicationDestroyExecution(ctx context.Context, store application.Store
 	// NAME and --uuid select through different seams and are mutually exclusive:
 	// combining them could name two deployments (0427-149/0427-175).
 	if name != "" && selectorUUID != "" {
-		return nil, usageError("baha app destroy accepts either NAME or --uuid DEPLOYMENT-ID, not both", "Address the twin to retire by uuid, or the application by NAME.")
+		return nil, usageError("baha app setup destroy accepts either NAME or --uuid DEPLOYMENT-ID, not both", "Address the twin to retire by uuid, or the application by NAME.")
 	}
 	// The resolver must receive the selector as an intact option pair: --uuid
 	// routes at the registry seam, whose record is the authoritative identity,

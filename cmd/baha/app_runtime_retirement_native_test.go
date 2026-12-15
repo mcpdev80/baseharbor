@@ -48,7 +48,7 @@ func destroySelectiveApplicationWithConsent(ctx context.Context) error {
 	}
 	consent := application.ProviderChangeConsent{PlanID: plan.Scope.PlanID, First: true, Second: true}
 	ctx = withProviderChangeConsent(ctx, &consent)
-	return runWithIOAsTestOperator(ctx, []string{"app", "stop", "--yes"}, &bytes.Buffer{}, &bytes.Buffer{})
+	return runWithIOAsTestOperator(ctx, []string{"app", "down", "--yes"}, &bytes.Buffer{}, &bytes.Buffer{})
 }
 
 func qualifySecretsDefaultRuntimeRetirement(t *testing.T, ctx context.Context, provider bhruntime.RuntimeProvider, root string, before resolvedApplication, originalSecret, originalEnv [32]byte, volumes []bhruntime.ProjectResource) {

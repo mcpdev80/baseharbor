@@ -127,7 +127,7 @@ func registerMachineSentinelClassifications() {
 
 	// Organization configuration sources.
 	machine.RegisterSentinelClassification(orgconfig.ErrNotConfigured,
-		machine.ErrorValidationFailed, "Run 'baha config organization set' and retry.", false)
+		machine.ErrorValidationFailed, "Run 'baha platform organization set' and retry.", false)
 	machine.RegisterSentinelClassification(orgconfig.ErrUnsupportedSource,
 		machine.ErrorUnsupported, "Use one of the supported organization source kinds: oci, git, local or system.", false)
 	machine.RegisterSentinelClassification(orgconfig.ErrOrgSourceRegistryDisabled,
@@ -144,9 +144,9 @@ func registerMachineSentinelClassifications() {
 	machine.RegisterSentinelClassification(application.ErrRepositoryManifestNotFound,
 		machine.ErrorSourceMissing, "Run the workspace operation inside a repository containing baseharbor.yaml, or pass an explicit manifest path.", false)
 	machine.RegisterSentinelClassification(development.ErrWorkspaceModelMissing,
-		machine.ErrorSourceMissing, "Run 'baha app workspace init --source ID=REPOSITORY --component NAME=ID' and retry.", false)
+		machine.ErrorSourceMissing, "Run 'baha app source init --source ID=REPOSITORY --component NAME=ID' and retry.", false)
 	machine.RegisterSentinelClassification(development.ErrWorkspaceSourceMissing,
-		machine.ErrorSourceMissing, "Run 'baha app workspace map SOURCE PATH' and retry. BaseHarbor will not clone or mutate Git state.", false)
+		machine.ErrorSourceMissing, "Run 'baha app source map SOURCE PATH' and retry. BaseHarbor will not clone or mutate Git state.", false)
 	machine.RegisterSentinelClassification(development.ErrWorkspaceLastSource,
 		machine.ErrorValidationFailed, "Keep at least one workspace source, or destroy the deployment record instead.", false)
 	machine.RegisterSentinelClassification(development.ErrSourcePullBlocked,
@@ -196,7 +196,7 @@ func registerMachineSentinelClassifications() {
 	machine.RegisterSentinelClassification(deployment.ErrRegistryConflict,
 		machine.ErrorOwnershipAmbiguous, "Repair the registry with 'baha app registry repair' before any other deployment operation.", false)
 	machine.RegisterSentinelClassification(deployment.ErrTargetDetachedWithOrphans,
-		machine.ErrorOwnershipAmbiguous, "Restore the Target owner and let 'baha app destroy' collect the records; see the concrete refusal for why.", false)
+		machine.ErrorOwnershipAmbiguous, "Restore the Target owner and let 'baha app setup destroy' collect the records; see the concrete refusal for why.", false)
 	machine.RegisterSentinelClassification(deployment.ErrDeploymentOwnerMissing,
 		machine.ErrorNotFound, "Restore the protected deployment owner from the owning installation, then retry.", false)
 	machine.RegisterSentinelClassification(deployment.ErrDeploymentOwnerForeign,

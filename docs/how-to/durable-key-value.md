@@ -12,11 +12,11 @@ Use `database.key-value/v1` for application data such as saved notification pref
 With `baha` installed, run from a parent directory:
 
 ```bash
-baha app new preferences-api --stack go --http --key-value
+baha app setup new preferences-api --stack go --http --key-value
 cd preferences-api
-baha plan
-baha up -e dev
-baha app env --format json
+baha app plan
+baha app up -e dev
+baha app data env --format json
 ```
 
 `up` requires a configured local runtime Target. The scaffold declares durable key-value intent and prepares a `go-redis` client named `durableKV`. Protected bindings provide the URL and CA file; do not copy credentials into `baseharbor.yaml`.
@@ -27,6 +27,6 @@ For a persistent preference, add application code using your request context `ct
 err := durableKV.Set(ctx, "user:42:notifications", "enabled", 0).Err()
 ```
 
-A zero expiration preserves the entry until the application deletes it. Unlike a cache entry, this value belongs in the application's recovery plan. Verify readiness with `baha doctor`, then follow [backup and restore](backup-restore.md) before relying on recovery.
+A zero expiration preserves the entry until the application deletes it. Unlike a cache entry, this value belongs in the application's recovery plan. Verify readiness with `baha app doctor`, then follow [backup and restore](backup-restore.md) before relying on recovery.
 
 Valkey is the reference provider for both key-value contracts. Sharing a provider product does not make durable records disposable cache data.

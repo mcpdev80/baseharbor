@@ -12,29 +12,15 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 )
 
-// context_terminal.go implements the additive, per-terminal context surface for
-// card 0428-068 (t-20261114-r28-cli2-context-shell). It is deliberately additive:
-// it registers one new root command via contextCommand() and never renames or
-// repurposes the existing per-user persisted selection (target activate/deactivate,
-// the active-target file) or the completion/shell-init commands.
-//
-// The brief (owner working brief, evidence/cli-redesign-20261114/brief.md:7) binds
-// the VALUE, not the leaf name: "active context is per terminal only." This slice
-// delivers that value without any on-disk state: context use NAME emits the
-// shell snippet that sets BASEHARBOR_TARGET for the current shell process only,
-// and the one-time hook setup (cmd/baha/completion_setup.go) makes the shell
-// auto-evaluate that snippet, so each terminal keeps its own selection in its own
-// process environment. The per-user active-target file is never touched.
-
-// contextCommand registers the additive per-terminal context group.
+// contextCommand manages the selected Target in the calling terminal.
 func contextCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "context",
 		Summary: "Select the per-terminal BaseHarbor context (Bash, Zsh or Fish)",
-		Usage:   "baha context use [--shell bash|zsh|fish] TARGET | clear | show",
+		Usage:   "baha context use [--shell bash|zsh|fish] [TARGET] | clear | show",
 		Long: "Select the per-terminal deployment context without changing the per-user persisted selection.\n\n" +
 			"'context use' prints the shell snippet that sets BASEHARBOR_TARGET for the current shell process only; " +
-			"with the one-time hook installed via 'baha completion bash|zsh|fish' the shell evaluates that snippet automatically, " +
+			"with the one-time hook installed via 'baha system shell completion bash|zsh|fish' the shell evaluates that snippet automatically, " +
 			"so each independent terminal keeps its own selection in its own environment. " +
 			"'context clear' unsets the selection in the current process and prints a hint. 'context show' reports the effective selection and which precedence level won.",
 		Children: []*cli.Command{
@@ -50,7 +36,7 @@ func contextUseCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "use",
 		Summary: "Emit the per-terminal activation snippet for TARGET",
-		Usage:   "baha context use [--shell bash|zsh|fish] TARGET",
+		Usage:   "baha context use [--shell bash|zsh|fish] [TARGET]",
 		Run:     runContextUse,
 	}
 }
@@ -92,7 +78,7 @@ func contextResolveShell(args []string) (string, error) {
 			}
 			shell = args[i+1]
 			i++
-		case "--no-input", "--non-interactive":
+		case "--no-input":
 			// consumed, no-op
 		default:
 			if strings.HasPrefix(args[i], "-") {
@@ -114,29 +100,37 @@ func contextResolveShell(args []string) (string, error) {
 
 // runContextUse validates the target and emits the activation snippet.
 func runContextUse(ctx context.Context, args []string, out, errOut io.Writer) error {
+	shell, err := contextResolveShell(args)
+	if err != nil {
+		return err
+	}
 	var target string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--shell", "-s":
 			i++
+		case "--no-input":
+			ctx = machineNoninteractiveContext(ctx)
 		default:
-			if strings.HasPrefix(args[i], "-") {
-				return unknownOptionUsage("baha context use", args[i], "--shell", "--no-input")
+			if target != "" {
+				return usageError("context use accepts at most one Target", "Use 'baha context use TARGET'.")
 			}
 			target = args[i]
 		}
 	}
 	if target == "" {
-		return usageError("context use requires TARGET", "Example: baha context use docker-dev")
-	}
-	shell, err := contextResolveShell(args)
-	if err != nil {
-		return err
+		target, err = selectContextTarget(ctx, errOut)
+		if err != nil || target == "" {
+			return err
+		}
 	}
 	if err := deployment.ValidateTargetName(target); err != nil {
 		return machine.NewError(machine.ErrorConflict,
 			fmt.Sprintf("target %q is not a valid target name", target),
 			"Run 'baha target list' to choose an existing Target.", false)
+	}
+	if err := validateContextTarget(ctx, target); err != nil {
+		return err
 	}
 	// No on-disk state is written. The per-terminal selection lives only in the
 	// current shell process environment, carried via the emitted snippet.

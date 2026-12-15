@@ -94,12 +94,12 @@ func TestAppExportCommandPathAssemblesProductionWiring(t *testing.T) {
 	ctx := appExportFixtureContext("cli")
 	var out, errOut bytes.Buffer
 	if err := root.Execute(ctx, []string{
-		"app", "export",
+		"app", "data", "export",
 		"--include", "local.developer-credentials",
 		"--password-file", passwordPath,
 		"--output", outputPath,
 	}, &out, &errOut); err != nil {
-		t.Fatalf("baha app export through the command tree failed: %v (stderr: %s)", err, errOut.String())
+		t.Fatalf("baha app data export through the command tree failed: %v (stderr: %s)", err, errOut.String())
 	}
 
 	data, err := os.ReadFile(outputPath)
@@ -211,7 +211,7 @@ func TestAppExportFailsClosedWithoutSelection(t *testing.T) {
 	ctx := appExportFixtureContext("cli")
 	var out, errOut bytes.Buffer
 	err := root.Execute(ctx, []string{
-		"app", "export",
+		"app", "data", "export",
 		"--password-file", passwordPath,
 	}, &out, &errOut)
 	if err == nil {
@@ -303,7 +303,7 @@ func TestAppExportManagedSecretWithoutOperatorFailsClosed(t *testing.T) {
 		applicationBoundaryOperation("export"))
 	var out, errOut bytes.Buffer
 	err := root.Execute(ctx, []string{
-		"app", "export",
+		"app", "data", "export",
 		"--include", "secrets/openbao",
 		"--password-file", passwordPath,
 		"--output", outputPath,

@@ -43,7 +43,7 @@ def apply(cli, target):
     # The scoped consent parser requires the typed immutable impact plan. The
     # normal human CLI output only summarizes it; --verbose emits the plan JSON
     # that the next bounded retry binds its acknowledgement to.
-    args = [cli, "up", "--yes", "--verbose"]
+    args = [cli, "app", "up", "--yes", "--verbose"]
     approved, candidate_confirmed = False, False
     for attempt in range(3):
         completed = subprocess.run(args, env=env, text=True, capture_output=True, check=False)
@@ -63,8 +63,8 @@ def apply(cli, target):
             candidate_confirmed = True
             print("Greenfield CI: confirming exactly the immutable candidate digest printed by baha")
             continue
-        raise SystemExit("native baha up refused; no unscoped approval or fallback permitted")
-    raise SystemExit("native baha up exceeded the bounded consent/candidate handshake")
+        raise SystemExit("native baha app up refused; no unscoped approval or fallback permitted")
+    raise SystemExit("native baha app up exceeded the bounded consent/candidate handshake")
 
 
 if __name__ == "__main__":

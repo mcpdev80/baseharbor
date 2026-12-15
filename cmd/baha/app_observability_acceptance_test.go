@@ -167,7 +167,7 @@ func TestObservabilityFullStackAcceptanceInCI(t *testing.T) {
 	var out bytes.Buffer
 	defer func() {
 		out.Reset()
-		_ = runWithIOAsTestOperator(context.Background(), []string{"app", "destroy", "--yes"}, &out, &out)
+		_ = runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "destroy", "--yes"}, &out, &out)
 	}()
 
 	// The provider-change consent guard requires a plan→apply flow.
@@ -203,7 +203,7 @@ func TestObservabilityFullStackAcceptanceInCI(t *testing.T) {
 	}
 
 	applyCtx := withProviderChangeConsent(ctx, consent)
-	applyArgs := []string{"--verbose", "app", "apply"}
+	applyArgs := []string{"--verbose", "app", "up"}
 	if err := runWithIOAsTestOperator(applyCtx, applyArgs, &out, &out); err != nil {
 		// Repository-owned candidates require a separate exact-source approval.
 		// The first attempt fails closed before recording deployment state and

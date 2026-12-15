@@ -12,7 +12,7 @@ Die Schema-Version ist `v1`.
 
 ## Ausfuhrgrenze
 
-Verwendungen bei der Humaninspektion `baha app evidence`. Maschinenexport Anwendungen ` baha app evidence -o json`. MCP setzt das gleiche eingegebene Ergebnis durch ` baseharbor.evidence`.
+Verwendungen bei der Humaninspektion `baha app evidence`. Maschinenexport Anwendungen ` baha app evidence -o json`. MCP setzt das gleiche eingegebene Ergebnis durch ` baseharbor.app.evidence`.
 
 JSON stdout ist die generische Integrationsgrenze. BaseHarbor stellt keine SIEM-Produkte, Compliance-Backends oder herstellerspezifische Evidence-Destinationen zur Verfügung.
 

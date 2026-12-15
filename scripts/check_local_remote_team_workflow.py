@@ -11,28 +11,30 @@ GUIDES = {
     "German": ROOT / "docs/de/how-to/local-remote-team-workflow.md",
 }
 SUPPORTED = (
-    "baha init", "baha plan", "baha up", "baha status", "baha onboard",
-    "baha use", "baha connections", "baha target list", "baha target show",
-    "baha workstation new", "baha workstation revoke", "baha access assign",
-    "baha whoami", "baha user offboard", "baha app secure-profile export",
-    "baha app backup", "baha app restore", "baha app version", "baha app versions",
-    "baha app workspace resolve", "baha app update",
+    "baha app setup init", "baha app plan", "baha app up", "baha app status",
+    "baha platform local up", "baha platform remote connect", "baha platform remote status",
+    "baha platform remote doctor", "baha access user invite",
+    "baha context use", "baha app connection list", "baha target list", "baha target show",
+    "baha access workstation new", "baha access workstation revoke", "baha access grant assign",
+    "baha access whoami", "baha access user offboard", "baha app data secure-profile export",
+    "baha app data backup", "baha app data restore", "baha app version", "baha app versions",
+    "baha app source resolve", "baha app update",
 )
-UNSUPPORTED = ("baha app secure-profile import", "baha promote")
+UNSUPPORTED = ("baha app data secure-profile import", "baha promote")
 CLAIMS = {
     "English": (
         "management connection", "native image store", "OCI-compatible registry",
         "A missing Git revision stays unknown", "intended/applied/observed values",
-        "migration tool", "Backup does not prove", "There is no `baha app secure-profile import` command.",
+        "migration tool", "Backup does not prove", "There is no `baha app data secure-profile import` command.",
         "deferred to v0.4.28", "baha app versions --all-targets",
-        "baha app workspace resolve -o json", "baha access assign PERSON",
+        "baha app source resolve -o json", "baha access grant assign PERSON",
     ),
     "German": (
         "Management-Verbindung", "nativen Image-Store", "OCI-kompatible Registry",
         "Eine fehlende Git-Revision bleibt unbekannt", "gewünschte, angewendete und beobachtete Werte",
-        "Migrationstool", "Ein Backup beweist nicht", "Es gibt keinen Befehl `baha app secure-profile import`.",
+        "Migrationstool", "Ein Backup beweist nicht", "Es gibt keinen Befehl `baha app data secure-profile import`.",
         "auf v0.4.28 verschoben", "baha app versions --all-targets",
-        "baha app workspace resolve -o json", "baha access assign PERSON",
+        "baha app source resolve -o json", "baha access grant assign PERSON",
     ),
 }
 

@@ -40,7 +40,7 @@ func TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry(t *testing.
 	// Register this fresh local target as an authenticated operator. The local
 	// runtime authority used by later workload operations does not authorize
 	// target.create, which remains an operator-only management operation.
-	if err := runWithIOAndOperator(ctx, []string{"target", "create", "installation-retry-native", "--runtime-provider", kind, "--access", "local", "--access-provider", "local", "--reference", "local", "--default"}, &out, &out, operator); err != nil {
+	if err := runWithIOAndOperator(ctx, []string{"target", "new", "installation-retry-native", "--runtime-provider", kind, "--access", "local", "--access-provider", "local", "--reference", "local", "--default"}, &out, &out, operator); err != nil {
 		t.Fatal(err)
 	}
 	// A native installation destroy acceptance must first create the real
@@ -66,7 +66,7 @@ func TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry(t *testing.
 			t.Fatal(err)
 		}
 	}
-	if err := runWithIOAndOperator(ctx, []string{"app", "init", "--quick", "--json"}, &out, &out, operator); err != nil {
+	if err := runWithIOAndOperator(ctx, []string{"app", "setup", "init", "--quick", "--json"}, &out, &out, operator); err != nil {
 		t.Fatal(err)
 	}
 	// A repository-owned candidate needs explicit, exact-submission consent.
@@ -88,7 +88,7 @@ func TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry(t *testing.
 		applyCtx = withProviderChangeConsent(ctx, &application.ProviderChangeConsent{PlanID: impact.PlanID, First: true, Second: true})
 	}
 	out.Reset()
-	firstErr := runWithIOAndOperator(applyCtx, []string{"app", "apply", "--skip-memory-preflight"}, &out, &out, operator)
+	firstErr := runWithIOAndOperator(applyCtx, []string{"app", "up", "--skip-memory-preflight"}, &out, &out, operator)
 	if firstErr == nil || !strings.Contains(firstErr.Error(), "candidate submission requires") {
 		t.Fatalf("expected pre-mutation candidate-consent challenge: %v\\n%s", firstErr, out.String())
 	}
@@ -97,7 +97,7 @@ func TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry(t *testing.
 		t.Fatalf("candidate challenge did not publish an exact confirmation digest: %s", out.String())
 	}
 	out.Reset()
-	if err := runWithIOAndOperator(applyCtx, []string{"app", "apply", "--skip-memory-preflight", "--confirm-candidate", match[1]}, &out, &out, operator); err != nil {
+	if err := runWithIOAndOperator(applyCtx, []string{"app", "up", "--skip-memory-preflight", "--confirm-candidate", match[1]}, &out, &out, operator); err != nil {
 		t.Fatalf("consented native fixture apply: %v\\n%s", err, out.String())
 	}
 	r, err := resolveApplication(ctx, application.Store{}, nil, "status")

@@ -37,6 +37,7 @@ func runContextShowCommand(t *testing.T, args ...string) string {
 // --- (a) snippet emission ---------------------------------------------------
 
 func TestContextUseEmitsExportSnippet(t *testing.T) {
+	configureTestTargetEmpty(t)
 	var out, errOut bytes.Buffer
 	if err := runContextUse(context.Background(), []string{"--shell", "bash", "docker-dev"}, &out, &errOut); err != nil {
 		t.Fatalf("runContextUse: %v", err)
@@ -48,6 +49,8 @@ func TestContextUseEmitsExportSnippet(t *testing.T) {
 }
 
 func TestContextUseFishSnippet(t *testing.T) {
+	configureTestTargetEmpty(t)
+	configureSecondContextTarget(t)
 	var out, errOut bytes.Buffer
 	if err := runContextUse(context.Background(), []string{"--shell", "fish", "prod"}, &out, &errOut); err != nil {
 		t.Fatalf("runContextUse fish: %v", err)
@@ -256,7 +259,7 @@ func TestContextWrapperCallsRealCommandViaCommand(t *testing.T) {
 
 // TestCompletionWorksWithHookInstalled asserts the interactive wrapper does not
 // break the existing completion: the completion function still targets 'baha'
-// and the wrapper forwards to 'command baha __complete'.
+// and the wrapper forwards to 'command baha system shell __complete'.
 func TestCompletionWorksWithHookInstalled(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		var out bytes.Buffer
@@ -367,7 +370,7 @@ func TestInteractiveGuardPresent(t *testing.T) {
 //     guard and the test failed.)
 //
 //   mutant C — remove the completion's __complete forwarding through the
-//     wrapper (the wrapper must still reach 'command baha __complete'):
+//     wrapper (the wrapper must still reach 'command baha system shell __complete'):
 //     TestCompletionWorksWithHookInstalled must go red; without the wrapper
 //     forwarding, completion through the interactive function would break.
 //

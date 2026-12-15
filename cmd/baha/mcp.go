@@ -126,7 +126,6 @@ type machineApplyInput struct {
 }
 
 type machineAppNewInput struct {
-	Path               string   `json:"path,omitempty" jsonschema:"deprecated compatibility field: exact empty project root; prefer directory for new clients"`
 	Directory          string   `json:"directory,omitempty" jsonschema:"parent directory in which BaseHarbor creates a child directory named after the application; required unless the current empty directory already matches the application name"`
 	Name               string   `json:"name" jsonschema:"application name"`
 	Environment        string   `json:"environment,omitempty" jsonschema:"application environment; defaults to dev"`
@@ -171,7 +170,6 @@ type machineDestroyInput struct {
 	Name                  string                             `json:"name,omitempty" jsonschema:"optional stored application name; omit inside an application repository"`
 	Environment           string                             `json:"environment,omitempty" jsonschema:"optional deployment environment selected from repository intent"`
 	Approval              bool                               `json:"approval,omitempty" jsonschema:"explicit operator approval required before destructive mutation"`
-	FullReset             bool                               `json:"full_reset,omitempty" jsonschema:"deprecated compatibility field; destroy always deletes all exclusively app-owned persistent state"`
 }
 
 type machineToolError struct {
@@ -207,17 +205,17 @@ func mcpCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "mcp",
 		Summary: "Expose BaseHarbor semantic operations over MCP",
-		Usage:   "baha mcp serve",
+		Usage:   "baha system mcp serve",
 		Long:    "Runs a local stdio Model Context Protocol server exposing a deliberately small BaseHarbor semantic tool surface. It never exposes generic shell, Docker, Compose or Podman execution.",
 		Children: []*cli.Command{
 			{
 				Name:    "serve",
 				Summary: "Run the local stdio MCP server",
-				Usage:   "baha mcp serve",
+				Usage:   "baha system mcp serve",
 				Long:    "Uses stdin/stdout only. stdout is reserved exclusively for MCP protocol messages; diagnostics are returned as structured tool errors or written to stderr by the process entrypoint.",
 				Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 					if len(args) != 0 {
-						return usageError("baha mcp serve does not accept arguments", "Run 'baha mcp serve'.")
+						return usageError("baha system mcp serve does not accept arguments", "Run 'baha system mcp serve'.")
 					}
 					return runMCPServer(ctx, store)
 				},
@@ -337,7 +335,7 @@ func authorizeMCPOperation(ctx context.Context, operationID, target, environment
 				Message:     "Managed-environment machine operations require an authenticated BaseHarbor operator.",
 				Resource:    strings.TrimSpace(target) + "/" + environment,
 				Remediation: "authenticate the BaseHarbor operator",
-				Next:        "Configure operator OIDC if required, run 'baha login' for the selected Target/environment, then retry.",
+				Next:        "Configure operator OIDC if required, run 'baha access login' for the selected Target/environment, then retry.",
 				Cause:       err,
 			}
 		}

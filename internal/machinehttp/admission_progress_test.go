@@ -32,7 +32,7 @@ func TestAdmissionBodyCompletesBeforeLifecycleWhileProgressRemainsObservable(t *
 	defer unblock()
 	client := server.Client()
 	client.Timeout = 2 * time.Second
-	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/machine/executions", strings.NewReader(`{"operation_id":"status","context":{"environment":"prod"},"input":{}}`))
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/machine/executions", strings.NewReader(`{"operation_id":"app.status","context":{"environment":"prod"},"input":{}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

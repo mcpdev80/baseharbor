@@ -12,7 +12,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 )
 
-// buildFixtureRepo writes a minimal https workload repo so `baha app init`
+// buildFixtureRepo writes a minimal https workload repo so `baha app setup init`
 // resolves a real workload through the production inspect path.
 func buildFixtureRepo(t *testing.T) string {
 	t.Helper()
@@ -27,7 +27,7 @@ func buildFixtureRepo(t *testing.T) string {
 	return root
 }
 
-// TestCLIProductionPathAssignsServerIdentityProves drives the real `baha app init`
+// TestCLIProductionPathAssignsServerIdentityProves drives the real `baha app setup init`
 // orbit (not the store helper) and proves the application id is server-assigned,
 // never authored in the repository contract.
 func TestCLIProductionPathAssignsServerIdentityProves(t *testing.T) {
@@ -41,7 +41,7 @@ func TestCLIProductionPathAssignsServerIdentityProves(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "init", "--quick", "--no-input", "--json"}, &out, &errOut); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "--quick", "--no-input", "--json"}, &out, &errOut); err != nil {
 		t.Fatalf("app init: %v\n%s", err, errOut.String())
 	}
 	var result struct {
@@ -107,7 +107,7 @@ func TestCLITwoFreshHomesConcurrentRegistrationProves(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out, errOut bytes.Buffer
-		if err := runWithIOAsTestOperator(context.Background(), []string{"app", "init", "--quick", "--no-input"}, &out, &errOut); err != nil {
+		if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "--quick", "--no-input"}, &out, &errOut); err != nil {
 			t.Fatalf("home init: %v\n%s", err, errOut.String())
 		}
 		owner := application.Store{Root: filepath.Join(home, ".baseharbor", "apps")}

@@ -69,10 +69,10 @@ func TestFirstSIGTERMUsesCancellationExit130(t *testing.T) {
 
 func TestCanonicalInitHelpUsesApplicationInitialization(t *testing.T) {
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"init", "--help"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "init", "--help"}, &out, &out); err != nil {
 		t.Fatalf("init help failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "baha init") {
+	if !strings.Contains(out.String(), "baha app setup init") {
 		t.Fatalf("canonical initialization help missing: %s", out.String())
 	}
 	if strings.Contains(out.String(), "Compatibility entrypoint") {
@@ -81,7 +81,7 @@ func TestCanonicalInitHelpUsesApplicationInitialization(t *testing.T) {
 }
 
 func TestRootAndNestedHelp(t *testing.T) {
-	for _, args := range [][]string{{"--help"}, {"app", "--help"}, {"app", "create", "--help"}} {
+	for _, args := range [][]string{{"--help"}, {"app", "--help"}, {"app", "setup", "register", "--help"}} {
 		var out bytes.Buffer
 		if err := runWithIOAsTestOperator(context.Background(), args, &out, &out); err != nil {
 			t.Fatalf("help %v failed: %v", args, err)
@@ -105,7 +105,7 @@ func TestAppCreateListShowPlan(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "create", "demo", "--environment", "dev", "--sql", "--cache"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "register", "demo", "--environment", "dev", "--sql", "--cache"}, &out, &out); err != nil {
 		t.Fatalf("create failed: %v\n%s", err, out.String())
 	}
 	records, err := deployment.ListDeployments(target.Name)
@@ -162,17 +162,17 @@ func TestUnknownCommandFails(t *testing.T) {
 	}
 }
 
-func TestRootVersionFlag(t *testing.T) {
+func TestSystemVersionCommand(t *testing.T) {
 	oldVersion, oldCommit, oldDate := version, commit, date
 	version, commit, date = "0.4.11-test", "abc123", "2026-09-20"
 	t.Cleanup(func() {
 		version, commit, date = oldVersion, oldCommit, oldDate
 	})
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(context.Background(), []string{"--version"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"system", "version"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, wanted := range []string{"BaseHarbor 0.4.11-test", "commit abc123", "built 2026-09-20"} {
+	for _, wanted := range []string{"baha 0.4.11-test", "commit abc123", "built 2026-09-20"} {
 		if !strings.Contains(out.String(), wanted) {
 			t.Fatalf("version output missing %q: %s", wanted, out.String())
 		}
@@ -251,7 +251,7 @@ func TestClassifyMachineCLIErrorWorkspaceNotInitialized(t *testing.T) {
 	if machineErr.Code != machine.ErrorSourceMissing || machineErr.CauseCode != "workspace_not_initialized" {
 		t.Fatalf("unexpected machine error: %#v", machineErr)
 	}
-	if !strings.Contains(machineErr.Next, "baha app workspace init") {
+	if !strings.Contains(machineErr.Next, "baha app source init") {
 		t.Fatalf("next action is not workspace init: %q", machineErr.Next)
 	}
 }
@@ -264,10 +264,10 @@ func TestVersionCommandStructuredOutput(t *testing.T) {
 	})
 
 	for _, args := range [][]string{
-		{"version", "--json"},
-		{"version", "-o", "json"},
-		{"version", "--output=json"},
-		{"version", "-ojson"},
+		{"system", "version", "--json"},
+		{"system", "version", "-o", "json"},
+		{"system", "version", "--output=json"},
+		{"system", "version", "-ojson"},
 	} {
 		var out bytes.Buffer
 		if err := runWithIOAsTestOperator(context.Background(), args, &out, &out); err != nil {

@@ -11,11 +11,11 @@ from the developer workstation against the imported Core Target.
 Run the current `baha` CLI outside an application repository:
 
 ```text
-baha up
-baha onboard --invite
+baha platform local up
+baha access user invite
 ```
 
-`baha up` initializes or starts the Core providers (PostgreSQL, OpenBao and
+`baha platform local up` initializes or starts the Core providers (PostgreSQL, OpenBao and
 Keycloak). Before it changes provider state, it checks for ORAS. ORAS resolves
 OCI references to immutable digests and verifies runtime artifacts; it is not
 a replacement for Docker or Podman. If ORAS is missing, Baha explains the need
@@ -24,14 +24,14 @@ current user's `~/.local/bin`. It does not use `sudo` or install packages
 system-wide. Declining leaves Core setup unstarted. Non-interactive `--yes`
 does not imply permission to install; install ORAS separately and rerun.
 
-`baha onboard --invite` waits for the local Core to be READY, then asks for the
+`baha access user invite` waits for the local Core to be READY, then asks for the
 person's full name, login, email, workstation name and certificate lifetime
 (default five years). It creates the Keycloak account, sends a one-use
 activation email so the person sets their own password, and creates a
 user-bound workstation invitation. It prints the path to the private JSON file.
 It also configures the managed LAN HTTPS endpoint used by the invitation. No
-separate `baha serve` command or browser login is part of this flow. Use
-`baha workstation new` for a second or later device belonging to an existing
+separate `baha platform local serve` command or browser login is part of this flow. Use
+`baha access workstation new` for a second or later device belonging to an existing
 person.
 
 Development builds with an embedded commit prepare a cached runtime image from
@@ -48,18 +48,18 @@ it in a shared directory.
 Use the current Baha CLI and import the transferred file:
 
 ```text
-baha onboard --import /path/to/invitation.json
-baha use dev-docker-1
+baha platform remote connect /path/to/invitation.json
+baha context use dev-docker-1
 ```
 
 The import asks for a workstation Target name and suggests
 `<environment>-<runtime>-<number>`; for example, `dev-docker-1`. Accept the
 suggestion or enter any valid unused Target name. Automation can pass it
-directly with `baha onboard --import FILE --target-name NAME`. This name is only a
+directly with `baha platform remote connect FILE --target-name NAME`. This name is only a
 workstation alias: the invitation's Core Target and installation identity
 remain bound in the protected connection profile. Import verifies the Core
 identity and CA, creates the workstation's private key locally, redeems the
-one-use grant, and saves the remote connection. `baha use NAME` explicitly
+one-use grant, and saves the remote connection. `baha context use NAME` explicitly
 selects the intended Core. The workstation may also keep and use its own local
 Core Target independently.
 
@@ -67,36 +67,36 @@ From an application repository, first inspect and create or update its
 repository-owned BaseHarbor contract, then start it on the selected Core:
 
 ```text
-baha app inspect .
-baha app init
-baha up
-baha status
-baha doctor
+baha app setup inspect .
+baha app setup init
+baha app up
+baha app status
+baha app doctor
 ```
 
-`baha app init` writes `baseharbor.yaml`, registers its full intent with the
+`baha app setup init` writes `baseharbor.yaml`, registers its full intent with the
 selected Core and saves deployment settings without starting containers.
-`baha up` reads the application name and environment from that manifest; a
+`baha app up` reads the application name and environment from that manifest; a
 separate `app create` or repeated `--environment dev` is unnecessary. The Target
 name is a free alias, not an environment declaration. Registration reuses only
 the Core identity already acknowledged by this repository; an unrelated
-application with the same name is not silently adopted. `baha up` uses the same plan,
+application with the same name is not silently adopted. `baha app up` uses the same plan,
 candidate confirmation, provider-impact consent, and verification gates as
-`baha app apply`. Interactive remote runs display the Core's exact provider
+`baha app up`. Interactive remote runs display the Core's exact provider
 summary of remaining changes, distinguish existing resources from services
 to install/start/update or check, and collect one explicit confirmation covering
 the displayed consequences and exact source candidate. Destructive plans
 explicitly name permanent data deletion in the confirmation question. Generic `--yes` grants none of these approvals.
 Noninteractive runs return the structured challenge without retrying. Run `status` and
 `doctor` from the same repository and selected Target after startup. No manual
-`baha serve` step is required.
+`baha platform local serve` step is required.
 
 ## Normative security and ownership requirements
 
-1. `baha up` on the Core host owns Core provider/bootstrap lifecycle.
+1. `baha platform local up` on the Core host owns Core provider/bootstrap lifecycle.
    Invitation creation is available only to the locally owning Core after it
    is READY. Remote and unowned roots fail closed.
-2. `baha onboard` obtains or creates the initial tenant through the protected
+2. `baha access user invite` obtains or creates the initial tenant through the protected
    local bootstrap authority. It MUST NOT fabricate an
    `identity.Principal{IssuerVerified:true}` or weaken the authenticated
    production operator API.
@@ -120,8 +120,8 @@ Noninteractive runs return the structured challenge without retrying. Run `statu
 
 ## Acceptance
 
-- Fresh Core VM: `baha up` completes Core setup and dependency preflight;
-  `baha onboard` writes a private JSON invitation.
+- Fresh Core VM: `baha platform local up` completes Core setup and dependency preflight;
+  `baha access user invite` writes a private JSON invitation.
 - Fresh workstation: import verifies and enrolls the device, then explicit
   Target selection reaches the intended Core.
 - Negative tests cover grant replay, expiry, concurrent import, unauthorized

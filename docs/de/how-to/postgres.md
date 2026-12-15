@@ -3,11 +3,11 @@
 Mit installiertem `baha` in einem übergeordneten Verzeichnis ohne `orders-api`:
 
 ```bash
-baha new application orders-api --stack go --http --sql
+baha app setup new orders-api --stack go --http --sql
 cd orders-api
-baha plan
-baha up -e dev
-baha app env --format json
+baha app plan
+baha app up -e dev
+baha app data env --format json
 ```
 
 `up` benötigt ein konfiguriertes Docker-/Podman-Target. Das Go-Scaffold ergänzt `pgx`, deklariert `DATABASE_URL`/`DATABASE_CA_FILE` und prüft die Verbindung beim Start. Laufzeitzugangsdaten kommen aus geschützten Bindungen; normale Env-Ausgabe maskiert sie.
@@ -17,7 +17,7 @@ baha app env --format json
 Nach erfolgreichem Deployment:
 
 ```bash
-baha app sql
+baha app data sql
 ```
 
 In dieser PostgreSQL-Sitzung:
@@ -28,7 +28,7 @@ INSERT INTO orders VALUES (42, 1990) ON CONFLICT (id) DO NOTHING;
 SELECT id, total_cents FROM orders WHERE id = 42;
 ```
 
-Mit `\q` beenden, anschließend `baha doctor`. Das prüft Application-Zugriff, keine Provider-Admin-Zugangsdaten. Ein bestehendes Repository wird mit Inspect/Init übernommen statt mit einem zweiten Scaffold überschrieben.
+Mit `\q` beenden, anschließend `baha app doctor`. Das prüft Application-Zugriff, keine Provider-Admin-Zugangsdaten. Ein bestehendes Repository wird mit Inspect/Init übernommen statt mit einem zweiten Scaffold überschrieben.
 
 ## Isolation
 
@@ -57,4 +57,4 @@ App B role -> App A database  DENY
 ```
 
 
-Technische Bezeichner: `baha inspect .`, `baha init`.
+Technische Bezeichner: `baha app setup inspect .`, `baha app setup init`.

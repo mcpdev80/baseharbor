@@ -50,7 +50,7 @@ func TestTrustUninstallMachineResultSchema(t *testing.T) {
 
 func TestDoctorHostTrustInvalidStateRequiresManualAction(t *testing.T) {
 	findings := classifyDoctorFindings([]health.Check{{Name: "host-trust-ownership", OK: false, Message: "invalid ownership state"}})
-	if len(findings) != 1 || findings[0].Class != doctorManualAction || !strings.Contains(findings[0].Action, "baha trust uninstall") {
+	if len(findings) != 1 || findings[0].Class != doctorManualAction || !strings.Contains(findings[0].Action, "baha system trust uninstall") {
 		t.Fatalf("missing explicit trust cleanup guidance: %+v", findings)
 	}
 }

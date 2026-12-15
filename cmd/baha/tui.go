@@ -54,11 +54,11 @@ func tuiCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "tui",
 		Summary: "Open the interactive BaseHarbor status dashboard",
-		Usage:   "baha tui [--json]",
-		Long:    "Opens a read-only terminal dashboard backed by the same application status model as 'baha status'. Use Tab or left/right to switch views, r to refresh and q or Ctrl-C to quit.",
+		Usage:   "baha system tui [--json]",
+		Long:    "Opens a read-only terminal dashboard backed by the same application status model as 'baha app status'. Use Tab or left/right to switch views, r to refresh and q or Ctrl-C to quit.",
 		Examples: []string{
-			"baha tui",
-			"BASEHARBOR_REDUCED_MOTION=1 baha tui",
+			"baha system tui",
+			"BASEHARBOR_REDUCED_MOTION=1 baha system tui",
 		},
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			if len(args) == 1 && args[0] == "--json" {
@@ -72,17 +72,17 @@ func tuiCommand(store application.Store) *cli.Command {
 				return writeJSON(out, result)
 			}
 			if len(args) != 0 {
-				return usageError("baha tui does not accept arguments", "Run 'baha tui --help' for usage.")
+				return usageError("baha system tui does not accept arguments", "Run 'baha system tui --help' for usage.")
 			}
 			opts := cli.OutputOptionsFromContext(ctx)
 			if opts.Plain {
-				return usageError("TUI is unavailable in --plain mode", "Use 'baha status --plain' or 'baha doctor --plain' instead.")
+				return usageError("TUI is unavailable in --plain mode", "Use 'baha app status --plain' or 'baha app doctor --plain' instead.")
 			}
 			if opts.NonInteractive {
-				return usageError("TUI is unavailable in --no-input mode", "Use 'baha status -o json' for automation.")
+				return usageError("TUI is unavailable in --no-input mode", "Use 'baha app status -o json' for automation.")
 			}
 			if !cli.IsTerminal(out) || !readerIsTerminal(os.Stdin) {
-				return usageError("TUI requires an interactive terminal", "Use 'baha tui --json' for structured output when piping or running in CI.")
+				return usageError("TUI requires an interactive terminal", "Use 'baha system tui --json' for structured output when piping or running in CI.")
 			}
 
 			model := tuiModel{
@@ -120,7 +120,7 @@ func (m tuiModel) loadStatus() tea.Cmd {
 			target, err := effectiveTarget(m.ctx)
 			if err != nil {
 				msg.coreView = renderUnselectedCoreTUIView(currentDeviceResources(), renderConfiguredTargets(), err)
-				msg.coreStatus = "Core status unavailable: no active Target.\n" + renderConfiguredTargets() + "\nNext: baha target activate NAME\n"
+				msg.coreStatus = "Core status unavailable: no active Target.\n" + renderConfiguredTargets() + "\nNext: baha context use NAME\n"
 				return msg
 			}
 			msg.coreView = fmt.Sprintf("Current Core\nTarget       %s (%s)\nRuntime      %s\nAccess       %s\n", target.Name, targetSelectionOrigin(m.ctx), target.RuntimeProvider, target.AccessProvider) + currentDeviceResources() + "\n" + renderTargetApplicationInventory(target.Name)
@@ -129,7 +129,7 @@ func (m tuiModel) loadStatus() tea.Cmd {
 			cancelInventory()
 			status, err := inspectControlPlane(m.ctx)
 			if err != nil {
-				msg.coreStatus = "Core status unavailable: " + err.Error() + "\nNext: baha doctor --verbose\n"
+				msg.coreStatus = "Core status unavailable: " + err.Error() + "\nNext: baha platform local doctor --verbose\n"
 			} else {
 				if status.Installation != nil {
 					fmtCore := fmt.Sprintf("Core ID      %s\n", status.Installation.ID)
@@ -238,7 +238,7 @@ func (m tuiModel) View() tea.View {
 		b.WriteString(failure.Render("FAILED"))
 		b.WriteString("  ")
 		b.WriteString(wrapTUIText(m.err.Error(), contentWidth-8))
-		b.WriteString("\n\nNext:\n  baha doctor --verbose\n")
+		b.WriteString("\n\nNext:\n  baha app doctor --verbose\n")
 	case m.coreMode:
 		views := []string{m.coreView, m.coreStatus, m.coreDoctor}
 		b.WriteString(wrapTUIBlock(views[m.tab], contentWidth))
@@ -293,7 +293,7 @@ func renderTUISummary(result application.StatusResult, width int, success, failu
 	fmt.Fprintf(&b, "Project       %s\n", result.Project)
 	fmt.Fprintf(&b, "Checks        %d passed · %d failed\n", passed, failed)
 	if !result.Ready && result.State != "stopped" {
-		b.WriteString("\nNext\n  baha doctor\n  baha status --verbose\n")
+		b.WriteString("\nNext\n  baha app doctor\n  baha app status --verbose\n")
 	}
 	return wrapTUIBlock(b.String(), width)
 }
@@ -374,7 +374,7 @@ func renderTUIOverviewWithTLS(result application.StatusResult, tlsObservation *a
 		b.WriteString("\n")
 	}
 	if !result.Ready && result.State != "stopped" {
-		b.WriteString("Next\n  baha doctor\n  baha status --verbose\n")
+		b.WriteString("Next\n  baha app doctor\n  baha app status --verbose\n")
 	}
 	return b.String()
 }
@@ -413,7 +413,7 @@ func renderTUIDoctor(result tuiDoctorResult, width int, success, failure lipglos
 		b.WriteString(renderTUITLSObservation(*result.TLS, width, success, failure))
 	}
 	if !result.Healthy {
-		b.WriteString("\nNext\n  baha doctor --verbose\n  baha status --verbose\n  baha app doctor --fix\n")
+		b.WriteString("\nNext\n  baha app doctor --verbose\n  baha app status --verbose\n  baha app doctor --fix\n")
 	}
 	return b.String()
 }
@@ -539,10 +539,10 @@ func renderTargetApplicationInventory(targetName string) string {
 }
 
 func renderUnselectedCoreTUIView(device, targets string, err error) string {
-	return device + "\n" + targets + "\nNo active Core Target: " + err.Error() + "\nNext: baha target list; baha target activate NAME"
+	return device + "\n" + targets + "\nNo active Core Target: " + err.Error() + "\nNext: baha target list; baha context use NAME"
 }
 
-// Uses the same read-only checks and repair classification as baha doctor.
+// Uses the same read-only checks and repair classification as baha app doctor.
 func renderCoreTUIDoctor(checks []health.Check) string {
 	var b strings.Builder
 	fmt.Fprintln(&b, "Core diagnosis")
@@ -558,7 +558,7 @@ func renderCoreTUIDoctor(checks []health.Check) string {
 		fmt.Fprintf(&b, "\nNext (%s): %s\n", finding.Class, finding.Action)
 	}
 	if len(checks) == 0 {
-		fmt.Fprintln(&b, "No checks available. Next: baha doctor --verbose")
+		fmt.Fprintln(&b, "No checks available. Next: baha platform local doctor --verbose")
 	} else if len(findings) == 0 {
 		fmt.Fprintln(&b, "\nREADY")
 	}

@@ -117,7 +117,7 @@ func InspectWorkspaceGit(ctx context.Context, model SourceModel, mapping Workspa
 			item.State = WorkspaceGitUnavailable
 			item.Blocker = "unmapped"
 			item.Problem = "repository source is not mapped to a local worktree"
-			item.NextAction = "map the source with 'baha app workspace map " + source.ID + " PATH'"
+			item.NextAction = "map the source with 'baha app source map " + source.ID + " PATH'"
 			status.Repositories = append(status.Repositories, item)
 			continue
 		}
