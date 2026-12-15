@@ -4,7 +4,7 @@ BaseHarbor trennt Operator-Identität, Application-Benutzer und interne Provider
 
 ## Operator-Zugriff
 
-Unkonfiguriertes `dev` kann im trusted-local-Modus ohne Login arbeiten. Nach expliziter Erst-Owner-Initialisierung verwendet es die gespeicherte Operator-OIDC-Grenze. Geschützter Zugriff in `test` und `prod` benötigt eine gültige OIDC-Operator-Sitzung für Target und Umgebung. Die CLI verwendet Authorization Code mit PKCE und kurzlebigen, lokal geschützten Sitzungszustand.
+Unterstützte lokale Workload-Operationen können eine verifizierte Runtime-Freigabe verwenden. Für den Core-Start muss ein authentifizierter Operator eine berechtigte Tenant-Mitgliedschaft nachweisen. Siehe [Einrichtung des Cores](../cli/core.md#einrichtung-und-konvergenz). Geschützter Zugriff in `test` und `prod` benötigt eine gültige OIDC-Operator-Sitzung für Target und Umgebung. Die CLI verwendet Authorization Code mit PKCE und kurzlebigen, lokal geschützten Sitzungszustand.
 
 ```text
 Authorization: Bearer <ID token>

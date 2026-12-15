@@ -315,6 +315,11 @@ jobs:
           mcp) bash "$workdir/tests/mcp/run.sh" ;;
           agent) bash "$workdir/tests/agent/run.sh" ;;
           shell-ux)
+            if [ -n "${{ inputs.candidate_artifact }}" ]; then
+              shell_binary="$RUNNER_TEMP/pre-release-candidate/baha"
+              chmod 0755 "$shell_binary"
+              "$shell_binary" system version | grep -F "$CANDIDATE_SHA"
+            fi
             export BASEHARBOR_DEMO_OPERATOR_GATE=shell-ux DEMO_ATOMIC_GATE=1
             bash "$workdir/tests/shell-ux/run.sh"
             ;;

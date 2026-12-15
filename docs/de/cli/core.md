@@ -6,7 +6,7 @@ nicht automatisch zu. Siehe [Befehle für Sicherheit und Vertrauen](security-tru
 
 ## Entwicklungsrechner verbinden
 
-Führe auf dem Core-Rechner außerhalb eines Anwendungsordners `baha platform local up` und danach
+Melde auf dem Core-Rechner einen Operator an, wie unter [Einrichtung und Konvergenz](#einrichtung-und-konvergenz) beschrieben. Führe außerhalb eines Anwendungsordners `baha platform local up` und danach
 `baha access user invite` aus. `baha platform local up` prüft ORAS und lädt das BaseHarbor-Runtime-Image
 anhand seines unveränderlichen Digests, bevor es den Core startet. Fehlt ORAS,
 erklärt Baha den Zweck und fragt vor der Installation.
@@ -47,6 +47,13 @@ baha platform local up --ha --yes
 ```
 
 ## Einrichtung und Konvergenz
+
+Für einen neuen Core brauchst du vor dem Start einen bestehenden externen
+OIDC-Anbieter und eine Datenbank für Operator-Mitgliedschaften. Setze
+`BASEHARBOR_API_DATABASE_URL` auf diese Datenbank und melde dich mit
+`baha access login -e dev` an. Die verifizierten Ansprüche des Operators müssen
+einer Mitgliedschaft entsprechen, die das Einrichten des Cores erlaubt.
+Siehe [Operator-Zugriff](../explanation/authentication.md#operator-zugriff).
 
 Der Core benötigt SQL, Secrets und Identity mit PostgreSQL, OpenBao und Keycloak. Ohne Repository/Application ist `baha platform local up` der explizite Core-only-Pfad. Beim ersten Application-Ablauf wird fehlender Core angeboten und nach geprüfter Readiness derselbe Ablauf fortgesetzt. TLS und geschützte Zugangsdaten bleiben verpflichtend.
 
