@@ -1,5 +1,6 @@
 """Frozen candidate promotion contract: tests use only temporary Git repositories."""
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -166,6 +167,34 @@ class Release0428Recovery(PromotionRepository):
                        {'demo': 'a' * 40}):
             with self.subTest(inputs=inputs):
                 self.assertNotEqual(self.recover(self.recovered, **inputs).returncode, 0)
+
+    def test_run_uses_the_historical_sha_even_after_the_pull_request_advances(self):
+        filter_expression = self.workflow.split(
+            """--arg candidate "$candidate" '""", 1)[1].split("' >/dev/null", 1)[0]
+        repo = 'mcpdev80/baseharbor'
+        metadata = {
+            'run_attempt': 1, 'event': 'pull_request', 'status': 'completed',
+            'conclusion': 'success', 'workflow_id': 352609139, 'path': '.github/workflows/ci.yml',
+            'head_sha': self.original, 'head_branch': 'release/v0.4.28',
+            'head_repository': {'full_name': repo},
+            'pull_requests': [{
+                'number': 2044,
+                'head': {'ref': 'release/v0.4.28', 'repo': {'id': 1360667669},
+                         'sha': self.recovered},
+                'base': {'ref': 'main', 'repo': {'id': 1360667669}, 'sha': 'b' * 40},
+            }],
+        }
+
+        def valid(data):
+            return subprocess.run(['jq', '-e', '--arg', 'repo', repo,
+                                   '--arg', 'candidate', self.original, filter_expression],
+                                  input=json.dumps(data), text=True, capture_output=True).returncode == 0
+
+        self.assertTrue(valid(metadata))
+        for changed in ({'head_sha': self.recovered}, {'run_attempt': 2},
+                        {'conclusion': 'failure'}, {'pull_requests': []}):
+            with self.subTest(changed=changed):
+                self.assertFalse(valid({**metadata, **changed}))
 
 
 if __name__ == "__main__":
