@@ -340,6 +340,7 @@ jobs:
         CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
         PR_BASE_SHA: ${{ inputs.trusted_base_sha }}
         QUALIFICATION_BASE_SHA: ${{ inputs.qualification_base_sha }}
+        RELEASE_TAG: ${{ inputs.tag }}
         EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GATE: ${{ inputs.gate }}
@@ -364,12 +365,16 @@ jobs:
         # Ordinary PRs test the synthetic integration commit. A promotion
         # checks the immutable release head from the last published tag instead.
         follow_up_base=
+        native_test_linker=()
         case "$GATE" in
           backup-restore|lifecycle|observability)
             if [[ -n "$QUALIFICATION_BASE_SHA" ]]; then
               [[ -z "$PR_BASE_SHA" && "$GITHUB_EVENT_NAME" == pull_request &&
                  ( "$GITHUB_BASE_REF" == main || "$GITHUB_BASE_REF" == maintenance/v* ) &&
                  "$PR_HEAD_SHA" == "$CANDIDATE_SHA" ]]
+              [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$ && "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+              # Go test links cmd/baha by its import path into the test program.
+              native_test_linker=(-ldflags "-X github.com/mcpdev80/baseharbor/cmd/baha.version=$RELEASE_TAG -X github.com/mcpdev80/baseharbor/cmd/baha.commit=$CANDIDATE_SHA")
               follow_up_base="$QUALIFICATION_BASE_SHA"
             elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
               [[ "$GITHUB_BASE_REF" != main && "$GITHUB_BASE_REF" != maintenance/v* ]]
@@ -418,7 +423,7 @@ jobs:
             export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-backup-cli-xdg/data"
             export XDG_CACHE_HOME="$RUNNER_TEMP/baseharbor-backup-cli-xdg/cache"
             BASEHARBOR_APP_BACKUP_ACCEPTANCE=true \
-              go test ./cmd/baha -run '^TestAppBackupRestoreCLIRealDisasterRecovery$' \
+              go test "${native_test_linker[@]}" ./cmd/baha -run '^TestAppBackupRestoreCLIRealDisasterRecovery$' \
                 -count=1 -timeout 35m -v | tee "$RUNNER_TEMP/backup-cli-follow-up.log"
             grep -Eq '^=== RUN +TestAppBackupRestoreCLIRealDisasterRecovery$' "$RUNNER_TEMP/backup-cli-follow-up.log"
             grep -Eq '^--- PASS: TestAppBackupRestoreCLIRealDisasterRecovery([[:space:]]|$)' "$RUNNER_TEMP/backup-cli-follow-up.log"
@@ -457,7 +462,7 @@ jobs:
             export BASEHARBOR_PROVIDER_OPENBAO_SCOPE=application
             run_native_test() {
               local package="$1" name="$2" output="$RUNNER_TEMP/${2}.log"
-              go test -p 1 "$package" -run "^${name}$" -count=1 -v | tee "$output"
+              go test "${native_test_linker[@]}" -p 1 "$package" -run "^${name}$" -count=1 -v | tee "$output"
               grep -Fq "=== RUN   ${name}" "$output"
               grep -Eq "^--- PASS: ${name}([[:space:]]|$)" "$output"
             }
@@ -532,7 +537,7 @@ jobs:
             env BASEHARBOR_OBSERVABILITY_ACCEPTANCE=1 \
                 BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE=application \
                 BASEHARBOR_PROVIDER_VALKEY_SCOPE=application \
-                go test -p 1 ./cmd/baha -run '^TestObservabilityFullStackAcceptanceInCI$' -count=1 -v \
+                go test "${native_test_linker[@]}" -p 1 ./cmd/baha -run '^TestObservabilityFullStackAcceptanceInCI$' -count=1 -v \
                 | tee "$RUNNER_TEMP/observability-fullstack.log"
             grep -Eq '^=== RUN +TestObservabilityFullStackAcceptanceInCI$' "$RUNNER_TEMP/observability-fullstack.log"
             grep -Eq '^--- PASS: TestObservabilityFullStackAcceptanceInCI( |$)' "$RUNNER_TEMP/observability-fullstack.log"

@@ -518,6 +518,14 @@ esac
                           'assert os.environ["BASEHARBOR_APP_BACKUP_ACCEPTANCE"] == "true"\n'
                           'assert sys.argv[sys.argv.index("-timeout")+1] == "35m"\n'
                           'assert "BASEHARBOR_TARGET" not in os.environ\n'
+                          'args = sys.argv[1:]\n'
+                          'tag = os.environ.get("RELEASE_TAG")\n'
+                          'candidate = os.environ["CANDIDATE_SHA"]\n'
+                          'if tag:\n'
+                          '  flags = args[args.index("-ldflags") + 1]\n'
+                          '  package = "github.com/mcpdev80/baseharbor/cmd/baha"\n'
+                          '  assert flags == f"-X {package}.version={tag} -X {package}.commit={candidate}"\n'
+                          'else: assert "-ldflags" not in args\n'
                           'open(os.path.join(os.environ["RUNNER_TEMP"],"called"),"w").write("called")\n'
                           'mode=os.environ["FAKE_MODE"]\n'
                           'if mode == "failure": sys.exit(1)\n'
@@ -539,6 +547,12 @@ esac
                     self.assertEqual(mode == 'pass', result.returncode == 0, result.stdout+result.stderr)
                     self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
                                      (root / 'registry-publish').read_text().strip())
+            promotion = {**env, 'PR_BASE_SHA': '', 'QUALIFICATION_BASE_SHA': 'd' * 40,
+                         'PR_HEAD_SHA': env['CANDIDATE_SHA'], 'GITHUB_BASE_REF': 'main',
+                         'RELEASE_TAG': 'v0.4.28', 'FAKE_MODE': 'pass'}
+            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', block], env=promotion,
+                                    capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
             (root / 'called').unlink()
             for status, expected in [('0', 0), ('2', 2)]:
                 result = subprocess.run(['bash', '-euo', 'pipefail', '-c', block],
@@ -594,7 +608,7 @@ esac
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA=candidate,
                        PR_HEAD_SHA=candidate, EVENT_BASE_SHA=pr_base, PR_BASE_SHA='',
                        QUALIFICATION_BASE_SHA=qualification, GITHUB_EVENT_NAME='pull_request',
-                       GITHUB_BASE_REF='main', GATE='lifecycle',
+                       GITHUB_BASE_REF='main', GATE='lifecycle', RELEASE_TAG='v0.4.28',
                        FAKE_SOURCE_VALIDATOR=str(source_validator))
             promotion = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected], env=env,
                                         capture_output=True, text=True)
@@ -623,6 +637,12 @@ esac
             )
             self.assertNotEqual(0, invalid_promotion.returncode)
             self.assertFalse((root / 'fetched-base').exists())
+            for tag in ('', 'dev', 'v0.4.28 -X main.version=other'):
+                with self.subTest(tag=tag):
+                    failed = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected],
+                                            env={**env, 'RELEASE_TAG': tag}, capture_output=True, text=True)
+                    self.assertNotEqual(0, failed.returncode)
+                    self.assertFalse((root / 'fetched-base').exists())
 
     def test_observability_scope_detects_git_rename_and_delete(self):
         gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')
