@@ -2497,6 +2497,89 @@ UNIFIED_CLI_REQUIRED_GATES = {
     'integration/docker/coreless-lifecycle',
     'integration/podman/coreless-lifecycle',
 }
+# Canonical-only command and machine API migration. The existing protected
+# PR/base/head approval remains mandatory for this exact product delta.
+CANONICAL_ONLY_PATCH_DIGEST = 'febb104907c8abb9516e3b5982448072177b64675587e11312bec069f66becdb'
+CANONICAL_ONLY_V0428_PATCH_DIGEST = '4a2b5f98ec79fd390a49802cff9c6b919eb763e76097e62682f5c5cfaa389c27'
+CANONICAL_ONLY_ADMITTED_SOURCES = frozenset({
+    'cmd/baha/access_wizard_command.go',
+    'cmd/baha/app_commands.go',
+    'cmd/baha/app_init_dev_access.go',
+    'cmd/baha/app_runtime_identity.go',
+    'cmd/baha/human_new.go',
+    'cmd/baha/machine_http_dev_credentials.go',
+    'cmd/baha/mcp_tools.go',
+    'cmd/baha/operator_auth.go',
+    'cmd/baha/policy.go',
+    'cmd/baha/serve_operator_trust.go',
+    'cmd/baha/target_deployment_policy_edit.go',
+    'cmd/baha/trust.go',
+    'cmd/baha/trust_operations.go',
+    'internal/application/access.go',
+    'internal/application/perses_management_ui.go',
+    'internal/application/runtime_inspect.go',
+    'internal/repositoryinspect/compose_secret_sources.go',
+    'internal/runtime/shared_core_conflict.go',
+})
+CANONICAL_ONLY_REQUIRED_GATES = UNIFIED_CLI_REQUIRED_GATES | {
+    'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+    'atomic/docker/full-destroy', 'atomic/podman/full-destroy',
+    'atomic/docker/guided', 'atomic/podman/guided',
+    'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+    'integration/static/public-contracts',
+}
+CANONICAL_ONLY_REQUIRED_NATIVE = frozenset({
+    'native/docker/runtime-smoke', 'native/podman/runtime-smoke',
+    'native/docker/data-capabilities', 'native/podman/data-capabilities',
+    'native/docker/coreless-lifecycle', 'native/podman/coreless-lifecycle',
+    'native/docker/onboarding', 'native/podman/workstation-onboarding',
+})
+CANONICAL_ONLY_REQUIRED_VALIDATIONS = frozenset({
+    'ci-actionlint', 'ci-executor-tests', 'ci-integration-operator-seam-tests',
+    'ci-policy', 'cli-build', 'cli-package-tests', 'inspect-consumer-tests',
+    'inspect-package-tests', 'pr-planner-tests', 'source-contracts',
+    'wizard-core754-mcp-tests',
+}) | {row['id'] for row in DOC_CHECKS}
+CANONICAL_ONLY_EXACT_REASONS = {
+    CLI_RUNTIME_IMPACT_UNRESOLVED: {
+        'cmd/baha/access_wizard_command.go', 'cmd/baha/app_init_dev_access.go',
+        'cmd/baha/app_runtime_identity.go', 'cmd/baha/machine_http_dev_credentials.go',
+        'cmd/baha/operator_auth.go', 'cmd/baha/policy.go',
+        'cmd/baha/serve_operator_trust.go', 'cmd/baha/target_deployment_policy_edit.go',
+        'cmd/baha/trust.go', 'cmd/baha/trust_operations.go',
+    },
+    MIXED_REGISTRATION_UNRESOLVED: {
+        'cmd/baha/app_commands.go', 'cmd/baha/commands.go', 'cmd/baha/human_new.go',
+        'cmd/baha/machine_coverage.go', 'cmd/baha/mcp.go',
+        'cmd/baha/mcp_application_authoring_test.go', 'cmd/baha/mcp_json_parity_test.go',
+        'cmd/baha/mcp_operator_seam_test.go', 'cmd/baha/mcp_platform_tools_test.go',
+        'cmd/baha/mcp_stack_tools_test.go', 'cmd/baha/mcp_target_mutation_test.go',
+        'cmd/baha/mcp_tools.go', 'cmd/baha/mcp_workspace_mutation_test.go',
+    },
+    APPLICATION_LIFECYCLE_UNRESOLVED: {
+        'internal/application/access.go', 'internal/application/perses_management_ui.go',
+        'internal/application/perses_management_ui_test.go', 'internal/application/provider_registry.go',
+    },
+    OPENBAO_UNRESOLVED: {'internal/openbao/application_secret_values.go'},
+    'unreviewed repository inspection file needs targeted qualification: ': {
+        'internal/repositoryinspect/compose_detection.go',
+    },
+    'control-plane image change needs targeted build review: ': {CONTROL_PLANE_DOCKERFILE},
+    'core-754 MCP test content requires independent source qualification: ': {
+        'cmd/baha/mcp_preconditions_test.go',
+    },
+    'unknown impact for ': {
+        '.github/ISSUE_TEMPLATE/bug_report.yml', 'deploy/control-plane/Dockerfile.binary',
+        'scripts/tools/machine-control-fixtures/main.go',
+    },
+}
+CANONICAL_ONLY_CHECKED_NON_RUNTIME_PATHS = frozenset({
+    '.github/ISSUE_TEMPLATE/bug_report.yml',
+    CONTROL_PLANE_DOCKERFILE,
+    'deploy/control-plane/Dockerfile.binary',
+    'scripts/pr-go-unit-shard.py',
+    'scripts/tools/machine-control-fixtures/main.go',
+})
 REMOTE_ATTACHMENT_SOURCE = 'cmd/baha/app_repository_identity.go'
 REMOTE_ATTACHMENT_PATCH_DIGEST = 'd7b4beeb401acafb58223f95ad85131201aed21947d3f18d179cd5c389e2909c'
 REMOTE_ATTACHMENT_NATIVE_GATES = {'native/docker/onboarding', 'native/podman/workstation-onboarding'}
@@ -2678,6 +2761,30 @@ def exact_admitted_patch(diff, approved_additions, admitted_sources, digests, re
     except (OSError, subprocess.CalledProcessError):
         return False
     return hashlib.sha256(entries).hexdigest() in digests
+
+
+def exact_canonical_only_cli_patch(diff, approved_additions, repository, gates,
+                                   native, validations, context_repository,
+                                   context_target_branch):
+    digest = {
+        'develop': CANONICAL_ONLY_PATCH_DIGEST,
+        'release/v0.4.28': CANONICAL_ONLY_V0428_PATCH_DIGEST,
+    }.get(context_target_branch)
+    return (
+        context_repository == 'mcpdev80/baseharbor'
+        and digest is not None
+        and CANONICAL_ONLY_REQUIRED_GATES <= set(gates)
+        and CANONICAL_ONLY_REQUIRED_NATIVE <= set(native)
+        and CANONICAL_ONLY_REQUIRED_VALIDATIONS <= set(validations)
+        and exact_admitted_patch(diff, approved_additions, CANONICAL_ONLY_ADMITTED_SOURCES,
+                                 {digest}, repository)
+    )
+
+
+def canonical_only_cli_resolves_document(path, status):
+    return (status == 'modified'
+            and (path in {'CHANGELOG.md', 'README.md', 'docs/man/baha.1'}
+                 or (path.startswith('docs/') and path.endswith('.md'))))
 
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
@@ -2871,6 +2978,12 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 and UNIFIED_CLI_REQUIRED_GATES <= set(covered)
                 and exact_unified_cli_patch(diff, approved_additions, repository)
             )
+            canonical_only_cli_patch = exact_canonical_only_cli_patch(
+                diff, approved_additions, repository, covered,
+                _coverage_module().resolve_native_checks(catalog_paths, coverage),
+                (row['id'] for row in result['required_validation_checks']),
+                context_repository, context_target_branch,
+            )
             remote_attachment_patch = (
                 context_repository == 'mcpdev80/baseharbor'
                 and context_target_branch == 'develop'
@@ -2932,6 +3045,19 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 })
                 result['reasons'].append(
                     'Exact unified CLI patch requires the existing MCP inventory and both native runtimes.')
+            if canonical_only_cli_patch:
+                legacy_path_reasons.update(
+                    reason + path
+                    for reason, source_paths in CANONICAL_ONLY_EXACT_REASONS.items()
+                    for path in source_paths
+                )
+                legacy_path_reasons.add('core-754 test source differs from exact reviewed candidate')
+                required = {row['id'] for row in result['required_validation_checks']}
+                result['required_validation_checks'].extend(
+                    check for check in OPENBAO_CHECKS if check['id'] not in required
+                )
+                result['reasons'].append(
+                    'Exact canonical-only CLI delta retains contract, workflow, documentation, and native checks.')
             if remote_attachment_patch:
                 legacy_path_reasons.add(CLI_RUNTIME_IMPACT_UNRESOLVED + REMOTE_ATTACHMENT_SOURCE)
                 result['reasons'].append(
@@ -3068,6 +3194,12 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     }
                     if attachment_sources or unified_cli_patch or remote_attachment_patch:
                         ci_routed.add('scripts/pr-go-unit-shard.py')
+                    if canonical_only_cli_patch:
+                        ci_routed.update(CANONICAL_ONLY_CHECKED_NON_RUNTIME_PATHS)
+                        ci_routed.update(
+                            reason.rsplit(': ', 1)[0] for reason in result['reasons']
+                            if reason.endswith(': ci-workflow')
+                        )
                     validation_ids = {check['id'] for check in result['required_validation_checks']}
                     doc_check_ids = {check['id'] for check in DOC_CHECKS}
                     qualified_reference_docs = PRODUCT_REFERENCE_DOCS
@@ -3083,6 +3215,11 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         and changed_statuses.get(path) == 'modified'
                         and doc_check_ids <= validation_ids
                     }
+                    if canonical_only_cli_patch:
+                        docs_with_existing_checks.update(
+                            path for path in unowned
+                            if canonical_only_cli_resolves_document(path, changed_statuses.get(path))
+                        )
                     if (RUNTIME_RESOURCE_OPENAPI in unowned
                             and changed_statuses.get(RUNTIME_RESOURCE_OPENAPI) == 'modified'
                             and 'source-contracts' in validation_ids
