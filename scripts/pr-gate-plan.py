@@ -2479,7 +2479,7 @@ UNIFIED_CLI_REQUIRED_GATES = {
 }
 # Canonical-only command and machine API migration. The existing protected
 # PR/base/head approval remains mandatory for this exact product delta.
-CANONICAL_ONLY_PATCH_DIGEST = '0bbbac8aee4af781e7ff9b241ec33a61604d4345ff270913b1d2d62ed91b676c'
+CANONICAL_ONLY_PATCH_DIGEST = 'd8365d81bd8acdca43c117dfd2b806cd028470ae72b206959187172a266c5749'
 CANONICAL_ONLY_ADMITTED_SOURCES = frozenset({
     'cmd/baha/access_wizard_command.go',
     'cmd/baha/app_commands.go',
