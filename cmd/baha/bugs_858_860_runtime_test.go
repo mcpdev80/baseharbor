@@ -96,7 +96,7 @@ func TestBugs858860RuntimeAcceptance(t *testing.T) {
 				t.Logf("CLI %v: %v\n%s", args, err, out.String())
 				return err
 			}
-			if err := command("--no-input", "app", "init", "--yes"); err != nil {
+			if err := command("--no-input", "app", "setup", "init", "--yes"); err != nil {
 				t.Fatal(err)
 			}
 			record, found, err := deployment.FindDeployment(target.Name, m.ApplicationID, m.Environment)
@@ -170,14 +170,14 @@ func TestBugs858860RuntimeAcceptance(t *testing.T) {
 			before := snapshotBugState(t, roots...)
 			containersBefore := run("container", "ls", "-a", "--format", "{{.Names}}")
 			for i := 0; i < 2; i++ {
-				if err := command("--no-input", "app", "init", "--agents"); err != nil {
+				if err := command("--no-input", "app", "setup", "init", "--agents"); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if !reflect.DeepEqual(before, snapshotBugState(t, roots...)) || containersBefore != run("container", "ls", "-a", "--format", "{{.Names}}") {
 				t.Fatal("AGENTS-only touched runtime state/resources")
 			}
-			err = command("--no-input", "app", "destroy", "--yes")
+			err = command("--no-input", "app", "setup", "destroy", "--yes")
 			blocked := mode == "partial-secret-core" || mode == "orphan-gateway"
 			if (err != nil) != blocked {
 				t.Fatalf("destroy: expected blocked=%v got %v", blocked, err)
@@ -187,7 +187,7 @@ func TestBugs858860RuntimeAcceptance(t *testing.T) {
 				t.Fatalf("record outcome: found=%v err=%v record=%+v", found, findErr, record.Identity)
 			}
 			if !blocked {
-				if err := command("--no-input", "app", "destroy", "--yes"); err != nil {
+				if err := command("--no-input", "app", "setup", "destroy", "--yes"); err != nil {
 					t.Fatal("repeat destroy", err)
 				}
 			}

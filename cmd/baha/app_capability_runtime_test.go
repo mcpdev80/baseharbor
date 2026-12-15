@@ -540,7 +540,7 @@ func qualifyCoreBackedManagedSecretOperations(t *testing.T, ctx context.Context,
 		return output.Bytes()
 	}
 	file := write("secret", []byte(fixtureValue))
-	run("app", "secret", "set", "QUALIFY_CLI", "--file", file, "--category", category, "--json")
+	run("app", "data", "secrets", "set", "QUALIFY_CLI", "--file", file, "--category", category, "--json")
 
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	server := newMCPServer(application.Store{})
@@ -599,7 +599,7 @@ func qualifyCoreBackedManagedSecretOperations(t *testing.T, ctx context.Context,
 		var list struct {
 			Secrets []applicationsecret.Metadata `json:"secrets"`
 		}
-		raw := run("app", "secret", "list", "--key", key, "--json")
+		raw := run("app", "data", "secrets", "list", "--key", key, "--json")
 		if err := json.Unmarshal(raw, &list); err != nil || len(list.Secrets) != 1 ||
 			list.Secrets[0].Name != key || list.Secrets[0].Category != category {
 			t.Fatalf("CLI metadata did not identify only %s with its stored category: %v", key, err)
@@ -609,7 +609,7 @@ func qualifyCoreBackedManagedSecretOperations(t *testing.T, ctx context.Context,
 	cert, key, _ := testTLSMaterial(t, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 	defer clear(key)
 	certPath, keyPath := write("cert.pem", cert), write("key.pem", key)
-	run("app", "secret", "tls-set", "--cert-file", certPath, "--key-file", keyPath, "--json")
+	run("app", "data", "secrets", "tls-set", "--cert-file", certPath, "--key-file", keyPath, "--json")
 	_, wrongKey, _ := testTLSMaterial(t, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 	defer clear(wrongKey)
 	var output bytes.Buffer

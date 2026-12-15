@@ -80,7 +80,7 @@ func runFinalBugRuntimeRegression(t *testing.T, ctx context.Context, target depl
 				if err != nil || !found || rec.Observed.Ready {
 					t.Fatal("failed workload marked ready", err)
 				}
-				command("app", "destroy", "--yes")
+				command("app", "setup", "destroy", "--yes")
 				if _, found, err := deployment.FindDeployment(target.Name, m.ApplicationID, m.Environment); err != nil || found {
 					t.Fatal("failed candidate retained deployment", err)
 				}
@@ -89,7 +89,7 @@ func runFinalBugRuntimeRegression(t *testing.T, ctx context.Context, target depl
 				}
 				t.Log("failed initial workload retained provider ownership; owned cleanup completed before retry")
 			}
-			command("--plain", "up", "--yes")
+			command("--plain", "app", "up", "--yes")
 			if strings.Contains(output.String(), "application and requested infrastructure verified") != managed {
 				t.Fatalf("up reported false readiness: %s", output.String())
 			}
@@ -119,14 +119,14 @@ func runFinalBugRuntimeRegression(t *testing.T, ctx context.Context, target depl
 				}
 			}
 			verify()
-			command("down")
+			command("app", "down")
 			rec, found, err := deployment.FindDeployment(target.Name, m.ApplicationID, m.Environment)
 			if err != nil || !found || rec.Observed.Ready || rec.Observed.State != "runtime-retired" {
 				t.Fatal("down observation stale", err)
 			}
-			command("--plain", "up", "--yes")
+			command("--plain", "app", "up", "--yes")
 			verify()
-			command("--plain", "up", "--yes")
+			command("--plain", "app", "up", "--yes")
 			verify()
 			command("app", "logs")
 			if strings.Contains(output.String(), "variable is not set") || !strings.Contains(output.String(), "application-started") {
@@ -147,7 +147,7 @@ func runFinalBugRuntimeRegression(t *testing.T, ctx context.Context, target depl
 					}
 				}
 			}
-			command("app", "destroy", "--yes")
+			command("app", "setup", "destroy", "--yes")
 			t.Logf("native lifecycle accepted: managed=%t, observed ready=%t; resume/noop, XDG isolation, logs and owned cleanup", managed, managed)
 		})
 	}
