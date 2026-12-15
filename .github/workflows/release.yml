@@ -92,10 +92,11 @@ jobs:
         fi
         pr="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls?per_page=100" |
           jq -ces --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" --arg head "release/$TAG" \
-            --arg maintenance "$maintenance_target" '
+            --arg maintenance "$maintenance_target" --arg tag "$TAG" '
             add | [.[] | select(.merged_at != null and .merge_commit_sha == $sha
               and .base.repo.full_name == $repo and .head.repo.full_name == $repo
-              and .head.ref == $head and
+              and (.head.ref == $head or ($tag == "v0.4.28" and .number == 2073
+                and .head.ref == "fix/v0428-postmerge-recovery" and .base.ref == "main")) and
               (.base.ref == "main" or ($maintenance != "" and .base.ref == $maintenance)))]
             | if length == 1 then .[0] else error("expected one merged release promotion PR") end')"
         head="$(jq -er .head.sha <<< "$pr")"
@@ -135,7 +136,7 @@ jobs:
             exit 0
           fi
         done
-        if [[ "$TAG" == v0.4.28 && "$branch" == release/v0.4.28 && "$target" == main ]]; then
+        if [[ "$TAG" == v0.4.28 && "$number" == 2073 && "$branch" == fix/v0428-postmerge-recovery && "$target" == main ]]; then
           git fetch --no-tags origin "$head"
           test "$(git rev-parse "$head^{tree}")" = "$tree"
           for id in $ids; do

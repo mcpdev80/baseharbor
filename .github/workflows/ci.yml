@@ -654,7 +654,7 @@ jobs:
 
   main_release_prerelease:
     name: PR · Pre-Release qualification
-    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && !(github.base_ref == 'main' && github.head_ref == 'release/v0.4.28' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && !(github.event.pull_request.number == 2073 && github.base_ref == 'main' && github.head_ref == 'fix/v0428-postmerge-recovery' && github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
       contents: read
       actions: read
@@ -669,7 +669,7 @@ jobs:
 
   main_release_recovery:
     name: PR · Verify v0.4.28 release recovery
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false && github.base_ref == 'main' && github.head_ref == 'release/v0.4.28' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false && github.event.pull_request.number == 2073 && github.base_ref == 'main' && github.head_ref == 'fix/v0428-postmerge-recovery' && github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
       actions: read
@@ -701,7 +701,7 @@ jobs:
           POLICY: ${{ needs.workflow_policy.result }}
           QUALIFIED: ${{ needs.main_release_prerelease.result }}
           RECOVERED: ${{ needs.main_release_recovery.result }}
-          RECOVERY: ${{ github.base_ref == 'main' && github.head_ref == 'release/v0.4.28' && github.event.pull_request.head.repo.full_name == github.repository }}
+          RECOVERY: ${{ github.event.pull_request.number == 2073 && github.base_ref == 'main' && github.head_ref == 'fix/v0428-postmerge-recovery' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           set -euo pipefail
           test "$POLICY" = success
