@@ -229,15 +229,7 @@ func applySelectiveBackendIntentWithLocalGrant(t *testing.T, ctx context.Context
 	t.Helper()
 	_, plan := waitForCompleteApplicationBackendPlan(t, ctx)
 	var output bytes.Buffer
-	run := func(applyCtx context.Context) error {
-		args := []string{"app", "up", "--skip-memory-preflight"}
-		if digest := candidateConsentOverride(applyCtx); digest != "" {
-			args = append(args, "--confirm-candidate", digest)
-		}
-		output.Reset()
-		return runWithIO(applyCtx, args, &output, &output)
-	}
-	if err := runBackupFixtureWithConsent(ctx, "apply", run); err != nil {
+	if err := applyNativeFixtureWithConsent(ctx, &output, runWithIO); err != nil {
 		t.Logf("Coreless local grant failed application backend plan: complete=%t changes=%+v", plan.ProviderPlan.Complete, plan.ProviderPlan.Changes)
 		t.Fatalf("apply application backend with local runtime grant: %v\n%s", err, output.String())
 	}

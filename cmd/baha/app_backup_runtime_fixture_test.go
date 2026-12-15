@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -231,6 +232,17 @@ func TestAppBackupOwnedCoreCleanupAfterLaterAbort(t *testing.T) {
 	if _, err := os.Stat(foreign); err != nil {
 		t.Fatalf("unrelated sentinel removed: %v", err)
 	}
+}
+
+func applyNativeFixtureWithConsent(ctx context.Context, output *bytes.Buffer, dispatch func(context.Context, []string, io.Writer, io.Writer) error) error {
+	return runBackupFixtureWithConsent(ctx, "apply", func(applyCtx context.Context) error {
+		args := []string{"app", "up", "--skip-memory-preflight"}
+		if digest := candidateConsentOverride(applyCtx); digest != "" {
+			args = append(args, "--confirm-candidate", digest)
+		}
+		output.Reset()
+		return dispatch(applyCtx, args, output, output)
+	})
 }
 
 // Each operation first reaches its real fail-closed authority without consent.

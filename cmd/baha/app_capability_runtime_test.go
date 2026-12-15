@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,25 +130,16 @@ func TestApplicationCapabilityLifecycleExistingCore(t *testing.T) {
 				}
 				secretsBaseline = runtimeContainerSnapshotSet(containers)
 			}
-			for _, command := range [][]string{{"app", "up", "--skip-memory-preflight"}, {"app", "status", "--json"}, {"app", "doctor", "--json"}} {
-				run := func(commandCtx context.Context) error {
-					out.Reset()
-					args := command
-					if digest := candidateConsentOverride(commandCtx); digest != "" {
-						args = append(slices.Clone(command), "--confirm-candidate", digest)
-					}
-					return runWithIO(commandCtx, args, &out, &out)
-				}
-				var err error
-				if command[1] == "up" {
-					err = runBackupFixtureWithConsent(ctx, "apply", run)
-				} else {
-					err = run(ctx)
-				}
-				if err != nil {
+			if err := applyNativeFixtureWithConsent(ctx, &out, runWithIO); err != nil {
+				t.Fatalf("apply selected capability: %v\n%s", err, out.String())
+			}
+			for _, command := range [][]string{{"app", "status", "--json"}, {"app", "doctor", "--json"}} {
+				out.Reset()
+				if err := runWithIO(ctx, command, &out, &out); err != nil {
 					t.Fatalf("%v: %v\n%s", command, err, out.String())
 				}
 			}
+
 			resolved, err := resolveApplication(ctx, application.Store{}, nil, "status")
 			if err != nil {
 				t.Fatal(err)
