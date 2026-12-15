@@ -62,6 +62,10 @@ class FinalChecks(unittest.TestCase):
         draft = re.search(r'^  pr_draft_focused:.*\Z', workflow, re.M | re.S)
         self.assertIsNotNone(draft)
         self.assertIn('bash scripts/ci-workflow-policy.sh', draft.group(0))
+        recovery = re.search(r'^  main_release_recovery:.*?(?=^  [a-z_]+:)', workflow, re.M | re.S)
+        self.assertIsNotNone(recovery)
+        self.assertIn('GH_TOKEN: ${{ github.token }}', recovery.group(0))
+        self.assertIn('MAIN_BASE: ${{ github.event.pull_request.base.sha }}', recovery.group(0))
         promotion = re.search(r'^  main_release_selected:.*?(?=^  [a-z_]+:)', workflow, re.M | re.S)
         self.assertIsNotNone(promotion)
         self.assertIn('needs: [workflow_policy, main_release_prerelease, main_release_recovery]',
