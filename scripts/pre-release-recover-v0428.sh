@@ -32,17 +32,20 @@ changed="$(git diff --no-renames --name-only "$candidate" "$tree_commit" --)"
 test "$changed" = "$(printf '%s\n' .github/workflows/ci.yml .github/workflows/release.yml \
   scripts/pre-release-recover-v0428.sh scripts/test_frozen_candidate_promotion.py scripts/test_pr_required_final.py)"
 
+# The associated PR object can reflect a later PR update. Bind the historical
+# source to the run's head SHA and the signed integration commit instead.
 gh api "repos/$repo/actions/runs/$run" |
-  jq -e --arg repo "$repo" --arg candidate "$candidate" --arg base "$base" '
+  jq -e --arg repo "$repo" --arg candidate "$candidate" '
     .run_attempt == 1 and .event == "pull_request" and .status == "completed"
     and .conclusion == "success" and .workflow_id == 352609139 and .path == ".github/workflows/ci.yml"
     and .head_sha == $candidate and .head_branch == "release/v0.4.28"
     and .head_repository.full_name == $repo
     and (.pull_requests | length == 1)
-    and (.pull_requests[0] | .number == 2044 and .head.sha == $candidate
+    and (.pull_requests[0] | .number == 2044 and .head.ref == "release/v0.4.28"
       and .head.repo.id == 1360667669 and .base.repo.id == 1360667669
-      and .base.sha == $base and .base.ref == "main")
+      and .base.ref == "main")
   ' >/dev/null
+echo 'Verified the original qualification run and PR association.'
 gh api "repos/$repo/git/commits/$integration" |
   jq -e --arg tree "$qualified_tree" --arg base "$base" --arg candidate "$candidate" '
     .tree.sha == $tree and [.parents[].sha] == [$base, $candidate]
@@ -56,6 +59,7 @@ gh api --paginate "repos/$repo/actions/runs/$run/attempts/1/jobs?per_page=100" |
     and ([$jobs[] | select(.id == 152361556603 and .conclusion == "skipped")] | length) == 1
   ' >/dev/null
 
+echo 'Verified the original integration commit and qualification jobs.'
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 for kind in archives runtime runtime-index runtime-attestation; do
