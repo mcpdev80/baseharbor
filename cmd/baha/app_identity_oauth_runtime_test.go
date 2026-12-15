@@ -228,7 +228,7 @@ func (s *identityOAuthRuntimeSession) login(t *testing.T, ctx context.Context, r
 	t.Helper()
 	verifier, state, nonce := identityOAuthRandom(t), identityOAuthRandom(t), identityOAuthRandom(t)
 	digest := sha256.Sum256([]byte(verifier))
-	query := url.Values{"client_id": {s.clientID}, "redirect_uri": {s.callback}, "response_type": {"code"}, "scope": {"openid profile email"}, "prompt": {"access", "login"}, "state": {state}, "nonce": {nonce}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])}}
+	query := url.Values{"client_id": {s.clientID}, "redirect_uri": {s.callback}, "response_type": {"code"}, "scope": {"openid profile email"}, "prompt": {"login"}, "state": {state}, "nonce": {nonce}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])}}
 	response := identityOAuthRequest(t, ctx, s.client, http.MethodGet, s.authorization+"?"+query.Encode(), nil, "", "")
 	if response.StatusCode != http.StatusOK {
 		response.Body.Close()

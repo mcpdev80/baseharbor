@@ -1020,6 +1020,10 @@ class CandidateGateTests(unittest.TestCase):
         suite = (Path(__file__).resolve().parent.parent /
                  ".github/workflows/pre-release-runtime-suite.yml").read_text()
         self.assertIn("steps.runtime_gate.outcome", suite)
+        self.assertIn("steps.integration_gate.outcome", suite)
+        self.assertIn('test "$INTEGRATION_GATE_OUTCOME" = success', suite)
+        self.assertLess(suite.index("id: integration_gate"),
+                        suite.index("name: Require candidate runtime gate execution"))
         self.assertIn("test \"$RUNTIME_GATE_OUTCOME\" = success", suite)
         self.assertIn("test -z \"$REUSED_RUN\"", suite)
 
