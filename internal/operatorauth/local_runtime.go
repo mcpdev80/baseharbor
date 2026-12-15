@@ -2,6 +2,7 @@ package operatorauth
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 
@@ -29,12 +30,12 @@ type LocalOperationGrant interface{ isLocalOperationGrant() }
 
 func (*localOperationGrant) isLocalOperationGrant() {}
 
-type localEnvironmentGrant struct {
+type localScopedGrant struct {
 	request AuthorizationRequest
 	used    atomic.Bool
 }
 
-func (*localEnvironmentGrant) isLocalOperationGrant() {}
+func (*localScopedGrant) isLocalOperationGrant() {}
 
 var localOperationNonce atomic.Uint64
 
@@ -44,14 +45,30 @@ var localOperationNonce atomic.Uint64
 // by callers. This deliberately does not attempt to defend against the local
 // OS user, who can modify or replace this process.
 func CheckLocalRuntimeGrant(operation machine.Operation, environmentID, applicationID string, check func() error) (LocalOperationGrant, error) {
+	if environment.Validate(environmentID) != nil || check == nil {
+		return nil, errors.New("local runtime grant requires canonical identities and a runtime check")
+	}
+	return CheckLocalRuntimeGrantWithEnvironment(operation, applicationID, check, func() (string, error) { return environmentID, nil })
+}
+
+// CheckLocalRuntimeGrantWithEnvironment proves the engine before resolving an
+// environment ID that may need durable first registration on that engine.
+func CheckLocalRuntimeGrantWithEnvironment(operation machine.Operation, applicationID string, check func() error, resolveEnvironment func() (string, error)) (LocalOperationGrant, error) {
 	registered, ok := machine.OperationByID(operation.ID)
 	if !ok || registered != operation || !LocalWorkloadOperation(operation.ID) {
 		return nil, errors.New("local runtime grant requires a registered operation")
 	}
-	if environment.Validate(environmentID) != nil || application.ValidateApplicationID(applicationID) != nil || check == nil {
+	if application.ValidateApplicationID(applicationID) != nil || check == nil || resolveEnvironment == nil {
 		return nil, errors.New("local runtime grant requires canonical identities and a runtime check")
 	}
 	if err := check(); err != nil {
+		return nil, err
+	}
+	environmentID, err := resolveEnvironment()
+	if err != nil {
+		return nil, err
+	}
+	if err := environment.Validate(environmentID); err != nil {
 		return nil, err
 	}
 	return &localOperationGrant{
@@ -70,7 +87,7 @@ func LocalWorkloadOperation(operation string) bool {
 }
 
 func localRuntimeGrantMatches(opaque LocalOperationGrant, request AuthorizationRequest) bool {
-	if grant, ok := opaque.(*localEnvironmentGrant); ok {
+	if grant, ok := opaque.(*localScopedGrant); ok {
 		return grant != nil && grant.request == request && grant.used.CompareAndSwap(false, true)
 	}
 	grant, ok := opaque.(*localOperationGrant)
@@ -117,5 +134,33 @@ func CheckLocalEnvironmentGrant(request AuthorizationRequest, check func() error
 	if err := check(); err != nil {
 		return nil, err
 	}
-	return &localEnvironmentGrant{request: request}, nil
+	return &localScopedGrant{request: request}, nil
+}
+
+// CheckLocalCoreBootstrapGrant authorizes a single explicit installation
+// operation after its caller verifies the local runtime and installation root.
+func CheckLocalCoreBootstrapGrant(request AuthorizationRequest, check func() error) (LocalOperationGrant, error) {
+	return checkLocalInstallationGrant("control-plane.up", request, check)
+}
+
+// CheckFirstLocalTargetGrant binds initial registration to its configuration
+// path and requested Target after the caller verifies the local runtime.
+func CheckFirstLocalTargetGrant(request AuthorizationRequest, check func() error) (LocalOperationGrant, error) {
+	return checkLocalInstallationGrant("target.create", request, check)
+}
+
+func checkLocalInstallationGrant(operation string, request AuthorizationRequest, check func() error) (LocalOperationGrant, error) {
+	registered, ok := machine.OperationByID(operation)
+	scope := request.Context
+	if !ok || request.Operation != registered || check == nil || scope.Target == "" ||
+		strings.TrimSpace(scope.Target) != scope.Target || !filepath.IsAbs(scope.Resource) ||
+		filepath.Clean(scope.Resource) != scope.Resource || scope.Environment != "" ||
+		scope.Application != "" || scope.Workspace != "" || request.TargetTenantID != "" ||
+		request.ApplicationID != "" || request.EnvironmentID != "" || request.TargetEnvironmentID != "" {
+		return nil, errors.New("local Core bootstrap grant requires an exact local installation scope")
+	}
+	if err := check(); err != nil {
+		return nil, err
+	}
+	return &localScopedGrant{request: request}, nil
 }

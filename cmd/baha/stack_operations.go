@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+
 	"github.com/mcpdev80/baseharbor/internal/development"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 )
@@ -20,10 +21,7 @@ type stackCreateResult struct {
 }
 
 func listStackProfiles(ctx context.Context) ([]development.ProfileEntry, error) {
-	if err := authorizeCurrentMCPContext(ctx, "stack.list", "", "", ""); err != nil {
-		return nil, err
-	}
-	_, catalog, err := stackCatalog()
+	catalog, err := stackCatalogForRead(ctx, "stack.list")
 	if err != nil {
 		return nil, err
 	}
@@ -34,10 +32,7 @@ func listStackProfiles(ctx context.Context) ([]development.ProfileEntry, error) 
 	return entries, nil
 }
 func inspectStackProfile(ctx context.Context, name string) (stackShowResult, error) {
-	if err := authorizeCurrentMCPContext(ctx, "stack.show", "", "", ""); err != nil {
-		return stackShowResult{}, err
-	}
-	_, catalog, err := stackCatalog()
+	catalog, err := stackCatalogForRead(ctx, "stack.show")
 	if err != nil {
 		return stackShowResult{}, err
 	}
@@ -50,6 +45,34 @@ func inspectStackProfile(ctx context.Context, name string) (stackShowResult, err
 		return stackShowResult{}, err
 	}
 	return stackShowResult{Scope: entry.Scope, Path: entry.Path, Sources: resolved.Sources, Profile: resolved.Profile}, nil
+}
+
+func stackCatalogForRead(ctx context.Context, operation string) (development.ProfileCatalogEntries, error) {
+	target, err := effectiveTarget(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if local, err := localCoreBeforeOperatorSetup(ctx, target); err != nil {
+		return nil, err
+	} else if local {
+		registry, err := referenceDevelopmentRegistry()
+		if err != nil {
+			return nil, err
+		}
+		profiles := development.ProfileCatalogEntries{}
+		for name, profile := range builtinDevelopmentProfiles(registry) {
+			if err := profile.Validate(); err != nil {
+				return nil, err
+			}
+			profiles[name] = development.ProfileEntry{Profile: profile, Scope: development.ProfileScopeBuiltin}
+		}
+		return profiles, nil
+	}
+	if err := authorizeCurrentMCPContext(ctx, operation, "", "", ""); err != nil {
+		return nil, err
+	}
+	_, catalog, err := stackCatalog()
+	return catalog, err
 }
 func createStackProfile(ctx context.Context, profile development.StackProfile, scope development.ProfileScope) (stackCreateResult, error) {
 	if err := authorizeCurrentMCPContext(ctx, "stack.create", "", "", ""); err != nil {

@@ -6,7 +6,7 @@ nicht automatisch zu. Siehe [Befehle für Sicherheit und Vertrauen](security-tru
 
 ## Entwicklungsrechner verbinden
 
-Führe auf dem Core-Rechner außerhalb eines Anwendungsordners `baha platform local up` und danach
+Starte den Core und richte den ersten Operator ein, wie unter [Einrichtung und Konvergenz](#einrichtung-und-konvergenz) beschrieben. Führe danach
 `baha access user invite` aus. `baha platform local up` prüft ORAS und lädt das BaseHarbor-Runtime-Image
 anhand seines unveränderlichen Digests, bevor es den Core startet. Fehlt ORAS,
 erklärt Baha den Zweck und fragt vor der Installation.
@@ -48,7 +48,16 @@ baha platform local up --ha --yes
 
 ## Einrichtung und Konvergenz
 
-Der Core benötigt SQL, Secrets und Identity mit PostgreSQL, OpenBao und Keycloak. Ohne Repository/Application ist `baha platform local up` der explizite Core-only-Pfad. Beim ersten Application-Ablauf wird fehlender Core angeboten und nach geprüfter Readiness derselbe Ablauf fortgesetzt. TLS und geschützte Zugangsdaten bleiben verpflichtend.
+Starte einen neuen Core mit `baha platform local up` auf dem Rechner, dem die
+Installation gehört. Der Erststart setzt verifiziertes Rootless Docker oder
+Podman und lokalen Besitz voraus. Er kann seine eigene unterbrochene Installation
+fortsetzen. Sobald der Core `READY` meldet, führe `baha access tenant init -e dev`
+aus, wähle **Managed/shared Keycloak** und schließe die Anmeldung im Browser ab.
+Für spätere Core-Änderungen brauchst du ein Operator-Login. Wenn bereits externes
+OIDC konfiguriert ist, gilt die vorhandene Operator-Richtlinie.
+Siehe [Operator-Zugriff](../explanation/authentication.md#operator-zugriff).
+
+Der Core benötigt SQL, Secrets und Identity mit PostgreSQL, OpenBao und Keycloak. `baha platform local up` richtet den Core ein. Verwende `baha app up` für den Abgleich einer Anwendung. Baha bietet einen fehlenden Core beim ersten Anwendungsablauf an und setzt diesen nach geprüfter Bereitschaft fort. TLS und geschützte Zugangsdaten bleiben verpflichtend.
 
 Frische Standard-Targets verwenden einen nativen PostgreSQL- und einen OpenBao-Server; Endpunkte, Administration und Bootstrap sind zusätzliche Dienste. Identity kann weitere Abhängigkeiten benötigen. Capability-Anzahl ist keine Container-Anzahl. [Gemessene Topologien](../explanation/core-resources.md) sind von Planungsbudgets zu unterscheiden.
 
