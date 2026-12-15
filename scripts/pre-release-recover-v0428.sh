@@ -13,6 +13,8 @@ run=49486185667
 candidate=1e50fd9e560758daa01632b22583ebf7b77e130c
 integration=673bb114b0774e217f8491621f5eac2277fe0258
 base=cddc81b34fe13d8befdde4c487b365a0309ba428
+original_promotion=807ca5e05016c1ebee1841796a9e40ce15f31d2d
+original_head=daf69e9b81b15ab10fc5cfb07e0b93d4a0a79726
 qualified_tree=df006c51ae1f8b647413a09c13d233f6113e656c
 archives=58fd7ac212a9c46cd2bacfa1e815f93fe288dfdb81f909540047e7b29be4d280
 runtime=bc6d12eca5bccd10ac9ef91874812c549db185aa2ec7298c7ab37e9104d9603e
@@ -26,26 +28,29 @@ if ! git cat-file -e "$candidate^{commit}" 2>/dev/null; then
 fi
 test "$(git rev-parse "$candidate^{tree}")" = "$qualified_tree"
 test "$(git show "$tree_commit:docs/releases/$tag.demo-ref")" = "$demo"
+test "$(git rev-parse "$tree_commit^")" = "$original_promotion"
 
 # Compare the entire tree so renames, additions and deletions outside recovery fail.
 changed="$(git diff --no-renames --name-only "$candidate" "$tree_commit" --)"
 test "$changed" = "$(printf '%s\n' .github/workflows/ci.yml .github/workflows/release.yml \
   scripts/pre-release-recover-v0428.sh scripts/test_frozen_candidate_promotion.py scripts/test_pr_required_final.py)"
 
-# The associated PR object can reflect a later PR update. Bind the historical
-# source to the run's head SHA and the signed integration commit instead.
+# GitHub recomputes run-to-PR associations from the branch name. Verify the
+# historic run and closed promotion using their fixed identifiers.
 gh api "repos/$repo/actions/runs/$run" |
   jq -e --arg repo "$repo" --arg candidate "$candidate" '
     .run_attempt == 1 and .event == "pull_request" and .status == "completed"
     and .conclusion == "success" and .workflow_id == 352609139 and .path == ".github/workflows/ci.yml"
     and .head_sha == $candidate and .head_branch == "release/v0.4.28"
     and .head_repository.full_name == $repo
-    and (.pull_requests | length == 1)
-    and (.pull_requests[0] | .number == 2044 and .head.ref == "release/v0.4.28"
-      and .head.repo.id == 1360667669 and .base.repo.id == 1360667669
-      and .base.ref == "main")
   ' >/dev/null
-echo 'Verified the original qualification run and PR association.'
+gh api "repos/$repo/pulls/$promotion" |
+  jq -e --arg merge "$original_promotion" --arg head "$original_head" --arg base "$base" '
+    .number == 2044 and .merged == true and .merge_commit_sha == $merge
+    and .head.sha == $head and .head.ref == "release/v0.4.28" and .head.repo.id == 1360667669
+    and .base.sha == $base and .base.ref == "main" and .base.repo.id == 1360667669
+  ' >/dev/null
+echo 'Verified the original qualification run and merged promotion.'
 gh api "repos/$repo/git/commits/$integration" |
   jq -e --arg tree "$qualified_tree" --arg base "$base" --arg candidate "$candidate" '
     .tree.sha == $tree and [.parents[].sha] == [$base, $candidate]

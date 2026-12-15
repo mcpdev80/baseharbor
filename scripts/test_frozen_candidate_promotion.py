@@ -136,7 +136,11 @@ class Release0428Recovery(PromotionRepository):
         self.put('docs/releases/v0.4.28.demo-ref',
                  '1dbe4f036a9fa15d9d67ae4c4b80aff75f450fa4\n')
         self.original = self.commit()
+        self.put('.github/workflows/ci.yml', 'original recovery workflow\n')
+        self.original_promotion = self.commit()
         self.workflow = Path(__file__).with_name('pre-release-recover-v0428.sh').read_text()
+        self.workflow = self.workflow.replace(
+            '807ca5e05016c1ebee1841796a9e40ce15f31d2d', self.original_promotion)
         self.workflow = self.workflow.replace(
             '1e50fd9e560758daa01632b22583ebf7b77e130c', self.original).replace(
                 'df006c51ae1f8b647413a09c13d233f6113e656c',
@@ -158,9 +162,13 @@ class Release0428Recovery(PromotionRepository):
                      'docs/releases/v0.4.28.demo-ref'):
             with self.subTest(path=path):
                 self.git('reset', '--hard', self.recovered)
+                self.git('reset', '--soft', self.original_promotion)
                 self.put(path, 'new unqualified execution input\n')
                 self.assertNotEqual(self.recover(self.commit()).returncode, 0)
         self.assertNotEqual(self.recover(self.original).returncode, 0)
+        self.git('reset', '--hard', self.recovered)
+        self.put('.github/workflows/ci.yml', 'allowed path on the wrong base\n')
+        self.assertNotEqual(self.recover(self.commit()).returncode, 0)
 
     def test_recovery_rejects_another_promotion_or_consumer(self):
         for inputs in ({'tag': 'v0.4.29'}, {'pr': '2045'}, {'target': 'develop'},
@@ -168,7 +176,7 @@ class Release0428Recovery(PromotionRepository):
             with self.subTest(inputs=inputs):
                 self.assertNotEqual(self.recover(self.recovered, **inputs).returncode, 0)
 
-    def test_run_uses_the_historical_sha_even_after_the_pull_request_advances(self):
+    def test_run_identity_survives_mutable_pull_request_associations(self):
         filter_expression = self.workflow.split(
             """--arg candidate "$candidate" '""", 1)[1].split("' >/dev/null", 1)[0]
         repo = 'mcpdev80/baseharbor'
@@ -191,8 +199,10 @@ class Release0428Recovery(PromotionRepository):
                                   input=json.dumps(data), text=True, capture_output=True).returncode == 0
 
         self.assertTrue(valid(metadata))
-        for changed in ({'head_sha': self.recovered}, {'run_attempt': 2},
-                        {'conclusion': 'failure'}, {'pull_requests': []}):
+        self.assertTrue(valid({**metadata, 'pull_requests': []}))
+        newer_pr = {**metadata['pull_requests'][0], 'number': 2072}
+        self.assertTrue(valid({**metadata, 'pull_requests': [newer_pr]}))
+        for changed in ({'head_sha': self.recovered}, {'run_attempt': 2}, {'conclusion': 'failure'}):
             with self.subTest(changed=changed):
                 self.assertFalse(valid({**metadata, **changed}))
 
