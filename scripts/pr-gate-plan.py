@@ -2479,7 +2479,7 @@ UNIFIED_CLI_REQUIRED_GATES = {
 }
 # Canonical-only command and machine API migration. The existing protected
 # PR/base/head approval remains mandatory for this exact product delta.
-CANONICAL_ONLY_PATCH_DIGEST = 'febb104907c8abb9516e3b5982448072177b64675587e11312bec069f66becdb'
+CANONICAL_ONLY_PATCH_DIGEST = 'b1b93f7f176b1b42e27c7e77dd30ebc0dd1989409726bf37952cd505e1e024f7'
 CANONICAL_ONLY_ADMITTED_SOURCES = frozenset({
     'cmd/baha/access_wizard_command.go',
     'cmd/baha/app_commands.go',
@@ -2532,6 +2532,7 @@ CANONICAL_ONLY_EXACT_REASONS = {
         'cmd/baha/machine_coverage.go', 'cmd/baha/mcp.go',
         'cmd/baha/mcp_application_authoring_test.go', 'cmd/baha/mcp_json_parity_test.go',
         'cmd/baha/mcp_operator_seam_test.go', 'cmd/baha/mcp_platform_tools_test.go',
+        'cmd/baha/mcp_secret_tools_test.go',
         'cmd/baha/mcp_stack_tools_test.go', 'cmd/baha/mcp_target_mutation_test.go',
         'cmd/baha/mcp_tools.go', 'cmd/baha/mcp_workspace_mutation_test.go',
     },
