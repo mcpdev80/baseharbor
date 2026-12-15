@@ -371,5 +371,19 @@ func repositoryUpCurrentDecision(ctx context.Context, resolved resolvedApplicati
 	if status.State == "running" && !status.Ready {
 		return repositoryUpApply, files, nil
 	}
-	return decideRepositoryUp(status.State, runtimeDefinitionOK, fingerprintMatch, controlFingerprintMatch), files, nil
+	decision := decideRepositoryUp(status.State, runtimeDefinitionOK, fingerprintMatch, controlFingerprintMatch)
+	if decision == repositoryUpApply {
+		return decision, files, nil
+	}
+	// Provider selection and protected bindings can change independently of
+	// repository files. A restart, no-op or workload-only apply must not
+	// report success before the normal lifecycle reviews those consequences.
+	plan, err := buildResolvedApplicationPlan(ctx, resolved)
+	if err != nil {
+		return repositoryUpApply, files, err
+	}
+	if !plan.ProviderPlan.Complete || plan.ProviderPlan.Impact != nil {
+		return repositoryUpApply, files, nil
+	}
+	return decision, files, nil
 }
