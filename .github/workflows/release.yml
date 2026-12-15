@@ -135,14 +135,14 @@ jobs:
             exit 0
           fi
         done
-        if [[ "$TAG" == v0.4.28 && "$number" == 2044 && "$target" == main ]]; then
+        if [[ "$TAG" == v0.4.28 && "$branch" == release/v0.4.28 && "$target" == main ]]; then
           git fetch --no-tags origin "$head"
           test "$(git rev-parse "$head^{tree}")" = "$tree"
           for id in $ids; do
             if gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" |
               jq -es 'map(.jobs[]) | any(.name == "PR · Main release checks" and .conclusion == "success")
                 and any(.name == "PR · Verify v0.4.28 release recovery" and .conclusion == "success")' >/dev/null; then
-              bash scripts/pre-release-recover-v0428.sh "$TAG" "$number" "$target" "$SHA" "$DEMO"
+              bash scripts/pre-release-recover-v0428.sh "$TAG" 2044 "$target" "$SHA" "$DEMO"
               exit 0
             fi
           done
