@@ -126,6 +126,9 @@ func TestGuidedRepositoryWorkloadBackupStopPreservesCanonicalBackendAndOtherTarg
 				if err != nil {
 					t.Fatal(err)
 				}
+				if err := registerInstallationForTarget(t, target.Name); err != nil {
+					t.Fatal(err)
+				}
 				repo := filepath.Join(root, "repository")
 				if err := os.MkdirAll(repo, 0700); err != nil {
 					t.Fatal(err)

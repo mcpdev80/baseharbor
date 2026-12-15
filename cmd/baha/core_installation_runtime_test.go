@@ -260,6 +260,14 @@ done
 		runFinalBugRuntimeRegression(t, ctx, target, opts)
 	}
 	if role == coreinstallation.Development && os.Getenv("BASEHARBOR_BUG_HUNT_LIFECYCLE_ACCEPTANCE") == "1" {
+		// Application Doctor reads the target policy as well as the verified
+		// fixture operator. Core bootstrap itself still begins with empty state.
+		operator := operatorauth.TestOperatorPrincipal()
+		if err := deployment.SetOperatorAuthForTargetEnvironment(target.Name, "dev", deployment.OperatorAuthEnvironmentConfig{
+			Provider: "external-oidc", Issuer: operator.Issuer, ClientID: "cli-test",
+		}); err != nil {
+			t.Fatalf("configure isolated application doctor operator policy: %v", err)
+		}
 		runManagedProviderOnlyReadinessRegression(t, ctx)
 		runManagedReadinessAndBackupRegression(t, ctx)
 		runGeneratedSecretDeliveryRegression(t, ctx)
@@ -454,7 +462,7 @@ func runManagedProviderOnlyReadinessRegression(t *testing.T, ctx context.Context
 		t.Fatal(err)
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		// Exercise default provider-only retirement with no runtime directory,
 		// then dispose of the isolated recovery owner before reusing its source.
@@ -465,7 +473,7 @@ func runManagedProviderOnlyReadinessRegression(t *testing.T, ctx context.Context
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
 	var output runtimeAcceptanceOutput
-	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(preparedCoreBootstrapFixtureConsent(t, ctx), []string{"app", "up"}, &output, &output); err != nil {
 		t.Fatalf("provider-only apply: %v\n%s", err, output.String())
 	}
 	resolved, err := resolveApplication(ctx, application.DefaultStore(), nil, "readiness regression")
@@ -534,12 +542,12 @@ func runManagedReadinessAndBackupRegression(t *testing.T, ctx context.Context) {
 		t.Fatal(err)
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
 	var output runtimeAcceptanceOutput
-	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(preparedCoreBootstrapFixtureConsent(t, ctx), []string{"app", "up"}, &output, &output); err != nil {
 		runtime, runtimeErr := detectRuntimeForTarget(ctx, mustEffectiveTestTarget(t, ctx))
 		if runtimeErr == nil {
 			containers, _ := runtime.ListRuntimeContainers(ctx)
@@ -637,12 +645,12 @@ func runGeneratedSecretDeliveryRegression(t *testing.T, ctx context.Context) {
 	}
 	t.Chdir(root)
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
 	var output runtimeAcceptanceOutput
-	err = runWithIOAsTestOperator(generatedCoreBootstrapFixtureConsent(t, ctx), []string{"platform", "local", "up", "--yes"}, &output, &output)
+	err = runWithIOAsTestOperator(preparedCoreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--yes"}, &output, &output)
 	var missing *machine.Error
 	if !errors.As(err, &missing) || missing.Code != machine.ErrorRequiredSecretMissing {
 		t.Fatalf("non-TTY first up must fail closed for missing secret: %v\n%s", err, output.String())
@@ -655,7 +663,7 @@ func runGeneratedSecretDeliveryRegression(t *testing.T, ctx context.Context) {
 	if err := runWithIOAsTestOperator(ctx, []string{"app", "data", "secrets", "set", "API_TOKEN", "--file", secretPath}, &output, &output); err != nil {
 		t.Fatalf("supply required managed secret: %v\n%s", err, output.String())
 	}
-	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"platform", "local", "up", "--yes"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(preparedCoreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--yes"}, &output, &output); err != nil {
 		t.Fatalf("resume generated application: %v\n%s", err, output.String())
 	}
 	status, err := collectApplicationStatus(ctx, application.DefaultStore(), nil)
@@ -749,7 +757,7 @@ func TestGeneratedBootstrapConsentRetainsCurrentIntent(t *testing.T) {
 	t.Chdir(root)
 	ctx := machineNoninteractiveContext(testOperatorContext(t.Context()))
 	beforeInitialization := coreBootstrapFixtureConsent(t, ctx)
-	consent := generatedCoreBootstrapFixtureConsent(t, ctx)
+	consent := preparedCoreBootstrapFixtureConsent(t, ctx)
 	resolved, err := resolveApplication(ctx, application.Store{}, nil, "apply")
 	if err != nil {
 		t.Fatal(err)
@@ -775,7 +783,7 @@ func TestGeneratedBootstrapConsentRetainsCurrentIntent(t *testing.T) {
 // Ordinary up resolves deployment inputs before entering application apply.
 // A fixture must acknowledge the resulting owner/input state, not the proposal
 // that existed before this normal preparation. It never retries stale consent.
-func generatedCoreBootstrapFixtureConsent(t *testing.T, ctx context.Context) context.Context {
+func preparedCoreBootstrapFixtureConsent(t *testing.T, ctx context.Context) context.Context {
 	t.Helper()
 	if err := ensureRepositoryDeploymentInputsForUp(ctx, strings.NewReader(""), &bytes.Buffer{}, runtimeUpOptions{Yes: true}); err != nil {
 		t.Fatal(err)

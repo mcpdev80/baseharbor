@@ -110,7 +110,10 @@ func TestMultiInstanceComposeLifecycleInCI(t *testing.T) {
 				AllowedCapAdd:       allowedEntrypointCaps,
 			}
 			if os.Getenv("BASEHARBOR_TEST_RUNTIME") == "podman" {
-				requirements.AllowedEffectiveCaps = []string{"CHOWN", "DAC_READ_SEARCH", "FOWNER", "SETGID", "SETUID"}
+				// Rootless Podman reports a host-config delta and the full
+				// effective capability set separately.
+				requirements.AllowedCapAdd = []string{"DAC_READ_SEARCH"}
+				requirements.AllowedEffectiveCaps = allowedEntrypointCaps
 			}
 			if err := containersecurity.VerifyComposeService(ctx, project, want[i], requirements); err != nil {
 				t.Fatalf("%s runtime security: %v", want[i], err)
