@@ -1,8 +1,11 @@
 """Normal workflow dependencies gate PR completion without an Actions API."""
 import copy
 import importlib.util
+import os
 from pathlib import Path
 import re
+import subprocess
+import textwrap
 import unittest
 
 spec = importlib.util.spec_from_file_location('final', Path(__file__).with_name('pr-required-final.py'))
@@ -59,7 +62,27 @@ class FinalChecks(unittest.TestCase):
         draft = re.search(r'^  pr_draft_focused:.*\Z', workflow, re.M | re.S)
         self.assertIsNotNone(draft)
         self.assertIn('bash scripts/ci-workflow-policy.sh', draft.group(0))
-        self.assertIn('needs: [workflow_policy, main_release_prerelease]', workflow)
+        promotion = re.search(r'^  main_release_selected:.*?(?=^  [a-z_]+:)', workflow, re.M | re.S)
+        self.assertIsNotNone(promotion)
+        self.assertIn('needs: [workflow_policy, main_release_prerelease, main_release_recovery]',
+                      promotion.group(0))
+        check = textwrap.dedent(promotion.group(0).split('run: |', 1)[1])
+        for route, policy, qualified, recovered, passed in (
+            ('false', 'success', 'success', 'skipped', True),
+            ('false', 'success', 'skipped', 'success', False),
+            ('true', 'success', 'skipped', 'success', True),
+            ('true', 'success', 'skipped', 'skipped', False),
+            ('true', 'success', 'skipped', 'failure', False),
+            ('true', 'success', 'success', 'skipped', False),
+            ('true', 'failure', 'skipped', 'success', False),
+        ):
+            with self.subTest(route=route, policy=policy, qualified=qualified, recovered=recovered):
+                result = subprocess.run(
+                    ['bash', '-c', check],
+                    env=dict(os.environ, RECOVERY=route, POLICY=policy,
+                             QUALIFIED=qualified, RECOVERED=recovered),
+                    capture_output=True)
+                self.assertEqual(passed, result.returncode == 0)
 
     def test_required_missing_failed_cancelled_skipped(self):
         for name in final.BASE_JOBS:

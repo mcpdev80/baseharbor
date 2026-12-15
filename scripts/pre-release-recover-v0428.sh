@@ -30,7 +30,7 @@ test "$(git show "$tree_commit:docs/releases/$tag.demo-ref")" = "$demo"
 # Compare the entire tree so renames, additions and deletions outside recovery fail.
 changed="$(git diff --no-renames --name-only "$candidate" "$tree_commit" --)"
 test "$changed" = "$(printf '%s\n' .github/workflows/ci.yml .github/workflows/release.yml \
-  scripts/pre-release-recover-v0428.sh scripts/test_frozen_candidate_promotion.py)"
+  scripts/pre-release-recover-v0428.sh scripts/test_frozen_candidate_promotion.py scripts/test_pr_required_final.py)"
 
 gh api "repos/$repo/actions/runs/$run" |
   jq -e --arg repo "$repo" --arg candidate "$candidate" --arg base "$base" '

@@ -127,6 +127,7 @@ class Release0428Recovery(PromotionRepository):
     recovery_paths = (
         '.github/workflows/ci.yml', '.github/workflows/release.yml',
         'scripts/pre-release-recover-v0428.sh', 'scripts/test_frozen_candidate_promotion.py',
+        'scripts/test_pr_required_final.py',
     )
 
     def setUp(self):
