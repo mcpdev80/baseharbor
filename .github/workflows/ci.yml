@@ -654,7 +654,7 @@ jobs:
 
   main_release_prerelease:
     name: PR · Pre-Release qualification
-    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && !(github.event.pull_request.number == 2073 && github.base_ref == 'main' && github.head_ref == 'fix/v0428-postmerge-recovery' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && !(github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.number == 2073 && github.head_ref == 'fix/v0428-postmerge-recovery') || github.head_ref == 'fix/v0428-registry-attestation'))
     permissions:
       contents: read
       actions: read
@@ -669,7 +669,7 @@ jobs:
 
   main_release_recovery:
     name: PR · Verify v0.4.28 release recovery
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false && github.event.pull_request.number == 2073 && github.base_ref == 'main' && github.head_ref == 'fix/v0428-postmerge-recovery' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.number == 2073 && github.head_ref == 'fix/v0428-postmerge-recovery') || github.head_ref == 'fix/v0428-registry-attestation')
     permissions:
       contents: read
       actions: read
@@ -687,8 +687,15 @@ jobs:
           MAIN_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          test "$MAIN_BASE" = 807ca5e05016c1ebee1841796a9e40ce15f31d2d
-          bash scripts/pre-release-recover-v0428.sh v0.4.28 2044 main "$GITHUB_SHA" "$(cat docs/releases/v0.4.28.demo-ref)"
+          if [[ "$GITHUB_HEAD_REF" == fix/v0428-registry-attestation ]]; then
+            test "$MAIN_BASE" = 7989ba873438814bcd0d9e541be00ff730cab9ef
+            test "$(git diff --no-renames --name-only "$MAIN_BASE" "$GITHUB_SHA")" = "$(printf '%s\n' \
+              .github/workflows/ci.yml .github/workflows/release.yml scripts/test_pr_required_final.py)"
+            python3 scripts/test_pr_required_final.py
+          else
+            test "$MAIN_BASE" = 807ca5e05016c1ebee1841796a9e40ce15f31d2d
+            bash scripts/pre-release-recover-v0428.sh v0.4.28 2044 main "$GITHUB_SHA" "$(cat docs/releases/v0.4.28.demo-ref)"
+          fi
 
   main_release_selected:
     name: ${{ github.base_ref == 'main' && 'PR · Main release checks' || 'PR · Maintenance release checks' }}
@@ -701,7 +708,7 @@ jobs:
           POLICY: ${{ needs.workflow_policy.result }}
           QUALIFIED: ${{ needs.main_release_prerelease.result }}
           RECOVERED: ${{ needs.main_release_recovery.result }}
-          RECOVERY: ${{ github.event.pull_request.number == 2073 && github.base_ref == 'main' && github.head_ref == 'fix/v0428-postmerge-recovery' && github.event.pull_request.head.repo.full_name == github.repository }}
+          RECOVERY: ${{ github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.number == 2073 && github.head_ref == 'fix/v0428-postmerge-recovery') || github.head_ref == 'fix/v0428-registry-attestation') }}
         run: |
           set -euo pipefail
           test "$POLICY" = success

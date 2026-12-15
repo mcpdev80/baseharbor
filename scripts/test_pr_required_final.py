@@ -28,6 +28,51 @@ class FinalChecks(unittest.TestCase):
         self.needs = {name: {'result': 'success'} for name in final.BASE_JOBS}
         self.needs['pr_runtime_selected'] = {'result': 'skipped'}
 
+    def test_tag_publication_recovery_checks_exact_tag_and_workflow_delta(self):
+        workflow = (Path(__file__).resolve().parent.parent /
+                    '.github' / 'workflows' / 'release.yml').read_text()
+        start = workflow.index('        if [[ "$tag" == v0.4.28 ]]; then')
+        end = workflow.index('        # A squash promotion', start)
+        guard = textwrap.dedent(workflow[start:end])
+        tag_sha = '7989ba873438814bcd0d9e541be00ff730cab9ef'
+        tag_object = 'daa16cc07c46c8b5ff69bf1089f7cf979508204b'
+        test_git = textwrap.dedent(r"""
+            git() {
+              case "$*" in
+                "rev-parse v0.4.28^{tag}") echo "$TEST_TAG_OBJECT" ;;
+                "rev-parse source^") echo "$TEST_PARENT" ;;
+                "rev-parse source^{commit}") echo "$TEST_PARENT" ;;
+                "diff --no-renames --name-only "*) printf '%s\n' "$TEST_DELTA" ;;
+                *) return 2 ;;
+              esac
+            }
+        """)
+        defaults = {
+            'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REF': 'refs/heads/main',
+            'GITHUB_SHA': 'source', 'tag': 'v0.4.28', 'sha': tag_sha,
+            'TEST_TAG_OBJECT': tag_object, 'TEST_PARENT': tag_sha,
+            'TEST_DELTA': '\n'.join(('.github/workflows/ci.yml', '.github/workflows/release.yml',
+                                     'scripts/test_pr_required_final.py')),
+        }
+        for override, passed in (
+            ({}, True),
+            ({'GITHUB_EVENT_NAME': 'push', 'GITHUB_REF': 'refs/tags/v0.4.28'}, True),
+            ({'GITHUB_EVENT_NAME': 'push'}, False),
+            ({'GITHUB_REF': 'refs/heads/develop'}, False),
+            ({'TEST_TAG_OBJECT': 'f' * 40}, False),
+            ({'TEST_PARENT': 'f' * 40}, False),
+            ({'sha': 'f' * 40}, False),
+            ({'TEST_DELTA': 'internal/product.go'}, False),
+        ):
+            with self.subTest(override=override):
+                env = {**os.environ, **defaults, **override}
+                result = subprocess.run(['bash', '-ec', test_git + guard],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(passed, result.returncode == 0, result.stderr)
+        self.assertLess(workflow.index('uses: docker/login-action@'),
+                        workflow.index('    - name: Attest the runtime digest'))
+        self.assertIn('    - name: Verify the signed runtime attestation identity', workflow)
+
     def test_validation_only(self):
         self.assertEqual([], final.verify(self.plan, self.needs, head='a'*40, integration='b'*40))
 
