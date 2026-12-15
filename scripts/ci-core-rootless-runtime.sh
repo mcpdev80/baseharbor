@@ -115,7 +115,8 @@ EOF
     # prerequisite resolves through the host's System Docker: publish
     # DOCKER_HOST explicitly (the resolver honours DOCKER_HOST over any CLI
     # context) and keep DOCKER_CONTEXT neutral.
-    printf 'DOCKER_HOST=unix:///var/run/docker.sock\nDOCKER_CONTEXT=\n' >> "$GITHUB_ENV"
+    export DOCKER_HOST="unix:///var/run/docker.sock"
+    printf 'DOCKER_HOST=%s\nDOCKER_CONTEXT=\n' "$DOCKER_HOST" >> "$GITHUB_ENV"
     ;;
   *) echo "unsupported Core qualification runtime" >&2; exit 2 ;;
 esac

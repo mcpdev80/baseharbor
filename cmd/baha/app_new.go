@@ -33,7 +33,7 @@ func appNewCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "new",
 		Summary: "Create a new ecosystem-native application from a BaseHarbor contract",
-		Usage:   "baha app new [NAME] [--directory PARENT] [--stack go|nextjs|python|quarkus | --stack-profile NAME] [--emit-backstage --backstage-owner OWNER [--backstage-lifecycle LIFECYCLE]] [-e ENV|--environment ENV] [--http] [--sql] [--cache] [--key-value] [--document-db] [--queue] [--pubsub] [--stream] [--s3] [--secrets] [--require-secret NAME]... [--telemetry] [--all] [-o json|--output json]",
+		Usage:   "baha app setup new [NAME] [--directory PARENT] [--stack go|nextjs|python|quarkus | --stack-profile NAME] [--emit-backstage --backstage-owner OWNER [--backstage-lifecycle LIFECYCLE]] [-e ENV|--environment ENV] [--http] [--sql] [--cache] [--key-value] [--document-db] [--queue] [--pubsub] [--stream] [--s3] [--secrets] [--require-secret NAME]... [--telemetry] [--all] [-o json|--output json]",
 		Long:    "Creates a normal ecosystem-native source repository plus baseharbor.yaml. Without arguments, guided setup requires an interactive terminal. Explicit NAME, --directory PARENT and deterministic flags work non-interactively, including with --no-input; piped input is not interpreted as wizard consent. The parent directory must already exist. Development integration is authoring-time only: generated applications use standard ecosystem libraries and do not depend on a BaseHarbor application framework.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			if len(args) == 0 {
@@ -47,7 +47,7 @@ func appNewCommand() *cli.Command {
 				return err
 			}
 			if strings.TrimSpace(options.Name) == "" {
-				return usageError("application NAME is required for deterministic app new", "Use 'baha app new' interactively or pass a name explicitly.")
+				return usageError("application NAME is required for deterministic app new", "Use 'baha app setup new' interactively or pass a name explicitly.")
 			}
 			if !options.StackExplicit && strings.TrimSpace(options.StackProfile) == "" {
 				if stack, err := organizationDefaultStack(options.Environment); err != nil {
@@ -138,8 +138,8 @@ func appNewCommand() *cli.Command {
 // wizard and headless modes. Creation is not an init/apply receipt.
 func printAppNewNextSteps(out io.Writer, root string) {
 	fmt.Fprintf(out, "Next: cd %s\n", displayUserPath(root))
-	fmt.Fprintln(out, "Next: baha app init --quick")
-	fmt.Fprintln(out, "Next: baha up")
+	fmt.Fprintln(out, "Next: baha app setup init --quick")
+	fmt.Fprintln(out, "Next: baha app up")
 }
 
 func parseAppNewOptions(args []string) (appNewOptions, error) {
@@ -188,7 +188,7 @@ func parseAppNewOptions(args []string) (appNewOptions, error) {
 			}
 		case "--environment", "-e", "--directory", "--stack", "--stack-profile", "--require-secret", "--backstage-owner", "--backstage-lifecycle", "--output", "-o":
 			if i+1 >= len(args) {
-				return appNewOptions{}, usageError(arg+" requires a value", "Run 'baha app new --help' for usage.")
+				return appNewOptions{}, usageError(arg+" requires a value", "Run 'baha app setup new --help' for usage.")
 			}
 			i++
 			value := strings.TrimSpace(args[i])
@@ -222,10 +222,10 @@ func parseAppNewOptions(args []string) (appNewOptions, error) {
 			}
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return appNewOptions{}, usageError("unknown app new option "+arg, "Run 'baha app new --help' for usage.")
+				return appNewOptions{}, usageError("unknown app new option "+arg, "Run 'baha app setup new --help' for usage.")
 			}
 			if options.Name != "" {
-				return appNewOptions{}, usageError("baha app new accepts at most one application name", "Run 'baha app new --help' for usage.")
+				return appNewOptions{}, usageError("baha app setup new accepts at most one application name", "Run 'baha app setup new --help' for usage.")
 			}
 			options.Name = arg
 		}
@@ -299,7 +299,7 @@ func developmentAdapterID(stack string) (string, error) {
 		return "", err
 	}
 	if _, err := registry.Resolve(id); err != nil {
-		return "", usageError("development stack "+stack+" is not available", "Use 'baha stack list' to see registered stacks and profiles.")
+		return "", usageError("development stack "+stack+" is not available", "Use 'baha platform stack list' to see registered stacks and profiles.")
 	}
 	return id, nil
 }

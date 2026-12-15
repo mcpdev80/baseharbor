@@ -237,7 +237,7 @@ func (e *bahaMachineExecutor) executeHTTPApply(
 					CauseCode: "candidate_confirmation_required",
 					Message:   "Core requires explicit confirmation of this exact application source candidate.",
 					Details:   preview,
-					Next:      "Re-run baha app apply " + input.Name + " --environment " + input.Environment + " --confirm-candidate " + hash,
+					Next:      "Re-run baha app up " + input.Name + " --environment " + input.Environment + " --confirm-candidate " + hash,
 				}
 			}
 		}
@@ -254,7 +254,7 @@ func (e *bahaMachineExecutor) executeHTTPApply(
 			CauseCode:   "post_apply_status_not_ready",
 			Message:     "Application apply completed but the verified application status is not READY.",
 			Resource:    status.Application,
-			Remediation: "manual/admin action required",
+			Remediation: string(machine.RemediationOperatorReview),
 			Next:        "Run doctor and resolve degraded checks before retrying.",
 		}
 	}
@@ -297,7 +297,7 @@ func (e *bahaMachineExecutor) executeHTTPUpdate(
 			CauseCode:   "recovery_choice_required",
 			Message:     "Updating an application with durable managed state requires an explicit recovery choice.",
 			Resource:    resolved.Manifest.Name,
-			Remediation: "requires operator approval",
+			Remediation: string(machine.RemediationRequiresOperatorApproval),
 			Next:        "Provide backup_password_file or explicitly set no_backup=true.",
 		}
 	}
@@ -306,7 +306,7 @@ func (e *bahaMachineExecutor) executeHTTPUpdate(
 	// running the local update parser or attempting a Git fetch.
 	if _, err := inspectGitApplicationUpdate(ctx, resolved.repositoryRoot(), false); err != nil {
 		return nil, machine.Wrap(machine.ErrorUnsupported, err,
-			"Remote app update requires a Core-owned Git worktree. For uploaded Compose sources, submit a new verified source candidate with app apply.", false)
+			"Remote app update requires a Core-owned Git worktree. For uploaded Compose sources, submit a new verified source candidate with baha app up.", false)
 	}
 	// Name is an authenticated selector, not a positional option of the
 	// repository-local Git update command.
@@ -498,7 +498,7 @@ func (e *bahaMachineExecutor) executeHTTPDestroy(
 	}
 	args := machineApplicationArgs(input.Name, input.Environment)
 	args = append(args, "--yes")
-	args = append(args, "--full-reset")
+
 	reportHTTPProgress(report, "destroy", "Removing BaseHarbor-owned application resources.", 40)
 	if err := executeApplicationDestroyLifecycle(ctx, e.store, args, io.Discard, io.Discard); err != nil {
 		return nil, err

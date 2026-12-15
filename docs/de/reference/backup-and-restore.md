@@ -7,7 +7,7 @@ BaseHarbor behandelt Backup als eine verschlüsselte Anwendungswiederherstellung
 Aus einem Repository mit `baseharbor.yaml`, kann ein interaktives Terminal den geführten Fluss nutzen:
 
 ```bash
-baha app backup
+baha app data backup
 ```
 
 Vor der Mutation zeigt BaseHarbor die Anwendung/Umgebung, das Zielarchiv, langlebige PostgreSQL-Ressourcen, unabhängig davon, ob verwaltete Geheimnisse enthalten sind, und den temporären Snapshot-Effekt. Passworteintrag deaktiviert Terminal-Echo, erfordert eine Bestätigung, und setzt das Passwort nie in argv. Interaktive Kurzpasswort- oder Bestätigungsfehler werden wieder ausprobiert, anstatt sofort abzubrechen.
@@ -15,13 +15,13 @@ Vor der Mutation zeigt BaseHarbor die Anwendung/Umgebung, das Zielarchiv, langle
 Automatisierung hält den deterministischen Passwort-Datei-Pfad:
 
 ```bash
-baha app backup --password-file ./backup-password.txt
+baha app data backup --password-file ./backup-password.txt
 ```
 
 Wählen Sie bei Bedarf einen expliziten Ausgabepfad:
 
 ```bash
-baha app backup \
+baha app data backup \
   --password-file ./backup-password.txt \
   --output ./mailflow-production.bhbackup
 ```
@@ -37,7 +37,7 @@ Nach einer erfolgreichen Sicherung zeichnet BaseHarbor nicht-geheime Metadaten w
 Interaktive Wiederherstellung:
 
 ```bash
-baha app restore ./mailflow-production.bhbackup
+baha app data restore ./mailflow-production.bhbackup
 ```
 
 Das Archiv wird vor der destruktiven Mutation entschlüsselt und validiert. BaseHarbor zeigt dann die Anwendungsidentität/Umgebung, die Erstellungszeit des Archivs, die verwalteten Ressourcen und die Auswirkungen wiederherzustellen.
@@ -47,7 +47,7 @@ Achtung: Wiederherstellen kann neuere eigene Daten überschreiben. Der aktuelle 
 Automatisierung bleibt verfügbar mit:
 
 ```bash
-baha app restore ./mailflow-production.bhbackup \
+baha app data restore ./mailflow-production.bhbackup \
   --password-file ./backup-password.txt
 ```
 
@@ -70,7 +70,7 @@ Nicht interaktiv `--password-file` Automatisierung behält deterministisches Kom
 Automatisierung kann die eingegebenen Zustandsklassen explizit auswählen:
 
 ```bash
-baha app backup \
+baha app data backup \
   --include-state observability.logs \
   --exclude-state workload.storage \
   --password-file ./backup-password.txt

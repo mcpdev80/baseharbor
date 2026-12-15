@@ -3,6 +3,7 @@ package application
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
@@ -192,6 +193,7 @@ func validateRuntimePermissions(workload WorkloadConfig, permissions []RuntimePe
 	for _, service := range workloadComponentNames(workload) {
 		selectedServices[service] = struct{}{}
 	}
+	crossPermissionServices := map[string]RuntimePermission{}
 	for _, permission := range permissions {
 		spec, err := capability.ParseSpecificationID(capability.SpecificationID(strings.TrimSpace(permission.Capability)))
 		if err != nil {
@@ -219,6 +221,10 @@ func validateRuntimePermissions(workload WorkloadConfig, permissions []RuntimePe
 					return fmt.Errorf("runtime permission %q targets workload component %q which is not selected", canonical, service)
 				}
 			}
+			if grantedUnder, ok := crossPermissionServices[service]; ok {
+				return fmt.Errorf("runtime permission %q reuses workload component %q already granted under runtime permission %q; a service has a single unambiguous runtime permission", canonical, service, grantedUnder.Capability)
+			}
+			crossPermissionServices[service] = permission
 		}
 		if len(permission.Operations) == 0 {
 			return fmt.Errorf("runtime permission %q requires at least one operation", canonical)
@@ -427,6 +433,73 @@ func validateWorkloadComponentName(name string) error {
 	return nil
 }
 
+// joinSortedKeys returns the sorted, comma-joined keys of a string set so
+// ambiguous-instance diagnostics list the conflicting raw Compose keys in a
+// stable order.
+func joinSortedKeys(set map[string]struct{}) string {
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ", ")
+}
+
+// getOrInitSet returns the set registered under key in m, creating it if absent.
+// selectWorkloadServices indexes available compose keys by canonical id so a
+// single canonical form may only ever share one raw key.
+func getOrInitSet(m map[string]map[string]struct{}, key string) map[string]struct{} {
+	if _, ok := m[key]; !ok {
+		m[key] = make(map[string]struct{})
+	}
+	return m[key]
+}
+
+// resolveWorkloadServiceKey maps a requested logical workload ID to the single
+// raw Compose service key it names. A missing canonical form fails closed;
+// a canonical form shared by more than one raw key is ambiguous and fails
+// closed. The raw key is what override generation and runtime service
+// selection address, never the manifest's hyphen-presentation id.
+func resolveWorkloadServiceKey(service string, availableSet map[string]map[string]struct{}) (string, error) {
+	canonical := canonicalComposeServiceID(service)
+	rawKeys, known := availableSet[canonical]
+	if !known {
+		return "", fmt.Errorf("workload service %q is not present in the application Compose file", service)
+	}
+	if len(rawKeys) > 1 {
+		return "", fmt.Errorf("application Compose service %q names multiple ambiguous instances %s", canonical, joinSortedKeys(rawKeys))
+	}
+	for key := range rawKeys {
+		return key, nil
+	}
+	return "", fmt.Errorf("workload service %q is not present in the application Compose file", service)
+}
+
+// canonicalComposeServiceID maps a service identifier to its canonical logical
+// form so a manifest component ID (which stores hyphen-presentation identifiers
+// such as "vector-db") matches the raw Compose service key it names (such as
+// "vector_db"). It normalizes neither the Compose key nor the manifest ID in
+// place: callers keep passing the original identifiers; this only drives the
+// membership comparison. Underscores and other separators collapse to a single
+// dash and the result is lower-cased, mirroring the presentation/logical
+// separation already used when workload components are detected.
+func canonicalComposeServiceID(service string) string {
+	value := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(service), "_", "-"))
+	var b strings.Builder
+	lastDash := false
+	for _, r := range value {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			lastDash = false
+		case b.Len() > 0 && !lastDash:
+			b.WriteByte('-')
+			lastDash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
 func validateComposeServiceName(name string) error {
 	if name == "" || len(name) > 128 {
 		return fmt.Errorf("invalid workload component name %q", name)
@@ -505,11 +578,28 @@ func validateManagementUIPreferences(services Services) error {
 }
 
 func validateObservabilityUIPreference(m Manifest) error {
+	if m.Services.Perses && !m.Services.ObservabilityManagementUI {
+		// Fail closed: the Perses surface is only an optional realization of the
+		// observability management-ui surface. Selecting perses without enabling
+		// observability.management_ui is a dangling selection — there is no surface
+		// to realise, so the manifest is rejected rather than accepted with a
+		// silent nil (which would also drop the selection on serialization).
+		return errors.New("services.observability.perses requires services.observability.management_ui: perses is only an optional realization of the management-ui surface")
+	}
 	if !m.Services.ObservabilityManagementUI {
 		return nil
 	}
 	if !HasMetricsSources(m) {
 		return errors.New("services.observability.management_ui requires managed metrics because Prometheus is the current browser-capable observability surface")
+	}
+	if m.Services.Perses {
+		// Perses is an optional realization of this surface, not a new
+		// capability. Fail closed: a selected Perses surface must be provisioned
+		// with a pinned release, otherwise the surface is unsupported, never
+		// configured (never a false metrics/logs/traces declaration).
+		if err := capability.ValidatePersesRelease(capability.PersesDefaultRelease); err != nil {
+			return fmt.Errorf("services.perses requires a pinned Perses release (product version + image): %w", err)
+		}
 	}
 	return nil
 }

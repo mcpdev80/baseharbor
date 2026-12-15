@@ -1,41 +1,75 @@
 #!/usr/bin/env python3
-"""Select changed Go packages and in-repository dependents for inexpensive Draft checks."""
+"""Select affected Go packages and in-repository dependents."""
+import json
 from pathlib import Path
+import tempfile
 import subprocess
 import sys
 
 
-def select(changed_files, listing, module):
+def select(changed_files, listing, module, modules=(), all_go=False):
     package_rows = []
     all_packages = set()
     prefix = module + "/"
     for line in listing.splitlines():
         name, owner, deps = line.split("|", 2)
-        # `go list -test` includes synthetic executables and bracketed test variants.
-        # They are not valid package paths for `go test`.
-        if name.endswith(".test") or " [" in name:
+        # Include test dependency edges through the real package owner.
+        if name.endswith(".test") or (" [" in name and not owner):
             continue
         package = owner or name
         if package == module or package.startswith(prefix):
             all_packages.add(package)
             package_rows.append((package, set(deps.split())))
-    changed = set()
+    source, tests = set(), set()
     for file in changed_files:
         path = Path(file)
         directory = path.parent.as_posix()
-        changed.add(module if directory == "." else prefix + directory)
+        owners = tests if path.name.endswith("_test.go") else source
+        owners.add(module if directory == "." else prefix + directory)
+    changed = source | tests
     unknown = changed - all_packages
     if unknown:
         raise ValueError("changed Go package not discoverable: " + ", ".join(sorted(unknown)))
     affected = {package for package, deps in package_rows
-                if package in changed or not deps.isdisjoint(changed)}
+                if all_go or package in changed or not deps.isdisjoint(source)
+                or any(dep == mod or dep.startswith(mod + "/") for dep in deps for mod in modules)}
     return sorted({"." if package == module else "./" + package[len(prefix):]
                    for package in affected})
 
 
+def go_mod_json(path):
+    return json.loads(subprocess.check_output(["go", "mod", "edit", "-json", str(path)]))
+
+
+def dependency_changes(base):
+    old_data = subprocess.check_output(["git", "show", base + ":go.mod"])
+    with tempfile.TemporaryDirectory(prefix="baseharbor-go-mod-") as folder:
+        previous = Path(folder) / "go.mod"
+        previous.write_bytes(old_data)
+        old, new = go_mod_json(previous), go_mod_json("go.mod")
+    graph_fields = {"Require", "Replace", "Exclude"}
+    global_change = any(old.get(k) != new.get(k) for k in (old.keys() | new.keys()) - graph_fields)
+    modules = set()
+    for key in graph_fields:
+        def paths(doc):
+            return {(row.get("Old") or row)["Path"]: row for row in doc.get(key) or []}
+        previous, current = paths(old), paths(new)
+        modules.update(key for key in previous.keys() | current.keys()
+                       if previous.get(key) != current.get(key))
+    sum_diff = subprocess.check_output(["git", "diff", "--unified=0", base, "HEAD", "--", "go.sum"],
+                                       text=True)
+    for line in sum_diff.splitlines():
+        if line[:1] in ("+", "-") and not line.startswith(("+++", "---")) and len(line[1:].split()) == 3:
+            modules.add(line[1:].split()[0])
+    return modules, global_change
+
+
 def main():
-    paths = sys.argv[1:]
-    if not paths:
+    args = sys.argv[1:]
+    base = None
+    if len(args) >= 2 and args[0] == "--base":
+        base, args = args[1], args[2:]
+    if not args:
         return
     module_line = next((line for line in Path("go.mod").read_text().splitlines()
                         if line.startswith("module ")), None)
@@ -46,15 +80,22 @@ def main():
         ["go", "list", "-test", "-f",
          '{{.ImportPath}}|{{.ForTest}}|{{join .Deps " "}}', "./..."],
         capture_output=True, text=True, check=True)
-    packages = select(paths, result.stdout, module)
-    if not packages:
+    paths = [path for path in args if path.endswith(".go")]
+    modules, all_go = ((), False)
+    if len(paths) != len(args):
+        if not base:
+            raise ValueError("dependency selection requires the verified comparison commit")
+        modules, all_go = dependency_changes(base)
+    packages = select(paths, result.stdout, module, modules, all_go)
+    if not packages and paths:
         raise ValueError("no affected Go packages; refusing false green")
-    print("\n".join(packages))
+    if packages:
+        print("\n".join(packages))
 
 
 if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        print(f"Draft Go package selection failed: {error}", file=sys.stderr)
+        print(f"Affected Go package selection failed: {error}", file=sys.stderr)
         sys.exit(1)

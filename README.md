@@ -61,9 +61,9 @@ BaseHarbor works deterministically without AI. Use it directly, or let an agent
 use the same structured operations through JSON and MCP.
 
 ```bash
-baha init
-baha up
-baha status
+baha app setup init
+baha app up
+baha app status
 ```
 
 
@@ -71,7 +71,7 @@ baha status
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mcpdev80/baseharbor/main/scripts/install.sh | bash
-baha version
+baha system version
 ```
 
 ## Learn more

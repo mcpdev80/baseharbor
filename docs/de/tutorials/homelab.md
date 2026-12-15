@@ -15,8 +15,8 @@ BaseHarbor installieren:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mcpdev80/baseharbor/main/scripts/install.sh | bash
-baha up --control-plane-only
-baha status
+baha platform local up
+baha platform local status
 ```
 
 Damit läuft der Core: PostgreSQL, OpenBao und Keycloak.
@@ -31,13 +31,13 @@ Prüfen:
 
 ```bash
 baha target list
-baha status
+baha platform local status
 ```
 
 Für KI/MCP:
 
 ```bash
-baha mcp serve
+baha system mcp serve
 ```
 
 ## 3. Remote-Podman-VM
@@ -49,7 +49,7 @@ Den Connector am Core einschreiben und mit Core-Adresse und Target-Identität st
 Target im Core anlegen:
 
 ```bash
-baha target create app-node-01 \
+baha target new app-node-01 \
   --runtime-provider podman \
   --access node-01 \
   --access-provider baseharbor-node-connector \

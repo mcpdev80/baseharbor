@@ -12,7 +12,7 @@ class PRUnitDatabaseRouteTests(unittest.TestCase):
         self.assertIn("go-unit-tests) bash scripts/pr-unit-database.sh ;;", workflow)
         self.assertEqual(3, workflow.count("bash scripts/pr-unit-database.sh"))
         self.assertIn("pr_unit_shards:", workflow)
-        self.assertIn("main_release_go_shards:", workflow)
+        self.assertIn("pr_affected_go:", workflow)
         self.assertIn("unit_scope:", workflow)
         self.assertIn("cli-0', 'cli-1', 'cli-2', 'cli-3", workflow)
         self.assertIn("Require complete selected Go shard coverage", workflow)
@@ -41,6 +41,16 @@ class PRUnitDatabaseRouteTests(unittest.TestCase):
             'TestNodeAuthorityRejectsIndependentCustomCA',
         ):
             self.assertNotIn(duplicate, fixture)
+
+    def test_release_source_job_provisions_shells_and_keeps_test_and_vet(self):
+        workflow = (ROOT / '.github/workflows/pre-release.yml').read_text()
+        job = workflow.split('  source_tests:\n', 1)[1].split('  source_docs:\n', 1)[0]
+        self.assertLess(job.index('sudo apt-get install -y zsh fish'),
+                        job.index('bash scripts/pr-unit-database.sh changed-paths'))
+        fixture = (ROOT / 'scripts/pr-unit-database.sh').read_text()
+        release_case = fixture.split('  changed-paths)\n', 1)[1].split('    ;;', 1)[0]
+        self.assertIn('go test -p 1 "${packages[@]}" -count=1 -timeout 15m', release_case)
+        self.assertIn('go vet "${packages[@]}"', release_case)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/devaccess"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -16,7 +17,7 @@ func TestNewPlatformToolsDenyManagedOperationsBeforeRuntimeOrInput(t *testing.T)
 	configureTestTarget(t)
 	manifest := workspaceMutationFixture(t, "prod")
 	t.Chdir(filepath.Dir(manifest))
-	session := workspaceMutationClient(t)
+	session := workspaceMutationClientUnauthenticated(t)
 	for _, id := range []string{"control-plane.status", "control-plane.doctor", "control-plane.up", "control-plane.stop", "control-plane.repair", "control-plane.destroy", "installation.destroy", "openbao.status", "openbao.bootstrap", "openbao.unseal", "openbao.rotate", "dev.domain", "dev.credentials", "trust.status", "trust.export", "trust.install", "release.check"} {
 		arguments := map[string]any{}
 		switch id {
@@ -29,7 +30,11 @@ func TestNewPlatformToolsDenyManagedOperationsBeforeRuntimeOrInput(t *testing.T)
 		case "trust.export":
 			arguments["path"] = filepath.Join(t.TempDir(), "public-ca")
 		}
-		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor." + id, Arguments: arguments})
+		operation, ok := machine.OperationByID(id)
+		if !ok || operation.MCPTool == "" {
+			t.Fatalf("missing public MCP tool for %s", id)
+		}
+		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: operation.MCPTool, Arguments: arguments})
 		if err != nil || !result.IsError {
 			t.Fatalf("%s not denied: %#v %v", id, result, err)
 		}
@@ -45,7 +50,11 @@ func TestPlatformDestructionAndHostTrustNeedApprovalBeforeRuntime(t *testing.T) 
 	t.Chdir(t.TempDir())
 	session := workspaceMutationClient(t)
 	for _, id := range []string{"control-plane.destroy", "installation.destroy", "trust.install"} {
-		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor." + id, Arguments: map[string]any{"approval": false}})
+		operation, ok := machine.OperationByID(id)
+		if !ok || operation.MCPTool == "" {
+			t.Fatalf("missing public MCP tool for %s", id)
+		}
+		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: operation.MCPTool, Arguments: map[string]any{"approval": false}})
 		if err != nil || !result.IsError {
 			t.Fatalf("%s accepted without approval", id)
 		}
@@ -66,7 +75,7 @@ func TestDevelopmentCredentialsMCPNeverReturnsProtectedValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.dev.credentials", Arguments: map[string]any{"username": "developer", "password_file": protected}})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.system.credentials", Arguments: map[string]any{"username": "developer", "password_file": protected}})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP development configuration failed: %#v %v", result, err)
 	}
@@ -78,7 +87,7 @@ func TestDevelopmentCredentialsMCPNeverReturnsProtectedValue(t *testing.T) {
 	if err != nil || stored.Username != "developer" || stored.Password != "NEVER_EXPOSE_DEVELOPMENT_PASSWORD" {
 		t.Fatalf("credential authority changed input: %v", err)
 	}
-	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.dev.credentials", Arguments: map[string]any{"reset": true}})
+	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.system.credentials", Arguments: map[string]any{"reset": true}})
 	if err != nil || result.IsError {
 		t.Fatal("credential reset failed")
 	}

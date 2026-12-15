@@ -30,14 +30,14 @@ func devCommand() *cli.Command {
 			{
 				Name:    "credentials",
 				Summary: "Show or rotate the target-scoped development management login",
-				Usage:   "baha dev credentials [--reset] [--username USER] [--password-file FILE]",
+				Usage:   "baha system credentials [--reset] [--username USER] [--password-file FILE]",
 				Long:    "Shows the explicit local development management login for the effective Target. The secret is revealed only by this command and is never included in status, plan, doctor, evidence or application manifests. --reset generates a new strong password. --password-file installs an explicit password from an owner-only file.",
 				Run:     devCredentialsCommand,
 			},
 			{
 				Name:    "domain",
 				Summary: "Show or configure the target-scoped development domain",
-				Usage:   "baha dev domain [DOMAIN]",
+				Usage:   "baha system domain [DOMAIN]",
 				Long:    "Shows the development domain used to derive canonical local application and management URLs. Supplying DOMAIN updates the target-wide value; application manifests are not modified.",
 				Run:     devDomainCommand,
 			},
@@ -52,7 +52,7 @@ func devDomainCommand(ctx context.Context, args []string, out, errOut io.Writer)
 	}
 	args = filtered
 	if len(args) > 1 {
-		return usageError("baha dev domain accepts at most one domain", "Run 'baha dev domain --help' for usage.")
+		return usageError("baha system domain accepts at most one domain", "Run 'baha system domain --help' for usage.")
 	}
 	result, err := configureDevelopmentDomain(ctx, firstArgument(args))
 	if err != nil {
@@ -67,7 +67,7 @@ func devDomainCommand(ctx context.Context, args []string, out, errOut io.Writer)
 	fmt.Fprintf(out, "  Domain  %s\n", domain)
 	fmt.Fprintln(out, "  Scope   target / dev")
 	if len(args) == 1 {
-		fmt.Fprintln(out, "Run 'baha up' to reconcile canonical development routes.")
+		fmt.Fprintln(out, "Run 'baha app up' to reconcile canonical development routes.")
 	}
 	return nil
 }
@@ -87,7 +87,7 @@ func devCredentialsCommand(ctx context.Context, args []string, out, errOut io.Wr
 			reset = true
 		case "--username", "--password-file":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return usageError(args[i]+" requires a value", "Run 'baha dev credentials --help' for usage.")
+				return usageError(args[i]+" requires a value", "Run 'baha system credentials --help' for usage.")
 			}
 			value := strings.TrimSpace(args[i+1])
 			i++
@@ -97,7 +97,7 @@ func devCredentialsCommand(ctx context.Context, args []string, out, errOut io.Wr
 				passwordFile = value
 			}
 		default:
-			return unknownOptionUsage("baha dev credentials", args[i], "--reset", "--username", "--password-file")
+			return unknownOptionUsage("baha system credentials", args[i], "--reset", "--username", "--password-file")
 		}
 	}
 
@@ -105,21 +105,38 @@ func devCredentialsCommand(ctx context.Context, args []string, out, errOut io.Wr
 	if err != nil {
 		return err
 	}
+	return writeDeveloperCredentials(out, format, credentials.Username, targetName, []byte(credentials.Password), reset, username != "", passwordFile != "")
+}
+
+// writeDeveloperCredentials owns the command's mutable render copy. The
+// explicit human reveal writes this exact byte slice to the output writer;
+// JSON deliberately omits it. The source Credentials.Password string and any
+// other copies are outside the clearing guarantee.
+func writeDeveloperCredentials(out io.Writer, format cliOutputFormat, username, targetName string, password []byte, reset, usernameChanged, passwordFileSet bool) error {
+	defer zeroBytes(password)
 	if format == outputJSON {
 		path, err := devaccess.Path(targetName, "dev")
 		if err != nil {
 			return err
 		}
-		return writeJSON(out, map[string]any{"target": targetName, "environment": "dev", "username": credentials.Username, "protected_file": path})
+		return writeJSON(out, map[string]any{"target": targetName, "environment": "dev", "username": username, "protected_file": path})
 	}
-	fmt.Fprintf(out, "Developer management access\n")
-	fmt.Fprintf(out, "  Target    %s\n", targetName)
-	fmt.Fprintf(out, "  Scope     dev\n")
-	fmt.Fprintf(out, "  Username  %s\n", credentials.Username)
-	fmt.Fprintf(out, "  Password  %s\n", credentials.Password)
-	fmt.Fprintln(out, "\nThis explicit command reveals the secret. Normal BaseHarbor status, plans and evidence never do.")
-	if reset || passwordFile != "" || username != "" {
-		fmt.Fprintln(out, "Run 'baha up' to reconcile the updated login into selected development management UIs.")
+	if _, err := fmt.Fprint(out, "Developer management access\n"); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "  Target    %s\n  Scope     dev\n  Username  %s\n  Password  ", targetName, username); err != nil {
+		return err
+	}
+	if _, err := out.Write(password); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprint(out, "\n\nThis explicit command reveals the secret. Normal BaseHarbor status, plans and evidence never do.\n"); err != nil {
+		return err
+	}
+	if reset || usernameChanged || passwordFileSet {
+		if _, err := fmt.Fprintln(out, "Run 'baha app up' to reconcile the updated login into selected development management UIs."); err != nil {
+			return err
+		}
 	}
 	return nil
 }

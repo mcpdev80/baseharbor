@@ -20,6 +20,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/orgconfig"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 )
 
 var (
@@ -54,22 +55,28 @@ func main() {
 		_ = os.Setenv("BASEHARBOR_RUNTIME_IMAGE", defaultRuntimeImage(version))
 	}
 
+	shared.SetWriterRelease(version)
 	err := runWithIO(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	if err == nil {
 		return
 	}
 	if errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "Interrupted.")
-		os.Exit(130)
+		os.Exit(cli.ResolveProcessExitCode(err))
 	}
 	if requestsJSONOutput(os.Args[1:]) && !cli.IsPresented(err) {
 		_ = writeJSON(os.Stderr, machine.ResultError(classifyMachineCLIError(err)))
-		os.Exit(cli.ExitCode(err))
+		os.Exit(cli.ResolveProcessExitCode(err))
 	}
 	formatCLIErrorVerbose(os.Stderr, err, hasVerboseArgument(os.Args[1:]))
-	os.Exit(cli.ExitCode(err))
+	os.Exit(cli.ResolveProcessExitCode(err))
 }
 
+// interruptibleProcessContext cancels the command on the first registered
+// signal. If the command returns from that cancellation, main maps
+// context.Canceled through cli.ResolveProcessExitCode to 130. If the command
+// does not return before the grace timer or another signal arrives, the handler
+// uses cli.ResolveSignalExitCode for that escalation path.
 func interruptibleProcessContext() (context.Context, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 2)
@@ -80,10 +87,7 @@ func interruptibleProcessContext() (context.Context, func()) {
 	go func() {
 		seen := false
 		for sig := range signals {
-			exitCode := 130
-			if sig == syscall.SIGTERM {
-				exitCode = 143
-			}
+			exitCode := cli.ResolveSignalExitCode(sig)
 			if !seen {
 				seen = true
 				cancel()
@@ -128,36 +132,58 @@ func run(args []string) error {
 
 func runWithIO(ctx context.Context, args []string, out, errOut io.Writer) error {
 	_ = includeInstalledORASOnPath()
-	filtered, opts, showVersion, target, err := extractGlobalOutputOptions(args)
+	filtered, opts, target, err := extractGlobalOutputOptions(args)
 	if err != nil {
 		return err
 	}
-	if showVersion {
-		if len(filtered) != 0 {
-			return usageError("--version cannot be combined with a command", "Run 'baha --version' by itself.")
-		}
-		fmt.Fprintf(out, "BaseHarbor %s\ncommit %s\nbuilt %s\n", version, commit, date)
-		return nil
-	}
+
 	ctx = withTargetOverride(ctx, target)
 	ctx = cli.WithOutputOptions(ctx, opts)
-	ctx = operatorauth.WithEnforcement(ctx)
+	ctx = operatorauth.WithEnforcementIfAbsent(ctx)
 	membershipProvider := newCLIOperatorMembershipProvider()
 	defer membershipProvider.Close()
 	ctx = operatorauth.WithMembershipProviderIfAbsent(ctx, membershipProvider)
+	root := rootCommand()
+	operationArgs := legacyCLIArguments(root, filtered)
+	ctx = withCIIntegrationOperator(ctx, operationArgs)
 	ctx = operatorauth.WithInteractive(ctx, os.Stdin, out, errOut)
-	ctx = localCLIProviderConsentContext(ctx, filtered)
+	ctx = localCLIProviderConsentContext(ctx, operationArgs)
 	ctx = withLocalInvocation(ctx, "cli")
-	if len(filtered) > 1 && filtered[0] == "app" {
-		ctx = localWorkloadScope(ctx, applicationBoundaryOperation(filtered[1]))
+	if operation := cliLocalWorkloadOperation(operationArgs); operation != "" {
+		ctx = localWorkloadScope(ctx, operation)
 	}
-	return rootCommand().Execute(ctx, filtered, out, errOut)
+	return root.Execute(ctx, filtered, out, errOut)
 }
 
-func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, bool, string, error) {
+func cliLocalWorkloadOperation(args []string) string {
+	if len(args) > 1 && args[0] == "app" {
+		return applicationBoundaryOperation(args[1])
+	}
+	// The root `plan` command is a read-only shorthand for `app plan`, and its
+	// authorization path must receive the same local-runtime scope.
+	if len(args) > 0 && args[0] == "plan" {
+		return "plan"
+	}
+	// The root `up` command is a deployment apply and must use the same
+	// invocation-local runtime grant as `app apply`.
+	if len(args) > 0 && args[0] == "up" {
+		return "apply"
+	}
+	// The root quick `init` authors portable source exactly like `baha app
+	// init --quick` (both persist the adoption through
+	// persistRepositoryApplication, machine operation app.adopt), so the
+	// invocation must carry the same local-workload scope; without it an
+	// isolated local Target is denied and asked for an OIDC operator. The
+	// interactive wizard form keeps its own operator-auth path untouched.
+	if len(args) > 0 && args[0] == "init" && (len(args) == 1 || quickAdoptionOnlyArguments(args[1:])) {
+		return "app.adopt"
+	}
+	return ""
+}
+
+func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, string, error) {
 	opts := cli.OutputOptions{}
 	filtered := make([]string, 0, len(args))
-	showVersion := false
 	target := ""
 	passthrough := false
 	for i := 0; i < len(args); i++ {
@@ -172,7 +198,7 @@ func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, boo
 			continue
 		}
 		switch arg {
-		case "-q", "--quiet", "--silent":
+		case "-q", "--quiet":
 			opts.Quiet = true
 		case "-v", "--verbose":
 			opts.Verbose = true
@@ -180,13 +206,11 @@ func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, boo
 			opts.NoColor = true
 		case "--plain":
 			opts.Plain = true
-		case "--no-input", "--non-interactive":
+		case "--no-input":
 			opts.NonInteractive = true
-		case "--version":
-			showVersion = true
-		case "--target":
+		case "-t", "--target":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return nil, opts, showVersion, target, usageError("--target requires NAME", "Example: baha --target docker-dev status")
+				return nil, opts, target, usageError("--target requires NAME", "Example: baha --target docker-dev app status")
 			}
 			i++
 			target = strings.TrimSpace(args[i])
@@ -194,7 +218,7 @@ func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, boo
 			if strings.HasPrefix(arg, "--target=") {
 				target = strings.TrimSpace(strings.TrimPrefix(arg, "--target="))
 				if target == "" {
-					return nil, opts, showVersion, target, usageError("--target requires NAME", "Example: baha --target=docker-dev status")
+					return nil, opts, target, usageError("--target requires NAME", "Example: baha --target=docker-dev app status")
 				}
 				continue
 			}
@@ -202,12 +226,12 @@ func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, boo
 		}
 	}
 	if opts.Quiet && opts.Verbose {
-		return nil, opts, showVersion, target, usageError("--quiet and --verbose cannot be used together", "Choose concise output or diagnostic output, not both.")
+		return nil, opts, target, usageError("--quiet and --verbose cannot be used together", "Choose concise output or diagnostic output, not both.")
 	}
 	if value := strings.TrimSpace(os.Getenv("BASEHARBOR_REDUCED_MOTION")); value != "" && value != "0" && !strings.EqualFold(value, "false") {
 		opts.ReducedMotion = true
 	}
-	return filtered, opts, showVersion, target, nil
+	return filtered, opts, target, nil
 }
 
 func formatCLIError(w io.Writer, err error) {
@@ -248,7 +272,7 @@ func formatCLIErrorVerbose(w io.Writer, err error, verbose bool) {
 	if errors.As(err, &usage) {
 		if strings.TrimSpace(usage.Hint) != "" {
 			fmt.Fprintln(w, "\nNext:")
-			fmt.Fprintf(w, "  %s\n", usage.Hint)
+			fmt.Fprintf(w, "  %s\n", strings.TrimSpace(usage.Hint))
 		}
 		return
 	}
@@ -283,8 +307,8 @@ func classifyMachineCLIError(err error) error {
 			Code:        machine.ErrorSourceMissing,
 			CauseCode:   "workspace_not_initialized",
 			Message:     "No workspace source model is configured for this application.",
-			Remediation: "initialize the application workspace source model",
-			Next:        "Run 'baha app workspace init --source ID=REPOSITORY --component NAME=ID' and retry.",
+			Remediation: string(machine.RemediationRequiresDeveloperInput),
+			Next:        "Run 'baha app source init --source ID=REPOSITORY --component NAME=ID' and retry.",
 			Cause:       err,
 		}
 	}
@@ -293,8 +317,8 @@ func classifyMachineCLIError(err error) error {
 			Code:        machine.ErrorSourceMissing,
 			CauseCode:   "workspace_source_missing",
 			Message:     err.Error(),
-			Remediation: "map the existing local repository/worktree for the declared source identity",
-			Next:        "Run 'baha app workspace map SOURCE PATH' and retry. BaseHarbor will not clone or mutate Git state in v0.4.18.",
+			Remediation: string(machine.RemediationRequiresDeveloperInput),
+			Next:        "Run 'baha app source map SOURCE PATH' and retry. BaseHarbor will not clone or mutate Git state in v0.4.18.",
 			Cause:       err,
 		}
 	}
@@ -312,7 +336,7 @@ func classifyMachineCLIError(err error) error {
 			Code:      machine.ErrorValidationFailed,
 			CauseCode: "organization_not_configured",
 			Message:   err.Error(),
-			Next:      "Run 'baha config organization set' and retry.",
+			Next:      "Run 'baha platform organization set' and retry.",
 			Cause:     err,
 		}
 	}
@@ -324,6 +348,14 @@ func classifyMachineCLIError(err error) error {
 			Next:      "Use one of the supported organization source kinds: oci, git, local or system.",
 			Cause:     err,
 		}
+	}
+	// The public-default policy sentinel is deliberately wrapped together with
+	// ErrSourceUnavailable by orgconfig. Resolve that specific policy first so
+	// the broader outage arm below cannot turn a configuration denial into a
+	// retryable provider failure. The central registry owns its canonical
+	// policy code and remediation.
+	if errors.Is(err, orgconfig.ErrOrgSourceRegistryDefault) {
+		return machine.Classify(err)
 	}
 	if errors.Is(err, orgconfig.ErrSourceUnavailable) {
 		return &machine.Error{
@@ -345,5 +377,17 @@ func classifyMachineCLIError(err error) error {
 	if errors.As(err, &machineErr) {
 		return classifyAppMachineError(machineErr)
 	}
-	return machine.Classify(err)
+	// The machine-command surface authenticates through the operatorauth
+	// session/authorization boundary (LoadSession, AuthorizeMachineOperation);
+	// their sentinel denials reach the CLI JSON surface only from these
+	// classified entry points. The registry in error_surface.go already maps
+	// them; error_surface_sentinel_test.go proves that reachability set.
+	classified := machine.Classify(err)
+	// Canonicalize operator-auth denials at the CLI/JSON/MCP boundary. Keeping
+	// this here preserves transport-specific guidance on machine HTTP routes.
+	if classified != nil && classified.Code == machine.ErrorAuthenticationFailed &&
+		classified.CauseCode == "operator_authentication_required" {
+		classified.Next = machine.CanonicalAuthenticationNext()
+	}
+	return classified
 }

@@ -22,7 +22,7 @@ func TestRepositoryUpRejectsAuthoredIdentityBeforeManagementInitialization(t *te
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	err := runWithIO(machineNoninteractiveContext(context.Background()), []string{"up", "--yes", "--skip-memory-preflight"}, &output, &output)
+	err := runWithIOAsTestOperator(machineNoninteractiveContext(context.Background()), []string{"app", "up", "--yes", "--skip-memory-preflight"}, &output, &output)
 	if err == nil || !strings.Contains(err.Error(), "app.id") {
 		t.Fatalf("authored identity did not fail before management bootstrap: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestRepositoryUpCoreOptionsCannotInitializeApplicationSource(t *testing.T) 
 		t.Fatal(err)
 	}
 	handled, err := routeRepositoryRuntimeUp(context.Background(), strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, runtimeUpOptions{Yes: true, HA: true})
-	if !handled || err == nil || !strings.Contains(err.Error(), "--control-plane-only") {
+	if !handled || err == nil || !strings.Contains(err.Error(), "baha platform local up") {
 		t.Fatalf("management option silently changed application scope: %v", err)
 	}
 	if _, err := os.Stat("baseharbor.yaml"); !errors.Is(err, os.ErrNotExist) {

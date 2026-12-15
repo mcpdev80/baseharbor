@@ -25,10 +25,18 @@ func workspaceMutationFixture(t *testing.T, environment string) string {
 }
 
 func workspaceMutationClient(t *testing.T) *mcp.ClientSession {
+	return workspaceMutationClientWithContext(t, testOperatorContext(context.Background()))
+}
+
+func workspaceMutationClientUnauthenticated(t *testing.T) *mcp.ClientSession {
+	return workspaceMutationClientWithContext(t, context.Background())
+}
+
+func workspaceMutationClientWithContext(t *testing.T, serverContext context.Context) *mcp.ClientSession {
 	t.Helper()
 	server := newMCPServer(application.DefaultStore())
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
+	serverSession, err := server.Connect(serverContext, serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +55,7 @@ func TestMCPWorkspaceInitAndMapShareCLIJSONOperations(t *testing.T) {
 	manifest := workspaceMutationFixture(t, "dev")
 	input := machineWorkspaceInitInput{Manifest: manifest, Sources: []development.SourceDefinition{{ID: "backend", Type: development.SourceRepository, Repository: "https://github.com/acme/api.git"}}, Components: []development.ComponentSource{{Component: "api", Source: "backend"}}}
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.workspace.init", Arguments: input})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.source.init", Arguments: input})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP init: %#v %v", result, err)
 	}
@@ -56,7 +64,7 @@ func TestMCPWorkspaceInitAndMapShareCLIJSONOperations(t *testing.T) {
 		t.Fatalf("model = %#v %v", model, err)
 	}
 	var cliOutput bytes.Buffer
-	err = appWorkspaceInitCommand().Run(context.Background(), []string{"--manifest", manifest, "--source", "backend=https://github.com/acme/api.git", "--component", "api=backend", "-o", "json"}, &cliOutput, &bytes.Buffer{})
+	err = appWorkspaceInitCommand().Run(testOperatorContext(context.Background()), []string{"--manifest", manifest, "--source", "backend=https://github.com/acme/api.git", "--component", "api=backend", "-o", "json"}, &cliOutput, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +76,7 @@ func TestMCPWorkspaceInitAndMapShareCLIJSONOperations(t *testing.T) {
 		t.Fatal("CLI JSON lacks source-model identity")
 	}
 	checkout := t.TempDir()
-	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.workspace.map", Arguments: machineWorkspaceMapInput{Manifest: manifest, Source: "backend", Path: checkout}})
+	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.source.map", Arguments: machineWorkspaceMapInput{Manifest: manifest, Source: "backend", Path: checkout}})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP map: %#v %v", result, err)
 	}
@@ -83,10 +91,10 @@ func TestMCPWorkspaceManagedDenialPrecedesMutation(t *testing.T) {
 	t.Setenv(operatorauth.EnvIssuer, "")
 	t.Setenv(operatorauth.EnvClientID, "")
 	manifest := workspaceMutationFixture(t, "prod")
-	session := workspaceMutationClient(t)
-	for _, tool := range []string{"baseharbor.workspace.init", "baseharbor.workspace.map"} {
+	session := workspaceMutationClientUnauthenticated(t)
+	for _, tool := range []string{"baseharbor.app.source.init", "baseharbor.app.source.map"} {
 		arguments := map[string]any{"manifest": manifest}
-		if tool == "baseharbor.workspace.init" {
+		if tool == "baseharbor.app.source.init" {
 			arguments["sources"] = []any{}
 			arguments["components"] = []any{}
 		} else {

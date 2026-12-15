@@ -15,6 +15,16 @@ spec.loader.exec_module(integration)
 
 
 class ContractCheckTests(unittest.TestCase):
+    def test_runtime_candidate_survives_skipped_optional_ancestors_but_requires_source(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        workflow = (root / '.github/workflows/pre-release.yml').read_text()
+        job = workflow.split('  runtime_candidate:\n', 1)[1].split('\n    runs-on:', 1)[0]
+        self.assertIn('always()', job)
+        self.assertIn('!cancelled()', job)
+        self.assertIn("needs.source.result == 'success'", job)
+        self.assertIn('heavy_docker_execute_count', job)
+        self.assertIn('heavy_podman_execute_count', job)
+
     def test_coreless_baseline_test_anchor_is_bound_to_both_runtime_executors(self):
         anchors = {
             'cmd/baha/app_backend_selective_runtime_test.go':
@@ -40,6 +50,7 @@ class ContractCheckTests(unittest.TestCase):
     def test_public_contracts_require_aggregate_provider_transport_authority(self):
         selections = integration.CHECKS['integration/static/public-contracts']
         self.assertIn(['./cmd/baha', '-run', '^TestExternalProviderRemoval'], selections)
+        self.assertIn(['./cmd/baha', '-run', '^TestHTTPExplicitRepositoryAttachmentUsesAuthorizedApplicationIdentity$'], selections)
         self.assertIn(['./internal/application', '-run', '^TestExternalRemoval'], selections)
 
     def test_candidate_label_cannot_qualify_changed_or_untracked_source(self):
@@ -118,6 +129,12 @@ class ContractCheckTests(unittest.TestCase):
                 self.assertEqual(os.environ['BASEHARBOR_SECRETS_LIFECYCLE_ACCEPTANCE'], '1')
                 self.assertEqual(os.environ['BASEHARBOR_RENOVATE_RECOVERY_ACCEPTANCE'], '1')
                 self.assertEqual(os.environ['BASEHARBOR_APP_STOP_ACCEPTANCE'], '1')
+                root = pathlib.Path(__file__).resolve().parents[1]
+                if integration.optional_coreless_test_command(
+                        'TestEnvironmentDestroyNativeLifecycle', root) is not None:
+                    self.assertEqual(os.environ['BASEHARBOR_ENV_DESTROY_ACCEPTANCE'], '1')
+                else:
+                    self.assertNotIn('BASEHARBOR_ENV_DESTROY_ACCEPTANCE', os.environ)
             with patch.dict(os.environ, {}, clear=True):
                 with self.assertRaises(ValueError):
                     integration.configure_runtime_environment(gate)
@@ -158,6 +175,13 @@ class ContractCheckTests(unittest.TestCase):
         }
         backend_source = pathlib.Path(__file__).resolve().parents[1] / 'cmd/baha/app_backend_selective_runtime_test.go'
         expected.add('TestSelectiveBackendCleanupPreservesRuntimeBaseline')
+        root = pathlib.Path(__file__).resolve().parents[1]
+        if integration.optional_coreless_test_command(
+                'TestEnvironmentDestroyNativeLifecycle', root) is not None:
+            expected.add('TestEnvironmentDestroyNativeLifecycle')
+        if integration.optional_coreless_test_command(
+                'TestApplicationCapabilityLifecycleFootprintShowDigestConsent', root) is not None:
+            expected.add('TestApplicationCapabilityLifecycleFootprintShowDigestConsent')
         for runtime in ['docker', 'podman']:
             gate = f'integration/{runtime}/coreless-lifecycle'
             integration.validate_coreless_shard_partition(gate)
@@ -174,6 +198,34 @@ class ContractCheckTests(unittest.TestCase):
             self.assertEqual(len(assigned), len(set(assigned)))
             self.assertEqual(set(assigned), expected)
 
+    def test_environment_destroy_is_added_to_native_gates_when_product_source_arrives(self):
+        test_name = 'TestEnvironmentDestroyNativeLifecycle'
+        expected = ['./cmd/baha', '-run', '^' + test_name + '$', '-timeout', '12m']
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            anchor = root / 'cmd/baha/app_backend_selective_runtime_test.go'
+            anchor.parent.mkdir(parents=True)
+            anchor.write_text(
+                'func TestSelectiveBackendCleanupPreservesRuntimeBaseline(t *testing.T) {}\n')
+            source = root / 'cmd/baha/env_destroy_integration_test.go'
+            source.write_text('func ' + test_name + '(t *testing.T) {}\n')
+            for runtime in ['docker', 'podman']:
+                gate = f'integration/{runtime}/coreless-lifecycle'
+                with patch.dict(os.environ, {'BASEHARBOR_TEST_RUNTIME': runtime}, clear=True):
+                    self.assertTrue(integration.configure_runtime_environment(gate, root))
+                    self.assertEqual(os.environ['BASEHARBOR_ENV_DESTROY_ACCEPTANCE'], '1')
+                assigned = []
+                for shard in integration.CORELESS_SHARD_NAMES:
+                    commands = integration.coreless_shard_checks(gate, shard, root)
+                    matching = [command for command in commands if command[2] == '^' + test_name + '$']
+                    if shard == 'application':
+                        self.assertEqual(matching, [expected])
+                    else:
+                        self.assertEqual(matching, [])
+                    assigned.extend(matching)
+                self.assertEqual(assigned, [expected])
+                integration.validate_coreless_shard_partition(gate, root)
+
     def test_registry_is_an_explicit_owned_resource_and_not_an_inventory_filter(self):
         root = pathlib.Path(__file__).resolve().parents[1]
         script = (root / 'scripts/ci-local-oci-registry.sh').read_text()
@@ -183,6 +235,23 @@ class ContractCheckTests(unittest.TestCase):
         runtime_tests = '\n'.join(path.read_text() for path in (root / 'cmd/baha').glob('*runtime_test.go'))
         self.assertNotIn('baseharbor.pre-release.registry', runtime_tests)
         self.assertIn('runtimeContainersNotInBaseline', runtime_tests)
+
+    def test_native_followups_republish_candidate_registry_after_runtime_reset(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        workflow = (root / '.github/workflows/pre-release-runtime-suite.yml').read_text()
+        publish = ('bash scripts/ci-local-oci-registry.sh publish '
+                   'localhost/baseharbor-runtime:pre-release '
+                   'localhost:5000/baseharbor-runtime:pre-release')
+        backup = workflow.split('if [ "$GATE" = backup-restore ]', 1)[1].split(
+            'if [ "$GATE" = lifecycle ]', 1)[0]
+        lifecycle = workflow.split('if [ "$GATE" = lifecycle ]', 1)[1].split(
+            'if [ "$GATE" = lifecycle ] && [ "$RUNTIME" = podman ]', 1)[0]
+        for section in (backup, lifecycle):
+            reset = section.index('bash scripts/ci-runtime-reset.sh "$RUNTIME"')
+            republish = section.index(publish)
+            test = section.index('go test')
+            self.assertLess(reset, republish)
+            self.assertLess(republish, test)
 
     def test_coreless_shard_catalog_rejects_unknown_or_misapplied_shards(self):
         with self.assertRaises(ValueError):
@@ -203,8 +272,12 @@ class ContractCheckTests(unittest.TestCase):
             shard = workflow.split(f'  {shard_id}:\n', 1)[1].split('\n  integration_coreless_', 1)[0]
             aggregate = workflow.split(f'  {aggregate_id}:\n', 1)[1].split('\n  integration_coreless_', 1)[0]
             self.assertIn('fail-fast: false', shard)
-            self.assertIn('shard: [foundation, identity-backend, application, core-capability]', shard)
-            self.assertIn('--shard "${{ matrix.shard }}"', shard)
+            matrix = 'include: $' + '{{ fromJSON(needs.source.outputs.coreless_' + runtime + ') }}'
+            self.assertIn(matrix, shard)
+            self.assertIn('PROFILE_SHARD: $' + '{{ matrix.scope }}', shard)
+            self.assertIn('PROFILE_TESTS: $' + '{{ matrix.tests }}', shard)
+            self.assertNotIn('shard: [foundation, identity-backend, application, core-capability]', shard)
+            self.assertIn('--shard "$PROFILE_SHARD" --tests "$PROFILE_TESTS"', shard)
             self.assertIn(f'needs: [source, {shard_id}]', aggregate)
             self.assertIn(f'needs.{shard_id}.result', aggregate)
             requirement = next(row for row in requirements['gates'] if row['id'] == gate)

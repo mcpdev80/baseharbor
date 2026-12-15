@@ -116,7 +116,7 @@ func TestAppEditMCPAppEditRunsRealProviderEditLifecycle(t *testing.T) {
 	}
 
 	// Wire the real MCP server so the edit is driven through the actual
-	// `baseharbor.app.edit` entry point instead of the CLI.
+	// `baseharbor.app.setup.edit` entry point instead of the CLI.
 	server := newMCPServer(application.DefaultStore())
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
@@ -132,7 +132,7 @@ func TestAppEditMCPAppEditRunsRealProviderEditLifecycle(t *testing.T) {
 	defer clientSession.Close()
 	session := clientSession
 
-	baselineResult, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.plan", Arguments: map[string]any{}})
+	baselineResult, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.plan", Arguments: map[string]any{}})
 	if err != nil || baselineResult == nil || baselineResult.IsError {
 		t.Fatalf("MCP plan baseline failed: %v", err)
 	}
@@ -360,7 +360,7 @@ func TestAppEditMCPNativeStateSnapshotDetectsMutationAndInspectionFailure(t *tes
 // The returned proposal crosses a real JSON boundary before it is ever reused.
 func appEditProposeThroughMCP(t *testing.T, session *mcp.ClientSession, ctx context.Context, target, app, instanceID string) appMachineDesiredResult {
 	t.Helper()
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.edit", Arguments: map[string]any{
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.setup.edit", Arguments: map[string]any{
 		"phase": "propose", "target": target, "name": app,
 		"desired": map[string]any{
 			"target":       target,
@@ -408,7 +408,7 @@ func applyThroughMCP(t *testing.T, session *mcp.ClientSession, ctx context.Conte
 	if err := json.Unmarshal(encoded, &arguments); err != nil {
 		t.Fatal(err)
 	}
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.edit", Arguments: arguments})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.setup.edit", Arguments: arguments})
 	if err != nil || result == nil {
 		t.Fatalf("real MCP app.edit apply transport failed: %v", err)
 	}
@@ -491,7 +491,7 @@ func appEditMCPNativeCorelessPrerequisites(t *testing.T) {
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeApplication))
 	resolved := corelessResolvedFixture(t)
 	resolved.Manifest = application.WithSQLInstances(appEditMCPNativeManifest(), "default")
-	ctx := machineNoninteractiveContext(context.Background())
+	ctx := machineNoninteractiveContext(testOperatorContext(context.Background()))
 	// Execute the actual production prerequisite and MCP authorization owners.
 	// Neither depends on a management installation for local development SQL.
 	if err := requireResolvedApplicationCore(ctx, resolved, strings.NewReader(""), io.Discard); err != nil {

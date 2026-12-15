@@ -72,7 +72,7 @@ The docs listener is separate from the mTLS runtime API and is published only on
 https://127.0.0.1:<allocated-port>/
 ~~~
 
-The port is allocated once per application and stored in owner-only BaseHarbor state. baha app apply, baha app up and baha app status report the URL.
+The port is allocated once per application and stored in owner-only BaseHarbor state. baha app up, baha app up and baha app status report the URL.
 
 The canonical contract remains spec/runtime-api/v1/openapi.yaml. Swagger UI assets are embedded in the BaseHarbor runtime image, so the developer docs do not require a public CDN.
 

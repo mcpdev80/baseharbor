@@ -25,13 +25,13 @@ func TestDoctorFixRequiresExplicitConsent(t *testing.T) {
 
 func TestDoctorCanonicalHelpAdvertisesConsent(t *testing.T) {
 	root := rootCommand()
-	for _, command := range root.Children {
-		if command.Name == "doctor" {
-			if !strings.Contains(command.Usage, "--fix --yes") {
-				t.Fatalf("doctor help does not advertise explicit consent: %s", command.Usage)
-			}
-			return
+	for _, platform := range []string{"local", "remote"} {
+		command := registeredCLICommand(root, []string{"platform", platform, "doctor"})
+		if command == nil {
+			t.Fatalf("canonical %s doctor command missing", platform)
+		}
+		if !strings.Contains(command.Usage, "--fix --yes") {
+			t.Fatalf("%s doctor help does not advertise explicit consent: %s", platform, command.Usage)
 		}
 	}
-	t.Fatal("canonical doctor command missing")
 }

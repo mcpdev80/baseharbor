@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -44,7 +45,7 @@ func performSelfUpdate(ctx context.Context, check selfUpdateCheck, opts selfUpda
 		return errors.New("refusing to install an older BaseHarbor release through self-update")
 	}
 	if check.Relation == "development-build" && opts.Version == "" {
-		return usageError("automatic self-update from a development build requires an explicit target version", "Use 'baha update --version VERSION' after reviewing the target release.")
+		return usageError("automatic self-update from a development build requires an explicit target version", "Use 'baha system update --version VERSION' after reviewing the target release.")
 	}
 	if check.Relation != "update-available" && check.Relation != "development-build" {
 		return fmt.Errorf("refusing self-update because installed/target version ordering is %q", check.Relation)
@@ -287,17 +288,57 @@ func extractBahaCandidate(archive []byte, dir string) (string, error) {
 }
 
 func verifyCandidateVersion(ctx context.Context, path, target string) error {
-	cmd := exec.CommandContext(ctx, path, "version")
-	output, err := cmd.CombinedOutput()
+	// Read the structured version so changes to the human banner do not affect
+	// verification. Keep stderr separate from the version report.
+	cmd := exec.CommandContext(ctx, path, "system", "version", "-o", "json")
+	output, err := cmd.Output()
 	if err != nil {
+		if detail, ok := err.(*exec.ExitError); ok {
+			return fmt.Errorf("run candidate version command: %w: %s", err, strings.TrimSpace(string(detail.Stderr)))
+		}
 		return fmt.Errorf("run candidate version command: %w", err)
 	}
-	line := strings.TrimSpace(string(output))
-	prefix := "baha " + normalizeReleaseVersion(target) + " "
-	if !strings.HasPrefix(line, prefix) {
-		return fmt.Errorf("candidate reports unexpected version %q; expected %s", line, normalizeReleaseVersion(target))
+	report, err := decodeCandidateVersionReport(output)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(report.Version) == "" {
+		return errors.New(`candidate version JSON output has no non-empty "version" field`)
+	}
+	candidateVersion := normalizeReleaseVersion(report.Version)
+	expected := normalizeReleaseVersion(target)
+	if candidateVersion != expected {
+		return fmt.Errorf("candidate reports version %q; expected %s", report.Version, expected)
 	}
 	return nil
+}
+
+// decodeCandidateVersionReport accepts exactly one JSON-object line and
+// ignores surrounding human-readable output.
+func decodeCandidateVersionReport(output []byte) (candidateVersionReport, error) {
+	var report candidateVersionReport
+	found := false
+	for _, line := range bytes.Split(output, []byte{'\n'}) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] != '{' {
+			continue
+		}
+		if found {
+			return candidateVersionReport{}, errors.New("candidate version output contains multiple JSON documents")
+		}
+		if err := json.Unmarshal(line, &report); err != nil {
+			return candidateVersionReport{}, fmt.Errorf("decode candidate version JSON output: %w", err)
+		}
+		found = true
+	}
+	if !found {
+		return candidateVersionReport{}, errors.New("candidate version output contains no machine-readable JSON document")
+	}
+	return report, nil
+}
+
+type candidateVersionReport struct {
+	Version string `json:"version"`
 }
 
 func replaceExecutableWithRecovery(executable, candidate, installed string) (string, error) {
@@ -378,13 +419,13 @@ func writeAtomicFile(path string, data []byte, mode os.FileMode) error {
 func verifySelfUpdateRuntime(ctx context.Context, executable, target string, controlPlaneExists, localApplicationExists bool, out, errOut io.Writer) error {
 	env := selfUpdateEnvironment(target)
 	if controlPlaneExists {
-		if err := runUpdatedBaha(ctx, executable, env, out, errOut, "status"); err != nil {
+		if err := runUpdatedBaha(ctx, executable, env, out, errOut, "app", "status"); err != nil {
 			return fmt.Errorf("verify existing BaseHarbor control plane: %w", err)
 		}
 		fmt.Fprintln(out, "[OK] control-plane     status verified with updated CLI")
 	}
 	if localApplicationExists {
-		if err := runUpdatedBaha(ctx, executable, env, out, errOut, "app", "apply"); err != nil {
+		if err := runUpdatedBaha(ctx, executable, env, out, errOut, "app", "up"); err != nil {
 			return fmt.Errorf("reconcile current application with updated runtime image %s: %w", defaultRuntimeImage(target), err)
 		}
 		fmt.Fprintf(out, "[OK] application       current repository reconciled with runtime image %s\n", defaultRuntimeImage(target))

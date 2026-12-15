@@ -2,7 +2,7 @@
 
 Die geheimen Operationen der BaseHarbor-Anwendung haben eine vertrauenswürdige Orchestrierungsgrenze:`internal/applicationsecret.Service`.
 
-Das `baha app secret` Befehle und der HTTP-Anwendung-geheime Handler verwenden diesen Dienst, anstatt unabhängige OpenBao-Workflows zu implementieren. Dies hält Validierung, Laufzeitauflösung, Provider-Zugriff, Timeouts und geheime Metadaten-Semantik an einem Ort.
+Das `baha app data secrets` Befehle und der HTTP-Anwendung-geheime Handler verwenden diesen Dienst, anstatt unabhängige OpenBao-Workflows zu implementieren. Dies hält Validierung, Laufzeitauflösung, Provider-Zugriff, Timeouts und geheime Metadaten-Semantik an einem Ort.
 
 ## HTTP-Vertrag
 

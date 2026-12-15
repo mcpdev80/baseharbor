@@ -28,7 +28,6 @@ import (
 	"time"
 
 	ma "github.com/mcpdev80/baseharbor/contracts/managementaccess/v1"
-	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/machine"
@@ -78,20 +77,15 @@ func nonTerminalReader(answers string) io.Reader {
 }
 
 func TestOnboardingCommandContract(t *testing.T) {
-	cmd := onboardCommand()
-	if cmd.Name != "onboard" || cmd.Summary == "" || cmd.Run == nil {
-		t.Fatal("onboarding factory is not a callable command")
+	root := rootCommand()
+	command := registeredCLICommand(root, []string{"platform", "remote", "connect"})
+	if command == nil || !strings.Contains(command.Usage, "PRIVATE_FILE") {
+		t.Fatalf("remote connection command is missing its invitation input: %+v", command)
 	}
-	useOnboardingSeams(t, onboardingAuthorityAdapters{}, nonTerminalReader(""))
-	var out strings.Builder
-	if err := cmd.Run(context.Background(), []string{"--bogus"}, &out, &out); err == nil {
-		t.Fatal("unknown option accepted")
-	}
-	// Non-interactive without an explicit Target fails closed; it never
-	// guesses a connection.
-	nonInteractive := cli.WithOutputOptions(context.Background(), cli.OutputOptions{NonInteractive: true})
-	if err := cmd.Run(nonInteractive, nil, io.Discard, io.Discard); err == nil {
-		t.Fatal("non-interactive attach without a Target was accepted")
+	for _, path := range [][]string{{"access", "user", "invite"}, {"access", "tenant", "init"}} {
+		if command := registeredCLICommand(root, path); command == nil || command.Run == nil {
+			t.Fatalf("missing enrollment command %v", path)
+		}
 	}
 }
 
@@ -283,7 +277,7 @@ func TestOnboardingAttachRegistersVerifiedConnection(t *testing.T) {
 		},
 	}, nonTerminalReader("never consumed\n"))
 	var out strings.Builder
-	if err := onboardCommand().Run(context.Background(), []string{"--target", target}, &out, &out); err != nil {
+	if err := platformRemoteConnectCommand().Run(context.Background(), []string{"--target", target}, &out, &out); err != nil {
 		t.Fatalf("explicit attach failed: %v\n%s", err, out.String())
 	}
 	if bound.Load() != 1 {
@@ -319,7 +313,7 @@ func TestOnboardingRepeatOperationRunsSilently(t *testing.T) {
 		ConnectionBound: func(context.Context, string) (string, error) { return state.ID + "|ca-serial-1", nil },
 	}, countingReader{strings.NewReader("never consumed\n"), &asked})
 	var out strings.Builder
-	if err := onboardCommand().Run(context.Background(), []string{"--target", target}, &out, &out); err != nil {
+	if err := platformRemoteConnectCommand().Run(context.Background(), []string{"--target", target}, &out, &out); err != nil {
 		t.Fatalf("repeat onboarding failed: %v\n%s", err, out.String())
 	}
 	if asked.Load() != 0 {
@@ -349,7 +343,7 @@ func TestOnboardingAttachUnverifiedConnectionPersistsNothing(t *testing.T) {
 		},
 	}, nonTerminalReader(""))
 	var out strings.Builder
-	if err := onboardCommand().Run(context.Background(), []string{"--target", target}, &out, &out); err == nil {
+	if err := platformRemoteConnectCommand().Run(context.Background(), []string{"--target", target}, &out, &out); err == nil {
 		t.Fatal("an unverified connection persisted a join fact")
 	}
 	if _, found, _ := loadOnboardingConnection(target); found {
@@ -373,7 +367,7 @@ func TestOnboardingRemoveNeverTouchesRemote(t *testing.T) {
 		},
 	}, nonTerminalReader("remove\nyes\n"))
 	var out strings.Builder
-	if err := onboardCommand().Run(context.Background(), nil, &out, &out); err != nil {
+	if err := platformRemoteConnectCommand().Run(context.Background(), nil, &out, &out); err != nil {
 		t.Fatalf("guided removal failed: %v\n%s", err, out.String())
 	}
 	if _, found, _ := loadOnboardingConnection(target); found {

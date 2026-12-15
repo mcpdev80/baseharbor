@@ -37,7 +37,7 @@ func appDoctorRepairCommand(store application.Store) *cli.Command {
 		Name:    "doctor",
 		Summary: "Diagnose and safely repair an application's runtime",
 		Usage:   "baha app doctor [NAME] [--fix --yes]",
-		Long:    "Runs the existing application doctor, including required-secret presence/usability checks, classifies failures using the same repair classes as root doctor, and with --fix only invokes the normal guarded app apply lifecycle when every remaining failure is safely repairable. External secrets, manifest or permission problems, and platform prerequisites remain fail-closed.",
+		Long:    "Runs the existing application doctor, including required-secret presence/usability checks, classifies failures using the same repair classes as platform diagnostics, and with --fix only invokes the normal guarded app up lifecycle when every remaining failure is safely repairable. External secrets, manifest or permission problems, and platform prerequisites remain fail-closed.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return executeApplicationRepairLifecycle(ctx, store, args, out, errOut)
 		},
@@ -48,7 +48,7 @@ func executeApplicationRepairLifecycle(ctx context.Context, store application.St
 	if target, err := effectiveTarget(ctx); err == nil && target.AccessProvider != "" && target.AccessProvider != "local" {
 		for _, arg := range args {
 			if arg == "--fix" || arg == "--yes" {
-				return usageError("remote application doctor is read-only", "Review the Core findings, then run 'baha app apply NAME' to reconcile through the normal remote lifecycle.")
+				return usageError("remote application doctor is read-only", "Review the Core findings, then run 'baha app up NAME' to reconcile through the normal remote lifecycle.")
 			}
 		}
 		return appDoctorCommand(store).Run(ctx, args, out, errOut)
@@ -140,8 +140,8 @@ func executeApplicationRepairLifecycle(ctx context.Context, store application.St
 			CauseCode:   "repair_verification_failed",
 			Message:     "Application repair completed but verification is still degraded.",
 			Resource:    after.Application,
-			Remediation: "manual/admin action required",
-			Next:        "Inspect baseharbor.doctor findings and resolve the remaining non-repairable condition.",
+			Remediation: string(machine.RemediationOperatorReview),
+			Next:        "Inspect baseharbor.app.doctor findings and resolve the remaining non-repairable condition.",
 		}
 	}
 	resolved, err := resolveApplication(ctx, store, nameArgs, "repair")
@@ -258,12 +258,12 @@ func classifyAppDoctorFinding(name, detail string, required map[string]struct {
 	switch name {
 	case "runtime state", "managed runtime definition", "running services", "repository workload", "postgres running", "postgres readiness", "valkey running", "valkey readiness", "runtime secret broker", "application runtime broker":
 		finding.Class = doctorAutoFixable
-		finding.Action = "reconverge the application through 'baha app apply'"
+		finding.Action = "reconverge the application through 'baha app up'"
 	case "workload security":
 		if strings.Contains(lowerDetail, "managed by baseharbor/openbao") ||
 			(strings.Contains(lowerDetail, "secret_key") && strings.Contains(lowerDetail, "required variable")) {
 			finding.Class = doctorAutoFixable
-			finding.Action = "reconverge BaseHarbor-managed workload secrets through 'baha app apply'"
+			finding.Action = "reconverge BaseHarbor-managed workload secrets through 'baha app up'"
 		}
 	case "required application secrets":
 		if strings.Contains(lowerDetail, "openbao") &&
@@ -287,20 +287,20 @@ func classifyAppDoctorFinding(name, detail string, required map[string]struct {
 		switch {
 		case hasNeedsInput:
 			finding.Class = doctorNeedsInput
-			finding.Action = "set each missing external secret with 'baha app secret set NAME --stdin'"
+			finding.Action = "set each missing external secret with 'baha app data secrets set NAME --stdin'"
 		case hasGeneratedMissing:
 			finding.Class = doctorAutoFixable
-			finding.Action = "generate declared application secrets through 'baha app apply'"
+			finding.Action = "generate declared application secrets through 'baha app up'"
 		default:
 			finding.Class = doctorNeedsInput
 			finding.Action = "inspect required-secret status and provide any missing value explicitly"
 		}
 	case "OpenBao application scope":
 		finding.Class = doctorAutoFixable
-		finding.Action = "reconverge the application OpenBao scope through 'baha app apply'"
+		finding.Action = "reconverge the application OpenBao scope through 'baha app up'"
 	case "OpenBao control-plane runtime":
 		finding.Class = doctorNeedsInput
-		finding.Action = "repair the BaseHarbor control plane first with 'baha doctor' or operator-held OpenBao recovery material"
+		finding.Action = "repair the BaseHarbor control plane first with the platform doctor command for your Core or operator-held OpenBao recovery material"
 	case "manifest", "supported desired services", "manifest permissions", "workload discovery", "runtime permissions", "runtime orchestration", "runtime configuration":
 		finding.Class = doctorManualAction
 	}

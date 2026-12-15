@@ -83,7 +83,7 @@ func TestAmbiguousTargetProducesTypedError(t *testing.T) {
 	if !strings.Contains(err.Error(), "a, b") {
 		t.Fatalf("expected sorted choices in ambiguity error, got: %v", err)
 	}
-	if !strings.Contains(typed.Next, "baha target activate NAME") || !strings.Contains(typed.Next, "BASEHARBOR_TARGET=NAME") {
+	if !strings.Contains(typed.Next, "baha context use NAME") || !strings.Contains(typed.Next, "BASEHARBOR_TARGET=NAME") {
 		t.Fatalf("expected concrete persisted and per-command selection paths: %#v", typed)
 	}
 }
@@ -130,12 +130,12 @@ func TestDeleteTargetBlocksAutomaticSelectionUntilExplicitChoice(t *testing.T) {
 	if err := writePersistedTarget("docker-test"); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := buildTargetDefinitionChangePlan(context.Background(), "docker-test", "")
+	plan, err := buildTargetDefinitionChangePlan(testOperatorContext(context.Background()), "docker-test", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	consent := application.ProviderChangeConsent{PlanID: plan.Scope.PlanID, First: true, Second: true}
-	if _, err := deleteTargetDefinition(withProviderChangeConsent(context.Background(), &consent), "docker-test"); err != nil {
+	if _, err := deleteTargetDefinition(withProviderChangeConsent(testOperatorContext(context.Background()), &consent), "docker-test"); err != nil {
 		t.Fatal(err)
 	}
 	selected, err := readPersistedTarget()

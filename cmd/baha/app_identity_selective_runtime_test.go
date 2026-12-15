@@ -69,7 +69,7 @@ func TestSelectiveIdentityRuntimeAddRemoveReAdd(t *testing.T) {
 	}
 	writeIntent(true)
 	var out bytes.Buffer
-	if err := runWithIO(ctx, []string{"app", "init", "--input", "tls_mode=local", "--yes", "--json"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--input", "tls_mode=local", "--yes", "--json"}, &out, &out); err != nil {
 		t.Fatalf("initialize authored ID-free workload: %v\n%s", err, out.String())
 	}
 	initialized, err := resolveApplication(ctx, application.Store{}, nil, "plan")
@@ -107,24 +107,7 @@ func TestSelectiveIdentityRuntimeAddRemoveReAdd(t *testing.T) {
 	var oauth *identityOAuthRuntimeSession
 	for phase, enabled := range []bool{true, false, true} {
 		writeIntent(enabled)
-		resolved, err := resolveApplication(ctx, application.Store{}, nil, "apply")
-		if err != nil {
-			t.Fatal(err)
-		}
-		plan, err := buildResolvedApplicationPlan(ctx, resolved)
-		if err != nil {
-			t.Fatal(err)
-		}
-		applyCtx, candidateDigest := withConfirmCandidateDigestForResolved(ctx, resolved)
-		if resolved.FromRepository && candidateDigest == "" {
-			t.Fatal("repository candidate has no verifiable confirmation digest")
-		}
-		if plan.ProviderPlan.Impact != nil {
-			impact := plan.ProviderPlan.Impact
-			applyCtx = withProviderChangeConsent(applyCtx, &application.ProviderChangeConsent{PlanID: impact.PlanID, First: true, Second: true})
-		}
-		out.Reset()
-		if err := runWithIO(applyCtx, []string{"app", "apply", "--skip-memory-preflight"}, &out, &out); err != nil {
+		if err := applyNativeFixtureWithConsent(ctx, &out, runWithIOAsTestOperator); err != nil {
 			// Keep the exact failing readiness checks in the bounded receipt.
 			if current, statusErr := resolveApplication(ctx, application.Store{}, nil, "status"); statusErr == nil {
 				status, _, inspectErr := collectResolvedApplicationStatus(ctx, current)
@@ -132,7 +115,7 @@ func TestSelectiveIdentityRuntimeAddRemoveReAdd(t *testing.T) {
 			}
 			t.Fatalf("Identity phase %d enabled=%t: %v\n%s", phase, enabled, err, out.String())
 		}
-		resolved, err = resolveApplication(ctx, application.Store{}, nil, "status")
+		resolved, err := resolveApplication(ctx, application.Store{}, nil, "status")
 		if err != nil {
 			t.Fatal(err)
 		}

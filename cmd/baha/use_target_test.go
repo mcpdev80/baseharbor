@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
@@ -64,48 +65,26 @@ func verifiedCoreForTarget(t *testing.T, name string) (coreinstallation.State, s
 }
 
 func TestUseTargetCommandRegistered(t *testing.T) {
-	root := rootCommand()
-	var found bool
-	for _, command := range root.Children {
-		if command.Name == "use" {
-			found = command.Run != nil
-			if command.Usage != "baha use [TARGET]" {
-				t.Fatalf("unexpected use contract: %q", command.Usage)
-			}
-			break
-		}
+	command := registeredCLICommand(rootCommand(), []string{"context", "use"})
+	if command == nil || command.Run == nil {
+		t.Fatal("baha context use is not registered")
 	}
-	if !found {
-		t.Fatal("baha use is not registered")
+	if command.Usage != "baha context use [--shell bash|zsh|fish] [TARGET]" {
+		t.Fatalf("unexpected use contract: %q", command.Usage)
 	}
 }
 
-func TestUseTargetPersistsSelectionAndRejectsUnknownTarget(t *testing.T) {
-	target := configureTestTarget(t)
-	// The shared fixture installs a genuine verified Core; materialize its
-	// Keycloak core issuer so the management connection verifies as live on the
-	// use/target path from the Core's real discovery issuer (disk), not a local
-	// base CA. materializeKeycloakCoreIssuerForTarget takes the plain target
-	// state root (deployment.TargetStateRoot).
-	stateRoot, err := deployment.TargetStateRoot(target.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	materializeKeycloakCoreIssuerForTarget(t, stateRoot, "https://identity.localhost:8443/realms/baseharbor")
+func TestContextUseEmitsSelectionWithoutPersistingIt(t *testing.T) {
+	target := configureTestTargetEmpty(t)
 	var out, errOut bytes.Buffer
-	command := useTargetCommand()
-	if err := command.Run(context.Background(), []string{target.Name}, &out, &errOut); err != nil {
+	ctx := context.Background()
+	if err := runContextUse(ctx, []string{"--shell", "bash", target.Name}, &out, &errOut); err != nil {
 		t.Fatal(err)
 	}
-	selected, err := readPersistedTarget()
-	if err != nil || selected != target.Name {
-		t.Fatalf("use did not persist target: %q %v", selected, err)
+	if !strings.Contains(out.String(), activationSnippet("bash", target.Name, contextShellVar)) {
+		t.Fatalf("context use did not emit the exact selection: %q", out.String())
 	}
-	if err := command.Run(context.Background(), []string{"not-configured"}, &out, &errOut); err == nil {
-		t.Fatal("unknown target accepted")
-	}
-	selected, err = readPersistedTarget()
-	if err != nil || selected != target.Name {
-		t.Fatal("rejected selection changed active target")
+	if selected, err := readPersistedTarget(); err != nil || selected != "" {
+		t.Fatalf("context use persisted a target: %q %v", selected, err)
 	}
 }

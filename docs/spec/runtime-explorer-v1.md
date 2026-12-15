@@ -117,7 +117,7 @@ Bounded v1 container operations are:
 - `restart`;
 - `exec`.
 
-The Machine Interface exposes `runtime.start`, `runtime.stop` and `runtime.restart` as separate authorized semantic operations. This keeps safety/policy metadata stable and prevents a generic operation string from changing meaning after authorization.
+The Machine Interface exposes `platform.runtime.start`, `platform.runtime.stop` and `platform.runtime.restart` as separate authorized semantic operations. This keeps safety/policy metadata stable and prevents a generic operation string from changing meaning after authorization.
 
 Exec requires an explicit command and uses the protected runtime exec stream boundary. It does not imply a host shell and is not exposed as a generic command passthrough.
 
@@ -142,7 +142,7 @@ service requires the existing Target/deployment consequence authority. Both
 `runtime.operate` and the individual machine operations accept
 `provider_change_consent` with the current displayed scope `plan_id`, `first`
 and `second` acknowledgements. Unknown cross-consumer, transient-data, access,
-renewal and recovery effects require **Achtung** and both acknowledgements;
+renewal and recovery effects require **Warning** and both acknowledgements;
 ordinary operation approval does not replace either stage. Changed native
 state, Target binding or recovery-owner bytes invalidate the prior plan.
 
@@ -162,7 +162,7 @@ The protected Machine HTTP API from the sibling HTTP contract may stream Runtime
 Metrics are represented through a provider-neutral handle when supported. Absence of runtime metrics is explicit and not synthesized.
 
 For an admitted remote Connector, Core advertises `resources.metrics` only when
-the live session advertises `runtime.metrics`. Core validates the selected Target,
+the live session advertises the metrics capability. Core validates the selected Target,
 provider and observed container before dispatch. A successful response includes
 an optional `sample` with `resource_id`, Core receipt time `observed_at`, and the
 native `cpu_percent`, `memory_usage` and `network_io` strings. Native units remain

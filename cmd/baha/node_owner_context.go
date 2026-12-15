@@ -23,7 +23,7 @@ func requestNodeOwnerTenant(ctx context.Context, coreTarget, environment, coreUR
 	}
 	session, err := operatorauth.LoadSession(coreTarget, environment)
 	if err != nil || !session.ValidAt(time.Now()) {
-		return "", machine.NewError(machine.ErrorAuthenticationFailed, "node enrollment requires a verified operator session", "Run the Core's first-owner onboarding or baha login, then retry.", false)
+		return "", machine.NewAuthenticationDenied("node enrollment requires a verified operator session")
 	}
 	client, err := nodeHTTPSClient(caFile)
 	if err != nil {
@@ -46,7 +46,7 @@ func requestNodeOwnerTenant(ctx context.Context, coreTarget, environment, coreUR
 	if resp.StatusCode != http.StatusOK {
 		return "", machine.NewError(machine.ErrorAuthenticationFailed,
 			fmt.Sprintf("Core refused verified operator tenant ownership (HTTP %d)", resp.StatusCode),
-			"Complete the Core first-owner OIDC setup and ensure exactly one authorized tenant membership.", false)
+			"Complete the Core first-owner OIDC setup and ensure exactly one authorized tenant membership, then "+machine.CanonicalAuthenticationNext(), false)
 	}
 	var owner struct {
 		ContractVersion string `json:"contract_version"`

@@ -27,7 +27,7 @@ func TestAppDestroyAlreadyAbsentUninitializedRepository(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := runWithIO(context.Background(), []string{"app", "destroy", "--yes"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "destroy", "--yes"}, &out, &out); err != nil {
 		t.Fatalf("destroy of an uninitialized, unregistered repository should be idempotent: %v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "Application already absent") || !strings.Contains(out.String(), "source files were kept") {
@@ -41,7 +41,7 @@ func TestAppDestroyAlreadyAbsentUninitializedRepository(t *testing.T) {
 	}
 }
 
-func TestAppDestroyAlreadyAbsentRetainsRepositoryIdentityWithoutNeverDeliveredProof(t *testing.T) {
+func TestAppDestroyRequiresNeverDeliveredProofForRetainedRepositoryIdentity(t *testing.T) {
 	target := configureTestTarget(t)
 	selection := minimalRepositorySelection(t)
 	owner := application.Store{Root: filepath.Join(selection.RepositoryRoot, ".baseharbor", "apps")}
@@ -53,11 +53,8 @@ func TestAppDestroyAlreadyAbsentRetainsRepositoryIdentityWithoutNeverDeliveredPr
 	t.Chdir(selection.RepositoryRoot)
 
 	var out bytes.Buffer
-	if err := runWithIO(context.Background(), []string{"app", "destroy", "--yes"}, &out, &out); err != nil {
-		t.Fatalf("destroy of a previously initialized but Target-absent repository should be idempotent without never-delivered proof: %v\n%s", err, out.String())
-	}
-	if !strings.Contains(out.String(), "Application already absent") || !strings.Contains(out.String(), "source files were kept") {
-		t.Fatalf("missing human-readable no-op result: %s", out.String())
+	if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "destroy", "--yes"}, &out, &out); err == nil {
+		t.Fatalf("retained application identity without never-delivered proof must fail closed: %s", out.String())
 	}
 	if _, found, err := deployment.FindDeployment(target.Name, initialized.ApplicationID, initialized.Environment); err != nil || found {
 		t.Fatalf("no-op created a Target deployment owner: found=%t err=%v", found, err)
@@ -73,7 +70,7 @@ func TestTopLevelDestroyKeepsInstallationScopeInsideRepository(t *testing.T) {
 	t.Chdir(selection.RepositoryRoot)
 
 	var out bytes.Buffer
-	err := runWithIO(context.Background(), []string{"destroy", "--invalid-test-option"}, &out, &out)
+	err := runWithIOAsTestOperator(context.Background(), []string{"platform", "destroy", "--invalid-test-option"}, &out, &out)
 	if err == nil || !strings.Contains(err.Error(), "unknown argument --invalid-test-option") {
 		t.Fatalf("top-level destroy was routed to an application command: err=%v output=%s", err, out.String())
 	}

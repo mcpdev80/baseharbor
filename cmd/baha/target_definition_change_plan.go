@@ -82,7 +82,7 @@ func buildTargetDefinitionChangePlan(ctx context.Context, name, recoveryFile str
 		return p, err
 	}
 	if tenant, scoped := tenancy.FromContext(ctx); scoped && (p.recovery.Definition.TenantID == "" || p.recovery.Definition.TenantID != tenant.TenantID) {
-		return p, &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "target_definition_tenant_owner_unverifiable", Message: "The original Target definition has no verified ownership for the requesting tenant."}
+		return p, &machine.Error{Code: machine.ErrorOwnershipAmbiguous, CauseCode: "target_definition_tenant_owner_unverifiable", Message: "The original Target definition has no verified ownership for the requesting tenant.", Next: "Re-run as the tenant that owns the original Target definition, or restore its protected ownership record; the change never proceeds on unverifiable ownership."}
 	}
 	selectionPath, err := targetSelectionPath()
 	if err != nil {
@@ -157,14 +157,14 @@ func buildTargetDefinitionChangePlan(ctx context.Context, name, recoveryFile str
 			message += " (" + strconv.Itoa(missing) + " with source repository unavailable)"
 		}
 		message += ": " + strings.Join(ids, ", ")
-		message += ". Until a supported per-record recovery exists (see 0427-173) or the source repository is restored, no supported command collects these individual ownerless records; keep the Target definition attached for operator recovery. The installation-wide 'baha destroy --all' selects owned runtime resources and skips unregistered deployment state, so it does not collect valid ownerless records; restore the Target and let 'baha app destroy' run normally."
+		message += ". Until a supported per-record recovery exists (see 0427-173) or the source repository is restored, no supported command collects these individual ownerless records; keep the Target definition attached for operator recovery. The installation-wide 'baha platform destroy' selects owned runtime resources and skips unregistered deployment state, so it does not collect valid ownerless records; restore the Target and let 'baha app setup destroy' run normally."
 		return p, &machine.Error{
 			Code:        machine.ErrorOwnershipAmbiguous,
 			CauseCode:   "target_definition_collectable_orphans",
 			Message:     message,
 			Resource:    name,
-			Next:        "Keep the Target definition attached: no supported command collects these individual ownerless records in this state. The authoritative Core installation owner of the Target must be restored (the one-installation-owner seam fails closed on an ownerless Target, so neither 'app destroy --uuid --yes' nor 'destroy --all' reaches the records) and, for the normal heal, the original source repository/manifest that owns each record must be available; once the Target owner and sources are restored, run 'baha app destroy' normally against the attached records. If the Core owner or source repository cannot be restored, there is no supported cleanup command and the records must stay attached for manual operator recovery.",
-			Remediation: "operator_review",
+			Next:        "Keep the Target definition attached: no supported command collects these individual ownerless records in this state. The authoritative Core installation owner of the Target must be restored (the one-installation-owner seam fails closed on an ownerless Target, so neither 'app destroy --uuid --yes' nor 'destroy --all' reaches the records) and, for the normal heal, the original source repository/manifest that owns each record must be available; once the Target owner and sources are restored, run 'baha app setup destroy' normally against the attached records. If the Core owner or source repository cannot be restored, there is no supported cleanup command and the records must stay attached for manual operator recovery.",
+			Remediation: string(machine.RemediationOperatorReview),
 			Cause:       deployment.ErrTargetDetachedWithOrphans,
 		}
 	}

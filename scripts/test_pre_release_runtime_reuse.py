@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from unittest import mock
 
@@ -14,6 +15,17 @@ spec = importlib.util.spec_from_file_location(
     "pre_release_runtime_reuse", Path(__file__).with_name("pre-release-runtime-reuse.py"))
 reuse = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reuse)
+
+
+planner_spec = importlib.util.spec_from_file_location(
+    "pr_gate_plan", Path(__file__).with_name("pr-gate-plan.py"))
+planner = importlib.util.module_from_spec(planner_spec)
+planner_spec.loader.exec_module(planner)
+
+coverage_spec = importlib.util.spec_from_file_location(
+    "pr_gate_coverage", Path(__file__).with_name("validate-pr-gate-coverage.py"))
+coverage_validator = importlib.util.module_from_spec(coverage_spec)
+coverage_spec.loader.exec_module(coverage_validator)
 
 
 NOW = "2026-11-15T12:00:00Z"
@@ -40,6 +52,71 @@ MANIFEST = {
 
 
 class RuntimeReuseTests(unittest.TestCase):
+    def test_v0428_qualification_keeps_all_selected_jobs_without_previous_runs(self):
+        gates = ("atomic/static/mcp,atomic/docker/lifecycle,atomic/podman/lifecycle,"
+                 "integration/docker/coreless-lifecycle,integration/podman/coreless-lifecycle")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "outputs"
+            args = ["pre-release-runtime-reuse.py", "--repo", "owner/project", "--run-id", "42",
+                    "--tag", "v0.4.28", "--candidate-sha", "a" * 40, "--demo-ref", "b" * 40,
+                    "--qualification", "true", "--qualification-base", "c" * 40,
+                    "--temp-dir", directory, "--output", str(output), "--only-gates", gates, "--token", "fixture",
+                    "--source-checks", '{"tests":"true"}']
+            with mock.patch("sys.argv", args), mock.patch.object(
+                    reuse, "request_json", side_effect=AssertionError("previous-run lookup")):
+                reuse.main()
+            outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(outputs["tests_required"], "true")
+        self.assertEqual(set(json.loads(outputs["integration"])), set(gates.split(",")[3:]))
+        for matrix, expected in (("static", "mcp"), ("light_docker", "lifecycle"),
+                                 ("light_podman", "lifecycle")):
+            row, = json.loads(outputs[matrix])
+            self.assertEqual(row["gate"], expected)
+            self.assertEqual(row["reuse_from"], "")
+            self.assertFalse(row["evidence_reuse"])
+            self.assertEqual(outputs[matrix + "_execute_count"], "1")
+
+    def test_candidate_check_requires_the_executor_for_each_gate_class(self):
+        root = Path(__file__).resolve().parent.parent
+        workflow = (root / ".github/workflows/pre-release-runtime-suite.yml").read_text()
+        integration = workflow.index("    - name: Run provider integration gate")
+        check = workflow.index("    - name: Require candidate gate execution")
+        self.assertLess(integration, check)
+        step = workflow[check:].split("\n    - name:", 1)[0]
+        script = textwrap.dedent(step.split("      run: |\n", 1)[1])
+        for gate_class in ("static", "runtime", "integration"):
+            for outcome in ("success", "skipped", "failure"):
+                with self.subTest(gate_class=gate_class, outcome=outcome):
+                    env = {"GATE_CLASS": gate_class, "REUSED_RUN": ""}
+                    for kind in ("static", "runtime", "integration"):
+                        self.assertIn(f"${{{{ steps.{kind}_gate.outcome }}}}", step)
+                        env[kind.upper() + "_GATE_OUTCOME"] = outcome if kind == gate_class else "skipped"
+                    result = subprocess.run(["bash", "-c", script], env=env, capture_output=True)
+                    self.assertEqual(result.returncode == 0, outcome == "success")
+                    if outcome == "success":
+                        env["REUSED_RUN"] = "42"
+                        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True)
+                        self.assertNotEqual(result.returncode, 0)
+
+    def test_candidate_provider_gate_rejects_a_skipped_required_test(self):
+        root = Path(__file__).resolve().parent.parent
+        workflow = (root / ".github/workflows/pre-release-runtime-suite.yml").read_text()
+        step = workflow.split("    - name: Run provider integration gate\n", 1)[1]
+        script = textwrap.dedent(step.split("\n    - name:", 1)[0].split("      run: |\n", 1)[1])
+        fake_go = """
+go() {
+    printf '%s\n' '--- PASS: TestRabbitMQRuntimeSemanticAcceptanceInCI (0.01s)' \
+        '--- PASS: TestRabbitMQManagementUIRuntimeAcceptanceInCI (0.01s)' \
+        "--- ${HA_OUTCOME}: TestRabbitMQHARuntimeFailoverAcceptanceInCI (0.01s)"
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            for outcome in ("PASS", "SKIP"):
+                with self.subTest(outcome=outcome):
+                    env = {"GATE": "rabbitmq-runtime", "RUNNER_TEMP": directory, "HA_OUTCOME": outcome}
+                    result = subprocess.run(["bash", "-c", fake_go + script], env=env, capture_output=True)
+                    self.assertEqual(result.returncode == 0, outcome == "PASS", result.stderr)
+
     def decide(self, **overrides):
         values = dict(
             job_ok=True, manifest=MANIFEST, run_id=123, tag="v0.4.27",
@@ -102,8 +179,10 @@ class RuntimeReuseTests(unittest.TestCase):
             {"event": "push", "head_branch": "release/v0.4.27-current"}, "v0.4.27"))
         self.assertFalse(reuse.run_event_eligible(
             {"event": "push", "head_branch": "release/v0.4.26-current"}, "v0.4.27"))
-        self.assertFalse(reuse.run_event_eligible(
+        self.assertTrue(reuse.run_event_eligible(
             {"event": "push", "head_branch": "release/v0.4.27"}, "v0.4.27"))
+        self.assertFalse(reuse.run_event_eligible(
+            {"event": "push", "head_branch": "release/v0.4.27"}, "v0.4.28"))
         self.assertFalse(reuse.run_event_eligible(
             {"event": "push", "head_branch": "release/develop-current"}, "develop"))
         self.assertTrue(reuse.run_event_eligible(
@@ -320,22 +399,32 @@ class RuntimeReuseTests(unittest.TestCase):
         self.assertIn(".github/workflows/pre-release.yml", impact["execution_inputs"])
         self.assertIn(".github/workflows/pre-release-runtime-suite.yml", impact["execution_inputs"])
         self.assertIn("scripts/pre-release-check-plan.py", impact["execution_inputs"])
+        self.assertIn("scripts/release-requirements.json", impact["execution_inputs"])
+        for path in ("scripts/ci-fast-check.sh", "scripts/test_pre_release_check_plan.py",
+                     "scripts/test_ci_v0427_gate_catalog.py"):
+            with self.subTest(path=path):
+                self.assertNotIn(path, impact["execution_inputs"])
+                self.assertNotIn(path, impact["core"])
         self.assertNotIn(".github/workflows/ci.yml", impact["execution_inputs"])
         self.assertNotIn("scripts/pre-release-runtime-impact.json", impact["execution_inputs"])
         self.assertNotIn("scripts/pre-release-runtime-reuse.py", impact["execution_inputs"])
         self.assertNotIn("workflow_inputs", impact)
 
-    def test_main_target_release_ci_uses_its_own_lane_and_requires_full_push_run(self):
+    def test_production_targets_require_exact_head_pre_release_qualification(self):
         root = Path(__file__).resolve().parent.parent
         ci = (root / ".github/workflows/ci.yml").read_text()
         prerelease = (root / ".github/workflows/pre-release.yml").read_text()
-        self.assertIn("name: PR · Main release source", ci)
-        self.assertIn("name: PR · Main release Go · ${{ matrix.shard }}", ci)
-        self.assertIn("github.base_ref == 'main'", ci)
-        self.assertIn("github.base_ref == 'develop'", ci)
-        self.assertIn(".event == \"push\" and .head_sha == $sha", ci)
-        self.assertIn("Greenfield · Docker + Podman · All built-in stacks", ci)
-        self.assertIn("- release/v*", prerelease)
+        qualification, _, final = ci.partition("  main_release_selected:")
+        qualification = qualification.split("  main_release_prerelease:", 1)[1]
+        final = final.split("  pr_plan:", 1)[0]
+        for target in ("github.base_ref == 'main'", "startsWith(github.base_ref, 'maintenance/v')"):
+            self.assertIn(target, qualification)
+            self.assertIn(target, final)
+        self.assertIn("uses: ./.github/workflows/pre-release.yml", qualification)
+        self.assertIn("qualify: true", qualification)
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", qualification)
+        self.assertIn("QUALIFIED: ${{ needs.main_release_prerelease.result }}", final)
+        self.assertIn('test "$QUALIFIED" = success', final)
         self.assertIn("ref: ${{ inputs.ref || github.sha }}", prerelease)
         self.assertIn("ONLY_GATES: ${{ inputs.only_gates }}", prerelease)
 
@@ -369,6 +458,88 @@ class RuntimeReuseTests(unittest.TestCase):
         self.assertFalse(self.decide(
             now="2026-11-22T12:00:01Z",
             current_run_created_at="2026-11-22T12:00:00Z"))
+
+
+class CoreRuntimeGateMapPairingTests(unittest.TestCase):
+    def test_native_test_gate_admission_matches_pre_release_impact(self):
+        impact = json.loads(Path(__file__).with_name("pre-release-runtime-impact.json").read_text())
+        for path, gates in planner.NATIVE_TEST_GATE_COMPONENTS.items():
+            with self.subTest(path=path):
+                self.assertEqual(set(gates), set(impact["core"][path]))
+
+    def test_native_test_source_components_have_exact_two_way_gate_admission(self):
+        coverage = json.loads(Path(__file__).with_name("pr-gate-coverage.json").read_text())
+        components = {row["path"]: row for row in coverage["components"]}
+
+        expected_by_path = {}
+        for path, gates in planner.NATIVE_TEST_GATE_COMPONENTS.items():
+            native_ids = set()
+            for gate in gates:
+                _, runtime, name = gate.split("/")
+                if gate.startswith("integration/"):
+                    name = "coreless-lifecycle"
+                native_ids.add(f"native/{runtime}/{name}")
+            expected_by_path[path] = native_ids
+
+        runtime_pair = {"native/docker/coreless-lifecycle",
+                        "native/podman/coreless-lifecycle"}
+        expected_by_path.update({
+            "cmd/baha/env_destroy_integration_test.go": {
+                "native/docker/environment-destroy", "native/podman/environment-destroy"},
+            "internal/runtime/service_stop.go": {"native/podman/service-stop"},
+            "internal/runtime/service_stop_test.go": {"native/podman/service-stop"},
+            "cmd/baha/app_backend_selective_runtime_test.go": runtime_pair,
+            "cmd/baha/app_application_backend_runtime_test.go": runtime_pair,
+            "cmd/baha/app_capability_runtime_test.go": runtime_pair,
+            "cmd/baha/app_https_selective_runtime_test.go": runtime_pair,
+            "cmd/baha/application_otlp_handoff_runtime_test.go": runtime_pair,
+        })
+
+        actual_by_path = {}
+        for path in expected_by_path:
+            with self.subTest(path=path):
+                self.assertIn(path, components)
+                component_id = components[path]["id"]
+                actual_by_path[path] = {
+                    check["id"] for check in coverage["native_checks"]
+                    if component_id in check.get("source_components", [])}
+                self.assertEqual(expected_by_path[path], actual_by_path[path])
+
+        intended_paths = set(expected_by_path)
+        native_owned_intended_paths = {
+            row["path"] for row in coverage["components"]
+            if row.get("path") in intended_paths
+            and any(row["id"] in check.get("source_components", [])
+                    for check in coverage["native_checks"])}
+        self.assertEqual(intended_paths, native_owned_intended_paths)
+
+    def test_native_gate_catalog_selects_runtime_checks_and_executor_cases(self):
+        coverage = json.loads(Path(__file__).with_name("pr-gate-coverage.json").read_text())
+        requirements = json.loads(Path(__file__).with_name("release-requirements.json").read_text())
+        self.assertEqual([], coverage_validator.validate(coverage, requirements))
+        expectations = {
+            "cmd/baha/ci_integration_operator_enabled.go": [
+                "native/docker/data-capabilities", "native/podman/data-capabilities"],
+            "cmd/baha/app_init_wizard_test.go": [
+                "native/docker/data-capabilities", "native/docker/guided",
+                "native/podman/data-capabilities", "native/podman/guided"],
+            "cmd/baha/runtime_integration_test_support_test.go": [
+                "native/docker/coreless-lifecycle", "native/docker/data-capabilities",
+                "native/docker/guided", "native/podman/coreless-lifecycle",
+                "native/podman/data-capabilities", "native/podman/guided"],
+            "cmd/baha/env_destroy_integration_test.go": [
+                "native/docker/environment-destroy", "native/podman/environment-destroy"],
+            "internal/runtime/service_stop_test.go": ["native/podman/service-stop"],
+        }
+        for path, expected in expectations.items():
+            with self.subTest(path=path):
+                self.assertEqual(expected, coverage_validator.resolve_native_checks([path], coverage))
+        executor = Path(__file__).with_name("ci-native-pr-gate.sh").read_text()
+        for gate in ("data-capabilities", "guided", "coreless-lifecycle", "environment-destroy"):
+            with self.subTest(gate=gate):
+                self.assertIn(f"native/docker/{gate}", executor)
+                self.assertIn(f"native/podman/{gate}", executor)
+        self.assertIn("native/podman/service-stop", executor)
 
 
 if __name__ == "__main__":

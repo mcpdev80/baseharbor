@@ -5,10 +5,10 @@ Backstage bleibt Portal, Repository-Veröffentlichung und Catalog-Layer. BaseHar
 Eine Scaffolder Custom Action kann strukturierte CLI-Ausgabe verwenden:
 
 ```bash
-baha app new catalog-api --stack go --all --emit-backstage --backstage-owner platform-team --output json
+baha app setup new catalog-api --stack go --all --emit-backstage --backstage-owner platform-team --output json
 ```
 
-Für MCP-fähige Integration wird `baseharbor.app.new` nach Discovery mit semantischen Inputs wie `name`, `stack`, `capabilities`, `emit_backstage` und `backstage_owner` aufgerufen. Menschliche Ausgabe nicht parsen.
+Für MCP-fähige Integration wird `baseharbor.app.setup.new` nach Discovery mit semantischen Inputs wie `name`, `stack`, `capabilities`, `emit_backstage` und `backstage_owner` aufgerufen. Menschliche Ausgabe nicht parsen.
 
 ## Catalog-Metadaten
 
@@ -26,7 +26,7 @@ Core enthält keinen Backstage-SDK, Node-Runtime, Template-Interpreter oder `${{
 ## Ergänzende technische Beispiele
 
 ```text
-baseharbor.app.new
+baseharbor.app.setup.new
 ```
 
 ```json

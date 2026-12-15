@@ -58,7 +58,7 @@ func TestFormatCLIErrorRendersTypedOperationalErrorConcise(t *testing.T) {
 		Code:        machine.ErrorPortConflict,
 		Message:     "Port 8080 is already in use.",
 		Resource:    "demo-app",
-		Remediation: "requires developer input",
+		Remediation: string(machine.RemediationRequiresDeveloperInput),
 		Next:        "Free port 8080 or make the Compose binding configurable.",
 		Cause:       errors.New("docker raw runtime noise should stay diagnostic"),
 	}
@@ -70,7 +70,9 @@ func TestFormatCLIErrorRendersTypedOperationalErrorConcise(t *testing.T) {
 		"Affected",
 		"demo-app",
 		"Resolution",
-		"requires developer input",
+		// The human "Resolution" block renders the declared remediation class
+		// exactly as the machine field spells it (0428-323 F8 enum).
+		string(machine.RemediationRequiresDeveloperInput),
 		"What to do",
 		"Free port 8080",
 	} {
@@ -88,7 +90,7 @@ func TestMachineOperationalErrorPreservesStructuredFields(t *testing.T) {
 		Code:        machine.ErrorPortConflict,
 		Message:     "Port 8080 is already in use.",
 		Resource:    "api",
-		Remediation: "requires developer input",
+		Remediation: string(machine.RemediationRequiresDeveloperInput),
 		Next:        "Choose a free port.",
 	}
 	got := machine.Classify(input)

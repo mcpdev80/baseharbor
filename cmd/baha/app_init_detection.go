@@ -8,6 +8,7 @@ import (
 	repositoryinspect "github.com/mcpdev80/baseharbor/internal/repositoryinspect"
 	"io"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,9 +50,19 @@ func detectAppProject(root string) (appProjectDetection, error) {
 		var workload []string
 		var infrastructure []string
 		d.Ports = nil
+		// Filter out ambiguous services so a contradicted service (e.g.,
+		// "mongo-db" with a scraper image) does not appear in confirmed
+		// workload before the user has seen and confirmed the ambiguity.
+		ambiguousSet := map[string]struct{}{}
+		for _, service := range result.AmbiguousServices {
+			ambiguousSet[repositoryinspect.NormalizeWorkloadComponentID(service)] = struct{}{}
+		}
 		for _, component := range result.WorkloadEvidence.Components {
 			if component.InfrastructureClass != "" {
 				infrastructure = append(infrastructure, component.ID)
+				continue
+			}
+			if _, ambiguous := ambiguousSet[component.ID]; ambiguous {
 				continue
 			}
 			workload = append(workload, component.ID)
@@ -73,6 +84,11 @@ func detectAppProject(root string) (appProjectDetection, error) {
 			return appProjectDetection{}, err
 		}
 		d.WorkloadProtocols = analysis.WorkloadProtocols
+		// A positive (detected) compose messaging service such as RabbitMQ is
+		// preselected with its detected name, mirroring SQL/cache. Only the
+		// compose-classified messaging services are carried here, so an
+		// ambiguous or unrouted service never becomes a guessed default.
+		d.MessagingQueueInstances = append(d.MessagingQueueInstances, analysis.MessagingServices...)
 		policies, err := repositoryinspect.ReadComposeSecretSourcePolicies(root, d.Compose)
 		if err != nil {
 			return appProjectDetection{}, err
@@ -148,6 +164,19 @@ func detectAppProject(root string) (appProjectDetection, error) {
 			d.MetricsSuggested = d.MetricsSuggested || suggested
 			if d.MetricsSource == "" {
 				d.MetricsSource = source
+				// Record the repository module the proven metrics endpoint
+				// lives in (the first space-delimited token of the source),
+				// so the exporter can be tied to the workload that serves it.
+				if mod := strings.Fields(source); len(mod) > 0 {
+					d.MetricsSourceModule = mod[0]
+				}
+				// Carry the proven exact HTTP path (for example /q/metrics,
+				// /actuator/prometheus, /metrics) so the quick/guided paths can
+				// bind the detected endpoint tuple (source, service, internal
+				// port, path) instead of hardcoding /metrics.
+				if p, ok := metricsProvenPath(source); ok {
+					d.MetricsPath = p
+				}
 			}
 		case "telemetry.otlp":
 			d.OTLP = d.OTLP || detected
@@ -160,6 +189,15 @@ func detectAppProject(root string) (appProjectDetection, error) {
 			}
 		case "logs":
 			d.LogsSuggested = d.LogsSuggested || detected || suggested
+		case "messaging.queue":
+			// A detected messaging queue (for example RabbitMQ) declared via an
+			// AMQP/RABBITMQ binding carries its intent name. Only a positively
+			// identified (ConfidenceDetected) finding with a concrete name is
+			// carried: a nameless or suggested message leaves the selection
+			// optional and un-guessed (see 0428-291).
+			if detected && finding.Name != "" {
+				d.MessagingQueueInstances = append(d.MessagingQueueInstances, finding.Name)
+			}
 		case "runtime-api":
 			d.RuntimeAPI = d.RuntimeAPI || detected
 		}
@@ -167,6 +205,7 @@ func detectAppProject(root string) (appProjectDetection, error) {
 	d.EnvFiles = uniqueSorted(d.EnvFiles)
 	d.SQLInstances = uniqueSorted(d.SQLInstances)
 	d.CacheInstances = uniqueSorted(d.CacheInstances)
+	d.MessagingQueueInstances = uniqueSorted(d.MessagingQueueInstances)
 	d.OTLPSignals = uniqueSorted(d.OTLPSignals)
 	for capabilityID, operations := range d.RuntimePermissions {
 		d.RuntimePermissions[capabilityID] = uniqueSorted(operations)
@@ -291,7 +330,62 @@ func uniquePortEvidence(input []repositoryinspect.PortEvidence) []repositoryinsp
 	return out
 }
 
-func detectedMetricsTarget(d appProjectDetection, workloadServices []string) (string, int, bool) {
+// metricsProvenPath extracts the proven exact HTTP metrics path from a
+// detector source string ("<evidence path> <detail>"). The detail carries the
+// classed path, for example "repository exposes a metrics endpoint /q/metrics
+// (quarkus)". metricsProvenPathPattern provides the boundary-aware path
+// tokenization; the token is then accepted ONLY by exact equality against the
+// canonical registry of proven metrics endpoints (metricsProvenEndpoint).
+// Arbitrary candidate paths such as "/health" or "/api/users" and
+// prefix/substring variants are never proven here.
+func metricsProvenPath(source string) (string, bool) {
+	for _, matches := range metricsProvenPathPattern.FindAllStringSubmatch(source, -1) {
+		if len(matches) < 2 {
+			continue
+		}
+		path := matches[1]
+		if metricsProvenEndpoint(path) {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// metricsProvenRegistry is the canonical registry of PROVEN metrics endpoint
+// paths, mirroring the exact-match list maintained by the repositoryinspect
+// detector (Quarkus /q/metrics, Spring /actuator/prometheus, conventional
+// /metrics). Only these paths count as proven; everything else fails closed.
+var metricsProvenRegistry = []string{"/q/metrics", "/actuator/prometheus", "/metrics"}
+
+// metricsProvenEndpoint reports whether path is an exact match against the
+// proven registry. Comparison is exact equality only: no prefix, substring or
+// case-insensitive matching, so "/health", "/metrics-old" and "/api/users"
+// are never proven.
+func metricsProvenEndpoint(path string) bool {
+	for _, proven := range metricsProvenRegistry {
+		if path == proven {
+			return true
+		}
+	}
+	return false
+}
+
+// metricsProvenPathPattern captures an HTTP endpoint path preceded by a quote,
+// equals, whitespace, or the start of the string. The CLI uses it to pull the
+// first path-shaped token out of a detector evidence string. Endpoint
+// provenance itself is decided ONLY by the registry comparison in
+// metricsProvenEndpoint (exact equality), never by this pattern alone: the
+// pattern is the boundary reference for well-formed tokens such as
+// "/q/metrics" and must not match a bare substring inside unrelated text.
+var metricsProvenPathPattern = regexp.MustCompile(`(?i)(?:["'=\s]|^)(/[A-Za-z0-9_./-]+)`)
+
+// detectedMetricsTarget resolves the proven metrics endpoint tuple
+// (source, service, internal port, HTTP path) for the sole selected workload.
+// ok is false when detection is ambiguous (no single workload service, no
+// workload exposing exactly one port, or the exporter's repository module is
+// not attributable to that sole workload), so callers fail closed or ask
+// instead of silently defaulting.
+func detectedMetricsTarget(d appProjectDetection, workloadServices []string) (string, string, int, string, bool) {
 	allowed := map[string]struct{}{}
 	for _, service := range workloadServices {
 		allowed[service] = struct{}{}
@@ -312,9 +406,79 @@ func detectedMetricsTarget(d appProjectDetection, workloadServices []string) (st
 		targets = append(targets, target{service: item.Service, port: port})
 	}
 	if len(targets) != 1 {
-		return "", 0, false
+		return "", "", 0, "", false
 	}
-	return targets[0].service, targets[0].port, true
+	selectedService := targets[0].service
+	// Tie the proven metrics endpoint to the sole workload. A proven exporter
+	// (for example a Quarkus/Spring module detected in an unrelated module)
+	// must not be mapped onto a lone workload (for example a Caddy sidecar)
+	// that only happens to expose a port. Fail closed unless the exporter's
+	// repository module can be attributed to that sole workload service.
+	if !metricsModuleAttributableToWorkload(selectedService, workloadServices, d.MetricsSourceModule) {
+		return "", "", 0, "", false
+	}
+	// Carry the proven exact HTTP path. Only registry paths are ever stored
+	// in MetricsPath, and the endpoint evidence itself is proven only by the
+	// registry (the detector emits no endpoint evidence for arbitrary
+	// paths). Dependency or import evidence without any path token keeps
+	// MetricsPath empty: the conventional /metrics endpoint is the documented
+	// default there, never an arbitrary match.
+	path := d.MetricsPath
+	if path == "" {
+		path = "/metrics"
+	}
+	if !metricsProvenEndpoint(path) {
+		// Fail closed: never bind an unproven candidate path.
+		return "", "", 0, "", false
+	}
+	return selectedService, selectedService, targets[0].port, path, true
+}
+
+// metricsModuleAttributableToWorkload reports whether the proven metrics
+// endpoint (living in module `metricsModule`) can be unambiguously attributed
+// to the sole selected workload service. It returns false unless exactly one
+// workload service is selected, so a lone sidecar workload can never inherit
+// an exporter path proven in an unrelated module.
+func metricsModuleAttributableToWorkload(selectedService string, workloadServices []string, metricsModule string) bool {
+	if len(workloadServices) != 1 {
+		return false
+	}
+	if selectedService != workloadServices[0] {
+		return false
+	}
+	if metricsModule == "" {
+		// No proven exporter path: the conventional /metrics endpoint is
+		// repository-global, so it is attributable to the sole workload.
+		return true
+	}
+	// A proven exporter in a dedicated repository module (a path containing a
+	// separator, for example "shared/metrics.go" or "backend/Main.java") that
+	// is not the selected workload's own source must not be mapped onto a lone
+	// workload (for example a Caddy sidecar) that only happens to expose a
+	// port. A module living at the repository root (no separator) is the sole
+	// workload's own code and is attributable. This is the exporter-to-
+	// workload association guard: fail closed unless the exporter's module can
+	// be tied to the sole selected workload service.
+	if strings.ContainsRune(metricsModule, '/') {
+		// Path-boundary match, not a substring match: "api" must match the
+		// compose service "api" exactly, not "api-old" or any service that
+		// merely contains the selected name as a prefix. Trim a single
+		// trailing ".go" before comparing so a service-named module is
+		// attributed correctly.
+		module := strings.TrimSuffix(metricsModule, ".go")
+		if module == selectedService {
+			return true
+		}
+		// The module's compose-key component (its top directory, or the path
+		// itself when unqualified) must equal the service so that "api" does
+		// not leak onto "api-old".
+		head := module
+		if i := strings.IndexByte(module, '/'); i >= 0 {
+			head = module[:i]
+		}
+		return head == selectedService
+	}
+	return true
 }
 
 func composeTargetPort(value string) (int, bool) {
@@ -333,12 +497,33 @@ func composeTargetPort(value string) (int, bool) {
 	return port, true
 }
 
-func runtimePermissionServices(reader *bufio.Reader, out io.Writer, workloadServices []string) ([]string, error) {
+func runtimePermissionServices(reader *bufio.Reader, out io.Writer, workloadServices []string, operations []string) ([]string, error) {
 	if len(workloadServices) == 0 {
 		return nil, errors.New("runtime capability permissions require an application workload service")
 	}
 	if len(workloadServices) == 1 {
 		return append([]string(nil), workloadServices...), nil
+	}
+	// runtime.create is a least-privilege, attribution-bound operation. A single
+	// detected workload can be scoped directly; when several workload services
+	// are possible, require an affirmative choice of exactly one instead of
+	// granting every service by default (0428-291).
+	if runtimePermissionRequiresAttribution(operations) {
+		services := uniqueSorted(workloadServices)
+		fmt.Fprintln(out, "Detected S3 runtime.create needs an explicit single-service authorization.")
+		fmt.Fprintln(out, "Choose exactly one workload service to receive runtime.create:")
+		for i, service := range services {
+			fmt.Fprintf(out, "  %d. %s\n", i+1, service)
+		}
+		value, err := promptLine(reader, out, "Authorized workload service number (required; no default)", "")
+		if err != nil {
+			return nil, err
+		}
+		choice, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || choice < 1 || choice > len(services) {
+			return nil, errors.New("runtime.create requires an explicit selection of exactly one workload service")
+		}
+		return []string{services[choice-1]}, nil
 	}
 	value, err := promptLine(reader, out, "Workload services allowed to use detected Runtime API operations (comma-separated)", strings.Join(workloadServices, ","))
 	if err != nil {
@@ -355,6 +540,20 @@ func runtimePermissionServices(reader *bufio.Reader, out io.Writer, workloadServ
 		}
 	}
 	return selected, nil
+}
+
+// runtimePermissionRequiresAttribution reports whether any of the runtime
+// operations requires least-privilege, observed-consumer attribution. Only
+// runtime.create is attribution-bound today: it must land on the single
+// workload service that actually observed the runtime API, never default to all
+// selected workload services.
+func runtimePermissionRequiresAttribution(operations []string) bool {
+	for _, operation := range operations {
+		if operation == "runtime.create" {
+			return true
+		}
+	}
+	return false
 }
 
 func quickNamedInstances(detected []string) []string {

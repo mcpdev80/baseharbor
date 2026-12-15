@@ -3,19 +3,11 @@ package main
 import (
 	"testing"
 	"time"
-
-	"github.com/mcpdev80/baseharbor/internal/cli"
 )
 
 func TestWorkstationCommandsAreRegistered(t *testing.T) {
 	root := rootCommand()
-	var workstation *cli.Command
-	for _, command := range root.Children {
-		if command.Name == "workstation" {
-			workstation = command
-			break
-		}
-	}
+	workstation := registeredCLICommand(root, []string{"access", "workstation"})
 	if workstation == nil {
 		t.Fatal("workstation command is not registered")
 	}
@@ -28,16 +20,10 @@ func TestWorkstationCommandsAreRegistered(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("baha workstation %s is not registered", want)
+			t.Errorf("baha access workstation %s is not registered", want)
 		}
 	}
-	var user *cli.Command
-	for _, command := range root.Children {
-		if command.Name == "user" {
-			user = command
-			break
-		}
-	}
+	user := registeredCLICommand(root, []string{"access", "user"})
 	if user == nil {
 		t.Fatal("user command is not registered")
 	}
@@ -49,7 +35,7 @@ func TestWorkstationCommandsAreRegistered(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("baha user %s is not registered", want)
+			t.Errorf("baha access user %s is not registered", want)
 		}
 	}
 }

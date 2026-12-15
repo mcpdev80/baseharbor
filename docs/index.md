@@ -19,12 +19,12 @@ Documentation for **BaseHarbor v0.4.26**. Published versions and installation bi
 Install the [CLI and a rootless Docker or Podman runtime](tutorials/getting-started.md), then open your application's repository:
 
 ```bash
-baha init
-baha up
-baha status
+baha app setup init
+baha app up
+baha app status
 ```
 
-`baha init` adopts the repository and records its system-generated application identity. `baha up` provisions or reuses the requested providers and their genuine dependencies. A supported local application with no requested managed services needs no unrelated service containers or compulsory login. An explicitly enabled management Core or Console has its own security dependencies. Status distinguishes verified readiness from a workload that is merely running.
+`baha app setup init` adopts the repository and records its system-generated application identity. `baha app up` provisions or reuses the requested providers and their genuine dependencies. A supported local application with no requested managed services needs no unrelated service containers or compulsory login. An explicitly enabled management Core or Console has its own security dependencies. Status distinguishes verified readiness from a workload that is merely running.
 
 ## Build with your normal tools
 

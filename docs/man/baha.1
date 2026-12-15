@@ -1,0 +1,930 @@
+.\" Generated from the public CLI help. Regenerate with:
+.\" BASEHARBOR_UPDATE_MANPAGE=1 go test ./cmd/baha -run '^TestCLIManPageMatchesHelp$'
+.TH BAHA 1 "" "BaseHarbor" "User Commands"
+.nh
+.ad l
+.SH NAME
+baha \- manage BaseHarbor installations and isolated application runtimes
+.SH SYNOPSIS
+.B baha
+.I command
+.RI [ options ]
+.SH DESCRIPTION
+BaseHarbor inspects repository manifests, plans infrastructure changes,
+and converges application runtimes on deployment Targets.
+Use
+.B "baha COMMAND --help"
+for the full description and examples for a command.
+.SH COMMANDS
+The following paths are generated from the same command tree as
+.BR "baha --help" .
+Each entry includes its command-specific usage.
+.TP
+.B baha access
+access \- Guide profile assignment and deliberate offboarding of a person on a target
+.br
+baha access <command> [options]
+.TP
+.B baha access grant
+grant \- Manage access profile assignments
+.br
+baha access grant <command> [options]
+.TP
+.B baha access grant assign
+assign \- Guided assignment of an access profile to a person on selected Targets
+.br
+baha access grant assign PERSON [\-\-json]
+.TP
+.B baha access grant remove
+remove \- Guided deliberate offboarding of a person from a target
+.br
+baha access grant remove PERSON [\-\-json]
+.TP
+.B baha access login
+login \- Authenticate the BaseHarbor operator through OIDC
+.br
+baha access login \-e ENV|\:\-\-environment ENV [\-\-ca FILE] [\-\-auth\-code\-file FILE] [\-\-no\-browser]
+.TP
+.B baha access logout
+logout \- Remove a local BaseHarbor operator session
+.br
+baha access logout \-e ENV|\:\-\-environment ENV
+.TP
+.B baha access tenant
+tenant \- Initialize tenant access on a Core
+.br
+baha access tenant <command> [options]
+.TP
+.B baha access tenant init
+init \- Initialize tenant access on the owning Core
+.br
+baha access tenant init [\-e ENV] [\-\-tenant\-slug SLUG \-\-tenant\-name NAME] [\-\-ca FILE] [\-\-auth\-code\-file FILE] [\-\-no\-browser]
+.TP
+.B baha access user
+user \- Manage people and their enrolled workstations
+.br
+baha access user list |\: baha access user offboard LOGIN [\-\-yes]
+.TP
+.B baha access user invite
+invite \- Invite a person and their first workstation on the owning Core
+.br
+baha access user invite [\-\-name PERSON] [\-\-login LOGIN] [\-\-email EMAIL] [\-\-station DEVICE] [\-\-certificate\-ttl 5y] [\-\-output PRIVATE_FILE]
+.TP
+.B baha access user list
+list \- List people and their enrolled workstation counts
+.br
+baha access user list
+.TP
+.B baha access user offboard
+offboard \- Disable a person and revoke all their workstations
+.br
+baha access user offboard LOGIN [\-\-yes]
+.TP
+.B baha access whoami
+whoami \- Show the authenticated BaseHarbor operator identity
+.br
+baha access whoami \-e ENV|\:\-\-environment ENV
+.TP
+.B baha access workstation
+workstation \- Invite, list and revoke developer workstations connected to this Core
+.br
+baha access workstation new |\: baha access workstation list |\: baha access workstation revoke NAME [\-\-yes]
+.TP
+.B baha access workstation list
+list \- List enrolled workstations and certificate expiry
+.br
+baha access workstation list
+.TP
+.B baha access workstation new
+new \- Issue a one\-use invitation for another workstation owned by an existing user
+.br
+baha access workstation new [\-\-user LOGIN] [\-\-name DEVICE] [\-\-certificate\-ttl 5y] [\-\-output PRIVATE_FILE]
+.TP
+.B baha access workstation revoke
+revoke \- Revoke a workstation's current certificate
+.br
+baha access workstation revoke NAME [\-\-yes]
+.TP
+.B baha app
+app \- Manage declarative application backend runtimes
+.br
+baha app <command> [options]
+.TP
+.B baha app connection
+connection \- Manage directed application connections
+.br
+baha app connection <command> [options]
+.TP
+.B baha app connection add
+add \- Allow one explicit application service to reach another
+.br
+baha app connection add SOURCE TARGET
+.TP
+.B baha app connection list
+list \- List explicit cross\-application connectivity policy
+.br
+baha app connection list
+.TP
+.B baha app connection remove
+remove \- Remove one explicit cross\-application connectivity exception
+.br
+baha app connection remove SOURCE TARGET
+.TP
+.B baha app data
+data \- Inspect and manage application data and service access
+.br
+baha app data <command> [options]
+.TP
+.B baha app data backup
+backup \- Create one encrypted recovery unit for an application
+.br
+baha app data backup [NAME] [\-\-output FILE] [\-\-password\-file FILE] [\-\-include\-state CLASS] [\-\-exclude\-state CLASS]
+.TP
+.B baha app data cache
+cache \- Open the managed cache console for the current application
+.br
+baha app data cache [INSTANCE] [\-\-app NAME]
+.TP
+.B baha app data env
+env \- Show the standard environment contract for an application
+.br
+baha app data env [NAME] [\-\-format dotenv|\:shell|\:json|\:yaml] [\-\-reveal] [\-\-path]
+.TP
+.B baha app data export
+export \- Export selected local application credentials into an encrypted file
+.br
+baha app data export [NAME] [\-\-include STATE]... \-\-password\-file FILE [\-\-output FILE]
+.TP
+.B baha app data restore
+restore \- Restore and verify an encrypted application recovery unit
+.br
+baha app data restore [BACKUP] [NAME] [\-\-password\-file FILE] [\-\-json]
+.TP
+.B baha app data secrets
+secrets \- Manage application secret values without printing them
+.br
+baha app data secrets <command> [options]
+.TP
+.B baha app data secrets delete
+delete \- Permanently delete one secret and all of its KV versions
+.br
+baha app data secrets delete [NAME] KEY [\-\-yes]
+.TP
+.B baha app data secrets identity
+identity \- Manage the app\-scoped credential used for dynamic secret references
+.br
+baha app data secrets identity <rotate|\:revoke> [NAME] [\-\-yes]
+.TP
+.B baha app data secrets identity revoke
+revoke \- Immediately revoke the application runtime credential
+.br
+baha app data secrets identity revoke [NAME] [\-\-yes]
+.TP
+.B baha app data secrets identity rotate
+rotate \- Rotate the application runtime credential
+.br
+baha app data secrets identity rotate [NAME] [\-\-yes]
+.TP
+.B baha app data secrets list
+list \- List managed secrets with values masked by default
+.br
+baha app data secrets list [NAME] [\-\-key KEY] [\-\-reveal]
+.TP
+.B baha app data secrets set
+set \- Create or replace one secret value from stdin or a file
+.br
+baha app data secrets set [NAME] KEY [\-\-stdin |\: \-\-file PATH] [\-\-category CATEGORY]
+.TP
+.B baha app data secrets tls\-set
+tls\-set \- Validate and store a TLS certificate chain and private key
+.br
+baha app data secrets tls\-set [NAME] \-\-cert\-file PATH \-\-key\-file PATH [\-\-chain\-file PATH]
+.TP
+.B baha app data secure\-profile
+secure\-profile \- Encrypt explicitly selected local credentials into a password\-locked export
+.br
+baha app data secure\-profile export [NAME] \-\-password\-file FILE \-\-output FILE
+.TP
+.B baha app data secure\-profile export
+export \- Encrypt selected local credentials into a password\-locked export file
+.br
+baha app data secure\-profile export [NAME] \-\-password\-file FILE [\-\-output FILE]
+.TP
+.B baha app data services
+services \- Show connection metadata without revealing credentials by default
+.br
+baha app data services postgres|\:valkey [INSTANCE] [\-\-app NAME] [\-\-reveal]
+.TP
+.B baha app data sql
+sql \- Open the managed SQL console for the current application
+.br
+baha app data sql [INSTANCE] [\-\-app NAME]
+.TP
+.B baha app data tls
+tls \- Inspect and maintain application TLS certificates
+.br
+baha app data tls <command>
+.TP
+.B baha app data tls update
+update \- Check for or install a newer existing TLS certificate
+.br
+baha app data tls update [\-\-check]
+.TP
+.B baha app doctor
+doctor \- Diagnose and safely repair an application's runtime
+.br
+baha app doctor [NAME] [\-\-fix \-\-yes]
+.TP
+.B baha app down
+down \- Stop application runtimes while preserving data for reactivation
+.br
+baha app down [NAME] [\-\-yes]
+.TP
+.B baha app evidence
+evidence \- Export secret\-safe application lifecycle and verification evidence
+.br
+baha app evidence [NAME] [\-e ENV|\:\-\-environment ENV] [\-o json|\:\-\-output json]
+.TP
+.B baha app exec
+exec \- Execute a command in an application workload service
+.br
+baha app exec [\-\-app NAME] [\-e ENV|\:\-\-environment ENV] [COMPONENT|\:\-c NAME] [\-\-cmd CMD|\:COMMAND [ARG...]]
+.TP
+.B baha app footprint
+footprint \- Read the current application footprint
+.br
+baha app footprint show [NAME] [\-o json|\:\-\-output json] [\-\-details]
+.TP
+.B baha app footprint show
+show \- Display the authoritative Target footprint without mutation
+.br
+baha app footprint show [NAME] [\-o json|\:\-\-output json] [\-\-details]
+.TP
+.B baha app list
+list \- List registered deployments for the effective target
+.br
+baha app list [\-\-all\-targets]
+.TP
+.B baha app logs
+logs \- Show logs for the current application workload
+.br
+baha app logs [COMPONENT] [\-\-follow] [\-\-tail N] [\-c NAME]... [\-\-app NAME] [\-e ENV|\:\-\-environment ENV] [\-\-json]
+.TP
+.B baha app open
+open \- Open a verified HTTPS application endpoint
+.br
+baha app open [\-\-print] [\-\-json]
+.TP
+.B baha app perses
+perses \- Guide enable/status/disable and ownership\-safe removal of the optional Perses surface
+.br
+baha app perses <command> [NAME] [\-\-json]
+.TP
+.B baha app perses disable
+disable \- Deselect the optional Perses management\-ui surface
+.br
+baha app perses disable [NAME] [\-\-json]
+.TP
+.B baha app perses enable
+enable \- Select the optional Perses management\-ui surface
+.br
+baha app perses enable [NAME] [\-\-json]
+.TP
+.B baha app perses remove
+remove \- Ownership\-safe retirement of the owned Perses surface
+.br
+baha app perses remove [NAME] [\-\-json]
+.TP
+.B baha app perses status
+status \- Report Perses state and live alert\-rule health
+.br
+baha app perses status [NAME] [\-\-json]
+.TP
+.B baha app plan
+plan \- Show desired resources without changing anything
+.br
+baha app plan [NAME] [\-o json|\:\-\-output json]
+.TP
+.B baha app policy
+policy \- Inspect the effective BaseHarbor policy for an application environment
+.br
+baha app policy <check|\:explain> [NAME] [\-e ENV|\:\-\-environment ENV] [\-o json|\:\-\-output json]
+.TP
+.B baha app policy check
+check \- Evaluate effective policy against the selected application
+.br
+baha app policy check [NAME] [\-e ENV|\:\-\-environment ENV] [\-o json|\:\-\-output json]
+.TP
+.B baha app policy explain
+explain \- Explain effective policy, defaults and bounded overrides
+.br
+baha app policy explain [NAME] [\-e ENV|\:\-\-environment ENV] [\-o json|\:\-\-output json]
+.TP
+.B baha app preflight
+preflight \- Validate an application before mutation
+.br
+baha app preflight [NAME]
+.TP
+.B baha app pull
+pull \- Safely pull Git source for the application, optionally bringing it up
+.br
+baha app pull [\-c COMPONENT[,\:COMPONENT...]] [\-\-up] [\-\-check] [\-\-manifest PATH] [\-o json|\:\-\-output json]
+.TP
+.B baha app setup
+setup \- Application setup operations
+.br
+baha app setup <command> [options]
+.TP
+.B baha app setup destroy
+destroy \- Permanently remove an application and its exclusively owned data
+.br
+baha app setup destroy [NAME] [\-\-uuid DEPLOYMENT\-ID] [\-\-yes]
+.TP
+.B baha app setup edit
+edit \- Edit current application needs with preview and impact consent
+.br
+baha app setup edit [NAME] [\-e ENV|\:\-\-environment ENV]
+.TP
+.B baha app setup env
+env \- Manage the application in a shared environment
+.br
+baha app setup env [NAME] [\-e ENV|\:\-\-environment ENV] [\-\-attach|\:\-\-edit|\:\-\-detach] [\-\-hostname NAME] [\-\-tls MODE] [\-\-cert\-dir DIR] [\-\-no\-input] [\-o json|\:\-\-output json|\:\-\-json]
+.TP
+.B baha app setup init
+init \- Create the application contract or initialize deployment settings
+.br
+baha app setup init \-\-agents [\-\-json] |\: baha app setup init [\-\-quick] [\-\-json] |\: baha app setup init [\-\-input NAME=VALUE]... [\-\-hostname HOST] [\-\-tls acme|\:existing|\:local] [\-\-cert\-dir DIR] [\-\-yes] |\: baha app setup init [NAME] [\-e ENV|\:\-\-environment ENV] [\-\-sql|\:\-\-sql\-instance NAME] [\-\-cache|\:\-\-cache\-instance NAME] [\-\-key\-value|\:\-\-key\-value\-instance NAME] [\-\-document\-db|\:\-\-document\-db\-instance NAME] [\-\-messaging\-queue|\:\-\-messaging\-queue\-instance NAME] [\-\-messaging\-pubsub|\:\-\-messaging\-pubsub\-instance NAME] [\-\-messaging\-stream|\:\-\-messaging\-stream\-instance NAME] [\-\-s3|\:\-\-s3\-bucket NAME] [\-\-secrets|\:\-\-require\-secret NAME] [\-\-workload\-component NAME]... [\-\-workload\-source KIND:PATH]
+.TP
+.B baha app setup inspect
+inspect \- Inspect a repository without changing it
+.br
+baha app setup inspect [PATH] [\-\-verbose] [\-o json|\:\-\-output json|\:\-\-json]
+.TP
+.B baha app setup new
+new \- Create a new ecosystem\-native application from a BaseHarbor contract
+.br
+baha app setup new [NAME] [\-\-directory PARENT] [\-\-stack go|\:nextjs|\:python|\:quarkus |\: \-\-stack\-profile NAME] [\-\-emit\-backstage \-\-backstage\-owner OWNER [\-\-backstage\-lifecycle LIFECYCLE]] [\-e ENV|\:\-\-environment ENV] [\-\-http] [\-\-sql] [\-\-cache] [\-\-key\-value] [\-\-document\-db] [\-\-queue] [\-\-pubsub] [\-\-stream] [\-\-s3] [\-\-secrets] [\-\-require\-secret NAME]... [\-\-telemetry] [\-\-all] [\-o json|\:\-\-output json]
+.TP
+.B baha app setup prune
+prune \- Remove a dangling deployment record whose source repository is gone
+.br
+baha app setup prune <name>
+.TP
+.B baha app setup register
+register \- Create an application manifest in BaseHarbor state
+.br
+baha app setup register NAME [\-\-environment ENV] [\-\-sql|\:\-\-sql\-instance NAME] [\-\-cache|\:\-\-cache\-instance NAME] [\-\-key\-value|\:\-\-key\-value\-instance NAME] [\-\-document\-db|\:\-\-document\-db\-instance NAME] [\-\-messaging\-queue|\:\-\-messaging\-queue\-instance NAME] [\-\-messaging\-pubsub|\:\-\-messaging\-pubsub\-instance NAME] [\-\-messaging\-stream|\:\-\-messaging\-stream\-instance NAME] [\-\-s3|\:\-\-s3\-bucket NAME] [\-\-secrets|\:\-\-require\-secret NAME]...
+.TP
+.B baha app shell
+shell \- Open a shell in an application workload service
+.br
+baha app shell [COMPONENT] [\-c NAME] [\-\-app NAME] [\-e ENV|\:\-\-environment ENV]
+.TP
+.B baha app show
+show \- Show a coherent application overview
+.br
+baha app show [NAME]
+.TP
+.B baha app source
+source \- Manage local multi\-repository workspace mappings
+.br
+baha app source [<init|\:map|\:list|\:resolve|\:status|\:update|\:path|\:add|\:remove|\:component> [options]]
+.TP
+.B baha app source add
+add \- Add or update one source identity without recreating the source model
+.br
+baha app source add [\-\-manifest PATH] [\-\-source ID=REPOSITORY] [\-\-local ID=PATH] [\-\-oci ID=IMAGE] [\-o json]
+.TP
+.B baha app source component
+component \- Inspect and maintain unique component\-to\-source mappings
+.br
+baha app source component <list|\:add|\:remove> [options]
+.TP
+.B baha app source component add
+add \- Add or retarget the unique mapping of one component without inventing it implicitly
+.br
+baha app source component add COMPONENT SOURCE[@SUBPATH] [\-\-manifest PATH] [\-o json]
+.TP
+.B baha app source component list
+list \- List unique components and the source identity each one maps to
+.br
+baha app source component list [COMPONENT] [\-\-manifest PATH] [\-\-source ID] [\-o json]
+.TP
+.B baha app source component remove
+remove \- Detach one component mapping without deleting sources or local files
+.br
+baha app source component remove COMPONENT [\-\-manifest PATH] [\-o json]
+.TP
+.B baha app source init
+init \- Create versioned source identity metadata for a multi\-repository application
+.br
+baha app source init [\-\-manifest PATH] \-\-source ID=REPOSITORY [\-\-source ...] [\-\-local ID=PATH] [\-\-local ...] [\-\-oci ID=IMAGE] \-\-component COMPONENT=SOURCE[@SUBPATH]... [\-o json]
+.TP
+.B baha app source list
+list \- Show canonical source identities and local workspace mappings
+.br
+baha app source list [\-\-manifest PATH] [\-o json|\:\-\-output json]
+.TP
+.B baha app source map
+map \- Map one repository source identity to an existing local checkout/worktree
+.br
+baha app source map SOURCE PATH [\-\-manifest PATH] [\-o json]
+.TP
+.B baha app source path
+path \- Set or show the local path of one source (checkout mapping or directory source)
+.br
+baha app source path SOURCE [PATH] [\-\-manifest PATH] [\-\-show\-current] [\-o json]
+.TP
+.B baha app source remove
+remove \- Remove one source and detach its component mappings without deleting local files
+.br
+baha app source remove SOURCE [\-\-manifest PATH] [\-\-keep\-components] [\-o json]
+.TP
+.B baha app source resolve
+resolve \- Resolve component source identity to local worktrees without using the current working directory
+.br
+baha app source resolve [\-\-manifest PATH] [\-o json|\:\-\-output json]
+.TP
+.B baha app source status
+status \- Inspect Git state for all mapped repository sources
+.br
+baha app source status [\-\-manifest PATH] [\-\-fetch] [\-o json|\:\-\-output json]
+.TP
+.B baha app source update
+update \- Safely fast\-forward mapped Git repositories
+.br
+baha app source update [\-\-manifest PATH] [\-\-check] [\-o json|\:\-\-output json]
+.TP
+.B baha app status
+status \- Show application runtime, readiness and version status
+.br
+baha app status [NAME] [\-c COMPONENT[,\:COMPONENT]] [\-o json|\:\-\-output json]
+.TP
+.B baha app up
+up \- Converge and verify an application's backend runtime
+.br
+baha app up [NAME] [\-e ENV] [\-\-yes] [\-\-skip\-memory\-preflight] [\-\-confirm\-candidate <digest>] [\-\-workload\-port NAME=PORT] [\-o json]
+.TP
+.B baha app update
+update \- Safely inspect or update a Git\-backed application
+.br
+baha app update [\-\-check] [\-\-backup\-password\-file FILE |\: \-\-no\-backup]
+.TP
+.B baha app urls
+urls \- List verified application and service GUI URLs with their accessibility
+.br
+baha app urls [NAME] [\-c NAME]... [\-\-print] [\-\-json] [\-e ENV|\:\-\-environment ENV]
+.TP
+.B baha app version
+version \- Show separated wanted/applied/observed release and component versions
+.br
+baha app version [NAME] [\-c COMPONENT[,\:COMPONENT]] [\-o json|\:\-\-output json]
+.TP
+.B baha app versions
+versions \- Show readable wanted/applied/observed versions for recorded deployments
+.br
+baha app versions [\-\-all\-targets] [\-c COMPONENT[,\:COMPONENT]] [\-o json|\:\-\-output json]
+.TP
+.B baha context
+context \- Select the per\-terminal BaseHarbor context (Bash, Zsh or Fish)
+.br
+baha context use [\-\-shell bash|\:zsh|\:fish] [TARGET] |\: clear |\: show
+.TP
+.B baha context clear
+clear \- Clear the per\-terminal selection in the current process
+.br
+baha context clear [\-\-shell bash|\:zsh|\:fish] [\-\-persisted]
+.TP
+.B baha context show
+show \- Report the effective per\-terminal selection and winning precedence level
+.br
+baha context show
+.TP
+.B baha context use
+use \- Emit the per\-terminal activation snippet for TARGET
+.br
+baha context use [\-\-shell bash|\:zsh|\:fish] [TARGET]
+.TP
+.B baha env
+env \- Inspect and manage deployment\-target environments
+.br
+baha env [show|\:new|\:edit|\:destroy <NAME>] [\-t TARGET] [\-\-no\-input] [\-o json|\:\-\-output json|\:\-\-json]
+.TP
+.B baha env destroy
+destroy \- Destroy an environment and its environment\-scoped deployments
+.br
+baha env destroy [NAME] [\-\-keep\-data |\: \-\-delete\-data [\-\-confirm\-delete\-data]] [\-\-yes |\: \-\-no\-input] [\-o json|\:\-\-output json|\:\-\-json]
+.TP
+.B baha env edit
+edit \- Rename an environment while preserving its stable identity
+.br
+baha env edit [NAME] [\-\-new\-name NEW] [\-t TARGET] [\-\-no\-input] [\-o json|\:\-\-output json|\:\-\-json]
+.TP
+.B baha env new
+new \- Create a new environment identity (or open the existing one)
+.br
+baha env new [NAME] [\-t TARGET] [\-\-no\-input] [\-o json|\:\-\-output json|\:\-\-json]
+.TP
+.B baha env show
+show \- Show the durable identity of the selected environment
+.br
+baha env show [NAME] [\-t TARGET] [\-o json|\:\-\-output json|\:\-\-json]
+.TP
+.B baha platform
+platform \- Manage BaseHarbor installations, Targets and providers
+.br
+baha platform <command> [options]
+.TP
+.B baha platform destroy
+destroy \- Remove the complete BaseHarbor installation with explicit consequence consent
+.br
+baha platform destroy [\-\-yes]
+.TP
+.B baha platform local
+local \- Manage the local BaseHarbor Core
+.br
+baha platform local <command> [options]
+.TP
+.B baha platform local doctor
+doctor \- Diagnose the local management Core
+.br
+baha platform local doctor [\-\-fix \-\-yes] [\-o json|\:\-\-output json]
+.TP
+.B baha platform local down
+down \- Stop the local Core after reviewing the current impact plan
+.br
+baha platform local down [\-o json|\:\-\-output json]
+.TP
+.B baha platform local serve
+serve \- Run the TLS\-protected BaseHarbor runtime/control\-plane API
+.br
+baha platform local serve
+.TP
+.B baha platform local status
+status \- Show the local management Core state
+.br
+baha platform local status [\-o json|\:\-\-output json]
+.TP
+.B baha platform local up
+up \- Start the local management Core
+.br
+baha platform local up [\-\-yes] [\-\-ha] [\-\-trust\-host\-ca] [\-\-postgres\-port PORT] [\-\-openbao\-port PORT] [\-\-recovery\-file PATH]
+.TP
+.B baha platform node
+node \- Enroll and manage remote Docker or Podman nodes
+.br
+baha platform node [add|\:connect|\:list|\:status|\:disconnect]
+.TP
+.B baha platform node add
+add \- Create a remote Target and one\-use enrollment bundle
+.br
+baha platform node add [NODE] \-\-runtime docker|\:podman [\-\-target NAME] [\-\-core\-url https://HOST:PORT] [\-\-core\-address HOST:PORT] [\-\-ca\-file FILE] [\-\-tenant\-id UUID] [\-\-environment ENV] [\-\-output FILE] [\-\-json]
+.TP
+.B baha platform node connect
+connect \- Enroll this host and start the rootless connector service
+.br
+baha platform node connect [ENROLLMENT\-FILE] [\-\-connector\-bin FILE] [\-\-json]
+.TP
+.B baha platform node disconnect
+disconnect \- Revoke node access after impact acknowledgement and retain recovery owners
+.br
+baha platform node disconnect TARGET \-\-yes [\-\-json]
+.TP
+.B baha platform node list
+list \- List configured remote connector nodes
+.br
+baha platform node list [\-\-json]
+.TP
+.B baha platform node status
+status \- Inspect Core enrollment state for a remote node
+.br
+baha platform node status TARGET [\-\-json]
+.TP
+.B baha platform organization
+organization \- Configure versioned organization/platform defaults and references
+.br
+baha platform organization set|\:show|\:check|\:update [options]
+.TP
+.B baha platform organization check
+check \- Resolve the configured source without changing the active organization configuration
+.br
+baha platform organization check [\-o json]
+.TP
+.B baha platform organization set
+set \- Resolve and activate an organization configuration source
+.br
+baha platform organization set \-\-source oci|\:git|\:local|\:system [\-\-location LOCATION] [\-\-requested TAG|\:REF] [\-\-environment ENV] [\-o json]
+.TP
+.B baha platform organization show
+show \- Show the active organization configuration and effective defaults
+.br
+baha platform organization show [\-\-environment ENV] [\-\-preferences FILE] [\-o json]
+.TP
+.B baha platform organization update
+update \- Explicitly activate the currently configured source at its newly resolved immutable version
+.br
+baha platform organization update \-\-yes [\-\-environment ENV] [\-o json]
+.TP
+.B baha platform provider
+provider \- Manage provider registrations
+.br
+baha platform provider <command> [options]
+.TP
+.B baha platform provider add
+add \- Register an externally owned Capability Provider
+.br
+baha platform provider add ID [\-\-descriptor DIR |\: \-\-provider\-id ID \-\-kind KIND \-\-capability NAME] \-\-endpoint URL [trust options] [\-o json]
+.TP
+.B baha platform provider author
+author \- Build and test provider integrations
+.br
+baha platform provider author <command> [options]
+.TP
+.B baha platform provider author init
+init \- Create a minimal Capability Provider authoring skeleton
+.br
+baha platform provider author init ID [\-\-path DIR] [\-o json|\:\-\-output json]
+.TP
+.B baha platform provider author test
+test \- Run provider contract conformance checks
+.br
+baha platform provider author test [PATH] [\-o json|\:\-\-output json]
+.TP
+.B baha platform provider list
+list \- List registered external Capability Providers
+.br
+baha platform provider list [\-o json]
+.TP
+.B baha platform provider remove
+remove \- Remove an external provider registration without destroying foreign infrastructure
+.br
+baha platform provider remove ID \-\-yes [\-o json]
+.TP
+.B baha platform provider show
+show \- Inspect one registered external Capability Provider
+.br
+baha platform provider show ID [\-o json]
+.TP
+.B baha platform provider verify
+verify \- Verify endpoint and trust for an external Capability Provider
+.br
+baha platform provider verify ID [\-o json]
+.TP
+.B baha platform remote
+remote \- Connect to an existing BaseHarbor Core
+.br
+baha platform remote <command> [options]
+.TP
+.B baha platform remote connect
+connect \- Connect a workstation to a remote Core
+.br
+baha platform remote connect [PRIVATE_FILE [\-\-target\-name NAME] [\-\-trust\-host\-ca|\:\-\-skip\-host\-trust] [\-\-configure\-hosts|\:\-\-skip\-hosts]]
+.TP
+.B baha platform remote doctor
+doctor \- Diagnose the selected remote Core
+.br
+baha platform remote doctor [\-\-fix \-\-yes] [\-o json]
+.TP
+.B baha platform remote status
+status \- Show the selected remote Core state
+.br
+baha platform remote status [\-o json]
+.TP
+.B baha platform secrets
+secrets \- Bootstrap and operate the BaseHarbor OpenBao trust plane
+.br
+baha platform secrets <command> [options]
+.TP
+.B baha platform secrets bootstrap
+bootstrap \- Initialize OpenBao and establish the BaseHarbor manager identity
+.br
+baha platform secrets bootstrap \-\-recovery\-file PATH
+.TP
+.B baha platform secrets rotate
+rotate \- Rotate OpenBao/control\-plane credentials and managed service PKI
+.br
+baha platform secrets rotate \-\-recovery\-file PATH
+.TP
+.B baha platform secrets status
+status \- Show OpenBao initialization, seal and manager\-auth state
+.br
+baha platform secrets status
+.TP
+.B baha platform secrets unseal
+unseal \- Unseal OpenBao from an operator\-held recovery file
+.br
+baha platform secrets unseal \-\-recovery\-file PATH
+.TP
+.B baha platform stack
+stack \- Manage development stacks
+.br
+baha platform stack <command> [options]
+.TP
+.B baha platform stack list
+list \- List built\-in, user and repository Stack Profiles
+.br
+baha platform stack list [\-o json|\:\-\-output json]
+.TP
+.B baha platform stack new
+new \- Create a reusable Stack Profile
+.br
+baha platform stack new [NAME \-\-component ID:ROLE:STACK ...] [\-\-extends NAME] [\-\-scope user|\:repository] [\-o json|\:\-\-output json]
+.TP
+.B baha platform stack show
+show \- Show a resolved Stack Profile
+.br
+baha platform stack show NAME [\-o json|\:\-\-output json]
+.TP
+.B baha system
+system \- Manage the local client and shell integration
+.br
+baha system <command> [options]
+.TP
+.B baha system agent
+agent \- Discover the stable BaseHarbor machine interface
+.br
+baha system agent describe [\-o json|\:\-\-output json]
+.TP
+.B baha system agent describe
+describe \- Describe supported machine operations and contracts
+.br
+baha system agent describe [\-o json|\:\-\-output json]
+.TP
+.B baha system cleanup
+cleanup \- Remove this Target's owned workstation hosts and CA trust
+.br
+baha system cleanup \-\-yes
+.TP
+.B baha system credentials
+credentials \- Show or rotate the target\-scoped development management login
+.br
+baha system credentials [\-\-reset] [\-\-username USER] [\-\-password\-file FILE]
+.TP
+.B baha system domain
+domain \- Show or configure the target\-scoped development domain
+.br
+baha system domain [DOMAIN]
+.TP
+.B baha system hosts
+hosts \- Opt in to target\-scoped workstation name resolution
+.br
+baha system hosts <status|\:sync|\:remove> [\-\-yes]
+.TP
+.B baha system mcp
+mcp \- Expose BaseHarbor semantic operations over MCP
+.br
+baha system mcp serve
+.TP
+.B baha system mcp serve
+serve \- Run the local stdio MCP server
+.br
+baha system mcp serve
+.TP
+.B baha system shell
+shell \- Configure shell integration
+.br
+baha system shell <command> [options]
+.TP
+.B baha system shell completion
+completion \- Generate shell completion for Bash, Zsh or Fish
+.br
+baha system shell completion bash|\:zsh|\:fish
+.TP
+.B baha system shell init
+init \- Generate BaseHarbor shell integration for Bash, Zsh or Fish
+.br
+baha system shell init bash|\:zsh|\:fish
+.TP
+.B baha system shell prompt
+prompt \- Configure the optional BaseHarbor shell prompt segment
+.br
+baha system shell prompt [\-\-enable|\:\-\-disable] [\-\-preset minimal|\:compact|\:accessible|\:detailed|\:none] [\-\-position before\-path|\:after\-path|\:right] [\-\-environment never|\:critical\-only|\:always] [\-\-show\-application|\:\-\-hide\-application] [\-\-text\-only|\:\-\-color\-output] [\-\-prod\-indicator TEXT] [\-\-label TARGET=LABEL] [\-\-color KEY=VALUE]
+.TP
+.B baha system trust
+trust \- Inspect, export or explicitly install the managed local BaseHarbor CA
+.br
+baha system trust <status|\:export|\:install|\:uninstall> [options]
+.TP
+.B baha system trust export
+export \- Export only the public managed\-local CA certificate
+.br
+baha system trust export \-\-output PATH
+.TP
+.B baha system trust install
+install \- Explicitly install the public CA into system and supported browser trust stores
+.br
+baha system trust install \-\-yes
+.TP
+.B baha system trust status
+status \- Show whether the managed\-local CA is trusted by this host
+.br
+baha system trust status
+.TP
+.B baha system trust uninstall
+uninstall \- Remove only BaseHarbor\-owned host trust anchors
+.br
+baha system trust uninstall [\-\-yes] [\-\-json]
+.TP
+.B baha system tui
+tui \- Open the interactive BaseHarbor status dashboard
+.br
+baha system tui [\-\-json]
+.TP
+.B baha system update
+update \- Safely inspect or update BaseHarbor itself
+.br
+baha system update [\-\-check] [\-\-yes] [\-\-channel stable|\:rc |\: \-\-version VERSION] [\-\-recover]
+.TP
+.B baha system version
+version \- Print build version
+.br
+baha system version [\-o json|\:\-\-output json|\:\-\-json]
+.TP
+.B baha target
+target \- Inspect and manage BaseHarbor deployment targets
+.br
+baha target [list|\:show|\:policy|\:new|\:remove] [\-o json|\:\-\-output json|\:\-\-json]
+.TP
+.B baha target list
+list \- List configured targets
+.br
+baha target list [\-o json|\:\-\-output json|\:\-\-json]
+.TP
+.B baha target new
+new \- Create a deployment target
+.br
+baha target new NAME \-\-runtime\-provider PROVIDER \-\-access ACCESS \-\-access\-provider PROVIDER \-\-reference REFERENCE [\-\-scope SCOPE] [\-\-tenant\-id UUID] [\-\-deployment\-preset development|\:test|\:staging|\:production|\:custom] [\-\-default] [\-\-docker\-endpoint SOCKET |\: \-\-docker\-context CONTEXT] [\-\-docker\-mode rootless|\:rootful]; baha target new NAME \-\-from\-recovery PATH
+.TP
+.B baha target policy
+policy \- Inspect or change editable Target deployment policy
+.br
+baha target policy <show|\:edit> NAME
+.TP
+.B baha target policy edit
+edit \- Update the protected deployment policy without changing Runtime or Access
+.br
+baha target policy edit NAME [\-\-deployment\-preset development|\:test|\:staging|\:production|\:custom|\:none] [\-\-deployment\-branches BRANCHES] [\-\-deployment\-dirty yes|\:no] [\-\-deployment\-commit yes|\:no] [\-\-deployment\-remote\-commit yes|\:no] [\-\-deployment\-approval yes|\:no] [\-\-deployment\-image\-digest yes|\:no]
+.TP
+.B baha target policy show
+show \- Show the persisted deployment policy of a Target
+.br
+baha target policy show NAME
+.TP
+.B baha target remove
+remove \- Detach target configuration with protected recovery; preserve runtime and data
+.br
+baha target remove NAME
+.TP
+.B baha target show
+show \- Show one target
+.br
+baha target show [NAME] [\-o json|\:\-\-output json|\:\-\-json]
+.SH GLOBAL OPTIONS
+.nf
+  \-q, \-\-quiet         Suppress progress and non\-essential human output
+  \-v, \-\-verbose       Show diagnostic runtime details
+  \-\-plain             Stable styling\-free line\-oriented human output
+  \-\-no\-color          Disable ANSI color
+  \-\-no\-input          Never prompt; fail with an actionable error instead
+.fi
+.SH CONFIGURATION
+A repository's
+.B baseharbor.yaml
+describes the application.
+Use
+.B "baha target list"
+to inspect configured deployment Targets.
+An explicit
+.B \-\-target
+takes precedence over
+.B BASEHARBOR_TARGET
+and the configured default Target.
+.SH EXAMPLES
+.TP
+.B "baha app setup init --quick"
+Initialize or adopt the current application repository.
+.TP
+.B "baha app plan"
+Review the proposed changes before applying them.
+.TP
+.B "baha system mcp --help"
+Inspect the supported local MCP server commands.
+.SH EXIT STATUS
+A successful command exits with status zero. Failed validation,
+authorization, or execution returns a nonzero status and a diagnostic.
+In a noninteractive shell,
+.B \-\-no\-input
+fails with an actionable diagnostic when input is required.
+.SH SECURITY
+Use
+.B "baha access login"
+when a command requires an authenticated operator.
+Preview destructive operations and use only the confirmation required for
+the intended scope. Application, environment and installation removal have
+different scopes. Permanent data deletion requires separate explicit consent
+where the command offers it.
+Use the default masked view for application environment values when
+sharing diagnostics.
+.SH SEE ALSO
+.BR "baha help" ,
+.BR "baha system agent describe"

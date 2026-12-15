@@ -21,6 +21,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -29,7 +30,7 @@ import (
 func runRepositoryFixtureApply(ctx context.Context, args []string, out *bytes.Buffer) error {
 	err := runRepositoryFixtureApplyCall(ctx, args, func(callCtx context.Context) error {
 		out.Reset()
-		return runWithIO(callCtx, args, out, out)
+		return runWithIOAsTestOperator(callCtx, args, out, out)
 	})
 	if err != nil {
 		// The plain fixture apply/app up binds a repository-owned candidate. The
@@ -41,7 +42,7 @@ func runRepositoryFixtureApply(ctx context.Context, args []string, out *bytes.Bu
 		if digest := extractCandidateConfirmDigest(out.String()); digest != "" {
 			return runRepositoryFixtureApplyCall(ctx, args, func(callCtx context.Context) error {
 				out.Reset()
-				return runWithIO(withCandidateConsentDigest(callCtx, digest), args, out, out)
+				return runWithIOAsTestOperator(withCandidateConsentDigest(callCtx, digest), args, out, out)
 			})
 		}
 	}
@@ -71,7 +72,7 @@ func extractCandidateConfirmDigest(out string) string {
 
 func runRepositoryFixtureApplyCall(ctx context.Context, args []string, run func(context.Context) error) error {
 	switch strings.Join(args, " ") {
-	case "app apply", "--verbose app apply", "app up":
+	case "app apply", "--verbose app apply", "app up", "--verbose app up":
 	default:
 		return errors.New("unsupported repository apply fixture operation")
 	}
@@ -261,6 +262,10 @@ func verifyRepositoryFixtureRetirement(t *testing.T, ctx context.Context, resolv
 	if err != nil {
 		t.Fatal(err)
 	}
+	expectedOwner, err := json.Marshal(resolved.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
 	files, _, owned, err := nativeBackendInventory(resolved)
 	if err != nil {
 		t.Fatal("native backend owner inventory", err)
@@ -315,9 +320,12 @@ func verifyRepositoryFixtureRetirement(t *testing.T, ctx context.Context, resolv
 	record, err := deployment.LoadDeploymentRecord(resolved.DeploymentIdentity)
 	if err != nil || record.Identity != before.Identity || record.Observed.State != "runtime-retired" ||
 		record.Observed.Ready || record.Observed.VerifiedAt.IsZero() ||
-		record.Applied.GeneratedState["retired_intent"] != string(before.Applied.Intent) ||
+		!applicationIntentsEqual([]byte(record.Applied.GeneratedState["retired_intent"]), expectedOwner) ||
 		record.Applied.GeneratedState["previous_intent"] != "" {
-		t.Fatalf("ordinary destroy lost the verified retained canonical owner: %v", err)
+		t.Fatalf("ordinary destroy lost the verified retained canonical source owner: err=%v identity_match=%t state=%q ready=%t verified=%t retired_intent_matches_source=%t previous_intent_present=%t",
+			err, record.Identity == before.Identity, record.Observed.State, record.Observed.Ready,
+			!record.Observed.VerifiedAt.IsZero(), applicationIntentsEqual([]byte(record.Applied.GeneratedState["retired_intent"]), expectedOwner),
+			record.Applied.GeneratedState["previous_intent"] != "")
 	}
 	result, err := applicationDestroyResult(resolved, false)
 	if err != nil || !result.OwnerPreserved || result.DataDeleted == nil || *result.DataDeleted {
@@ -369,7 +377,7 @@ func TestRepositoryFixtureApplyUsesActualFreshAuthorityAndDoesNotRefreshStalePla
 	ambient := &application.ProviderChangeConsent{PlanID: "ambient", First: true, Second: true, DeleteData: true}
 	for _, drift := range []bool{false, true} {
 		calls := 0
-		err := runRepositoryFixtureApplyCall(withProviderChangeConsent(t.Context(), ambient), []string{"app", "apply"}, func(ctx context.Context) error {
+		err := runRepositoryFixtureApplyCall(withProviderChangeConsent(t.Context(), ambient), []string{"app", "up"}, func(ctx context.Context) error {
 			calls++
 			ack, err := invocationProviderChangeConsent(ctx)
 			if err != nil {
@@ -420,7 +428,7 @@ func TestRepositoryFixtureApplyRejectsUnknownInvalidDestructiveAndWrongOperation
 		providerImpactConsentError(destructive, &application.ProviderChangeError{Code: "impact-confirmation-required"}),
 	} {
 		calls := 0
-		err := runRepositoryFixtureApplyCall(t.Context(), []string{"app", "apply"}, func(context.Context) error {
+		err := runRepositoryFixtureApplyCall(t.Context(), []string{"app", "up"}, func(context.Context) error {
 			calls++
 			return original
 		})
@@ -431,7 +439,7 @@ func TestRepositoryFixtureApplyRejectsUnknownInvalidDestructiveAndWrongOperation
 			t.Fatal("unrelated native failure was replaced")
 		}
 	}
-	for _, command := range [][]string{{"app", "destroy", "--yes"}, {"app", "restore"}, {"app", "apply", "--delete-data"}} {
+	for _, command := range [][]string{{"app", "setup", "destroy", "--yes"}, {"app", "data", "restore"}, {"app", "up", "--delete-data"}} {
 		err := runRepositoryFixtureApplyCall(t.Context(), command, func(context.Context) error {
 			t.Fatal("different operation reached apply fixture acknowledgement")
 			return nil
@@ -460,6 +468,39 @@ func TestRepositoryFixtureMandatoryNativeScopeIsPreserved(t *testing.T) {
 	}
 }
 
+// TestComposeIsolationGatePreservesApplicationScopedBackends pins the
+// compose-isolation gate's provider placement policy. The repository lifecycle
+// tests it executes prove the default destroy retains an owned SQL persistent
+// volume, which requires application-scoped PostgreSQL/Valkey. Without the
+// explicit scope policy these providers default to the shared environment
+// backend, the owned-volume inventory stays empty, and the gate fails closed on
+// unchanged develop for both runtimes. Keep it aligned with the Docker/Podman
+// lifecycle gates that run the same tests.
+func TestComposeIsolationGatePreservesApplicationScopedBackends(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "targeted-integration.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Env map[string]string `yaml:"env"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := workflow.Jobs["compose_isolation_exact"]
+	if !ok {
+		t.Fatal("compose isolation gate job is missing")
+	}
+	for _, provider := range []capability.ProviderKind{capability.ProviderPostgreSQL, capability.ProviderValkey} {
+		name := application.ProviderScopeEnv(provider)
+		if got := strings.TrimSpace(job.Env[name]); got != string(capability.ScopeApplication) {
+			t.Fatalf("compose isolation gate %s = %q, want %q", name, got, capability.ScopeApplication)
+		}
+	}
+}
+
 func TestRepositoryFixtureStateAllowsOnlyIdentityMetadata(t *testing.T) {
 	configureTestTarget(t)
 	root := t.TempDir()
@@ -467,7 +508,7 @@ func TestRepositoryFixtureStateAllowsOnlyIdentityMetadata(t *testing.T) {
 	ctx := t.Context()
 	// Exercise the actual authoring command, including InitializeIdentity and
 	// Store.Sync/ensureStateGitIgnore, instead of a reduced resolver-only setup.
-	if err := runWithIO(ctx, []string{"app", "init", "plain", "--sql", "--cache"}, io.Discard, io.Discard); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "plain", "--sql", "--cache"}, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	selection, err := application.ResolveRepositoryEnvironment(root, "")
@@ -614,7 +655,7 @@ func TestRepositoryFixtureApplyReResolvesUnallocatedSQLCacheProposal(t *testing.
 		t.Fatal(err)
 	}
 	var identities []string
-	err := runRepositoryFixtureApplyCall(t.Context(), []string{"app", "apply"}, func(ctx context.Context) error {
+	err := runRepositoryFixtureApplyCall(testOperatorContext(t.Context()), []string{"app", "up"}, func(ctx context.Context) error {
 		resolved, err := resolveApplication(ctx, application.Store{}, nil, "apply")
 		if err != nil {
 			return err
@@ -656,7 +697,7 @@ func TestRepositoryFixtureStaleDiagnosticPreservesCauseAndOnlyHashIdentifiers(t 
 			rejected.Impacts = []application.ProviderImpact{{Notices: []string{"secret-material-never-render"}}}
 			cause := providerImpactConsentError(rejected, &application.ProviderChangeError{Code: "stale-impact-consent"})
 			calls := 0
-			err := runRepositoryFixtureApplyCall(t.Context(), []string{"app", "apply"}, func(context.Context) error {
+			err := runRepositoryFixtureApplyCall(t.Context(), []string{"app", "up"}, func(context.Context) error {
 				calls++
 				if calls == 1 {
 					return providerImpactConsentError(plan, &application.ProviderChangeError{Code: "impact-confirmation-required"})
@@ -748,6 +789,7 @@ func TestGuidedRepositoryRuntimeFixtureRegressionSuite(t *testing.T) {
 		{"fresh-authority-and-stale-rejection", TestRepositoryFixtureApplyUsesActualFreshAuthorityAndDoesNotRefreshStalePlan},
 		{"invalid-and-wrong-operation-rejection", TestRepositoryFixtureApplyRejectsUnknownInvalidDestructiveAndWrongOperations},
 		{"mandatory-native-eight-test-scope", TestRepositoryFixtureMandatoryNativeScopeIsPreserved},
+		{"compose-isolation-application-scoped-backends", TestComposeIsolationGatePreservesApplicationScopedBackends},
 		{"canonical-state-and-repository-material-isolation", TestRepositoryFixtureStateAllowsOnlyIdentityMetadata},
 		{"independent-unallocated-sql-cache-proposals", TestRepositoryFixtureApplyReResolvesUnallocatedSQLCacheProposal},
 		{"identifier-only-stale-diagnostic", TestRepositoryFixtureStaleDiagnosticPreservesCauseAndOnlyHashIdentifiers},

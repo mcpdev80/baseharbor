@@ -27,7 +27,7 @@ var guidedBackupReadPassword = readBackupPasswordFromTerminal
 func appGuidedBackupCommand(store application.Store) *cli.Command {
 	command := appBackupCommandWithMetadata(store)
 	baseRun := command.Run
-	command.Usage = "baha app backup [NAME] [--output FILE] [--password-file FILE] [--include-state CLASS] [--exclude-state CLASS]"
+	command.Usage = "baha app data backup [NAME] [--output FILE] [--password-file FILE] [--include-state CLASS] [--exclude-state CLASS]"
 	command.Long = "Creates one encrypted application recovery unit. In an interactive terminal, omitting --password-file starts a guided flow with hidden password entry and safe output defaults. Automation keeps using an owner-only --password-file; backup passwords are never accepted as command-line values."
 	command.Run = func(ctx context.Context, args []string, out, errOut io.Writer) error {
 		selectionFiltered, requestedSelection, err := extractRecoverySelectionArgs(args)
@@ -138,7 +138,7 @@ func appGuidedBackupCommand(store application.Store) *cli.Command {
 		if backupErr != nil {
 			return backupErr
 		}
-		fmt.Fprintf(out, "Backup saved: %s\nRestore with: baha app restore %q\n", outputPath, outputPath)
+		fmt.Fprintf(out, "Backup saved: %s\nRestore with: baha app data restore %q\n", outputPath, outputPath)
 		return nil
 	}
 	return command
@@ -147,7 +147,7 @@ func appGuidedBackupCommand(store application.Store) *cli.Command {
 func appGuidedRestoreCommand(store application.Store) *cli.Command {
 	command := appRestoreCommand(store)
 	baseRun := command.Run
-	command.Usage = "baha app restore [BACKUP] [NAME] [--password-file FILE]"
+	command.Usage = "baha app data restore [BACKUP] [NAME] [--password-file FILE]"
 	command.Long = "Validates and decrypts the complete archive before mutation. In an interactive terminal, omitting --password-file starts a guided flow with hidden password entry, shows the backup identity, included durable resources and mutation impact, and requires confirmation before restore. Automation keeps the deterministic --password-file path."
 	command.Run = func(ctx context.Context, args []string, out, errOut io.Writer) error {
 		if hasOption(args, "--password-file") {
@@ -239,7 +239,7 @@ func parseGuidedBackupArgs(args []string) (name, outputPath string, err error) {
 		case "--output":
 			i++
 			if i >= len(args) || strings.TrimSpace(args[i]) == "" {
-				return "", "", usageError("--output requires a file path", "Run 'baha app backup --help' for usage.")
+				return "", "", usageError("--output requires a file path", "Run 'baha app data backup --help' for usage.")
 			}
 			outputPath = args[i]
 		case "--password-file":
@@ -255,10 +255,10 @@ func parseGuidedBackupArgs(args []string) (name, outputPath string, err error) {
 			}
 		default:
 			if strings.HasPrefix(args[i], "-") {
-				return "", "", usageError("unknown option "+args[i], "Run 'baha app backup --help' for usage.")
+				return "", "", usageError("unknown option "+args[i], "Run 'baha app data backup --help' for usage.")
 			}
 			if name != "" {
-				return "", "", usageError("baha app backup accepts at most one NAME", "Inside an application repository omit NAME.")
+				return "", "", usageError("baha app data backup accepts at most one NAME", "Inside an application repository omit NAME.")
 			}
 			name = args[i]
 		}
@@ -269,7 +269,7 @@ func parseGuidedBackupArgs(args []string) (name, outputPath string, err error) {
 func parseGuidedRestoreArgs(args []string) (backupPath, name string, err error) {
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
-			return "", "", usageError("unknown option "+arg, "Run 'baha app restore --help' for usage.")
+			return "", "", usageError("unknown option "+arg, "Run 'baha app data restore --help' for usage.")
 		}
 		if backupPath == "" {
 			backupPath = arg
@@ -279,10 +279,10 @@ func parseGuidedRestoreArgs(args []string) (backupPath, name string, err error) 
 			name = arg
 			continue
 		}
-		return "", "", usageError("baha app restore accepts BACKUP and optional NAME", "Run 'baha app restore --help' for usage.")
+		return "", "", usageError("baha app data restore accepts BACKUP and optional NAME", "Run 'baha app data restore --help' for usage.")
 	}
 	if strings.TrimSpace(backupPath) == "" {
-		return "", "", usageError("BACKUP is required", "Run 'baha app restore --help' for usage.")
+		return "", "", usageError("BACKUP is required", "Run 'baha app data restore --help' for usage.")
 	}
 	return backupPath, name, nil
 }

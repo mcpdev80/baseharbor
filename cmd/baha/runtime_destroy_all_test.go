@@ -30,7 +30,7 @@ func TestFullDestroyDryRunDoesNotMutateState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx := cli.WithOutputOptions(context.Background(), cli.OutputOptions{NonInteractive: true})
+	ctx := cli.WithOutputOptions(testOperatorContext(context.Background()), cli.OutputOptions{NonInteractive: true})
 	var out bytes.Buffer
 	err = runtimeDestroyCommand(ctx, []string{"-o", "json"}, &out, &out)
 	if err != nil {
@@ -44,7 +44,7 @@ func TestFullDestroyDryRunDoesNotMutateState(t *testing.T) {
 		t.Fatalf("root destroy did not return the installation preview: %v\n%s", err, out.String())
 	}
 	if !report.All || !report.Preview {
-		t.Fatalf("bare baha destroy did not select installation scope: %#v", report)
+		t.Fatalf("bare baha platform destroy did not select installation scope: %#v", report)
 	}
 }
 
@@ -86,7 +86,7 @@ func TestFullDestroyRemotePhaseExcludesOnlyRemoteTargetsAndKeepsLocalTarget(t *t
 	if len(allTargets) != 2 {
 		t.Fatalf("unfiltered inventory = %#v, want configured remote and local state Target", allTargets)
 	}
-	localTargets, discovery := discoverFullDestroyTargets(withFullDestroyExcludeRemoteTargets(context.Background()))
+	localTargets, discovery := discoverFullDestroyTargets(withFullDestroyExcludeRemoteTargets(testOperatorContext(context.Background())))
 	if countFullDestroyBlockers(discovery) != 0 || len(localTargets) != 1 || localTargets[0].Name != "local" || localTargets[0].AccessProvider != "local" {
 		t.Fatalf("local-phase inventory = %#v discovery=%#v; want only native local Target", localTargets, discovery)
 	}
@@ -119,7 +119,7 @@ func TestFullDestroyRefusesMultipleRemoteCoresBeforeMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	handled, err := destroyConnectedRemoteInstallation(context.Background(), true, &out, &out)
+	handled, err := destroyConnectedRemoteInstallation(testOperatorContext(context.Background()), true, &out, &out)
 	if !handled || err == nil || !strings.Contains(err.Error(), "multiple remote Core installations") {
 		t.Fatalf("multiple remote Cores result: handled=%t err=%v output=%s", handled, err, out.String())
 	}
@@ -155,7 +155,7 @@ func TestFullDestroyRemovesOwnedLocalStateButPreservesSourceRepository(t *testin
 	}
 
 	var out bytes.Buffer
-	if err := runtimeDestroyAll(currentInstallationDestroyConsent(t), []string{"--all", "--yes"}, &out, &out); err != nil {
+	if err := runtimeDestroyAll(currentInstallationDestroyConsent(t), []string{"--yes"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 
@@ -239,7 +239,7 @@ func TestFullDestroyPreservesGlobalOwnershipOnHostCAFailure(t *testing.T) {
 	}
 	defer func() { removeHostTrustForFullDestroy = original }()
 	var out bytes.Buffer
-	err = runtimeDestroyAll(currentInstallationDestroyConsent(t), []string{"--all", "--yes"}, &out, &out)
+	err = runtimeDestroyAll(currentInstallationDestroyConsent(t), []string{"--yes"}, &out, &out)
 	if err == nil {
 		t.Fatalf("unverified anchor unexpectedly permitted destroy: %s", out.String())
 	}
@@ -261,7 +261,7 @@ func TestFullDestroyJSONReportsPreservedCAOnFailure(t *testing.T) {
 	}
 	defer func() { removeHostTrustForFullDestroy = original }()
 	var out bytes.Buffer
-	err := runtimeDestroyCommand(currentInstallationDestroyConsent(t), []string{"--all", "--yes", "--json"}, &out, &out)
+	err := runtimeDestroyCommand(currentInstallationDestroyConsent(t), []string{"--yes", "--json"}, &out, &out)
 	if err == nil {
 		t.Fatal("unsafe destroy reported success")
 	}
@@ -292,7 +292,7 @@ func TestFailedRuntimeInventoryCannotRemoveOwnedHostTrust(t *testing.T) {
 	}
 	defer func() { removeHostTrustForFullDestroy = original }()
 	var out bytes.Buffer
-	err = runtimeDestroyAll(context.Background(), []string{"--all", "--yes"}, &out, &out)
+	err = runtimeDestroyAll(testOperatorContext(context.Background()), []string{"--yes"}, &out, &out)
 	if removed {
 		t.Fatalf("host CA removed despite failed installation inventory: %s", out.String())
 	}

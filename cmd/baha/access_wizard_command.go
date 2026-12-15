@@ -22,7 +22,7 @@ func accessWizardCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "access",
 		Summary: "Guide profile assignment and deliberate offboarding of a person on a target",
-		Usage:   "baha access assign|--assign PERSON [--json] | baha access offboard|--offboard PERSON [--json]",
+		Usage:   "baha access <command> [options]",
 		Long:    "Guided, fail-closed profile assignment and offboarding. The wizard names the person, searches and selects declared Targets, confirms the effective rights, and reviews before any write. It never grants a right on its own: every assignment folds into the single production policy authority and every removal re-checks the current configuration at submit time.",
 		Children: []*cli.Command{
 			accessAssignCommand(),
@@ -35,14 +35,14 @@ func accessAssignCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "assign",
 		Summary: "Guided assignment of an access profile to a person on selected Targets",
-		Usage:   "baha access assign PERSON [--json]",
+		Usage:   "baha access grant assign PERSON [--json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "access assign")
 			if err != nil {
 				return err
 			}
 			if len(filtered) != 1 {
-				return usageError("baha access assign requires exactly one PERSON", "Run 'baha access assign --help' for usage.")
+				return usageError("baha access grant assign requires exactly one PERSON", "Run 'baha access grant assign --help' for usage.")
 			}
 			authority, scope, state, err := loadAccessWizardAuthority(errOut)
 			if err != nil {
@@ -110,14 +110,14 @@ func accessOffboardCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "offboard",
 		Summary: "Guided deliberate offboarding of a person from a target",
-		Usage:   "baha access offboard PERSON [--json]",
+		Usage:   "baha access grant remove PERSON [--json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "access offboard")
 			if err != nil {
 				return err
 			}
 			if len(filtered) != 1 {
-				return usageError("baha access offboard requires exactly one PERSON", "Run 'baha access offboard --help' for usage.")
+				return usageError("baha access grant remove requires exactly one PERSON", "Run 'baha access grant remove --help' for usage.")
 			}
 			authority, scope, state, err := loadAccessWizardAuthority(errOut)
 			if err != nil {

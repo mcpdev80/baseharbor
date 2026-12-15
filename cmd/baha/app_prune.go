@@ -40,7 +40,7 @@ func appPruneCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "prune",
 		Summary: "Remove a dangling deployment record whose source repository is gone",
-		Usage:   "baha app prune <name>",
+		Usage:   "baha app setup prune <name>",
 		Long:    "Removes a SINGLE dangling deployment record whose source repository is no longer available. The record can no longer be resolved by the source-required lifecycle commands (apply/update/plan/preflight/init) and cannot be destroyed or downed, so it stays permanently uncollectable and `baha app list` keeps showing MISSING. prune removes ONLY that registry record: it never touches runtime, containers, volumes, identities, secrets, provider bindings or any other deployment record. It refuses when the source repository is still present (the deployment is recoverable) and when the given name matches more than one record (naming each). Exactly one name is required.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			// Exactly ONE output form: the CLI selects human or structured JSON
@@ -109,8 +109,8 @@ func executeApplicationPruneResolved(ctx context.Context, store application.Stor
 			CauseCode:   "SOURCE_PRESENT",
 			Message:     "source repository for " + resolved.ResourceLabel() + " is still present",
 			Resource:    resolved.ResourceLabel(),
-			Next:        "The deployment is recoverable: run it through the lifecycle command (e.g. 'baha up' or 'baha app destroy'), not prune.",
-			Remediation: "operator_review",
+			Next:        "The deployment is recoverable: run it through the lifecycle command (e.g. 'baha app up' or 'baha app setup destroy'), not prune.",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 
@@ -123,8 +123,8 @@ func executeApplicationPruneResolved(ctx context.Context, store application.Stor
 			CauseCode:   "RECORD_NOT_DANGLING",
 			Message:     resolved.ResourceLabel() + " has an applied intent snapshot",
 			Resource:    resolved.ResourceLabel(),
-			Next:        "This is a real deployment: use 'baha app destroy' to retire it, not prune.",
-			Remediation: "operator_review",
+			Next:        "This is a real deployment: use 'baha app setup destroy' to retire it, not prune.",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 
@@ -156,7 +156,7 @@ func executeApplicationPruneResolved(ctx context.Context, store application.Stor
 				Message:     "resolved identity no longer matches the authorized deployment for " + resolved.ResourceLabel(),
 				Resource:    resolved.ResourceLabel(),
 				Next:        "The deployment record changed between authorization and deletion; re-run to authorize the current record.",
-				Remediation: "operator_review",
+				Remediation: string(machine.RemediationOperatorReview),
 			}
 		}
 		if err := deployment.DeleteDeploymentRecord(*authorizedIdentity); err != nil {
@@ -209,7 +209,7 @@ func pruneDeletionError(resolved resolvedApplication, err error) *machine.Error 
 		Message:     fmt.Sprintf("remove dangling deployment record %s: %v", resource, err),
 		Resource:    resource,
 		Next:        "Re-run to retry; if the record changed between authorization and deletion the cause is IDENTITY_DRIFT.",
-		Remediation: "operator_review",
+		Remediation: string(machine.RemediationOperatorReview),
 	}
 }
 
@@ -245,8 +245,8 @@ func deletionGuard(resolved resolvedApplication) error {
 			CauseCode:   "SOURCE_PRESENT",
 			Message:     "source repository for " + resolved.ResourceLabel() + " is still present",
 			Resource:    resolved.ResourceLabel(),
-			Next:        "The deployment is recoverable: run it through the lifecycle command (e.g. 'baha up' or 'baha app destroy'), not prune.",
-			Remediation: "operator_review",
+			Next:        "The deployment is recoverable: run it through the lifecycle command (e.g. 'baha app up' or 'baha app setup destroy'), not prune.",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 	// An applied intent snapshot is a real deployment that an owner command must
@@ -257,8 +257,8 @@ func deletionGuard(resolved resolvedApplication) error {
 			CauseCode:   "RECORD_NOT_DANGLING",
 			Message:     resolved.ResourceLabel() + " has an applied intent snapshot",
 			Resource:    resolved.ResourceLabel(),
-			Next:        "This is a real deployment: use 'baha app destroy' to retire it, not prune.",
-			Remediation: "operator_review",
+			Next:        "This is a real deployment: use 'baha app setup destroy' to retire it, not prune.",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 	return nil
@@ -275,7 +275,7 @@ func deletionGuard(resolved resolvedApplication) error {
 func resolvePruneCandidate(ctx context.Context, store application.Store, name string) (resolvedApplication, error) {
 	switch len(name) {
 	case 0:
-		return resolvedApplication{}, usageError("app prune requires exactly one deployment name", "Use 'baha app prune <name>' to remove one dangling record. A bare 'baha app prune' with no name selects nothing by design.")
+		return resolvedApplication{}, usageError("app prune requires exactly one deployment name", "Use 'baha app setup prune <name>' to remove one dangling record. A bare 'baha app setup prune' with no name selects nothing by design.")
 	default:
 		return resolvePruneByName(ctx, name)
 	}
@@ -287,16 +287,16 @@ func resolvePruneCandidate(ctx context.Context, store application.Store, name st
 func requirePruneName(args []string, command string) (string, error) {
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
-			return "", usageError("unknown option "+arg, "Use 'baha app prune <name> [--json]'; prune requires exactly one deployment name.")
+			return "", usageError("unknown option "+arg, "Use 'baha app setup prune <name> [--json]'; prune requires exactly one deployment name.")
 		}
 	}
 	switch len(args) {
 	case 0:
-		return "", usageError("missing deployment name", "Use 'baha app prune <name>' to remove one dangling record. A bare 'baha app prune' with no name selects nothing by design.")
+		return "", usageError("missing deployment name", "Use 'baha app setup prune <name>' to remove one dangling record. A bare 'baha app setup prune' with no name selects nothing by design.")
 	case 1:
 		return args[0], nil
 	default:
-		return "", usageError(fmt.Sprintf("app prune accepts exactly one name, got %d", len(args)), "Use 'baha app prune <name>' to remove one dangling record.")
+		return "", usageError(fmt.Sprintf("app prune accepts exactly one name, got %d", len(args)), "Use 'baha app setup prune <name>' to remove one dangling record.")
 	}
 }
 
@@ -374,8 +374,8 @@ func resolvePruneByName(ctx context.Context, name string) (resolvedApplication, 
 			CauseCode:   "application_name_ambiguous",
 			Message:     fmt.Sprintf("application %q has multiple registered deployments on target %q: %v", name, target.Name, strings.Join(perEnvironment, "; ")),
 			Resource:    target.Name + "/" + name,
-			Next:        "baha app prune refuses an ambiguous name until it selects exactly one deployment; inspect 'baha app list --all-targets' to see the matches.",
-			Remediation: "operator_review",
+			Next:        "baha app setup prune refuses an ambiguous name until it selects exactly one deployment; inspect 'baha app list --all-targets' to see the matches.",
+			Remediation: string(machine.RemediationOperatorReview),
 		}
 	}
 	return prunedResolved(target, targetRoot, matches[0]), nil

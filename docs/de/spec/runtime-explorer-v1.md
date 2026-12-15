@@ -118,7 +118,7 @@ Gebundene v1-Container-Betriebe sind:
 - `restart`;
 - `exec`.
 
-Die Maschinenschnittstelle entlarvt `runtime.start`, ` runtime.stop `und` runtime.restart`als separate autorisierte semantische Operationen. Dies hält die Sicherheit/Politik-Metadaten stabil und verhindert, dass ein generischer Operationsstring nach der Autorisierung seine Bedeutung ändert.
+Die Maschinenschnittstelle entlarvt `platform.runtime.start`, ` platform.runtime.stop `und` platform.runtime.restart`als separate autorisierte semantische Operationen. Dies hält die Sicherheit/Politik-Metadaten stabil und verhindert, dass ein generischer Operationsstring nach der Autorisierung seine Bedeutung ändert.
 
 Exec benötigt einen expliziten Befehl und verwendet die geschützte Laufzeit-Exec-Stream-Grenze. Er impliziert keine Host-Shell und wird nicht als generischer Befehl übergeben.
 
@@ -164,8 +164,8 @@ Die geschützte Maschinen-HTTP-API aus dem Schwester-HTTP-Vertrag kann Runtime E
 
 Metrics werden bei der Unterstützung über einen Provider-neutralen Handle dargestellt. Fehlende Laufzeitmetriken sind explizit und nicht synthetisiert.
 
-Für einen zugelassenen Remote Connector werben Core `resources.metrics` nur wenn
-die Live-Session annonciert `runtime.metrics`. Core bestätigt das ausgewählte Ziel,
+Bei einem zugelassenen Remote Connector bietet Core `resources.metrics` nur an, wenn
+die Sitzung die Metrikfähigkeit meldet. Core prüft das ausgewählte Target,
 Anbieter und beobachteten Container vor dem Versand. Eine erfolgreiche Antwort umfasst
 eine fakultative `sample` mit `resource_id`, Kerneingangszeit ` observed_at`, und die
 Einheimisch `cpu_percent`, ` memory_usage `und` network_io`Strings. Native Einheiten bleiben

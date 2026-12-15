@@ -161,6 +161,19 @@ class RuntimeMatrix(unittest.TestCase):
         self.assertEqual([],result["unsupported"])
         self.assertNotIn("max-parallel:",workflow.split("  pr_runtime_selected:",1)[1].split("  pr_selected_final:",1)[0])
 
+    def test_pr_workflow_jobs_respect_cancellation(self):
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml").read_text()
+        conditions = [line.strip() for line in workflow.splitlines()
+                      if line.startswith("    if:") and "always()" in line]
+        self.assertTrue(conditions)
+        self.assertFalse([line for line in conditions if "!cancelled()" not in line])
+
+    def test_selected_runtime_does_not_continue_after_cancellation(self):
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("  pr_runtime_selected:", 1)[1].split("    strategy:", 1)[0]
+        self.assertIn("always()", job)
+        self.assertIn("!cancelled()", job)
+
     def test_workflow_dispatches_runtime_when_trusted_matrix_requires_it(self):
         workflow=(Path(__file__).resolve().parent.parent/".github/workflows/ci.yml").read_text()
         self.assertIn('json.load(open(sys.argv[1]))["required"]', workflow)
@@ -386,7 +399,7 @@ elif args and args[0] == 'build':
     commit = '0' * 40 if scenario == 'host-version' else source
     path = pathlib.Path(args[args.index('-o') + 1])
     path.write_text('#!/usr/bin/env python3\nimport json, sys\n'
-                    'assert sys.argv[1:] == ["version", "--json"]\n'
+                    'assert sys.argv[1:] == ["system", "version", "--json"]\n'
                     'print(json.dumps({"version": "dev", "commit": ' + repr(commit) + '}))\n')
     path.chmod(0o755)
 else:
@@ -422,7 +435,7 @@ elif args[:4] == ['run', '--rm', '--network', 'none']:
         digest = hashlib.sha256((root / 'baha').read_bytes()).hexdigest()
         print(('0' * 64 if scenario == 'binary-hash' else digest) + '  /usr/local/bin/baha')
     else:
-        assert args[4:] == [image, 'version', '--json']
+        assert args[4:] == [image, 'system', 'version', '--json']
         print('[]' if scenario == 'image-json' else json.dumps({
             'commit': '0' * 40 if scenario == 'image-version' else source,
             'version': 'v0.4.26-candidate' if scenario == 'runtime-version' else 'dev'}))

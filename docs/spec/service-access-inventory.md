@@ -8,7 +8,7 @@ This inventory records the actual managed network-service boundary behind issue 
 
 | Environment | TLS | Human/developer access | Workload/service auth |
 | --- | --- | --- | --- |
-| dev | mandatory | trusted-local operator mode; local/loopback access is zero-ceremony and no `baha login` is required | native credentials or automatically projected service bindings; mTLS remains available where the runtime already uses it |
+| dev | mandatory | trusted-local operator mode; local/loopback access is zero-ceremony and no `baha access login` is required | native credentials or automatically projected service bindings; mTLS remains available where the runtime already uses it |
 | test | mandatory | BaseHarbor application operations require an authenticated Target/Environment OIDC operator; management UIs remain restricted/non-public by default | protected generated credentials, mTLS or another configured service-access mechanism |
 | prod | mandatory | BaseHarbor application operations require an authenticated Target/Environment OIDC operator; no anonymous management/observability access | authentication is mandatory; native auth, mTLS, scoped token or a configured external adapter may satisfy policy |
 

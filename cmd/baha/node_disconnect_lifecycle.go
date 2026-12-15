@@ -86,7 +86,7 @@ func disconnectNodeWithImpact(ctx context.Context, authority nodeDisconnectAutho
 		result.RetainedMaterials = append(result.RetainedMaterials, application.MaterialOutcome{MaterialID: material.Before.ID, Disposition: owner.Disposition, Location: material.Before.Location, Recovery: material.Before.Recovery, Verified: result.OwnerPreserved, Evidence: owner.Evidence})
 	}
 	if mutationErr != nil || observationErr != nil || retentionErr != nil || err != nil || !result.Revoked || !result.OwnerPreserved {
-		return result, &machine.Error{Code: machine.ErrorConflict, CauseCode: "node_disconnect_partial", Message: "Node disconnect is incomplete; review actual admission, certificate revocation and retained owners before retrying.", Details: struct {
+		return result, &machine.Error{Code: machine.ErrorConflict, CauseCode: "node_disconnect_partial", Message: "Node disconnect is incomplete; review actual admission, certificate revocation and retained owners before retrying.", Next: "Review the partial admission, revocation and retained owners in Details, then retry the disconnect against a fresh current plan.", Details: struct {
 			Plan   nodeDisconnectPlan   `json:"plan"`
 			Result nodeDisconnectResult `json:"result"`
 		}{plan, result}}

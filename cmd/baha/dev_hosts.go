@@ -78,7 +78,7 @@ var readWorkstationHostsMetadata = func(ctx context.Context, target deployment.R
 }
 
 func devHostsCommand() *cli.Command {
-	return &cli.Command{Name: "hosts", Summary: "Opt in to target-scoped workstation name resolution", Usage: "baha dev hosts <status|sync|remove> [--yes]", Long: "Linux only. Explicitly enables managed /etc/hosts entries for observed routes of the selected verified Core. No DNS service is installed. Successful deployments refresh entries after opt-in; remove preserves unrelated or modified entries.", Run: runDevHosts}
+	return &cli.Command{Name: "hosts", Summary: "Opt in to target-scoped workstation name resolution", Usage: "baha system hosts <status|sync|remove> [--yes]", Long: "Linux only. Explicitly enables managed /etc/hosts entries for observed routes of the selected verified Core. No DNS service is installed. Successful deployments refresh entries after opt-in; remove preserves unrelated or modified entries.", Run: runDevHosts}
 }
 
 func runDevHosts(ctx context.Context, args []string, out, errOut io.Writer) error {
@@ -98,7 +98,7 @@ func runDevHostsWithReader(ctx context.Context, args []string, out, errOut io.Wr
 		case "--yes", "-y":
 			yes = true
 		default:
-			return usageError("unknown hosts argument "+arg, "Usage: baha dev hosts <status|sync|remove> [--yes]")
+			return usageError("unknown hosts argument "+arg, "Usage: baha system hosts <status|sync|remove> [--yes]")
 		}
 	}
 	target, err := effectiveTarget(ctx)
@@ -201,14 +201,28 @@ var writeSystemHosts = func(ctx context.Context, change localhosts.Change) error
 	if err != nil {
 		return err
 	}
+	effectiveUID := os.Geteuid()
+	if err := ensureUnprivilegedSudoAvailable(effectiveUID); err != nil {
+		return err
+	}
 	command := exec.CommandContext(ctx, binary, "--baseharbor-hosts-write")
-	if os.Geteuid() != 0 {
+	if effectiveUID != 0 {
 		command = exec.CommandContext(ctx, "sudo", "--", binary, "--baseharbor-hosts-write")
 	}
 	command.Stdin = bytes.NewReader(data)
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
 	return command.Run()
+}
+
+func ensureUnprivilegedSudoAvailable(effectiveUID int) error {
+	if effectiveUID == 0 {
+		return nil
+	}
+	if _, err := exec.LookPath("sudo"); err != nil {
+		return fmt.Errorf("required tool sudo not found: install sudo (and ensure it is on PATH) before writing workstation hosts entries without root")
+	}
+	return nil
 }
 
 func changeWorkstationHosts(ctx context.Context, state workstationHostsState, next, path string, enabled bool, requestedMarker ...string) error {
@@ -290,7 +304,7 @@ func offerImportedHosts(ctx context.Context, reader *bufio.Reader, out io.Writer
 		args = append(args, "--yes")
 	}
 	if err := runDevHostsWithReader(ctx, args, out, out, reader); err != nil {
-		return fmt.Errorf("connection saved; hosts setup failed; retry baha dev hosts sync (do not import again): %w", err)
+		return fmt.Errorf("connection saved; hosts setup failed; retry baha system hosts sync (do not import again): %w", err)
 	}
 	return nil
 }

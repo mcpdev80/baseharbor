@@ -97,10 +97,10 @@ func inspectRepositoryWorkloadStatus(ctx context.Context, compose bhruntime.Runt
 		services := attachWorkloadExposures(buildWorkloadServiceStatuses(expected, states), exposures)
 		status := repositoryWorkloadStatus{Found: true, Workload: workload, Services: services, Exposures: exposures, BuildDrift: buildDrift, ConfigDrift: configDrift}
 		if len(buildDrift) > 0 {
-			return status, fmt.Errorf("workload source changed since last verified build: %s; run 'baha up' to rebuild", strings.Join(buildDrift, ", "))
+			return status, fmt.Errorf("workload source changed since last verified build: %s; run 'baha app up' to rebuild", strings.Join(buildDrift, ", "))
 		}
 		if len(configDrift) > 0 {
-			return status, fmt.Errorf("workload effective configuration changed since last verified convergence: %s; run 'baha up' to recreate", strings.Join(configDrift, ", "))
+			return status, fmt.Errorf("workload effective configuration changed since last verified convergence: %s; run 'baha app up' to recreate", strings.Join(configDrift, ", "))
 		}
 		if err := workloadExposureReadinessError(status.Exposures); err != nil {
 			return status, err
@@ -118,10 +118,10 @@ func inspectRepositoryWorkloadStatus(ctx context.Context, compose bhruntime.Runt
 	}
 	status := repositoryWorkloadStatus{Found: true, Workload: workload, Services: buildWorkloadServiceStatuses(expected, fallback), BuildDrift: buildDrift, ConfigDrift: configDrift}
 	if len(buildDrift) > 0 {
-		return status, fmt.Errorf("workload source changed since last verified build: %s; run 'baha up' to rebuild", strings.Join(buildDrift, ", "))
+		return status, fmt.Errorf("workload source changed since last verified build: %s; run 'baha app up' to rebuild", strings.Join(buildDrift, ", "))
 	}
 	if len(configDrift) > 0 {
-		return status, fmt.Errorf("workload effective configuration changed since last verified convergence: %s; run 'baha up' to recreate", strings.Join(configDrift, ", "))
+		return status, fmt.Errorf("workload effective configuration changed since last verified convergence: %s; run 'baha app up' to recreate", strings.Join(configDrift, ", "))
 	}
 	return status, nil
 }

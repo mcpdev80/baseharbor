@@ -169,7 +169,7 @@ func stopApplicationRuntimeWithResult(ctx context.Context, resolved resolvedAppl
 		result.State, result.Verified, result.DataPreserved = "stopped", true, true
 	}
 	if operationErr != nil || !verified || receiptErr != nil || result.State != "stopped" {
-		return result, &machine.Error{Code: machine.ErrorConflict, CauseCode: "application_stop_partial", Message: "Application stop is incomplete; inspect actual runtime and retained recovery ownership before retrying.", Details: result, Cause: errors.Join(operationErr, receiptErr, recordErr, readErr)}
+		return result, &machine.Error{Code: machine.ErrorConflict, CauseCode: "application_stop_partial", Message: "Application stop is incomplete; inspect actual runtime and retained recovery ownership before retrying.", Next: "Inspect the actual runtime and retained recovery owners in Details, then retry the stop; retained data owners are never deleted by a partial stop.", Details: result, Cause: errors.Join(operationErr, receiptErr, recordErr, readErr)}
 	}
 	return result, nil
 }
@@ -186,13 +186,14 @@ func authorizeApplicationStop(ctx context.Context, resolved resolvedApplication,
 	if out == nil {
 		out = io.Discard
 	}
-	fmt.Fprintln(out, "Achtung: review the current application stop, affected consumers and retained recovery locations.")
+	labels := application.ProviderImpactConsentCatalog()
+	fmt.Fprintln(out, labels.ApplicationStopImpact)
 	if err := writeJSON(out, plan); err != nil {
 		return plan, err
 	}
 	in := applicationInput(ctx, nil)
 	if consent == nil && !noInput(ctx) && in != nil && readerIsTerminal(in) {
-		presentation := application.ProviderImpactPlan{PlanID: plan.Scope.PlanID, ConfirmationsRequired: plan.Scope.ConfirmationsRequired}
+		presentation := application.ProviderImpactPlan{PlanID: plan.Scope.PlanID, Attention: plan.Scope.Attention, ConfirmationsRequired: plan.Scope.ConfirmationsRequired}
 		value, err := readProviderImpactAcknowledgements(bufio.NewReader(in), out, presentation)
 		if err != nil {
 			return plan, err

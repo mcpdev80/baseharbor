@@ -68,7 +68,7 @@ func buildSelectedCoreDestroyPlan(ctx context.Context) (selectedCoreDestroyPlan,
 	impact.Preserved = append(impact.Preserved, fullDestroyResult{Status: "PRESERVED", Target: core.Target, Resource: "Core configuration and consumer registrations", Detail: "Protected Core files, provider bindings, application registrations, TLS/OIDC/mTLS policy and host trust remain for explicit resume or retry. Retained keys/recovery cannot recreate deleted volume contents."})
 	after := "Remove only canonical Core containers and their native startup units. Keep all volumes, networks, protected files, consumer registrations, other providers and application workloads. Explicit resume uses the existing owner and credentials; actual data access remains to be verified."
 	if p.DeleteData {
-		after = "Remove only canonical Core containers/startup units and explicitly selected owned Core volumes. Volume contents are permanently lost; retained credentials/keys cannot restore them. Keep networks, protected files, consumer registrations, other providers, application workloads and security policy. In-use volume removal may fail; retain owners for retry."
+		after = "Remove only canonical Core containers/startup units and explicitly selected owned Core volumes. " + destroyPermanentDataLossWarning + " Keep networks, protected files, consumer registrations, other providers, application workloads and security policy. External application-owned data and operator-held recovery material remain preserved under the existing ownership rules. In-use volume removal may fail; retain owners for retry."
 	}
 	impact.Effects = []application.OperationalConsequence{{Aspect: "selected-core-destroy", Before: "The displayed canonical Core resources and actual registered consumers.", After: after, Evidence: "canonical Core owner plus existing selected-stop/retirement and owned-resource removal authorities"}}
 	impact.Scope, err = application.ComposeProviderImpactScope(application.ProviderScopeOwner{Owner: "control-plane.destroy", Reference: core.inventory.Files.Compose, Subject: core.Project, Destructive: p.DeleteData, Revision: runtimeMutationRevision(struct {
@@ -142,7 +142,7 @@ func destroySelectedControlPlane(parent context.Context, confirmed bool, out io.
 	err = errors.Join(err, receiptErr)
 	renderFullDestroyReport(out, results)
 	if err != nil {
-		return &machine.Error{Code: machine.ErrorConflict, CauseCode: "control_plane_destroy_partial", Message: "Selected Core cleanup is incomplete. Protected owners and consumer registrations remain for a fresh plan and retry.", Details: results, Cause: err}
+		return &machine.Error{Code: machine.ErrorConflict, CauseCode: "control_plane_destroy_partial", Message: "Selected Core cleanup is incomplete. Protected owners and consumer registrations remain for a fresh plan and retry.", Next: "Retry 'baha control-plane destroy' against a fresh plan; the retained owners and consumer registrations listed in Details are the resume points.", Details: results, Cause: err}
 	}
 	fmt.Fprintln(out, "Selected Core runtime removed. Consumer consequences remain partially verified; use the retained owners for explicit resume or retry.")
 	return nil

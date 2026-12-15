@@ -61,6 +61,37 @@
             "array"
           ]
         },
+        "pagination": {
+          "additionalProperties": false,
+          "properties": {
+            "next_page": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "page": {
+              "type": "integer"
+            },
+            "page_size": {
+              "type": "integer"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "total_pages": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "page",
+            "page_size",
+            "total",
+            "total_pages",
+            "next_page"
+          ],
+          "type": "object"
+        },
         "warnings": {
           "items": {
             "type": "string"
@@ -72,8 +103,99 @@
         }
       },
       "required": [
+        "pagination",
         "contract_version",
         "deployments"
+      ],
+      "type": "object"
+    },
+    "app.source.inventory": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_version": {
+          "type": "string"
+        },
+        "pagination": {
+          "additionalProperties": false,
+          "properties": {
+            "next_page": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "page": {
+              "type": "integer"
+            },
+            "page_size": {
+              "type": "integer"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "total_pages": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "page",
+            "page_size",
+            "total",
+            "total_pages",
+            "next_page"
+          ],
+          "type": "object"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "workspaces": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "application": {
+                "type": "string"
+              },
+              "contract_version": {
+                "type": "string"
+              },
+              "manifest": {
+                "type": "string"
+              },
+              "source_count": {
+                "type": "integer"
+              },
+              "sources": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "contract_version",
+              "application",
+              "manifest",
+              "source_count"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "pagination",
+        "contract_version",
+        "workspaces"
       ],
       "type": "object"
     },
@@ -115,11 +237,23 @@
                     "service": {
                       "type": "string"
                     },
+                    "source": {
+                      "type": "string"
+                    },
+                    "source_identity": {
+                      "type": "string"
+                    },
                     "source_revision": {
+                      "type": "string"
+                    },
+                    "source_type": {
                       "type": "string"
                     },
                     "stale": {
                       "type": "boolean"
+                    },
+                    "sub_path": {
+                      "type": "string"
                     },
                     "tag": {
                       "type": "string"
@@ -324,7 +458,7 @@
       ],
       "type": "object"
     },
-    "runtime.capabilities": {
+    "platform.runtime.capabilities": {
       "additionalProperties": false,
       "properties": {
         "capabilities": {
@@ -364,9 +498,41 @@
       ],
       "type": "object"
     },
-    "runtime.list": {
-      "anyOf": [
-        {
+    "platform.runtime.list": {
+      "additionalProperties": false,
+      "properties": {
+        "pagination": {
+          "additionalProperties": false,
+          "properties": {
+            "next_page": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "page": {
+              "type": "integer"
+            },
+            "page_size": {
+              "type": "integer"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "total_pages": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "page",
+            "page_size",
+            "total",
+            "total_pages",
+            "next_page"
+          ],
+          "type": "object"
+        },
+        "resources": {
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -507,11 +673,13 @@
             "null",
             "array"
           ]
-        },
-        {
-          "type": "null"
         }
-      ]
+      },
+      "required": [
+        "pagination",
+        "resources"
+      ],
+      "type": "object"
     },
     "stream.descriptor": {
       "additionalProperties": false,
@@ -604,6 +772,37 @@
         "contract_version": {
           "type": "string"
         },
+        "pagination": {
+          "additionalProperties": false,
+          "properties": {
+            "next_page": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "page": {
+              "type": "integer"
+            },
+            "page_size": {
+              "type": "integer"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "total_pages": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "page",
+            "page_size",
+            "total",
+            "total_pages",
+            "next_page"
+          ],
+          "type": "object"
+        },
         "targets": {
           "items": {
             "additionalProperties": false,
@@ -651,6 +850,7 @@
         }
       },
       "required": [
+        "pagination",
         "contract_version",
         "targets"
       ],
@@ -723,64 +923,6 @@
         "contract_version",
         "sequence",
         "kind"
-      ],
-      "type": "object"
-    },
-    "workspace.list": {
-      "additionalProperties": false,
-      "properties": {
-        "contract_version": {
-          "type": "string"
-        },
-        "warnings": {
-          "items": {
-            "type": "string"
-          },
-          "type": [
-            "null",
-            "array"
-          ]
-        },
-        "workspaces": {
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "application": {
-                "type": "string"
-              },
-              "contract_version": {
-                "type": "string"
-              },
-              "manifest": {
-                "type": "string"
-              },
-              "source_count": {
-                "type": "integer"
-              },
-              "sources": {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              }
-            },
-            "required": [
-              "contract_version",
-              "application",
-              "manifest",
-              "source_count"
-            ],
-            "type": "object"
-          },
-          "type": [
-            "null",
-            "array"
-          ]
-        }
-      },
-      "required": [
-        "contract_version",
-        "workspaces"
       ],
       "type": "object"
     }

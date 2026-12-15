@@ -1,4 +1,4 @@
-FROM golang:1.27-alpine AS build
+FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -19,4 +19,4 @@ RUN apk add --no-cache ca-certificates curl \
 COPY --from=build /out/baha /usr/local/bin/baha
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/baha"]
-CMD ["serve"]
+CMD ["platform", "local", "serve"]

@@ -18,18 +18,18 @@ func TestMCPAuthoringAssignsCanonicalIdentityWithoutClientID(t *testing.T) {
 	configureTestTarget(t)
 	session := workspaceMutationClient(t)
 	intent := map[string]any{"Version": 1, "Name": "machine-owned", "Environment": "dev", "Workload": map[string]any{"Components": []string{"api"}}}
-	for _, operation := range []string{"create", "adopt"} {
+	for _, operation := range []string{"register", "init"} {
 		t.Run(operation, func(t *testing.T) {
 			intent["Name"] = "machine-" + operation
 			args := map[string]any{"intent": intent}
 			root := t.TempDir()
-			if operation == "adopt" {
+			if operation == "init" {
 				args["repository"] = root
 				if err := os.WriteFile(filepath.Join(root, "compose.yaml"), []byte("services:\n  api:\n    image: example.invalid/workload:fixed\n"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app." + operation, Arguments: args})
+			result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup." + operation, Arguments: args})
 			if err != nil || result.IsError {
 				failure, _ := json.Marshal(result)
 				t.Fatalf("author without identity: %v %s", err, failure)
@@ -46,14 +46,14 @@ func TestMCPAuthoringAssignsCanonicalIdentityWithoutClientID(t *testing.T) {
 			if err != nil || authored.ApplicationID != "" {
 				t.Fatalf("authored identity leaked: %+v %v", authored, err)
 			}
-			if operation == "adopt" {
+			if operation == "init" {
 				owner := application.Store{Root: filepath.Join(root, ".baseharbor", "apps")}
 				canonical, _, err := owner.Load(created.Application)
 				if err != nil || canonical.ApplicationID != created.ApplicationID {
 					t.Fatal("machine output differs from existing canonical owner")
 				}
 				before, _ := os.ReadFile(created.Manifest)
-				repeated, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.adopt", Arguments: args})
+				repeated, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup.init", Arguments: args})
 				if err != nil || !repeated.IsError {
 					t.Fatal("existing authored source overwritten")
 				}
@@ -68,7 +68,7 @@ func TestMCPAuthoringAssignsCanonicalIdentityWithoutClientID(t *testing.T) {
 				if err != nil || !found || record.Source.Manifest != created.Manifest {
 					t.Fatal("machine-generated identity was not durably registered")
 				}
-				repeated, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.create", Arguments: args})
+				repeated, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup.register", Arguments: args})
 				if err != nil || !repeated.IsError {
 					t.Fatal("repeated creation allocated a second owner for the same app")
 				}
@@ -84,14 +84,14 @@ func TestMCPAuthoringAssignsCanonicalIdentityWithoutClientID(t *testing.T) {
 func TestMCPAuthoringRejectsSuppliedIdentityBeforeMutation(t *testing.T) {
 	target := configureTestTarget(t)
 	session := workspaceMutationClient(t)
-	for _, operation := range []string{"create", "adopt"} {
+	for _, operation := range []string{"register", "init"} {
 		root := t.TempDir()
 		intent := map[string]any{"Version": 1, "ApplicationID": application.MustNewApplicationID(), "Name": "forbidden-id", "Environment": "dev", "Workload": map[string]any{"Components": []string{"api"}}}
 		args := map[string]any{"intent": intent}
-		if operation == "adopt" {
+		if operation == "init" {
 			args["repository"] = root
 		}
-		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app." + operation, Arguments: args})
+		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup." + operation, Arguments: args})
 		if err != nil || !result.IsError {
 			t.Fatalf("client identity accepted: %v %+v", err, result)
 		}
@@ -117,7 +117,7 @@ func TestRepositoryAdoptionReusesRetainedCanonicalIdentity(t *testing.T) {
 	}
 	intent := prior
 	intent.ApplicationID = ""
-	result, err := persistRepositoryApplication(context.Background(), root, intent, nil)
+	result, err := persistRepositoryApplication(testOperatorContext(context.Background()), root, intent, nil)
 	if err != nil || result.ApplicationID != prior.ApplicationID {
 		t.Fatalf("retained retry owner changed: %+v %v", result, err)
 	}
@@ -154,14 +154,14 @@ func TestMCPAuthoringAuthorizationDenialPrecedesIdentityPersistence(t *testing.T
 	target := configureTestTarget(t)
 	t.Setenv(operatorauth.EnvIssuer, "")
 	t.Setenv(operatorauth.EnvClientID, "")
-	session := workspaceMutationClient(t)
-	for _, operation := range []string{"create", "adopt"} {
+	session := workspaceMutationClientUnauthenticated(t)
+	for _, operation := range []string{"register", "init"} {
 		root := t.TempDir()
 		args := map[string]any{"intent": map[string]any{"Version": 1, "Name": "denied-authoring", "Environment": "prod", "Workload": map[string]any{"Components": []string{"api"}}}}
-		if operation == "adopt" {
+		if operation == "init" {
 			args["repository"] = root
 		}
-		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app." + operation, Arguments: args})
+		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup." + operation, Arguments: args})
 		if err != nil || !result.IsError {
 			t.Fatalf("authorization denial bypassed: %v %+v", err, result)
 		}
@@ -189,7 +189,7 @@ func TestMCPAuthoringWorkloadComposeIsOptional(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := map[string]any{"repository": root, "intent": map[string]any{"Version": 1, "Name": "coreless", "Environment": "dev", "Workload": map[string]any{"Components": []string{"api"}}}}
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.adopt", Arguments: args})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup.init", Arguments: args})
 	if err != nil || result.IsError {
 		failure, _ := json.Marshal(result)
 		t.Fatalf("valid intent without Compose rejected: %v %s", err, failure)
@@ -212,7 +212,7 @@ func TestMCPAuthoringSchemaStillRejectsMissingRequiredField(t *testing.T) {
 	}
 	before, _ := os.ReadDir(root)
 	args := map[string]any{"repository": root, "intent": map[string]any{"Version": 1, "Environment": "dev", "Workload": map[string]any{"Components": []string{"api"}}}}
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.adopt", Arguments: args})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.setup.init", Arguments: args})
 	if err != nil || !result.IsError {
 		t.Fatalf("missing required field Name accepted: %+v", result)
 	}

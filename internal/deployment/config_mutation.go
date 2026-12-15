@@ -3,6 +3,7 @@ package deployment
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,8 +15,15 @@ import (
 var ErrConfigurationChanged = errors.New("Target configuration changed; reload and review the current operation before retrying")
 
 // LoadConfigForMutation captures the protected existing owner bytes and uses
-// the normal configuration parser. Pair it with SaveExpected; a separate read
-// followed by Save cannot acknowledge concurrent Target changes.
+// the normal configuration parser, then resolves the stable Target UIDs in
+// memory so the mutation read observes the SAME post-migration configuration as
+// LoadConfig. The read path (LoadConfig) migrates any missing TargetUID and
+// fails closed on a UID collision via MigrateLegacyTargetUIDs; the mutation
+// read must resolve identically, so a legacy configuration that the read path
+// would accept or refuse is treated the same on the mutation seam. The
+// migration is in memory only: it never persists, the raw owner bytes stay
+// byte-identical for a stable content-derived scope, and a caller persists the
+// resolved configuration exactly once through SaveExpected.
 func LoadConfigForMutation() (Config, []byte, error) {
 	path, err := ConfigPath()
 	if err != nil {
@@ -35,7 +43,18 @@ func LoadConfigForMutation() (Config, []byte, error) {
 		return Config{Version: ConfigVersion, Access: map[string]AccessDefinition{}, Targets: map[string]TargetDefinition{}}, nil, nil
 	}
 	cfg, err := decodeConfig(raw)
-	return cfg, raw, err
+	if err != nil {
+		return Config{}, raw, err
+	}
+	// Resolve the stable Target UIDs in memory so the mutation read matches the
+	// read path: fill any missing TargetUID and fail closed on a collision,
+	// without persisting. A second call with an already-migrated configuration
+	// performs no write and returns an empty changed set.
+	migrated, _, migrateErr := MigrateLegacyTargetUIDs(cfg)
+	if migrateErr != nil {
+		return Config{}, raw, migrateErr
+	}
+	return migrated, raw, nil
 }
 
 // SaveExpected replaces the existing owner only if the exact acknowledged
@@ -64,6 +83,19 @@ func (c Config) saveWithPreparation(expected []byte, compare bool, prepare func(
 	if err := configurationParents(root, true); err != nil {
 		return err
 	}
+	// The XDG double-append ghost must be rejected BEFORE anything is created
+	// on disk (0428-110). The ghost is the XDG-layout where the root does not
+	// exist yet and a config.yaml sits in the grandparent: that file is the
+	// user's real BaseHarbor root, and creating a nested root below it would
+	// silently shadow it. configGhostRoot is route-specific: it only reports
+	// true on the XDG route (the resolved root is literally a "baseharbor"
+	// child), so a sibling config.yaml above a legitimate state route
+	// (<state>/config) stays a clean first write and is never mistaken for a
+	// double-append. If the root already exists, BaseHarbor created it on a
+	// legitimate earlier run and nothing here can shadow a ghost.
+	if _, statErr := os.Lstat(root); os.IsNotExist(statErr) && configGhostRoot(root) {
+		return configRootMisconfiguration(path, true)
+	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
@@ -82,6 +114,15 @@ func (c Config) saveWithPreparation(expected []byte, compare bool, prepare func(
 	actual, err := readConfigurationOwner(path)
 	if err != nil {
 		return err
+	}
+	if actual == nil {
+		// An existing owner this route cannot read (e.g. corrupt content under
+		// a non-protected mode) is never a clean absent config: it must fail
+		// loud before anything is written (0428-110). Ghost layout is already
+		// rejected above.
+		if existing, statErr := os.Lstat(path); statErr == nil && existing.Mode().IsRegular() {
+			return configRootMisconfiguration(path, false)
+		}
 	}
 	if compare && ((actual == nil) != (expected == nil) || !bytes.Equal(actual, expected)) {
 		return ErrConfigurationChanged
@@ -148,4 +189,47 @@ func configurationParents(root string, allowMissing bool) error {
 		}
 	}
 	return nil
+}
+
+// configGhostRoot reports the XDG double-append layout for a resolved config
+// directory (the user's real BaseHarbor root is dir's parent, which the nested
+// resolution silently ignores). It applies ONLY on the XDG route: the resolved
+// directory is literally a "baseharbor" child, and a sibling config.yaml one
+// level up is the file the user's XDG_CONFIG_HOME already targets. On the
+// BASEHARBOR_STATE_DIR route the resolved directory is "config" (not
+// "baseharbor"), so a sibling <state>/config.yaml is a coincidence and never a
+// ghost. This makes the guard route-specific so a legitimate first write to the
+// state route is not rejected (0428-110 r2).
+func configGhostRoot(resolvedDir string) bool {
+	if filepath.Base(resolvedDir) != "baseharbor" {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(resolvedDir, ".installation.lock")); err == nil {
+		return false
+	}
+	parent := filepath.Dir(resolvedDir)
+	if parent == resolvedDir {
+		return false
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.Name() == "config.yaml" {
+			return true
+		}
+	}
+	return false
+}
+
+// configRootMisconfiguration names, in one actionable message, which root holds
+// the user's real BaseHarbor state when a mutation resolves a config root
+// without a readable config.yaml. The conservative contract (0428-110) is to
+// reject and explain, never to silently dedupe or merge configurations.
+func configRootMisconfiguration(path string, ghost bool) error {
+	if ghost {
+		return fmt.Errorf("%w: %s. The config root resolves into an extra directory level (XDG double-append): BaseHarbor state also sits one level up at %s. BaseHarbor will not merge or deduplicate two config roots; unset the duplicated path component (for example export XDG_CONFIG_HOME=%s) or remove the ghost root, then retry", ErrConfigMissing, path, filepath.Join(filepath.Dir(path), "..", "config.yaml"), filepath.Dir(filepath.Dir(path)))
+	}
+	return fmt.Errorf("%w: %s", ErrConfigMissing, path)
 }

@@ -246,6 +246,9 @@ func TestComposeYAMLUsesNonRootPreparedRuntimeOperationVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(got, `command: ["platform", "local", "serve"]`) {
+		t.Fatal("runtime broker compose must use the public Core server entrypoint")
+	}
 	if strings.Contains(got, "state-init:") {
 		t.Fatalf("runtime broker compose unexpectedly contains privileged state init service:\n%s", got)
 	}

@@ -10,7 +10,7 @@ import (
 
 func TestMergeProcessEnvironmentOverridesInheritedValue(t *testing.T) {
 	t.Setenv("SECRET_KEY", "shell-value")
-	env, err := mergeProcessEnvironment(map[string]string{"SECRET_KEY": "openbao-value"})
+	env, err := mergeProcessEnvironment(map[string]string{"SECRET_KEY": "openbao-value"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestMergeProcessEnvironmentOverridesInheritedValue(t *testing.T) {
 }
 
 func TestMergeProcessEnvironmentRejectsNUL(t *testing.T) {
-	if _, err := mergeProcessEnvironment(map[string]string{"SECRET_KEY": "bad\x00value"}); err == nil {
+	if _, err := mergeProcessEnvironment(map[string]string{"SECRET_KEY": "bad\x00value"}, true); err == nil {
 		t.Fatal("expected NUL-containing environment value to be rejected")
 	}
 }
@@ -84,5 +84,43 @@ func TestComposeBuildFailureRetainsConcreteStdoutDiagnostic(t *testing.T) {
 	err := backend.BuildProjectFilesSelectedProgress(context.Background(), "demo", root, nil, []string{"demo-app"}, nil, filepath.Join(root, "compose.yaml"))
 	if err == nil || !strings.Contains(err.Error(), "proxy lookup failed") || !strings.Contains(err.Error(), "Dockerfile:4") {
 		t.Fatalf("lost concrete build failure: %v", err)
+	}
+}
+
+// TestComposeFilesEnvChildDropsUnapprovedAmbientSecret is the card 0428-316
+// (hunt H-V43 FUND-B) Docker regression guard through the actual compose
+// expansion sink (outputProjectFilesEnv): a mock compose child must not inherit
+// an unapproved ambient secret, while a documented BASEHARBOR_RUNTIME_IMAGE
+// override keeps its value. The child reports the keys it received.
+func TestComposeFilesEnvChildDropsUnapprovedAmbientSecret(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	if err := os.WriteFile(compose, []byte("services:\n  app:\n    image: example/app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := filepath.Join(root, "env-report")
+	command := filepath.Join(root, "docker")
+	script := "#!/bin/sh\n" +
+		"if [ -n \"${UNRELATED_AMBIENT_SECRET-}\" ]; then echo \"leak:UNRELATED_AMBIENT_SECRET\" >> \"" + report + "\"; fi\n" +
+		"if [ -n \"${BASEHARBOR_RUNTIME_IMAGE-}\" ]; then echo \"keep:BASEHARBOR_RUNTIME_IMAGE=$BASEHARBOR_RUNTIME_IMAGE\" >> \"" + report + "\"; fi\n" +
+		"echo config-ok\nexit 0\n"
+	if err := os.WriteFile(command, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("UNRELATED_AMBIENT_SECRET", "shh-should-not-escape")
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "docker.io/library/nginx:1.27")
+	backend := NewCLIBackend(command)
+	if _, err := backend.outputProjectFilesEnv(context.Background(), "demo", root, nil, []string{compose}, "config"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "leak:") {
+		t.Fatalf("unapproved ambient secret reached the compose child:\n%s", data)
+	}
+	if !strings.Contains(string(data), "keep:BASEHARBOR_RUNTIME_IMAGE=docker.io/library/nginx:1.27") {
+		t.Fatalf("documented runtime input missing from compose child:\n%s", data)
 	}
 }

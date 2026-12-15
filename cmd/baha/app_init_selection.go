@@ -76,6 +76,13 @@ func collectGuidedInitSelection(reader *bufio.Reader, out io.Writer, d appProjec
 	defaults[guidedCapabilityMetrics] = d.Metrics
 	defaults[guidedCapabilityOTLP] = d.OTLP && len(d.OTLPSignals) > 0
 	defaults[guidedCapabilityLogs] = false
+	// Purpose-bound preselect (0428-291 r3): exactly one positively identified
+	// replaceable messaging queue (for example RabbitMQ) is preselected. Multiple
+	// detections leave it deselected because the evidence does not identify which
+	// instance the application intends to use.
+	// Absent or ambiguous evidence leaves it deselected and optional; the
+	// selection never broadens runtime.create grants.
+	defaults[guidedCapabilityMessagingQueue] = len(d.MessagingQueueInstances) == 1
 	selection.selected, err = promptCapabilityList(reader, out, defaults, len(selection.workloadServices) > 0)
 	if err != nil {
 		return selection, err
@@ -106,7 +113,13 @@ func collectGuidedInitSelection(reader *bufio.Reader, out io.Writer, d appProjec
 		}
 	}
 	if selection.selected[guidedCapabilityMessagingQueue] {
-		selection.messagingQueueInstances, err = promptServiceInstances(reader, out, "Messaging queue", nil)
+		if len(d.MessagingQueueInstances) == 1 {
+			// A single positively detected instance can be safely preselected.
+			fmt.Fprintf(out, "Detected messaging queue instance (for example RabbitMQ): %s (preselected)\n", strings.Join(d.MessagingQueueInstances, ", "))
+		} else if len(d.MessagingQueueInstances) > 1 {
+			fmt.Fprintf(out, "Multiple messaging queue instances detected (%s); none is preselected.\n", strings.Join(d.MessagingQueueInstances, ", "))
+		}
+		selection.messagingQueueInstances, err = promptMessagingQueueInstances(reader, out, d.MessagingQueueInstances)
 		if err != nil {
 			return selection, err
 		}
@@ -248,8 +261,33 @@ func guidedWorkloadSelection(reader *bufio.Reader, out io.Writer, d appProjectDe
 		}
 		workloadServices = nil
 		ports = nil
+		// An unresolved Compose service may still normalize to an empty
+		// InfrastructureClass when its provider-like name is contradicted by
+		// consumer evidence (for example "mongo-db" with a scraper image): the
+		// analyzer marks it ambiguous, but only the explicit ambiguous-service
+		// confirmation below may turn it into a workload. Never adopt it here.
+		analysis := repositoryinspect.ComposeAnalysis{}
+		if selected.Kind == repositoryinspect.WorkloadSourceCompose {
+			compose = selected.Path
+			var err error
+			analysis, err = repositoryinspect.AnalyzeComposeFile(".", compose)
+			if err != nil {
+				return nil, false, "", nil, nil, nil, err
+			}
+			ambiguousServices = append([]string(nil), analysis.AmbiguousServices...)
+		} else {
+			compose = ""
+			ambiguousServices = nil
+		}
+		ambiguousSet := map[string]struct{}{}
+		for _, service := range ambiguousServices {
+			ambiguousSet[repositoryinspect.NormalizeWorkloadComponentID(service)] = struct{}{}
+		}
 		for _, component := range evidence.Components {
 			if component.InfrastructureClass != "" {
+				continue
+			}
+			if _, ambiguous := ambiguousSet[component.ID]; ambiguous {
 				continue
 			}
 			workloadServices = append(workloadServices, component.ID)
@@ -259,19 +297,10 @@ func guidedWorkloadSelection(reader *bufio.Reader, out io.Writer, d appProjectDe
 		}
 		workloadServices = uniqueSorted(workloadServices)
 		if selected.Kind == repositoryinspect.WorkloadSourceCompose {
-			compose = selected.Path
-			analysis, err := repositoryinspect.AnalyzeComposeFile(".", compose)
-			if err != nil {
-				return nil, false, "", nil, nil, nil, err
-			}
-			ambiguousServices = append([]string(nil), analysis.AmbiguousServices...)
 			for service, protocol := range analysis.WorkloadProtocols {
 				protocols[service] = protocol
 			}
 			ports = append([]repositoryinspect.PortEvidence(nil), analysis.Ports...)
-		} else {
-			compose = ""
-			ambiguousServices = nil
 		}
 	}
 
@@ -280,7 +309,13 @@ func guidedWorkloadSelection(reader *bufio.Reader, out io.Writer, d appProjectDe
 		if err != nil {
 			return nil, false, "", nil, nil, nil, err
 		}
-		workloadServices = uniqueSorted(append(workloadServices, confirmedWorkload...))
+		// A confirmed ambiguous service is a raw Compose service name; carry
+		// its logical component ID so the manifest workload binding matches
+		// the normalized component identity.
+		for _, service := range confirmedWorkload {
+			workloadServices = append(workloadServices, repositoryinspect.NormalizeWorkloadComponentID(service))
+		}
+		workloadServices = uniqueSorted(workloadServices)
 	}
 	return selected, persist, compose, workloadServices, protocols, ports, nil
 }
@@ -363,12 +398,16 @@ func buildGuidedInitManifest(reader *bufio.Reader, out io.Writer, d appProjectDe
 		return application.Manifest{}, err
 	}
 	if len(d.RuntimePermissions) > 0 {
-		services, err := runtimePermissionServices(reader, out, selection.workloadServices)
+		var operations []string
+		for _, ops := range d.RuntimePermissions {
+			operations = append(operations, ops...)
+		}
+		services, err := runtimePermissionServices(reader, out, selection.workloadServices, operations)
 		if err != nil {
 			return application.Manifest{}, err
 		}
-		for capabilityID, operations := range d.RuntimePermissions {
-			m = application.WithRuntimePermission(m, capabilityID, services, operations...)
+		for capabilityID, ops := range d.RuntimePermissions {
+			m = application.WithRuntimePermission(m, capabilityID, services, ops...)
 		}
 	}
 	return m, nil
@@ -413,15 +452,15 @@ func addGuidedDetectedExposures(m application.Manifest, selection guidedInitSele
 
 func addGuidedObservability(reader *bufio.Reader, out io.Writer, d appProjectDetection, selection guidedInitSelection, m application.Manifest) (application.Manifest, error) {
 	if selection.selected[guidedCapabilityMetrics] {
-		service, port, ok := detectedMetricsTarget(d, selection.workloadServices)
+		source, service, port, path, ok := detectedMetricsTarget(d, selection.workloadServices)
 		if !ok {
 			var err error
-			service, port, err = promptMetricsTarget(reader, out, selection.workloadServices)
+			service, port, path, err = promptMetricsTarget(reader, out, selection.workloadServices, d.MetricsPath)
 			if err != nil {
 				return application.Manifest{}, err
 			}
 		}
-		m = application.WithMetricsSource(m, "application", service, port, "/metrics")
+		m = application.WithMetricsSource(m, source, service, port, path)
 	}
 	if selection.selected[guidedCapabilityOTLP] {
 		signals, err := promptOTLPSignals(reader, out, d.OTLPSignals)

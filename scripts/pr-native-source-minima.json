@@ -1,0 +1,335 @@
+{
+  "schema": "baseharbor.pr-native-source-minima/v1",
+  "minima": [
+    {
+      "path": "cmd/baha/app_repository_identity.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ]
+    },
+    {
+      "path": "internal/logs/testdata/perses-loki-datasource/loki.json",
+      "surfaces": [
+        "gate.perses-runtime-smoke"
+      ]
+    },
+    {
+      "path": "cmd/baha/mcp_environment_destroy.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "path": "cmd/baha/unified_cli.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "path": "internal/application/external_provider_resolution.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "path": "internal/application/identity_attachment.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/application/identity_resolution.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/deployment/target_id.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/runtime/repository_volume_inventory.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/repositoryinspect/capability_detection_runtime.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/repositoryinspect/compose_analysis.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/repositoryinspect/compose_detection.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/repositoryinspect/workload_source.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/serviceaccess/perses_config_render.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/serviceaccess/perses_gateway.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/serviceaccess/perses_compose_realization.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/app_secret.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/app_secret_tls.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/machine_http_application_secret.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/mcp_secret_tools.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/openbao/application_required_secrets.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/openbao/application_secret_backup.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/openbao/application_secret_read.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/openbao/application_secret_values.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/application_provider_authorization.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "path": "internal/application/provider_preferences.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "path": "cmd/baha/app_setup_env.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/env_wizard.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/env_registry_authorization.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/deployment/environment_lifecycle.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/deployment/environment_identity.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/access_wizard_command.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ]
+    },
+    {
+      "path": "cmd/baha/operator_auth.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ]
+    },
+    {
+      "path": "cmd/baha/serve_operator_trust.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ]
+    },
+    {
+      "path": "cmd/baha/trust.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ]
+    },
+    {
+      "path": "cmd/baha/trust_operations.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ]
+    },
+    {
+      "path": "cmd/baha/app_init_dev_access.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ]
+    },
+    {
+      "path": "cmd/baha/human_new.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ]
+    },
+    {
+      "path": "internal/repositoryinspect/compose_secret_sources.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ]
+    },
+    {
+      "path": "cmd/baha/app_commands.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/app_runtime_identity.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/machine_http_dev_credentials.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/application/access.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/policy.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/target_deployment_policy_edit.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "cmd/baha/mcp_tools.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/application/runtime_inspect.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "path": "internal/application/perses_management_ui.go",
+      "surfaces": [
+        "gate.perses-runtime-smoke"
+      ]
+    },
+    {
+      "path": "internal/runtime/shared_core_conflict.go",
+      "surfaces": [
+        "installation.second-target-conflict"
+      ]
+    }
+  ]
+}

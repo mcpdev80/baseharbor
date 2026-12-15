@@ -11,6 +11,34 @@ import (
 	"testing"
 )
 
+func TestEnsureGitAvailableFailsWithoutGitOnPath(t *testing.T) {
+	// An empty PATH hides git even though it is installed; LookPath then fails
+	// before the archive command runs.
+	t.Setenv("PATH", "")
+	err := ensureGitAvailable()
+	if err == nil {
+		t.Fatal("expected a prerequisite error when git is not on PATH")
+	}
+	if !strings.Contains(err.Error(), "git not found") {
+		t.Fatalf("expected the stable git-missing error, got: %v", err)
+	}
+}
+
+func TestStagePinnedGitTreeReportsGitMissingBeforeRunning(t *testing.T) {
+	t.Setenv("PATH", "")
+	checkout := t.TempDir()
+	// A full lowercase SHA passes the revision validation so the guard is the
+	// first failure, not the SHA check.
+	revision := strings.Repeat("a", 40)
+	_, err := StagePinnedGitTree(context.Background(), checkout, revision, t.TempDir())
+	if err == nil {
+		t.Fatal("expected a prerequisite error when git is not on PATH")
+	}
+	if !strings.Contains(err.Error(), "git not found") {
+		t.Fatalf("expected the stable git-missing error, got: %v", err)
+	}
+}
+
 func TestStagePinnedGitTreeExportsCommitNotDirtyWorktree(t *testing.T) {
 	checkout := t.TempDir()
 	git := func(args ...string) string {

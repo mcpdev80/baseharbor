@@ -16,7 +16,7 @@ import (
 func appEditRegisteredCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name: "edit", Summary: "Edit current application needs with preview and impact consent",
-		Usage: "baha app edit [NAME] [-e ENV|--environment ENV]",
+		Usage: "baha app setup edit [NAME] [-e ENV|--environment ENV]",
 		Long:  "Cancellation, No and EOF remain write-free; only the existing confirmed Edit handler applies a fresh approved plan.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			if noInput(ctx) || !readerIsTerminal(appNewInput) {
@@ -197,6 +197,19 @@ func registerMCPAppEditToolWithAuthorities(server *mcp.Server, store application
 						return machineMCPFailure(&failure)
 					}
 					return machineMCPFailure(err)
+				}
+				// Mirror the CLI Edit contract: a partial provider-change (an
+				// unattested pending impact, no failed impact) must surface as a
+				// loud failure here too. The CLI path (appEditApplyConfirmed:372)
+				// already rejects result.Status != "complete"; this handler
+				// previously returned the partial result as success (nil error,
+				// IsError:false). Classify the private "partial" appMachineError
+				// exactly like the CLI so the public boundary surfaces
+				// verification_failed with the result as details.
+				if result.Status != "complete" {
+					partial := *machine.Classify(classifyMachineCLIError(&appMachineError{Code: "partial"}))
+					partial.Details = result
+					return machineMCPFailure(&partial)
 				}
 				return nil, result, nil
 			default:

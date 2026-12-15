@@ -37,7 +37,7 @@ func remoteApplicationDestroyCLI(ctx context.Context, target deployment.Resolved
 			approved = approved || arg == "--yes" || arg == "-y"
 		}
 		if !approved {
-			return usageError("remote application stop requires explicit --yes approval", "Run baha app stop NAME --yes; the current provider plan will still require its own acknowledgement.")
+			return usageError("remote application stop requires explicit --yes approval", "Run baha app down NAME --yes; the current provider plan will still require its own acknowledgement.")
 		}
 	}
 	for _, arg := range filtered {
@@ -245,14 +245,14 @@ func renderRemoteDestroyCompletion(out io.Writer, raw []byte, preserveData bool)
 			return errors.New("remote Core stop receipt does not prove data retention")
 		}
 		fmt.Fprintf(out, "Application %s on %s (%s) stopped; persistent data and recovery owner retained.\n", receipt.Application, receipt.Target, receipt.Environment)
-		fmt.Fprintln(out, "Next: baha app apply")
+		fmt.Fprintln(out, "Next: baha app up")
 	} else {
 		if receipt.DataDeleted == nil || !*receipt.DataDeleted {
 			return errors.New("remote Core destroy receipt does not prove data deletion")
 		}
 		fmt.Fprintf(out, "Application %s on %s (%s) removed.\n", receipt.Application, receipt.Target, receipt.Environment)
 		fmt.Fprintln(out, "Application-owned data was permanently deleted.")
-		fmt.Fprintln(out, "Next: baha app init")
+		fmt.Fprintln(out, "Next: baha app setup init")
 	}
 	return nil
 }

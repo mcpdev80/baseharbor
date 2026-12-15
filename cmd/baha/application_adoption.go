@@ -54,7 +54,7 @@ func persistRepositoryApplication(ctx context.Context, root string, m applicatio
 	}
 	// A remote Core is the sole authority that may allocate an application ID.
 	// Guided init still writes the authored source locally, but must not create a
-	// competing workstation identity before `baha app create` receives the Core
+	// competing workstation identity before `baha app setup init` receives the Core
 	// receipt. Existing repository identities remain subject to the normal
 	// continuity checks below.
 	if target.AccessProvider != "" && target.AccessProvider != "local" &&

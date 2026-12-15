@@ -4,7 +4,7 @@ BaseHarbor's current operational control plane is local-first and owned by the e
 
 ## Services
 
-`baha up` materializes the BaseHarbor runtime definition and starts:
+`baha platform local up` materializes the BaseHarbor runtime definition and starts:
 
 - PostgreSQL 18 as a three-member Patroni/Spilo cluster with etcd coordination and a stable HAProxy endpoint;
 - OpenBao 2.7.x as three HA members backed by PostgreSQL HA and a stable HAProxy API/UI endpoint.
@@ -26,22 +26,22 @@ Credential-bearing files are owner-only. Generated PostgreSQL credentials, the d
 ## Commands
 
 ```bash
-baha up
-baha status
-baha doctor
-baha down
+baha platform local up
+baha platform local status
+baha platform local doctor
+baha platform local down
 ```
 
-`baha status` reports actual readiness, not only whether containers are alive.
+`baha platform local status` reports actual readiness, not only whether containers are alive.
 
 ## OpenBao lifecycle
 
 OpenBao does not run with a static development root token.
 
 ```bash
-baha openbao status
-baha openbao bootstrap --recovery-file /secure/off-host/openbao-recovery.json
-baha openbao status
+baha platform secrets status
+baha platform secrets bootstrap --recovery-file /secure/off-host/openbao-recovery.json
+baha platform secrets status
 ```
 
 Bootstrap initializes the shared Shamir seal state, unseals all OpenBao HA members, enables the `baseharbor/` KV v2 mount and AppRole auth, creates and verifies the restricted BaseHarbor manager identity, then revokes the initial root token.
@@ -49,11 +49,11 @@ Bootstrap initializes the shared Shamir seal state, unseals all OpenBao HA membe
 After a restart, the normal path is simply:
 
 ```bash
-baha up
-baha openbao status
+baha platform local up
+baha platform secrets status
 ```
 
-`baha up` uses the recovery-file path persisted for the effective Target. The recovery material remains operator-held outside normal BaseHarbor state. `baha up --recovery-file PATH` remains the explicit override when the file was moved or a custom location should be used.
+`baha platform local up` uses the recovery-file path persisted for the effective Target. The recovery material remains operator-held outside normal BaseHarbor state. `baha platform local up --recovery-file PATH` remains the explicit override when the file was moved or a custom location should be used.
 
 Automatic KMS/HSM/transit unseal is a future deployment profile. The current local HA realization still requires operator-held recovery material after member/process restarts that leave OpenBao sealed.
 

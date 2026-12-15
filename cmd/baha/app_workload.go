@@ -100,7 +100,7 @@ func selectedRepositoryComposeSource(repositoryRoot string, manifest application
 			CauseCode: "workload_source_inspection_failed",
 			Message:   "BaseHarbor could not resolve the repository workload source before runtime realization.",
 			Resource:  repositoryRoot,
-			Next:      "Run 'baha app inspect . --verbose' and resolve the reported source ambiguity or invalid source metadata.",
+			Next:      "Run 'baha app setup inspect . --verbose' and resolve the reported source ambiguity or invalid source metadata.",
 			Cause:     err,
 		}
 	}
@@ -110,7 +110,7 @@ func selectedRepositoryComposeSource(repositoryRoot string, manifest application
 			CauseCode: "workload_source_selection_required",
 			Message:   "The portable workload has no unambiguous repository source selected for runtime realization.",
 			Resource:  repositoryRoot,
-			Next:      "Select the authoritative workload source with 'baha app init' or commit baseharbor.repository.yaml when multiple sources are intentional.",
+			Next:      "Select the authoritative workload source with 'baha app setup init' or commit baseharbor.repository.yaml when multiple sources are intentional.",
 		}
 	}
 	if result.SelectedWorkloadSource.Kind != repositoryinspect.WorkloadSourceCompose {
@@ -341,7 +341,14 @@ func repositoryWorkloadBindingPlan(ctx context.Context, compose bhruntime.Runtim
 		}
 		_, explicitlyAuthorized := runtimePermissionServices[service]
 		_, legacyRuntimeBinding := definition.Environment["BASEHARBOR_RUNTIME_TOKEN_FILE"]
-		if explicitlyAuthorized || legacyRuntimeBinding {
+		if legacyRuntimeBinding && !explicitlyAuthorized {
+			return application.WorkloadBindingPlan{}, fmt.Errorf(
+				"%w: %s", application.ErrRuntimeIdentityRequiresExplicitPermission, service)
+		}
+		// Only an explicit runtime permission admits a service into
+		// RuntimeIdentityServices. A legacy binding never authorizes or receives
+		// the shared per-application token.
+		if explicitlyAuthorized {
 			plan.RuntimeIdentityServices = append(plan.RuntimeIdentityServices, service)
 		}
 		for _, requirement := range resolved.Manifest.Secrets.Required {

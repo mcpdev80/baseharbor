@@ -13,6 +13,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/applicationlifecycle"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/development"
 	"github.com/mcpdev80/baseharbor/internal/evidence"
 	"github.com/mcpdev80/baseharbor/internal/machine"
@@ -91,6 +92,20 @@ type machineApplicationInput struct {
 	Environment string `json:"environment,omitempty" jsonschema:"optional deployment environment selected from repository intent"`
 }
 
+// machineApplicationPullInput is the typed input for the guided source pull
+// tool. It mirrors the CLI 'baha app pull' flags: components selects which
+// repository sources are pulled; up brings the application up with the same
+// apply operation as 'baha app update' only after every selected source is
+// pulled successfully.
+type machineApplicationPullInput struct {
+	Target      string   `json:"target,omitempty" jsonschema:"optional BaseHarbor deployment target; otherwise uses BASEHARBOR_TARGET or configured default-target"`
+	Name        string   `json:"name,omitempty" jsonschema:"optional stored application name; omit inside an application repository"`
+	Environment string   `json:"environment,omitempty" jsonschema:"optional deployment environment selected from repository intent"`
+	Components  []string `json:"components,omitempty" jsonschema:"optional repository component sources to pull; omits pull every selected repository source"`
+	Up          bool     `json:"up,omitempty" jsonschema:"explicitly request bringing the application up with apply only after every selected source is pulled"`
+	Approval    bool     `json:"approval,omitempty" jsonschema:"explicit operator confirmation required for this mutating source pull; the pull refuses to run without it"`
+}
+
 type machineApplicationStopInput struct {
 	Target                string                             `json:"target,omitempty" jsonschema:"optional BaseHarbor deployment target"`
 	Name                  string                             `json:"name,omitempty" jsonschema:"optional stored application name; omit inside an application repository"`
@@ -111,7 +126,6 @@ type machineApplyInput struct {
 }
 
 type machineAppNewInput struct {
-	Path               string   `json:"path,omitempty" jsonschema:"deprecated compatibility field: exact empty project root; prefer directory for new clients"`
 	Directory          string   `json:"directory,omitempty" jsonschema:"parent directory in which BaseHarbor creates a child directory named after the application; required unless the current empty directory already matches the application name"`
 	Name               string   `json:"name" jsonschema:"application name"`
 	Environment        string   `json:"environment,omitempty" jsonschema:"application environment; defaults to dev"`
@@ -156,7 +170,6 @@ type machineDestroyInput struct {
 	Name                  string                             `json:"name,omitempty" jsonschema:"optional stored application name; omit inside an application repository"`
 	Environment           string                             `json:"environment,omitempty" jsonschema:"optional deployment environment selected from repository intent"`
 	Approval              bool                               `json:"approval,omitempty" jsonschema:"explicit operator approval required before destructive mutation"`
-	FullReset             bool                               `json:"full_reset,omitempty" jsonschema:"deprecated compatibility field; destroy always deletes all exclusively app-owned persistent state"`
 }
 
 type machineToolError struct {
@@ -192,17 +205,17 @@ func mcpCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "mcp",
 		Summary: "Expose BaseHarbor semantic operations over MCP",
-		Usage:   "baha mcp serve",
+		Usage:   "baha system mcp serve",
 		Long:    "Runs a local stdio Model Context Protocol server exposing a deliberately small BaseHarbor semantic tool surface. It never exposes generic shell, Docker, Compose or Podman execution.",
 		Children: []*cli.Command{
 			{
 				Name:    "serve",
 				Summary: "Run the local stdio MCP server",
-				Usage:   "baha mcp serve",
+				Usage:   "baha system mcp serve",
 				Long:    "Uses stdin/stdout only. stdout is reserved exclusively for MCP protocol messages; diagnostics are returned as structured tool errors or written to stderr by the process entrypoint.",
 				Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 					if len(args) != 0 {
-						return usageError("baha mcp serve does not accept arguments", "Run 'baha mcp serve'.")
+						return usageError("baha system mcp serve does not accept arguments", "Run 'baha system mcp serve'.")
 					}
 					return runMCPServer(ctx, store)
 				},
@@ -213,18 +226,11 @@ func mcpCommand(store application.Store) *cli.Command {
 
 func runMCPServer(ctx context.Context, store application.Store) error {
 	ctx = withLocalInvocation(ctx, "stdio")
-	return newMCPServer(store).Run(ctx, &drainingMCPTransport{reader: os.Stdin, writer: mcpStdoutWriter{os.Stdout}, timeout: time.Minute})
+	return newMCPServerForContext(ctx, store).Run(ctx, &drainingMCPTransport{reader: os.Stdin, writer: mcpStdoutWriter{os.Stdout}, timeout: time.Minute})
 }
 
 func newMCPServer(store application.Store) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{
-		Name:    "baseharbor",
-		Version: version,
-	}, &mcp.ServerOptions{
-		SupportedProtocolVersions: []string{"2026-07-28", "2025-11-25"},
-		Capabilities:              &mcp.ServerCapabilities{},
-	})
-
+	server := newMCPServerBase()
 	registerMCPReadTools(server, store)
 	registerMCPRuntimeExplorerMutationTools(server)
 	registerMCPLifecycleTools(server, store)
@@ -243,6 +249,35 @@ func newMCPServer(store application.Store) *mcp.Server {
 	registerMCPPlatformTools(server)
 	registerMCPControlPlaneTools(server)
 	registerMCPReleaseTools(server)
+	return server
+}
+
+type ciMCPToolsetContextKey struct{}
+type ciMCPSourceFixtureKey struct{}
+
+func newMCPServerForContext(ctx context.Context, store application.Store) *mcp.Server {
+	if onlyFootprint, _ := ctx.Value(ciMCPToolsetContextKey{}).(bool); onlyFootprint {
+		server := newMCPServerBase()
+		registerMCPFootprintShowTool(server, store)
+		return server
+	}
+	if register, _ := ctx.Value(ciMCPSourceFixtureKey{}).(func(*mcp.Server)); register != nil {
+		server := newMCPServerBase()
+		register(server)
+		return server
+	}
+	return newMCPServer(store)
+}
+
+func newMCPServerBase() *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{
+		Name:    "baseharbor",
+		Version: version,
+	}, &mcp.ServerOptions{
+		SupportedProtocolVersions: []string{"2026-07-28", "2025-11-25"},
+		Capabilities:              &mcp.ServerCapabilities{},
+	})
+
 	return server
 }
 
@@ -274,6 +309,7 @@ func authorizeMCPOperation(ctx context.Context, operationID, target, environment
 		environment = "dev"
 	}
 	target = strings.TrimSpace(target)
+	var localGrant operatorauth.LocalOperationGrant
 	if target == "" {
 		if resolved, err := effectiveTarget(ctx); err == nil {
 			target = resolved.Name
@@ -281,14 +317,15 @@ func authorizeMCPOperation(ctx context.Context, operationID, target, environment
 	}
 	if operatorauth.ManagedEnvironment(environment) {
 		ctx = localWorkloadScope(ctx, operationID)
+		ctx = context.WithValue(ctx, localApplicationIDKey{}, strings.TrimSpace(applicationName))
 		if _, authenticated := operatorauth.PrincipalFromContext(ctx); !authenticated {
-			if authority, local, err := verifiedLocalWorkloadAuthority(ctx, target, environment); err != nil {
+			if grant, local, err := verifiedLocalWorkloadAuthority(ctx, target, environment); err != nil {
 				return err
 			} else if local {
-				ctx = operatorauth.WithVerifiedLocalRuntimeAuthority(ctx, authority)
+				localGrant = grant
 			}
 		}
-		if err := ensureOperatorAuthForBoundary(ctx, target, environment); err != nil {
+		if err := ensureManagedEnvironmentOperatorBoundary(ctx, target, environment, localGrant); err != nil {
 			if machine.Classify(err).Code == machine.ErrorRuntimeUnavailable {
 				return err
 			}
@@ -298,12 +335,12 @@ func authorizeMCPOperation(ctx context.Context, operationID, target, environment
 				Message:     "Managed-environment machine operations require an authenticated BaseHarbor operator.",
 				Resource:    strings.TrimSpace(target) + "/" + environment,
 				Remediation: "authenticate the BaseHarbor operator",
-				Next:        "Configure operator OIDC if required, run 'baha login' for the selected Target/environment, then retry.",
+				Next:        "Configure operator OIDC if required, run 'baha access login' for the selected Target/environment, then retry.",
 				Cause:       err,
 			}
 		}
 	}
-	_, err := operatorauth.AuthorizeMachineOperation(ctx, operatorauth.AuthorizationRequest{
+	request := operatorauth.AuthorizationRequest{
 		Operation: operation,
 		Context: operatorauth.OperationContext{
 			Application: strings.TrimSpace(applicationName),
@@ -311,8 +348,32 @@ func authorizeMCPOperation(ctx context.Context, operationID, target, environment
 			Target:      target,
 			Workspace:   strings.TrimSpace(workspace),
 		},
-	})
+	}
+	if localGrant != nil {
+		environmentID, err := deployment.EnvironmentID(target, environment)
+		if err != nil {
+			return err
+		}
+		request.EnvironmentID = environmentID
+		request.TargetEnvironmentID = request.EnvironmentID
+		request.ApplicationID = strings.TrimSpace(applicationName)
+		_, err = operatorauth.AuthorizeMachineOperationWithLocalGrant(ctx, request, localGrant)
+		return err
+	}
+	_, err := operatorauth.AuthorizeMachineOperation(ctx, request)
 	return err
+}
+
+func ensureManagedEnvironmentOperatorBoundary(ctx context.Context, target, environment string, localGrant operatorauth.LocalOperationGrant) error {
+	// A verified local runtime grant is the authority for this one local
+	// workload operation. Requiring an OIDC operator as well would reject the
+	// grant after its runtime proof has already succeeded. Remote, managed-Core,
+	// and all other operations have no local grant and remain fail-closed on
+	// their configured operator-auth boundary.
+	if localGrant != nil {
+		return nil
+	}
+	return ensureOperatorAuthForBoundary(ctx, target, environment)
 }
 
 func authorizeResolvedMCPOperation(ctx context.Context, operationID string, resolved resolvedApplication, workspace string) error {
@@ -348,6 +409,28 @@ func authorizeCurrentMCPContext(ctx context.Context, operationID, targetName, en
 		return err
 	}
 	return authorizeMCPOperation(ctx, operationID, target.Name, environment, "", workspace)
+}
+
+// authorizeTargetCreation uses the current configured target for policy when
+// one exists, preserving its operator session. For first-target bootstrap, it
+// falls back to the name being created rather than requiring that name to
+// resolve before the create. Managed environments still pass through the same
+// operator authentication and operation policy checks.
+func authorizeTargetCreation(ctx context.Context, targetName string) error {
+	environment := "dev"
+	if cwd, err := os.Getwd(); err == nil {
+		if selection, selectionErr := application.ResolveRepositoryEnvironment(cwd, ""); selectionErr == nil {
+			environment = selection.Manifest.Environment
+		}
+	}
+	policyTarget := strings.TrimSpace(targetName)
+	if current, err := effectiveTarget(ctx); err == nil {
+		// Existing selections retain their existing operator session and policy.
+		// When the selected name is the target being bootstrapped, resolution
+		// fails and authorization is instead bound to the requested new name.
+		policyTarget = current.Name
+	}
+	return authorizeMCPOperation(ctx, "target.create", policyTarget, environment, "", "")
 }
 
 // machineApplicationArgs builds the CLI argument shape of one application

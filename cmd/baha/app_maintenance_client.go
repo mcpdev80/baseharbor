@@ -263,9 +263,6 @@ func executeRemoteApplicationMaintenanceDestroy(ctx context.Context, resolved re
 		return err
 	}
 	args := append(options.applicationArgs(), "--yes")
-	if options.FullReset {
-		args = append(args, "--full-reset")
-	}
 	// Commit the durable window up front from the retained authority: the remote
 	// destroy deletes the deployment record the way a direct teardown does, so a
 	// commit after teardown would fail. Roll the window back if the owner did not
@@ -366,9 +363,6 @@ func runApplicationMaintenanceOperation(ctx context.Context, resolved resolvedAp
 			return err
 		}
 		args = append(args, "--yes")
-		if options.FullReset {
-			args = append(args, "--full-reset")
-		}
 		committed, err := commitApplicationMaintenanceWindowAuthority(ctx, resolved, authority, options.Operation, "")
 		if errors.Is(err, errMaintenanceOperationAlreadyRecorded) {
 			// The retained window already records this destroy: the durable
@@ -677,7 +671,7 @@ func applicationMaintenanceRecoveryChoiceRequired(resolved resolvedApplication) 
 		CauseCode:   "recovery_choice_required",
 		Message:     "Updating an application with durable managed state requires an explicit recovery choice.",
 		Resource:    resolved.Manifest.Name,
-		Remediation: "requires operator approval",
+		Remediation: string(machine.RemediationRequiresOperatorApproval),
 		Next:        "Provide --password-file for an encrypted recovery point or set --no-backup to accept the risk explicitly.",
 	}
 }
@@ -688,7 +682,7 @@ func applicationMaintenanceApprovalRequired(resolved resolvedApplication, operat
 		CauseCode:   "destructive_approval_required",
 		Message:     fmt.Sprintf("Maintenance operation %s is destructive and requires explicit approval.", operation),
 		Resource:    resolved.Manifest.Name,
-		Remediation: "requires operator approval",
+		Remediation: string(machine.RemediationRequiresOperatorApproval),
 		Next:        "Re-submit with --yes after reviewing the concrete consequence plan.",
 	}
 }

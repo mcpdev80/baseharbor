@@ -17,6 +17,9 @@ import (
 func writeTestActiveConfig(t *testing.T, targets []string, operation string, profiles []orgconfig.Profile) {
 	t.Helper()
 	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("BASEHARBOR_STATE_DIR", root)
 	t.Chdir(root)
 
@@ -74,7 +77,7 @@ func runWizardWithInput(t *testing.T, args []string, input string) (string, erro
 	t.Cleanup(func() { os.Stdin = old; appNewInput = oldApp })
 
 	var stdout, stderr bytes.Buffer
-	outErr := runWithIO(machineNoninteractiveContext(context.Background()), args, &stdout, &stderr)
+	outErr := runWithIOAsTestOperator(machineNoninteractiveContext(context.Background()), args, &stdout, &stderr)
 	return stdout.String() + stderr.String(), outErr
 }
 
@@ -144,7 +147,7 @@ func TestAccessAssignPersistsThroughCLI(t *testing.T) {
 	targets := []string{"dev", "prod"}
 	writeTestActiveConfig(t, targets, "read", seed)
 
-	out, err := runWizardWithInput(t, []string{"access", "assign", "alice"}, "alice\ncancel\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "assign", "alice"}, "alice\ncancel\n")
 	if err != nil {
 		t.Fatalf("cancel run should not error: %v\noutput=%q", err, out)
 	}
@@ -158,7 +161,7 @@ func TestAccessAssignPersistsThroughCLI(t *testing.T) {
 		t.Fatal("cancel must not persist the assignment")
 	}
 
-	out, err = runWizardWithInput(t, []string{"access", "assign", "alice"}, "alice\n1\nyes\n")
+	out, err = runWizardWithInput(t, []string{"access", "grant", "assign", "alice"}, "alice\n1\nyes\n")
 	if err != nil {
 		t.Fatalf("access assign: %v\noutput=%q", err, out)
 	}
@@ -182,7 +185,7 @@ func TestAccessOffboardPersistsThroughCLI(t *testing.T) {
 		orgconfig.Profile{Name: "bob", Target: "dev", Operations: []orgconfig.Operation{orgconfig.OpRead}},
 	})
 
-	out, err := runWizardWithInput(t, []string{"access", "offboard", "bob"}, "bob\n1\nyes\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "remove", "bob"}, "bob\n1\nyes\n")
 	if err != nil {
 		t.Fatalf("access offboard: %v\noutput=%q", err, out)
 	}
@@ -203,7 +206,7 @@ func TestAccessAssignCancelAfterSelectionLeavesStateUnchanged(t *testing.T) {
 	}
 	writeTestActiveConfig(t, targets, "read", seed)
 
-	out, err := runWizardWithInput(t, []string{"access", "assign", "dave"}, "dave\n1\ncancel\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "assign", "dave"}, "dave\n1\ncancel\n")
 	if err != nil {
 		t.Fatalf("access assign cancel: %v\noutput=%q", err, out)
 	}
@@ -228,7 +231,7 @@ func TestAccessAssignSingleTargetPersistsAndReloadObserves(t *testing.T) {
 	}
 	writeTestActiveConfig(t, targets, "read", seed)
 
-	out, err := runWizardWithInput(t, []string{"access", "assign", "dave"}, "dave\n1\nyes\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "assign", "dave"}, "dave\n1\nyes\n")
 	if err != nil {
 		t.Fatalf("access assign: %v\noutput=%q", err, out)
 	}
@@ -250,7 +253,7 @@ func TestAccessAssignMultipleTargetsPersistsAll(t *testing.T) {
 	}
 	writeTestActiveConfig(t, targets, "read", seed)
 
-	out, err := runWizardWithInput(t, []string{"access", "assign", "alice"}, "alice\n1,2,3\nyes\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "assign", "alice"}, "alice\n1,2,3\nyes\n")
 	if err != nil {
 		t.Fatalf("access assign: %v\noutput=%q", err, out)
 	}
@@ -294,7 +297,7 @@ func TestAccessOffboardMultipleTargetsRevokesAll(t *testing.T) {
 		orgconfig.Profile{Name: "bob", Target: "prod", Operations: []orgconfig.Operation{orgconfig.OpRead}},
 	})
 
-	out, err := runWizardWithInput(t, []string{"access", "offboard", "bob"}, "bob\n1,2\nyes\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "remove", "bob"}, "bob\n1,2\nyes\n")
 	if err != nil {
 		t.Fatalf("access offboard: %v\noutput=%q", err, out)
 	}
@@ -321,7 +324,7 @@ func TestAccessOffboardLaterTargetFailureLeavesStoreUnchanged(t *testing.T) {
 	// Revoke on dev (bob exists) then prod (bob does NOT exist): the batch must
 	// validate every reviewed Target before persisting anything. The missing
 	// bob on prod fails the batch, so dev's bob must NOT be removed either.
-	out, err := runWizardWithInput(t, []string{"access", "offboard", "bob"}, "bob\n1,2\nyes\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "remove", "bob"}, "bob\n1,2\nyes\n")
 	if err == nil {
 		t.Fatalf("offboard on a missing Target must fail closed\noutput=%q", out)
 	}
@@ -347,7 +350,7 @@ func TestAccessOffboardAtomicNoPartialWriteByteEqual(t *testing.T) {
 
 	beforeBytes := activeBytes(t)
 
-	out, err := runWizardWithInput(t, []string{"access", "offboard", "bob"}, "bob\n1,2\nyes\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "remove", "bob"}, "bob\n1,2\nyes\n")
 	if err == nil {
 		t.Fatalf("offboard on a missing Target must fail closed\noutput=%q", out)
 	}
@@ -416,7 +419,7 @@ func TestAccessAssignPreservesForeignOwnerProfile(t *testing.T) {
 		foreign,
 	})
 
-	out, err := runWizardWithInput(t, []string{"access", "assign", "alice"}, "alice\n1\nyes\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "assign", "alice"}, "alice\n1\nyes\n")
 	if err != nil {
 		t.Fatalf("access assign: %v\noutput=%q", err, out)
 	}
@@ -443,7 +446,7 @@ func TestAccessOffboardPreservesForeignOwnerProfile(t *testing.T) {
 		foreign,
 	})
 
-	out, err := runWizardWithInput(t, []string{"access", "offboard", "bob"}, "bob\n1\nyes\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "remove", "bob"}, "bob\n1\nyes\n")
 	if err != nil {
 		t.Fatalf("access offboard: %v\noutput=%q", err, out)
 	}
@@ -488,7 +491,7 @@ func TestAccessAssignSameKeyForeignOwnerFailsClosed(t *testing.T) {
 	// skipped that row, so the owner's manager would fold a same-key row over
 	// it — the r6 overwrite. The persistence guard refuses the whole write.
 	// Select prod so the assignment collides on exactly ("alice","prod").
-	out, err := runWizardWithInput(t, []string{"access", "assign", "alice"}, "alice\n2\nyes\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "assign", "alice"}, "alice\n2\nyes\n")
 	if err == nil {
 		t.Fatalf("assign on a foreign-owner same key must fail closed\noutput=%q", out)
 	}
@@ -524,7 +527,7 @@ func TestAccessOffboardSameKeyForeignOwnerFailsClosed(t *testing.T) {
 	// intact. On the prod-only key the same fail-closed boundary is carried by
 	// TestAccessAssignSameKeyForeignOwnerFailsClosed and the collision guard's
 	// unit witness below.
-	out, err := runWizardWithInput(t, []string{"access", "offboard", "bob"}, "bob\n1,2\nyes\n")
+	out, err := runWizardWithInput(t, []string{"access", "grant", "remove", "bob"}, "bob\n1,2\nyes\n")
 	if err == nil {
 		t.Fatalf("offboard batch touching a foreign-owner same key must fail closed\noutput=%q", out)
 	}

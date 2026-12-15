@@ -324,7 +324,7 @@ func crashChildMain() {
 
 	// Drive the real POST /execute route: decode -> authorize -> createRequest
 	// -> (202) -> runExecution. This is the exact production seam.
-	reqBody := strings.NewReader(`{"operation_id":"status","context":{"application":"demo","environment":"prod","target":"prod-eu"}}`)
+	reqBody := strings.NewReader(`{"operation_id":"app.status","context":{"application":"demo","environment":"prod","target":"prod-eu"}}`)
 	req, nerr := http.NewRequest(http.MethodPost, "/api/v1/machine/executions", reqBody)
 	if nerr != nil {
 		_ = writeLine(readiness, "new request failed: "+nerr.Error())

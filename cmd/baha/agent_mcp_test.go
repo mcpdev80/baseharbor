@@ -19,7 +19,7 @@ import (
 
 func TestAgentDescribeJSON(t *testing.T) {
 	var out bytes.Buffer
-	if err := runWithIO(context.Background(), []string{"agent", "describe", "-o", "json"}, &out, &bytes.Buffer{}); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"system", "agent", "describe", "-o", "json"}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	var got agentDescription
@@ -43,7 +43,10 @@ func TestAgentDescribeJSON(t *testing.T) {
 		t.Fatalf("destroy safety metadata = %#v", destroy)
 	}
 	for _, operation := range got.Operations {
-		if operation.MCPTool == "" {
+		// Human-only authorization seams (secret.reveal, 0428-057) and host-
+		// only execution categories (app.exec, 0428-063; #787) carry no MCP
+		// tool by design and say so in the operation description.
+		if operation.MCPTool == "" && !strings.Contains(operation.Description, "MCP tool boundary by design") {
 			t.Fatalf("operation missing MCP tool: %#v", operation)
 		}
 	}
@@ -82,7 +85,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 	registerTestDeployment(t, target, manifest, root, filepath.Join(root, application.RepositoryManifestName))
 	server := newMCPServer(store)
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
+	serverSession, err := server.Connect(testOperatorContext(context.Background()), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +97,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = clientSession.Close() })
+	unauthenticatedSession := workspaceMutationClientUnauthenticated(t)
 
 	list, err := clientSession.ListTools(context.Background(), nil)
 	if err != nil {
@@ -131,19 +135,44 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		}
 	}
 
+	// 0428-225 regression: the four optional-Peses lifecycle tools must be on the
+	// live MCP surface AND in the machine contract in the same direction. The
+	// hosted release static-mcp gate failed with
+	// "MCP contract mismatch: missing=[] unexpected=[baseharbor.app.perses.*]"
+	// when the surface exposed them but the expected list did not. The contract
+	// (internal/machine/contract.go) is the record and is correct, so the surface
+	// must carry them: a regression that strips the surface fails here first.
+	for _, toolName := range []string{
+		"baseharbor.app.perses.status",
+		"baseharbor.app.perses.enable",
+		"baseharbor.app.perses.disable",
+		"baseharbor.app.perses.remove",
+	} {
+		found := false
+		for _, tool := range list.Tools {
+			if tool.Name == toolName {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("perses tool %q missing from live MCP surface: it is declared in the machine contract", toolName)
+		}
+	}
+
 	calls := []struct {
 		name string
 		args map[string]any
 	}{
-		{name: "baseharbor.target", args: map[string]any{}},
-		{name: "baseharbor.inspect", args: map[string]any{"path": root}},
-		{name: "baseharbor.plan", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.status", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.doctor", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.observe", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.evidence", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.policy.check", args: map[string]any{"name": manifest.Name}},
-		{name: "baseharbor.policy.explain", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.target.current", args: map[string]any{}},
+		{name: "baseharbor.app.setup.inspect", args: map[string]any{"path": root}},
+		{name: "baseharbor.app.plan", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.status", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.doctor", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.observe", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.evidence", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.policy.check", args: map[string]any{"name": manifest.Name}},
+		{name: "baseharbor.app.policy.explain", args: map[string]any{"name": manifest.Name}},
 	}
 	for _, tc := range calls {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,6 +197,26 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		})
 	}
 
+	t.Run("replaced tools and input fields are rejected", func(t *testing.T) {
+		oldTool, err := clientSession.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "baseharbor.apply", Arguments: map[string]any{},
+		})
+		if err == nil && (oldTool == nil || !oldTool.IsError) {
+			t.Fatal("retired baseharbor.apply tool accepted a call")
+		}
+		parent := t.TempDir()
+		path := filepath.Join(parent, "obsolete")
+		input := map[string]any{"name": "obsolete", "path": path}
+		oldInput, err := clientSession.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "baseharbor.app.setup.new", Arguments: input,
+		})
+		if err == nil && (oldInput == nil || !oldInput.IsError) {
+			t.Fatal("retired app setup path field was accepted")
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("obsolete input caused a filesystem change: %v", err)
+		}
+	})
 	t.Run("app new uses semantic greenfield flow for all reference adapters", func(t *testing.T) {
 		cases := []struct {
 			stack string
@@ -184,7 +233,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 				name := "agent-" + tc.stack
 				root := filepath.Join(parent, name)
 				result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
-					Name: "baseharbor.app.new",
+					Name: "baseharbor.app.setup.new",
 					Arguments: map[string]any{
 						"directory":    parent,
 						"name":         name,
@@ -233,8 +282,8 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		if err := writeInitializedAuthoredManifest(t, filepath.Join(prodRoot, application.RepositoryManifestName), prodManifest, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
-			Name:      "baseharbor.inspect",
+		result, err := unauthenticatedSession.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "baseharbor.app.setup.inspect",
 			Arguments: map[string]any{"path": prodRoot},
 		})
 		if err != nil {
@@ -255,8 +304,8 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 	t.Run("managed mutation fails closed before filesystem mutation", func(t *testing.T) {
 		parent := t.TempDir()
 		name := "managed-denied"
-		result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
-			Name: "baseharbor.app.new",
+		result, err := unauthenticatedSession.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "baseharbor.app.setup.new",
 			Arguments: map[string]any{
 				"directory":   parent,
 				"name":        name,
@@ -284,7 +333,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 
 	t.Run("destroy requires explicit approval", func(t *testing.T) {
 		result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
-			Name:      "baseharbor.destroy",
+			Name:      "baseharbor.app.setup.destroy",
 			Arguments: map[string]any{"name": manifest.Name, "approval": false},
 		})
 		if err != nil {
@@ -304,7 +353,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 
 	t.Run("backup rejects inline-or-missing secret input before mutation", func(t *testing.T) {
 		result, err := clientSession.CallTool(context.Background(), &mcp.CallToolParams{
-			Name:      "baseharbor.backup",
+			Name:      "baseharbor.app.data.backup",
 			Arguments: map[string]any{"name": manifest.Name},
 		})
 		if err != nil {

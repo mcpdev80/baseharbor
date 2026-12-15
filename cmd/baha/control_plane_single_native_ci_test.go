@@ -29,7 +29,7 @@ func TestControlPlaneSingleDefaultNativeRuntimeInCI(t *testing.T) {
 	// default (no --ha), and fails if startup/bootstrap is unsuccessful.
 	ensureRuntimeIntegrationTrustPlane(t, ctx)
 	// The package-owned trust-plane fixture already performed a real
-	// `baha up --control-plane-only --yes` without --ha on a fresh, isolated
+	// `baha platform local up --yes` without --ha on a fresh, isolated
 	// Target. Inspect that running Core. Starting ANOTHER Core on this same
 	// engine would violate the product's same-host ownership guard.
 	bootstrapTarget := runtimeIntegrationTrustPlaneTargetName
@@ -37,6 +37,13 @@ func TestControlPlaneSingleDefaultNativeRuntimeInCI(t *testing.T) {
 		t.Fatalf("native default acceptance has no owned bootstrap Target: %q", bootstrapTarget)
 	}
 	t.Setenv("BASEHARBOR_TARGET", bootstrapTarget)
+	resolvedBootstrapTarget, err := effectiveTarget(ctx)
+	if err != nil {
+		t.Fatalf("native bootstrap Target must be registered before selection: %v", err)
+	}
+	if resolvedBootstrapTarget.Name != bootstrapTarget || resolvedBootstrapTarget.RuntimeProvider != kind {
+		t.Fatalf("native bootstrap selection = %#v, want %s Target %q", resolvedBootstrapTarget, kind, bootstrapTarget)
+	}
 	provider, err := testruntime.Resolve(ctx)
 	if err != nil {
 		t.Fatalf("resolve required %s runtime: %v", kind, err)

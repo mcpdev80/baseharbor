@@ -1,0 +1,96 @@
+{
+  "schema": "baseharbor.pr-candidate-gate-checks/v1",
+  "gates": [
+    {
+      "id": "ci/minimal-runtime-smoke-executor",
+      "runtime": "workflow_job",
+      "paths": ["scripts/ci-pr-runtime-smoke.sh"],
+      "checks": [
+        {"kind": "workflow_job", "target": "candidate_docker_runtime_smoke"},
+        {"kind": "workflow_job", "target": "candidate_podman_runtime_smoke"}
+      ]
+    },
+    {
+      "id": "ci/same-pr-gate-contract",
+      "runtime": "workflow_job",
+      "paths": [
+        ".github/workflows/ci.yml",
+        "scripts/pr-candidate-advisory.py",
+        "scripts/pr-candidate-gate-checks.json",
+        "scripts/pr-candidate-gate-dispatch.py",
+        "scripts/test_pr_candidate_advisory.py"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_same_pr_gate_contract"
+        }
+      ]
+    },
+    {
+      "id": "cli/broker-build-identity-focused",
+      "runtime": "go_test",
+      "paths": [
+        "cmd/baha/app_apply_lifecycle.go",
+        "cmd/baha/app_broker.go",
+        "cmd/baha/app_broker_compat_test.go",
+        "cmd/baha/app_broker_diagnostics_test.go",
+        "cmd/baha/app_broker_surface_test.go",
+        "cmd/baha/app_doctor_collect.go",
+        "cmd/baha/app_up_lifecycle.go"
+      ],
+      "checks": [
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestVerifyRuntimeBrokerBuildIdentity"
+        },
+        {
+          "kind": "go_test",
+          "target": "./cmd/baha",
+          "name": "TestRuntimeBrokerBuildIdentityMismatchReportsTrueRuntimeVersion"
+        }
+      ]
+    },
+    {
+      "id": "ci/remote-consent-runtime-setup-contract",
+      "runtime": "python_unittest",
+      "paths": [
+        "scripts/ci-core-rootless-runtime.sh",
+        "scripts/ci-pr-remote-consent-runtime.sh"
+      ],
+      "checks": [
+        {
+          "kind": "python_unittest",
+          "target": "scripts/test_pr_ci_fallback.py",
+          "name": "ConservativeFallbackTests.test_remote_consent_helper_uses_focused_plan"
+        },
+        {
+          "kind": "python_unittest",
+          "target": "scripts/test_pr_candidate_advisory.py",
+          "name": "CandidateGateTests.test_remote_consent_jobs_execute_setup_contract"
+        },
+        {
+          "kind": "python_unittest",
+          "target": "scripts/test_pr_candidate_advisory.py",
+          "name": "CandidateGateTests.test_remote_consent_setup_executes_with_pinned_inputs"
+        }
+      ]
+    },
+    {
+      "id": "atomic/podman/data-capabilities",
+      "runtime": "workflow_job",
+      "paths": [
+        "internal/cli/cli.go",
+        "internal/cli/help_surface_test.go",
+        "internal/machinehttp/source_transfer_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_podman_data_capabilities"
+        }
+      ]
+    }
+  ]
+}

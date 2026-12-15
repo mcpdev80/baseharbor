@@ -279,7 +279,7 @@ func TestBug865ForeignOrganizationAndSessionAreIsolated(t *testing.T) {
 		t.Fatal("foreign organization read", err)
 	}
 	var out bytes.Buffer
-	if err := runWithIO(context.Background(), []string{"target", "--json"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(context.Background(), []string{"target", "--json"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	var cliResult any
@@ -287,7 +287,7 @@ func TestBug865ForeignOrganizationAndSessionAreIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.target", Arguments: map[string]any{}})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.target.current", Arguments: map[string]any{}})
 	if err != nil || result.IsError {
 		t.Fatal("isolated MCP target", err)
 	}

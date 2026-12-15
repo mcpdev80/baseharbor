@@ -17,6 +17,9 @@ import (
 var (
 	ErrWorkspaceSourceMissing = errors.New("workspace source is missing")
 	ErrWorkspaceModelMissing  = errors.New("workspace source model is not initialized")
+	// ErrWorkspaceLastSource refuses removing the final source of a model so an
+	// application never loses its last portable source identity by accident.
+	ErrWorkspaceLastSource = errors.New("workspace source model requires at least one source")
 )
 
 type WorkspaceSourceError struct {
@@ -53,6 +56,7 @@ type SourceKind string
 
 const (
 	SourceRepository SourceKind = "repository"
+	SourceLocal      SourceKind = "local"
 	SourceOCI        SourceKind = "oci"
 )
 
@@ -61,6 +65,7 @@ type SourceDefinition struct {
 	Type       SourceKind `json:"type" yaml:"type"`
 	Repository string     `json:"repository,omitempty" yaml:"repository,omitempty"`
 	Ref        string     `json:"ref,omitempty" yaml:"ref,omitempty"`
+	Path       string     `json:"path,omitempty" yaml:"path,omitempty"`
 	Image      string     `json:"image,omitempty" yaml:"image,omitempty"`
 }
 
@@ -110,7 +115,7 @@ func (m SourceModel) Validate() error {
 		return fmt.Errorf("source model application is required")
 	}
 	if len(m.Sources) == 0 {
-		return fmt.Errorf("source model requires at least one source")
+		return fmt.Errorf("%w: run 'baha app source init' to create %s", ErrWorkspaceModelMissing, SourceModelRelativePath)
 	}
 	sourceIDs := map[string]SourceDefinition{}
 	for _, source := range m.Sources {
@@ -132,24 +137,34 @@ func (m SourceModel) Validate() error {
 			if strings.TrimSpace(source.Repository) == "" {
 				return fmt.Errorf("repository source %q requires repository identity", id)
 			}
-			if strings.TrimSpace(source.Image) != "" {
-				return fmt.Errorf("repository source %q must not declare image", id)
+			if strings.TrimSpace(source.Image) != "" || strings.TrimSpace(source.Path) != "" {
+				return fmt.Errorf("repository source %q must not declare image/path", id)
+			}
+		case SourceLocal:
+			if strings.TrimSpace(source.Path) == "" {
+				return fmt.Errorf("local source %q requires an existing directory path", id)
+			}
+			if err := validateLocalSourceLocation(id, source.Path); err != nil {
+				return err
+			}
+			if strings.TrimSpace(source.Repository) != "" || strings.TrimSpace(source.Ref) != "" || strings.TrimSpace(source.Image) != "" {
+				return fmt.Errorf("local source %q must not declare repository/ref/image", id)
 			}
 		case SourceOCI:
 			if strings.TrimSpace(source.Image) == "" {
 				return fmt.Errorf("OCI source %q requires image reference", id)
 			}
-			if strings.TrimSpace(source.Repository) != "" || strings.TrimSpace(source.Ref) != "" {
-				return fmt.Errorf("OCI source %q must not declare repository/ref", id)
+			if strings.TrimSpace(source.Repository) != "" || strings.TrimSpace(source.Ref) != "" || strings.TrimSpace(source.Path) != "" {
+				return fmt.Errorf("OCI source %q must not declare repository/ref/path", id)
 			}
 		default:
 			return fmt.Errorf("source %q has unsupported type %q", id, source.Type)
 		}
 		sourceIDs[id] = source
 	}
-	if len(m.Components) == 0 {
-		return fmt.Errorf("source model requires at least one component mapping")
-	}
+	// Components are optional unique identities: an initialized source model may
+	// legitimately declare zero components until one is added incrementally.
+	// Multiple components may share one source; each component name is unique.
 	components := map[string]struct{}{}
 	for _, component := range m.Components {
 		id := strings.TrimSpace(component.Component)
@@ -185,6 +200,102 @@ func validateSourceSubPath(value string) error {
 	return nil
 }
 
+// validateLocalSourceLocation keeps portable source identity honest: a local
+// directory source names an absolute existing directory and never a file.
+func validateLocalSourceLocation(id, location string) error {
+	trimmed := strings.TrimSpace(location)
+	if !filepath.IsAbs(trimmed) {
+		return fmt.Errorf("local source %q must use an absolute directory path", id)
+	}
+	info, err := os.Stat(trimmed)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("local source %q directory %s does not exist", id, trimmed)
+		}
+		return fmt.Errorf("local source %q directory %s: %w", id, trimmed, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("local source %q path %s is not a directory", id, trimmed)
+	}
+	return nil
+}
+
+// FilterSourcesForComponents restricts a source model and its workspace mapping
+// to the sources backing the requested components. Components are optional and
+// unique per app, and several components may share one source, so the filtered
+// model keeps each underlying repository exactly once. An empty request returns
+// the model and mapping unchanged. Every requested component must resolve to a
+// declared source; an unknown request fails closed so a constrained pull is
+// never silently partial. The filtered model is a valid SourceModel (same
+// schema_version, application, sources and the shared components), so callers
+// can hand it to the existing inspection/update helpers unchanged.
+func FilterSourcesForComponents(model SourceModel, mapping WorkspaceMapping, requested []string) (SourceModel, WorkspaceMapping, error) {
+	if len(requested) == 0 {
+		return model, mapping, nil
+	}
+
+	if err := model.Validate(); err != nil {
+		return SourceModel{}, WorkspaceMapping{}, err
+	}
+
+	byID := map[string]SourceDefinition{}
+	for _, source := range model.Sources {
+		byID[source.ID] = source
+	}
+
+	selected := map[string]struct{}{}
+	for _, declaredComponent := range model.Components {
+		name := strings.TrimSpace(declaredComponent.Component)
+		if name == "" || !containsRequested(requested, name) {
+			continue
+		}
+		source, ok := byID[declaredComponent.Source]
+		if !ok {
+			return SourceModel{}, WorkspaceMapping{}, fmt.Errorf("component %q references unknown source %q", name, declaredComponent.Source)
+		}
+		selected[source.ID] = struct{}{}
+	}
+	if len(selected) == 0 {
+		return SourceModel{}, WorkspaceMapping{}, fmt.Errorf("%w: no component named %q resolves to a source", ErrWorkspaceSourceMissing, strings.Join(requested, ", "))
+	}
+
+	filtered := model
+	filtered.Sources = make([]SourceDefinition, 0, len(selected))
+	for _, source := range model.Sources {
+		if _, ok := selected[source.ID]; ok {
+			filtered.Sources = append(filtered.Sources, source)
+		}
+	}
+	filtered.Components = nil
+	for _, component := range model.Components {
+		source, ok := byID[component.Source]
+		if !ok {
+			continue
+		}
+		if _, keep := selected[source.ID]; keep {
+			filtered.Components = append(filtered.Components, component)
+		}
+	}
+
+	filteredMapping := mapping
+	filteredMapping.Sources = map[string]string{}
+	for id, path := range mapping.Sources {
+		if _, keep := selected[id]; keep {
+			filteredMapping.Sources[id] = path
+		}
+	}
+	return filtered, filteredMapping, nil
+}
+
+func containsRequested(requested []string, value string) bool {
+	for _, item := range requested {
+		if strings.TrimSpace(item) == value {
+			return true
+		}
+	}
+	return false
+}
+
 func LoadSourceModel(manifestPath string) (SourceModel, string, error) {
 	manifestPath, err := filepath.Abs(strings.TrimSpace(manifestPath))
 	if err != nil {
@@ -194,7 +305,7 @@ func LoadSourceModel(manifestPath string) (SourceModel, string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return SourceModel{}, path, fmt.Errorf("%w: run 'baha app workspace init' to create %s", ErrWorkspaceModelMissing, SourceModelRelativePath)
+			return SourceModel{}, path, fmt.Errorf("%w: run 'baha app source init' to create %s", ErrWorkspaceModelMissing, SourceModelRelativePath)
 		}
 		return SourceModel{}, path, err
 	}
@@ -420,6 +531,24 @@ func ResolveWorkspace(manifestPath string, model SourceModel, mapping WorkspaceM
 		case SourceOCI:
 			resolved.Identity = source.Image
 			resolved.Image = source.Image
+		case SourceLocal:
+			resolved.Identity = filepath.Clean(strings.TrimSpace(source.Path))
+			root := strings.TrimSpace(mapping.Sources[source.ID])
+			if root == "" {
+				root = resolved.Identity
+			}
+			root, err = filepath.Abs(root)
+			if err != nil {
+				return WorkspaceResolution{}, err
+			}
+			if err := validateLocalSourceLocation(source.ID, root); err != nil {
+				return WorkspaceResolution{}, err
+			}
+			componentRoot, err := resolveContainedWorkspaceDirectory(root, component.SubPath, source.ID, component.Component, "local source directory")
+			if err != nil {
+				return WorkspaceResolution{}, err
+			}
+			resolved.Root = componentRoot
 		case SourceRepository:
 			resolved.Identity = source.Repository
 			root := strings.TrimSpace(mapping.Sources[source.ID])
@@ -440,27 +569,9 @@ func ResolveWorkspace(manifestPath string, model SourceModel, mapping WorkspaceM
 			if !info.IsDir() {
 				return WorkspaceResolution{}, fmt.Errorf("workspace source %q path %s is not a directory", source.ID, root)
 			}
-			componentRoot := root
-			if strings.TrimSpace(component.SubPath) != "" {
-				componentRoot = filepath.Join(root, filepath.FromSlash(component.SubPath))
-			}
-			componentRoot, err = filepath.Abs(componentRoot)
+			componentRoot, err := resolveContainedWorkspaceDirectory(root, component.SubPath, source.ID, component.Component, "mapped worktree")
 			if err != nil {
 				return WorkspaceResolution{}, err
-			}
-			rel, err := filepath.Rel(root, componentRoot)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return WorkspaceResolution{}, fmt.Errorf("component %q source path escapes mapped worktree", component.Component)
-			}
-			info, err = os.Stat(componentRoot)
-			if err != nil {
-				if os.IsNotExist(err) {
-					return WorkspaceResolution{}, &WorkspaceSourceError{Source: source.ID, Component: component.Component, Path: componentRoot, Problem: "component subpath is missing inside mapped worktree"}
-				}
-				return WorkspaceResolution{}, err
-			}
-			if !info.IsDir() {
-				return WorkspaceResolution{}, fmt.Errorf("component %q path %s is not a directory", component.Component, componentRoot)
 			}
 			resolved.Root = componentRoot
 		}
@@ -470,4 +581,48 @@ func ResolveWorkspace(manifestPath string, model SourceModel, mapping WorkspaceM
 		return resolution.Components[i].Component < resolution.Components[j].Component
 	})
 	return resolution, nil
+}
+
+// resolveContainedWorkspaceDirectory checks both lexical traversal and the
+// canonical filesystem path. A lexical Rel check alone accepts a subdirectory
+// symlink that points outside its declared source root.
+func resolveContainedWorkspaceDirectory(root, subPath, sourceID, component, rootDescription string) (string, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	candidate := root
+	if strings.TrimSpace(subPath) != "" {
+		candidate = filepath.Join(root, filepath.FromSlash(subPath))
+	}
+	candidate, err = filepath.Abs(candidate)
+	if err != nil {
+		return "", err
+	}
+	if rel, relErr := filepath.Rel(root, candidate); relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("component %q source path escapes %s", component, rootDescription)
+	}
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	canonicalCandidate, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		if os.IsNotExist(err) && strings.TrimSpace(subPath) != "" {
+			return "", &WorkspaceSourceError{Source: sourceID, Component: component, Path: candidate, Problem: "component subpath is missing inside " + rootDescription}
+		}
+		return "", err
+	}
+	rel, err := filepath.Rel(canonicalRoot, canonicalCandidate)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("component %q source path escapes %s through a symbolic link", component, rootDescription)
+	}
+	info, err := os.Stat(canonicalCandidate)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("component %q path %s is not a directory", component, canonicalCandidate)
+	}
+	return canonicalCandidate, nil
 }

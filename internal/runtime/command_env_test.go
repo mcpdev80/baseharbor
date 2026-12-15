@@ -27,3 +27,183 @@ func TestRuntimeCommandEnvKeepsBaseHarborXDGIsolationOutOfPodman(t *testing.T) {
 		t.Fatal("unrelated environment was removed")
 	}
 }
+
+// TestComposeChildEnvironmentDropsUnapprovedAmbientSecret is the card 0428-316
+// (hunt H-V43 FUND-B) regression guard for the Docker compose expansion sink:
+// composeChildEnvironment must drop an unapproved ambient secret so the compose
+// child can neither expand it into a rendered value nor pass it to a container.
+func TestComposeChildEnvironmentDropsUnapprovedAmbientSecret(t *testing.T) {
+	t.Setenv("UNRELATED_AMBIENT_SECRET", "shh-should-not-escape")
+	got, err := (&Compose{}).composeChildEnvironment(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range got {
+		if strings.Contains(entry, "shh-should-not-escape") {
+			t.Fatalf("unapproved ambient secret inherited by compose child: %q", entry)
+		}
+	}
+}
+
+// TestComposeChildEnvironmentKeepsDocumentedRuntimeInput is the positive half of
+// the card 0428-316 (FUND-B) guard: the documented, explicitly supported runtime
+// input BASEHARBOR_RUNTIME_IMAGE passes through the compose expansion sink.
+func TestComposeChildEnvironmentKeepsDocumentedRuntimeInput(t *testing.T) {
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "docker.io/library/nginx:1.27")
+	got, err := (&Compose{}).composeChildEnvironment(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range got {
+		if strings.HasPrefix(entry, "BASEHARBOR_RUNTIME_IMAGE=") {
+			found = true
+			if entry != "BASEHARBOR_RUNTIME_IMAGE=docker.io/library/nginx:1.27" {
+				t.Fatalf("documented runtime input altered: %q", entry)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("documented BASEHARBOR_RUNTIME_IMAGE input was dropped")
+	}
+}
+
+// TestComposeChildEnvironmentOverrideWinsOverAmbient is the card 0428-316
+// (FUND-B) guard that an explicitly supported override always wins for the
+// compose expansion sink, even when the same key is absent from ambient.
+func TestComposeChildEnvironmentOverrideWinsOverAmbient(t *testing.T) {
+	t.Setenv("UNRELATED_AMBIENT_SECRET", "shh-should-not-escape")
+	got, err := (&Compose{}).composeChildEnvironment(map[string]string{"BASEHARBOR_RUNTIME_IMAGE": "docker.io/library/redis:7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var image string
+	for _, entry := range got {
+		if strings.HasPrefix(entry, "BASEHARBOR_RUNTIME_IMAGE=") {
+			image = entry
+		}
+		if strings.Contains(entry, "shh-should-not-escape") {
+			t.Fatalf("unapproved ambient secret inherited by compose child: %q", entry)
+		}
+	}
+	if image != "BASEHARBOR_RUNTIME_IMAGE=docker.io/library/redis:7" {
+		t.Fatalf("explicit override not applied: %q", image)
+	}
+}
+
+// TestCommandEnvironmentDirectProbeKeepsBaseHarborAmbient confirms the direct
+// runtime-probe path (which never expands compose values) still passes
+// BaseHarbor's ambient environment, so only the compose expansion sink is bound
+// (card 0428-316, FUND-B).
+func TestCommandEnvironmentDirectProbeKeepsBaseHarborAmbient(t *testing.T) {
+	t.Setenv("BASEHARBOR_AMBIENT_MARKER", "present")
+	got, err := (&Compose{}).commandEnvironment(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range got {
+		if entry == "BASEHARBOR_AMBIENT_MARKER=present" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("direct runtime probe lost BaseHarbor ambient environment")
+	}
+}
+
+// TestComposeChildEnvironmentEmptyMapStillBindsSelectedEngine is the card
+// 0428-316 (published acceptance) regression for the compose expansion sink:
+// when the application carries no environment at all, the selected Docker
+// engine is still bound. The compose child must pin DOCKER_HOST to the
+// verified endpoint (never inherit an ambient DOCKER_HOST/DOCKER_CONTEXT) and
+// still refuse an application DOCKER_* override, even with an empty map.
+func TestComposeChildEnvironmentEmptyMapStillBindsSelectedEngine(t *testing.T) {
+	endpoint := "unix:///run/user/1000/docker.sock"
+	c := NewDockerCLIBackend("/usr/bin/docker", DockerEngineObservation{Endpoint: endpoint, Mode: "rootless", Verified: true})
+	t.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+	t.Setenv("DOCKER_CONTEXT", "system")
+
+	got, err := c.composeChildEnvironment(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, dockerContext := "", ""
+	for _, entry := range got {
+		if strings.HasPrefix(entry, "DOCKER_HOST=") {
+			host = strings.TrimPrefix(entry, "DOCKER_HOST=")
+		}
+		if strings.HasPrefix(entry, "DOCKER_CONTEXT=") {
+			dockerContext = strings.TrimPrefix(entry, "DOCKER_CONTEXT=")
+		}
+	}
+	if host != endpoint {
+		t.Fatalf("empty application environment did not bind selected engine: DOCKER_HOST=%q want %q", host, endpoint)
+	}
+	if dockerContext != "" {
+		t.Fatalf("empty application environment leaked ambient DOCKER_CONTEXT: %q", dockerContext)
+	}
+
+	if _, err := c.composeChildEnvironment(map[string]string{"DOCKER_HOST": "unix:///var/run/docker.sock"}); err == nil {
+		t.Fatal("application selected another daemon")
+	}
+}
+
+// TestComposeChildEnvironmentEnginePathKeepsApplicationOverrides guards the
+// selected-engine path against losing the application environment: the engine
+// binding must be applied ON TOP of the merged application values, never in
+// place of them. A compose child that loses its application environment breaks
+// real workloads (their containers never become ready).
+func TestComposeChildEnvironmentEnginePathKeepsApplicationOverrides(t *testing.T) {
+	endpoint := "unix:///run/user/1000/docker.sock"
+	c := NewDockerCLIBackend("/usr/bin/docker", DockerEngineObservation{Endpoint: endpoint, Mode: "rootless", Verified: true})
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "docker.io/library/nginx:1.27")
+
+	got, err := c.composeChildEnvironment(map[string]string{
+		"POSTGRES_PASSWORD":        "application-secret",
+		"BASEHARBOR_RUNTIME_IMAGE": "docker.io/library/redis:7",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, entry := range got {
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	if values["POSTGRES_PASSWORD"] != "application-secret" {
+		t.Fatalf("selected-engine path lost the application environment: POSTGRES_PASSWORD=%q", values["POSTGRES_PASSWORD"])
+	}
+	if values["BASEHARBOR_RUNTIME_IMAGE"] != "docker.io/library/redis:7" {
+		t.Fatalf("selected-engine path did not keep the explicit override: %q", values["BASEHARBOR_RUNTIME_IMAGE"])
+	}
+	if values["DOCKER_HOST"] != endpoint {
+		t.Fatalf("selected-engine binding missing: DOCKER_HOST=%q want %q", values["DOCKER_HOST"], endpoint)
+	}
+}
+
+// TestComposeChildEnvironmentKeepsExplicitOverrideOverAmbientBase is the card
+// 0428-316 (published acceptance) regression: when the same supported key is
+// already present in the ambient base, an explicit application override must
+// still win. The old code marked the key "seen" and then skipped the override
+// in the second loop, silently keeping the ambient value; the explicit
+// application value must now replace it instead of being lost.
+func TestComposeChildEnvironmentKeepsExplicitOverrideOverAmbientBase(t *testing.T) {
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "docker.io/library/nginx:1.27")
+	got, err := (&Compose{}).composeChildEnvironment(map[string]string{"BASEHARBOR_RUNTIME_IMAGE": "docker.io/library/redis:7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range got {
+		if strings.HasPrefix(entry, "BASEHARBOR_RUNTIME_IMAGE=") {
+			found = true
+			if entry != "BASEHARBOR_RUNTIME_IMAGE=docker.io/library/redis:7" {
+				t.Fatalf("explicit application override lost: %q", entry)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("explicit BASEHARBOR_RUNTIME_IMAGE override was dropped")
+	}
+}

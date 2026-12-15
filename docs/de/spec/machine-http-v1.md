@@ -89,7 +89,7 @@ Antrag:
 
 ```json
 {
-  "operation_id": "status",
+  "operation_id": "app.status",
   "context": {
     "application": "demo",
     "environment": "prod",
@@ -121,7 +121,7 @@ Consumer müssen den Fehlerzustand beibehalten und die Folgen anzeigen. Die Deta
 erteilen keine Freigabe; ein erneuter Versuch benötigt weiterhin die Bestätigungen
 für den aktuellen Plan und eine separate ausdrückliche Zustimmung zur Datenlöschung.
 
-Unterstützt der Core einen terminalen Abschluss für `installation.destroy`,
+Unterstützt der Core einen terminalen Abschluss für `platform.destroy`,
 weist Discovery die Fähigkeit `execution.terminal.installation-destroy` aus.
 Nur für diese Operation darf ein Client `wait_for_terminal: true` senden. Der
 Core gibt die terminale `Execution v1` samt `Location` mit HTTP `200` über
@@ -137,6 +137,17 @@ Die Eingabe der Operation wird nicht in normalen Metadaten der Ausführung beibe
 Executor weist unbekannte Felder zurück, dupliziert Schlüssel in jeder Tiefe, nicht Objekteingabe,
 ungültige UTF-8, Verschachtelung über 64 Levels und hintere JSON-Werte ohne
 Einschließlich eingereichter Feldnamen oder Werte in seinem Validierungsfehler.
+
+### Checkout attachment
+
+| Field | Contract |
+| --- | --- |
+| Operation | `app.attach.inspect` |
+| Authorized context | `context.application`, `context.target`, `context.environment` |
+| Input | `application_id`, `application`, `environment` |
+| Result | `application_id`, `application`, `environment`, `revision` |
+
+The ID and environment must match the authorized context. The application name confirms the selected record, and `revision` reports the current applied revision. This operation requires attachment authorization and creates no deployment or checkout state.
 
 ## Ausführungsstatus und Ereignisse
 
@@ -173,7 +184,7 @@ Die semantische Maschinenregistrierung umfasst strukturierte Navigationsvorgäng
 
 `target.list` gibt geheime Target-Zusammenfassungen zurück, die Laufzeitanbieter, Zugriffsreferenz, Umfang und Selektorstatus enthalten.
 
-Anbieter Listing/Inspektion und Organisation Inspektion nutzen ihre bestehenden Maschinenoperationen.`workspace.list `, ` workspace.resolve `und` workspace.status`Bereitstellung der strukturierten Arbeitsraum-Navigationsfläche.
+Anbieter Listing/Inspektion und Organisation Inspektion nutzen ihre bestehenden Maschinenoperationen.`app.source.inventory `, ` app.source.resolve `und` app.source.status`Bereitstellung der strukturierten Arbeitsraum-Navigationsfläche.
 
 Dies sind semantische Maschinenoperationen und bleiben daher konsequent für MCP und HTTP verfügbar.
 
@@ -230,6 +241,23 @@ Die Umsetzung MUSS NICHT:
 Runtime-Resource Discovery und konkrete Log/Exec-Implementierungen werden durch den providerneutralen Runtime Explorer-Vertrag geliefert.
 
 Remote-Ausführung oder -Beobachtung erreicht ein Target nur über die von Core ausgewählte Target Access Provider-Grenze. Konsolen- und HTTP-Clients MÜSSEN sich NICHT direkt mit einer Target Access-Implementierung verbinden.
+
+## Routen zur Quellenübertragung
+
+Der Core stellt die folgenden Routen am Management-Listener bereit. Sie übertragen einen Quell-Snapshot in begrenzten, geordneten Datenblöcken in den dauerhaften Core-Speicher für Operationen.
+
+Alle Routen verwenden die gemeinsame Machine-Operator-Autorisierung für den unveränderlichen Selektor aus `application`, `target` und `environment`. Der Handler lehnt Klartext-HTTP vor der Routenausführung mit `426 Upgrade Required` ab. TLS-Anfragen ohne verifizierte Operator-Identität erhalten `401 Unauthorized`. Ein verifizierter Operator, dessen wirksame Richtlinie den angeforderten Selektor oder Vorgang ablehnt, erhält `403 Forbidden`; das ist von einer fehlenden verifizierten Identität zu unterscheiden.
+
+Die registrierten Routen sind `GET /api/v1/machine/source-transfers`, `POST /api/v1/machine/source-transfers`, `PUT /api/v1/machine/source-transfers/{id}` und `POST /api/v1/machine/source-transfers/{id}/commit`. `ServeHTTP` setzt die gemeinsamen Transport- und Identitätsprüfungen um. Die Registrierung steht in `internal/machinehttp/handler.go`; gezielte Statusprüfungen stehen in `internal/machinehttp/source_transfer_test.go`.
+
+| Methode | Pfad | Ergebnis |
+| --- | --- | --- |
+| `GET` | `/api/v1/machine/source-transfers` | Der aktuell gespeicherte Quell-Snapshot `{ "digest": "…" }`. `404`, wenn für den Selektor kein Snapshot gespeichert ist. |
+| `POST` | `/api/v1/machine/source-transfers` | Beginnt die Übertragung eines gültigen Manifests; liefert `{ "id": "32-hex", "missing": [ "…" ] }` mit `201 Created`. |
+| `PUT` | `/api/v1/machine/source-transfers/{id}` | Nimmt einen begrenzten, geordneten `{ "path", "offset", "data" }`-Datenblock an; liefert `{ "accepted": true }` mit `200 OK`. |
+| `POST` | `/api/v1/machine/source-transfers/{id}/commit` | Schließt die Übertragung mit leerem Request-Body ab; liefert `{ "digest": "…" }` mit `200 OK`. |
+
+Die GET-Route benötigt `target`, `application` und `environment` als Query-Parameter. Der `{id}`-Wert ist eine 32-stellige hexadezimale Transfer-ID. Beim Start muss `Manifest.Validate` erfolgreich sein; `missing` enthält die Einträge, die Core noch benötigt. Datenblöcke müssen in der erwarteten Reihenfolge eintreffen. Eine abweichende Reihenfolge führt zu einem Konflikt. Der Commit-Endpunkt lehnt einen nicht leeren Request-Body ab, damit der Client den geprüften Inhalt nicht ersetzen kann. Die Pagination der Liste ausstehender Transfer-Deltas ist im Vertrag Runtime List Pagination v1 (`docs/spec/runtime-list-pagination-v1.md`) beschrieben; die aktuelle Snapshot-Abfrage behält `{ digest }` bei.
 
 ## Interaktive Container-Terminal
 
@@ -318,7 +346,7 @@ abbildet.
 
 ### Verbrauch von Navigationsergebnissen
 
-`app.list `, ` target.list `, ` workspace.list `und` runtime.list`die erzeugten
+`app.list `, ` target.list `, ` app.source.inventory `und` platform.runtime.list`die erzeugten
 [read-model schema](https://github.com/mcpdev80/baseharbor/blob/HEAD/contracts/machine/v1/read-models.schema.json)und
 [synthetic examples](https://github.com/mcpdev80/baseharbor/blob/HEAD/contracts/machine/v1/read-models.golden.json). Das
 Quelle ist Cores semantische Go-Typen, geteilt über CLI JSON, MCP und HTTP.
@@ -337,7 +365,7 @@ Browser oder eine echte PTY/Runtime Reise.
 
 ## Verwaltete Vertrauensrotation
 
-`openbao.rotate` wird nur beworben, wenn der HTTP Semantic Executor implementiert
+`platform.secrets.rotate` wird nur beworben, wenn der HTTP Semantic Executor implementiert
 es. Wählen Sie ein explizites Installationsziel und Umgebung und senden
 `{"approval":true}`. Fehlende Genehmigung, falsch aufeinander abgestimmte Eingabeziel und Anwendung
 oder Workspace Selektoren werden vor dem Laufzeitzugriff abgelehnt. Core wählt die

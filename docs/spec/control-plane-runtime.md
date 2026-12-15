@@ -1,10 +1,10 @@
 # Control-plane runtime
 
-BaseHarbor exposes its protected control-plane API through the `baha serve` process. The server is deliberately separate from application service protocols: PostgreSQL, Valkey, OpenBao and future S3-compatible services remain directly consumable through their native interfaces.
+BaseHarbor exposes its protected control-plane API through the `baha platform local serve` process. The server is deliberately separate from application service protocols: PostgreSQL, Valkey, OpenBao and future S3-compatible services remain directly consumable through their native interfaces.
 
 ## Startup contract
 
-`baha serve` fails closed before opening the listener unless all required runtime dependencies can be constructed:
+`baha platform local serve` fails closed before opening the listener unless all required runtime dependencies can be constructed:
 
 - the control-plane PostgreSQL DSN is configured and reachable
 - the configured OIDC issuer is HTTPS and discovery succeeds
@@ -68,23 +68,23 @@ By default the development gateway stays on `127.0.0.1`, and canonical
 intentional LAN setup, the owner must:
 
 1. Configure a real DNS domain for the **Core target** with
-   `baha dev domain DOMAIN` before first-owner OIDC onboarding. In particular,
+   `baha system domain DOMAIN` before first-owner OIDC onboarding. In particular,
    `auth.DOMAIN` must resolve to the Core host from both hosts.
 2. Set `BASEHARBOR_DEV_GATEWAY_BIND_ADDRESS` to the Core host's **actual
-   non-loopback IPv4 address** for the `baha login --init-tenant` process (and
+   non-loopback IPv4 address** for the `baha access tenant init` process (and
    subsequent gateway reconcile processes). An empty value retains the
    loopback-only default. Wildcard addresses and `*.localhost` routes fail
    closed for a LAN listener.
 3. Trust the **actual** managed Core CA on the workstation through the
    documented operator trust / HTTPS connection-profile boundaries. Never
    disable TLS verification and never generate a fake operator session.
-4. Start `baha serve` with a real CA-signed HTTPS API and connector keypair
+4. Start `baha platform local serve` with a real CA-signed HTTPS API and connector keypair
    that both cover the advertised LAN host/IP in their SANs, and set the
    explicit API/connector listener and public addresses. `node add`
    consumes the resulting verified `node-authority-profile.json`.
 
-`baha serve` verifies the operator OIDC issuer through the same managed trust
-resolution as `baha login`: an explicit `BASEHARBOR_OPERATOR_OIDC_CA_FILE`
+`baha platform local serve` verifies the operator OIDC issuer through the same managed trust
+resolution as `baha access login`: an explicit `BASEHARBOR_OPERATOR_OIDC_CA_FILE`
 (missing or non-certificate content fails closed), then the managed CA the
 bootstrap wrote for the owned Core Target, then the state-wide default. The
 managed CA is added on top of the system trust pool only; no OS system-trust
@@ -96,7 +96,7 @@ keypairs. For an explicitly managed LAN setup, setting
 `BASEHARBOR_MANAGED_CORE_TLS=true`, `BASEHARBOR_API_PUBLIC_URL` and
 `BASEHARBOR_CONNECTOR_PUBLIC_ADDRESS`, together with concrete matching
 `BASEHARBOR_API_LISTEN_ADDR` and `BASEHARBOR_CONNECTOR_LISTEN_ADDR`, enables
-`baha serve` to issue both serving certificates from the **existing READY**
+`baha platform local serve` to issue both serving certificates from the **existing READY**
 OpenBao service issuer. This is a dev-only opt-in, not a new CA, implicit
 exposure, ACME, generic PKI management or certificate renewal daemon.
 The private serving material stays under the owned Core target's
@@ -106,17 +106,19 @@ mode, the operator API reuses the locally owned Core's protected PostgreSQL
 connection and existing verified database CA; it never copies bootstrap
 credentials to a remote Target. Any explicit BYOC serving certificate
 configuration remains authoritative. A DNS name and a gateway bind setting do
-not automatically publish `baha serve` or authorize tenant/connector access.
+not automatically publish `baha platform local serve` or authorize tenant/connector access.
 
 ## TLS scope
 
 This runtime consumes an already prepared certificate/key pair. Certificate issuance, ACME, internal PKI, BYOC discovery, chain construction and renewal belong to the dedicated certificate-management milestone and are intentionally not implemented here.
 
 The server requires TLS and uses TLS 1.2 or newer. A missing or invalid certificate/key pair prevents startup.
+The machine API additionally refuses startup when the execution journal has no durable operations directory.
+See the [operator API runbook](../how-to/operator-api.md) for the exact messages and the verified startup behavior.
 
 ## Shutdown
 
-The main `baha` process converts SIGINT and SIGTERM into context cancellation. `baha serve` then performs a bounded graceful HTTP shutdown before closing its PostgreSQL pool.
+The main `baha` process converts SIGINT and SIGTERM into context cancellation. `baha platform local serve` then performs a bounded graceful HTTP shutdown before closing its PostgreSQL pool.
 
 ## Authority boundary (server vs local execution)
 

@@ -3,11 +3,11 @@
 Create a Go API with SQL intent, then inspect and query its application-owned database. With `baha` installed, run from a parent directory:
 
 ```bash
-baha new application orders-api --stack go --http --sql
+baha app setup new orders-api --stack go --http --sql
 cd orders-api
-baha plan
-baha up -e dev
-baha app env --format json
+baha app plan
+baha app up -e dev
+baha app data env --format json
 ```
 
 `up` requires a configured local Docker or Podman Target. The scaffold adds `pgx`, declares `DATABASE_URL` and `DATABASE_CA_FILE`, and verifies database connectivity at startup. Protected bindings supply runtime credentials; normal environment output masks the database URL.
@@ -17,7 +17,7 @@ baha app env --format json
 After successful deployment, open the application's SQL instance:
 
 ```bash
-baha app sql
+baha app data sql
 ```
 
 In that PostgreSQL session:
@@ -28,9 +28,9 @@ INSERT INTO orders VALUES (42, 1990) ON CONFLICT (id) DO NOTHING;
 SELECT id, total_cents FROM orders WHERE id = 42;
 ```
 
-The query returns the sample order with a total of 1990 cents. Exit with `\q`, then run `baha doctor` to verify the SQL capability. This exercises application access, not provider-administrator credentials.
+The query returns the sample order with a total of 1990 cents. Exit with `\q`, then run `baha app doctor` to verify the SQL capability. This exercises application access, not provider-administrator credentials.
 
-Use [backup and restore](backup-restore.md) before relying on recovery of this order. For an existing API repository, use `baha inspect .` and `baha init` instead of creating a second scaffold.
+Use [backup and restore](backup-restore.md) before relying on recovery of this order. For an existing API repository, use `baha app setup inspect .` and `baha app setup init` instead of creating a second scaffold.
 
 ## Shared PostgreSQL isolation
 

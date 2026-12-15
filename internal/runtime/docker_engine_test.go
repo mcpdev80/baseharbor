@@ -261,6 +261,7 @@ func TestBoundDockerAllCommandPathsIgnoreChangedAmbientContext(t *testing.T) {
 	log := filepath.Join(dir, "calls")
 	script := `#!/bin/sh
 set -eu
+CALL_LOG="$(dirname "$0")/calls"
 printf '%s|%s|%s\n' "$*" "$DOCKER_HOST" "${DOCKER_CONTEXT-unset}" >> "$CALL_LOG"
 printf 'observed\n'
 `

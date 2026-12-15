@@ -70,14 +70,14 @@ Managed-local PKI may expose its public CA to the developer host without transfe
 
 Rules:
 
-- `baha up` checks whether the active managed-local CA is already trusted by the host when the repository lifecycle reaches an initialized, unsealed issuer;
-- interactive `baha up` may offer host-trust installation, but only after an explicit yes/no prompt;
+- `baha platform local up` checks whether the active managed-local CA is already trusted by the host when the repository lifecycle reaches an initialized, unsealed issuer;
+- interactive `baha platform local up` may offer host-trust installation, but only after an explicit yes/no prompt;
 - `--yes` never implies host-trust consent;
-- automation opts in explicitly with `baha up --trust-host-ca` or `baha trust install --yes`;
-- `baha trust export --output PATH` exports only the public CA certificate/bundle; CA private keys remain inside the issuer provider;
+- automation opts in explicitly with `baha platform local up --trust-host-ca` or `baha system trust install --yes`;
+- `baha system trust export --output PATH` exports only the public CA certificate/bundle; CA private keys remain inside the issuer provider;
 - BaseHarbor records only trust anchors that it installed itself, keyed by CA fingerprint together with issuer reference, backend and anchor path;
-- ordinary `baha down` preserves host trust because the environment still exists;
-- global `baha destroy --yes` removes only BaseHarbor-owned host trust anchors and verifies the installed certificate fingerprint before deletion;
+- ordinary `baha platform local down` preserves host trust because the environment still exists;
+- global `baha platform destroy --yes` removes only BaseHarbor-owned host trust anchors and verifies the installed certificate fingerprint before deletion;
 - trust roots already installed by an operator or another tool are detected as trusted but are never claimed as BaseHarbor-owned;
 - external-pki and BYOC trust roots remain operator-owned and are never installed, exported as BaseHarbor-owned material, or removed by BaseHarbor.
 

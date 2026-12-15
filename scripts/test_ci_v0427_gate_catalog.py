@@ -1,13 +1,4 @@
-"""Catalog regression for the v0.4.27 release gate registration.
-
-The v0.4.27 candidate line was previously absent from
-scripts/release-requirements.json and scripts/pr-gate-map-v1.json named
-v0.4.26, so pre-release-check-plan.py rejected every v0.4.27 release gate and
-release qualification could not start. This regression proves the catalog now
-selects v0.4.27 without archived Console and Connector acceptance and that the
-PR gate planner still resolves reviewed exact-path candidates under the release.
-The release boundary is not launched.
-"""
+"""Test historical v0.4.27 qualification and the v0.4.28 affected gate rollover."""
 import importlib.util
 import json
 from pathlib import Path
@@ -16,6 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parent
 REQUIREMENTS = ROOT / 'release-requirements.json'
 MAPPING = ROOT / 'pr-gate-map-v1.json'
+COVERAGE = ROOT / 'pr-gate-coverage.json'
 
 
 def load(name):
@@ -30,14 +22,13 @@ class V0427GateCatalogTests(unittest.TestCase):
         self.inventory = json.loads(REQUIREMENTS.read_text())
         self.mapping = json.loads(MAPPING.read_text())
 
-    def test_v0427_is_registered_as_candidate_release(self):
-        # The production pr-gate-map-v1.json release key MUST be v0.4.27, so a
-        # rollback to the tested v0.4.26 baseline (the r3 stash-dance that
-        # regressed this in r3) fails this cell red. v0.4.27 is proven by that
-        # production map key AND by its registration in the release gate catalog
-        # (release-requirements.json releases + its required gates).
-        self.assertEqual('v0.4.27', self.mapping['release'])
-        self.assertIn('v0.4.27', self.inventory['releases'])
+    def test_v0428_is_registered_as_candidate_release(self):
+        coverage = json.loads(COVERAGE.read_text())
+        self.assertEqual('v0.4.28', self.mapping['release'])
+        self.assertEqual(self.mapping['release'], coverage['release'])
+        self.assertIn('v0.4.28', self.inventory['releases'])
+        self.assertEqual('v0.4.27',
+                         self.inventory['inherit_affected_gate_coverage']['v0.4.28'])
         self.assertEqual('baseharbor.pr-gate-map/v1', self.mapping['schema'])
 
     def test_v0427_requires_every_active_scope_gate(self):
@@ -46,20 +37,25 @@ class V0427GateCatalogTests(unittest.TestCase):
             'integration/podman/remote-target',
             'integration/static/live-console',
         }
+        v0428_team_gates = {
+            'atomic/docker/team-authority',
+            'atomic/podman/team-authority',
+        }
         for gate in self.inventory['gates']:
             with self.subTest(gate=gate['id']):
-                if gate['id'] in archived_consumer_gates:
-                    self.assertNotIn('v0.4.27', gate.get('required_for', []))
+                releases = gate.get('required_for', [])
+                if gate['id'] in v0428_team_gates:
+                    self.assertEqual(['v0.4.28'], releases)
+                elif gate['id'] in archived_consumer_gates or gate['id'] == 'atomic/static/ci-fast-check':
+                    self.assertNotIn('v0.4.27', releases)
                 else:
-                    self.assertIn('v0.4.27', gate.get('required_for', []))
+                    self.assertIn('v0.4.27', releases)
 
     def test_full_v0427_catalog_selects_without_gap(self):
-        selection = load('pre-release-check-plan').select(self.inventory, 'v0.4.27')
-        expected = sum(
-            1 for gate in self.inventory['gates']
-            if 'v0.4.27' in gate.get('required_for', [])
-        )
-        self.assertEqual(expected, sum(len(values) for values in selection.values()))
+        expected = [gate['id'] for gate in self.inventory['gates']
+                    if 'v0.4.27' in gate.get('required_for', [])]
+        selection = load('pre-release-check-plan').select(self.inventory, 'v0.4.27', ','.join(expected))
+        self.assertEqual(len(expected), sum(len(values) for values in selection.values()))
         # The native runner families must exist for both supported runtimes.
         self.assertTrue(selection['light_docker'])
         self.assertTrue(selection['heavy_docker'])
@@ -96,31 +92,22 @@ class V0427GateCatalogTests(unittest.TestCase):
                 self.assertEqual(len(catalog), len(set(catalog)))
 
 
-class V0427PrGateDedupRegression(unittest.TestCase):
-    """The PR planner's reviewed exact-path dedup must still resolve under v0.4.27.
-
-    The hardcoded reviewed candidates derive their runtime gates from the
-    release catalog at runtime. Moving the map release to v0.4.27 must keep the
-    catalog non-empty and the resolver happy, while the existing v0.4.26
-    behaviour is preserved by the parallel sub-test above. OPT A only: this
-    proves the moved-release planner still selects, never re-wires audit
-    priority mappings (those acceptor PRs already cover their exact-path gates).
-    """
+class PrGateRolloverRegression(unittest.TestCase):
+    """Check that affected PR routing survives a release label change."""
 
     def setUp(self):
         self.inventory = json.loads(REQUIREMENTS.read_text())
         self.mapping = json.loads(MAPPING.read_text())
 
-    def _plan(self, mapping_release, diff):
-        mapping = dict(self.mapping, release=mapping_release)
+    def _plan(self, diff):
         return load('pr-gate-plan').plan(
-            diff, self.inventory, mapping,
+            diff, self.inventory, self.mapping,
             context_repository='mcpdev80/baseharbor',
             context_target_branch='develop',
             conservative_fallback=True,
         )
 
-    def _valid_diff(self, changes, release):
+    def _valid_diff(self, changes):
         return {
             'target_base_sha': 'a' * 40,
             'head_sha': 'b' * 40,
@@ -131,50 +118,26 @@ class V0427PrGateDedupRegression(unittest.TestCase):
             'reasons': [],
         }
 
-    def test_reviewed_cli_candidate_resolves_under_v0427(self):
-        # A concrete reviewed exact-path candidate (openbao retry) still resolves
-        # under the moved release, proving the dedup gate set stayed live.
-        self.mapping  # noqa: B018 - mapping loaded in setUp
-        load('pr-gate-plan')  # noqa: F841 - module side effects
+    def test_reviewed_openbao_source_keeps_affected_coverage_under_v0428(self):
         diff = self._valid_diff(
             [
-                {'path': 'internal/openbao/bootstrap.go', 'status': 'modified'},
-                {'path': 'internal/openbao/bootstrap_test.go', 'status': 'modified'},
+                {'path': 'internal/openbao/bootstrap_auth.go', 'status': 'modified'},
             ],
-            'v0.4.27',
         )
-        mapping = dict(self.mapping, release='v0.4.27')
-        result = load('pr-gate-plan').plan(
-            diff, self.inventory, mapping,
-            context_repository='mcpdev80/baseharbor',
-            context_target_branch='develop',
-            conservative_fallback=True,
-        )
-        # The reviewed OpenBao candidate resolves with the mandatory package
-        # check plus broad Go fallback. Its legacy lifecycle hint is not a
-        # declared gate owner, so no runtime gate is guessed.
+        result = self._plan(diff)
+        self.assertEqual('v0.4.28', result['release'])
         self.assertEqual('resolved', result['coverage_status'])
         ids = {row['id'] for row in result['required_validation_checks']}
         self.assertIn('openbao-package-tests', ids)
-        self.assertIn('go-unit-tests', ids)
-        self.assertEqual([], result['selected_gates'])
+        self.assertIn('source-contracts', ids)
+        self.assertEqual(['atomic/docker/control-plane-recovery'], result['selected_gates'])
 
-    def test_unknown_path_selects_conservative_fallback_under_v0427(self):
+    def test_identity_path_keeps_package_validation_under_v0428(self):
         diff = self._valid_diff(
             [{'path': 'internal/identityprovider/keycloak_files.go', 'status': 'modified'}],
-            'v0.4.27',
         )
-        mapping = dict(self.mapping, release='v0.4.27')
-        result = load('pr-gate-plan').plan(
-            diff, self.inventory, mapping,
-            context_repository='mcpdev80/baseharbor',
-            context_target_branch='develop',
-            conservative_fallback=True,
-        )
-        # The identityprovider package has its own exact-path branch: it selects
-        # the Identity package owner plus the focused CLI checks, never the
-        # conservative full Go fallback for a test-only Keycloak change.
-        self.assertIn('v0.4.27', result['release'])
+        result = self._plan(diff)
+        self.assertEqual('v0.4.28', result['release'])
         self.assertIn('identity-provider-package-tests',
                       {row['id'] for row in result['required_validation_checks']})
 

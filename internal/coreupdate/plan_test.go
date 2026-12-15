@@ -113,6 +113,8 @@ func TestProviderVersionComparisonFailsClosed(t *testing.T) {
 		{"2.7", "2.7.0", false},
 		{"2.7.0", "2.8.0", false},
 		{"26.8.0-rc1", "26.8.0", true},
+		{"26.8.0+build1", "26.8.0", false},
+		{"26.8.0+build-1", "26.8.0", false},
 		{"", "26.8.0", true},
 	} {
 		if got := providerDowngrade(tc.current, tc.target); got != tc.downgrade {
@@ -128,6 +130,68 @@ func TestProviderVersionComparisonFailsClosed(t *testing.T) {
 		if len(plan.Deltas) != 1 || plan.Deltas[0].Classification != Unsupported {
 			t.Fatalf("%s downgrade accepted: %+v", kind, plan)
 		}
+	}
+}
+
+// TestProviderVersionComparisonDirectionNames the three directions distinctly:
+// verified downgrade, verified upgrade and unverifiable version. The
+// parser (internal/coreupdate/plan.go:compareProviderVersions) mirrors the contract
+// in internal/providerupgrade/version.go:15-35: it strips suffixes, keeps "-" prerelease
+// ordering (26.8.0-rc1 < 26.8.0), ignores "+" build metadata, and leaves invalid
+// versions fail-closed. Each rejected path names its direction accurately.
+func TestProviderVersionComparisonDirectionNames(t *testing.T) {
+	downgrade := "Core provider \"18.1\" is a verified downgrade to \"17.9\"; requires explicit supported recovery/migration"
+	unverifiable := "Core provider \"abc\" version is unverifiable; requires explicit supported recovery/migration"
+	prerelease := "Core provider \"26.8.0-rc1\" resolved to a prerelease older than \"26.8.0\"; requires explicit supported recovery/migration"
+	cases := []struct {
+		name                  string
+		current, target, want string
+		isDowngrade           bool
+	}{
+		{"verified_downgrade", "18.1", "17.9", downgrade, true},
+		{"verified_upgrade", "17.9", "18.1", "", false},
+		{"unverifiable_version", "abc", "18.1", unverifiable, true},
+		{"prerelease_is_downgrade", "26.8.0-rc1", "26.8.0", prerelease, true},
+	}
+	for _, tc := range cases {
+		if tc.want != "" {
+			got := coreProviderDowngradeReason(tc.current, tc.target)
+			if got != tc.want {
+				t.Errorf("%s: coreProviderDowngradeReason(%q,%q)=%q, want %q", tc.name, tc.current, tc.target, got, tc.want)
+			}
+		}
+		if gotDowngrade := providerDowngrade(tc.current, tc.target); gotDowngrade != tc.isDowngrade {
+			t.Errorf("%s: providerDowngrade(%q,%q)=%v, want %v", tc.name, tc.current, tc.target, gotDowngrade, tc.isDowngrade)
+		}
+	}
+
+	desired := expected()
+	desired[1].Version = "2.8.0"
+	installed := []Realization{{
+		Kind: Secrets, Installation: "a", Scope: "shared", Instance: "vault",
+		Owner: "baseharbor", Image: "openbao", Digest: digestA, Version: "2.7.0",
+	}}
+	plan, err := Build("0.4.24", installed, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Deltas) != 1 || plan.Deltas[0].Classification != BackupRequired {
+		t.Fatalf("verified provider upgrade must retain its normal backup-required classification: %+v", plan.Deltas)
+	}
+}
+
+func TestSpiloInvalidDigestDoesNotReportDowngrade(t *testing.T) {
+	previous := BackingPin{
+		Role: "core-ha-postgresql", Version: "18-spilo-4.1-p2",
+		Image: "spilo:previous", Digest: digestA,
+	}
+	desired := BackingPin{
+		Role: "core-ha-postgresql", Version: "18-spilo-4.2-p1",
+		Image: "spilo:desired", Digest: "invalid-digest",
+	}
+	_, err := RewriteOwnedSpiloImages(nil, previous, desired)
+	if err == nil || err.Error() != "UNSUPPORTED: invalid Spilo image transition" {
+		t.Fatalf("invalid digest on a valid upgrade must remain unsupported without a false downgrade diagnosis: %v", err)
 	}
 }
 

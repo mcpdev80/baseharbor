@@ -27,13 +27,13 @@ func secureProfileExportCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "secure-profile",
 		Summary: "Encrypt explicitly selected local credentials into a password-locked export",
-		Usage:   "baha app secure-profile export [NAME] --password-file FILE --output FILE",
+		Usage:   "baha app data secure-profile export [NAME] --password-file FILE --output FILE",
 		Long:    "Opt-in, password-encrypted export of the eligible local credentials for one application. Selects only the local developer credentials that exist for the target/environment; never exports remote provider secrets or fresh device identities by default. The export password is read from a file (never argv); the ciphertext is unreadable without it.",
 		Children: []*cli.Command{
 			{
 				Name:    "export",
 				Summary: "Encrypt selected local credentials into a password-locked export file",
-				Usage:   "baha app secure-profile export [NAME] --password-file FILE [--output FILE]",
+				Usage:   "baha app data secure-profile export [NAME] --password-file FILE [--output FILE]",
 				Long:    "Opt-in, password-encrypted export of the eligible local credentials for one application. Selects only the local developer credentials that exist for the target/environment; never exports remote provider secrets or fresh device identities by default. The export password is read from a file (never argv); the ciphertext is unreadable without it.",
 				Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 					return executeSecureProfileExport(ctx, store, args, out, errOut)
@@ -97,7 +97,7 @@ func parseSecureProfileExportArgs(args []string) (name, passwordPath, outputPath
 		case "--output":
 			i++
 			if i >= len(args) || args[i] == "" {
-				return "", "", "", usageError("--output requires a file path", "Run 'baha app secure-profile export --help' for usage.")
+				return "", "", "", usageError("--output requires a file path", "Run 'baha app data secure-profile export --help' for usage.")
 			}
 			outputPath = args[i]
 		case "--password-file":
@@ -108,10 +108,10 @@ func parseSecureProfileExportArgs(args []string) (name, passwordPath, outputPath
 			passwordPath = args[i]
 		default:
 			if strings.HasPrefix(args[i], "-") {
-				return "", "", "", usageError("unknown option "+args[i], "Run 'baha app secure-profile export --help' for usage.")
+				return "", "", "", usageError("unknown option "+args[i], "Run 'baha app data secure-profile export --help' for usage.")
 			}
 			if name != "" {
-				return "", "", "", usageError("baha app secure-profile export accepts at most one NAME", "Inside an application repository omit NAME.")
+				return "", "", "", usageError("baha app data secure-profile export accepts at most one NAME", "Inside an application repository omit NAME.")
 			}
 			name = args[i]
 		}

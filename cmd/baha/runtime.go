@@ -35,44 +35,7 @@ type runtimeUpOptions struct {
 	TrustHostCA         bool
 	SkipMemoryPreflight bool
 	CandidateConsent    string
-}
-
-func runtimeUpCommand(ctx context.Context, args []string, out, errOut io.Writer) error {
-	ctx = withApplicationInput(ctx, runtimeInput)
-	opts, err := parseRuntimeUpOptions(args)
-	if err != nil {
-		return err
-	}
-	restoreEnvironment := pushApplicationEnvironmentOverride(opts.Environment)
-	defer restoreEnvironment()
-	ctx = withMemoryPreflightOverride(ctx, opts.SkipMemoryPreflight)
-	ctx = withAssumeYes(ctx, opts.Yes)
-	if opts.ControlPlaneOnly {
-		selected, err := effectiveTarget(ctx)
-		if err != nil {
-			return err
-		}
-		if selected.AccessProvider != "" && selected.AccessProvider != "local" {
-			return usageError("remote control-plane bootstrap is not supported by baha up", "Bootstrap Core on its owning host and configure a verified remote management connection; no local Docker fallback is allowed.")
-		}
-	}
-	// `up` is an apply path: the repository-owned candidate submission is bound
-	// only on explicit operator/automation confirmation, exactly like `app apply`.
-	// Route the parsed --confirm-candidate override through the same leaf so a
-	// repository apply can clear the candidate gate in the normal up flow; the
-	// fail-closed candidate contract is unchanged (no new consent semantics, no
-	// second gate).
-	ctx = withCandidateConsentDigest(ctx, opts.CandidateConsent)
-	if handled, err := routeRepositoryRuntimeUp(ctx, applicationInput(ctx, runtimeInput), out, errOut, opts); handled {
-		return err
-	}
-	if err := runtimeUpGuided(ctx, applicationInput(ctx, runtimeInput), out, opts); err != nil {
-		return err
-	}
-	if opts.ControlPlaneOnly {
-		return maybeOfferManagedHostTrustWhenReady(ctx, applicationInput(ctx, runtimeInput), out, opts)
-	}
-	return repositoryApplicationUp(ctx, applicationInput(ctx, runtimeInput), out, errOut, opts)
+	WorkloadPorts       map[string]string
 }
 
 func parseRuntimeUpOptions(args []string) (runtimeUpOptions, error) {
@@ -92,13 +55,13 @@ func parseRuntimeUpOptions(args []string) (runtimeUpOptions, error) {
 			opts.SkipMemoryPreflight = true
 		case arg == "--environment", arg == "-e":
 			if len(args) <= i+1 || strings.HasPrefix(args[i+1], "-") {
-				return opts, usageError("--environment requires ENV", "Example: baha up -e dev")
+				return opts, usageError("--environment requires ENV", "Example: baha platform local up -e dev")
 			}
 			i++
 			opts.Environment = strings.TrimSpace(args[i])
 		case arg == "--postgres-port":
 			if len(args) <= i+1 {
-				return opts, usageError("--postgres-port requires PORT", "Example: baha up --postgres-port 15432")
+				return opts, usageError("--postgres-port requires PORT", "Example: baha platform local up --postgres-port 15432")
 			}
 			i++
 			port, err := parsePort(args[i])
@@ -108,7 +71,7 @@ func parseRuntimeUpOptions(args []string) (runtimeUpOptions, error) {
 			opts.PostgresPort = port
 		case arg == "--openbao-port":
 			if len(args) <= i+1 {
-				return opts, usageError("--openbao-port requires PORT", "Example: baha up --openbao-port 18200")
+				return opts, usageError("--openbao-port requires PORT", "Example: baha platform local up --openbao-port 18200")
 			}
 			i++
 			port, err := parsePort(args[i])
@@ -118,7 +81,7 @@ func parseRuntimeUpOptions(args []string) (runtimeUpOptions, error) {
 			opts.OpenBaoPort = port
 		case arg == "--recovery-file":
 			if len(args) <= i+1 || strings.HasPrefix(args[i+1], "-") {
-				return opts, usageError("--recovery-file requires PATH", "Example: baha up --recovery-file /secure/openbao-recovery.json")
+				return opts, usageError("--recovery-file requires PATH", "Example: baha platform local up --recovery-file /secure/openbao-recovery.json")
 			}
 			i++
 			opts.RecoveryFile = args[i]
@@ -131,20 +94,56 @@ func parseRuntimeUpOptions(args []string) (runtimeUpOptions, error) {
 		case strings.HasPrefix(arg, "--environment="):
 			opts.Environment = strings.TrimSpace(strings.TrimPrefix(arg, "--environment="))
 			if opts.Environment == "" {
-				return opts, usageError("--environment requires ENV", "Example: baha up --environment dev")
+				return opts, usageError("--environment requires ENV", "Example: baha platform local up --environment dev")
 			}
 		case strings.HasPrefix(arg, "--recovery-file="):
 			opts.RecoveryFile = strings.TrimPrefix(arg, "--recovery-file=")
 			if strings.TrimSpace(opts.RecoveryFile) == "" {
-				return opts, usageError("--recovery-file requires PATH", "Example: baha up --recovery-file /secure/openbao-recovery.json")
+				return opts, usageError("--recovery-file requires PATH", "Example: baha platform local up --recovery-file /secure/openbao-recovery.json")
 			}
 		case strings.HasPrefix(arg, "--confirm-candidate="):
 			opts.CandidateConsent = strings.TrimPrefix(arg, "--confirm-candidate=")
+		case arg == "--workload-port":
+			if opts.WorkloadPorts == nil {
+				opts.WorkloadPorts = map[string]string{}
+			}
+			if len(args) <= i+1 || strings.HasPrefix(args[i+1], "-") {
+				return opts, usageError("--workload-port requires NAME=PORT", "Pass --workload-port NAME=PORT.")
+			}
+			i++
+			value := args[i]
+			name, port, ok := strings.Cut(value, "=")
+			if !ok || !validWorkloadEnvironmentName(name) || strings.TrimSpace(port) != port {
+				return opts, usageError("invalid workload port", "Pass --workload-port NAME=PORT with a valid environment name and port.")
+			}
+			if _, duplicate := opts.WorkloadPorts[name]; duplicate {
+				return opts, usageError("duplicate workload port", "Pass each --workload-port NAME=PORT once.")
+			}
+			if _, err := parsePort(port); err != nil {
+				return opts, usageError("invalid workload port", "Choose a TCP port from 1 through 65535.")
+			}
+			opts.WorkloadPorts[name] = port
+		case strings.HasPrefix(arg, "--workload-port="):
+			value := strings.TrimPrefix(arg, "--workload-port=")
+			name, port, ok := strings.Cut(value, "=")
+			if !ok || !validWorkloadEnvironmentName(name) || strings.TrimSpace(port) != port {
+				return opts, usageError("invalid workload port", "Pass --workload-port NAME=PORT with a valid environment name and port.")
+			}
+			if opts.WorkloadPorts == nil {
+				opts.WorkloadPorts = map[string]string{}
+			}
+			if _, duplicate := opts.WorkloadPorts[name]; duplicate {
+				return opts, usageError("duplicate workload port", "Pass each --workload-port NAME=PORT once.")
+			}
+			if _, err := parsePort(port); err != nil {
+				return opts, usageError("invalid workload port", "Choose a TCP port from 1 through 65535.")
+			}
+			opts.WorkloadPorts[name] = port
 		case strings.HasPrefix(arg, "-"):
-			return opts, unknownOptionUsage("baha up", arg, "--yes", "-y", "--control-plane-only", "--trust-host-ca", "--skip-memory-preflight", "--environment", "-e", "--postgres-port", "--openbao-port", "--recovery-file", "--confirm-candidate")
+			return opts, unknownOptionUsage("baha platform local up", arg, "--yes", "-y", "--control-plane-only", "--trust-host-ca", "--skip-memory-preflight", "--environment", "-e", "--postgres-port", "--openbao-port", "--recovery-file", "--confirm-candidate", "--workload-port")
 		default:
 			if opts.Name != "" {
-				return opts, usageError("baha up accepts at most one NAME", "Run 'baha up --help' for usage.")
+				return opts, usageError("baha platform local up accepts at most one NAME", "Run 'baha platform local up --help' for usage.")
 			}
 			opts.Name = arg
 		}
@@ -232,7 +231,7 @@ func materializeControlPlaneProviders(parent context.Context, in io.Reader, out 
 			return fmt.Errorf("control-plane topology conflict: existing ha=%t, requested ha=%t", existing.HA, opts.HA)
 		}
 		if opts.PostgresPort != 0 || opts.OpenBaoPort != 0 {
-			return usageError("control-plane ports cannot be changed through 'baha up' after initialization", "Edit the existing runtime deliberately or recreate the control plane instead.")
+			return usageError("control-plane ports cannot be changed through 'baha platform local up' after initialization", "Edit the existing runtime deliberately or recreate the control plane instead.")
 		}
 		return runtimeUpExistingSelection(parent, out, opts.RecoveryFile, opts.ControlPlaneOnly)
 	}
@@ -360,9 +359,9 @@ func selectControlPlanePort(out io.Writer, service, flag string, requested, defa
 func occupiedSelectedPortError(service, flag string, port, fallbackStart int) error {
 	fallback := firstAvailablePort(fallbackStart)
 	if fallback == 0 {
-		return fmt.Errorf("%s host port %d is already in use; choose another free TCP port with 'baha up %s PORT'", service, port, flag)
+		return fmt.Errorf("%s host port %d is already in use; choose another free TCP port with 'baha platform local up %s PORT'", service, port, flag)
 	}
-	return fmt.Errorf("%s host port %d is already in use; free port %d is available. Retry with 'baha up %s %d'", service, port, fallback, flag, fallback)
+	return fmt.Errorf("%s host port %d is already in use; free port %d is available. Retry with 'baha platform local up %s %d'", service, port, fallback, flag, fallback)
 }
 
 func readPortChoice(reader *bufio.Reader, fallback int) (int, error) {

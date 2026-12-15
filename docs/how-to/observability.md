@@ -7,11 +7,11 @@ Use OpenTelemetry for application traces, standard application logs for logging,
 From a parent directory, with `baha` installed:
 
 ```bash
-baha app new observed-api --stack go --http --telemetry
+baha app setup new observed-api --stack go --http --telemetry
 cd observed-api
-baha plan
-baha up -e dev
-baha doctor
+baha app plan
+baha app up -e dev
+baha app doctor
 ```
 
 `up` requires a configured runtime Target. The scaffold adds the OpenTelemetry SDK and OTLP HTTP trace exporter. It prepares `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, protocol, resource attributes and certificate bindings in `.env.example`.
@@ -29,4 +29,4 @@ defer span.End()
 
 Here `request` is the HTTP handler's request. A configured exporter does not automatically instrument every operation: add spans or instrumentation libraries to your application.
 
-Check the effective bindings with `baha app env --format json` and inspect workload logs with `baha app logs app`. `baha doctor` verifies configured capabilities; seeing your business span in a collector or trace UI requires sending an actual request through the instrumented code. Grafana or another visualization tool is optional ecosystem tooling.
+Check the effective bindings with `baha app data env --format json` and inspect workload logs with `baha app logs app`. `baha app doctor` verifies configured capabilities; seeing your business span in a collector or trace UI requires sending an actual request through the instrumented code. Grafana or another visualization tool is optional ecosystem tooling. For the v0.4.28 release, Perses is the optional, provider-owned visualization surface (pinned at v0.55.1); it is not an application capability and is not part of the required Core bundle. `baha app perses status` reports `not_configured` when the surface is not selected or its pin is invalid or unavailable, and `configured_unverified` when selected with a valid pin. This Core ships no Perses health probe, so `verified` is not currently reachable; the normative state definition lives in [Management access v1](../spec/management-access-v1.md).

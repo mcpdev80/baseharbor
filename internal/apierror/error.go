@@ -1,17 +1,37 @@
 package apierror
 
-import "net/http"
+import (
+	"errors"
+	"net/http"
+)
+
+// Config sentinels. These are matched by internal/deployment and recognized by
+// the classify layer (internal/machine). Declaring them here keeps the classify
+// layer able to recognize the family without importing the higher-level
+// deployment package. internal/deployment re-exports the identical sentinel
+// values so callers that match them via errors.Is against the deployment
+// package keep working.
+var (
+	// ErrConfigMissing is returned when the config root is populated but the
+	// authoritative config.yaml is absent.
+	ErrConfigMissing = errors.New("BaseHarbor config root is configured but the config.yaml is missing")
+	// ErrConfigEmpty is returned when an existing config.yaml carries no
+	// loadable content (zero bytes or whitespace only). It belongs to the
+	// ErrConfigMissing family.
+	ErrConfigEmpty = errors.New("BaseHarbor config root is configured but the config.yaml is empty")
+)
 
 // Code is a stable machine-readable API error code.
 type Code string
 
 const (
-	CodeBadRequest   Code = "bad_request"
-	CodeUnauthorized Code = "unauthorized"
-	CodeForbidden    Code = "forbidden"
-	CodeNotFound     Code = "not_found"
-	CodeConflict     Code = "conflict"
-	CodeInternal     Code = "internal_error"
+	CodeBadRequest          Code = "bad_request"
+	CodeUnauthorized        Code = "unauthorized"
+	CodeForbidden           Code = "forbidden"
+	CodeNotFound            Code = "not_found"
+	CodeConflict            Code = "conflict"
+	CodeUnprocessableEntity Code = "unprocessable"
+	CodeInternal            Code = "internal_error"
 )
 
 // Error is safe to serialize to API clients.
@@ -65,6 +85,8 @@ func defaultStatus(code Code) int {
 		return http.StatusNotFound
 	case CodeConflict:
 		return http.StatusConflict
+	case CodeUnprocessableEntity:
+		return http.StatusUnprocessableEntity
 	default:
 		return http.StatusInternalServerError
 	}
@@ -82,6 +104,8 @@ func defaultMessage(code Code) string {
 		return "resource not found"
 	case CodeConflict:
 		return "resource conflict"
+	case CodeUnprocessableEntity:
+		return "unprocessable request"
 	default:
 		return "internal error"
 	}

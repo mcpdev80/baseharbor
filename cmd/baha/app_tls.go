@@ -104,14 +104,14 @@ func appTLSCommand(store application.Store) *cli.Command {
 	cmd := &cli.Command{
 		Name:    "tls",
 		Summary: "Inspect and maintain application TLS certificates",
-		Usage:   "baha app tls <command>",
+		Usage:   "baha app data tls <command>",
 		Long:    "Manages deployment TLS state without exposing private keys to the application. Existing-certificate deployments can inspect a newer certificate in the configured source directory and safely import it into protected BaseHarbor state.",
 	}
 	cmd.Children = []*cli.Command{
 		{
 			Name:    "update",
 			Summary: "Check for or install a newer existing TLS certificate",
-			Usage:   "baha app tls update [--check]",
+			Usage:   "baha app data tls update [--check]",
 			Long:    "For TLS mode 'existing', validates the certificate/key pair in the configured source directory, compares it with the installed certificate and refuses certificate downgrades. Without --check, a newer certificate is copied into protected BaseHarbor state and the repository workload is restarted so the new certificate is actually served.",
 			Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 				filtered, format, err := parseReadOutputArgs(args, "app tls update")
@@ -125,7 +125,7 @@ func appTLSCommand(store application.Store) *cli.Command {
 					case "--check":
 						checkOnly = true
 					default:
-						return usageError("unknown app tls update option "+arg, "Run 'baha app tls update --help' for usage.")
+						return usageError("unknown app tls update option "+arg, "Run 'baha app data tls update --help' for usage.")
 					}
 				}
 				resolved, err := resolveApplication(ctx, store, nil, "tls update")
@@ -168,7 +168,7 @@ func updateApplicationTLS(ctx context.Context, resolved resolvedApplication, che
 		return applicationTLSUpdateResult{}, err
 	}
 	if status.State.TLSMode == "" {
-		return applicationTLSUpdateResult{}, errors.New("application TLS runtime initialization is missing; run 'baha app init'")
+		return applicationTLSUpdateResult{}, errors.New("application TLS runtime initialization is missing; run 'baha app setup init'")
 	}
 	result := applicationTLSUpdateResult{TLS: applicationTLSObservationFromStatus(status), CheckOnly: checkOnly}
 	printApplicationTLSStatus(out, status)
@@ -281,7 +281,11 @@ func appStatusCommandWithTLS(store application.Store) *cli.Command {
 	cmd := appStatusCommand(store)
 	cmd.Long += " Repository deployment TLS mode and certificate state are rendered as part of the same status view."
 	cmd.Run = func(ctx context.Context, args []string, out, errOut io.Writer) error {
-		filtered, format, err := parseReadOutputArgs(args, "app status")
+		selected, filtered, err := parseComponentSelectorArgs(args, "status")
+		if err != nil {
+			return err
+		}
+		filtered, format, err := parseReadOutputArgs(filtered, "app status")
 		if err != nil {
 			return err
 		}
@@ -296,6 +300,9 @@ func appStatusCommandWithTLS(store application.Store) *cli.Command {
 		if err != nil {
 			return err
 		}
+		if err := applyStatusComponentSelector(&result, selected); err != nil {
+			return err
+		}
 
 		if format == outputJSON {
 			if err := writeJSON(out, result); err != nil {
@@ -303,6 +310,7 @@ func appStatusCommandWithTLS(store application.Store) *cli.Command {
 			}
 		} else {
 			renderApplicationStatusWithExtra(ctx, out, errOut, result.StatusResult, func(term *cli.Terminal) {
+				renderStatusVersions(out, result)
 				if result.RuntimeDocsURL != "" {
 					term.Section("Runtime")
 					term.Info("Swagger/OpenAPI", result.RuntimeDocsURL)
@@ -563,7 +571,7 @@ func printApplicationTLSStatus(out io.Writer, status applicationTLSStatus) {
 		}
 		if status.UpdateAvailable {
 			fmt.Fprintf(out, "[INFO] tls-update        available: %s; source expires %s\n", certificateDisplayName(status.Source), formatCertificateTime(status.Source.NotAfter))
-			fmt.Fprintln(out, "       action: baha app tls update --check")
+			fmt.Fprintln(out, "       action: baha app data tls update --check")
 		} else {
 			fmt.Fprintln(out, "[OK] tls-update        installed certificate matches configured source")
 		}
@@ -594,7 +602,7 @@ func printApplicationTLSDiagnostics(out io.Writer, status applicationTLSStatus) 
 		return
 	}
 	if status.UpdateAvailable {
-		fmt.Fprintln(out, "[INFO] TLS update       newer/different source certificate detected; run 'baha app tls update --check'")
+		fmt.Fprintln(out, "[INFO] TLS update       newer/different source certificate detected; run 'baha app data tls update --check'")
 	} else {
 		fmt.Fprintln(out, "[OK] TLS update        installed certificate matches configured source")
 	}

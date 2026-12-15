@@ -43,6 +43,53 @@ func requestedWorkloadPorts(ctx context.Context) map[string]string {
 	return ports
 }
 
+// extractLocalWorkloadPorts parses the documented --workload-port NAME=PORT
+// selector from the raw args for the local apply/up path. It accepts both the
+// "--workload-port NAME=PORT" and "--workload-port=NAME=PORT" forms, validates
+// against the same contract the remote management path enforces
+// (extractRemoteWorkloadPorts), and returns the remaining args plus the parsed
+// name->port map. A missing or malformed port fails closed here so the
+// documented option is never silently dropped.
+func extractLocalWorkloadPorts(args []string) ([]string, map[string]string, error) {
+	filtered := make([]string, 0, len(args))
+	ports := map[string]string{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		value := ""
+		if arg == "--workload-port" {
+			i++
+			if i >= len(args) {
+				return nil, nil, usageError("missing workload port", "Pass --workload-port NAME=PORT.")
+			}
+			value = args[i]
+		} else if strings.HasPrefix(arg, "--workload-port=") {
+			value = strings.TrimPrefix(arg, "--workload-port=")
+		} else {
+			filtered = append(filtered, arg)
+			continue
+		}
+		name, port, ok := strings.Cut(value, "=")
+		if !ok || !validWorkloadEnvironmentName(name) || strings.TrimSpace(port) != port {
+			return nil, nil, usageError("invalid workload port", "Pass --workload-port NAME=PORT with a valid environment name and port.")
+		}
+		if _, duplicate := ports[name]; duplicate {
+			return nil, nil, usageError("duplicate workload port", "Pass each --workload-port NAME=PORT once.")
+		}
+		if _, err := parsePort(port); err != nil {
+			return nil, nil, usageError("invalid workload port", "Choose a TCP port from 1 through 65535.")
+		}
+		ports[name] = port
+	}
+	return filtered, ports, nil
+}
+
+// stripLocalWorkloadPorts is the thin wrapper the CLI Run hooks call: it
+// extracts the flag from args and returns the remaining args plus the parsed
+// ports so the caller can route the flag through withRequestedWorkloadPorts.
+func stripLocalWorkloadPorts(args []string) ([]string, map[string]string, error) {
+	return extractLocalWorkloadPorts(args)
+}
+
 var (
 	composePublishedPortVariableRE = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*):-([0-9]{1,5})\}\s*:`)
 	conflictingHostPortRE          = regexp.MustCompile(`(?i)(?:127\.0\.0\.1:|0\.0\.0\.0:|\[::\]:|\[::1\]:|::1:|host port\s+)([0-9]{1,5})`)
@@ -310,18 +357,18 @@ func preflightRepositoryWorkloadPublishedPorts(
 		_, requestedExplicit := requested[variable.Name]
 		_, environmentExplicit := os.LookupEnv(variable.Name)
 		if requestedExplicit || environmentExplicit {
-			return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Port %d is already in use.", port), Resource: variable.Name, Remediation: "requires developer input", Next: fmt.Sprintf("Choose a free value for %s and retry; BaseHarbor will not replace an explicit operator value.", variable.Name)}
+			return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Port %d is already in use.", port), Resource: variable.Name, Remediation: string(machine.RemediationRequiresDeveloperInput), Next: fmt.Sprintf("Choose a free value for %s and retry; BaseHarbor will not replace an explicit operator value.", variable.Name)}
 		}
 		fallback := proposedWorkloadPort(port)
 		if fallback == 0 {
-			return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Port %d is already in use and no safe fallback was found.", port), Resource: variable.Name, Remediation: "manual action required", Next: "Free the port or choose a free configurable host port and retry."}
+			return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Port %d is already in use and no safe fallback was found.", port), Resource: variable.Name, Remediation: string(machine.RemediationOperatorReview), Next: "Free the port or choose a free configurable host port and retry."}
 		}
 		accepted, err := acceptWorkloadPortFallback(ctx, in, out, variable.Name, port, fallback)
 		if err != nil {
 			return err
 		}
 		if !accepted {
-			return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Port %d is already in use.", port), Resource: variable.Name, Remediation: "requires developer input", Next: fmt.Sprintf("Choose a free value for %s and retry.", variable.Name)}
+			return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Port %d is already in use.", port), Resource: variable.Name, Remediation: string(machine.RemediationRequiresDeveloperInput), Next: fmt.Sprintf("Choose a free value for %s and retry.", variable.Name)}
 		}
 		if err := persistWorkloadPortOverride(files, environment, variable.Name, fallback); err != nil {
 			return fmt.Errorf("persist workload host-port preflight selection: %w", err)
@@ -377,7 +424,7 @@ func preflightRepositoryWorkloadPublishedPorts(
 				fallback = firstAvailablePort(fallback + 1)
 			}
 			if fallback == 0 {
-				return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Port %d is already in use and no safe fallback was found.", port), Resource: service, Remediation: "manual action required", Next: "Free the port or choose a free host port and retry."}
+				return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Port %d is already in use and no safe fallback was found.", port), Resource: service, Remediation: string(machine.RemediationOperatorReview), Next: "Free the port or choose a free host port and retry."}
 			}
 			reservedFallbackPorts[fallback] = struct{}{}
 			accepted, err := acceptFixedWorkloadPortFallback(ctx, in, out, service, port, fallback)
@@ -385,7 +432,7 @@ func preflightRepositoryWorkloadPublishedPorts(
 				return err
 			}
 			if !accepted {
-				return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Port %d is already in use.", port), Resource: service, Remediation: "requires developer input", Next: fmt.Sprintf("Free port %d or retry and accept BaseHarbor's deployment-local fallback.", port)}
+				return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Port %d is already in use.", port), Resource: service, Remediation: string(machine.RemediationRequiresDeveloperInput), Next: fmt.Sprintf("Free port %d or retry and accept BaseHarbor's deployment-local fallback.", port)}
 			}
 			replacement, ok := rewriteFixedComposeHostPort(value, fallback)
 			if !ok {
@@ -485,7 +532,7 @@ func acceptFixedWorkloadPortFallback(ctx context.Context, in io.Reader, out io.W
 		return true, nil
 	}
 	if noInput(ctx) || !readerIsTerminal(in) {
-		return false, &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Workload host port %d for %s is occupied; available replacement is %d.", from, service, to), Resource: service, Remediation: "requires developer input", Next: "Choose a free host port or run with --yes to accept BaseHarbor's deployment-local fallback."}
+		return false, &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Workload host port %d for %s is occupied; available replacement is %d.", from, service, to), Resource: service, Remediation: string(machine.RemediationRequiresDeveloperInput), Next: "Choose a free host port or run with --yes to accept BaseHarbor's deployment-local fallback."}
 	}
 	fmt.Fprintf(out, "Use %d instead? [Y/n]: ", to)
 	answer, err := bufio.NewReader(in).ReadString('\n')
@@ -575,7 +622,7 @@ func persistRequestedWorkloadPortSelections(ctx context.Context, out io.Writer, 
 		// an identical persisted selection; Compose still detects a conflicting
 		// owner if a start or recreation is needed later in the lifecycle.
 		if persisted[name] != strconv.Itoa(port) && !portAvailable(port) {
-			return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Requested workload host port %s=%d is already in use.", name, port), Resource: name, Remediation: "requires developer input", Next: "Choose another free host port and retry."}
+			return &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Requested workload host port %s=%d is already in use.", name, port), Resource: name, Remediation: string(machine.RemediationRequiresDeveloperInput), Next: "Choose another free host port and retry."}
 		}
 		if err := persistWorkloadPortOverride(files, environment, name, port); err != nil {
 			return fmt.Errorf("persist selected workload host port: %w", err)
@@ -613,7 +660,7 @@ func acceptWorkloadPortFallback(ctx context.Context, in io.Reader, out io.Writer
 		return true, nil
 	}
 	if noInput(ctx) || !readerIsTerminal(in) {
-		return false, &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Workload host port %d for %s is occupied; available replacement is %d.", from, variable, to), Resource: variable, Remediation: "requires developer input", Next: "Set the published port environment variable explicitly to a free port, or retry with --yes."}
+		return false, &machine.Error{Code: machine.ErrorPortConflict, CauseCode: "host_port_in_use", Message: fmt.Sprintf("Workload host port %d for %s is occupied; available replacement is %d.", from, variable, to), Resource: variable, Remediation: string(machine.RemediationRequiresDeveloperInput), Next: "Set the published port environment variable explicitly to a free port, or retry with --yes."}
 	}
 	fmt.Fprintf(out, "Use %d instead? [Y/n]: ", to)
 	answer, err := bufio.NewReader(in).ReadString('\n')
@@ -665,7 +712,7 @@ func startRepositoryWorkloadWithPortFallback(ctx context.Context, in io.Reader, 
 				Code:        machine.ErrorPortConflict,
 				CauseCode:   "host_port_in_use",
 				Message:     fmt.Sprintf("Port %d is already in use.", conflict),
-				Remediation: "requires developer input",
+				Remediation: string(machine.RemediationRequiresDeveloperInput),
 				Next:        fmt.Sprintf("Free port %d or make the Compose host binding configurable with a supported ${VAR:-PORT} form.", conflict),
 				Cause:       err,
 			}

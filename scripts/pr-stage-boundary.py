@@ -15,6 +15,17 @@ CORELESS_LIFECYCLE_GATES = {
     "integration/podman/coreless-lifecycle",
 }
 
+# These exact gates have executors in pre-release.yml and no PR executor.
+# Keep them in the plan as release requirements and reject unknown gate IDs.
+RELEASE_ONLY_GATES = {
+    "atomic/static/shell-ux",
+    "atomic/static/ci-fast-check",
+    "atomic/static/mcp",
+    "integration/docker/core-bootstrap",
+    "integration/podman/core-bootstrap",
+}
+
+
 
 def stage(plan):
     if not isinstance(plan, dict) or plan.get("schema") != "baseharbor.pr-gate-plan/v1":
@@ -27,24 +38,24 @@ def stage(plan):
         raise ValueError("invalid selected gate list")
     if len(gates) != len(set(gates)):
         raise ValueError("duplicate selected gates")
-    if not isinstance(checks, list) or not checks or not all(
+    if (not isinstance(checks, list) or
+            (not checks and plan.get("package_validation_required") is not True) or not all(
         isinstance(x, dict) and isinstance(x.get("id"), str) and x["id"] for x in checks
-    ):
+    )):
         raise ValueError("no independently executable PR validation checks")
     for gate in gates:
         parts = gate.split("/")
-        if gate not in (CROSS_REPO_STATIC, *CORELESS_LIFECYCLE_GATES) and not (
+        if gate != CROSS_REPO_STATIC and gate not in CORELESS_LIFECYCLE_GATES | RELEASE_ONLY_GATES and not (
             len(parts) == 3 and parts[0] == "atomic" and parts[1] in ("docker", "podman")
         ):
             raise ValueError("unclassified gate cannot be deferred: " + gate)
     deps = plan.get("required_consumer_dependencies")
     if not isinstance(deps, list) or any(x not in ("core", "demo", "console", "connector") for x in deps):
         raise ValueError("invalid consumer dependency graph")
-    # Atomic runtime and Coreless gates have real PR executors. Deferring them
-    # would conceal successful native evidence and contradict the final verifier.
-    # Only the cross-repository static integration remains deferred.
-    selected = [gate for gate in gates if gate != CROSS_REPO_STATIC]
-    deferred = [gate for gate in gates if gate == CROSS_REPO_STATIC]
+    # Atomic runtime and Coreless keep their PR executors. Release-only
+    # gates remain visible as outstanding qualification requirements.
+    deferred = [gate for gate in gates if gate == CROSS_REPO_STATIC or gate in RELEASE_ONLY_GATES]
+    selected = [gate for gate in gates if gate not in deferred]
     output = dict(plan)
     output["deferred_integration_gates"] = deferred
     output["deferred_consumer_dependencies"] = list(deps)

@@ -209,7 +209,7 @@ func composeYAML(spec RuntimeSpec, image string) string {
 	b.WriteString("  relay:\n")
 	fmt.Fprintf(&b, "    image: %s\n", strconv.Quote(image))
 	b.WriteString("    restart: unless-stopped\n")
-	b.WriteString("    command: [\"serve\"]\n")
+	b.WriteString("    command: [\"platform\", \"local\", \"serve\"]\n")
 	b.WriteString("    environment:\n")
 	b.WriteString("      BASEHARBOR_CONNECTIVITY_RELAY_MODE: \"true\"\n")
 	fmt.Fprintf(&b, "      BASEHARBOR_RELAY_LISTEN_ADDR: %s\n", strconv.Quote(listen))

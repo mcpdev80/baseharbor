@@ -1,14 +1,13 @@
 name: "Targeted Atomic Gate"
 
-run-name: "targeted · ${{ github.ref_name }}"
+run-name: "Targeted · ${{ inputs.ref || github.ref_name }} · ${{ inputs.gate || 'gate' }}"
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: BaseHarbor branch/tag or full commit SHA; short SHAs are resolved to a ref before checkout
-        required: true
-        default: release/v0.4.21
+        description: Optional BaseHarbor branch/tag or full commit SHA; defaults to the branch selected for this dispatch. short SHAs are resolved before checkout.
+        required: false
         type: string
       demo_ref:
         description: Exact baseharbor-demo commit SHA to test
@@ -45,9 +44,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: baseharbor-release-qualification
+  group: targeted-atomic-${{ github.ref }}-${{ inputs.gate }}-${{ inputs.runtime }}
   cancel-in-progress: false
 
 jobs:
@@ -72,7 +72,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          DISPATCH_REF: ${{ inputs.ref }}
+          DISPATCH_REF: ${{ inputs.ref || github.sha }}
           DISPATCH_DEMO_REF: ${{ inputs.demo_ref }}
           DISPATCH_CONSOLE_REF: ${{ inputs.console_ref }}
           DISPATCH_CONNECTOR_REF: ${{ inputs.connector_ref }}
@@ -129,7 +129,15 @@ jobs:
           test -n "$ref"
           test -n "$demo_ref"
           test -n "$gate"
-          if [ "$runtime" = both ]; then
+          if [ "$gate" = team-authority ]; then
+            test "$EVENT_NAME" = workflow_dispatch
+            test "$runtime" = both
+            [[ "$DISPATCH_REF" =~ ^[0-9a-f]{40}$ && "$ref" == "$DISPATCH_REF" ]]
+            [[ "$demo_ref" =~ ^[0-9a-f]{40}$ ]]
+            test -z "$DISPATCH_CONSOLE_REF"
+            test -z "$DISPATCH_CONNECTOR_REF"
+            gates='[{"runtime":"docker","gate":"team-authority"},{"runtime":"podman","gate":"team-authority"}]'
+          elif [ "$runtime" = both ]; then
             test "$EVENT_NAME" = workflow_dispatch
             test "$gate" = lifecycle
             [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
@@ -147,6 +155,10 @@ jobs:
           if [ "$gate" = "reference-journey" ]; then
             case "$runtime" in docker|podman) ;; *) echo "The complete reference journey requires Docker or Podman." >&2; exit 2 ;; esac
           fi
+          if [ "$gate" = "full-destroy" ] && [[ "$runtime" != docker && "$runtime" != podman ]]; then
+            echo "Full Destroy requires Docker or Podman." >&2
+            exit 2
+          fi
           {
             echo "ref=$ref"
             echo "demo_ref=$demo_ref"
@@ -159,7 +171,7 @@ jobs:
 
   ecosystem_source:
     name: Develop · Four-repo immutable source compatibility
-    if: needs.resolve.outputs.runtime == 'both'
+    if: needs.resolve.outputs.runtime == 'both' && needs.resolve.outputs.gate == 'lifecycle'
     needs: resolve
     runs-on: ubuntu-latest
     permissions:
@@ -181,9 +193,55 @@ jobs:
           set -euo pipefail
           python3 scripts/develop-ecosystem-source.py --core "$CORE_SHA" --demo "$DEMO_SHA" --console "$CONSOLE_SHA" --connector "$CONNECTOR_SHA"
 
+  runtime_candidate:
+    name: Targeted · Build the exact runtime candidate
+    if: needs.resolve.outputs.gate == 'full-destroy' || needs.resolve.outputs.gate == 'team-authority'
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.build.outputs.sha }}
+      artifact: ${{ steps.build.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: build
+        name: Build checked-out binaries and runtime image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          out="$RUNNER_TEMP/targeted-runtime-candidate"
+          mkdir -p "$out"
+          build_flags="-s -w -X main.version=dev -X main.commit=$sha -X main.date=unknown"
+          CGO_ENABLED=0 go build -trimpath -ldflags="$build_flags" -o "$out/baha" ./cmd/baha
+          CGO_ENABLED=0 go build -trimpath -ldflags="$build_flags" -tags=baseharbor_ci_operator_testonly -o "$out/baha-ci-operator-testonly" ./cmd/baha
+          "$out/baha" system version | grep -F "commit $sha"
+          "$out/baha-ci-operator-testonly" system version | grep -F "commit $sha"
+          cp deploy/control-plane/Dockerfile.binary "$out/Dockerfile"
+          docker build --pull -t localhost/baseharbor-runtime:pre-release "$out"
+          docker save -o "$out/baseharbor-runtime-pre-release.tar" localhost/baseharbor-runtime:pre-release
+          printf 'sha=%s\nartifact=targeted-runtime-candidate-%s\n' "$sha" "$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ${{ steps.build.outputs.artifact }}
+          path: ${{ runner.temp }}/targeted-runtime-candidate
+          if-no-files-found: error
+          retention-days: 7
+
   selected_gate:
-    if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.gate != 'reference-journey' && (needs.resolve.outputs.runtime != 'both' || needs.ecosystem_source.result == 'success')
-    needs: [resolve, ecosystem_source]
+    if: >-
+      always() && needs.resolve.result == 'success' && needs.resolve.outputs.gate != 'reference-journey' &&
+      (needs.resolve.outputs.runtime != 'both' || needs.resolve.outputs.gate == 'team-authority' || needs.ecosystem_source.result == 'success') &&
+      ((needs.resolve.outputs.gate != 'full-destroy' && needs.resolve.outputs.gate != 'team-authority') || needs.runtime_candidate.result == 'success')
+    needs: [resolve, ecosystem_source, runtime_candidate]
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -191,11 +249,11 @@ jobs:
         include: ${{ fromJSON(needs.resolve.outputs.gates) }}
     uses: ./.github/workflows/pre-release-runtime-suite.yml
     with:
-      ref: ${{ needs.resolve.outputs.ref }}
+      ref: ${{ needs.runtime_candidate.outputs.sha || needs.resolve.outputs.ref }}
       demo_ref: ${{ needs.resolve.outputs.demo_ref }}
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
-      candidate_artifact: ""
+      candidate_artifact: ${{ needs.runtime_candidate.outputs.artifact || '' }}
 
   consumer_integration:
     name: Develop · Native Console and Connector (Docker + Podman)
@@ -213,7 +271,7 @@ jobs:
 
   develop_ecosystem_result:
     name: Develop · Required four-repo runtime result
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.runtime == 'both'
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.runtime == 'both' && inputs.gate != 'team-authority'
     needs: [resolve, ecosystem_source, selected_gate, consumer_integration]
     runs-on: ubuntu-latest
     steps:
@@ -225,6 +283,22 @@ jobs:
         env:
           JOB_RESULTS: ${{ toJSON(needs) }}
         run: python3 scripts/develop-ecosystem-final.py
+
+  team_authority_result:
+    name: Targeted · Required Docker and Podman team authority
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.gate == 'team-authority'
+    needs: [resolve, runtime_candidate, selected_gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both native jobs on the resolved inputs
+        env:
+          RESOLVE_RESULT: ${{ needs.resolve.result }}
+          CANDIDATE_RESULT: ${{ needs.runtime_candidate.result }}
+          RUNTIME_RESULT: ${{ needs.selected_gate.result }}
+        run: |
+          test "$RESOLVE_RESULT" = success
+          test "$CANDIDATE_RESULT" = success
+          test "$RUNTIME_RESULT" = success
 
   reference_journey:
     name: Reference Journey · ${{ needs.resolve.outputs.runtime }} · Full E2E
@@ -297,7 +371,7 @@ jobs:
           CGO_ENABLED=0 go build -trimpath \
             -ldflags="-s -w -X main.version=v$version -X main.commit=$candidate_sha -X main.date=unknown" \
             -o "$out/baha" ./cmd/baha
-          "$out/baha" version | grep -F "$candidate_sha"
+          "$out/baha" system version | grep -F "$candidate_sha"
           cp deploy/control-plane/Dockerfile.binary "$out/Dockerfile"
           "$BASEHARBOR_TEST_RUNTIME" build --pull -t "$BASEHARBOR_RUNTIME_IMAGE" "$out"
           "$BASEHARBOR_TEST_RUNTIME" image inspect "$BASEHARBOR_RUNTIME_IMAGE" >/dev/null

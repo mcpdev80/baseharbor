@@ -12,9 +12,8 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Git ref to test
+        description: Git ref to test (defaults to the branch selected for this dispatch)
         required: false
-        default: release/v0.4.21
         type: string
   push:
     branches:
@@ -209,7 +208,7 @@ jobs:
       # The rootless setup tool registers and activates a 'rootless' CLI
       # context as a side effect. This job's runtime is Podman; the Docker CLI
       # must not later resolve that context (its daemon is never started in
-      # the podman prepare path), which makes 'baha doctor' fail with
+      # the podman prepare path), which makes 'baha app doctor' fail with
       # 'cannot resolve active Docker context'. Pin the plain default context.
       - name: Reset Docker CLI context for podman runtime
         run: |
@@ -277,7 +276,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          $RUNNER_TEMP/baha doctor | tee /tmp/podman-doctor.txt
+          $RUNNER_TEMP/baha platform local doctor | tee /tmp/podman-doctor.txt
           # This probe runs before the Core bootstrap, so a fresh Target reports
           # "NOT DEPLOYED" (not "READY") even with a working Podman runtime.
           # Assert the runtime-detection facts that the control-plane Doctor
@@ -323,12 +322,12 @@ jobs:
           cd "$workdir"
 
           recovery="$workdir/openbao-recovery.json"
-          $RUNNER_TEMP/baha target create podman-ci --provider podman --access podman-ci --reference local --default
-          $RUNNER_TEMP/baha up --control-plane-only --yes
-          $RUNNER_TEMP/baha openbao bootstrap --recovery-file "$recovery"
-          $RUNNER_TEMP/baha openbao status | grep -q "AppRole login succeeded"
+          $RUNNER_TEMP/baha target new podman-ci --runtime-provider podman --access podman-ci --reference local --default
+          $RUNNER_TEMP/baha platform local up --yes
+          $RUNNER_TEMP/baha platform secrets bootstrap --recovery-file "$recovery"
+          $RUNNER_TEMP/baha platform secrets status | grep -q "AppRole login succeeded"
 
-          $RUNNER_TEMP/baha app create podman-ci --sql --cache | tee /tmp/podman-create.txt
+          $RUNNER_TEMP/baha app setup init podman-ci --sql --cache | tee /tmp/podman-create.txt
           $RUNNER_TEMP/baha app plan podman-ci | tee /tmp/podman-plan.txt
           grep -q "ensure database.sql:default" /tmp/podman-plan.txt
           grep -q "ensure cache.key-value:default" /tmp/podman-plan.txt
@@ -342,7 +341,7 @@ jobs:
           apply_consent="$(python3 "$GITHUB_WORKSPACE/scripts/ci-podman-typed-consent.py" provider-plan "$apply_plan_file")"
           rm -f "$apply_plan_file"
           BASEHARBOR_PROVIDER_CHANGE_CONSENT="$apply_consent" timeout 180s \
-            $RUNNER_TEMP/baha app apply podman-ci | tee /tmp/podman-apply.txt
+            $RUNNER_TEMP/baha app up podman-ci | tee /tmp/podman-apply.txt
           unset apply_consent
 
           $RUNNER_TEMP/baha app status podman-ci --verbose | tee /tmp/podman-status.txt
@@ -378,11 +377,11 @@ jobs:
 
           destroy_plan_file="$(mktemp)"
           chmod 600 "$destroy_plan_file"
-          $RUNNER_TEMP/baha app destroy podman-ci -o json > "$destroy_plan_file"
+          $RUNNER_TEMP/baha app setup destroy podman-ci -o json > "$destroy_plan_file"
           destroy_consent="$(python3 "$GITHUB_WORKSPACE/scripts/ci-podman-typed-consent.py" impact "$destroy_plan_file")"
           rm -f "$destroy_plan_file"
           BASEHARBOR_PROVIDER_CHANGE_CONSENT="$destroy_consent" \
-            $RUNNER_TEMP/baha app destroy podman-ci --yes | tee /tmp/podman-destroy.txt
+            $RUNNER_TEMP/baha app setup destroy podman-ci --yes | tee /tmp/podman-destroy.txt
           unset destroy_consent
 
       - name: Reset runtime state before integration tests
@@ -415,7 +414,7 @@ jobs:
 
           run_integration_test() {
             bash scripts/ci-runtime-reset.sh podman
-            $RUNNER_TEMP/baha target create podman-ci --provider podman --access podman-ci --reference local --default
+            $RUNNER_TEMP/baha target new podman-ci --runtime-provider podman --access podman-ci --reference local --default
             if ! "$@"; then
               diagnose_quadlet_integration
               return 1

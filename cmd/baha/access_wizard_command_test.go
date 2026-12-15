@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,20 +27,27 @@ func accessTestChild(t *testing.T, root *cli.Command, name string) *cli.Command 
 func TestAccessCommandsAreDistinctFromCoreLoginAndNodeConnect(t *testing.T) {
 	root := rootCommand()
 	access := accessTestChild(t, root, "access")
-	for _, path := range []string{"login", "target", "node"} {
-		accessTestChild(t, root, path)
-	}
-	for _, operation := range []string{"assign", "offboard"} {
-		cmd := accessTestChild(t, access, operation)
-		if cmd.Run == nil {
-			t.Fatalf("access %s must have executable validation", operation)
+	grant := accessTestChild(t, access, "grant")
+	accessTestChild(t, access, "login")
+	accessTestChild(t, root, "target")
+	accessTestChild(t, accessTestChild(t, root, "platform"), "node")
+	for _, operation := range []struct{ canonical, legacy string }{
+		{canonical: "assign", legacy: "assign"},
+		{canonical: "remove", legacy: "offboard"},
+	} {
+		if accessTestChild(t, grant, operation.canonical).Run == nil {
+			t.Fatalf("access grant %s must have executable validation", operation.canonical)
+		}
+		args := []string{"access", "grant", operation.canonical, "alice"}
+		if got := legacyCLIArguments(root, args); !slices.Equal(got, []string{"access", operation.legacy, "alice"}) {
+			t.Fatalf("access grant %s resolved to %q", operation.canonical, got)
 		}
 	}
-	for _, child := range access.Children {
+	for _, child := range grant.Children {
 		switch child.Name {
-		case "assign", "offboard":
+		case "assign", "remove":
 		default:
-			t.Fatalf("unexpected access subcommand %q; Core connection belongs to login/target/node", child.Name)
+			t.Fatalf("unexpected access grant subcommand %q; Core connection belongs to login/target/node", child.Name)
 		}
 	}
 }
@@ -47,9 +55,9 @@ func TestAccessCommandsAreDistinctFromCoreLoginAndNodeConnect(t *testing.T) {
 // Malformed subject input must be rejected before loading organization state
 // or reaching the production policy authority.
 func TestAccessCommandsFailClosedBeforeAuthorityOnMissingOrAmbiguousPerson(t *testing.T) {
-	access := accessTestChild(t, rootCommand(), "access")
-	for _, operation := range []string{"assign", "offboard"} {
-		cmd := accessTestChild(t, access, operation)
+	grant := accessTestChild(t, accessTestChild(t, rootCommand(), "access"), "grant")
+	for _, operation := range []string{"assign", "remove"} {
+		cmd := accessTestChild(t, grant, operation)
 		for _, args := range [][]string{nil, {"--json"}, {"alice", "bob"}} {
 			t.Run(operation+"/"+strings.Join(args, "-"), func(t *testing.T) {
 				var out, errOut bytes.Buffer

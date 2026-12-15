@@ -12,9 +12,8 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Git ref to test
+        description: Git ref to test (defaults to the branch selected for this dispatch)
         required: false
-        default: release/v0.4.21
         type: string
 
   push:
@@ -218,6 +217,9 @@ jobs:
         timeout-minutes: 10
         run: bash scripts/ci-core-rootless-runtime.sh
 
+      - name: Install verified ORAS for native Core bootstrap
+        run: bash scripts/ci-install-oras.sh
+
       - name: Build BaseHarbor
         id: build
         run: |
@@ -232,7 +234,7 @@ jobs:
           set -euo pipefail
           test "$(id -u)" -gt 0
           test "$(id -u)" -le 65000
-          "$RUNNER_TEMP/baha" doctor --json > /tmp/docker-engine-preflight.json
+          "$RUNNER_TEMP/baha" app doctor --json > /tmp/docker-engine-preflight.json
           endpoint="$(python3 - <<'PYTHON'
           import json, os
           from pathlib import Path
@@ -276,7 +278,7 @@ jobs:
             --entrypoint sha256sum "$image" /usr/local/bin/baha | awk '{print $1}' > "$out/image-binary.sha256"
           cmp "$out/binary.sha256" "$out/image-binary.sha256"
           docker --host "$DOCKER_HOST" run --rm --pull=never --network none \
-            --entrypoint /usr/local/bin/baha "$image" version --json | tee "$out/runtime-binary-version.json"
+            --entrypoint /usr/local/bin/baha "$image" system version --json | tee "$out/runtime-binary-version.json"
           python3 - "$candidate_sha" <<'PYTHON'
           import json, os, sys
           from pathlib import Path
@@ -299,7 +301,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/baha" doctor --json | tee /tmp/docker-doctor.json
+          "$RUNNER_TEMP/baha" app doctor --json | tee /tmp/docker-doctor.json
           python3 - <<'PYTHON'
           import json, os
           from pathlib import Path
@@ -375,7 +377,13 @@ jobs:
 
       - name: Verify all eight executed runtime tests
         id: executed_tests
-        if: always()
+        if: >-
+          always() &&
+          steps.runtime_preflight.outcome == 'success' &&
+          steps.runtime_integration.outcome == 'success' &&
+          steps.recovery.outcome == 'success' &&
+          steps.log_ingestion.outcome == 'success' &&
+          steps.trace_ingestion.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -582,13 +590,13 @@ jobs:
             -o "$build/baha" ./cmd/baha 2>&1 | tee "$out/host-build.log"
           cp deploy/control-plane/Dockerfile.binary "$build/Dockerfile"
           sha256sum "$build/baha" > "$out/host-binary.sha256"
-          "$build/baha" version -o json > "$out/host-cli-version.json"
+          "$build/baha" system version -o json > "$out/host-cli-version.json"
           docker --host unix:///var/run/docker.sock build --pull \
             --label "org.opencontainers.image.revision=$source_sha" \
             -t "$BASEHARBOR_RUNTIME_IMAGE" "$build" 2>&1 | tee "$out/runtime-image-build.log"
           docker --host unix:///var/run/docker.sock image inspect "$BASEHARBOR_RUNTIME_IMAGE" > "$out/runtime-image.json"
           docker --host unix:///var/run/docker.sock run --rm --pull=never \
-            "$BASEHARBOR_RUNTIME_IMAGE" version -o json > "$out/runtime-cli-version.json"
+            "$BASEHARBOR_RUNTIME_IMAGE" system version -o json > "$out/runtime-cli-version.json"
           docker --host unix:///var/run/docker.sock run --rm --pull=never --entrypoint sha256sum \
             "$BASEHARBOR_RUNTIME_IMAGE" /usr/local/bin/baha > "$out/runtime-binary.sha256"
           python3 - "$out" "$source_sha" "$BASEHARBOR_RUNTIME_IMAGE" <<'PY'

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -80,7 +83,7 @@ func (p *selectedCoreDestroyFake) remove(selected []bhruntime.ProjectResource) {
 func coreDestroyFakeFixture(t *testing.T, deleteData bool) (selectedCoreDestroyPlan, *selectedCoreDestroyFake) {
 	t.Helper()
 	coreStopFixture(t)
-	p, err := buildSelectedCoreDestroyPlan(withSelectedCoreDataDeletion(t.Context(), deleteData))
+	p, err := buildSelectedCoreDestroyPlan(withSelectedCoreDataDeletion(testOperatorContext(t.Context()), deleteData))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +101,7 @@ func TestSelectedCoreDestroyPreservesDataSiblingAndOwnersAndAllowsRetry(t *testi
 		t.Fatal("runtime and data destruction are conflated")
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		if _, err := executeSelectedCoreDestroy(t.Context(), p, fake); err != nil {
+		if _, err := executeSelectedCoreDestroy(testOperatorContext(t.Context()), p, fake); err != nil {
 			t.Fatal(err)
 		}
 		if fake.deleteCalls != 0 || len(fake.containers) != 1 || fake.containers[0].ID != "sibling-id" || !fake.containers[0].Running {
@@ -116,29 +119,69 @@ func TestSelectedCoreDestroyPreservesDataSiblingAndOwnersAndAllowsRetry(t *testi
 	}
 }
 
+func TestSelectedCoreDestroyDeleteDataPreviewSharesPermanentDataLossWarning(t *testing.T) {
+	coreStopFixture(t)
+	deleted, err := buildSelectedCoreDestroyPlan(withSelectedCoreDataDeletion(testOperatorContext(t.Context()), true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deleted.Impact.Effects) != 1 {
+		t.Fatalf("selected-Core destroy must expose exactly one effect: %+v", deleted.Impact.Effects)
+	}
+	effect := deleted.Impact.Effects[0]
+	if effect.Aspect != "selected-core-destroy" || !strings.Contains(effect.After, destroyPermanentDataLossWarning) {
+		t.Fatalf("delete-data preview omits the shared permanent data-loss warning: %+v", effect)
+	}
+	if !strings.Contains(effect.After, "explicitly selected owned Core volumes") || !strings.Contains(effect.After, "External application-owned data and operator-held recovery material remain preserved") {
+		t.Fatalf("delete-data preview lost its deletion/preservation boundaries: %s", effect.After)
+	}
+	if deleted.Impact.Scope.Destructive != true {
+		t.Fatal("delete-data preview is no longer destructive")
+	}
+	kept, err := buildSelectedCoreDestroyPlan(withSelectedCoreDataDeletion(testOperatorContext(t.Context()), false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Impact.Scope.Destructive || strings.Contains(kept.Impact.Effects[0].After, destroyPermanentDataLossWarning) {
+		t.Fatal("preview without delete-data conflated runtime and data destruction")
+	}
+}
+
 func TestSelectedCoreDeleteDataRequiresFreshIndependentConsent(t *testing.T) {
 	p, _ := coreDestroyFakeFixture(t, false)
-	deleted, err := buildSelectedCoreDestroyPlan(withSelectedCoreDataDeletion(t.Context(), true))
+	deleted, err := buildSelectedCoreDestroyPlan(withSelectedCoreDataDeletion(testOperatorContext(t.Context()), true))
 	if err != nil || p.Impact.Scope.PlanID == deleted.Impact.Scope.PlanID || !deleted.Impact.Scope.Destructive {
 		t.Fatal("data selection does not invalidate consent", err)
 	}
 	ack := &application.ProviderChangeConsent{PlanID: deleted.Impact.Scope.PlanID, First: true, Second: true}
-	if _, err := authorizeRuntimeDestroyImpact(withProviderChangeConsent(t.Context(), ack), deleted.Impact, true, io.Discard); err == nil {
+	var out bytes.Buffer
+	if _, err := authorizeRuntimeDestroyImpact(withProviderChangeConsent(testOperatorContext(t.Context()), ack), deleted.Impact, true, &out); err == nil {
 		t.Fatal("missing data consent accepted")
+	}
+	var preview runtimeDestroyImpact
+	jsonStart := bytes.IndexByte(out.Bytes(), '{')
+	if jsonStart < 0 {
+		t.Fatalf("consent-denial preview has no JSON plan: %s", out.String())
+	}
+	if err := json.Unmarshal(out.Bytes()[jsonStart:], &preview); err != nil {
+		t.Fatalf("consent-denial preview is not JSON: %v %s", err, out.String())
+	}
+	if len(preview.Effects) != 1 || !strings.Contains(preview.Effects[0].After, destroyPermanentDataLossWarning) {
+		t.Fatalf("consent-denial preview lost the shared permanent data-loss warning: %s", out.String())
 	}
 }
 
 func TestSelectedCoreDeleteFailureRetainsOwnersAndRetriesOnlyRemainingResources(t *testing.T) {
 	p, fake := coreDestroyFakeFixture(t, true)
 	fake.deleteErr = errors.New("volume is in use")
-	if _, err := executeSelectedCoreDestroy(t.Context(), p, fake); err == nil || fake.deleteCalls != 1 {
+	if _, err := executeSelectedCoreDestroy(testOperatorContext(t.Context()), p, fake); err == nil || fake.deleteCalls != 1 {
 		t.Fatal("volume failure reported success", err)
 	}
 	if _, err := os.Stat(p.Owner.inventory.Files.Compose); err != nil {
 		t.Fatal("lost retry owner", err)
 	}
 	fake.deleteErr = nil
-	if _, err := executeSelectedCoreDestroy(t.Context(), p, fake); err != nil {
+	if _, err := executeSelectedCoreDestroy(testOperatorContext(t.Context()), p, fake); err != nil {
 		t.Fatal("retry failed", err)
 	}
 	for _, actual := range fake.resources {
@@ -154,7 +197,7 @@ func TestSelectedCoreDeleteFailureRetainsOwnersAndRetriesOnlyRemainingResources(
 func TestSelectedCoreStopFailureNeverAttemptsVolumeDeletion(t *testing.T) {
 	p, fake := coreDestroyFakeFixture(t, true)
 	fake.stopErr = errors.New("stop interrupted")
-	if _, err := executeSelectedCoreDestroy(t.Context(), p, fake); err == nil || fake.deleteCalls != 0 {
+	if _, err := executeSelectedCoreDestroy(testOperatorContext(t.Context()), p, fake); err == nil || fake.deleteCalls != 0 {
 		t.Fatal("stop failure permitted data deletion", err)
 	}
 }
@@ -177,7 +220,7 @@ func TestActiveCoreConsumerIsConsequenceInsteadOfPermanentDestroyVeto(t *testing
 	if err := application.CheckControlPlaneDestroySafeAt(root); err == nil {
 		t.Fatal("fixture has no active consumer")
 	}
-	p, err := buildSelectedCoreDestroyPlan(t.Context())
+	p, err := buildSelectedCoreDestroyPlan(testOperatorContext(t.Context()))
 	if err != nil {
 		t.Fatal("active consumer blocked deliberate Core removal", err)
 	}

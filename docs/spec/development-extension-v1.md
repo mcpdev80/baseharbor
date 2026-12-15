@@ -117,7 +117,7 @@ Contract
   -> SATISFIED
 ```
 
-MCP parity is verified through the normal BaseHarbor machine tool `baseharbor.app.new`; no shell or runtime escape hatch is part of the adapter contract.
+MCP parity is verified through the normal BaseHarbor machine tool `baseharbor.app.setup.new`; no shell or runtime escape hatch is part of the adapter contract.
 
 ## Extension distribution and trust
 
@@ -141,4 +141,4 @@ See ADR 0016 and `docs/how-to/backstage.md`.
 
 These contracts add authoring metadata only.
 
-They do not change existing portable Application Contract semantics, capability-provider placement semantics or runtime-provider semantics. Brownfield `baha app init` and greenfield `baha app new` converge on the same Application Contract and repository inspection/evidence model.
+They do not change existing portable Application Contract semantics, capability-provider placement semantics or runtime-provider semantics. Brownfield `baha app setup init` and greenfield `baha app setup new` converge on the same Application Contract and repository inspection/evidence model.

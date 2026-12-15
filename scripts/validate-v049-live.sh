@@ -19,8 +19,8 @@ cleanup() {
   if [[ -n "$security_workdir" && -d "$security_workdir" ]]; then
     export BASEHARBOR_STATE_DIR="$security_workdir/platform-state"
     cd "$security_workdir" >/dev/null 2>&1 || true
-    "$binary" app destroy security-runtime --yes >/dev/null 2>&1 || true
-    "$binary" destroy --yes >/dev/null 2>&1 || true
+    "$binary" app setup destroy security-runtime --yes >/dev/null 2>&1 || true
+    "$binary" platform destroy --yes >/dev/null 2>&1 || true
     rm -rf "$security_workdir"
   fi
   docker image rm "$runtime_image" >/dev/null 2>&1 || true
@@ -152,8 +152,8 @@ postgres_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.
 openbao_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 
 cd "$security_workdir"
-"$binary" up --control-plane-only --yes --postgres-port "$postgres_port" --openbao-port "$openbao_port"
-"$binary" openbao bootstrap --recovery-file "$security_workdir/openbao-recovery.json"
+"$binary" platform local up --yes --postgres-port "$postgres_port" --openbao-port "$openbao_port"
+"$binary" platform secrets bootstrap --recovery-file "$security_workdir/openbao-recovery.json"
 
 mkdir -p "$security_workdir/security-runtime"
 cd "$security_workdir/security-runtime"
@@ -185,7 +185,7 @@ services:
     command: ["sleep 3600"]
 EOF
 
-"$binary" app apply
+"$binary" app up
 
 printf 'Managed container security state:\n'
 verify_container "baseharbor" "postgres"
@@ -194,9 +194,9 @@ verify_container "baseharbor-object-storage" "seaweedfs"
 verify_container "baseharbor-runtime-executor" "executor"
 verify_container "baseharbor-broker-security-runtime-dev" "broker"
 
-"$binary" app destroy --yes
+"$binary" app setup destroy --yes
 cd "$security_workdir"
-"$binary" destroy --yes
+"$binary" platform destroy --yes
 rm -rf "$security_workdir"
 security_workdir=""
 

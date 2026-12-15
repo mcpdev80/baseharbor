@@ -42,6 +42,25 @@ def write_source_validator_fixture(root):
     return path
 
 
+def extract_follow_up_preamble(run):
+    start = "follow_up_base="
+    end = 'cd "$workdir"'
+    if start not in run or end not in run:
+        raise AssertionError("runtime gate is missing the follow_up_base preamble")
+    return start + run.split(start, 1)[1].split(end, 1)[0]
+
+
+def extract_follow_up_block(run, start, end=None):
+    if start not in run:
+        raise AssertionError(f"runtime gate is missing follow-up block: {start}")
+    body = run.split(start, 1)[1]
+    if end is not None:
+        if end not in body:
+            raise AssertionError(f"runtime gate is missing follow-up block terminator: {end}")
+        body = body.split(end, 1)[0]
+    return "set -euo pipefail\n" + extract_follow_up_preamble(run) + start + body
+
+
 class FixtureResolver:
     """Data-driven RefResolver stand-in; records nothing that a network would see."""
 
@@ -183,6 +202,10 @@ class WorkflowWiring(unittest.TestCase):
         resolve = next(s for s in steps if s.get('id') == 'resolve')
         self.assertIn('scripts/targeted-gate-ref.py --ref "$DISPATCH_REF"', resolve['run'])
         self.assertIn('ref="$GITHUB_SHA"', resolve['run'])
+        self.assertEqual('${{ inputs.ref || github.sha }}', resolve['env']['DISPATCH_REF'])
+        ref_input = (self.targeted.get('on') or self.targeted.get(True))['workflow_dispatch']['inputs']['ref']
+        self.assertFalse(ref_input['required'])
+        self.assertNotIn('default', ref_input)
         triggers = self.targeted.get('on') or self.targeted.get(True)
         description = triggers['workflow_dispatch']['inputs']['ref']['description']
         self.assertIn('short SHAs are resolved', description)
@@ -197,6 +220,83 @@ class WorkflowWiring(unittest.TestCase):
         self.assertEqual(2, len(evidence_uploads))
         for upload in evidence_uploads:
             self.assertIn('inputs.evidence_reuse', upload.get('if', ''))
+
+    def test_shell_ux_executes_the_packaged_cli_from_path(self):
+        step = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'static_gate')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            artifact = root / 'pre-release-candidate'
+            artifact.mkdir()
+            demo = root / 'demo'
+            script_dir = demo / 'tests' / 'shell-ux'
+            script_dir.mkdir(parents=True)
+            for name in ('baha', 'baha-ci-operator-testonly'):
+                binary = artifact / name
+                binary.write_text('#!/bin/sh\nprintf "%s\\n" "$CANDIDATE_SHA"\n')
+                binary.chmod(0o644)
+            (script_dir / 'run.sh').write_text(
+                'set -eu\n'
+                'test "$BAHA" = "$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly"\n'
+                'PATH="$RUNNER_TEMP/pre-release-candidate:$PATH" baha system version\n')
+            run = step['run'].replace('${{ steps.demo.outputs.workdir }}', str(demo))
+            run = run.replace('${{ inputs.candidate_artifact }}', 'pre-release-source-candidate')
+            env = dict(os.environ, GATE='shell-ux', RUNNER_TEMP=tmp, CANDIDATE_SHA=FULL_A,
+                       GOFLAGS='-tags=baseharbor_ci_operator_testonly', ARTIFACT_DIR=str(root / 'out'))
+            completed = subprocess.run(['bash', '-c', run], env=env, text=True, capture_output=True)
+            self.assertEqual(0, completed.returncode, completed.stderr + completed.stdout)
+
+    def test_targeted_full_destroy_passes_one_exact_candidate_to_the_runtime_suite(self):
+        candidate = self.targeted['jobs']['runtime_candidate']
+        selected = self.targeted['jobs']['selected_gate']
+        self.assertIn("needs.resolve.outputs.gate == 'full-destroy'", candidate['if'])
+        self.assertIn('runtime_candidate', selected['needs'])
+        self.assertIn("needs.runtime_candidate.result == 'success'", selected['if'])
+        self.assertEqual('${{ needs.resolve.outputs.ref }}', candidate['steps'][0]['with']['ref'])
+        build = next(step for step in candidate['steps'] if step.get('id') == 'build')['run']
+        self.assertIn('sha=$(git rev-parse HEAD)', build)
+        self.assertIn('-X main.commit=$sha', build)
+        self.assertIn('"$out/baha-ci-operator-testonly" system version | grep -F "commit $sha"', build)
+        self.assertIn('docker save -o "$out/baseharbor-runtime-pre-release.tar"', build)
+        self.assertEqual('${{ steps.build.outputs.artifact }}', candidate['steps'][-1]['with']['name'])
+        self.assertEqual('${{ needs.runtime_candidate.outputs.sha || needs.resolve.outputs.ref }}',
+                         selected['with']['ref'])
+        self.assertEqual("${{ needs.runtime_candidate.outputs.artifact || '' }}",
+                         selected['with']['candidate_artifact'])
+
+    def test_team_authority_dispatch_binds_two_native_jobs_to_exact_sources(self):
+        jobs = self.targeted['jobs']
+        resolve = next(s['run'] for s in jobs['resolve']['steps'] if s.get('id') == 'resolve')
+        env = dict(os.environ, GITHUB_REPOSITORY='mcpdev80/baseharbor',
+                   EVENT_NAME='workflow_dispatch', DISPATCH_REF=FULL_A,
+                   DISPATCH_DEMO_REF=FULL_B, DISPATCH_RUNTIME='both',
+                   DISPATCH_GATE='team-authority', DISPATCH_CONSOLE_REF='',
+                   DISPATCH_CONNECTOR_REF='')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            fake = root / 'gh'
+            fake.write_text('#!/bin/sh\n'
+                            f'test "$2" = repos/mcpdev80/baseharbor/git/commits/{FULL_A} || exit 1\n'
+                            f'printf \'%s\\n\' \'{{"sha":"{FULL_A}"}}\'\n')
+            fake.chmod(0o755)
+            env['PATH'] = f'{root}{os.pathsep}{env["PATH"]}'
+            output = root / 'outputs'
+            env['GITHUB_OUTPUT'] = str(output)
+            subprocess.run(['bash', '-c', resolve], cwd=ROOT.parent, env=env, check=True)
+            values = dict(line.split('=', 1) for line in output.read_text().splitlines())
+            self.assertEqual(values['ref'], FULL_A)
+            self.assertEqual(values['demo_ref'], FULL_B)
+            self.assertEqual(json.loads(values['gates']), [
+                {'runtime': 'docker', 'gate': 'team-authority'},
+                {'runtime': 'podman', 'gate': 'team-authority'},
+            ])
+            for name, value in (('DISPATCH_RUNTIME', 'docker'), ('DISPATCH_DEMO_REF', 'develop'),
+                                ('DISPATCH_CONSOLE_REF', FULL_B), ('DISPATCH_CONNECTOR_REF', FULL_B)):
+                with self.subTest(name=name):
+                    result = subprocess.run(['bash', '-c', resolve], cwd=ROOT.parent,
+                                            env=dict(env, **{name: value}), capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs.resolve.outputs.gate == 'lifecycle'", jobs['ecosystem_source']['if'])
+        self.assertEqual(jobs['team_authority_result']['needs'], ['resolve', 'runtime_candidate', 'selected_gate'])
 
     def test_observability_gate_executes_fullstack_and_rejects_skip_or_failure(self):
         steps = self.suite['jobs']['gate']['steps']
@@ -213,8 +313,8 @@ class WorkflowWiring(unittest.TestCase):
         self.assertIn("inputs.runtime == 'podman'", gate['timeout-minutes'])
         self.assertIn("inputs.gate == 'guided' && 30", gate['timeout-minutes'])
         self.assertIn("inputs.gate == 'guided' && 12", gate['timeout-minutes'])
-        condition = 'if [ "$GATE" = observability ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then'
-        block = 'set -euo pipefail\n' + condition + gate['run'].split(condition, 1)[1]
+        condition = 'if [ "$GATE" = observability ] && [ -n "$follow_up_base" ]; then'
+        block = extract_follow_up_block(gate['run'], condition)
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             source_validator = write_source_validator_fixture(root)
@@ -244,8 +344,8 @@ class WorkflowWiring(unittest.TestCase):
             env = dict(os.environ, PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}',
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA='a' * 40,
                        PR_HEAD_SHA='f' * 40, FAKE_SOURCE_VALIDATOR=str(source_validator),
-                       RUNTIME='podman', GATE='observability', GITHUB_EVENT_NAME='pull_request',
-                       PR_BASE_SHA='c' * 40, EVENT_BASE_SHA='c' * 40)
+                       RUNTIME='podman', GATE='observability', GITHUB_EVENT_NAME='pull_request', GITHUB_BASE_REF='feature/native',
+                       QUALIFICATION_BASE_SHA='', PR_BASE_SHA='c' * 40, EVENT_BASE_SHA='c' * 40)
             for result, expected in (('pass', 0), ('zero', 1), ('missing', 1), ('skip', 1), ('empty', 1), ('fail', 1)):
                 with self.subTest(result=result):
                     execution = subprocess.run(['bash', '-c', block], env={**env, 'FAKE_RESULT': result},
@@ -278,9 +378,9 @@ class WorkflowWiring(unittest.TestCase):
 
     def test_lifecycle_native_test_source_changes_execute_real_tests(self):
         gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')
-        condition = 'if [ "$GATE" = lifecycle ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then'
-        next_block = 'if [ "$GATE" = lifecycle ] && [ "$RUNTIME" = podman ]'
-        block = 'set -euo pipefail\n' + condition + gate['run'].split(condition, 1)[1].split(next_block, 1)[0]
+        condition = 'if [ "$GATE" = lifecycle ] && [ -n "$follow_up_base" ]; then'
+        next_block = 'if [ "$GATE" = lifecycle ] && [ "$RUNTIME" = podman ] && [ -n "$follow_up_base" ]; then'
+        block = extract_follow_up_block(gate['run'], condition, next_block)
         mapping = {
             'cmd/baha/app_repository_integration_test.go': ['TestRepositoryWorkflowRealLifecycle'],
             'cmd/baha/app_workload_integration_test.go': ['TestRepositoryComposeWorkloadUsesBaseHarborBackendsInCI', 'TestRepositoryComposeWorkloadOnlyLifecycleInCI', 'TestRepositoryBuildWorkloadRebuildsSourceChangesInCI'],
@@ -291,6 +391,9 @@ class WorkflowWiring(unittest.TestCase):
             source_validator = write_source_validator_fixture(root)
             (root / 'scripts').mkdir()
             (root / 'scripts/ci-runtime-reset.sh').write_text('exit 0\n')
+            (root / 'scripts/ci-local-oci-registry.sh').write_text(
+                'if [ "$#" -ne 3 ] || [ "$1" != publish ] || [ "$2" != localhost/baseharbor-runtime:pre-release ] || [ "$3" != localhost:5000/baseharbor-runtime:pre-release ]; then exit 9; fi\n'
+                'printf "%s\\n" "$*" >> "$RUNNER_TEMP/registry-publish"\n')
             bindir = root / 'bin'
             bindir.mkdir()
             git = bindir / 'git'
@@ -312,15 +415,18 @@ class WorkflowWiring(unittest.TestCase):
             env = dict(os.environ, PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}',
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA='a' * 40,
                        PR_HEAD_SHA='f' * 40, FAKE_SOURCE_VALIDATOR=str(source_validator),
-                       RUNTIME='podman', GATE='lifecycle', GITHUB_EVENT_NAME='pull_request',
-                       PR_BASE_SHA='c' * 40, EVENT_BASE_SHA='c' * 40, FAKE_OUTCOME='pass')
+                       RUNTIME='podman', GATE='lifecycle', GITHUB_EVENT_NAME='pull_request', GITHUB_BASE_REF='feature/native',
+                       QUALIFICATION_BASE_SHA='', PR_BASE_SHA='c' * 40, EVENT_BASE_SHA='c' * 40, FAKE_OUTCOME='pass')
             for path, expected in mapping.items():
                 with self.subTest(path=path):
                     calls = root / 'calls'
                     calls.unlink(missing_ok=True)
+                    (root / 'registry-publish').unlink(missing_ok=True)
                     run = subprocess.run(['bash', '-c', block], env={**env, 'CHANGED_PATH': path}, capture_output=True, text=True)
                     self.assertEqual(0, run.returncode, run.stderr)
                     self.assertEqual(expected, calls.read_text().splitlines())
+                    self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
+                                     (root / 'registry-publish').read_text().strip())
             bad = {**env, 'CHANGED_PATH': next(iter(mapping)), 'FAKE_OUTCOME': 'skip'}
             self.assertNotEqual(0, subprocess.run(['bash', '-c', block], env=bad, capture_output=True).returncode)
             bad = {**env, 'CHANGED_PATH': next(iter(mapping)), 'DIFF_ERROR': '1'}
@@ -328,9 +434,9 @@ class WorkflowWiring(unittest.TestCase):
 
     def test_podman_doctor_smoke_is_fail_closed(self):
         gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')
-        start = 'if [ "$GATE" = lifecycle ] && [ "$RUNTIME" = podman ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then'
-        end = 'if [ "$GATE" = observability ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then'
-        block = 'set -euo pipefail\n' + start + gate['run'].split(start, 1)[1].split(end, 1)[0]
+        start = 'if [ "$GATE" = lifecycle ] && [ "$RUNTIME" = podman ] && [ -n "$follow_up_base" ]; then'
+        end = 'if [ "$GATE" = observability ] && [ -n "$follow_up_base" ]; then'
+        block = extract_follow_up_block(gate['run'], start, end)
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             source_validator = write_source_validator_fixture(root)
@@ -341,14 +447,41 @@ class WorkflowWiring(unittest.TestCase):
             git.write_text('#!/bin/sh\ncase "$1" in rev-parse) echo "$CANDIDATE_SHA";; fetch) exit 0;; show) cat "$FAKE_SOURCE_VALIDATOR";; diff) exit "${DIFF_STATUS:-1}";; esac\n')
             git.chmod(0o755)
             baha = root / 'demo/.tools/bin/baha'
-            baha.write_text('#!/bin/sh\ncase "$1" in version) echo "$CANDIDATE_SHA";; target) exit 0;; doctor) test ! -e baseharbor.yaml || exit 1; printf "%s\\n" "$DOCTOR_JSON";; *) exit 1;; esac\n')
+            baha.write_text('''#!/bin/sh
+set -eu
+case "$1" in
+  system)
+    test "$2" = version
+    echo "$CANDIDATE_SHA"
+    ;;
+  target|platform)
+    test "$DEMO_ATOMIC_GATE" = 1
+    test "$BASEHARBOR_TEST_RUNTIME" = podman
+    test "$BASEHARBOR_DEMO_OPERATOR_GATE" = lifecycle
+    test "$BASEHARBOR_TARGET" = atomic-podman-lifecycle
+    if [ "$1" = target ]; then
+      test "$2" = new
+      test "$3" = "$BASEHARBOR_TARGET"
+    else
+      test ! -e baseharbor.yaml
+      test "$#" -eq 5
+      test "$2" = local
+      test "$3" = doctor
+      test "$4" = --output
+      test "$5" = json
+      printf '%s\n' "$DOCTOR_JSON"
+    fi
+    ;;
+  *) exit 1 ;;
+esac
+''')
             baha.chmod(0o755)
             env = dict(os.environ, PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}',
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA='a' * 40,
                        PR_HEAD_SHA='f' * 40, FAKE_SOURCE_VALIDATOR=str(source_validator),
                        PR_BASE_SHA='b' * 40, EVENT_BASE_SHA='b' * 40,
-                       GATE='lifecycle', RUNTIME='podman', GITHUB_EVENT_NAME='pull_request',
-                       workdir=str(root / 'demo'))
+                       GATE='lifecycle', RUNTIME='podman', GITHUB_EVENT_NAME='pull_request', GITHUB_BASE_REF='feature/native',
+                       QUALIFICATION_BASE_SHA='', workdir=str(root / 'demo'))
             for checks, expected in (([{'name': 'podman', 'ready': True}, {'name': 'quadlet', 'ready': True}], 0),
                                      ([{'name': 'podman', 'ready': True}], 1),
                                      ([{'name': 'podman', 'ready': False}, {'name': 'quadlet', 'ready': True}], 1)):
@@ -359,15 +492,18 @@ class WorkflowWiring(unittest.TestCase):
 
     def test_changed_backup_fixture_executes_required_native_test(self):
         step = next(step for step in self.suite['jobs']['gate']['steps'] if step.get('id') == 'runtime_gate')
-        start = 'if [ "$GATE" = backup-restore ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then'
-        following = 'if [ "$GATE" = lifecycle ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then'
-        block = 'set -euo pipefail\n' + start + step['run'].split(start, 1)[1].split(following, 1)[0]
+        start = 'if [ "$GATE" = backup-restore ] && [ -n "$follow_up_base" ]; then'
+        following = 'if [ "$GATE" = lifecycle ] && [ -n "$follow_up_base" ]; then'
+        block = extract_follow_up_block(step['run'], start, following)
         setup = next(step for step in self.suite['jobs']['gate']['steps'] if step.get('name') == 'Set up Go')
         self.assertIn("inputs.gate == 'backup-restore'", setup['if'])
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             (root / 'scripts').mkdir()
             (root / 'scripts/ci-runtime-reset.sh').write_text('printf "%s\\n" "$1" > "$RUNNER_TEMP/reset"\n')
+            (root / 'scripts/ci-local-oci-registry.sh').write_text(
+                'if [ "$#" -ne 3 ] || [ "$1" != publish ] || [ "$2" != localhost/baseharbor-runtime:pre-release ] || [ "$3" != localhost:5000/baseharbor-runtime:pre-release ]; then exit 9; fi\n'
+                'printf "%s\\n" "$*" >> "$RUNNER_TEMP/registry-publish"\n')
             source_validator = write_source_validator_fixture(root)
             git = root / 'git'
             git.write_text('#!/bin/sh\ncase "$1" in\n'
@@ -382,6 +518,14 @@ class WorkflowWiring(unittest.TestCase):
                           'assert os.environ["BASEHARBOR_APP_BACKUP_ACCEPTANCE"] == "true"\n'
                           'assert sys.argv[sys.argv.index("-timeout")+1] == "35m"\n'
                           'assert "BASEHARBOR_TARGET" not in os.environ\n'
+                          'args = sys.argv[1:]\n'
+                          'tag = os.environ.get("RELEASE_TAG")\n'
+                          'candidate = os.environ["CANDIDATE_SHA"]\n'
+                          'if tag:\n'
+                          '  flags = args[args.index("-ldflags") + 1]\n'
+                          '  package = "github.com/mcpdev80/baseharbor/cmd/baha"\n'
+                          '  assert flags == f"-X {package}.version={tag} -X {package}.commit={candidate}"\n'
+                          'else: assert "-ldflags" not in args\n'
                           'open(os.path.join(os.environ["RUNNER_TEMP"],"called"),"w").write("called")\n'
                           'mode=os.environ["FAKE_MODE"]\n'
                           'if mode == "failure": sys.exit(1)\n'
@@ -393,13 +537,22 @@ class WorkflowWiring(unittest.TestCase):
             env = dict(os.environ, PATH=tmp+os.pathsep+os.environ['PATH'],
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA='a'*40,
                        PR_BASE_SHA='b'*40, EVENT_BASE_SHA='b'*40, PR_HEAD_SHA='c'*40,
-                       GATE='backup-restore', RUNTIME='podman', GITHUB_EVENT_NAME='pull_request',
-                       FAKE_SOURCE_VALIDATOR=str(source_validator))
+                       GATE='backup-restore', RUNTIME='podman', GITHUB_EVENT_NAME='pull_request', GITHUB_BASE_REF='feature/native',
+                       QUALIFICATION_BASE_SHA='', FAKE_SOURCE_VALIDATOR=str(source_validator))
             for mode in ['pass', 'failure', 'skip', 'zero']:
                 with self.subTest(mode=mode):
+                    (root / 'registry-publish').unlink(missing_ok=True)
                     result = subprocess.run(['bash', '-euo', 'pipefail', '-c', block],
                                             env={**env, 'FAKE_MODE': mode}, capture_output=True, text=True)
                     self.assertEqual(mode == 'pass', result.returncode == 0, result.stdout+result.stderr)
+                    self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
+                                     (root / 'registry-publish').read_text().strip())
+            promotion = {**env, 'PR_BASE_SHA': '', 'QUALIFICATION_BASE_SHA': 'd' * 40,
+                         'PR_HEAD_SHA': env['CANDIDATE_SHA'], 'GITHUB_BASE_REF': 'main',
+                         'RELEASE_TAG': 'v0.4.28', 'FAKE_MODE': 'pass'}
+            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', block], env=promotion,
+                                    capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
             (root / 'called').unlink()
             for status, expected in [('0', 0), ('2', 2)]:
                 result = subprocess.run(['bash', '-euo', 'pipefail', '-c', block],
@@ -434,9 +587,66 @@ class WorkflowWiring(unittest.TestCase):
                                             env={**env, 'FAKE_MODE': mode}, capture_output=True, text=True)
                     self.assertEqual(mode == 'pass', result.returncode == 0, result.stdout+result.stderr)
 
+    def test_follow_up_base_selects_release_qualification_or_pr_base(self):
+        gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')
+        preamble = extract_follow_up_preamble(gate['run'])
+        selected = preamble + 'printf "%s\n" "$follow_up_base" > "$RUNNER_TEMP/selected-base"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            source_validator = write_source_validator_fixture(root)
+            fake_git = root / 'git'
+            fake_git.write_text('#!/bin/sh\ncase "$1" in\n'
+                                '  rev-parse) printf "%s\n" "$CANDIDATE_SHA";;\n'
+                                '  fetch) printf "%s\n" "$4" > "$RUNNER_TEMP/fetched-base";;\n'
+                                '  show) printf "%s\n" "$2" > "$RUNNER_TEMP/source-validator-ref"; cat "$FAKE_SOURCE_VALIDATOR";;\n'
+                                '  *) exit 2;;\nesac\n')
+            fake_git.chmod(0o755)
+            candidate = 'a' * 40
+            qualification = 'd' * 40
+            pr_base = 'b' * 40
+            env = dict(os.environ, PATH=f'{root}{os.pathsep}{os.environ["PATH"]}',
+                       GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA=candidate,
+                       PR_HEAD_SHA=candidate, EVENT_BASE_SHA=pr_base, PR_BASE_SHA='',
+                       QUALIFICATION_BASE_SHA=qualification, GITHUB_EVENT_NAME='pull_request',
+                       GITHUB_BASE_REF='main', GATE='lifecycle', RELEASE_TAG='v0.4.28',
+                       FAKE_SOURCE_VALIDATOR=str(source_validator))
+            promotion = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected], env=env,
+                                        capture_output=True, text=True)
+            self.assertEqual(0, promotion.returncode, promotion.stdout + promotion.stderr)
+            self.assertEqual(qualification, (root / 'selected-base').read_text().strip())
+            self.assertEqual(qualification, (root / 'fetched-base').read_text().strip())
+            self.assertFalse((root / 'source-validator-ref').exists())
+
+            (root / 'selected-base').unlink()
+            (root / 'fetched-base').unlink()
+            pr_env = {**env, 'PR_HEAD_SHA': 'f' * 40, 'PR_BASE_SHA': pr_base,
+                      'QUALIFICATION_BASE_SHA': '', 'GITHUB_BASE_REF': 'feature/native'}
+            ordinary_pr = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected], env=pr_env,
+                                         capture_output=True, text=True)
+            self.assertEqual(0, ordinary_pr.returncode, ordinary_pr.stdout + ordinary_pr.stderr)
+            self.assertEqual(pr_base, (root / 'selected-base').read_text().strip())
+            self.assertEqual(pr_base, (root / 'fetched-base').read_text().strip())
+            self.assertEqual(f'{pr_base}:scripts/pr-runtime-source.py',
+                             (root / 'source-validator-ref').read_text().strip())
+
+            (root / 'selected-base').unlink()
+            (root / 'fetched-base').unlink()
+            invalid_promotion = subprocess.run(
+                ['bash', '-euo', 'pipefail', '-c', selected],
+                env={**env, 'PR_HEAD_SHA': 'f' * 40}, capture_output=True, text=True,
+            )
+            self.assertNotEqual(0, invalid_promotion.returncode)
+            self.assertFalse((root / 'fetched-base').exists())
+            for tag in ('', 'dev', 'v0.4.28 -X main.version=other'):
+                with self.subTest(tag=tag):
+                    failed = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected],
+                                            env={**env, 'RELEASE_TAG': tag}, capture_output=True, text=True)
+                    self.assertNotEqual(0, failed.returncode)
+                    self.assertFalse((root / 'fetched-base').exists())
+
     def test_observability_scope_detects_git_rename_and_delete(self):
         gate = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'runtime_gate')
-        self.assertIn('git diff --no-renames --quiet "$PR_BASE_SHA" "$CANDIDATE_SHA" -- internal/logs/render.go', gate['run'])
+        self.assertIn('git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- internal/logs/render.go', gate['run'])
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             source_validator = write_source_validator_fixture(root)

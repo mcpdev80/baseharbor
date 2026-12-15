@@ -23,6 +23,29 @@ func WithProviderPreferences(m Manifest, preferences []ProviderPreference) Manif
 	return m
 }
 
+// ProviderPreferencesIsNil reports whether the deployment-only preference
+// projection is unset (nil inherits) versus an explicit empty selection. Nil
+// and empty are semantically identical (both mean "automatic"); callers that
+// compare manifests must not distinguish them.
+func (m Manifest) ProviderPreferencesIsNil() bool {
+	return m.providerPreferences == nil
+}
+
+// CanonicalizeProviderPreferences returns a comparison copy in which an
+// explicit automatic selection (empty) equals the inherited default (nil).
+// Non-empty selections and the original manifest remain unchanged.
+func (m Manifest) CanonicalizeProviderPreferences() Manifest {
+	m.providerPreferences = canonicalProviderPreferences(m.providerPreferences)
+	return m
+}
+
+func canonicalProviderPreferences(selection *[]ProviderPreference) *[]ProviderPreference {
+	if selection == nil || len(*selection) == 0 {
+		return nil
+	}
+	return selection
+}
+
 // DesiredProviderPreferencesAt reads intent from the canonical deployment owner,
 // never from portable application source or another Target's registry.
 func DesiredProviderPreferencesAt(root string, m Manifest) ([]ProviderPreference, error) {

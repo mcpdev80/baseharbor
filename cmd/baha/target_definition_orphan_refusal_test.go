@@ -92,7 +92,7 @@ func TestTargetDeleteRefusesWhileCollectableOrphansAttached(t *testing.T) {
 		t.Fatal("remove runtime owner for ownerless orphan", err)
 	}
 	id := seedOrphanDeploymentRecord(t, target.Name)
-	ctx := context.Background()
+	ctx := testOperatorContext(context.Background())
 
 	plan, err := buildTargetDefinitionChangePlan(ctx, target.Name, "")
 	if err == nil {
@@ -105,7 +105,7 @@ func TestTargetDeleteRefusesWhileCollectableOrphansAttached(t *testing.T) {
 	if !strings.Contains(err.Error(), id) {
 		t.Fatalf("orphan refusal did not name the attached record UUID %q: %v", id, err)
 	}
-	if !strings.Contains(err.Error(), "destroy --all") {
+	if !strings.Contains(err.Error(), "baha platform destroy") {
 		t.Fatalf("orphan refusal did not point at the collect path: %v", err)
 	}
 
@@ -134,12 +134,12 @@ func TestTargetDeleteProceedsWithoutOrphans(t *testing.T) {
 	if len(orphans) != 0 {
 		t.Fatalf("clean Target must have no collectable orphans, got %d", len(orphans))
 	}
-	ctx := context.Background()
+	ctx := testOperatorContext(context.Background())
 	plan, err := buildTargetDefinitionChangePlan(ctx, target.Name, "")
 	if err != nil {
 		t.Fatalf("clean Target refused detach: %v", err)
 	}
-	if plan.Scope.Attention != "Achtung" || plan.Scope.ConfirmationsRequired != 2 {
+	if plan.Scope.Attention != "Warning" || plan.Scope.ConfirmationsRequired != 2 {
 		t.Fatal("clean detach did not reach the standard two-stage consent disclosure")
 	}
 }
@@ -154,7 +154,7 @@ func TestTargetDeleteRefusalIsJSONFriendly(t *testing.T) {
 	}
 	_ = os.RemoveAll(filepath.Join(stateRoot, "runtime"))
 	seedOrphanDeploymentRecord(t, target.Name)
-	ctx := context.Background()
+	ctx := testOperatorContext(context.Background())
 	_, err = buildTargetDefinitionChangePlan(ctx, target.Name, "")
 	if err == nil {
 		t.Fatal("expected collectable-orphan refusal")
@@ -163,7 +163,7 @@ func TestTargetDeleteRefusalIsJSONFriendly(t *testing.T) {
 	if classified == nil || classified.Code != machine.ErrorOwnershipAmbiguous {
 		t.Fatalf("refusal is not a typed machine error: %#v", err)
 	}
-	if classified.Next == "" || classified.Remediation != "operator_review" {
+	if classified.Next == "" || classified.Remediation != string(machine.RemediationOperatorReview) {
 		t.Fatalf("refusal missing actionable next/remediation for automation: %#v", classified)
 	}
 }
@@ -245,7 +245,7 @@ func TestTargetDeleteRefusalIgnoresUuidFolderMismatch(t *testing.T) {
 	// not via the collectable-orphan cause — the mismatched record is no longer
 	// advertised as collectable, so the plan falls through to the inventory
 	// check, which still fails closed on the ownerless Target.
-	ctx := context.Background()
+	ctx := testOperatorContext(context.Background())
 	_, err = buildTargetDefinitionChangePlan(ctx, target.Name, "")
 	if err == nil {
 		t.Fatal("detach accepted an ownerless Target with a mismatched record without refusal")
@@ -316,7 +316,7 @@ func TestTargetDeleteRefusalIgnoresBlankIdentity(t *testing.T) {
 
 	// Fail-closed: the detached ownerless Target still refuses, and no record is
 	// advertised as collectable under the collectable-orphan cause.
-	ctx := context.Background()
+	ctx := testOperatorContext(context.Background())
 	_, err = buildTargetDefinitionChangePlan(ctx, target.Name, "")
 	if err == nil {
 		t.Fatal("detach accepted an ownerless Target with a blank-identity record without refusal")
@@ -368,7 +368,7 @@ func seedOwnerlessOrphanWithSource(t *testing.T, target, deploymentID string) st
 
 // TestTargetDeleteHealPathReachesRecordWithOwnerRestored proves the documented
 // recovery prerequisites actually allow the normal (healed) path to reach the
-// record, execute `baha app destroy`, and remove it. This runs the real
+// record, execute `baha app setup destroy`, and remove it. This runs the real
 // app-destroy lifecycle's ownership-verified cleanup + record removal against
 // the Core-owner-restored Target, so the advertised healing path is executed,
 // not merely asserted to be reachable. The Core and source fixtures are
@@ -377,7 +377,7 @@ func TestTargetDeleteHealPathReachesRecordWithOwnerRestored(t *testing.T) {
 	target := configureTestTarget(t) // registers the authoritative Core owner
 
 	// Seed a real deployment record with a real, available source directory via
-	// registerTestDeployment (the same seam `baha app apply` uses). The record
+	// registerTestDeployment (the same seam `baha app up` uses). The record
 	// identity is the shared testDeploymentID with matching directory name, so
 	// it is a genuine collectable orphan (decode-uuid == folder name) whose
 	// source resolves on disk.
@@ -387,7 +387,7 @@ func TestTargetDeleteHealPathReachesRecordWithOwnerRestored(t *testing.T) {
 
 	// The record is loadable once its Core owner is present and its source is
 	// available: this is the documented heal, via ListDeployments (the path
-	// `baha app destroy` exercises).
+	// `baha app setup destroy` exercises).
 	records, err := deployment.ListDeployments(target.Name)
 	if err != nil {
 		t.Fatalf("record not reachable after owner restored: %v", err)
@@ -405,7 +405,7 @@ func TestTargetDeleteHealPathReachesRecordWithOwnerRestored(t *testing.T) {
 	// Execute the app-destroy lifecycle's ownership-verified cleanup + record
 	// removal. removeApplicationState verifies the application state is gone and
 	// then deletes the deployment record (app_destroy_lifecycle.go:570-603) —
-	// exactly the "baha app destroy removes the record after verified
+	// exactly the "baha app setup destroy removes the record after verified
 	// destruction" the recovery text promises. A simple non-secret manifest
 	// needs no live runtime, so no containers or engines are touched.
 	store := application.Store{Root: filepath.Join(t.TempDir(), "apps"), Namespace: target.Name}
@@ -419,7 +419,7 @@ func TestTargetDeleteHealPathReachesRecordWithOwnerRestored(t *testing.T) {
 		},
 		fullReset: true,
 		confirmed: true,
-		term:      cli.NewTerminal(context.Background(), io.Discard, io.Discard),
+		term:      cli.NewTerminal(testOperatorContext(context.Background()), io.Discard, io.Discard),
 	}
 	if err := e.removeApplicationState(); err != nil {
 		t.Fatalf("app-destroy lifecycle did not remove the record: %v", err)
@@ -463,7 +463,7 @@ func TestTargetDeleteHealPathReachesRecordWithOwnerRestored(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(mustStateRoot(t, target.Name), "runtime")); err != nil {
 		t.Fatal("remove runtime owner for ownerless orphan", err)
 	}
-	_, err = buildTargetDefinitionChangePlan(context.Background(), target.Name, "")
+	_, err = buildTargetDefinitionChangePlan(testOperatorContext(context.Background()), target.Name, "")
 	if err == nil {
 		t.Fatal("refusal did not fire for an attached collectable orphan")
 	}
@@ -537,7 +537,7 @@ func TestTargetDefinitionDetachBlocksOnSharedTargetWideLock(t *testing.T) {
 	// lock while the local app lifecycle is held. It must NOT complete, and the
 	// specific orphan-refusal outcome is explicitly NOT the assertion here — that
 	// would let the test pass at the orphan guard instead of the lock.
-	ctx := withAssumeYes(context.Background(), true)
+	ctx := withAssumeYes(testOperatorContext(context.Background()), true)
 	var out bytes.Buffer
 	err = deleteTarget(ctx, []string{target.Name}, &out, &out)
 	if err == nil {
@@ -600,7 +600,7 @@ func TestTargetDefinitionDetachRefusesOwnerlessRecord(t *testing.T) {
 
 	// The production detach path must refuse the collectable orphan, naming the
 	// attached record, and must NOT complete or mutate config/the orphan record.
-	ctx := withAssumeYes(context.Background(), true)
+	ctx := withAssumeYes(testOperatorContext(context.Background()), true)
 	var out bytes.Buffer
 	err = deleteTarget(ctx, []string{target.Name}, &out, &out)
 	if err == nil {

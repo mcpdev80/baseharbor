@@ -149,6 +149,11 @@ func (c *applicationStatusCollection) componentsStopped(ctx context.Context) boo
 }
 
 func (c *applicationStatusCollection) collectManagedServiceChecks(ctx context.Context) {
+	// Probe Perses rule health on every applied management-UI face, independent
+	// of the dashboard probe loop.
+	if c.manifest.Services.ObservabilityManagementUI || c.manifest.Services.Perses {
+		c.collectPersesAlertEvaluatorObservation(ctx)
+	}
 	c.collectObjectStorageCheck(ctx)
 	c.collectTelemetryCheck(ctx)
 	c.collectIdentityCheck(ctx)
@@ -393,6 +398,14 @@ func (c *applicationStatusCollection) collectManagementUICheck(ctx context.Conte
 				detail = devgateway.URLForTarget(c.resolved.Target.Name, host)
 			}
 		}
+		// Perses is configured_unverified by design: BaseHarbor ships no Perses
+		// health probe, so a selected surface is declared configured but never
+		// ready/verified. Render it as a degraded (non-ready) observation that
+		// never reports the contract-forbidden "ready"/"verified" state.
+		if result.Name == "perses" {
+			c.result.AddObservation("management-ui/perses", "unverified", "Perses management surface is configured_unverified: no Perses health probe exists, reachability cannot be asserted")
+			continue
+		}
 		record(result.Name, result.Err, detail)
 	}
 
@@ -472,6 +485,36 @@ func (c *applicationStatusCollection) collectManagementUICheck(ctx context.Conte
 	c.result.AddCheck("management-ui", ready == selected, fmt.Sprintf("%d/%d selected management UI surface(s) reachable", ready, selected))
 }
 
+// persesAlertEvaluatorStateNotConfigured, persesAlertEvaluatorStateConfiguredUnverified,
+// persesAlertEvaluatorReachabilityVerified, persesAlertEvaluatorObservationName
+// and the consumer itself (persesAlertEvaluatorObservation) live in
+// perses_lifecycle.go, where the 'baha app perses status' seam produces its
+// result; app_status_collect.go and the tests share those constants.
+
+// collectPersesAlertEvaluatorObservation is the single consumer of the live
+// Perses rule-health verifier in internal/metrics. It never derives health
+// from the manifest:
+//
+//   - The runtime was never applied (no deployment wires an evaluator) =>
+//     "not_configured", whatever the manifest selects.
+//   - The verifier fails closed with "Perses is not selected" => the alert
+//     evaluator is "not_configured" (the manifest does not select it).
+//   - Any live probe error => "configured_unverified" with its concrete reason.
+//   - A successful live probe => "verified".
+//
+// The observation is added through AddObservation, so it never folds into
+// overall readiness, and no new state holder or manifest field is introduced.
+func (c *applicationStatusCollection) collectPersesAlertEvaluatorObservation(ctx context.Context) {
+	// The same three-state machine the 'baha app perses status' seam applies:
+	// an evaluator is wired only by an applied deployment, so the applied
+	// flag comes from the runtime state this collection already resolved
+	// (c.files is the existing runtime tree; an empty one means the runtime
+	// was never applied on this face).
+	applied, reason := deploymentApplied(c.resolved)
+	check := persesAlertEvaluatorObservation(ctx, c.manifest, applied, reason)
+	c.result.AddObservation(check.Name, check.State, check.Detail)
+}
+
 func (c *applicationStatusCollection) collectSecretsAndBrokerChecks(ctx context.Context) {
 	if !c.manifest.Services.Secrets {
 		return
@@ -495,13 +538,14 @@ func (c *applicationStatusCollection) collectSecretsAndBrokerChecks(ctx context.
 	}
 
 	brokerCtx, brokerCancel := context.WithTimeout(ctx, applicationBrokerStatusTimeout)
-	brokerErr := verifyRuntimeBrokerRunning(brokerCtx, c.compose, c.manifest, c.files)
+	brokerVerification, brokerErr := verifyRuntimeBrokerRunning(brokerCtx, c.compose, c.manifest, c.files)
 	brokerCancel()
 	if brokerErr != nil {
 		c.result.AddCheck("runtime-broker", false, brokerErr.Error())
 		return
 	}
-	c.result.AddCheck("runtime-broker", true, "mTLS identity and app-scoped OpenBao readiness succeeded")
+	check := runtimeBrokerStatusObservation(brokerVerification)
+	c.result.AddObservation(check.Name, check.State, check.Detail)
 }
 
 func (c *applicationStatusCollection) collectRequiredSecretChecks(ctx context.Context, platformFiles bhruntime.Files) {
@@ -607,7 +651,7 @@ func (c *applicationStatusCollection) collectCanonicalDevelopmentCheck(ctx conte
 	}
 	if len(hosts) == 0 {
 		if requiresDeclaredDevelopmentGatewaySurface(c.manifest) {
-			c.result.AddCheck("canonical-development-urls", false, "declared development routes are not installed or have been stopped; run 'baha up' to restore them, then 'baha status' and 'baha doctor'")
+			c.result.AddCheck("canonical-development-urls", false, "declared development routes are not installed or have been stopped; run 'baha app up' to restore them, then 'baha app status' and 'baha app doctor'")
 		}
 		return
 	}

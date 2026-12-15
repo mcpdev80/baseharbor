@@ -68,6 +68,61 @@ func TestPendingProviderOwnersDoNotReplaceAppliedPlacement(t *testing.T) {
 	}
 }
 
+func TestPendingProviderOwnersKeepCanonicalNamedResourceIdentity(t *testing.T) {
+	root := t.TempDir()
+	m := WithSQLInstances(New("demo", "dev", false, false, false), "primary")
+	m = WithCacheInstances(m, "cache-primary")
+	t.Setenv(ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeApplication))
+	t.Setenv(ProviderScopeEnv(capability.ProviderValkey), string(capability.ScopeApplication))
+
+	if err := RetainPendingProviderOwnersAt(root, m); err != nil {
+		t.Fatalf("retain named pending provider owners: %v", err)
+	}
+	registry, err := (capability.RegistryStore{Path: filepath.Join(root, providerRegistryFile)}).Load()
+	if err != nil {
+		t.Fatalf("load pending provider registry: %v", err)
+	}
+	contract, err := PortableContractFromManifest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources, err := ResolveCapabilityResources(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		string(capability.ProviderPostgreSQL) + "/primary":   true,
+		string(capability.ProviderValkey) + "/cache-primary": true,
+	}
+	for _, resource := range resources {
+		key := string(resource.Provider) + "/" + resource.Name
+		if !want[key] {
+			continue
+		}
+		instance, err := referenceProviderInstance(m, resource)
+		if err != nil {
+			t.Fatalf("resolve canonical %s owner: %v", key, err)
+		}
+		found := false
+		for _, retained := range registry.Instances {
+			if retained.ID == instance.ID && reflect.DeepEqual(retained, instance) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("pending registry does not contain the canonical named owner %s (%s)", key, instance.ID)
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 {
+		t.Fatalf("manifest did not resolve expected named provider resources: %v", want)
+	}
+	if len(registry.Instances) != 2 {
+		t.Fatalf("named pending registration created extra or missing owners: %#v", registry.Instances)
+	}
+}
+
 func TestPendingProviderOwnersRejectInvalidResourcesWithoutPartialWrite(t *testing.T) {
 	root := t.TempDir()
 	m := New("demo", "dev", false, false, false)

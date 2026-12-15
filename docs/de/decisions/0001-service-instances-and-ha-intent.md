@@ -129,14 +129,14 @@ Ein Anbieter darf nicht geschlossen werden, wenn er das geforderte Niveau der Ve
 Betreiber sollten unabhängig von der Topologie weiterhin denselben primären Workflow verwenden:
 
 ```text
-baha up
-baha status
-baha doctor
+baha platform local up
+baha platform local status
+baha platform local doctor
 ```
 
 Die CLI kann explizite Setup- oder Migrationsoptionen für die Auswahl eines Verfügbarkeitsmodus freigeben, aber die täglichen Befehle dürfen von den Betreibern nicht verlangen, die zugrunde liegende HA-Implementierung zu verstehen.
 
-`baha status ` und`baha doctor ` muss topologie-bewusst werden: in`high` Sie sollten den effektiven HA-Vertrag validieren und nicht nur melden, dass einzelne Prozesse laufen.
+`baha platform local status ` und`baha platform local doctor ` muss topologie-bewusst werden: in`high` Sie sollten den effektiven HA-Vertrag validieren und nicht nur melden, dass einzelne Prozesse laufen.
 
 Beispiele für zukünftige HA-aware Diagnosen sind:
 

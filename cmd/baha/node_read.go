@@ -26,7 +26,7 @@ func nodeList(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return err
 	}
 	if len(filtered) != 0 {
-		return usageError("baha node list does not accept positional arguments", "Use --json for structured output.")
+		return usageError("baha platform node list does not accept positional arguments", "Use --json for structured output.")
 	}
 	cfg, err := deployment.LoadConfig()
 	if err != nil {
@@ -84,7 +84,7 @@ func nodeStatus(ctx context.Context, args []string, out, errOut io.Writer) error
 		return err
 	}
 	if len(filtered) != 1 {
-		return usageError("baha node status requires TARGET", "Run 'baha node list' to choose a configured remote Target.")
+		return usageError("baha platform node status requires TARGET", "Run 'baha platform node list' to choose a configured remote Target.")
 	}
 	record, err := loadNodeRecord(filtered[0])
 	if err != nil {
@@ -122,7 +122,7 @@ func nodeStatus(ctx context.Context, args []string, out, errOut io.Writer) error
 func requestNodeLifecycle(ctx context.Context, record nodeRecord, path string) (nodeStatusResult, error) {
 	session, err := operatorauth.LoadSession(record.CoreTarget, record.Environment)
 	if err != nil || !session.ValidAt(time.Now()) {
-		return nodeStatusResult{}, machine.NewError(machine.ErrorAuthenticationFailed, "node lifecycle requires a valid Core operator session", "Run 'baha login' for the Core Target/environment and retry.", false)
+		return nodeStatusResult{}, machine.NewAuthenticationDenied("node lifecycle requires a valid Core operator session")
 	}
 	client, err := nodeHTTPSClient(record.CAFile)
 	if err != nil {

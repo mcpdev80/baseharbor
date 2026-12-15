@@ -652,6 +652,60 @@ func TestAppEditCommandReview918SpaceAndEnterBytesAreDistinct(t *testing.T) {
 	}
 }
 
+// TestReview918SpaceToggleAcknowledgesOnScreen confirms the needs screen echoes
+// a one-line status for a space toggle so the operator sees the new selected
+// state, for both the select and deselect direction.
+func TestReview918SpaceToggleAcknowledgesOnScreen(t *testing.T) {
+	req := capability.Requirement{Kind: capability.SQL, Name: "primary"}
+	loaded := appEditTestLoaded(t, "dev", []capability.Requirement{req}, nil)
+	manifest := mustAppEditManifest(t, loaded)
+	plan := application.ProviderImpactPlan{Version: application.ProviderImpactVersion, Target: "dev", Revision: "r", PlanID: "p", Complete: true}
+	build := func() appEditSession {
+		controller, err := newAppWizardController(context.Background(), appWizardInput{
+			Manifest: manifest, Snapshot: application.ResolutionSnapshot{Target: "dev", Registry: capability.NewRegistry()},
+			Selection: appCapabilitySelectionInput{Current: []capability.Requirement{req}}, TTY: true,
+			Refresh: func(context.Context, appWizardDecision) (*GuidedReadContext, *application.ProviderImpactPlan, error) {
+				view := &GuidedReadContext{ApplicationID: manifest.ApplicationID, Target: "dev", Footprint: application.Footprint{Version: application.FootprintVersion, Target: "dev"}}
+				copyPlan := plan
+				return view, &copyPlan, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return appEditSession{Loaded: loaded, Controller: controller}
+	}
+
+	// SQL is a detected/selected suggestion initially, so the first space
+	// deselects it and must be acknowledged on screen.
+	var output strings.Builder
+	_, _ = driveAppEditWizard(context.Background(), build(), bufioReader(" \n\nyes\n"), &output)
+	if !strings.Contains(output.String(), "database.sql deselected") {
+		t.Fatalf("space deselect was not acknowledged on screen: %q", output.String())
+	}
+
+	// A fresh session without the need starts unselected; the first space
+	// selects it and must be acknowledged on screen.
+	freshLoaded := appEditTestLoaded(t, "dev", nil, nil)
+	freshManifest := mustAppEditManifest(t, freshLoaded)
+	fresh, err := newAppWizardController(context.Background(), appWizardInput{
+		Manifest: freshManifest, Snapshot: application.ResolutionSnapshot{Target: "dev", Registry: capability.NewRegistry()},
+		Selection: appCapabilitySelectionInput{Current: []capability.Requirement{}}, TTY: true,
+		Refresh: func(context.Context, appWizardDecision) (*GuidedReadContext, *application.ProviderImpactPlan, error) {
+			view := &GuidedReadContext{ApplicationID: freshManifest.ApplicationID, Target: "dev", Footprint: application.Footprint{Version: application.FootprintVersion, Target: "dev"}}
+			copyPlan := plan
+			return view, &copyPlan, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var freshOutput strings.Builder
+	_, _ = driveAppEditWizard(context.Background(), appEditSession{Loaded: freshLoaded, Controller: fresh}, bufioReader(" \n\nyes\n"), &freshOutput)
+	if !strings.Contains(freshOutput.String(), "database.sql selected") {
+		t.Fatalf("space select was not acknowledged on screen: %q", freshOutput.String())
+	}
+}
 func TestAppEditDriverReportsPreviewRefreshFailure(t *testing.T) {
 	req := capability.Requirement{Kind: capability.SQL, Name: "primary"}
 	loaded := appEditTestLoaded(t, "dev", []capability.Requirement{req}, nil)
@@ -1194,7 +1248,7 @@ func TestAppEditCommandCompleteProviderEditRunsRealLifecycle(t *testing.T) {
 	} else {
 		t.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
 	}
-	target := configureTestTarget(t)
+	target := configureIsolatedTestTarget(t)
 	cfg, err := deployment.LoadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -1234,11 +1288,12 @@ func TestAppEditCommandCompleteProviderEditRunsRealLifecycle(t *testing.T) {
 	// Establish the real previous workload-only deployment. Its retained
 	// canonical native definition and exact runtime inventory must prove
 	// absence of a SQL provider before the confirmed Edit creates one.
-	setupCtx, setupCancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	setupCtx, setupCancel := context.WithTimeout(testOperatorContext(context.Background()), 3*time.Minute)
 	defer setupCancel()
 	// The repository apply binds the candidate on explicit operator confirmation:
 	// show the canonical confirm hash and require --confirm-candidate with it.
-	confirmCtx := withConfirmCandidateForSetup(setupCtx, target, m.Name, root)
+	confirmCtx := withMemoryPreflightOverride(setupCtx, true)
+	confirmCtx = withConfirmCandidateForSetup(confirmCtx, target, m.Name, root)
 	if err := executeApplicationApplyLifecycle(confirmCtx, application.DefaultStore(), []string{m.Name}, io.Discard, io.Discard); err != nil {
 		t.Fatalf("baseline workload-only lifecycle failed: %v", err)
 	}
@@ -1332,7 +1387,9 @@ func TestAppEditCommandCompleteProviderEditRunsRealLifecycle(t *testing.T) {
 	// the Edit lifecycle reuses the same apply choke point, so carry the canonical
 	// confirm digest for the repository candidate this Edit will bind. Without it
 	// the confirmed Edit fails closed at the candidate consent choke point.
-	editConfirmCtx := withConfirmCandidateForSetup(context.Background(), target, m.Name, root)
+	editConfirmCtx := testOperatorContext(context.Background())
+	editConfirmCtx = withMemoryPreflightOverride(editConfirmCtx, true)
+	editConfirmCtx = withConfirmCandidateForSetup(editConfirmCtx, target, m.Name, root)
 	ctx, cancel := context.WithTimeout(editConfirmCtx, 4*time.Minute)
 	defer cancel()
 	// The confirmed Edit binds the repository candidate on explicit operator

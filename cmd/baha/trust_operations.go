@@ -38,7 +38,7 @@ func inspectManagedTrust(ctx context.Context) (managedTrustResult, error) {
 		if err != nil {
 			return managedTrustResult{}, err
 		}
-		return managedTrustResult{CoreState: state, Anchors: anchors, Next: "Use baha target list to select a Core, or baha up to initialize it. Retained owned anchors can be reviewed with baha trust uninstall."}, nil
+		return managedTrustResult{CoreState: state, Anchors: anchors, Next: "Use baha target list to select a Core, or baha platform local up to initialize it. Retained owned anchors can be reviewed with baha system trust uninstall."}, nil
 	}
 	bundle, managed, err := currentManagedTrustBundle(ctx)
 	if err != nil {
@@ -156,7 +156,7 @@ func managedTrustCoreState(ctx context.Context) (string, error) {
 		return "installed", nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return "", errors.New("Core runtime state is unreadable; run baha doctor --verbose")
+		return "", errors.New("Core runtime state is unreadable; run baha platform local doctor --verbose")
 	}
 	// Missing one file in a retained runtime is an incomplete installation.
 	for _, name := range []string{"compose.yaml", "runtime.env", "topology.json"} {
@@ -165,7 +165,7 @@ func managedTrustCoreState(ctx context.Context) (string, error) {
 			return "incomplete", nil
 		}
 		if !errors.Is(statErr, os.ErrNotExist) {
-			return "", errors.New("Core runtime state is unreadable; run baha doctor --verbose")
+			return "", errors.New("Core runtime state is unreadable; run baha platform local doctor --verbose")
 		}
 	}
 	return "not_installed", nil

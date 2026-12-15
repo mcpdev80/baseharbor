@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	"github.com/mcpdev80/baseharbor/internal/preflight"
@@ -19,13 +21,19 @@ import (
 )
 
 func appDownCommand(store application.Store) *cli.Command {
-	command := appStopCommand(store)
+	stopCommand := appStopCommand(store)
+	command := stopCommand
 	command.Name = "down"
 	command.Usage = "baha app down [NAME] [--yes]"
-	run := command.Run
+	stopRun := stopCommand.Run
 	command.Run = func(ctx context.Context, args []string, out, errOut io.Writer) error {
+		// 0428-060 r2: 'down' and 'stop' share ONE route and ONE seam. The
+		// down mode is marked BEFORE the stop seam runs, so the seam sees it,
+		// and the shared stop closure keeps its own stop-mode marker. stopRun
+		// is the exact closure appStopCommand installed (captured before the
+		// reassignment above) so this wrapper cannot recurse.
 		ctx = context.WithValue(ctx, applicationDownModeKey{}, true)
-		return run(ctx, args, out, errOut)
+		return stopRun(ctx, args, out, errOut)
 	}
 	return command
 }
@@ -43,15 +51,85 @@ func isApplicationDownMode(ctx context.Context) bool {
 	return down
 }
 
+// downRequiresConfirmedConsent (0428-060) is the single consent seam the
+// down/stop lifecycle gates on, called from the shared stop/down command
+// route. An invocation without the explicit --yes confirmation makes no
+// runtime change; the mutation beneath this seam keeps its own consequence
+// plan acknowledgement. The route-level regression (0428-060 r2) runs the
+// registered command through this seam in both directions.
+func downRequiresConfirmedConsent(_ context.Context, args []string) bool {
+	if !containsExactArgument(args, "--yes") {
+		return false
+	}
+	// --yes must be the command's OWN confirmation, not the bare VALUE of the
+	// --uuid selector pair (parseDestroyArgs consumes the pair; the split
+	// list leaves the value behind): the same discrimination destroy applies
+	// in its executor (app_lifecycle.go, executeApplicationDestroyLifecycle).
+	for i, arg := range args {
+		if (arg == "--uuid" && i+1 < len(args) && args[i+1] == "--yes") || strings.HasPrefix(arg, "--uuid=") {
+			return false
+		}
+	}
+	return true
+}
+
+// stopUsageValid is the pre-seam option-grammar check of the shared
+// down/stop route (0428-060). Unknown options are usage errors (exit 2)
+// even without --yes, the same contract destroy's parser enforces, so a
+// mistyped invocation can never look like a successful refusal. Output
+// options (--json, -o/--output, --quiet) are grammar-checked here rather
+// than by parseDestroyArgs, which does not know them; the executor
+// revalidates the rest beneath the seam unchanged.
+//
+// The consent gate composes with this check so that removing the
+// downRequiresConfirmedConsent call — the route's only gate — is proven
+// fatal by the (a)-direction route regression in
+// app_lifecycle_down_route_0428_060_test.go.
+func firstUnknownStopOption(args []string) string {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--yes" || arg == "--json" || arg == "--quiet":
+		case arg == "--uuid" || arg == "-e" || arg == "--environment" || arg == "-o" || arg == "--output":
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+			}
+		case strings.HasPrefix(arg, "--uuid=") || strings.HasPrefix(arg, "--environment=") ||
+			strings.HasPrefix(arg, "--output=") || (strings.HasPrefix(arg, "-o") && len(arg) > 2):
+		case strings.HasPrefix(arg, "-"):
+			return arg
+		}
+	}
+	return ""
+}
+
 func appStopCommand(store application.Store) *cli.Command {
 	command := appDestroyCommand(store)
 	run := command.Run
 	command.Name = "stop"
 	command.Summary = "Stop application runtimes while preserving data for reactivation"
-	command.Usage = "baha app stop [NAME] [--yes]"
-	command.Long = "Stops the owned workload and provider runtime, releases its active provider references, and retains persistent data, credentials, recovery material and the deployment owner so 'baha app apply' can reactivate it. Pass --yes to execute; the current provider consequence plan still requires its own acknowledgement. Use 'baha app destroy' to permanently delete app-owned data."
+	command.Usage = "baha app down [NAME] [--yes]"
+	command.Long = "Stops the owned workload and provider runtime, releases its active provider references, and retains persistent data, credentials, recovery material and the deployment owner so 'baha app up' can reactivate it. Pass --yes to execute; the current provider consequence plan still requires its own acknowledgement. Use 'baha app setup destroy' to permanently delete app-owned data."
 	command.Run = func(ctx context.Context, args []string, out, errOut io.Writer) error {
 		ctx = context.WithValue(ctx, applicationStopModeKey{}, true)
+		// 0428-060 down-convergence: 'app down' and 'app stop' share exactly
+		// this one route. The down/stop retirement mutates runtime state only
+		// under the explicit --yes confirmation, gated by the single
+		// downRequiresConfirmedConsent seam before ANY resolution, preflight
+		// or mutation. Unknown options fail the grammar check first (usage
+		// error, exit 2), so a mistyped invocation can never look like a
+		// successful refusal. The --yes scan is selector-aware (the --uuid
+		// value is not a confirmation), exactly the discrimination destroy
+		// applies in its executor. The --json form keeps its executor-routed
+		// plan behaviour verbatim. The consequence plan beneath the seam
+		// still requires its own acknowledgement.
+		if unknown := firstUnknownStopOption(args); unknown != "" {
+			return usageError("unknown option "+firstUnknownStopOption(args), "Run 'baha app "+command.Name+" --help' for available options.")
+		}
+		if !downRequiresConfirmedConsent(ctx, args) && !requestsJSONOutput(args) {
+			fmt.Fprintln(out, "No changes were made. Re-run with --yes to stop the owned application runtime while retaining its data.")
+			return nil
+		}
 		return run(ctx, args, out, errOut)
 	}
 	return command
@@ -112,7 +190,6 @@ func executeApplicationStop(ctx context.Context, resolved resolvedApplication, o
 	if !ok {
 		return errors.New("application down preflight failed")
 	}
-
 	if err := suspendConnectivityForManifest(ctx, compose, resolved); err != nil {
 		return fmt.Errorf("suspend cross-application connectivity: %w", err)
 	}
@@ -213,8 +290,8 @@ func appDestroyCommand(store application.Store) *cli.Command {
 		// unambiguous identity on a registry poisoned by two records claiming
 		// one application_id, and the conflict message advertises exactly this
 		// shape as the repair.
-		Usage: "baha app destroy [NAME] [--uuid DEPLOYMENT-ID] [--yes]",
-		Long:  "Permanently removes the application, its BaseHarbor-owned runtime resources, application data, credentials, recovery state and deployment registration. Exclusively app-owned Compose data volumes are removed too. Shared, foreign or ambiguously owned resources are preserved and reported. Use 'baha app stop' to stop runtime services while preserving data. Provider changes and permanent data deletion require explicit approval of the current plan.",
+		Usage: "baha app setup destroy [NAME] [--uuid DEPLOYMENT-ID] [--yes]",
+		Long:  "Permanently removes the application, its BaseHarbor-owned runtime resources, application data, credentials, recovery state and deployment registration. Exclusively app-owned Compose data volumes are removed too. Shared, foreign or ambiguously owned resources are preserved and reported. Use 'baha app down' to stop runtime services while preserving data. Provider changes and permanent data deletion require explicit approval of the current plan.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			ctx = withApplicationInput(ctx, runtimeInput)
 			target, err := effectiveTarget(ctx)
@@ -310,7 +387,7 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 			if plan.Providers.Impact == nil {
 				return runtimeMutationOwnerError()
 			}
-			if _, err := recordPendingApplicationRuntimeRetirement(execution.resolved, *plan.Providers.Impact); err != nil {
+			if _, err := recordPendingApplicationRuntimeRetirementWithIntent(execution.resolved, *plan.Providers.Impact, intent); err != nil {
 				return err
 			}
 		}
@@ -333,11 +410,21 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	}
 	// destroy takes priority over concurrent up/apply so it cannot be starved
 	// by a continuous stream of writers on the same target.
-	unlock, err := lockApplicationTargetLifecycle(execution.resolved, true)
+	unlock, err := lockApplicationDestroyLifecycle(execution.resolved, execution.fullReset)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	if execution.fullReset {
+		completed, err := applicationDestroyAuditCompletesNoRecord(ctx, execution)
+		if err != nil {
+			return err
+		}
+		if completed {
+			fmt.Fprintln(out, "Application already destroyed. No changes were made.")
+			return nil
+		}
+	}
 	if !execution.fullReset {
 		return execution.retireRuntimePreservingData(ctx, out)
 	}
@@ -357,7 +444,18 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 		if err := execution.removeApplicationState(); err != nil {
 			return err
 		}
-		return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "never delivered; local state removed", "never-deployed application and its BaseHarbor registration were permanently removed")
+		if err := recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "never delivered; local state removed", "never-deployed application and its BaseHarbor registration were permanently removed"); err != nil {
+			return err
+		}
+		// The never-delivered proof is an ownership witness until both the
+		// full-reset cleanup and its durable success audit have completed. This
+		// branch holds the Target-wide lifecycle lock because no deployment
+		// record exists, so another registration cannot race this exact proof.
+		if err := deployment.ConsumeNeverDeliveredProof(execution.resolved.DeploymentIdentity); err != nil {
+			return fmt.Errorf("application was fully reset but never-delivered proof cleanup failed: %w", err)
+		}
+		removeEmptyNeverDeliveredDir(execution.resolved.TargetStateRoot, execution.resolved.DeploymentIdentity.ApplicationID)
+		return nil
 	}
 	initialPlan, err := buildApplicationDestructionPlan(ctx, execution.resolved, true)
 	if err != nil {
@@ -402,6 +500,15 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	if err := execution.assertSelectionResolvedIdentity(); err != nil {
 		return err
 	}
+	if !execution.incompleteInventory {
+		// Plan and preflight are read-only. Repeat the ownership proof only
+		// after exact destruction consent, while the target lifecycle lock is
+		// held, then reclaim verified never-realized owners under the registry
+		// store lock before any runtime or provider cleanup begins.
+		if err := reconcileRetainedApplicationProviderOwnership(ctx, execution.resolved, true); err != nil {
+			return err
+		}
+	}
 	if err := execution.cleanupDevelopmentCanonicalRoutes(ctx); err != nil {
 		return err
 	}
@@ -421,6 +528,28 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	if err := execution.removeApplicationState(); err != nil {
 		return err
 	}
+	if !execution.incompleteInventory && retireProviders {
+		registryPath := filepath.Join(execution.resolved.TargetStateRoot, "provider-registry.json")
+		if _, registryErr := loadRequiredProviderRegistry(registryPath); registryErr == nil {
+			return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "full cleanup verified", "all selected application runtime and provider resources removed; application state and deployment registration removed")
+		} else if !errors.Is(registryErr, os.ErrNotExist) {
+			return fmt.Errorf("verify application cleanup receipt: %w", registryErr)
+		}
+		// A missing registry does not retroactively fail the completed destroy,
+		// but it cannot authorize a later no-op receipt either.
+		return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
+	}
+	if !execution.incompleteInventory || destructionPlan.unmaterializedApplyFallback {
+		absent, verifyErr := applicationDestroyCurrentOwnersAbsent(ctx, execution.resolved)
+		if verifyErr != nil && !errors.Is(verifyErr, os.ErrNotExist) {
+			if !execution.incompleteInventory {
+				return fmt.Errorf("verify application cleanup receipt: %w", verifyErr)
+			}
+		}
+		if verifyErr == nil && absent {
+			return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", applicationDestroyReceiptVerification, applicationDestroyReceiptDetail)
+		}
+	}
 	return recordApplicationAudit(ctx, execution.resolved, "destroy", "success", "ownership verified", "BaseHarbor-owned application runtime resources and state removed")
 }
 
@@ -439,21 +568,38 @@ func parseDestroyArgs(args []string) (string, bool, bool, error) {
 		switch {
 		case arg == "--yes":
 			confirmed = true
-		case arg == "--full-reset":
-			fullReset = true
 		case arg == "--uuid":
 			i++
 		case strings.HasPrefix(arg, "--uuid="):
 		case strings.HasPrefix(arg, "-"):
-			return "", false, false, usageError("unknown option "+arg, "Run 'baha app destroy --help' for available options.")
+			return "", false, false, usageError("unknown option "+arg, "Run 'baha app setup destroy --help' for available options.")
 		default:
 			if name != "" {
-				return "", false, false, usageError("baha app destroy accepts at most one NAME", "Inside an application repository omit NAME.")
+				return "", false, false, usageError("baha app setup destroy accepts at most one NAME", "Inside an application repository omit NAME.")
 			}
 			name = arg
 		}
 	}
 	return name, confirmed, fullReset, nil
+}
+
+// removeEmptyNeverDeliveredDir uses the already resolved, proof-validated
+// owner path. It removes only the directory after ConsumeNeverDeliveredProof
+// has removed that owner's proof file.
+func removeEmptyNeverDeliveredDir(targetStateRoot, applicationID string) {
+	if targetStateRoot == "" || applicationID == "" {
+		return
+	}
+	dir := filepath.Join(targetStateRoot, "never-delivered", applicationID)
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		return
+	}
+	_ = os.Remove(dir)
 }
 
 func openBaoDestroyScopeRequired(state openbao.State) (bool, error) {

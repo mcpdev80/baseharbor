@@ -76,6 +76,8 @@ jobs:
     env:
       BASEHARBOR_TEST_RUNTIME: ${{ matrix.runtime }}
       BASEHARBOR_CI_RUNTIME_INTEGRATION: "1"
+      BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE: application
+      BASEHARBOR_PROVIDER_VALKEY_SCOPE: application
     steps:
       - name: Checkout proof workflow
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -754,6 +756,9 @@ jobs:
         timeout-minutes: 5
         run: bash scripts/ci-core-rootless-runtime.sh
 
+      - name: Install verified ORAS for recovery bootstrap
+        run: bash scripts/ci-install-oras.sh
+
       - name: Build and verify exact source runtime image
         shell: bash
         run: |
@@ -771,7 +776,7 @@ jobs:
           go version -m "$build/baha" | tee "$out/binary-build.txt"
           grep -Eq '^[[:space:]]*build[[:space:]]+CGO_ENABLED=0$' "$out/binary-build.txt"
           sha256sum "$build/baha" | tee "$out/host-binary.sha256"
-          "$build/baha" version --json > "$out/host-version.json"
+          "$build/baha" system version --json > "$out/host-version.json"
           cp deploy/control-plane/Dockerfile.binary "$build/Dockerfile"
           sha256sum "$build/Dockerfile" > "$out/runtime-dockerfile.sha256"
           podman build --pull --label "org.opencontainers.image.revision=$source_sha" \
@@ -783,7 +788,7 @@ jobs:
             | tee "$out/runtime-image-revision.txt"
           podman run --rm --network none --entrypoint sha256sum "$image" /usr/local/bin/baha \
             | tee "$out/image-binary.sha256"
-          podman run --rm --network none "$image" version --json > "$out/image-version.json"
+          podman run --rm --network none "$image" system version --json > "$out/image-version.json"
           python3 - <<'PYTHON'
           import json, os, re
           from pathlib import Path
@@ -819,6 +824,9 @@ jobs:
           PYTHON
           printf 'BASEHARBOR_RUNTIME_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
 
+      - name: Publish the verified recovery runtime to the local registry
+        run: bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" localhost:5000/baseharbor-runtime:podman-backup-recovery
+
       - name: Application backup and restore on Podman
         env:
           BASEHARBOR_APP_BACKUP_ACCEPTANCE: "true"
@@ -831,9 +839,7 @@ jobs:
           podman version | tee "$out/runtime-version.txt"
           podman info --format '{{.Host.Security.Rootless}}' | tee "$out/rootless.txt"
           test "$(cat "$out/rootless.txt")" = true
-          "$RUNNER_TEMP/podman-backup-runtime-build/baha" target create podman-backup-restore \
-            --provider podman --access podman-backup-restore \
-            --reference local --default
+          # The Go fixture creates its own isolated Podman target.
           go test ./cmd/baha -run '^TestAppBackupRestoreCLIRealDisasterRecovery$' \
             -count=1 -json -timeout 30m 2>&1 | tee "$out/tests.jsonl"
           python3 - <<'PYTHON'
@@ -850,6 +856,10 @@ jobs:
                              and event.get('Action') == 'pass' for event in events)):
               raise SystemExit('Native Podman backup/recovery requires an executed test PASS and package PASS; missing, skipped or failed tests block.')
           PYTHON
+
+      - name: Clean the local recovery registry
+        if: always()
+        run: bash scripts/ci-local-oci-registry.sh cleanup
 
   core_bootstrap:
     if: ${{ github.event_name == 'push' && (startsWith(github.ref_name, 'runtime-validation/ha/core-bootstrap/') || (github.ref_name == 'work/v0.4.25-contract-minimal-core' && contains(github.event.head_commit.message, '[management-union-runtime]'))) }}

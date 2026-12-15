@@ -74,7 +74,7 @@ func (m tuiModel) loadRemoteCoreStatus(target deployment.ResolvedTarget) tuiStat
 		checks = append(checks, health.Check{Name: check.Name, OK: check.Ready, Message: check.Message})
 	}
 	if !doctor.Ready {
-		checks = append(checks, health.Check{Name: "Remote Core readiness", OK: false, Message: "Core reports not ready; run baha doctor --verbose"})
+		checks = append(checks, health.Check{Name: "Remote Core readiness", OK: false, Message: "Core reports not ready; run baha platform remote doctor --verbose"})
 	}
 	msg.coreDoctor = renderCoreTUIDoctor(checks)
 	return msg

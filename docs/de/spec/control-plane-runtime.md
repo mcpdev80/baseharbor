@@ -1,10 +1,10 @@
 # Laufzeit des Control Planes
 
-BaseHarbor stellt seine geschützte Steuerungs-Plane API durch die `baha serve` Prozess. Der Server ist bewusst von Anwendungsserviceprotokollen getrennt: PostgreSQL, Valkey, OpenBao und zukünftige S3-kompatible Dienste bleiben über ihre nativen Schnittstellen direkt konsumierbar.
+BaseHarbor stellt seine geschützte Steuerungs-Plane API durch die `baha platform local serve` Prozess. Der Server ist bewusst von Anwendungsserviceprotokollen getrennt: PostgreSQL, Valkey, OpenBao und zukünftige S3-kompatible Dienste bleiben über ihre nativen Schnittstellen direkt konsumierbar.
 
 ## Gründungsvertrag
 
-`baha serve` Fehler, die vor dem Öffnen des Hörers geschlossen werden, es sei denn, alle erforderlichen Laufzeitabhängigkeiten können konstruiert werden:
+`baha platform local serve` Fehler, die vor dem Öffnen des Hörers geschlossen werden, es sei denn, alle erforderlichen Laufzeitabhängigkeiten können konstruiert werden:
 
 - die Steuerebene PostgreSQL DSN ist konfiguriert und erreichbar
 - der konfigurierte OIDC-Emittent ist HTTPS und Entdeckung gelingt
@@ -69,23 +69,23 @@ andere Rechner.
 
 Für einen ausdrücklich freigegebenen LAN-Zugriff:
 
-1. Mit `baha dev domain DOMAIN` einen auf beiden Rechnern auflösbaren
+1. Mit `baha system domain DOMAIN` einen auf beiden Rechnern auflösbaren
    Ziel-Domainnamen konfigurieren. Insbesondere muss `auth.DOMAIN` von
    beiden Rechnern auf den Core-Host zeigen.
 2. `BASEHARBOR_DEV_GATEWAY_BIND_ADDRESS` beim Aufruf
-   `baha login --init-tenant` und bei späteren Gateway-Reconciles auf die
+   `baha access tenant init` und bei späteren Gateway-Reconciles auf die
    konkrete, nicht lokale IPv4-Adresse des Core-Hosts setzen. Ein leerer
    Wert behält den bisherigen Loopback-Standard. Wildcard-Binds sind
    verboten.
 3. Die echte verwaltete Core-CA über die vorgesehenen Operator- und
    Verbindungsprofile verifizieren. Keine TLS-Prüfung abschalten.
-4. `baha serve` mit vorbereiteten, CA-signierten API- und Connector-
+4. `baha platform local serve` mit vorbereiteten, CA-signierten API- und Connector-
    Zertifikaten und korrekten SAN-Einträgen starten. Erst danach erstellt
    `node add` das Enrollment auf Basis der verifizierten
    `node-authority-profile.json`.
 
-`baha serve` verifiziert den Operator-OIDC-Issuer über dieselbe verwaltete
-Trust-Auflösung wie `baha login`: zuerst ein explizites
+`baha platform local serve` verifiziert den Operator-OIDC-Issuer über dieselbe verwaltete
+Trust-Auflösung wie `baha access login`: zuerst ein explizites
 `BASEHARBOR_OPERATOR_OIDC_CA_FILE` (fehlend oder kein Zertifikat bricht ab),
 dann die verwaltete CA, die der Bootstrap für den owned Core-Target geschrieben
 hat, danach den zustandsweiten Standardpfad. Die verwaltete CA wird dem
@@ -95,7 +95,7 @@ nicht erforderlich und die Prüfung wird nie abgeschwächt.
 Das Gateway-Zertifikat stammt aus der bereits vorhandenen verwalteten
 OpenBao-Service-PKI. Die API- und Connector-Zertifikate werden normalerweise getrennt
 bereitgestellt. Für eine ausdrücklich verwaltete LAN-Einrichtung kann
-`baha serve` mit `BASEHARBOR_MANAGED_CORE_TLS=true` sowie
+`baha platform local serve` mit `BASEHARBOR_MANAGED_CORE_TLS=true` sowie
 `BASEHARBOR_API_PUBLIC_URL`, `BASEHARBOR_CONNECTOR_PUBLIC_ADDRESS` und
 passenden `BASEHARBOR_API_LISTEN_ADDR`- und
 `BASEHARBOR_CONNECTOR_LISTEN_ADDR`-Werten beide Zertifikate aus der
@@ -114,10 +114,13 @@ Operator-, Tenant- oder Node-Rechte.
 Diese Laufzeit verbraucht ein bereits vorbereitetes Zertifikat/Schlüsselpaar. Zertifikatsausgabe, ACME, interne PKI, BYOC Entdeckung, Kettenbau und Erneuerung gehören zum dedizierten Zertifikatsmanagement-Meilenstein und werden hier absichtlich nicht umgesetzt.
 
 Der Server benötigt TLS und verwendet TLS 1.2 oder neuer. Ein fehlendes oder ungültiges Zertifikat/Schlüsselpaar verhindert das Starten.
+Die Maschinen-API verweigert den Start zusätzlich, wenn dem Ausführungsjournal kein
+dauerhaftes Operationsverzeichnis gesetzt ist. Das geprüfte Startverhalten
+dokumentiert das [Core-Bediene-API-Runbook](../how-to/operator-api.md).
 
 ## Herunterfahren
 
-Die wichtigsten `baha` Prozess wandelt SIGINT und SIGTERM in Kontextstornierung um.`baha serve` führt dann eine begrenzte anmutige HTTP-Abschaltung vor dem Schließen seines PostgreSQL-Pools durch.
+Die wichtigsten `baha` Prozess wandelt SIGINT und SIGTERM in Kontextstornierung um.`baha platform local serve` führt dann eine begrenzte anmutige HTTP-Abschaltung vor dem Schließen seines PostgreSQL-Pools durch.
 
 ## Zuständigkeitsgrenze (Server vs. lokale Ausführung)
 

@@ -64,11 +64,11 @@ func mapApplicationWorkspace(ctx context.Context, manifestArg, source, checkout 
 		}
 		repository := strings.TrimSpace(workspaceGitValue(ctx, checkout, "config", "--get", "remote.origin.url"))
 		if repository == "" {
-			return workspaceMutationResult{}, usageError("cannot bootstrap workspace source without a stable Git origin", "Configure remote.origin.url, or run 'baha app workspace init --source ID=REPOSITORY --component COMPONENT=ID' explicitly.")
+			return workspaceMutationResult{}, usageError("cannot bootstrap workspace source without a stable Git origin", "Configure remote.origin.url, or run 'baha app source init --source ID=REPOSITORY --component COMPONENT=ID' explicitly.")
 		}
 		components := application.WorkloadComponentNames(manifest)
 		if len(components) != 1 {
-			return workspaceMutationResult{}, usageError("cannot infer the first workspace component", "Run 'baha app workspace init --source ID=REPOSITORY --component COMPONENT=ID' explicitly for zero- or multi-component applications.")
+			return workspaceMutationResult{}, usageError("cannot infer the first workspace component", "Run 'baha app source init --source ID=REPOSITORY --component COMPONENT=ID' explicitly for zero- or multi-component applications.")
 		}
 		model = development.SourceModel{
 			SchemaVersion: development.SourceModelVersion,
@@ -89,15 +89,18 @@ func mapApplicationWorkspace(ctx context.Context, manifestArg, source, checkout 
 	found := false
 	for _, source := range model.Sources {
 		if source.ID == sourceID {
-			if source.Type != development.SourceRepository {
-				return workspaceMutationResult{}, usageError("OCI sources do not have local workspace mappings", "Map only repository sources.")
+			// Local directory sources are portable-path-first; map records a
+			// developer-local override the same way repository checkouts do
+			// (card 0428-059). OCI sources have no local mapping.
+			if source.Type == development.SourceOCI {
+				return workspaceMutationResult{}, usageError("OCI sources do not have local workspace mappings", "Map repository sources and local Git directories.")
 			}
 			found = true
 			break
 		}
 	}
 	if !found {
-		return workspaceMutationResult{}, usageError("unknown source "+sourceID, "Run 'baha app workspace show' to inspect source identities.")
+		return workspaceMutationResult{}, usageError("unknown source "+sourceID, "Run 'baha app source list' to inspect source identities.")
 	}
 	mapping, _, err := development.LoadWorkspaceMapping(manifestPath, manifest.Name)
 	if os.IsNotExist(err) {
@@ -129,4 +132,15 @@ func mapApplicationWorkspace(ctx context.Context, manifestArg, source, checkout 
 		return workspaceMutationResult{}, err
 	}
 	return workspaceMutationResult{SchemaVersion: machine.ContractVersion, MappingPath: path, SourceModelPath: sourceModelPath}, nil
+}
+
+// localSourceWithoutOverride reports whether a local directory source still
+// has no developer-local mapping override (portable path owns it alone).
+func localSourceWithoutOverride(model development.SourceModel, mapping development.WorkspaceMapping, sourceID string) bool {
+	for _, source := range model.Sources {
+		if source.ID == sourceID && source.Type == development.SourceLocal {
+			return strings.TrimSpace(mapping.Sources[sourceID]) == ""
+		}
+	}
+	return false
 }

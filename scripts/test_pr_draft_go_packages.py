@@ -31,6 +31,9 @@ class DraftPackageSelectionTests(unittest.TestCase):
             ["./cmd/baha", "./internal/alpha", "./internal/shared"],
             self.select(["internal/shared/shared.go"]))
 
+    def test_test_only_selects_the_owning_package(self):
+        self.assertEqual(["./internal/shared"], self.select(["internal/shared/shared_test.go"]))
+
     def test_multiple_changed_packages_are_deduplicated(self):
         self.assertEqual(
             ["./cmd/baha", "./internal/alpha", "./internal/beta", "./internal/shared"],

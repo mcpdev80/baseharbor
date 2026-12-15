@@ -28,6 +28,18 @@ func TestParseRuntimeUpOptions(t *testing.T) {
 	}
 }
 
+func TestRuntimeUpCandidateConsentIsRetainedForLocalApply(t *testing.T) {
+	const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	opts, err := parseRuntimeUpOptions([]string{"--confirm-candidate", digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := withRuntimeUpCandidateConsent(context.Background(), opts)
+	if got := candidateConsentOverride(ctx); got != digest {
+		t.Fatalf("local up candidate consent = %q, want the exact supplied digest", got)
+	}
+}
+
 func TestRuntimeUpYesDoesNotImplicitlyTrustHostCA(t *testing.T) {
 	opts, err := parseRuntimeUpOptions([]string{"--yes"})
 	if err != nil {
@@ -210,7 +222,7 @@ func TestSelectControlPlanePortPreservesExplicitIntent(t *testing.T) {
 		t.Fatal("expected explicit occupied port to fail closed")
 	}
 	message := err.Error()
-	if !strings.Contains(message, "already in use") || !strings.Contains(message, "Retry with 'baha up --postgres-port") {
+	if !strings.Contains(message, "already in use") || !strings.Contains(message, "Retry with 'baha platform local up --postgres-port") {
 		t.Fatalf("error = %q, want exact retry command", message)
 	}
 }
@@ -304,7 +316,7 @@ func TestParseRuntimeUpOptionsAcceptsEnvironmentEqualsForm(t *testing.T) {
 
 // TestUpNameResumesThroughCommandEntrypoint proves the R4 stop criterion: the
 // three up-NAME claims run through the top-level command entrypoint
-// `runWithIO(argv ["up", NAME])`, not through a direct resolveRegisteredApplication
+// `runWithIOAsTestOperator(argv ["up", NAME])`, not through a direct resolveRegisteredApplication
 // call. The direct-call cell (TestUpNameResumesRegisteredDeploymentAcceptsParity)
 // stays for the parser/resolver unit; this test proves the alias routes NAME.
 //
@@ -329,7 +341,7 @@ func TestUpNameResumesThroughCommandEntrypoint(t *testing.T) {
 	// realization (no running Core) whether or not a daemon is available.
 	target := configureIsolatedTestTarget(t)
 	selection := minimalRepositorySelection(t)
-	initialized, err := resolveRepositoryLifecycleIntent(t.Context(), target, selection, "init")
+	initialized, err := resolveRepositoryLifecycleIntent(testOperatorContext(t.Context()), target, selection, "init")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,39 +360,28 @@ func TestUpNameResumesThroughCommandEntrypoint(t *testing.T) {
 	// Core, so success as well as a post-resolution failure is accepted below.
 	t.Chdir(repoRoot)
 	var registeredOut bytes.Buffer
-	registeredErr := runWithIO(machineNoninteractiveContext(t.Context()),
-		[]string{"up", name, "--yes", "--skip-memory-preflight", "--plain"},
+	registeredErr := runWithIOAsTestOperator(machineNoninteractiveContext(t.Context()),
+		[]string{"app", "up", name, "--yes", "--skip-memory-preflight", "--plain"},
 		&registeredOut, &registeredOut)
 	if registeredErr != nil && strings.Contains(registeredErr.Error(), "no registered deployment") {
 		t.Fatalf("up NAME did not resolve the registered deployment: %v", registeredErr)
 	}
 
-	// --- (2) NAME-resolution parity: both entrypoints must resolve the
-	// registered NAME. Their lifecycle outcomes are intentionally different:
-	// 'up' may provision an application from source, whereas 'app up' only
-	// resumes materialized runtime state and can return not-applied. A failed
-	// resume must never be mistaken for an unknown deployment name.
-	var appUpOut bytes.Buffer
-	appUpErr := runWithIO(machineNoninteractiveContext(t.Context()),
-		[]string{"app", "up", name, "--yes", "--skip-memory-preflight", "--plain"},
-		&appUpOut, &appUpOut)
-	if appUpErr != nil && strings.Contains(appUpErr.Error(), "no registered deployment") {
-		t.Fatalf("app up NAME did not resolve the registered deployment: %v", appUpErr)
-	}
-	if appUpErr != nil && !strings.Contains(appUpErr.Error(), "runtime has not been applied") {
-		t.Fatalf("app up NAME failed beyond the expected resume boundary: %v", appUpErr)
+	// An unconfirmed repository candidate must reach the exact source
+	// consent challenge before the runtime can mutate the registered deployment.
+	if registeredErr != nil && backupFixtureCandidateConsentDigest(registeredErr) == "" &&
+		!strings.Contains(registeredErr.Error(), "runtime has not been applied") {
+		t.Fatalf("app up NAME failed outside the expected source or runtime boundary: %v", registeredErr)
 	}
 
-	// --- (3) unknown NAME through the command entrypoint fails closed: the top-level
-	// `up` must not resolve an unregistered NAME, nor fall back to another deployment.
 	// --- (3) unknown NAME inside the same repository fails closed at
 	// resolveRegisteredApplication (the entrypoint-routed path for a repo-present
 	// `up NAME`). A NAME that was not threaded through the entrypoint would not
 	// reach resolveRegisteredApplication at all.
 	t.Chdir(repoRoot)
 	var unknownOut bytes.Buffer
-	unknownErr := runWithIO(machineNoninteractiveContext(t.Context()),
-		[]string{"up", "does-not-exist-xyz", "--yes", "--skip-memory-preflight", "--plain"},
+	unknownErr := runWithIOAsTestOperator(machineNoninteractiveContext(t.Context()),
+		[]string{"app", "up", "does-not-exist-xyz", "--yes", "--skip-memory-preflight", "--plain"},
 		&unknownOut, &unknownOut)
 	if unknownErr == nil {
 		t.Fatal("up NAME with an unregistered NAME inside the repo must fail closed; got success")
@@ -435,7 +436,7 @@ func TestParseUpParsesIdenticalToAppUpEnforcesParity(t *testing.T) {
 func TestUpNameResumesRegisteredDeploymentAcceptsParity(t *testing.T) {
 	target := configureTestTarget(t)
 	selection := minimalRepositorySelection(t)
-	initialized, err := resolveRepositoryLifecycleIntent(t.Context(), target, selection, "init")
+	initialized, err := resolveRepositoryLifecycleIntent(testOperatorContext(t.Context()), target, selection, "init")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +472,7 @@ func TestUpNameResumesRegisteredDeploymentAcceptsParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := resolveRegisteredApplication(t.Context(), target, targetRoot, name, "", "up", "")
+	resolved, err := resolveRegisteredApplication(testOperatorContext(t.Context()), target, targetRoot, name, "", "up", "")
 	if err != nil {
 		t.Fatalf("up NAME must resume the registered deployment %q: %v", name, err)
 	}

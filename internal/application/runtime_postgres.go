@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/mcpdev80/baseharbor/internal/devaccess"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -85,6 +86,12 @@ func RuntimeFilesFor(store Store, m Manifest) RuntimeFiles {
 	}
 }
 
+// EnsureRuntime renders and reconciles the application runtime. Its
+// apply-boundary datasource call is the LAST load-time read of the seam
+// pointers: the metrics package registers them at its init, and the
+// application package's own tests register a fallback resolver in TestMain
+// (after all package inits, before any test call), so a single EnsureRuntime
+// invocation always observes the same seam state.
 func EnsureRuntime(ctx context.Context, issuer serviceaccess.Issuer, store Store, m Manifest) (RuntimeFiles, error) {
 	if err := m.Validate(); err != nil {
 		return RuntimeFiles{}, err
@@ -121,14 +128,43 @@ func EnsureRuntime(ctx context.Context, issuer serviceaccess.Issuer, store Store
 		return RuntimeFiles{}, fmt.Errorf("reconcile application management UIs: %w", err)
 	}
 
-	compose, err := RuntimeComposeYAMLForProject(m, files.ResourceProject)
+	// The 0428-083 apply-boundary call site: the Prometheus datasource the
+	// RUNNING Perses consumes is materialized BEFORE the compose render, into
+	// this deployment's datasource projection root
+	// <deploymentRoot>/applications/<resourceProject>/providers/management-ui/
+	// perses — the providers/management-ui/perses/ layout the Perses service
+	// already mounts its TLS material from, one path layout for the whole
+	// provider projection. The compose render derives the mount sources from
+	// the materializer's own path formula (the seam resolver), so mounts and
+	// artifacts can never drift apart and no second constant exists.
+	if err := ensurePersesDatasourceRuntime(ctx, issuer, files, m, store); err != nil {
+		return RuntimeFiles{}, err
+	}
+
+	// The 0428-181 apply-boundary call site: the selected, verified Perses
+	// identity dashboard is PROVISIONED through the registered dashboard
+	// provisioner BEFORE the compose render, into this deployment's dashboard
+	// projection root <deploymentRoot>/applications/<resourceProject>/
+	// providers/management-ui/perses/provisioning/dashboards — the same sibling
+	// of the runtime dir the datasource materializer writes beside. A selected
+	// surface that the REAL per-target probe (metrics.PersesBackendAnswersNow)
+	// reports verified exports its eligible dashboard JSON; a deselected, silent,
+	// unverified or failed surface exports nothing and cleans any stale
+	// dashboards (fail closed, 0428-181). The render mounts the whole
+	// provisioning tree, so the loader loads the dashboards recursively with NO
+	// config.yaml change.
+	if err := ensurePersesDashboardRuntime(ctx, issuer, files, m, store); err != nil {
+		return RuntimeFiles{}, err
+	}
+
+	compose, err := RuntimeComposeYAMLForProject(m, files)
 	if err != nil {
 		return RuntimeFiles{}, err
 	}
 	if err := os.WriteFile(files.Compose, []byte(compose), 0o600); err != nil {
 		return RuntimeFiles{}, fmt.Errorf("write application compose file: %w", err)
 	}
-	if err := reconcileManagedRuntimeObservability(m, files.Project); err != nil {
+	if err := reconcileManagedRuntimeObservability(m, files.Project, files.Dir); err != nil {
 		return RuntimeFiles{}, fmt.Errorf("reconcile managed runtime observability: %w", err)
 	}
 	if HasSharedBackends(m) {
@@ -314,10 +350,248 @@ func VerifyValkeyRuntime(ctx context.Context, runtime bhruntime.RuntimeProvider,
 }
 
 func RuntimeComposeYAML(m Manifest) (string, error) {
-	return RuntimeComposeYAMLForProject(m, RuntimeProjectName(m))
+	return RuntimeComposeYAMLForProject(m, RuntimeFiles{ResourceProject: RuntimeProjectName(m)})
 }
 
-func RuntimeComposeYAMLForProject(m Manifest, resourceProject string) (string, error) {
+// RegisterPersesDatasourceMaterializer registers the datasource materializer
+// entry point of the metrics package with the application lifecycle seam (card
+// 0428-083). It is called once from the metrics package init; the seam exists
+// because internal/metrics imports internal/application, so the lifecycle
+// cannot carry a static edge in the other direction without an import cycle.
+func RegisterPersesDatasourceMaterializer(fn func(Manifest, string, string) error) {
+	materialize := persesDatasourceMaterializeFunc(fn)
+	persesDatasourceMaterializer.Store(&materialize)
+}
+
+// persesDatasourceMaterializer is the lifecycle seam to the datasource
+// materializer of the metrics package. The materializer root is the datasource
+// projection of an application deployment: the providers/management-ui/perses
+// sibling of its runtime dir. The lifecycle passes the APPLICATION RUNTIME
+// DIR (RuntimeFiles.Dir, computed by RuntimeFilesFor — the one layout formula
+// of this Core), so the projection lands beside the runtime dir the compose
+// render (whose context dir is that same dir) mounts from, and no second
+// layout derivation exists on this route (0428-083 F1).
+var persesDatasourceMaterializer atomic.Pointer[persesDatasourceMaterializeFunc]
+
+// persesDatasourceMaterializeFunc is the lifecycle-visible signature of the
+// datasource materializer: (manifest, application runtime dir, namespace)
+// -> error.
+type persesDatasourceMaterializeFunc func(m Manifest, runtimeDir, namespace string) error
+
+// RegisterPersesDashboardProvisioner registers the metrics-side dashboard
+// provisioner with the application lifecycle seam (card 0428-181). It is called
+// once from the metrics package init; the seam exists because internal/metrics
+// imports internal/application, so the lifecycle cannot carry a static edge in
+// the other direction without an import cycle.
+//
+// The provisioner carries the apply-boundary context (review PR #1855 MAJOR
+// 2): the identity witness inside the provisioner runs a live Prometheus
+// query, and that query must be bounded by the lifecycle run's context instead
+// of a detached background context.
+func RegisterPersesDashboardProvisioner(fn func(ctx context.Context, m Manifest, runtimeDir, namespace string) error) {
+	provisioner := persesDashboardProvisionerFunc(fn)
+	persesDashboardProvisioner.Store(&provisioner)
+}
+
+// persesDashboardProvisioner is the lifecycle seam to the dashboard
+// provisioner of the metrics package. The provisioner root is the dashboard
+// projection of an application deployment: the providers/management-ui/perses
+// sibling of its runtime dir. The lifecycle passes the APPLICATION RUNTIME DIR
+// (RuntimeFiles.Dir, computed by RuntimeFilesFor — the one layout formula of
+// this Core), so the dashboards land beside the runtime dir the compose render
+// mounts from, and no second layout derivation exists on this route (0428-181
+// F1).
+var persesDashboardProvisioner atomic.Pointer[persesDashboardProvisionerFunc]
+
+// persesDashboardProvisionerFunc is the lifecycle-visible signature of the
+// dashboard provisioner: (context, manifest, application runtime dir, namespace)
+// -> error.
+type persesDashboardProvisionerFunc func(ctx context.Context, m Manifest, runtimeDir, namespace string) error
+
+// PersesDashboardProvisionerLoaded reports
+// the metrics-side dashboard
+// provisioner has registered on this application-side seam. It is the
+// regression probe for the 0428-181 seam split: the metrics package must write
+// into this variable (the one ensurePersesDashboardRuntime loads), never a
+// package-private copy elsewhere. Exported only for the metrics test binary.
+func PersesDashboardProvisionerLoaded() bool {
+	return persesDashboardProvisioner.Load() != nil
+}
+
+// persesProvisioningFoldersForRender returns the in-container provisioning
+// folders the rendered Perses config declares for this deployment. 0428-181:
+// they are returned ONLY when BaseHarbor-owned provisioning is actually
+// prepared and mounted for the regular start — the metrics provisioning seam is
+// registered (this is the CLI build, where the datasource materializer and
+// dashboard provisioner run and the compose render mounts the folder) AND the
+// Perses surface is selected with observability. The no-seam fallback (e.g. the
+// application test binaries) leaves the folder unmounted, so this returns nil
+// and the config keeps `provisioning: folders: []`; Perses is never told to
+// provision a path its container does not carry. This is the condition
+// evaluable at config-render time (provisioning runs after it); the datasource
+// materializer is fail-closed, so when this returns the folder, provisioning
+// either produces it (and the render mounts it) or the runtime fails closed
+// before Perses starts. Authentication, encryption, trust and the proxy/network
+// posture are unaffected by this decision.
+func persesProvisioningFoldersForRender(m Manifest) []string {
+	if PersesDashboardProvisionerLoaded() && m.Services.Perses && m.Services.ObservabilityManagementUI {
+		return []string{PersesDatasourceContainerProvisioningPath}
+	}
+	return nil
+}
+
+// PersesDashboardRuntimeRoot resolves the dashboard projection root of a
+// deployment addressed by its runtime dir: the
+// providers/management-ui/perses sibling of the runtime dir, the SAME root the
+// datasource materializer writes beside (0428-083 F1). It is the application-
+// side single source of truth for the dashboard projection; the metrics
+// provisioner (internal/metrics) mirrors the derivation so the render mounts
+// the paths the provisioner writes.
+func PersesDashboardRuntimeRoot(runtimeDir string) string {
+	return PersesDatasourceRuntimeRoot(runtimeDir)
+}
+
+// ensurePersesDatasourceRuntime is the apply-boundary call site of card
+// 0428-083: the validated Prometheus datasource reaches the RUNNING Perses
+// through the registered materializer BEFORE the compose render starts it,
+// and the render mounts exactly the paths the materializer wrote. Fail-closed:
+// without a registered materializer a selected surface never starts Perses
+// unprovisioned, and a deselected surface tears its projection down so a stale
+// datasource can never be served.
+func ensurePersesDatasourceRuntime(ctx context.Context, issuer serviceaccess.Issuer, files RuntimeFiles, m Manifest, store Store) error {
+	materialize := persesDatasourceMaterializer.Load()
+	if materialize == nil {
+		// No seam registered in this binary (a build without the metrics
+		// package, e.g. the application package's own test binary). The
+		// lifecycle keeps its fail-closed contract through the LOCAL layout
+		// convention: a deselected surface always removes its datasource
+		// projection; a selected surface gets the projection DIRECTORY
+		// layout (config file + provisioning folder + the trust-bundle
+		// placeholder the metrics entry point fills) written under the
+		// datasource root the render mounts, so the Perses container starts
+		// with a loadable (empty until the metrics entry point provisions
+		// it) provisioning set and never with mounts of missing files. In
+		// the CLI build the metrics seam is always registered and performs
+		// the full validated materialization here.
+		if !PersesUITLSRequired(m) {
+			return RemovePersesDatasourceProjection(files, m)
+		}
+		return ensurePersesDatasourceFallbackLayout(PersesDatasourceRuntimeRoot(files.Dir))
+	}
+	// The root argument IS the application runtime dir (files.Dir, computed
+	// by RuntimeFilesFor — the one layout formula of this Core): the
+	// materializer writes, the render mounts and this package's fallback all
+	// address the same sibling-of-runtime datasource root, so the lifecycle
+	// never carries a second layout derivation (0428-083 F1).
+	return (*materialize)(m, files.Dir, strings.TrimSpace(store.Namespace))
+}
+
+// ensurePersesDashboardRuntime is the apply-boundary call site of card
+// 0428-181: the selected, verified Perses dashboard reaches the RUNNING Perses
+// through the registered dashboard provisioner BEFORE the compose render starts
+// it, and the render mounts exactly the paths the provisioner wrote. Fail
+// closed: without a registered provisioner a selected surface starts with an
+// empty dashboards folder (the metrics entry point fills it); a deselected,
+// silent, unverified or failed surface exports nothing and cleans any stale
+// dashboards. The metrics-side provisioner holds the REAL per-target probe
+// (perses_backend_status.go) and the capability filter gate, so a static edge
+// from internal/application would be an import cycle — this seam is the only
+// application-side edge (0428-181).
+func ensurePersesDashboardRuntime(ctx context.Context, issuer serviceaccess.Issuer, files RuntimeFiles, m Manifest, store Store) error {
+	provisioner := persesDashboardProvisioner.Load()
+	if provisioner == nil {
+		// No seam registered in this binary (a build without the metrics
+		// package, e.g. the application package's own test binary). The
+		// lifecycle keeps its fail-closed contract through the local layout
+		// convention: a deselected surface always removes its dashboards
+		// folder; a selected surface gets the empty dashboards folder the
+		// render mounts, so a Perses start never fails on a missing source.
+		if !PersesUITLSRequired(m) {
+			return RemovePersesDashboardProjection(files, m)
+		}
+		return ensurePersesDashboardFallbackLayout(PersesDashboardRuntimeRoot(files.Dir))
+	}
+	return (*provisioner)(ctx, m, files.Dir, strings.TrimSpace(store.Namespace))
+}
+
+// RemovePersesDashboardProjection tears down the dashboards folder of a
+// deselected Perses surface (the no-seam fallback for the application package's
+// own test binary). Fail closed: a deselected surface must not leave a stale
+// dashboard a re-selected Perses would load.
+//
+// The guard mirrors PersesUITLSRequired and RemovePersesDatasourceProjection:
+// the teardown runs ONLY for a deselected surface (it returns nil for a
+// selected one, whose projection the provisioner owns), so the inverted
+// condition of the former guard never actually removed anything — the
+// application-package test binary kept stale dashboards it should have torn
+// down (0428-181 REVISE F1).
+func RemovePersesDashboardProjection(files RuntimeFiles, m Manifest) error {
+	if PersesUITLSRequired(m) {
+		return nil
+	}
+	root := PersesDashboardRuntimeRoot(files.Dir)
+	dir := filepath.Join(root, "provisioning", "dashboards")
+	if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove perses dashboard projection: %w", err)
+	}
+	return nil
+}
+
+// ensurePersesDashboardFallbackLayout writes the dashboards DIRECTORY layout of
+// a deployment that runs without the metrics-side dashboard provisioner seam:
+// the empty provisioning/dashboards folder the render mounts, so a Perses start
+// never fails on a missing source and never loads an unvalidated dashboard. The
+// full provisioned content is the metrics-side contract of the CLI build.
+func ensurePersesDashboardFallbackLayout(root string) error {
+	root = filepath.Clean(root)
+	if err := os.MkdirAll(filepath.Join(root, "provisioning", "dashboards"), 0o755); err != nil {
+		return fmt.Errorf("perses dashboard fallback provisioning folder: %w", err)
+	}
+	return nil
+}
+
+// ensurePersesDatasourceFallbackLayout writes the datasource projection
+// DIRECTORY layout (config file + provisioning folder) of a deployment that
+// runs without the metrics-side materializer seam. The config file content is
+// the deterministic provisioning contract (file database + the mounted
+// provisioning folder + the reconcile interval); the provisioning folder
+// starts EMPTY, so a Perses start never fails on a missing provisioning
+// source and never loads an unvalidated datasource either. The full
+// materialization (with validation and the GlobalDatasource resource) is the
+// metrics-side contract of the CLI build.
+func ensurePersesDatasourceFallbackLayout(datasourceRoot string) error {
+	root := filepath.Clean(datasourceRoot)
+	if err := os.MkdirAll(filepath.Join(root, "provisioning"), 0o755); err != nil {
+		return fmt.Errorf("perses datasource fallback provisioning folder: %w", err)
+	}
+	configFile := filepath.Join(root, "config.yaml")
+	if _, err := os.Stat(configFile); err == nil {
+		return nil // a previous (metrics-side) materialization owns the content
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect perses datasource config: %w", err)
+	}
+	config := "{\n  \"database\": {\n    \"file\": {\n      \"folder\": \"/persistence/database\",\n      \"extension\": \"json\"\n    }\n  },\n  \"provisioning\": {\n    \"folders\": [\n      \"" + PersesDatasourceContainerProvisioningPath + "\"\n    ],\n    \"interval\": \"300s\"\n  }\n}\n"
+	return writeUIRuntimeProjection(configFile, []byte(config))
+}
+
+// RuntimeComposeYAMLForProject renders the managed compose definition. Pure// callers (inventory, projection, retirement checks) pass no runtime files:
+// the rendering then uses the deterministic relative bind sources rooted at
+// the compose file's own directory, exactly as every other managed service
+// renders them. The deployment path (EnsureRuntime) passes the materialized
+// RuntimeFiles: only there the optional Perses gateway rendering (0428-089)
+// can consume the provenance-checked projection state and fail closed on
+// drift or absence. Without files, a selected Perses renders no host bind at
+// all and the gateway record check below refuses the rendering, so a pure
+// caller can never mistake this form for the applied definition.
+func RuntimeComposeYAMLForProject(m Manifest, files RuntimeFiles) (string, error) {
+	resourceProject := strings.TrimSpace(files.ResourceProject)
+	if resourceProject == "" {
+		resourceProject = RuntimeProjectName(m)
+	}
+	return runtimeComposeYAMLForProject(m, resourceProject, files)
+}
+
+func runtimeComposeYAMLForProject(m Manifest, resourceProject string, files RuntimeFiles) (string, error) {
 	if err := CheckSupportedRuntimeServices(m); err != nil {
 		return "", err
 	}
@@ -365,6 +639,20 @@ func RuntimeComposeYAMLForProject(m Manifest, resourceProject string) (string, e
 	if (m.Services.CacheManagementUI || m.Services.KeyValueManagementUI) && !UsesSharedValkey(m) {
 		writeCacheUIComposeServices(&b, m)
 	}
+	if m.Services.Perses {
+		// The gateway topology (0428-089): the Perses process never owns a
+		// host port or a routable bind; its management gateway is the only
+		// host-visible address, and the gateway reaches Perses through the
+		// backend-network alias while Perses binds the shared-namespace
+		// loopback. The rendering consumes only files with a proven producer
+		// (EnsurePersesManagementUI) and fails closed on drift or absence.
+		if strings.TrimSpace(files.Dir) == "" {
+			return "", errors.New("the Perses gateway composition requires the materialized runtime files: a pure rendering cannot prove the mounted files' provenance")
+		}
+		if err := writePersesGatewayComposeServices(&b, m, files); err != nil {
+			return "", err
+		}
+	}
 	b.WriteString("\nvolumes:\n")
 	for _, instance := range sqlInstances {
 		service := runtimeServiceName("postgres", instance)
@@ -387,6 +675,18 @@ func RuntimeComposeYAMLForProject(m Manifest, resourceProject string) (string, e
 			volume := mongodbMemberVolumeName(instance, ordinal)
 			fmt.Fprintf(&b, "  %s:\n    name: %s_%s\n", volume, resourceProject, volume)
 		}
+	}
+	if m.Services.Perses {
+		service := runtimeServiceName("perses", defaultServiceInstance)
+		fmt.Fprintf(&b, "  %s-data:\n    name: %s\n", service, PersesRuntimeVolumeName(resourceProject, service))
+		// The Perses database folder /etc/perses/database is writable via a
+		// tmpfs of its own (emitted in writePersesGatewayComposeServices), so
+		// it needs no named volume here. The shipped plugin archives extract
+		// into /etc/perses/plugins at startup, which the pinned distroless
+		// image has no such directory and whose rootfs is read-only, so a
+		// deployment-scoped named volume provides the writable, host-isolated
+		// extraction target the runner must support.
+		fmt.Fprintf(&b, "  %s-plugins:\n    name: %s_database\n", service, resourceProject)
 	}
 	b.WriteString("\nnetworks:\n  default:\n")
 	fmt.Fprintf(&b, "    name: %s\n", ApplicationBackendNetworkNameForProject(resourceProject))

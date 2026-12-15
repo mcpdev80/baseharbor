@@ -109,8 +109,12 @@ type MachineActorRef = machine.ActorRef
 type OperationContext = machine.OperationContext
 
 type AuthorizationRequest struct {
-	Operation machine.Operation
-	Context   OperationContext
+	Operation           machine.Operation
+	Context             OperationContext
+	TargetTenantID      string
+	EnvironmentID       string
+	TargetEnvironmentID string
+	ApplicationID       string
 }
 
 type AuthorizationDecision struct {
@@ -127,6 +131,18 @@ type AuthorizationDecision struct {
 }
 
 func AuthorizeMachineOperation(ctx context.Context, request AuthorizationRequest) (AuthorizationDecision, error) {
+	return authorizeMachineOperation(ctx, request, nil, false)
+}
+
+// AuthorizeMachineOperationWithLocalGrant applies the same policy as
+// AuthorizeMachineOperation, with an opaque grant for the local-runtime path.
+// The grant types are unexported and issued by the runtime and environment
+// grant checks for their respective operation scopes.
+func AuthorizeMachineOperationWithLocalGrant(ctx context.Context, request AuthorizationRequest, grant LocalOperationGrant) (AuthorizationDecision, error) {
+	return authorizeMachineOperation(ctx, request, grant, true)
+}
+
+func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest, grant LocalOperationGrant, grantRequired bool) (AuthorizationDecision, error) {
 	operation := request.Operation
 	decision := AuthorizationDecision{
 		ContractVersion:      AuthorizationContractVersion,
@@ -139,6 +155,7 @@ func AuthorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 			Environment: strings.ToLower(strings.TrimSpace(request.Context.Environment)),
 			Target:      strings.TrimSpace(request.Context.Target),
 			Workspace:   strings.TrimSpace(request.Context.Workspace),
+			Resource:    strings.TrimSpace(request.Context.Resource),
 		},
 	}
 
@@ -147,6 +164,20 @@ func AuthorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 		decision.Reason = "Machine operation metadata is required for authorization."
 		setAuthorizationDecision(ctx, decision)
 		return decision, machine.NewError(machine.ErrorValidationFailed, decision.Reason, "Use a registered BaseHarbor machine operation.", false)
+	}
+	grantValid := false
+	if grantRequired {
+		grantValid = localRuntimeGrantMatches(grant, request)
+		if !grantValid {
+			decision.ReasonCode = "local_runtime_grant_denied"
+			decision.Reason = "The local runtime grant is missing, mismatched, or already used."
+			setAuthorizationDecision(ctx, decision)
+			return decision, &machine.Error{
+				Code: machine.ErrorPolicyDenied, CauseCode: decision.ReasonCode,
+				Message: decision.Reason, Resource: operation.ID,
+				Next: "Repeat the local runtime check for this exact application and environment operation.",
+			}
+		}
 	}
 
 	principal, ok := PrincipalFromContext(ctx)
@@ -174,7 +205,7 @@ func AuthorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 			decision.ReasonCode = "operator_authentication_required"
 			decision.Reason = "Tenant-scoped machine operations require an authenticated operator."
 			setAuthorizationDecision(ctx, decision)
-			return decision, machine.NewError(machine.ErrorAuthenticationFailed, decision.Reason, "Authenticate with the configured OIDC provider.", false)
+			return decision, machine.NewAuthenticationDenied(decision.Reason)
 		}
 		decision.Actor = MachineActorRef{
 			Mode: "authenticated", Issuer: strings.TrimSpace(principal.Issuer),
@@ -183,6 +214,7 @@ func AuthorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 		}
 		permission := machineOperationPermission(operation.Safety)
 		if strings.TrimSpace(tenant.TenantID) == "" || strings.TrimSpace(tenant.ExternalIdentityID) == "" ||
+			(request.TargetTenantID != "" && request.TargetTenantID != tenant.TenantID) ||
 			!authorization.NewService().Allowed(tenant.Roles, permission) {
 			decision.ReasonCode = "tenant_permission_denied"
 			decision.Reason = "The resolved tenant membership does not permit this machine operation."
@@ -224,7 +256,8 @@ func AuthorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 			Methods: append([]string(nil), principal.Methods...),
 		}
 		permission := machineOperationPermission(operation.Safety)
-		if !authorization.NewService().Allowed(resolved.Roles, permission) {
+		if (request.TargetTenantID != "" && request.TargetTenantID != resolved.TenantID) ||
+			!authorization.NewService().Allowed(resolved.Roles, permission) {
 			decision.ReasonCode = "tenant_permission_denied"
 			decision.Reason = "The claim-based tenant membership does not permit this machine operation."
 			setAuthorizationDecision(ctx, decision)
@@ -238,29 +271,26 @@ func AuthorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 		setAuthorizationDecision(ctx, decision)
 		return decision, nil
 	}
-	if !ok && localRuntimeAuthorityMatches(ctx, request) {
+	if !ok && grantValid && request.TargetTenantID == "" {
 		decision.Allowed = true
 		decision.Actor = MachineActorRef{Mode: "local-runtime", Subject: "local-runtime/" + decision.Context.Target}
 		setAuthorizationDecision(ctx, decision)
 		return decision, nil
 	}
-	if !ManagedEnvironment(decision.Context.Environment) && !ok {
-		decision.Allowed = true
-		decision.Actor = MachineActorRef{Mode: "trusted-local", Subject: "trusted-local"}
-		setAuthorizationDecision(ctx, decision)
-		return decision, nil
-	}
+	// No trusted-local fail-open here, by design. This decision has exactly
+	// three live outcomes: an authenticated operator (with a tenant scope or a
+	// claim-resolved membership), the opaque single-use local-runtime grant
+	// above, or a fail-closed denial. There is no policy source in the decision
+	// context that establishes host-local trust, so an unauthenticated request
+	// without a valid grant is denied below regardless of the environment name.
+	// The environment name is never a trust signal; do not reintroduce an
+	// `!ManagedEnvironment(...)` arm here.
 
 	if !ok {
 		decision.ReasonCode = "operator_authentication_required"
 		decision.Reason = "Managed-environment machine operations require an authenticated BaseHarbor operator."
 		setAuthorizationDecision(ctx, decision)
-		return decision, machine.NewError(
-			machine.ErrorAuthenticationFailed,
-			decision.Reason,
-			"Authenticate the operator for the selected Target and environment, then retry the same operation.",
-			false,
-		)
+		return decision, machine.NewAuthenticationDenied(decision.Reason)
 	}
 
 	decision.Allowed = true
@@ -286,4 +316,49 @@ func machineOperationPermission(safety machine.SafetyClass) authorization.Permis
 	default:
 		return ""
 	}
+}
+
+// RequireHumanOperator enforces the human-authorization seam that separates
+// operator secret reveal from runtime/workload access. A verified operator
+// principal is mandatory; anything else — no principal (the local-runtime or
+// trusted-local paths that authorize ordinary application operations), an
+// unverified principal, or a principal that is not issuer-verified — fails
+// closed. This gate is scope-minimal and environment-agnostic: it is the same
+// check in managed and local/dev, so a bare runtime/trusted-local identity can
+// never satisfy a reveal while a verified operator can. It records the decision
+// under the secret.reveal machine op id so the human-authorization call is
+// traceable in the audit trail.
+func RequireHumanOperator(ctx context.Context) error {
+	principal, ok := PrincipalFromContext(ctx)
+	if !ok || principal == nil || !PrincipalsHaveVerifiedIdentity(principal) {
+		decision := AuthorizationDecision{
+			ContractVersion: AuthorizationContractVersion,
+			Operation:       "secret.reveal",
+			ReasonCode:      "operator_authentication_required",
+			Reason:          "A human secret reveal requires an authenticated BaseHarbor operator; the runtime/workload identity cannot satisfy it.",
+		}
+		setAuthorizationDecision(ctx, decision)
+		return machine.NewError(
+			machine.ErrorAuthenticationFailed,
+			decision.Reason,
+			machine.CanonicalAuthenticationNext()+" A human reveal is never satisfied by a runtime or workload identity.",
+			false,
+		)
+	}
+	decision := AuthorizationDecision{
+		ContractVersion: AuthorizationContractVersion,
+		Operation:       "secret.reveal",
+		Allowed:         true,
+		Safety:          machine.SafetyReadOnly,
+		Actor:           MachineActorRef{Mode: "authenticated", Issuer: strings.TrimSpace(principal.Issuer), Subject: strings.TrimSpace(principal.Subject)},
+	}
+	setAuthorizationDecision(ctx, decision)
+	return nil
+}
+
+// PrincipalsHaveVerifiedIdentity reports whether the principal carries a
+// verified issuer signature. A workstation-mtls enrollment without a verified
+// issuer is not operator authentication for reveal.
+func PrincipalsHaveVerifiedIdentity(principal *identity.Principal) bool {
+	return principal != nil && principal.IssuerVerified
 }

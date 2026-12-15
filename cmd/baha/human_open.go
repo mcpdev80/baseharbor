@@ -17,7 +17,7 @@ func humanOpenCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "open",
 		Summary: "Open a verified HTTPS application endpoint",
-		Usage:   "baha open [--print] [--json]",
+		Usage:   "baha app open [--print] [--json]",
 		Long:    "Uses the selected repository application and its verified TLS deployment state; never invents a URL or opens an unverified endpoint. --print only emits the URL.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			printOnly, jsonOutput := false, false
@@ -28,7 +28,7 @@ func humanOpenCommand(store application.Store) *cli.Command {
 				case "--json":
 					jsonOutput = true
 				default:
-					return usageError("unknown open option "+arg, "Use 'baha open --print' or 'baha open --json'.")
+					return usageError("unknown open option "+arg, "Use 'baha app open --print' or 'baha app open --json'.")
 				}
 			}
 			resolved, err := resolveApplication(ctx, store, nil, "open")
@@ -40,6 +40,9 @@ func humanOpenCommand(store application.Store) *cli.Command {
 			}
 			endpoint, err := verifiedApplicationOpenURL(resolved)
 			if err != nil {
+				if strings.Contains(err.Error(), "no declared HTTP exposure") || strings.Contains(err.Error(), "no verified HTTPS deployment endpoint") {
+					return usageError(err.Error(), "Run 'baha app urls' to list every verified application URL and bound service GUI.")
+				}
 				return err
 			}
 			if jsonOutput {
@@ -50,7 +53,7 @@ func humanOpenCommand(store application.Store) *cli.Command {
 				return nil
 			}
 			if err := launchApplicationURL(ctx, endpoint); err != nil {
-				return usageError("unable to launch the system browser: "+err.Error(), "The verified URL is "+endpoint+". Run 'baha open --print' to copy it.")
+				return usageError("unable to launch the system browser: "+err.Error(), "The verified URL is "+endpoint+". Run 'baha app open --print' to copy it.")
 			}
 			fmt.Fprintln(out, "Opened "+endpoint)
 			return nil
@@ -60,11 +63,11 @@ func humanOpenCommand(store application.Store) *cli.Command {
 
 func verifiedApplicationOpenURL(resolved resolvedApplication) (string, error) {
 	if len(resolved.Manifest.Exposures) == 0 {
-		return "", usageError("application has no declared HTTP exposure", "Declare an HTTP exposure and run 'baha up', then retry.")
+		return "", usageError("application has no declared HTTP exposure", "Declare an HTTP exposure and run 'baha app up', then retry.")
 	}
 	_, obs, err := collectApplicationTLSObservation(resolved)
 	if err != nil || obs == nil || !obs.Healthy || strings.TrimSpace(obs.Hostname) == "" {
-		return "", usageError("application has no verified HTTPS deployment endpoint", "Run 'baha status' and 'baha doctor' to inspect exposure/TLS readiness.")
+		return "", usageError("application has no verified HTTPS deployment endpoint", "Run 'baha app status' and 'baha app doctor' to inspect exposure/TLS readiness.")
 	}
 	host := strings.TrimSpace(obs.Hostname)
 	if err := validateRuntimeHostname(host); err != nil {

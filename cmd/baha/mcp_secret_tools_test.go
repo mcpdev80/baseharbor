@@ -4,17 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/mcpdev80/baseharbor/internal/machine"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestSecretToolsDenyManagedOperationsBeforeProtectedInput(t *testing.T) {
 	configureTestTarget(t)
 	manifest := workspaceMutationFixture(t, "prod")
 	t.Chdir(filepath.Dir(manifest))
-	session := workspaceMutationClient(t)
+	session := workspaceMutationClientUnauthenticated(t)
 	for _, id := range []string{"secret.list", "secret.set", "secret.delete", "secret.tls-set"} {
 		input := map[string]any{}
 		switch id {
@@ -28,7 +30,11 @@ func TestSecretToolsDenyManagedOperationsBeforeProtectedInput(t *testing.T) {
 			input["certificate_file"] = "missing-cert"
 			input["private_key_file"] = "missing-key"
 		}
-		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor." + id, Arguments: input})
+		operation, ok := machine.OperationByID(id)
+		if !ok || operation.MCPTool == "" {
+			t.Fatalf("missing public MCP tool for %s", id)
+		}
+		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: operation.MCPTool, Arguments: input})
 		if err != nil || !result.IsError {
 			t.Fatalf("%s accepted: %#v %v", id, result, err)
 		}

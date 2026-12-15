@@ -56,6 +56,13 @@ func ensureOperatorAuthForBoundary(ctx context.Context, target, environment stri
 	if !operatorauth.ManagedEnvironment(environment) || !operatorauth.EnforcementEnabled(ctx) {
 		return nil
 	}
+	// The operator-auth boundary may be deferred past caller-error usage
+	// validation: a usage failure must surface before an authorization failure.
+	// The caller re-authorizes the actual runtime operation explicitly before
+	// anything runs; this never weakens the enforced boundary.
+	if operatorauth.ShouldSkipResolveOperatorBoundary(ctx) {
+		return nil
+	}
 	if _, ok := operatorauth.PrincipalFromContext(ctx); ok {
 		return nil
 	}
@@ -207,7 +214,7 @@ func persistOperatorAuthBoundary(target, environment string, cfg operatorauth.Co
 	})
 	if err != nil {
 		if strings.TrimSpace(target) == "local" && strings.Contains(err.Error(), "not configured") {
-			return errors.New("managed test/prod operator authentication requires an explicit BaseHarbor target; create one with 'baha target create' or configure OIDC through environment inputs for this invocation")
+			return errors.New("managed test/prod operator authentication requires an explicit BaseHarbor target; create one with 'baha target new' or configure OIDC through environment inputs for this invocation")
 		}
 		return err
 	}
@@ -229,7 +236,7 @@ func bootstrapManagedOperatorKeycloak(ctx context.Context, target, environment s
 	}
 	platformFiles, err := existingTargetRuntimeFiles(ctx)
 	if err != nil {
-		return operatorauth.Config{}, errors.New("managed operator Keycloak requires the BaseHarbor control plane to be ready; run 'baha up --control-plane-only' first or choose an external OIDC provider")
+		return operatorauth.Config{}, errors.New("managed operator Keycloak requires the BaseHarbor control plane to be ready; run 'baha platform local up' first or choose an external OIDC provider")
 	}
 	issuer := openbao.NewServiceIssuer(compose, platformFiles)
 	status, err := issuer.Status(ctx)

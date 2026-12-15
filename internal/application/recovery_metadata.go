@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mcpdev80/baseharbor/internal/shared"
 	"github.com/mcpdev80/baseharbor/internal/stableid"
 )
 
@@ -21,6 +22,7 @@ var ErrNoRecoveryMetadata = errors.New("no application recovery metadata recorde
 
 type RecoveryMetadata struct {
 	Version         int                           `json:"version"`
+	WrittenBy       string                        `json:"written_by,omitempty"`
 	ApplicationID   string                        `json:"application_id"`
 	DeploymentID    string                        `json:"deployment_id"`
 	Application     string                        `json:"application"`
@@ -33,7 +35,8 @@ type RecoveryMetadata struct {
 
 func (m RecoveryMetadata) Validate() error {
 	if m.Version != LastRecoveryMetadataVersion {
-		return fmt.Errorf("unsupported recovery metadata version %d", m.Version)
+		mismatch := shared.NewVersionMismatch("recovery metadata", m.Version, LastRecoveryMetadataVersion)
+		return shared.WithStateWriterRelease(mismatch, m.WrittenBy)
 	}
 	if err := stableid.ValidateUUIDv4("application", m.ApplicationID); err != nil {
 		return err
@@ -76,6 +79,7 @@ func (s Store) RecordLastRecovery(metadata RecoveryMetadata) error {
 	if err := metadata.Validate(); err != nil {
 		return err
 	}
+	metadata.WrittenBy = shared.WriterRelease()
 	appDir := filepath.Join(s.Root, metadata.Application)
 	if err := os.MkdirAll(appDir, 0o700); err != nil {
 		return fmt.Errorf("create application state directory for recovery metadata: %w", err)

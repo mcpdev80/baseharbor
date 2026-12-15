@@ -1,6 +1,7 @@
 name: Atomic Acceptance Gate
 permissions:
   contents: read
+  actions: read
 jobs:
   gate:
     name: ${{ inputs.reuse_from != '' && 'Reused' || 'Executed' }} ${{ inputs.runtime }} · ${{ inputs.gate }}
@@ -127,7 +128,7 @@ jobs:
     - name: Set up Go
       if: inputs.reuse_from == '' && (inputs.candidate_artifact == '' || inputs.gate == 'backup-restore' || inputs.gate == 'observability' || inputs.gate == 'lifecycle' || inputs.gate
         == 'rabbitmq-runtime' || inputs.gate == 'mongodb-runtime' || inputs.gate == 'durable-key-value' || inputs.gate
-        == 'control-plane-recovery' || inputs.gate == 'loki-runtime' || inputs.gate == 'tempo-runtime')
+        == 'control-plane-recovery' || inputs.gate == 'loki-runtime' || inputs.gate == 'tempo-runtime' || inputs.gate == 'ci-fast-check')
       uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
       with:
         go-version-file: go.mod
@@ -183,6 +184,9 @@ jobs:
       run: |
         set -euo pipefail
         chmod 0755 "$RUNNER_TEMP/pre-release-candidate/baha"
+        if [ -f "$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly" ]; then
+          chmod 0755 "$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly"
+        fi
         archive="$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
         test -s "$archive"
         if [ "${{ inputs.runtime }}" = "podman" ]; then
@@ -219,12 +223,27 @@ jobs:
       env:
         GATE: ${{ inputs.gate }}
         RUNTIME: ${{ inputs.runtime }}
+        TAG: ${{ inputs.tag }}
       run: |
         set -euo pipefail
         registry="${{ steps.demo.outputs.workdir }}/tests/gate-resources.json"
         test -s "$registry"
-        jq -e --arg gate "$GATE" 'has($gate)' "$registry" >/dev/null
-        declared_class="$(jq -r --arg gate "$GATE" '.[$gate].class' "$registry")"
+        if jq -e --arg gate "$GATE" 'has($gate)' "$registry" >/dev/null; then
+          declared_class="$(jq -r --arg gate "$GATE" '.[$gate].class' "$registry")"
+          profile="$(jq -r --arg gate "$GATE" '.[$gate].profile' "$registry")"
+          capabilities="$(jq -c --arg gate "$GATE" '.[$gate].capabilities' "$registry")"
+        else
+          gate_id="atomic/$RUNTIME/$GATE"
+          jq -e --arg gate "$gate_id" --arg tag "$TAG" \
+            '[.gates[] | select(.id == $gate and (.jobs | index("static_gates")) and (.required_for | index($tag)))] | length == 1' \
+            scripts/release-requirements.json >/dev/null || {
+              echo "::error::Missing release-gate catalog entry for $gate_id; register it in scripts/release-requirements.json." >&2
+              exit 2
+            }
+          declared_class=static
+          profile=light
+          capabilities='[]'
+        fi
         if [ "$RUNTIME" = "static" ]; then
           test "$declared_class" = "static"
         else
@@ -234,8 +253,8 @@ jobs:
           esac
         fi
         echo "class=$declared_class" >> "$GITHUB_OUTPUT"
-        echo "profile=$(jq -r --arg gate "$GATE" '.[$gate].profile' "$registry")" >> "$GITHUB_OUTPUT"
-        echo "capabilities=$(jq -c --arg gate "$GATE" '.[$gate].capabilities' "$registry")" >> "$GITHUB_OUTPUT"
+        echo "profile=$profile" >> "$GITHUB_OUTPUT"
+        echo "capabilities=$capabilities" >> "$GITHUB_OUTPUT"
     - name: Run static gate
       id: static_gate
       if: inputs.reuse_from == '' && (inputs.runtime == 'static')
@@ -243,6 +262,7 @@ jobs:
       env:
         GATE: ${{ inputs.gate }}
         CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
+        GOFLAGS: ${{ (inputs.gate == 'mcp' || inputs.gate == 'config-matrix' || inputs.gate == 'shell-ux' || inputs.gate == 'init') && '-tags=baseharbor_ci_operator_testonly' || '' }}
       run: |
         set -euo pipefail
         exec > >(tee "$RUNNER_TEMP/gate-output.log") 2>&1
@@ -250,20 +270,60 @@ jobs:
         export DEMO_ROOT="$workdir"
         export ARTIFACT_DIR
         mkdir -p "$ARTIFACT_DIR"
+        if [[ "$GATE" == mcp || "$GATE" == config-matrix || "$GATE" == shell-ux || "$GATE" == init ]]; then
+          test "$GOFLAGS" = "-tags=baseharbor_ci_operator_testonly"
+        fi
         if [ -n "${{ inputs.candidate_artifact }}" ]; then
-          chmod 0755 "$RUNNER_TEMP/pre-release-candidate/baha"
-          export BAHA="$RUNNER_TEMP/pre-release-candidate/baha"
+          if [[ "$GATE" == mcp || "$GATE" == config-matrix || "$GATE" == shell-ux || "$GATE" == init ]]; then
+            testonly="$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly"
+            test -s "$testonly"
+            chmod 0755 "$testonly"
+            "$testonly" system version | grep -F "$CANDIDATE_SHA"
+            export BAHA="$testonly"
+          else
+            chmod 0755 "$RUNNER_TEMP/pre-release-candidate/baha"
+            export BAHA="$RUNNER_TEMP/pre-release-candidate/baha"
+          fi
         else
           mkdir -p "$RUNNER_TEMP/atomic-bin"
           go build -trimpath -o "$RUNNER_TEMP/atomic-bin/baha" ./cmd/baha
           export BAHA="$RUNNER_TEMP/atomic-bin/baha"
         fi
         case "$GATE" in
-          config-matrix) DEMO_SUITE=static bash "$workdir/tests/config-matrix/run.sh" ;;
-          init) bash "$workdir/tests/init/run.sh" ;;
+          config-matrix)
+            fixture="$(mktemp -d "$RUNNER_TEMP/baseharbor-static-config-matrix.XXXXXX")"
+            trap 'rm -rf -- "$fixture"' EXIT
+            export XDG_CONFIG_HOME="$fixture/config" XDG_DATA_HOME="$fixture/data"
+            export XDG_CACHE_HOME="$fixture/cache" BASEHARBOR_STATE_DIR="$fixture/state"
+            export BASEHARBOR_TARGET=config-matrix-static BASEHARBOR_DEMO_OPERATOR_GATE=config-matrix
+            export DEMO_ATOMIC_GATE=1
+            "$BAHA" target new "$BASEHARBOR_TARGET" --runtime-provider docker --access local-docker --reference local --scope default --default
+            DEMO_SUITE=static bash "$workdir/tests/config-matrix/run.sh"
+            ;;
+          init)
+            export BASEHARBOR_DEMO_OPERATOR_GATE=init DEMO_ATOMIC_GATE=1
+            if [ -n "${{ inputs.candidate_artifact }}" ]; then
+              export BAHA_INSPECT="$RUNNER_TEMP/pre-release-candidate/baha"
+              chmod 0755 "$BAHA_INSPECT"
+              "$BAHA_INSPECT" system version | grep -F "$CANDIDATE_SHA"
+            else
+              export BAHA_INSPECT="$RUNNER_TEMP/atomic-bin/baha-inspect"
+              GOFLAGS='' go build -trimpath -o "$BAHA_INSPECT" ./cmd/baha
+            fi
+            bash "$workdir/tests/init/run.sh"
+            ;;
           mcp) bash "$workdir/tests/mcp/run.sh" ;;
           agent) bash "$workdir/tests/agent/run.sh" ;;
-          shell-ux) bash "$workdir/tests/shell-ux/run.sh" ;;
+          shell-ux)
+            if [ -n "${{ inputs.candidate_artifact }}" ]; then
+              shell_binary="$RUNNER_TEMP/pre-release-candidate/baha"
+              chmod 0755 "$shell_binary"
+              "$shell_binary" system version | grep -F "$CANDIDATE_SHA"
+            fi
+            export BASEHARBOR_DEMO_OPERATOR_GATE=shell-ux DEMO_ATOMIC_GATE=1
+            bash "$workdir/tests/shell-ux/run.sh"
+            ;;
+          ci-fast-check) bash scripts/ci-fast-check.sh ;;
           *) echo "Unsupported static gate: $GATE" >&2; exit 2 ;;
         esac
     - name: Run runtime gate
@@ -271,17 +331,21 @@ jobs:
       if: inputs.reuse_from == '' && (inputs.runtime != 'static' && steps.resource_profile.outputs.class == 'runtime')
       timeout-minutes: ${{ inputs.gate == 'backup-restore' && 55 || inputs.gate == 'observability' && 25 || inputs.gate
         == 'lifecycle' && 35 || steps.resource_profile.outputs.profile == 'recovery' && 20 || inputs.gate == 'data-capabilities'
-        && 50 || steps.resource_profile.outputs.profile == 'data' && 20 || inputs.gate == 'security' && 12 || inputs.runtime == 'podman'
+        && 50 || steps.resource_profile.outputs.profile == 'data' && 20 || inputs.gate == 'security' && 12
+        || inputs.runtime == 'podman' && inputs.gate == 'reconciliation' && 12 || inputs.runtime == 'podman'
         && inputs.gate == 'guided' && 30 || inputs.gate == 'guided' && 12 || 8
         }}
       shell: bash
       env:
         CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
         PR_BASE_SHA: ${{ inputs.trusted_base_sha }}
+        QUALIFICATION_BASE_SHA: ${{ inputs.qualification_base_sha }}
+        RELEASE_TAG: ${{ inputs.tag }}
         EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GATE: ${{ inputs.gate }}
         RUNTIME: ${{ inputs.runtime }}
+        GOFLAGS: -tags=baseharbor_ci_operator_testonly
       run: |
         set -euo pipefail
         exec > >(tee "$RUNNER_TEMP/gate-output.log") 2>&1
@@ -292,20 +356,49 @@ jobs:
         export BASEHARBOR_TARGET="atomic-${{ inputs.runtime }}-${{ inputs.gate }}"
         prebuilt=()
         if [ -n "${{ inputs.candidate_artifact }}" ]; then
-          prebuilt=(BASEHARBOR_PREBUILT_BINARY="$RUNNER_TEMP/pre-release-candidate/baha")
+          testonly="$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly"
+          test -s "$testonly"
+          chmod 0755 "$testonly"
+          "$testonly" system version | grep -F "$CANDIDATE_SHA"
+          prebuilt=(BASEHARBOR_PREBUILT_BINARY="$testonly")
         fi
+        # Ordinary PRs test the synthetic integration commit. A promotion
+        # checks the immutable release head from the last published tag instead.
+        follow_up_base=
+        native_test_linker=()
+        case "$GATE" in
+          backup-restore|lifecycle|observability)
+            if [[ -n "$QUALIFICATION_BASE_SHA" ]]; then
+              [[ -z "$PR_BASE_SHA" && "$GITHUB_EVENT_NAME" == pull_request &&
+                 ( "$GITHUB_BASE_REF" == main || "$GITHUB_BASE_REF" == maintenance/v* ) &&
+                 "$PR_HEAD_SHA" == "$CANDIDATE_SHA" ]]
+              [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$ && "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+              # Go test links cmd/baha by its import path into the test program.
+              native_test_linker=(-ldflags "-X github.com/mcpdev80/baseharbor/cmd/baha.version=$RELEASE_TAG -X github.com/mcpdev80/baseharbor/cmd/baha.commit=$CANDIDATE_SHA")
+              follow_up_base="$QUALIFICATION_BASE_SHA"
+            elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+              [[ "$GITHUB_BASE_REF" != main && "$GITHUB_BASE_REF" != maintenance/v* ]]
+              follow_up_base="$PR_BASE_SHA"
+              [[ -n "$follow_up_base" ]]
+            fi
+            if [[ -n "$follow_up_base" ]]; then
+              [[ "$follow_up_base" =~ ^[0-9a-f]{40}$ ]]
+              test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+              git fetch --no-tags origin "$follow_up_base"
+            fi
+            if [[ -n "$PR_BASE_SHA" ]]; then
+              git show "$PR_BASE_SHA:scripts/pr-runtime-source.py" > "$RUNNER_TEMP/pr-runtime-source.py"
+              python3 "$RUNNER_TEMP/pr-runtime-source.py" --repository "$GITHUB_WORKSPACE" \
+                --event-base "$EVENT_BASE_SHA" --base "$PR_BASE_SHA" \
+                --head "$PR_HEAD_SHA" --candidate "$CANDIDATE_SHA"
+            fi
+            ;;
+        esac
         cd "$workdir"
-        env             "${prebuilt[@]}"             BASEHARBOR_SOURCE_REF="$CANDIDATE_SHA"             BASEHARBOR_RUNTIME_IMAGE="$BASEHARBOR_RUNTIME_IMAGE"             BASEHARBOR_TEST_RUNTIME="${{ inputs.runtime }}"             DEMO_ATOMIC_GATE=1             ARTIFACT_DIR="$ARTIFACT_DIR"             bash scripts/acceptance.sh "$GATE"
-        if [ "$GATE" = backup-restore ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+        env             "${prebuilt[@]}"             BASEHARBOR_SOURCE_REF="$CANDIDATE_SHA"             BASEHARBOR_RUNTIME_IMAGE="$BASEHARBOR_RUNTIME_IMAGE"             BASEHARBOR_TEST_RUNTIME="${{ inputs.runtime }}"             BASEHARBOR_DEMO_OPERATOR_GATE="$GATE"             BASEHARBOR_DEMO_OPERATOR_TRACE=1             GATE="$GATE"             DEMO_ATOMIC_GATE=1             ARTIFACT_DIR="$ARTIFACT_DIR"             bash scripts/acceptance.sh "$GATE"
+        if [ "$GATE" = backup-restore ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git fetch --no-tags origin "$PR_BASE_SHA"
-          git show "$PR_BASE_SHA:scripts/pr-runtime-source.py" > "$RUNNER_TEMP/pr-runtime-source.py"
-          python3 "$RUNNER_TEMP/pr-runtime-source.py" --repository "$GITHUB_WORKSPACE" \
-            --event-base "$EVENT_BASE_SHA" --base "$PR_BASE_SHA" \
-            --head "$PR_HEAD_SHA" --candidate "$CANDIDATE_SHA"
-          if git diff --no-renames --quiet "$PR_BASE_SHA" "$CANDIDATE_SHA" -- cmd/baha/app_backup_restore_integration_test.go; then
+          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- cmd/baha/app_backup_restore_integration_test.go; then
             backup_changed=false
           else
             diff_status=$?
@@ -314,28 +407,32 @@ jobs:
           fi
           if [ "$backup_changed" = true ]; then
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
+            if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
+              archive="$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
+              if [ -s "$archive" ]; then
+                if [ "$RUNTIME" = "podman" ]; then
+                  env -u XDG_CONFIG_HOME -u XDG_DATA_HOME podman load -i "$archive"
+                else
+                  docker load -i "$archive"
+                fi
+              fi
+            fi
+            bash scripts/ci-local-oci-registry.sh publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release
             unset BASEHARBOR_TARGET
             export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-backup-cli-xdg/config"
             export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-backup-cli-xdg/data"
             export XDG_CACHE_HOME="$RUNNER_TEMP/baseharbor-backup-cli-xdg/cache"
             BASEHARBOR_APP_BACKUP_ACCEPTANCE=true \
-              go test ./cmd/baha -run '^TestAppBackupRestoreCLIRealDisasterRecovery$' \
+              go test "${native_test_linker[@]}" ./cmd/baha -run '^TestAppBackupRestoreCLIRealDisasterRecovery$' \
                 -count=1 -timeout 35m -v | tee "$RUNNER_TEMP/backup-cli-follow-up.log"
             grep -Eq '^=== RUN +TestAppBackupRestoreCLIRealDisasterRecovery$' "$RUNNER_TEMP/backup-cli-follow-up.log"
             grep -Eq '^--- PASS: TestAppBackupRestoreCLIRealDisasterRecovery([[:space:]]|$)' "$RUNNER_TEMP/backup-cli-follow-up.log"
           fi
         fi
-        if [ "$GATE" = lifecycle ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+        if [ "$GATE" = lifecycle ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git fetch --no-tags origin "$PR_BASE_SHA"
-          git show "$PR_BASE_SHA:scripts/pr-runtime-source.py" > "$RUNNER_TEMP/pr-runtime-source.py"
-          python3 "$RUNNER_TEMP/pr-runtime-source.py" --repository "$GITHUB_WORKSPACE" \
-            --event-base "$EVENT_BASE_SHA" --base "$PR_BASE_SHA" \
-            --head "$PR_HEAD_SHA" --candidate "$CANDIDATE_SHA"
           changed="$RUNNER_TEMP/native-integration-changed.txt"
-          git diff --no-renames --name-only "$PR_BASE_SHA" "$CANDIDATE_SHA" -- \
+          git diff --no-renames --name-only "$follow_up_base" "$CANDIDATE_SHA" -- \
             cmd/baha/app_repository_integration_test.go \
             cmd/baha/app_workload_integration_test.go \
             cmd/baha/app_identity_selective_runtime_test.go \
@@ -344,6 +441,17 @@ jobs:
             internal/runtime/service_stop_test.go > "$changed"
           if [ -s "$changed" ]; then
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
+            if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
+              archive="$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
+              if [ -s "$archive" ]; then
+                if [ "$RUNTIME" = "podman" ]; then
+                  env -u XDG_CONFIG_HOME -u XDG_DATA_HOME podman load -i "$archive"
+                else
+                  docker load -i "$archive"
+                fi
+              fi
+            fi
+            bash scripts/ci-local-oci-registry.sh publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release
             unset BASEHARBOR_TARGET
             export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-native-xdg/config"
             export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-native-xdg/data"
@@ -354,7 +462,7 @@ jobs:
             export BASEHARBOR_PROVIDER_OPENBAO_SCOPE=application
             run_native_test() {
               local package="$1" name="$2" output="$RUNNER_TEMP/${2}.log"
-              go test -p 1 "$package" -run "^${name}$" -count=1 -v | tee "$output"
+              go test "${native_test_linker[@]}" -p 1 "$package" -run "^${name}$" -count=1 -v | tee "$output"
               grep -Fq "=== RUN   ${name}" "$output"
               grep -Eq "^--- PASS: ${name}([[:space:]]|$)" "$output"
             }
@@ -373,23 +481,16 @@ jobs:
                grep -Fxq 'internal/runtime/service_stop_test.go' "$changed"; then
               run_native_test ./internal/runtime TestSelectedStopAcceptsPinnedContainerName
             fi
-            if grep -Fxq 'cmd/baha/app_identity_selective_runtime_test.go' "$changed"; then
+            if [[ -z "$QUALIFICATION_BASE_SHA" ]] && grep -Fxq 'cmd/baha/app_identity_selective_runtime_test.go' "$changed"; then
               BASEHARBOR_IDENTITY_LIFECYCLE_ACCEPTANCE=1 \
               BASEHARBOR_TEST_RUNTIME="$RUNTIME" \
                 run_native_test ./cmd/baha TestSelectiveIdentityRuntimeAddRemoveReAdd
             fi
           fi
         fi
-        if [ "$GATE" = lifecycle ] && [ "$RUNTIME" = podman ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+        if [ "$GATE" = lifecycle ] && [ "$RUNTIME" = podman ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git fetch --no-tags origin "$PR_BASE_SHA"
-          git show "$PR_BASE_SHA:scripts/pr-runtime-source.py" > "$RUNNER_TEMP/pr-runtime-source.py"
-          python3 "$RUNNER_TEMP/pr-runtime-source.py" --repository "$GITHUB_WORKSPACE" \
-            --event-base "$EVENT_BASE_SHA" --base "$PR_BASE_SHA" \
-            --head "$PR_HEAD_SHA" --candidate "$CANDIDATE_SHA"
-          if git diff --no-renames --quiet "$PR_BASE_SHA" "$CANDIDATE_SHA" -- \
+          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- \
             ':(glob)internal/health/podman_*.go' \
             ':(glob)internal/providers/runtime/podman/*.go' \
             cmd/baha/podman_doctor_checks.go cmd/baha/podman_doctor_checks_test.go \
@@ -403,27 +504,24 @@ jobs:
           if [ "$doctor_changed" = true ]; then
             candidate_baha="$workdir/.tools/bin/baha"
             test -x "$candidate_baha"
-            "$candidate_baha" version | grep -F "$CANDIDATE_SHA"
+            "$candidate_baha" system version | grep -F "$CANDIDATE_SHA"
             export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/config"
             export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/data"
             export XDG_CACHE_HOME="$RUNNER_TEMP/baseharbor-doctor-xdg/cache"
-            export BASEHARBOR_TARGET=ci-podman-doctor
+            # Use the gate's existing test-only operator in the isolated Doctor fixture.
+            export BASEHARBOR_TARGET="atomic-$RUNTIME-$GATE"
+            export BASEHARBOR_TEST_RUNTIME="$RUNTIME"
+            export BASEHARBOR_DEMO_OPERATOR_GATE="$GATE"
+            export DEMO_ATOMIC_GATE=1
             cd "$(mktemp -d "$RUNNER_TEMP/control-plane-doctor.XXXXXX")"
-            "$candidate_baha" target create "$BASEHARBOR_TARGET" --provider podman --access local-podman --reference local --scope default --default
-            "$candidate_baha" doctor -o json > "$RUNNER_TEMP/podman-control-plane-doctor.json"
+            "$candidate_baha" target new "$BASEHARBOR_TARGET" --runtime-provider podman --access local-podman --reference local --scope default --default
+            "$candidate_baha" platform local doctor --output json > "$RUNNER_TEMP/podman-control-plane-doctor.json"
             jq -e '(.checks | type == "array") and ([.checks[] | select(.name == "podman" and .ready == true)] | length == 1) and ([.checks[] | select(.name == "quadlet" and .ready == true)] | length == 1) and ([.checks[] | select(.name == "Docker engine")] | length == 0)' "$RUNNER_TEMP/podman-control-plane-doctor.json"
           fi
         fi
-        if [ "$GATE" = observability ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+        if [ "$GATE" = observability ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git fetch --no-tags origin "$PR_BASE_SHA"
-          git show "$PR_BASE_SHA:scripts/pr-runtime-source.py" > "$RUNNER_TEMP/pr-runtime-source.py"
-          python3 "$RUNNER_TEMP/pr-runtime-source.py" --repository "$GITHUB_WORKSPACE" \
-            --event-base "$EVENT_BASE_SHA" --base "$PR_BASE_SHA" \
-            --head "$PR_HEAD_SHA" --candidate "$CANDIDATE_SHA"
-          if git diff --no-renames --quiet "$PR_BASE_SHA" "$CANDIDATE_SHA" -- internal/logs/render.go; then
+          if git diff --no-renames --quiet "$follow_up_base" "$CANDIDATE_SHA" -- internal/logs/render.go; then
             logs_changed=false
           else
             diff_status=$?
@@ -439,7 +537,7 @@ jobs:
             env BASEHARBOR_OBSERVABILITY_ACCEPTANCE=1 \
                 BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE=application \
                 BASEHARBOR_PROVIDER_VALKEY_SCOPE=application \
-                go test -p 1 ./cmd/baha -run '^TestObservabilityFullStackAcceptanceInCI$' -count=1 -v \
+                go test "${native_test_linker[@]}" -p 1 ./cmd/baha -run '^TestObservabilityFullStackAcceptanceInCI$' -count=1 -v \
                 | tee "$RUNNER_TEMP/observability-fullstack.log"
             grep -Eq '^=== RUN +TestObservabilityFullStackAcceptanceInCI$' "$RUNNER_TEMP/observability-fullstack.log"
             grep -Eq '^--- PASS: TestObservabilityFullStackAcceptanceInCI( |$)' "$RUNNER_TEMP/observability-fullstack.log"
@@ -466,6 +564,11 @@ jobs:
           echo "===== $file ====="
           tail -n 160 "$file" || true
         done
+        for file in "$out"/failure-runtime/*/scope-result.json; do
+          [ -f "$file" ] || continue
+          echo "===== $file ====="
+          cat "$file"
+        done
         echo "::endgroup::"
     - name: Run provider integration gate
       id: integration_gate
@@ -477,22 +580,38 @@ jobs:
       run: |
         set -euo pipefail
         exec > >(tee "$RUNNER_TEMP/gate-output.log") 2>&1
+        run_provider_tests() {
+          local package="$1"
+          shift
+          local pattern name log="$RUNNER_TEMP/provider-test.log"
+          printf -v pattern '%s|' "$@"
+          go test -p 1 "$package" -count=1 -run "^(${pattern%|})$" -v | tee "$log"
+          for name in "$@"; do
+            if ! grep -Eq "^--- PASS: ${name}([[:space:]]|$)" "$log"; then
+              echo "Required provider test did not pass: $name" >&2
+              return 1
+            fi
+          done
+        }
         case "$GATE" in
           rabbitmq-runtime)
             BASEHARBOR_RABBITMQ_ACCEPTANCE=1 \
             BASEHARBOR_RABBITMQ_UI_ACCEPTANCE=1 \
             BASEHARBOR_RABBITMQ_HA_ACCEPTANCE=1 \
-              go test -p 1 ./internal/application -count=1 -run '^(TestRabbitMQRuntimeSemanticAcceptanceInCI|TestRabbitMQManagementUIRuntimeAcceptanceInCI|TestRabbitMQHARuntimeFailoverAcceptanceInCI)' -v
+              run_provider_tests ./internal/application TestRabbitMQRuntimeSemanticAcceptanceInCI \
+                TestRabbitMQManagementUIRuntimeAcceptanceInCI TestRabbitMQHARuntimeFailoverAcceptanceInCI
             ;;
           mongodb-runtime)
             BASEHARBOR_MONGODB_ACCEPTANCE=1 \
             BASEHARBOR_MONGODB_UI_ACCEPTANCE=1 \
-              go test -p 1 ./internal/application -count=1 -run '^(TestMongoDBRuntimeSemanticAcceptanceInCI|TestMongoDBManagementUIRuntimeAcceptanceInCI)$' -v
+              run_provider_tests ./internal/application TestMongoDBRuntimeSemanticAcceptanceInCI \
+                TestMongoDBManagementUIRuntimeAcceptanceInCI
             ;;
           durable-key-value)
             BASEHARBOR_VALKEY_UI_ACCEPTANCE=1 \
             BASEHARBOR_VALKEY_HA_ACCEPTANCE=1 \
-              go test -p 1 ./internal/application -count=1 -run '^(TestDurableKeyValueRuntimeUsesPersistentValkeyAndWriteReadVerification|TestDurableValkeyManagementUIRuntimeAcceptanceInCI|TestValkeyHARuntimeFailoverAcceptanceInCI)' -v
+              run_provider_tests ./internal/application TestDurableKeyValueRuntimeUsesPersistentValkeyAndWriteReadVerification \
+                TestDurableValkeyManagementUIRuntimeAcceptanceInCI TestValkeyHARuntimeFailoverAcceptanceInCI
             ;;
           control-plane-recovery)
             BASEHARBOR_RUNTIME_RESTART_ACCEPTANCE=true \
@@ -507,16 +626,34 @@ jobs:
             ;;
           loki-runtime)
             BASEHARBOR_LOGS_INTEGRATION=1 \
-              go test -p 1 ./internal/logs -count=1 -run '^TestManagedLokiIngestsRealComposeWorkloadLogs$' -v
+              run_provider_tests ./internal/logs TestManagedLokiIngestsRealComposeWorkloadLogs
             ;;
           tempo-runtime)
             BASEHARBOR_TRACES_INTEGRATION=1 \
-              go test -p 1 ./internal/traces -count=1 -run '^TestManagedTempoReceivesVerificationTraceThroughCollector$' -v
+              run_provider_tests ./internal/traces TestManagedTempoReceivesVerificationTraceThroughCollector
             ;;
           *)
             echo "Unsupported provider integration gate: $GATE" >&2
             exit 2
             ;;
+        esac
+    - name: Require candidate gate execution
+      if: always() && inputs.candidate_artifact != ''
+      shell: bash
+      env:
+        GATE_CLASS: ${{ steps.resource_profile.outputs.class }}
+        STATIC_GATE_OUTCOME: ${{ steps.static_gate.outcome }}
+        RUNTIME_GATE_OUTCOME: ${{ steps.runtime_gate.outcome }}
+        INTEGRATION_GATE_OUTCOME: ${{ steps.integration_gate.outcome }}
+        REUSED_RUN: ${{ inputs.reuse_from }}
+      run: |
+        set -euo pipefail
+        test -z "$REUSED_RUN"
+        case "$GATE_CLASS" in
+          static) test "$STATIC_GATE_OUTCOME" = success ;;
+          runtime) test "$RUNTIME_GATE_OUTCOME" = success ;;
+          integration) test "$INTEGRATION_GATE_OUTCOME" = success ;;
+          *) exit 1 ;;
         esac
     - name: Collect failure diagnostics
       if: inputs.reuse_from == '' && failure() && inputs.runtime != 'static'
@@ -640,6 +777,11 @@ jobs:
         type: string
       trusted_base_sha:
         description: Base SHA from the authenticated PR plan, for scoped provider-log qualification
+        required: false
+        default: ''
+        type: string
+      qualification_base_sha:
+        description: Previous published release commit for scoped release follow-ups
         required: false
         default: ''
         type: string

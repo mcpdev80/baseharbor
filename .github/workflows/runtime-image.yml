@@ -32,63 +32,29 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ -n "${INPUT_REF:-}" ]; then
-            ref="${INPUT_REF}"
-          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            ref="${GITHUB_REF_NAME}"
-          else
-            ref="${GITHUB_SHA}"
-          fi
-
-          if [ -n "${INPUT_VERSION_TAG:-}" ]; then
-            version_tag="${INPUT_VERSION_TAG}"
-          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            version_tag="${GITHUB_REF_NAME}"
-          else
-            version_tag=""
-          fi
-
-          if [ -n "${version_tag}" ] && [[ ! "${version_tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] && [[ ! "${version_tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "Runtime release tag must use vMAJOR.MINOR.PATCH[-PRERELEASE] or stable vMAJOR.MINOR.PATCH.HOTFIX." >&2
+          if [[ "$GITHUB_REF_TYPE" != branch || "$GITHUB_REF_NAME" != develop || -n "$INPUT_VERSION_TAG" ]]; then
+            echo 'Publish release images with Release · Publish. This workflow builds the develop edge image.' >&2
             exit 1
           fi
-
-          echo "ref=${ref}" >> "${GITHUB_OUTPUT}"
-          echo "version_tag=${version_tag}" >> "${GITHUB_OUTPUT}"
+          printf 'ref=%s\n' "${INPUT_REF:-$GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.source.outputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve build metadata
         id: buildmeta
         shell: bash
-        env:
-          VERSION_TAG: ${{ steps.source.outputs.version_tag }}
         run: |
           set -euo pipefail
-          if [ -n "${VERSION_TAG:-}" ]; then
-            version="${VERSION_TAG#v}"
-            release_core="${version%%-*}"
-            IFS='.' read -r major minor patch hotfix_extra <<<"${release_core}"
-            minor_tag="${major}.${minor}"
-            if [[ "${version}" == *-* ]]; then
-              stable="false"
-            else
-              stable="true"
-            fi
-          else
-            version="edge"
-            minor_tag=""
-            stable="false"
-          fi
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
-          echo "minor_tag=${minor_tag}" >> "${GITHUB_OUTPUT}"
-          echo "stable=${stable}" >> "${GITHUB_OUTPUT}"
-          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
-          echo "commit=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
-          echo "short_commit=$(git rev-parse --short=7 HEAD)" >> "${GITHUB_OUTPUT}"
+          git fetch --no-tags origin refs/heads/develop:refs/remotes/origin/develop
+          git merge-base --is-ancestor HEAD origin/develop
+          echo "date=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short_commit=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
@@ -111,10 +77,7 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=${{ steps.buildmeta.outputs.version }},enable=${{ steps.source.outputs.version_tag != '' }}
-            type=raw,value=${{ steps.buildmeta.outputs.minor_tag }},enable=${{ steps.buildmeta.outputs.stable == 'true' }}
-            type=raw,value=latest,enable=${{ steps.buildmeta.outputs.stable == 'true' }}
-            type=raw,value=edge,enable=${{ steps.source.outputs.version_tag == '' }}
+            type=raw,value=edge
             type=raw,value=sha-${{ steps.buildmeta.outputs.short_commit }}
 
       - name: Build runtime image
@@ -128,7 +91,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            VERSION=${{ steps.buildmeta.outputs.version }}
+            VERSION=edge
             COMMIT=${{ steps.buildmeta.outputs.commit }}
             DATE=${{ steps.buildmeta.outputs.date }}
 

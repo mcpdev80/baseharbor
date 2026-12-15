@@ -19,12 +19,12 @@ func TestMCPStackCreateListShowShareCLIJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.stack.create", Arguments: machineStackCreateInput{Profile: options.Profile, Scope: options.Scope}})
+	result, err := session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: "baseharbor.platform.stack.new", Arguments: machineStackCreateInput{Profile: options.Profile, Scope: options.Scope}})
 	if err != nil || result.IsError {
 		t.Fatalf("create: %#v %v", result, err)
 	}
 	var output bytes.Buffer
-	if err := stackShowCommand().Run(context.Background(), []string{"team-fixture", "-o", "json"}, &output, &bytes.Buffer{}); err != nil {
+	if err := stackShowCommand().Run(testOperatorContext(context.Background()), []string{"team-fixture", "-o", "json"}, &output, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	var cliResult stackShowResult
@@ -34,12 +34,12 @@ func TestMCPStackCreateListShowShareCLIJSON(t *testing.T) {
 	if cliResult.Profile.Metadata.Name != "team-fixture" || len(cliResult.Sources) == 0 {
 		t.Fatalf("show: %#v", cliResult)
 	}
-	for _, tool := range []string{"baseharbor.stack.list", "baseharbor.stack.show"} {
+	for _, tool := range []string{"baseharbor.platform.stack.list", "baseharbor.platform.stack.show"} {
 		arguments := map[string]any{}
-		if tool == "baseharbor.stack.show" {
+		if tool == "baseharbor.platform.stack.show" {
 			arguments["name"] = "team-fixture"
 		}
-		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: arguments})
+		result, err := session.CallTool(testOperatorContext(context.Background()), &mcp.CallToolParams{Name: tool, Arguments: arguments})
 		if err != nil || result.IsError {
 			payload, _ := json.Marshal(result)
 			t.Fatalf("%s: %s %v", tool, payload, err)
@@ -49,7 +49,7 @@ func TestMCPStackCreateListShowShareCLIJSON(t *testing.T) {
 			t.Fatalf("%s missing profile", tool)
 		}
 	}
-	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.stack.create", Arguments: machineStackCreateInput{Profile: options.Profile}})
+	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.platform.stack.new", Arguments: machineStackCreateInput{Profile: options.Profile}})
 	if err != nil || !result.IsError {
 		t.Fatal("duplicate accepted")
 	}
@@ -65,8 +65,8 @@ func TestStackManagedDenialPrecedesCLIAndMCPWrites(t *testing.T) {
 	if _, err := createStackProfile(context.Background(), options.Profile, options.Scope); err == nil {
 		t.Fatal("managed mutation accepted")
 	}
-	session := workspaceMutationClient(t)
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.stack.create", Arguments: machineStackCreateInput{Profile: options.Profile}})
+	session := workspaceMutationClientUnauthenticated(t)
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.platform.stack.new", Arguments: machineStackCreateInput{Profile: options.Profile}})
 	if err != nil || !result.IsError {
 		t.Fatalf("managed mutation accepted: %#v %v", result, err)
 	}

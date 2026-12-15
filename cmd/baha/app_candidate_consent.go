@@ -14,7 +14,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 )
 
-var candidateConsentDigestPattern = regexp.MustCompile(`--confirm-candidate ([0-9a-f]{64})`)
+var candidateConsentDigestPattern = regexp.MustCompile(`(^|[[:space:]])--confirm-candidate[[:space:]]+([0-9a-f]{64})([[:space:]]|$)`)
 
 // candidateConsentDigestFromError returns only the exact digest supplied by
 // the candidate-consent UsageError. Other errors never trigger an interactive
@@ -25,10 +25,10 @@ func candidateConsentDigestFromError(err error) string {
 		return ""
 	}
 	match := candidateConsentDigestPattern.FindStringSubmatch(usage.Hint)
-	if len(match) != 2 {
+	if len(match) != 4 {
 		return ""
 	}
-	return match[1]
+	return match[2]
 }
 
 // candidateConsentOverrideKey carries the operator-provided candidate digest
@@ -45,6 +45,14 @@ func withCandidateConsentDigest(ctx context.Context, digest string) context.Cont
 		return ctx
 	}
 	return context.WithValue(ctx, candidateConsentOverrideKey{}, strings.TrimSpace(digest))
+}
+
+func withRuntimeUpCandidateConsent(ctx context.Context, opts runtimeUpOptions) context.Context {
+	return withCandidateConsentDigest(ctx, opts.CandidateConsent)
+}
+
+func clearCandidateConsentDigest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, candidateConsentOverrideKey{}, "")
 }
 
 // candidateConsentOverride returns the raw confirm digest from the context, or
@@ -87,7 +95,8 @@ func promptConfirmCandidateSubmission(ctx context.Context, resolved resolvedAppl
 	fmt.Fprintf(out, "  target.name %s\n", submission.TargetName)
 	fmt.Fprintf(out, "  source %s\n", current)
 	fmt.Fprintf(out, "  confirm-hash %s\n", digest)
-	fmt.Fprintf(out, "Re-run with --confirm-candidate %s to acknowledge this exact submission.\n", digest)
+	fmt.Fprintf(out, "\nThis candidate requires explicit confirmation before deployment.\n")
+	fmt.Fprintf(out, "To proceed, re-run with --confirm-candidate %s to acknowledge this exact submission.\n", digest)
 }
 
 // candidateSubmissionForResolved builds the repository-owned CandidateSubmission

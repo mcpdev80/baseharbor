@@ -93,6 +93,25 @@ func lockApplicationTargetLifecycle(resolved resolvedApplication, allowPriority 
 	return unlock, nil
 }
 
+// lockApplicationDestroyLifecycle selects the same Target-wide exclusion used
+// by Target mutations when a confirmed full destroy has no registered record.
+// In that case repository resolution assigned a fresh deployment ID, so a
+// per-app lock keyed by that ID cannot exclude a concurrent first registration
+// of the same repository (which receives a different ID). Acquire the wide
+// lock before any per-app lock; it atomically excludes new app-lock creation
+// and refuses to overlap an already-running lifecycle. Registered and partial
+// deployments retain the established per-app lock path.
+func lockApplicationDestroyLifecycle(resolved resolvedApplication, fullReset bool) (func(), error) {
+	if fullReset && resolved.DeploymentRecord == nil && !resolved.IncompleteDeployment && !isRemoteApplication(resolved) {
+		unlock, err := coreinstallation.AcquireTargetWideLifecycleLock(resolved.TargetStateRoot)
+		if err != nil {
+			return nil, fmt.Errorf("Target application lifecycle is active: %w", err)
+		}
+		return unlock, nil
+	}
+	return lockApplicationTargetLifecycle(resolved, true)
+}
+
 // acquireLifecycleUnderRetry implements the bounded, jittered, destroy-priority
 // acquisition policy. allowPriority (destroy/stop) takes one immediate try
 // before entering the shared retry loop; up/apply wait for the first attempt.

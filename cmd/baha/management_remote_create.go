@@ -41,7 +41,7 @@ func remoteCreateTargetManagedApplication(ctx context.Context, target deployment
 	core, err := dialVerifiedRemoteCore(ctx, target.Name, target.RuntimeProvider, target.TenantID)
 	if err != nil {
 		return applicationAdoptionResult{}, machine.Wrap(machine.ErrorAuthenticationFailed, err,
-			"Configure and authenticate the pinned remote Core connection for this Target.", false)
+			"Configure the pinned remote Core connection profile for this Target, then "+machine.CanonicalAuthenticationNext(), false)
 	}
 	raw, err := json.Marshal(machineApplicationCreateInput{Target: target.Name, Intent: intent, SourceModel: source})
 	if err != nil {

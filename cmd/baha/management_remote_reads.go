@@ -61,7 +61,7 @@ func remoteMachineRead(ctx context.Context, target deployment.ResolvedTarget, op
 	}
 	core, err := dialVerifiedRemoteCore(ctx, target.Name, target.RuntimeProvider, target.TenantID)
 	if err != nil {
-		return nil, machine.Wrap(machine.ErrorAuthenticationFailed, err, "Configure and authenticate the pinned remote Core profile for this Target.", false)
+		return nil, machine.Wrap(machine.ErrorAuthenticationFailed, err, "Configure the pinned remote Core connection profile for this Target, then "+machine.CanonicalAuthenticationNext(), false)
 	}
 	key := make([]byte, 16)
 	if _, err := rand.Read(key); err != nil {
@@ -192,7 +192,7 @@ func applyRemoteCoreVersionCheck(report *controlPlaneDoctorReport) {
 
 func suggestedCoreUpdateCommand(cliVersion string) string {
 	if _, ok := parseReleaseVersion(cliVersion); ok {
-		return fmt.Sprintf("baha update --version %s --yes (on the Core host)", normalizeReleaseVersion(cliVersion))
+		return fmt.Sprintf("baha system update --version %s --yes (on the Core host)", normalizeReleaseVersion(cliVersion))
 	}
 	return "install the matching development build on the Core host (no published release command exists)"
 }

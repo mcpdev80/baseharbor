@@ -52,11 +52,71 @@ A create request is provider-neutral:
 
 The application does not request SeaweedFS, AWS S3, Ceph RGW or another concrete product. For `object-storage.s3/v1`, the current local reference path resolves to SeaweedFS behind the provider boundary. Docker uses Docker Compose; Podman renders the same definition as Quadlet.
 
+## List pagination
+
+`GET /runtime/v1/capabilities` answers a bounded page and always carries the
+shared pagination envelope next to its collection. It accepts the optional
+`page` (one-based, default `1`, minimum `1`) and `page_size` (default `100`,
+maximum `100`) query parameters:
+
+```json
+{
+  "capabilities": [ … ],
+  "pagination": {
+    "page": 1,
+    "page_size": 100,
+    "total": 1,
+    "total_pages": 1,
+    "next_page": null
+  }
+}
+```
+
+A malformed or out-of-range parameter fails closed with the canonical
+`bad_request` envelope and HTTP 400; the server never clamps a malformed
+request. A page beyond the last page answers the last page. A consumer follows
+`next_page` until it is `null` and must not treat the first page as complete
+while `next_page` is present. The normative contract is
+[Runtime list pagination v1](../spec/runtime-list-pagination-v1.md).
+
 ## Authorization
 
 Repository inspection and runtime authorization are deliberately separate. Source evidence such as an S3 `CreateBucket` call may indicate that `runtime.create` is needed, but it never grants the operation.
 
 A runtime request is accepted only when the authenticated workload identity is explicitly authorized for the requested capability and operation. Knowing a resource identifier is never sufficient authorization.
+
+## Error responses
+
+Synchronous errors returned by the runtime-resource handler use the canonical BaseHarbor error envelope:
+
+```json
+{
+  "code": "forbidden",
+  "message": "runtime operation not allowed"
+}
+```
+
+The `code` is a stable machine-readable value from the `internal/apierror` taxonomy
+(`bad_request`, `forbidden`, `not_found`, `unprocessable`, `internal_error`); the
+`message` is safe for clients and never exposes internal causes, credentials or
+provider-specific details. The HTTP status code and its intended public meaning
+are preserved, but the status code itself and any internal cause are never
+serialized into the body. Authentication failures produced by outer middleware
+retain their existing response contract.
+
+Error responses map by class:
+
+| Condition | Code | HTTP status |
+| --- | --- | --- |
+| Missing idempotency key, malformed request, invalid identifier | `bad_request` | 400 |
+| Not authorized for the capability/operation | `forbidden` | 403 |
+| Unsupported capability operation | `unprocessable` | 422 |
+| Resource or operation not found | `not_found` | 404 |
+| Backing state could not be loaded | `internal_error` | 500 |
+
+The `Operation.error` field remains the existing nested Problem object with its
+`type`, `title`, `status` and `detail` fields. It describes an asynchronous
+operation result and is separate from the synchronous HTTP error response above.
 
 ## Idempotency and asynchronous operations
 

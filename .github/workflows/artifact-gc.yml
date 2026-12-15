@@ -263,7 +263,7 @@ jobs:
                       break
                   page += 1
 
-          # Workflow runs: preserve active work and prune uniformly after 7d.
+          # Keep promotion runs while their qualified artifacts can be published.
           # Collect first, delete second so pagination cannot skip entries while
           # the underlying collection is shrinking.
           run_candidates = []
@@ -286,7 +286,14 @@ jobs:
                       completed_time = datetime.fromisoformat(
                           completed_at.replace("Z", "+00:00")
                       )
-                      if completed_time > run_cutoff:
+                      promotion = (run.get("path") == ".github/workflows/ci.yml"
+                                   and run.get("event") == "pull_request"
+                                   and (run.get("head_branch") or "").startswith("release/v")
+                                   and any((pr.get("base") or {}).get("ref", "") == "main" or
+                                           (pr.get("base") or {}).get("ref", "").startswith("maintenance/v")
+                                           for pr in run.get("pull_requests", [])))
+                      cutoff = now - timedelta(days=14) if promotion else run_cutoff
+                      if completed_time > cutoff:
                           print(
                               f"keep recent run {run['id']} "
                               f"path={run.get('path')} completed={completed_at}"

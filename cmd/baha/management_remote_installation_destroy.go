@@ -40,7 +40,7 @@ func destroyConnectedRemoteInstallation(ctx context.Context, confirmed bool, out
 	target := remote[0]
 	if !confirmed {
 		if noInput(ctx) || !readerIsTerminal(applicationInput(ctx, runtimeInput)) {
-			return true, usageError("remote installation destroy requires --yes in non-interactive mode", "Run baha destroy --yes; the current remote provider plan and data-deletion consent will still be required.")
+			return true, usageError("remote installation destroy requires --yes in non-interactive mode", "Run baha platform destroy --yes; the current remote provider plan and data-deletion consent will still be required.")
 		}
 		confirmed = true
 	}
@@ -130,7 +130,7 @@ func remoteInstallationDestroy(ctx context.Context, target deployment.ResolvedTa
 	}
 	if acknowledged == nil {
 		value, err := readProviderImpactAcknowledgements(bufio.NewReader(input), out, application.ProviderImpactPlan{
-			PlanID: plan.Scope.PlanID, ConfirmationsRequired: plan.Scope.ConfirmationsRequired, Destructive: plan.Scope.Destructive,
+			PlanID: plan.Scope.PlanID, Attention: plan.Scope.Attention, ConfirmationsRequired: plan.Scope.ConfirmationsRequired, Destructive: plan.Scope.Destructive,
 		})
 		if err != nil {
 			return err
