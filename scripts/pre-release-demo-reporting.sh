@@ -26,10 +26,10 @@ printf '%s\n' 'exit 0' > "$fixture/scripts/failure-runtime-diagnostics.sh"
 cat > "$fixture/scripts/install-baseharbor.sh" <<'SH'
 cat > "$BASEHARBOR_INSTALL_DIR/baha" <<'CLI'
 #!/usr/bin/env bash
-case "$1" in
-  version) echo 'BaseHarbor reporting fixture' ;;
-  target) test "$2" = create ;;
-  *) exit 98 ;;
+case "${1-} ${2-}" in
+  'system version') echo 'BaseHarbor reporting fixture' ;;
+  'target new') ;;
+  *) printf 'Unexpected reporting fixture command: %s %s\n' "${1-}" "${2-}" >&2; exit 98 ;;
 esac
 CLI
 chmod +x "$BASEHARBOR_INSTALL_DIR/baha"
