@@ -27,12 +27,12 @@ getrennt. Siehe [Befehle für Sicherheit und Vertrauen](security-trust.md).
 
 | Befehl | Aufgabe | Eingriff |
 | --- | --- | --- |
-| `baha app setup init` | Aktuelles Repository übernehmen und benötigten Core einrichten | Verändernd |
-| `baha platform local up` | Core wiederverwenden/einrichten und Application abgleichen | Verändernd |
-| `baha platform local down` | Im Repository die Application, sonst die Control Plane stoppen | Verändernd |
-| `baha platform local status` | Im Repository Application-, sonst Control-Plane-Status | Lesend |
+| `baha app setup init` | Aktuelles Repository initialisieren oder übernehmen | Verändernd |
+| `baha platform local up` | Lokalen Core starten oder abgleichen | Verändernd |
+| `baha platform local down` | Lokalen Core stoppen und Daten behalten | Verändernd |
+| `baha platform local status` | Status des lokalen Cores anzeigen | Lesend |
 | `baha app plan` | Application-Plan anzeigen | Lesend |
-| `baha platform local doctor` | Application/Control Plane diagnostizieren | Standardmäßig lesend |
+| `baha platform local doctor` | Lokalen Core diagnostizieren | Standardmäßig lesend |
 | `baha platform destroy` | Gesamte Installation über konfigurierte Targets entfernen | Destruktiv |
 | `baha system update` | Unterstützten Update-Pfad ausführen | Verändernd |
 | `baha system version` | Build-Version anzeigen | Lesend |
@@ -55,7 +55,7 @@ OIDC-Anbieter und eine Datenbank für Operator-Mitgliedschaften. Setze
 einer Mitgliedschaft entsprechen, die das Einrichten des Cores erlaubt.
 Siehe [Operator-Zugriff](../explanation/authentication.md#operator-zugriff).
 
-Der Core benötigt SQL, Secrets und Identity mit PostgreSQL, OpenBao und Keycloak. Ohne Repository/Application ist `baha platform local up` der explizite Core-only-Pfad. Beim ersten Application-Ablauf wird fehlender Core angeboten und nach geprüfter Readiness derselbe Ablauf fortgesetzt. TLS und geschützte Zugangsdaten bleiben verpflichtend.
+Der Core benötigt SQL, Secrets und Identity mit PostgreSQL, OpenBao und Keycloak. `baha platform local up` richtet den Core ein. Verwende `baha app up` für den Abgleich einer Anwendung. TLS und geschützte Zugangsdaten bleiben verpflichtend.
 
 Frische Standard-Targets verwenden einen nativen PostgreSQL- und einen OpenBao-Server; Endpunkte, Administration und Bootstrap sind zusätzliche Dienste. Identity kann weitere Abhängigkeiten benötigen. Capability-Anzahl ist keine Container-Anzahl. [Gemessene Topologien](../explanation/core-resources.md) sind von Planungsbudgets zu unterscheiden.
 

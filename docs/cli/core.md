@@ -31,7 +31,7 @@ These commands form the shortest normal BaseHarbor workflow.
 
 | Command | Purpose | Safety |
 | --- | --- | --- |
-| `baha app setup init` | Initialize or adopt the current repository, | Mutating |
+| `baha app setup init` | Initialize or adopt the current repository | Mutating |
 | `baha platform local up` | Start or reconcile the local Core | Mutating |
 | `baha platform local down` | Stop the local Core while preserving data | Mutating |
 | `baha platform local status` | Show local Core readiness | Read-only |
