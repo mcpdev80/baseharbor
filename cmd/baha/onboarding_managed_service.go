@@ -84,7 +84,7 @@ func ensureManagedCoreLANService(ctx context.Context, target string) error {
 	for _, item := range environment {
 		unit.WriteString("Environment=" + strconv.Quote(item) + "\n")
 	}
-	unit.WriteString("ExecStart=" + strconv.Quote(binary) + " serve\n")
+	unit.WriteString("ExecStart=" + strconv.Quote(binary) + " platform local serve\n")
 	unit.WriteString("Restart=always\nRestartSec=3\nRuntimeMaxSec=24h\n")
 	unit.WriteString("UMask=0077\nNoNewPrivileges=true\n")
 	unit.WriteString("\n[Install]\nWantedBy=default.target\n")

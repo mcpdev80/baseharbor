@@ -34,7 +34,7 @@ func TestControlPlaneOnlyRemoteTargetFailsBeforeLocalBootstrap(t *testing.T) {
 			return runtimeUpCommandWithInputResolver(context.Background(), []string{"--control-plane-only", "--yes"}, io.Discard, io.Discard)
 		}},
 		{"runtime-entry", func() error {
-			return runtimeUpCommand(context.Background(), []string{"--control-plane-only", "--yes"}, io.Discard, io.Discard)
+			return runWithIO(context.Background(), []string{"platform", "local", "up", "--yes"}, io.Discard, io.Discard)
 		}},
 	} {
 		t.Run(run.name, func(t *testing.T) {

@@ -25,7 +25,7 @@ func TestWorkspaceMapBootstrapsFirstRepositorySource(t *testing.T) {
 	var out bytes.Buffer
 	if err := runWithIOAsTestOperator(
 		context.Background(),
-		[]string{"app", "workspace", "map", "repo", appRoot, "--manifest", filepath.Join(appRoot, "baseharbor.yaml")},
+		[]string{"app", "source", "map", "repo", appRoot, "--manifest", filepath.Join(appRoot, "baseharbor.yaml")},
 		&out,
 		&out,
 	); err != nil {
@@ -78,7 +78,7 @@ func TestWorkspaceMapBootstrapRequiresStableGitOrigin(t *testing.T) {
 	var out bytes.Buffer
 	err := runWithIOAsTestOperator(
 		context.Background(),
-		[]string{"app", "workspace", "map", "repo", appRoot, "--manifest", filepath.Join(appRoot, "baseharbor.yaml")},
+		[]string{"app", "source", "map", "repo", appRoot, "--manifest", filepath.Join(appRoot, "baseharbor.yaml")},
 		&out,
 		&out,
 	)
@@ -103,7 +103,7 @@ func TestWorkspaceMapBootstrapDoesNotGuessMultiComponentMapping(t *testing.T) {
 	var out bytes.Buffer
 	err := runWithIOAsTestOperator(
 		context.Background(),
-		[]string{"app", "workspace", "map", "repo", appRoot, "--manifest", filepath.Join(appRoot, "baseharbor.yaml")},
+		[]string{"app", "source", "map", "repo", appRoot, "--manifest", filepath.Join(appRoot, "baseharbor.yaml")},
 		&out,
 		&out,
 	)

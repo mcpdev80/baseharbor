@@ -50,17 +50,17 @@ func repositoryApplicationUp(ctx context.Context, in io.Reader, out, errOut io.W
 		if err := recordObservedDeployment(resolved, "ready", true); err != nil {
 			return err
 		}
-		if err := maybeOfferManagedHostTrust(ctx, in, out, opts); err != nil {
+		if err := maybeOfferManagedHostTrustWhenReady(ctx, in, out, opts); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Application is already READY. No application changes.")
 		return nil
 	case repositoryUpStart:
-		if err := maybeOfferManagedHostTrust(ctx, in, out, opts); err != nil {
+		if err := maybeOfferManagedHostTrustWhenReady(ctx, in, out, opts); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Application runtime exists but is stopped; starting existing runtime...")
-		return appUpCommand(store).Run(ctx, nil, out, errOut)
+		return executeApplicationUpLifecycle(ctx, store, nil, out, errOut)
 	case repositoryUpWorkloadApply:
 		handled, err := reconcileDevelopmentWorkloadChanges(ctx, in, out, errOut, opts, resolved)
 		if err != nil {
@@ -78,12 +78,12 @@ func repositoryApplicationUp(ctx context.Context, in io.Reader, out, errOut io.W
 			return err
 		}
 	}
-	if err := maybeOfferManagedHostTrust(ctx, in, out, opts); err != nil {
+	if err := maybeOfferManagedHostTrustWhenReady(ctx, in, out, opts); err != nil {
 		return err
 	}
 
 	fmt.Fprintln(out, "Converging application backend and workload...")
-	return appApplyCommand(store).Run(ctx, nil, out, errOut)
+	return executeApplicationApplyLifecycle(ctx, store, nil, out, errOut)
 }
 
 func reconcileDevelopmentWorkloadChanges(
@@ -107,7 +107,7 @@ func reconcileDevelopmentWorkloadChanges(
 			return true, err
 		}
 	}
-	if err := maybeOfferManagedHostTrust(ctx, in, out, opts); err != nil {
+	if err := maybeOfferManagedHostTrustWhenReady(ctx, in, out, opts); err != nil {
 		return true, err
 	}
 
@@ -171,7 +171,7 @@ func initializeRepositoryManifestForUp(ctx context.Context, in io.Reader, out, e
 	if noInput(ctx) || !readerIsTerminal(in) {
 		return true, usageError(
 			"an application project was detected but baseharbor.yaml is missing",
-			"Run 'baha up --yes' to use unambiguous detected defaults, or run 'baha app init' interactively to review the application contract.",
+			"Run 'baha app up --yes' to use unambiguous detected defaults, or run 'baha app setup init' interactively to review the application contract.",
 		)
 	}
 
@@ -215,7 +215,7 @@ func ensureRepositoryOpenBaoReady(ctx context.Context, in io.Reader, out, errOut
 		return openBaoUnsealCommand().Run(ctx, []string{"--recovery-file", recoveryPath}, out, errOut)
 	default:
 		if err := platformopenbao.CheckManager(checkCtx, compose, files); err != nil {
-			return errors.New("OpenBao is initialized and unsealed but manager authentication is unavailable; run 'baha openbao status' for details")
+			return errors.New("OpenBao is initialized and unsealed but manager authentication is unavailable; run 'baha platform secrets status' for details")
 		}
 		fmt.Fprintln(out, "[OK] OpenBao managed trust plane ready")
 		return nil

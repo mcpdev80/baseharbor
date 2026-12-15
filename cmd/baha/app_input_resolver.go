@@ -25,7 +25,7 @@ const (
 
 func appInitWithInputResolverCommand(store application.Store) *cli.Command {
 	base := appInitOrConfigureCommand(store)
-	base.Usage = "baha app init --agents [--json] | baha app init [--quick] [--json] | baha app init [--input NAME=VALUE]... [--hostname HOST] [--tls acme|existing|local] [--cert-dir DIR] [--yes] | baha app init [NAME] [manifest options] [--workload-component NAME]... [--workload-source KIND:PATH]"
+	base.Usage = "baha app setup init --agents [--json] | baha app setup init [--quick] [--json] | baha app setup init [--input NAME=VALUE]... [--hostname HOST] [--tls acme|existing|local] [--cert-dir DIR] [--yes] | baha app setup init [NAME] [manifest options] [--workload-component NAME]... [--workload-source KIND:PATH]"
 	base.Long += " Deployment inputs are resolved through the reusable input resolver. --input supports automation-safe injection for declared non-secret inputs such as hostname, tls_mode and cert_dir. --agents creates or idempotently updates only the bounded BaseHarbor section in AGENTS.md."
 	baseRun := base.Run
 	base.Run = func(ctx context.Context, args []string, out, errOut io.Writer) error {
@@ -128,7 +128,7 @@ func appInitWithInputResolverCommand(store application.Store) *cli.Command {
 				if format == outputJSON {
 					return writeJSON(destination, map[string]any{"application": m.Name, "application_id": m.ApplicationID, "environment": m.Environment, "manifest": manifestPath, "created": false})
 				}
-				fmt.Fprintln(out, "baseharbor.yaml already exists; no changes were made. Inspect the repository and review changes in the existing contract; use 'baha app init' to configure deployment inputs.")
+				fmt.Fprintln(out, "baseharbor.yaml already exists; no changes were made. Inspect the repository and review changes in the existing contract; use 'baha app setup init' to configure deployment inputs.")
 				return nil
 			}
 			if format == outputJSON {
@@ -219,7 +219,7 @@ func runAgentsInitOption(args []string, format cliOutputFormat, destination, out
 		return false, nil
 	}
 	if len(filtered) != 0 {
-		return true, usageError("--agents cannot be combined with application initialization arguments", "Use baha app init --agents for documentation only; run baha app init separately to configure a deployment.")
+		return true, usageError("--agents cannot be combined with application initialization arguments", "Use baha app setup init --agents for documentation only; run baha app setup init separately to configure a deployment.")
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -273,7 +273,7 @@ func extractDeclaredInputArgs(args []string) ([]string, map[string]string, error
 		switch {
 		case arg == "--input":
 			if i+1 >= len(args) {
-				return nil, nil, usageError("--input requires NAME=VALUE", "Example: baha app init --input hostname=app.example.com")
+				return nil, nil, usageError("--input requires NAME=VALUE", "Example: baha app setup init --input hostname=app.example.com")
 			}
 			i++
 			raw = args[i]
@@ -286,7 +286,7 @@ func extractDeclaredInputArgs(args []string) ([]string, map[string]string, error
 		name, value, ok := strings.Cut(raw, "=")
 		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
 		if !ok || name == "" || value == "" {
-			return nil, nil, usageError("--input requires non-empty NAME=VALUE", "Example: baha app init --input tls_mode=existing")
+			return nil, nil, usageError("--input requires non-empty NAME=VALUE", "Example: baha app setup init --input tls_mode=existing")
 		}
 		if _, exists := injected[name]; exists {
 			return nil, nil, usageError("duplicate --input "+name, "Supply each input at most once.")
@@ -359,7 +359,7 @@ func runAuthorizedRepositoryRuntimeInitResolved(ctx context.Context, resolved re
 	development := devaccess.Enabled(resolved.Manifest.Environment)
 	if development {
 		if strings.TrimSpace(opts.Hostname) != "" {
-			return usageError("development hostnames are derived from the target development domain", "Use 'baha dev domain [DOMAIN]' to change the target-wide development domain.")
+			return usageError("development hostnames are derived from the target development domain", "Use 'baha system domain [DOMAIN]' to change the target-wide development domain.")
 		}
 		if mode := strings.TrimSpace(opts.TLSMode); mode != "" && mode != "local" {
 			return usageError("development TLS is managed locally by BaseHarbor", "Remove --tls or use --tls local.")
@@ -551,7 +551,7 @@ func runtimeUpCommandWithInputResolver(ctx context.Context, args []string, out, 
 			return err
 		}
 		if selected.AccessProvider != "" && selected.AccessProvider != "local" {
-			return usageError("remote control-plane bootstrap is not supported by baha up", "Run the Core bootstrap on its owning Docker/Podman host and configure a verified remote management connection; the selected remote Target will not fall back to the local Docker daemon.")
+			return usageError("remote control-plane bootstrap is not supported by baha platform local up", "Run the Core bootstrap on its owning Docker/Podman host and configure a verified remote management connection; the selected remote Target will not fall back to the local Docker daemon.")
 		}
 	}
 	if !opts.ControlPlaneOnly {
@@ -561,7 +561,7 @@ func runtimeUpCommandWithInputResolver(ctx context.Context, args []string, out, 
 		}
 		if target.AccessProvider != "" && target.AccessProvider != "local" {
 			if opts.HA || opts.PostgresPort != 0 || opts.OpenBaoPort != 0 || opts.RecoveryFile != "" || opts.TrustHostCA {
-				return usageError("management Core options cannot configure a remote application", "Set up Core on its owning host; use ordinary 'baha up' for this repository.")
+				return usageError("management Core options cannot configure a remote application", "Set up Core on its owning host; use ordinary 'baha app up' for this repository.")
 			}
 			remoteArgs := upNameArgs(opts.Name)
 			if format == outputJSON {

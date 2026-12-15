@@ -33,4 +33,4 @@ Der aktuelle Classifier gibt für `remediation_class` einen dieser deklarierten 
 | `requires_runtime_provider_work` | Der gewählte Runtime-Provider hat diese Fähigkeit nicht implementiert; keine Operator-Aktion macht sie erfolgreich. |
 | `operator_review` | Der Fehler kann nicht sicher automatisch erneut ausgeführt werden; ein Operator muss die angegebenen Quell-, Richtlinien-, Eigentums- oder Zustandsnachweise prüfen und das Problem vor einem erneuten Versuch beheben. Dazu zählen auch teilweise, mehrdeutige oder beschädigte Zustände. |
 
-CLI- und MCP-Ablehnungen einer fehlenden Operator-Session tragen die kanonische `next`-Vokabel mit `baha login -e ENV` für den gewählten Target/Environment. Provider-/Runtime-Zugangsdatenfehler behalten ihre bisherige `next`-Anleitung.
+CLI- und MCP-Ablehnungen einer fehlenden Operator-Session tragen die kanonische `next`-Vokabel mit `baha access login -e ENV` für den gewählten Target/Environment. Provider-/Runtime-Zugangsdatenfehler behalten ihre bisherige `next`-Anleitung.

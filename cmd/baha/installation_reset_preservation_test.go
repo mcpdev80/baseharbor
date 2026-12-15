@@ -153,7 +153,7 @@ func TestInstallationResetPreservesSharedForeignProvider(t *testing.T) {
 	ack := &application.ProviderChangeConsent{PlanID: plan.Scope.PlanID, First: true, Second: true, DeleteData: true}
 	destroyCtx := withProviderChangeConsent(testOperatorContext(context.Background()), ack)
 	var out bytes.Buffer
-	derr := runWithIOAsTestOperator(destroyCtx, []string{"app", "destroy", "--yes", "--full-reset", "--json"}, &out, &out)
+	derr := runWithIOAsTestOperator(destroyCtx, []string{"app", "setup", "destroy", "--yes", "--json"}, &out, &out)
 	if derr != nil {
 		t.Fatalf("failed-apply destroy must return rc=0 with a shared foreign provider present, got: %v\noutput:\n%s", derr, out.String())
 	}

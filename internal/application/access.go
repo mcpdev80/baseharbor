@@ -48,7 +48,7 @@ func ResolveServiceBinding(files RuntimeFiles, kind, instance string) (ServiceBi
 				return "", nil
 			}
 			if os.IsNotExist(err) {
-				return "", fmt.Errorf("%s binding for %s/%s is not materialized; run 'baha app apply'", name, kind, instance)
+				return "", fmt.Errorf("%s binding for %s/%s is not materialized; run 'baha app up'", name, kind, instance)
 			}
 			return "", fmt.Errorf("read %s binding for %s/%s: %w", name, kind, instance, err)
 		}

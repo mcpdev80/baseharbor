@@ -165,7 +165,7 @@ func printAdoptionSummary(out io.Writer, m application.Manifest, detected appPro
 		fmt.Fprintln(out, "  Scope         target / dev")
 		fmt.Fprintln(out, "  Username      target-scoped; configurable (default developer)")
 		fmt.Fprintln(out, "  Credentials   configured once and reused by compatible management surfaces")
-		fmt.Fprintln(out, "  Reveal/change baha dev credentials [--username USER] [--reset|--password-file FILE]")
+		fmt.Fprintln(out, "  Reveal/change baha system credentials [--username USER] [--reset|--password-file FILE]")
 	}
 
 	if m.Services.SQLManagementUI || m.Services.CacheManagementUI || m.Services.KeyValueManagementUI || m.Services.MessagingManagementUI || m.Services.DocumentDatabaseManagementUI || m.Services.ObjectStorageManagementUI || m.Services.SecretsManagementUI || m.Services.IdentityManagementUI || m.Services.ObservabilityManagementUI {

@@ -72,11 +72,11 @@ supplied digest must match the same canonical input. It is a content identity,
 not proof of privileged authority. Credentials are obtained separately through
 existing protected credential references.
 
-`organization.check` never changes active resolution; an explicit authorized
-`organization.update` activates new pinned content. Offline reuse resolves the
+`platform.organization.check` never changes active resolution; an explicit authorized
+`platform.organization.update` activates new pinned content. Offline reuse resolves the
 active inputs; it never silently follows a mutable Git/OCI tag.
 
 CLI `config organization show --preferences FILE -o json`, MCP
-`organization.inspect` and HTTP `organization.inspect` accept the same lower-trust
+`platform.organization.inspect` and HTTP `platform.organization.inspect` accept the same lower-trust
 preference-layer array and return the same typed effective model. Browser clients
 display Core provenance rather than recomputing company rules locally.

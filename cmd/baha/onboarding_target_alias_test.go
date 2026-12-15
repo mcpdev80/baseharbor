@@ -41,15 +41,15 @@ func TestParseOnboardImportSupportsOptionalTargetAlias(t *testing.T) {
 }
 
 func TestImportTargetNameSurvivesGlobalOptionExtraction(t *testing.T) {
-	args := []string{"onboard", "--import", "invite.json", "--target-name", "docker-vm-main"}
-	filtered, _, _, globalTarget, err := extractGlobalOutputOptions(args)
+	args := []string{"platform", "remote", "connect", "invite.json", "--target-name", "docker-vm-main"}
+	filtered, _, globalTarget, err := extractGlobalOutputOptions(args)
 	if err != nil || globalTarget != "" {
 		t.Fatalf("import target name was consumed as a global target: %v (%v)", globalTarget, err)
 	}
 	if len(filtered) != len(args) {
 		t.Fatalf("global option extraction changed import arguments: %#v", filtered)
 	}
-	if _, name, err := parseOnboardImportArgs(filtered[2:]); err != nil || name != "docker-vm-main" {
+	if _, name, err := parseOnboardImportArgs(filtered[3:]); err != nil || name != "docker-vm-main" {
 		t.Fatalf("custom alias did not reach importer: %q (%v)", name, err)
 	}
 }

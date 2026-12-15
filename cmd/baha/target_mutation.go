@@ -42,7 +42,7 @@ type targetMutationResult struct {
 // isolated Core per Target name. The caller keeps existing access untouched.
 func targetAccessConflictError(name string) error {
 	if name == "local" {
-		return fmt.Errorf("access %q already exists with different provider/reference; local access is one shared Core per host, not an isolated Core per Target. Run 'baha target list' and reuse the existing local access without changing its identity, or use 'baha node add' to enroll a separate remote Docker/Podman host", name)
+		return fmt.Errorf("access %q already exists with different provider/reference; local access is one shared Core per host, not an isolated Core per Target. Run 'baha target list' and reuse the existing local access without changing its identity, or use 'baha platform node add' to enroll a separate remote Docker/Podman host", name)
 	}
 	return fmt.Errorf("access %q already exists with different provider/reference", name)
 }

@@ -132,17 +132,11 @@ func run(args []string) error {
 
 func runWithIO(ctx context.Context, args []string, out, errOut io.Writer) error {
 	_ = includeInstalledORASOnPath()
-	filtered, opts, showVersion, target, err := extractGlobalOutputOptions(args)
+	filtered, opts, target, err := extractGlobalOutputOptions(args)
 	if err != nil {
 		return err
 	}
-	if showVersion {
-		if len(filtered) != 0 {
-			return usageError("--version cannot be combined with a command", "Run 'baha --version' by itself.")
-		}
-		fmt.Fprintf(out, "BaseHarbor %s\ncommit %s\nbuilt %s\n", version, commit, date)
-		return nil
-	}
+
 	ctx = withTargetOverride(ctx, target)
 	ctx = cli.WithOutputOptions(ctx, opts)
 	ctx = operatorauth.WithEnforcementIfAbsent(ctx)
@@ -187,10 +181,9 @@ func cliLocalWorkloadOperation(args []string) string {
 	return ""
 }
 
-func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, bool, string, error) {
+func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, string, error) {
 	opts := cli.OutputOptions{}
 	filtered := make([]string, 0, len(args))
-	showVersion := false
 	target := ""
 	passthrough := false
 	for i := 0; i < len(args); i++ {
@@ -205,7 +198,7 @@ func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, boo
 			continue
 		}
 		switch arg {
-		case "-q", "--quiet", "--silent":
+		case "-q", "--quiet":
 			opts.Quiet = true
 		case "-v", "--verbose":
 			opts.Verbose = true
@@ -213,13 +206,11 @@ func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, boo
 			opts.NoColor = true
 		case "--plain":
 			opts.Plain = true
-		case "--no-input", "--non-interactive":
+		case "--no-input":
 			opts.NonInteractive = true
-		case "--version":
-			showVersion = true
-		case "--target":
+		case "-t", "--target":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return nil, opts, showVersion, target, usageError("--target requires NAME", "Example: baha --target docker-dev status")
+				return nil, opts, target, usageError("--target requires NAME", "Example: baha --target docker-dev app status")
 			}
 			i++
 			target = strings.TrimSpace(args[i])
@@ -227,7 +218,7 @@ func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, boo
 			if strings.HasPrefix(arg, "--target=") {
 				target = strings.TrimSpace(strings.TrimPrefix(arg, "--target="))
 				if target == "" {
-					return nil, opts, showVersion, target, usageError("--target requires NAME", "Example: baha --target=docker-dev status")
+					return nil, opts, target, usageError("--target requires NAME", "Example: baha --target=docker-dev app status")
 				}
 				continue
 			}
@@ -235,12 +226,12 @@ func extractGlobalOutputOptions(args []string) ([]string, cli.OutputOptions, boo
 		}
 	}
 	if opts.Quiet && opts.Verbose {
-		return nil, opts, showVersion, target, usageError("--quiet and --verbose cannot be used together", "Choose concise output or diagnostic output, not both.")
+		return nil, opts, target, usageError("--quiet and --verbose cannot be used together", "Choose concise output or diagnostic output, not both.")
 	}
 	if value := strings.TrimSpace(os.Getenv("BASEHARBOR_REDUCED_MOTION")); value != "" && value != "0" && !strings.EqualFold(value, "false") {
 		opts.ReducedMotion = true
 	}
-	return filtered, opts, showVersion, target, nil
+	return filtered, opts, target, nil
 }
 
 func formatCLIError(w io.Writer, err error) {
@@ -317,7 +308,7 @@ func classifyMachineCLIError(err error) error {
 			CauseCode:   "workspace_not_initialized",
 			Message:     "No workspace source model is configured for this application.",
 			Remediation: string(machine.RemediationRequiresDeveloperInput),
-			Next:        "Run 'baha app workspace init --source ID=REPOSITORY --component NAME=ID' and retry.",
+			Next:        "Run 'baha app source init --source ID=REPOSITORY --component NAME=ID' and retry.",
 			Cause:       err,
 		}
 	}
@@ -327,7 +318,7 @@ func classifyMachineCLIError(err error) error {
 			CauseCode:   "workspace_source_missing",
 			Message:     err.Error(),
 			Remediation: string(machine.RemediationRequiresDeveloperInput),
-			Next:        "Run 'baha app workspace map SOURCE PATH' and retry. BaseHarbor will not clone or mutate Git state in v0.4.18.",
+			Next:        "Run 'baha app source map SOURCE PATH' and retry. BaseHarbor will not clone or mutate Git state in v0.4.18.",
 			Cause:       err,
 		}
 	}
@@ -345,7 +336,7 @@ func classifyMachineCLIError(err error) error {
 			Code:      machine.ErrorValidationFailed,
 			CauseCode: "organization_not_configured",
 			Message:   err.Error(),
-			Next:      "Run 'baha config organization set' and retry.",
+			Next:      "Run 'baha platform organization set' and retry.",
 			Cause:     err,
 		}
 	}

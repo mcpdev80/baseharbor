@@ -40,7 +40,7 @@ func providerAddCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "add",
 		Summary: "Register an externally owned Capability Provider",
-		Usage:   "baha provider add ID [--descriptor DIR | --provider-id ID --kind KIND --capability NAME] --endpoint URL [trust options] [-o json]",
+		Usage:   "baha platform provider add ID [--descriptor DIR | --provider-id ID --kind KIND --capability NAME] --endpoint URL [trust options] [-o json]",
 		Long:    "Registers deployment/operator state only. Credentials, trust and certificate material are referenced and never written into portable Application Intent.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			opts, err := parseProviderExternalArgs(args, false)
@@ -99,7 +99,7 @@ func providerListCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "list",
 		Summary: "List registered external Capability Providers",
-		Usage:   "baha provider list [-o json]",
+		Usage:   "baha platform provider list [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			_ = ctx
 			filtered, format, err := parseReadOutputArgs(args, "provider list")
@@ -107,7 +107,7 @@ func providerListCommand() *cli.Command {
 				return err
 			}
 			if len(filtered) != 0 {
-				return usageError("baha provider list does not accept positional arguments", "Run 'baha provider list'.")
+				return usageError("baha platform provider list does not accept positional arguments", "Run 'baha platform provider list'.")
 			}
 			items, err := application.ListExternalProviders()
 			if err != nil {
@@ -132,7 +132,7 @@ func providerInspectCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "inspect",
 		Summary: "Inspect one registered external Capability Provider",
-		Usage:   "baha provider inspect ID [-o json]",
+		Usage:   "baha platform provider show ID [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			_ = ctx
 			filtered, format, err := parseReadOutputArgs(args, "provider inspect")
@@ -140,7 +140,7 @@ func providerInspectCommand() *cli.Command {
 				return err
 			}
 			if len(filtered) != 1 {
-				return usageError("baha provider inspect requires one ID", "Example: baha provider inspect company-db")
+				return usageError("baha platform provider show requires one ID", "Example: baha platform provider show company-db")
 			}
 			item, err := application.InspectExternalProvider(filtered[0])
 			if err != nil {
@@ -166,14 +166,14 @@ func providerVerifyCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "verify",
 		Summary: "Verify endpoint and trust for an external Capability Provider",
-		Usage:   "baha provider verify ID [-o json]",
+		Usage:   "baha platform provider verify ID [-o json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "provider verify")
 			if err != nil {
 				return err
 			}
 			if len(filtered) != 1 {
-				return usageError("baha provider verify requires one ID", "Example: baha provider verify company-db")
+				return usageError("baha platform provider verify requires one ID", "Example: baha platform provider verify company-db")
 			}
 			result, err := application.VerifyExternalProvider(ctx, filtered[0])
 			if err != nil {
@@ -198,7 +198,7 @@ func providerRemoveCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "remove",
 		Summary: "Remove an external provider registration without destroying foreign infrastructure",
-		Usage:   "baha provider remove ID --yes [-o json]",
+		Usage:   "baha platform provider remove ID --yes [-o json]",
 		Long:    "Removes only BaseHarbor registration state. It never provisions, upgrades, backs up or destroys the externally owned provider.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			_ = ctx
@@ -219,16 +219,16 @@ func providerRemoveCommand() *cli.Command {
 					format = outputJSON
 				default:
 					if strings.HasPrefix(args[i], "-") {
-						return usageError("unknown provider remove option "+args[i], "Usage: baha provider remove ID --yes")
+						return usageError("unknown provider remove option "+args[i], "Usage: baha platform provider remove ID --yes")
 					}
 					if id != "" {
-						return usageError("baha provider remove accepts one ID", "Usage: baha provider remove ID --yes")
+						return usageError("baha platform provider remove accepts one ID", "Usage: baha platform provider remove ID --yes")
 					}
 					id = args[i]
 				}
 			}
 			if strings.TrimSpace(id) == "" || !yes {
-				return usageError("baha provider remove requires ID and explicit --yes", "Example: baha provider remove company-db --yes")
+				return usageError("baha platform provider remove requires ID and explicit --yes", "Example: baha platform provider remove company-db --yes")
 			}
 			var input io.Reader
 			var impactOutput io.Writer
@@ -255,7 +255,7 @@ func parseProviderExternalArgs(args []string, requireID bool) (providerExternalA
 		arg := args[i]
 		value := func(name string) (string, error) {
 			if i+1 >= len(args) {
-				return "", usageError(name+" requires a value", "Run 'baha provider add --help'.")
+				return "", usageError(name+" requires a value", "Run 'baha platform provider add --help'.")
 			}
 			i++
 			return strings.TrimSpace(args[i]), nil
@@ -352,16 +352,16 @@ func parseProviderExternalArgs(args []string, requireID bool) (providerExternalA
 			out.Directory = v
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return out, usageError("unknown provider add option "+arg, "Run 'baha provider add --help'.")
+				return out, usageError("unknown provider add option "+arg, "Run 'baha platform provider add --help'.")
 			}
 			if out.ID != "" {
-				return out, usageError("baha provider add accepts one provider ID", "Example: baha provider add company-db ...")
+				return out, usageError("baha platform provider add accepts one provider ID", "Example: baha platform provider add company-db ...")
 			}
 			out.ID = arg
 		}
 	}
 	if requireID && strings.TrimSpace(out.ID) == "" {
-		return out, usageError("external provider ID is required", "Example: baha provider add company-db ...")
+		return out, usageError("external provider ID is required", "Example: baha platform provider add company-db ...")
 	}
 	return out, nil
 }
@@ -396,7 +396,7 @@ func providerExternalRegistration(opts providerExternalArgs) (externalprovider.R
 		}
 	}
 	if opts.ProviderID == "" || opts.Kind == "" || len(opts.Capabilities) == 0 || opts.Endpoint == "" {
-		return externalprovider.Registration{}, usageError("provider-id, kind, capability and endpoint are required", "Example: baha provider add company-db --provider-id company/postgresql --kind company-postgresql --capability database.sql --endpoint postgres://db.example:5432/app")
+		return externalprovider.Registration{}, usageError("provider-id, kind, capability and endpoint are required", "Example: baha platform provider add company-db --provider-id company/postgresql --kind company-postgresql --capability database.sql --endpoint postgres://db.example:5432/app")
 	}
 	capabilities := make([]capability.Kind, 0, len(opts.Capabilities))
 	for _, raw := range opts.Capabilities {

@@ -192,7 +192,7 @@ func applyRemoteCoreVersionCheck(report *controlPlaneDoctorReport) {
 
 func suggestedCoreUpdateCommand(cliVersion string) string {
 	if _, ok := parseReleaseVersion(cliVersion); ok {
-		return fmt.Sprintf("baha update --version %s --yes (on the Core host)", normalizeReleaseVersion(cliVersion))
+		return fmt.Sprintf("baha system update --version %s --yes (on the Core host)", normalizeReleaseVersion(cliVersion))
 	}
 	return "install the matching development build on the Core host (no published release command exists)"
 }

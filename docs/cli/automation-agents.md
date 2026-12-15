@@ -17,7 +17,6 @@ Global non-interactive behavior uses:
 
 ```text
 --no-input
---non-interactive
 ```
 
 Automation must never depend on parsing decorative human output.
@@ -25,7 +24,7 @@ Automation must never depend on parsing decorative human output.
 ## Agent interface
 
 ```text
-baha agent describe
+baha system agent describe
 ```
 
 Use agent description/discovery to inspect the supported semantic machine surface.
@@ -33,14 +32,14 @@ Use agent description/discovery to inspect the supported semantic machine surfac
 ## MCP
 
 ```text
-baha mcp serve
+baha system mcp serve
 ```
 
 The MCP server uses stdio and exposes BaseHarbor semantic operations. It does not expose a generic shell or generic Docker/Podman execution.
 
 ## Standalone serve
 
-The root command tree also contains `baha serve` for the supported local service
+The root command tree also contains `baha platform local serve` for the supported local service
 surface. Starting it as the Core operator API, including the required
 environment variables (`BASEHARBOR_API_*`) and the served routes, is documented
 in the [Core operator API runbook](../how-to/operator-api.md).
@@ -52,9 +51,9 @@ See [MCP / agent interface](../reference/mcp.md) and [Machine Interface v1](../s
 Inside an adopted or generated application repository:
 
 ```bash
-baha --no-input app inspect . -o json > inspection.json
+baha --no-input app setup inspect . -o json > inspection.json
 baha --no-input app plan -o json > plan.json
-baha --no-input agent describe -o json > agent-tools.json
+baha --no-input system agent describe -o json > agent-tools.json
 ```
 
 Parse these JSON documents in your automation, and check each command's exit status before using its output. `--no-input` fails with an actionable error when required decisions are missing; it does not silently approve mutation.

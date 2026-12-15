@@ -208,7 +208,7 @@ func runtimeUpExistingSelection(parent context.Context, out io.Writer, recoveryF
 		return fmt.Errorf("resume shared platform runtime after verified control plane: %w", err)
 	}
 	fmt.Fprintln(out, "BaseHarbor control-plane runtime started and ready")
-	fmt.Fprintln(out, "next: run 'baha status' and 'baha doctor'")
+	fmt.Fprintln(out, "next: run 'baha platform local status' and 'baha platform local doctor'")
 	return nil
 }
 
@@ -500,14 +500,14 @@ func verifyExistingControlPlaneAfterStart(ctx context.Context, compose bhruntime
 
 	if !state.Initialized {
 		fmt.Fprintln(out, "BaseHarbor control-plane runtime started; OpenBao is not initialized yet.")
-		fmt.Fprintln(out, "next: run 'baha openbao bootstrap --recovery-file PATH'")
+		fmt.Fprintln(out, "next: run 'baha platform secrets bootstrap --recovery-file PATH'")
 		return nil
 	}
 	if state.Sealed {
 		if recoveryFile == "" {
 			return usageError(
 				"OpenBao is initialized but sealed after the control-plane restart",
-				"Re-run 'baha up --recovery-file /secure/openbao-recovery.json'. BaseHarbor will not unseal OpenBao without operator-held recovery material.",
+				"Re-run 'baha platform local up --recovery-file /secure/openbao-recovery.json'. BaseHarbor will not unseal OpenBao without operator-held recovery material.",
 			)
 		}
 		fmt.Fprintln(out, "OpenBao is sealed; unsealing from the operator recovery file...")

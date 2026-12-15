@@ -49,18 +49,14 @@ func TestR27WizardEarlyPromptEOFMatrixNoMutation(t *testing.T) {
 	}
 }
 
-// Both explicit CLI entry points must present the same create-only contract.
-// It is intentionally a two-stage workflow, NOT proof that init/apply ran.
-func TestR27CreateOnlyNextStepsAcrossAppAndTopLevelAlias(t *testing.T) {
+// Creating a repository is a separate step from deploying it.
+func TestR27CanonicalCreateOnlyNextSteps(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		run  func(context.Context, []string, *bytes.Buffer) error
 	}{
-		{"app-new", func(ctx context.Context, args []string, out *bytes.Buffer) error {
-			return appNewCommand().Run(ctx, args, out, out)
-		}},
-		{"top-level-new-application", func(ctx context.Context, args []string, out *bytes.Buffer) error {
-			return runHumanNewSelection(ctx, "application", args, out, out)
+		{"app-setup-new", func(ctx context.Context, args []string, out *bytes.Buffer) error {
+			return rootCommand().Execute(ctx, append([]string{"app", "setup", "new"}, args...), out, out)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -79,7 +75,7 @@ func TestR27CreateOnlyNextStepsAcrossAppAndTopLevelAlias(t *testing.T) {
 				t.Fatalf("create-only did not create portable contract: %v", err)
 			}
 			for _, expected := range []string{
-				"Next: cd ", "Next: baha app init --quick", "Next: baha up",
+				"Next: cd ", "Next: baha app setup init --quick", "Next: baha app up",
 			} {
 				if !strings.Contains(output.String(), expected) {
 					t.Fatalf("missing %q next action:\n%s", expected, output.String())
@@ -87,25 +83,6 @@ func TestR27CreateOnlyNextStepsAcrossAppAndTopLevelAlias(t *testing.T) {
 			}
 			if strings.Contains(output.String(), "Deployment READY") {
 				t.Fatalf("create-only falsely claimed deployed resources:\n%s", output.String())
-			}
-		})
-	}
-}
-
-// The presentation-only top-level chooser must not turn a broken/empty
-// response into an application creation or an affirmative.
-func TestR27TopLevelNewChoiceEOFCancels(t *testing.T) {
-	for _, input := range []string{"", "1"} {
-		t.Run("input-"+input, func(t *testing.T) {
-			old := appNewInput
-			defer func() { appNewInput = old }()
-			appNewInput = strings.NewReader(input)
-			var output bytes.Buffer
-			if err := humanNewCommand().Run(context.Background(), nil, &output, &output); err != nil {
-				t.Fatalf("top-level choice EOF should cancel: %v", err)
-			}
-			if !strings.Contains(output.String(), "No changes were made.") {
-				t.Fatalf("missing cancellation message:\n%s", output.String())
 			}
 		})
 	}

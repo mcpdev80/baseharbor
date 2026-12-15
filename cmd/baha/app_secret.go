@@ -25,14 +25,14 @@ func appSecretCommand(store application.Store) *cli.Command {
 	command := &cli.Command{
 		Name:    "secret",
 		Summary: "Manage application secret values without printing them",
-		Usage:   "baha app secret <command> [options]",
+		Usage:   "baha app data secrets <command> [options]",
 		Long:    "Stores application secret values in the application's isolated managed secret namespace. Inside a repository containing baseharbor.yaml the application NAME may be omitted.",
 	}
 	command.Children = []*cli.Command{
 		{
 			Name:    "set",
 			Summary: "Create or replace one secret value from stdin or a file",
-			Usage:   "baha app secret set [NAME] KEY [--stdin | --file PATH] [--category CATEGORY]",
+			Usage:   "baha app data secrets set [NAME] KEY [--stdin | --file PATH] [--category CATEGORY]",
 			Long:    "In an interactive terminal, omitting an input option securely prompts with terminal echo disabled. --stdin and --file remain deterministic automation paths. Secret values are never accepted as command-line arguments or printed. An optional --category stores a non-secret label with this value.",
 			Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 				filtered, format, err := parseReadOutputArgs(args, "secret")
@@ -95,7 +95,7 @@ func appSecretCommand(store application.Store) *cli.Command {
 		{
 			Name:    "list",
 			Summary: "List managed secrets with values masked by default",
-			Usage:   "baha app secret list [NAME] [--key KEY] [--reveal]",
+			Usage:   "baha app data secrets list [NAME] [--key KEY] [--reveal]",
 			Long:    "List managed application secret names. Use --key KEY to select one. The human terminal can show authorized values with --reveal. JSON output contains only metadata.",
 			Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 				filtered, format, err := parseReadOutputArgs(args, "secret")
@@ -131,7 +131,7 @@ func appSecretCommand(store application.Store) *cli.Command {
 					configured = selectApplicationSecret(configured, key)
 					if len(configured) == 0 {
 						notFound := machine.NewError(machine.ErrorNotFound, "Managed secret not found.",
-							"Run 'baha app secret list' to see the available names.", false)
+							"Run 'baha app data secrets list' to see the available names.", false)
 						if reveal {
 							recordRevealFailed(ctx, resolved.Target.Name, resolved.Manifest.Environment,
 								resolved.Manifest.ApplicationID, notFound)
@@ -159,7 +159,7 @@ func appSecretCommand(store application.Store) *cli.Command {
 		{
 			Name:    "delete",
 			Summary: "Permanently delete one secret and all of its KV versions",
-			Usage:   "baha app secret delete [NAME] KEY [--yes]",
+			Usage:   "baha app data secrets delete [NAME] KEY [--yes]",
 			Long:    "Without --yes, validates the application secret scope and prints a read-only deletion preview. Inside a repository omit NAME.",
 			Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 				filtered, format, err := parseReadOutputArgs(args, "secret")
@@ -235,7 +235,7 @@ func splitSecretSetCategory(args []string) (string, []string, error) {
 }
 
 func parseSecretListArgs(args []string) (name, key string, reveal bool, err error) {
-	const hint = "Use 'baha app secret list [NAME] [--key KEY] [--reveal]'."
+	const hint = "Use 'baha app data secrets list [NAME] [--key KEY] [--reveal]'."
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
@@ -258,10 +258,10 @@ func parseSecretListArgs(args []string) (name, key string, reveal bool, err erro
 				return "", "", false, usageError("--key requires a secret name", hint)
 			}
 		case strings.HasPrefix(arg, "-"):
-			return "", "", false, unknownOptionUsage("baha app secret list", arg, "--key", "--reveal")
+			return "", "", false, unknownOptionUsage("baha app data secrets list", arg, "--key", "--reveal")
 		default:
 			if name != "" {
-				return "", "", false, usageError("baha app secret list accepts at most one application NAME", hint)
+				return "", "", false, usageError("baha app data secrets list accepts at most one application NAME", hint)
 			}
 			name = arg
 		}
@@ -336,23 +336,23 @@ func parseSecretSetArgs(args []string) (string, string, error) {
 			stdin = true
 		case arg == "--file":
 			if i+1 >= len(args) {
-				return "", "", usageError("--file requires a path", "Usage: baha app secret set [NAME] KEY (--stdin | --file PATH)")
+				return "", "", usageError("--file requires a path", "Usage: baha app data secrets set [NAME] KEY (--stdin | --file PATH)")
 			}
 			i++
 			filePath = args[i]
 		case strings.HasPrefix(arg, "--file="):
 			filePath = strings.TrimPrefix(arg, "--file=")
 		case strings.HasPrefix(arg, "-"):
-			return "", "", usageError("unknown option "+arg, "Usage: baha app secret set [NAME] KEY (--stdin | --file PATH)")
+			return "", "", usageError("unknown option "+arg, "Usage: baha app data secrets set [NAME] KEY (--stdin | --file PATH)")
 		default:
 			positional = append(positional, arg)
 		}
 	}
 	if len(positional) < 1 || len(positional) > 2 {
-		return "", "", usageError("baha app secret set requires KEY and accepts optional NAME", "Inside a repository: baha app secret set API_TOKEN --stdin")
+		return "", "", usageError("baha app data secrets set requires KEY and accepts optional NAME", "Inside a repository: baha app data secrets set API_TOKEN --stdin")
 	}
 	if stdin && filePath != "" {
-		return "", "", usageError("baha app secret set accepts only one explicit input source", "Use either --stdin or --file PATH.")
+		return "", "", usageError("baha app data secrets set accepts only one explicit input source", "Use either --stdin or --file PATH.")
 	}
 	if filePath != "" && strings.TrimSpace(filePath) == "" {
 		return "", "", usageError("--file path is empty", "Provide a readable file path.")
@@ -383,10 +383,10 @@ func readSecretSetValueInteractive(ctx context.Context, args []string, stdin io.
 		return readSecretSetValue(args, stdin)
 	}
 	if noInput(ctx) {
-		return nil, usageError("secret value input is required in --no-input mode", "Use 'baha app secret set "+key+" --stdin' or --file PATH.")
+		return nil, usageError("secret value input is required in --no-input mode", "Use 'baha app data secrets set "+key+" --stdin' or --file PATH.")
 	}
 	if !appSecretIsTerminal(stdin) {
-		return nil, usageError("interactive secret entry requires a terminal", "Use 'baha app secret set "+key+" --stdin' for scripts/CI.")
+		return nil, usageError("interactive secret entry requires a terminal", "Use 'baha app data secrets set "+key+" --stdin' for scripts/CI.")
 	}
 	return appSecretReadHidden(stdin, out, key)
 }
@@ -448,13 +448,13 @@ func parseSecretDeleteArgs(args []string) (string, string, bool, error) {
 		case arg == "--yes":
 			yes = true
 		case strings.HasPrefix(arg, "-"):
-			return "", "", false, usageError("unknown option "+arg, "Usage: baha app secret delete [NAME] KEY [--yes]")
+			return "", "", false, usageError("unknown option "+arg, "Usage: baha app data secrets delete [NAME] KEY [--yes]")
 		default:
 			positional = append(positional, arg)
 		}
 	}
 	if len(positional) < 1 || len(positional) > 2 {
-		return "", "", false, usageError("baha app secret delete requires KEY and accepts optional NAME", "Inside a repository: baha app secret delete API_TOKEN --yes")
+		return "", "", false, usageError("baha app data secrets delete requires KEY and accepts optional NAME", "Inside a repository: baha app data secrets delete API_TOKEN --yes")
 	}
 	if len(positional) == 1 {
 		return "", positional[0], yes, nil

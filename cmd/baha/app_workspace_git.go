@@ -15,7 +15,7 @@ func appWorkspaceStatusCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "status",
 		Summary: "Inspect Git state for all mapped repository sources",
-		Usage:   "baha app workspace status [--manifest PATH] [--fetch] [-o json|--output json]",
+		Usage:   "baha app source status [--manifest PATH] [--fetch] [-o json|--output json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			manifestArg, format, fetch, err := parseWorkspaceGitArgs(args, false)
 			if err != nil {
@@ -32,7 +32,7 @@ func appWorkspaceStatusCommand() *cli.Command {
 			mapping, _, err := development.LoadWorkspaceMapping(manifestPath, manifest.Name)
 			if err != nil {
 				if os.IsNotExist(err) {
-					return usageError("workspace mapping is missing", "Map repository sources with 'baha app workspace map SOURCE PATH'.")
+					return usageError("workspace mapping is missing", "Map repository sources with 'baha app source map SOURCE PATH'.")
 				}
 				return err
 			}
@@ -52,7 +52,7 @@ func appWorkspaceUpdateCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "update",
 		Summary: "Safely fast-forward mapped Git repositories",
-		Usage:   "baha app workspace update [--manifest PATH] [--check] [-o json|--output json]",
+		Usage:   "baha app source update [--manifest PATH] [--check] [-o json|--output json]",
 		Long:    "Fetches each mapped repository using native Git. Clean branches with a configured upstream are updated only when a strict fast-forward is possible. BaseHarbor never stashes, resets, switches branches, rebases, merges divergent history or resolves conflicts.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			manifestArg, format, check, err := parseWorkspaceGitArgs(args, true)
@@ -70,7 +70,7 @@ func appWorkspaceUpdateCommand() *cli.Command {
 			mapping, _, err := development.LoadWorkspaceMapping(manifestPath, manifest.Name)
 			if err != nil {
 				if os.IsNotExist(err) {
-					return usageError("workspace mapping is missing", "Map repository sources with 'baha app workspace map SOURCE PATH'.")
+					return usageError("workspace mapping is missing", "Map repository sources with 'baha app source map SOURCE PATH'.")
 				}
 				return err
 			}
@@ -105,19 +105,19 @@ func parseWorkspaceGitArgs(args []string, update bool) (manifestArg string, form
 			format = outputJSON
 		case "--fetch":
 			if update {
-				return "", "", false, unknownOptionUsage("baha app workspace update", args[i], "--manifest", "--check", "--output")
+				return "", "", false, unknownOptionUsage("baha app source update", args[i], "--manifest", "--check", "--output")
 			}
 			flag = true
 		case "--check":
 			if !update {
-				return "", "", false, unknownOptionUsage("baha app workspace status", args[i], "--manifest", "--fetch", "--output")
+				return "", "", false, unknownOptionUsage("baha app source status", args[i], "--manifest", "--fetch", "--output")
 			}
 			flag = true
 		default:
-			command := "baha app workspace status"
+			command := "baha app source status"
 			allowed := []string{"--manifest", "--fetch", "--output"}
 			if update {
-				command = "baha app workspace update"
+				command = "baha app source update"
 				allowed = []string{"--manifest", "--check", "--output"}
 			}
 			return "", "", false, unknownOptionUsage(command, args[i], allowed...)

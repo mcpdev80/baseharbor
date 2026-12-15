@@ -29,7 +29,7 @@ func TestControlPlaneSingleDefaultNativeRuntimeInCI(t *testing.T) {
 	// default (no --ha), and fails if startup/bootstrap is unsuccessful.
 	ensureRuntimeIntegrationTrustPlane(t, ctx)
 	// The package-owned trust-plane fixture already performed a real
-	// `baha up --control-plane-only --yes` without --ha on a fresh, isolated
+	// `baha platform local up --yes` without --ha on a fresh, isolated
 	// Target. Inspect that running Core. Starting ANOTHER Core on this same
 	// engine would violate the product's same-host ownership guard.
 	bootstrapTarget := runtimeIntegrationTrustPlaneTargetName

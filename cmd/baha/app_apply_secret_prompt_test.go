@@ -92,7 +92,7 @@ func TestPromptAndStoreMissingRequiredSecretsCancelIsActionable(t *testing.T) {
 		t.Fatal("expected actionable cancellation error")
 	}
 	var typed *machine.Error
-	if !errors.As(err, &typed) || typed.Code != machine.ErrorRequiredSecretMissing || !strings.Contains(typed.Next, "baha app secret set API_TOKEN") {
+	if !errors.As(err, &typed) || typed.Code != machine.ErrorRequiredSecretMissing || !strings.Contains(typed.Next, "baha app data secrets set API_TOKEN") {
 		t.Fatalf("expected typed actionable cancellation error, got %#v", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestPromptAndStoreMissingRequiredSecretsNonInteractiveFailsClosed(t *testin
 		t.Fatal("expected deterministic remediation")
 	}
 	var typed *machine.Error
-	if !errors.As(err, &typed) || typed.Code != machine.ErrorRequiredSecretMissing || !strings.Contains(typed.Next, "baha app secret set API_TOKEN") || !strings.Contains(typed.Next, "--stdin") {
+	if !errors.As(err, &typed) || typed.Code != machine.ErrorRequiredSecretMissing || !strings.Contains(typed.Next, "baha app data secrets set API_TOKEN") || !strings.Contains(typed.Next, "--stdin") {
 		t.Fatalf("expected typed deterministic remediation, got %#v", err)
 	}
 }

@@ -104,7 +104,7 @@ func TestParseLoginTrustArgsNoBrowserAcceptsHeadlessFlag(t *testing.T) {
 }
 
 // TestOperatorLoginCommandNoBrowserReachesHeadlessPath is the command-level
-// regression proving the documented `baha login -e managed --no-browser`
+// regression proving the documented `baha access login -e managed --no-browser`
 // invocation reaches the real OIDC login path: --no-browser is consumed by
 // parseLoginTrustArgs (never rejected by the generic leftover check) AND
 // forwarded into operatorauth.Login as NoBrowser=true, which selects the

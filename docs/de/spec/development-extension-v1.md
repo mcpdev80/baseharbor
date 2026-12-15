@@ -117,7 +117,7 @@ Contract
   -> SATISFIED
 ```
 
-MCP Parität wird durch die normale BaseHarbor Werkzeugmaschine überprüft `baseharbor.app.new`; keine Shell oder Runtime Escape Luke ist Teil des Adaptervertrages.
+MCP Parität wird durch die normale BaseHarbor Werkzeugmaschine überprüft `baseharbor.app.setup.new`; keine Shell oder Runtime Escape Luke ist Teil des Adaptervertrages.
 
 ## Ausweitung der Verteilung und des Vertrauens
 
@@ -141,4 +141,4 @@ Siehe ADR 0016 und `docs/how-to/backstage.md`.
 
 Diese Verträge fügen nur Autoren-Metadaten hinzu.
 
-Sie ändern nicht bestehende portable Application Contract Semantics, Capability-Provider Platzierung Semantics oder Runtime-Provider Semantics. Brownfield `baha app init` und Grünfeld `baha app new` auf demselben Anwendungsauftrags- und Projektarchivinspektions-/Beweismodell konvergieren.
+Sie ändern nicht bestehende portable Application Contract Semantics, Capability-Provider Platzierung Semantics oder Runtime-Provider Semantics. Brownfield `baha app setup init` und Grünfeld `baha app setup new` auf demselben Anwendungsauftrags- und Projektarchivinspektions-/Beweismodell konvergieren.

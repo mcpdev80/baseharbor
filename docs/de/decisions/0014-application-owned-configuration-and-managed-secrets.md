@@ -86,7 +86,7 @@ Eine Anwendung muss weiterhin ohne BaseHarbor funktionieren können, indem sie e
 
 Anträge dürfen nicht Folgendes erfordern:
 
-- `baha login`
+- `baha access login`
 - ein BaseHarbor Laufzeit-Token ausschließlich zur Nutzung ihrer normalen Anwendungsfunktionalität
 - ein obligatorisches BaseHarbor SDK
 - ein proprietäres BaseHarbor-Protokoll für den PostgreSQL-, Redis/Valkey-, HTTP-, OIDC- oder KI-Anbieterverkehr

@@ -662,7 +662,7 @@ func TestApplicationMaintenanceTypedDenialCancelAndLostResponse(t *testing.T) {
 	}, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if len(routed) != 1 || !strings.Contains(routed[0], "--yes --full-reset") {
+	if len(routed) != 1 || !strings.HasSuffix(routed[0], " --yes") {
 		t.Fatalf("destroy lost its approval scope: %v", routed)
 	}
 	authority, err := applicationMaintenanceAuthority(resolved)

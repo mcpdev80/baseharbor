@@ -68,7 +68,7 @@ func appGuidedInitCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "init",
 		Summary: "Detect the current project and create baseharbor.yaml",
-		Usage:   "baha app init [--quick] | baha app init [NAME] [--environment ENV] [--sql|--sql-instance NAME] [--cache|--cache-instance NAME] [--key-value|--key-value-instance NAME] [--document-db|--document-db-instance NAME] [--messaging-queue|--messaging-queue-instance NAME] [--messaging-pubsub|--messaging-pubsub-instance NAME] [--messaging-stream|--messaging-stream-instance NAME] [--s3|--s3-bucket NAME] [--secrets|--require-secret NAME]...",
+		Usage:   "baha app setup init [--quick] | baha app setup init [NAME] [--environment ENV] [--sql|--sql-instance NAME] [--cache|--cache-instance NAME] [--key-value|--key-value-instance NAME] [--document-db|--document-db-instance NAME] [--messaging-queue|--messaging-queue-instance NAME] [--messaging-pubsub|--messaging-pubsub-instance NAME] [--messaging-stream|--messaging-stream-instance NAME] [--s3|--s3-bucket NAME] [--secrets|--require-secret NAME]...",
 		Long:    "With no arguments, analyzes the current repository first and opens a compact guided setup that asks only about missing or ambiguous information. --quick accepts unambiguous detections and safe defaults without interactive questions. Existing flags keep the deterministic non-interactive manifest generator for CI and scripts.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			quick := false
@@ -82,12 +82,12 @@ func appGuidedInitCommand() *cli.Command {
 				}
 			}
 			if noInput(ctx) && len(args) == 0 {
-				return usageError("app init needs explicit non-interactive input", "Use 'baha app init --quick' for detected safe defaults or provide deterministic app-init flags.")
+				return usageError("app init needs explicit non-interactive input", "Use 'baha app setup init --quick' for detected safe defaults or provide deterministic app-init flags.")
 			}
 			if quick {
 				for _, arg := range args {
 					if arg != "--quick" && arg != "--yes" && arg != "-y" {
-						return usageError("--quick cannot be combined with explicit app-init arguments", "Use either 'baha app init --quick' or the deterministic app-init flags.")
+						return usageError("--quick cannot be combined with explicit app-init arguments", "Use either 'baha app setup init --quick' or the deterministic app-init flags.")
 					}
 				}
 				ctx = withAssumeYes(ctx, yes || assumeYes(ctx))
@@ -116,7 +116,7 @@ func appGuidedInitCommand() *cli.Command {
 			}
 
 			if !appInitReaderIsTerminal(appInitInput) {
-				return usageError("interactive app init requires a terminal", "Use 'baha app init --quick' for detected safe defaults or explicit flags for CI/scripts.")
+				return usageError("interactive app init requires a terminal", "Use 'baha app setup init --quick' for detected safe defaults or explicit flags for CI/scripts.")
 			}
 			return runAppInitWizard(ctx, detected, out)
 		},
@@ -220,12 +220,12 @@ func manifestFromDetectedProject(d appProjectDetection, quick bool) (application
 			}
 		}
 		if allCompose {
-			return application.Manifest{}, usageError("multiple Compose files were detected", "Run 'baha app init' interactively to choose the application workload Compose file.")
+			return application.Manifest{}, usageError("multiple Compose files were detected", "Run 'baha app setup init' interactively to choose the application workload Compose file.")
 		}
-		return application.Manifest{}, usageError("multiple workload sources were detected", "Run 'baha app init' interactively to choose the authoritative Compose, Quadlet or Kubernetes source.")
+		return application.Manifest{}, usageError("multiple workload sources were detected", "Run 'baha app setup init' interactively to choose the authoritative Compose, Quadlet or Kubernetes source.")
 	}
 	if quick && len(d.AmbiguousServices) > 0 {
-		return application.Manifest{}, usageError("ambiguous Compose service classification was detected", "Run 'baha app init' interactively to classify: "+strings.Join(d.AmbiguousServices, ", "))
+		return application.Manifest{}, usageError("ambiguous Compose service classification was detected", "Run 'baha app setup init' interactively to classify: "+strings.Join(d.AmbiguousServices, ", "))
 	}
 	sql, cache, objectStorage := d.SQL, d.Cache, d.ObjectStorage
 	// Secret names discovered from env/example files are heuristic evidence only.
@@ -242,7 +242,7 @@ func manifestFromDetectedProject(d appProjectDetection, quick bool) (application
 	if quick && !sql && !cache && !objectStorage && !secrets && !hasWorkload && !d.Metrics && !d.OTLP {
 		return application.Manifest{}, usageError(
 			fmt.Sprintf("no unambiguous application requirements were detected (SQL=%t, cache=%t, object-storage=%t, workload-services=%d, metrics=%t, telemetry=%t, secret-candidates=%d unconfirmed)", sql, cache, objectStorage, len(d.WorkloadServices), d.Metrics, d.OTLP, unconfirmedSecretCandidates),
-			"Run 'baha app init' interactively or pass explicit capability flags. After init, use 'baha app plan' to preview changes; 'baha up' does not have a dry-run mode.",
+			"Run 'baha app setup init' interactively or pass explicit capability flags. After init, use 'baha app plan' to preview changes; 'baha app up' does not have a dry-run mode.",
 		)
 	}
 	m := detectedApplicationManifest(d.Name, "dev", sql, cache, objectStorage, secrets, hasWorkload)
@@ -267,19 +267,19 @@ func manifestFromDetectedProject(d appProjectDetection, quick bool) (application
 	if quick && d.Metrics {
 		source, service, port, path, ok := detectedMetricsTarget(d, d.WorkloadServices)
 		if !ok {
-			return application.Manifest{}, usageError("metrics endpoint was detected but its workload service/port/path is ambiguous", "Run 'baha app init' interactively to confirm the metrics target.")
+			return application.Manifest{}, usageError("metrics endpoint was detected but its workload service/port/path is ambiguous", "Run 'baha app setup init' interactively to confirm the metrics target.")
 		}
 		m = application.WithMetricsSource(m, source, service, port, path)
 	}
 	if quick && d.OTLP {
 		if len(d.OTLPSignals) == 0 {
-			return application.Manifest{}, usageError("OTLP export was detected but the signal set is ambiguous", "Run 'baha app init' interactively to confirm traces, metrics and/or logs.")
+			return application.Manifest{}, usageError("OTLP export was detected but the signal set is ambiguous", "Run 'baha app setup init' interactively to confirm traces, metrics and/or logs.")
 		}
 		m = application.WithOTLPTelemetry(m, d.OTLPSignals...)
 	}
 	if quick && len(d.RuntimePermissions) > 0 {
 		if len(d.WorkloadServices) != 1 {
-			return application.Manifest{}, usageError("runtime capability use was detected but the workload service scope is ambiguous", "Run 'baha app init' interactively to confirm the authorized workload service.")
+			return application.Manifest{}, usageError("runtime capability use was detected but the workload service scope is ambiguous", "Run 'baha app setup init' interactively to confirm the authorized workload service.")
 		}
 		for capabilityID, operations := range d.RuntimePermissions {
 			m = application.WithRuntimePermission(m, capabilityID, d.WorkloadServices, operations...)
@@ -338,7 +338,7 @@ func writeRepositoryManifest(ctx context.Context, m application.Manifest, out io
 		return err
 	}
 	if target.AccessProvider == "" || target.AccessProvider == "local" {
-		fmt.Fprintln(out, "next: run 'baha up'")
+		fmt.Fprintln(out, "next: run 'baha app up'")
 	}
 	return nil
 }

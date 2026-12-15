@@ -19,12 +19,12 @@ func policyCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "policy",
 		Summary: "Inspect the effective BaseHarbor policy for an application environment",
-		Usage:   "baha policy <check|explain> [NAME] [-e ENV|--environment ENV] [-o json|--output json]",
+		Usage:   "baha app policy <check|explain> [NAME] [-e ENV|--environment ENV] [-o json|--output json]",
 		Children: []*cli.Command{
 			{
 				Name:    "check",
 				Summary: "Evaluate effective policy against the selected application",
-				Usage:   "baha policy check [NAME] [-e ENV|--environment ENV] [-o json|--output json]",
+				Usage:   "baha app policy check [NAME] [-e ENV|--environment ENV] [-o json|--output json]",
 				Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 					appArgs, environment, format, err := parsePolicyArgs(args, "policy check")
 					if err != nil {
@@ -50,7 +50,7 @@ func policyCommand(store application.Store) *cli.Command {
 			{
 				Name:    "explain",
 				Summary: "Explain effective policy, defaults and bounded overrides",
-				Usage:   "baha policy explain [NAME] [-e ENV|--environment ENV] [-o json|--output json]",
+				Usage:   "baha app policy explain [NAME] [-e ENV|--environment ENV] [-o json|--output json]",
 				Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 					appArgs, environment, format, err := parsePolicyArgs(args, "policy explain")
 					if err != nil {

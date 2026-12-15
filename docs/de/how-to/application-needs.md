@@ -12,7 +12,7 @@ ein neues Projekt:
 
 ```bash
 baha target show
-baha app new
+baha app setup new
 ```
 
 Gib Anwendungsname, Projektpfad und Entwicklungs-Stack an. Mit `create-only`
@@ -73,9 +73,9 @@ Target-Präferenzen; sie beweist keine Runtime-Bereitschaft. Wechsle in das
 erzeugte Projektverzeichnis und starte bei Bedarf:
 
 ```bash
-baha up
-baha status
-baha doctor
+baha app up
+baha app status
+baha app doctor
 ```
 
 ## Bestehende Anwendung ändern
@@ -83,7 +83,7 @@ baha doctor
 Starte im Repository mit dem gewünschten Target:
 
 ```bash
-baha app edit
+baha app setup edit
 ```
 
 Bestehende benannte Anforderungen und Provider-Präferenzen werden zuerst geladen.
@@ -110,7 +110,7 @@ eines ungeprüften Erfolgs.
 
 Interaktives New und Edit benötigen ein Terminal. Für deterministische Erstellung
 verwende explizite New-Argumente aus dem [Befehlsindex](../cli/command-index.md).
-MCP bietet `baseharbor.app.edit` mit `propose` und anschließendem `apply` samt
+MCP bietet `baseharbor.app.setup.edit` mit `propose` und anschließendem `apply` samt
 passendem Vorschlag und frischer Zustimmung. Das aktuelle Schema steht in der
 [MCP-Referenz](../reference/mcp.md). Bestehende Console- und Connector-Verbraucher
 behalten ihre unterstützten Operationen. Diese CLI-Befehle ergänzen keinen

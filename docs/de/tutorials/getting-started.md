@@ -7,32 +7,32 @@ Mit BaseHarbor kannst du eine vorhandene Anwendung übernehmen oder eine neue er
 Öffne das Repository deiner Anwendung und führe aus:
 
 ```bash
-baha inspect .
-baha init
-baha plan
-baha up
-baha status
+baha app setup inspect .
+baha app setup init
+baha app plan
+baha app up
+baha app status
 ```
 
 `inspect` erkennt die Workloads, ohne Dateien zu verändern. `init` erstellt die Anwendungsbeschreibung und fragt nur bei notwendigen Entscheidungen nach. `plan` zeigt die geplanten Änderungen, `up` führt sie aus. `status` zeigt den Zustand und die Adresse der Anwendung.
 
-Bei Problemen hilft `baha doctor`. Mit `baha down` stoppst du die Anwendung, ohne persistente Daten zu löschen. `baha up` startet sie erneut.
+Bei Problemen hilft `baha app doctor`. Mit `baha app down` stoppst du die Anwendung, ohne persistente Daten zu löschen. `baha app up` startet sie erneut.
 
-Bei eindeutig erkannten Repositories kannst du für die Automatisierung `baha init --quick` verwenden. Bei Mehrdeutigkeiten ist eine ausdrückliche Auswahl notwendig.
+Bei eindeutig erkannten Repositories kannst du für die Automatisierung `baha app setup init --quick` verwenden. Bei Mehrdeutigkeiten ist eine ausdrückliche Auswahl notwendig.
 
 ## Neue Anwendung erstellen
 
 Wechsle in einen Ordner, der noch kein Verzeichnis `orders-api` enthält:
 
 ```bash
-baha new application orders-api --stack go --http --sql
+baha app setup new orders-api --stack go --http --sql
 cd orders-api
-baha plan
-baha up -e dev
-baha status
+baha app plan
+baha app up -e dev
+baha app status
 ```
 
-Das Beispiel erstellt eine Go-HTTP-Anwendung mit PostgreSQL. Öffne die von `baha status` angezeigte HTTPS-Adresse und rufe `/healthz` auf. Bei Docker und rootless Podman können die Ports unterschiedlich sein.
+Das Beispiel erstellt eine Go-HTTP-Anwendung mit PostgreSQL. Öffne die von `baha app status` angezeigte HTTPS-Adresse und rufe `/healthz` auf. Bei Docker und rootless Podman können die Ports unterschiedlich sein.
 
 ## Was passiert beim ersten Start?
 

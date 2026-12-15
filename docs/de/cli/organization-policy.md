@@ -7,8 +7,8 @@ Organisationskonfiguration liefert Unternehmens-Defaults, ohne Application Inten
 Für ein vom Plattformteam bereitgestelltes gültiges Organisationsartefakt:
 
 ```text
-baha policy check
-baha policy explain
+baha app policy check
+baha app policy explain
 ```
 
 Das Verzeichnis enthält eine Organisationskonfiguration, keinen Application-Vertrag.
@@ -16,10 +16,10 @@ Das Verzeichnis enthält eine Organisationskonfiguration, keinen Application-Ver
 Im Application-Repository die Zielumgebung prüfen:
 
 ```bash
-baha config organization set --source local \
+baha platform organization set --source local \
   --location "$HOME/company/baseharbor-config" --environment dev
-baha config organization show --environment dev -o json
-baha config organization check
+baha platform organization show --environment dev -o json
+baha platform organization check
 ```
 
 `check` bewertet den aufgelösten Kontext; `explain` zeigt die maßgebliche Regel. Fehlende Provider oder abgelehnte Anforderungen müssen vor Apply korrigiert werden. Überschreibbare Defaults ersetzen keine verbindliche Policy.
@@ -32,8 +32,8 @@ Weiter: [Konzept](../explanation/organization-configuration.md), [exakte Befehle
 Die folgenden unveränderten Beispiele und Bezeichner entsprechen der englischen Referenz.
 
 ```bash
-baha policy check -e test
-baha policy explain -e test
+baha app policy check -e test
+baha app policy explain -e test
 ```
 
 

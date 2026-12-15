@@ -14,7 +14,7 @@ func TestLocalAccessConflictExplainsSingleCoreAndRemoteAlternative(t *testing.T)
 		"access \"local\" already exists with different provider/reference",
 		"one shared Core per host",
 		"baha target list",
-		"baha node add",
+		"baha platform node add",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing local Core isolation guidance %q in %v", want, err)

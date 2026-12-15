@@ -66,7 +66,7 @@ func contextWrapperBody(shell string) string {
 			"    set -l _baha_out (command baha $_baha_argv)",
 			"    set -l _baha_status $status",
 			"    printf '%s\\n' $_baha_out",
-			"    if test \"$_baha_status\" -eq 0; and test (count $_baha_argv) -ge 3; and test $_baha_argv[1] = context; and test $_baha_argv[2] = use",
+			"    if test \"$_baha_status\" -eq 0; and test (count $_baha_argv) -ge 2; and test (count $_baha_out) -gt 0; and test $_baha_argv[1] = context; and test $_baha_argv[2] = use",
 			"        set -l _baha_snippet $_baha_out[-1]",
 			"        eval $_baha_snippet",
 			"    else if test \"$_baha_status\" -eq 0; and test (count $_baha_argv) -ge 2; and test $_baha_argv[1] = context; and test $_baha_argv[2] = clear",

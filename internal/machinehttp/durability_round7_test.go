@@ -188,7 +188,7 @@ func TestRound7CrashHalfWriteFailsClosed(t *testing.T) {
 		StartedAt   *time.Time             `json:"started_at,omitempty"`
 	}{
 		ExecutionID: "half-exec",
-		OperationID: "status",
+		OperationID: "app.status",
 		State:       machine.ExecutionRunning,
 	})
 	if err != nil {

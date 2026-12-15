@@ -18,16 +18,13 @@ func TestQuickInitFailureExplainsObservedRequirementsAndDryRun(t *testing.T) {
 }
 
 func TestListHelpExplainsFailClosedTargetSelection(t *testing.T) {
-	for _, child := range rootCommand().Children {
-		if child.Name != "list" {
-			continue
-		}
-		for _, expected := range []string{"selected Target", "fails closed", "baha list --all-targets", "TARGET column", "baha target list", "baha target activate NAME"} {
-			if !strings.Contains(child.Long, expected) {
-				t.Fatalf("list help missing %q: %s", expected, child.Long)
-			}
-		}
-		return
+	command := registeredCLICommand(rootCommand(), []string{"app", "list"})
+	if command == nil {
+		t.Fatal("canonical app list command not registered")
 	}
-	t.Fatal("top-level list command not registered")
+	for _, expected := range []string{"selected Target", "fails closed", "baha app list --all-targets", "TARGET column", "baha target list", "baha context use NAME"} {
+		if !strings.Contains(command.Long, expected) {
+			t.Fatalf("list help missing %q: %s", expected, command.Long)
+		}
+	}
 }

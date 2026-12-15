@@ -99,9 +99,9 @@ fi
 if [ -n "$workdir" ] && [ -d "$workdir" ] && [ -x "$baha_bin" ]; then
   (
     cd "$workdir"
-    "$baha_bin" status -o json >"$out_dir/baseharbor/status.json" 2>&1 || true
-    "$baha_bin" doctor --verbose >"$out_dir/baseharbor/doctor.txt" 2>&1 || true
-    "$baha_bin" app inspect -o json >"$out_dir/baseharbor/inspect.json" 2>&1 || true
+    "$baha_bin" app status -o json >"$out_dir/baseharbor/status.json" 2>&1 || true
+    "$baha_bin" app doctor --verbose >"$out_dir/baseharbor/doctor.txt" 2>&1 || true
+    "$baha_bin" app setup inspect -o json >"$out_dir/baseharbor/inspect.json" 2>&1 || true
   )
 fi
 

@@ -399,7 +399,7 @@ elif args and args[0] == 'build':
     commit = '0' * 40 if scenario == 'host-version' else source
     path = pathlib.Path(args[args.index('-o') + 1])
     path.write_text('#!/usr/bin/env python3\nimport json, sys\n'
-                    'assert sys.argv[1:] == ["version", "--json"]\n'
+                    'assert sys.argv[1:] == ["system", "version", "--json"]\n'
                     'print(json.dumps({"version": "dev", "commit": ' + repr(commit) + '}))\n')
     path.chmod(0o755)
 else:
@@ -435,7 +435,7 @@ elif args[:4] == ['run', '--rm', '--network', 'none']:
         digest = hashlib.sha256((root / 'baha').read_bytes()).hexdigest()
         print(('0' * 64 if scenario == 'binary-hash' else digest) + '  /usr/local/bin/baha')
     else:
-        assert args[4:] == [image, 'version', '--json']
+        assert args[4:] == [image, 'system', 'version', '--json']
         print('[]' if scenario == 'image-json' else json.dumps({
             'commit': '0' * 40 if scenario == 'image-version' else source,
             'version': 'v0.4.26-candidate' if scenario == 'runtime-version' else 'dev'}))

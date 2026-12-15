@@ -125,14 +125,15 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 		// configure the app and infer its name/environment from the manifest.
 		// Noninteractive clients still need the exact candidate approval.
 		for _, args := range [][]string{
-			{"app", "init"},
+			{"app", "setup", "init"},
 			{"app", "plan", "onboard-native", "--environment", "dev", "--json"},
 			{"app", "list", "--json"},
-			{"up"},
+			{"app", "up"},
 			{"app", "status", "onboard-native", "--environment", "dev", "--json"},
 			{"app", "doctor", "onboard-native", "--environment", "dev", "--json"},
 		} {
-			if args[0] == "up" {
+			isUp := args[0] == "app" && args[1] == "up"
+			if isUp {
 				// The first request must fail closed before recording the candidate.
 				// The server supplies the hash of its exact verified source, which
 				// is then explicitly confirmed by this CI automation.
@@ -151,7 +152,7 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := runWithIOAsTestOperator(ctx, append([]string{"--no-input"}, args...), &stdout, &stderr)
 			var memoryApproval *machine.Error
-			if args[0] == "up" && errors.As(err, &memoryApproval) &&
+			if isUp && errors.As(err, &memoryApproval) &&
 				memoryApproval.Code == machine.ErrorApprovalRequired && memoryApproval.CauseCode == "host_memory_tight" {
 				// Use the separate operator approval for this isolated workload when
 				// the Core explicitly reports TIGHT. UNSAFE and other errors fail.
@@ -163,7 +164,7 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 			if err != nil {
 				t.Fatalf("remote CLI operation %v failed over the enrolled device: %v\nstdout:\n%s\nstderr:\n%s", args, err, stdout.String(), stderr.String())
 			}
-			if args[0] == "up" {
+			if isUp {
 				applied = true
 			}
 			if len(args) > 1 && args[1] == "status" {
@@ -234,7 +235,7 @@ func TestWorkstationOnboardingRemoteNativeInCI(t *testing.T) {
 		t.Chdir(workloadDir)
 		var stdout, stderr bytes.Buffer
 		destroyCtx := withApplicationInput(ctx, strings.NewReader("y\ny\n"))
-		if err := runWithIOAsTestOperator(destroyCtx, []string{"app", "destroy", "onboard-native", "--yes"}, &stdout, &stderr); err != nil {
+		if err := runWithIOAsTestOperator(destroyCtx, []string{"app", "setup", "destroy", "onboard-native", "--yes"}, &stdout, &stderr); err != nil {
 			t.Fatalf("remote application destroy failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
 		}
 		if _, err := deployment.LoadConfig(); err != nil {

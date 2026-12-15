@@ -18,7 +18,7 @@ import (
 
 // TestConcurrentInitNeverCreatesDoubleApplicationIDRegistration is the
 // in-process race cell for the bug hunt hp4 finding BF-01 (card 0427-175):
-// two 'baha app init' runs that allocate distinct deployment uuids for ONE
+// two 'baha app setup init' runs that allocate distinct deployment uuids for ONE
 // application_id used to both pass the duplicate check in the same window and
 // permanently poison the Target. The registration seam now serializes first
 // claims, so no interleaving may leave more than one record per identity.
@@ -82,7 +82,7 @@ func TestConcurrentInitNeverCreatesDoubleApplicationIDRegistration(t *testing.T)
 }
 
 // TestConcurrentInitAcrossRealProcessesIsSerializedOrRefused is the
-// two-OS-process cell (the shape hp4 actually ran: two `baha app init`
+// two-OS-process cell (the shape hp4 actually ran: two `baha app setup init`
 // processes). A re-exec of the test binary registers the identity while this
 // test's save is parked inside the registry critical section via the
 // SaveDeploymentRecord test seam. The other process must be refused — either
@@ -190,7 +190,7 @@ func TestConcurrentInitAcrossRealProcessesIsSerializedOrRefused(t *testing.T) {
 // concurrentInitChildDispatch is the child-mode body of
 // TestConcurrentInitAcrossRealProcessesIsSerializedOrRefused: it registers
 // the SAME application_id under a fresh deployment uuid through the REAL
-// storage seam — exactly what the second racing 'baha app init' process
+// storage seam — exactly what the second racing 'baha app setup init' process
 // does — and exits 3 on a fail-closed refusal, 1 on any unexpected error,
 // 0 when it persisted (which the parent only tolerates if it converged
 // without creating a twin; the registry count is the authority).
@@ -206,7 +206,7 @@ func concurrentInitChildDispatch() {
 	}
 	// The child races the SAME application identity as the parked parent (same
 	// application NAME, application_id and environment) under a fresh
-	// deployment uuid — exactly what a second 'baha app init' does. The point
+	// deployment uuid — exactly what a second 'baha app setup init' does. The point
 	// of the cell is that this must never become a second registration.
 	id, err := deployment.NewDeploymentIdentity(target, appID, name, env)
 	if err != nil {

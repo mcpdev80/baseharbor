@@ -53,7 +53,7 @@ func detectComposeServices(data []byte) ([]composeService, error) {
 			Message:     "Compose include is not yet supported by repository inspection; refusing incomplete service detection",
 			Resource:    "compose.include",
 			Remediation: "requires developer input",
-			Next:        "Review included files first, then render a separate flattened source with 'docker compose -f compose.yaml config --no-interpolate --output compose.baseharbor.yaml'. Keep the original files, protect the output (it may contain env_file values), review paths/profiles/secrets, and select compose.baseharbor.yaml in 'baha init'. Do not run Compose against untrusted includes.",
+			Next:        "Review included files first, then render a separate flattened source with 'docker compose -f compose.yaml config --no-interpolate --output compose.baseharbor.yaml'. Keep the original files, protect the output (it may contain env_file values), review paths/profiles/secrets, and select compose.baseharbor.yaml in 'baha app setup init'. Do not run Compose against untrusted includes.",
 		}
 	}
 	if len(document.Services) == 0 {

@@ -91,7 +91,7 @@ func TestAgentsOnlyLeavesEntireStateAndApplicationListUnchanged(t *testing.T) {
 			}
 			var out bytes.Buffer
 			if mode == "initialized" {
-				if err := runWithIOAsTestOperator(context.Background(), []string{"--no-input", "app", "init", "--yes"}, &out, &out); err != nil {
+				if err := runWithIOAsTestOperator(context.Background(), []string{"--no-input", "app", "setup", "init", "--yes"}, &out, &out); err != nil {
 					t.Fatalf("normal init: %v: %s", err, out.String())
 				}
 			}
@@ -107,7 +107,7 @@ func TestAgentsOnlyLeavesEntireStateAndApplicationListUnchanged(t *testing.T) {
 			}
 			for i := 0; i < 2; i++ {
 				out.Reset()
-				if err := runWithIOAsTestOperator(context.Background(), []string{"--no-input", "app", "init", "--agents", "--json"}, &out, &out); err != nil {
+				if err := runWithIOAsTestOperator(context.Background(), []string{"--no-input", "app", "setup", "init", "--agents", "--json"}, &out, &out); err != nil {
 					t.Fatalf("agents: %v: %s", err, out.String())
 				}
 				var result struct {
@@ -147,7 +147,7 @@ func TestAgentsOnlyRejectsLifecycleArgumentsBeforeAnyWrites(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, extra := range [][]string{{"--yes"}, {"--input", "hostname=test"}, {"--quick"}, {"demo"}} {
 		var out bytes.Buffer
-		err := runWithIOAsTestOperator(context.Background(), append([]string{"app", "init", "--agents"}, extra...), &out, &out)
+		err := runWithIOAsTestOperator(context.Background(), append([]string{"app", "setup", "init", "--agents"}, extra...), &out, &out)
 		if cli.ExitCode(err) != 2 {
 			t.Fatalf("expected input rejection: %v", err)
 		}
@@ -362,7 +362,7 @@ func TestContextualCLIErrorHintsAndContracts(t *testing.T) {
 	}
 	t.Chdir(repo)
 	out.Reset()
-	commandErr := runWithIOAsTestOperator(context.Background(), []string{"--no-input", "app", "init"}, &out, &out)
+	commandErr := runWithIOAsTestOperator(context.Background(), []string{"--no-input", "app", "setup", "init"}, &out, &out)
 	formatCLIError(&out, commandErr)
 	if cli.ExitCode(commandErr) != 1 || !strings.Contains(out.String(), "app.id is system-owned") || strings.Contains(out.String(), "baha doctor") {
 		t.Fatalf("UUID CLI: %v: %s", commandErr, out.String())
@@ -372,7 +372,7 @@ func TestContextualCLIErrorHintsAndContracts(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
 		want string
-	}{{[]string{"down", "--yes"}, "--yes"}, {[]string{"app", "down", "--bogus"}, "--bogus"}} {
+	}{{[]string{"platform", "local", "down", "--yes"}, "--yes"}, {[]string{"platform", "local", "down", "--bogus"}, "--bogus"}} {
 		out.Reset()
 		err := runWithIOAsTestOperator(context.Background(), tc.args, &out, &out)
 		formatCLIError(&out, err)
@@ -391,7 +391,7 @@ func createDuplicateTargetForBugTest(t *testing.T) error {
 }
 
 // TestTargetDeleteNonTTYYesReachesArgParser (0427-164 r2, BF-03 follow-up) proves
-// the exact parser-stage regression: `baha target delete NAME --yes` on a
+// the exact parser-stage regression: `baha target remove NAME --yes` on a
 // non-TTY must detach through runWithIO/dispatcher, while the same call without
 // --yes must still fail closed. The --yes flag has to leave the positional slice
 // so the NAME survives the arg-parser; a fix that only records --yes but keeps it
@@ -405,7 +405,7 @@ func TestTargetDeleteNonTTYYesReachesArgParser(t *testing.T) {
 	// --no-input pins the non-interactive path so the assertion is deterministic
 	// regardless of the test harness stdin.
 	var noYes bytes.Buffer
-	err := runWithIOAsTestOperator(context.Background(), []string{"--no-input", "target", "delete", target.Name}, &noYes, &noYes)
+	err := runWithIOAsTestOperator(context.Background(), []string{"--no-input", "target", "remove", target.Name}, &noYes, &noYes)
 	if err == nil || machine.Classify(err).CauseCode != "impact-confirmation-required" {
 		t.Fatalf("delete without --yes must fail closed: %v", err)
 	}
@@ -419,7 +419,7 @@ func TestTargetDeleteNonTTYYesReachesArgParser(t *testing.T) {
 
 	// With --yes: the documented non-TTY call must detach through the dispatcher.
 	var withYes bytes.Buffer
-	err = runWithIOAsTestOperator(context.Background(), []string{"--no-input", "target", "delete", target.Name, "--yes"}, &withYes, &withYes)
+	err = runWithIOAsTestOperator(context.Background(), []string{"--no-input", "target", "remove", target.Name, "--yes"}, &withYes, &withYes)
 	if err != nil {
 		t.Fatalf("--yes detach must succeed on non-TTY via dispatcher: %v", err)
 	}
@@ -435,7 +435,7 @@ func TestTargetDeleteNonTTYYesReachesArgParser(t *testing.T) {
 	configureTestTarget(t)
 	t.Chdir(t.TempDir())
 	var aliasOut bytes.Buffer
-	err = runWithIOAsTestOperator(context.Background(), []string{"--no-input", "target", "delete", target.Name, "-y"}, &aliasOut, &aliasOut)
+	err = runWithIOAsTestOperator(context.Background(), []string{"--no-input", "target", "remove", target.Name, "-y"}, &aliasOut, &aliasOut)
 	if err != nil {
 		t.Fatalf("-y alias must detach on non-TTY: %v", err)
 	}

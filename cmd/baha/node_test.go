@@ -88,8 +88,8 @@ func TestNodeUserUnitNeverContainsEnrollmentCredentialMaterial(t *testing.T) {
 
 func TestNodeMachineCoverageIsSemantic(t *testing.T) {
 	want := map[string]bool{
-		"baha node add": false, "baha node connect": false, "baha node list": false,
-		"baha node status": false, "baha node disconnect": false,
+		"baha platform node add": false, "baha platform node connect": false, "baha platform node list": false,
+		"baha platform node status": false, "baha platform node disconnect": false,
 	}
 	for _, row := range currentCommandCoverage() {
 		if _, ok := want[row.Command]; !ok {

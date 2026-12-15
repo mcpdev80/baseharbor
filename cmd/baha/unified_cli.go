@@ -14,10 +14,11 @@ type unifiedCLIRoute struct {
 	legacy string
 }
 
-// Reuse existing command handlers and their operation scopes during the CLI
-// transition. Extensions that change behavior need their own command handler.
+// Register the public command paths with their existing operation scopes.
+// The source registrations are removed before the tree is returned.
 var unifiedCLIRoutes = []unifiedCLIRoute{
 	{path: "app setup new", legacy: "app new"},
+	{path: "app setup register", legacy: "app create"},
 	{path: "app setup init", legacy: "app init"},
 	{path: "app setup edit", legacy: "app edit"},
 	{path: "app setup inspect", legacy: "app inspect"},
@@ -33,11 +34,11 @@ var unifiedCLIRoutes = []unifiedCLIRoute{
 	{path: "app data backup", legacy: "app backup"},
 	{path: "app data restore", legacy: "app restore"},
 	{path: "app data export", legacy: "app export"},
-	{path: "app source list", legacy: "app workspace show"},
-	{path: "app source add", legacy: "app workspace source add"},
-	{path: "app source remove", legacy: "app workspace source remove"},
-	{path: "app source path", legacy: "app workspace path"},
-	{path: "app source component", legacy: "app workspace component"},
+	{path: "app data secure-profile", legacy: "app secure-profile"},
+	{path: "app open", legacy: "open"},
+	{path: "app connection add", legacy: "connect"},
+	{path: "app connection remove", legacy: "disconnect"},
+	{path: "app connection list", legacy: "connections"},
 	{path: "app policy", legacy: "policy"},
 	{path: "target new", legacy: "target create"},
 	{path: "target remove", legacy: "target delete"},
@@ -77,12 +78,14 @@ var unifiedCLIRoutes = []unifiedCLIRoute{
 	{path: "system shell init", legacy: "shell-init"},
 	{path: "system shell completion", legacy: "completion"},
 	{path: "system shell prompt", legacy: "config prompt"},
+	{path: "system shell render-prompt", legacy: "prompt"},
+	{path: "system shell __complete", legacy: "__complete"},
 }
 
 func registerUnifiedCLI(root *cli.Command) {
 	for _, group := range []struct{ path, summary string }{
 		{"app data", "Inspect and manage application data and service access"},
-		{"app source", "Manage application sources and repository mappings"},
+		{"app connection", "Manage directed application connections"},
 		{"platform", "Manage BaseHarbor installations, Targets and providers"},
 		{"platform local", "Manage the local BaseHarbor Core"},
 		{"platform remote", "Connect to an existing BaseHarbor Core"},
@@ -113,49 +116,84 @@ func registerUnifiedCLI(root *cli.Command) {
 		command.Name = parts[len(parts)-1]
 		parent.Children = append(parent.Children, command)
 	}
-	assign := registeredCLICommand(root, []string{"access", "assign"})
-	assign.Aliases = append(assign.Aliases, "--assign")
-	offboard := registeredCLICommand(root, []string{"access", "offboard"})
-	offboard.Aliases = append(offboard.Aliases, "--offboard")
 	registerCanonicalPlatformAndEnrollment(root)
+	retireLegacyCLI(root)
+}
+
+// These paths are consumed when constructing the public tree. Only the
+// canonical registrations are visible to dispatch, help and completion.
+func retireLegacyCLI(root *cli.Command) {
+	for _, route := range unifiedCLIRoutes {
+		removeCLIPath(root, route.legacy)
+	}
+	for _, path := range []string{
+		"app stop",
+		"target activate", "target deactivate",
+		"provider", "stack", "dev", "config",
+	} {
+		removeCLIPath(root, path)
+	}
+}
+
+func removeCLIPath(root *cli.Command, path string) {
+	parts := strings.Fields(path)
+	parent := registeredCLICommand(root, parts[:len(parts)-1])
+	if parent == nil {
+		return
+	}
+	name := parts[len(parts)-1]
+	parent.Children = slices.DeleteFunc(parent.Children, func(child *cli.Command) bool {
+		return child.Name == name
+	})
 }
 
 func registerCanonicalPlatformAndEnrollment(root *cli.Command) {
 	local := registeredCLICommand(root, []string{"platform", "local"})
 	local.Children = append(local.Children,
 		&cli.Command{
-			Name: "up", Summary: "Start the local management Core",
+			Name: "up", CompatibilityPath: "baha up", Summary: "Start the local management Core",
 			Usage: "baha platform local up [--yes] [--ha] [--trust-host-ca] [--postgres-port PORT] [--openbao-port PORT] [--recovery-file PATH]",
 			Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
+				if slices.Contains(args, "--control-plane-only") {
+					return usageError("unknown option --control-plane-only", "Run 'baha platform local up --help' for Core bootstrap options.")
+				}
 				return runtimeUpCommandWithInputResolver(ctx, append([]string{"--control-plane-only"}, args...), out, errOut)
 			},
 		},
 		&cli.Command{
-			Name: "down", Summary: "Stop the local Core after reviewing the current impact plan",
+			Name: "down", CompatibilityPath: "baha down", Summary: "Stop the local Core after reviewing the current impact plan",
 			Usage: "baha platform local down [-o json|--output json]",
-			Run:   localPlatformOperation(controlPlaneDownCLI),
+			Run:   platformOperation(false, controlPlaneDownCLI),
 		},
 		&cli.Command{
-			Name: "status", Summary: "Show the local management Core state",
+			Name: "status", CompatibilityPath: "baha status", Summary: "Show the local management Core state",
 			Usage: "baha platform local status [-o json|--output json]",
-			Run: localPlatformOperation(func(ctx context.Context, args []string, out, errOut io.Writer) error {
+			Run: platformOperation(false, func(ctx context.Context, args []string, out, errOut io.Writer) error {
 				return controlPlaneStatusCLI(ctx, args, out)
 			}),
 		},
 		&cli.Command{
-			Name: "doctor", Summary: "Diagnose the local management Core",
+			Name: "doctor", CompatibilityPath: "baha doctor", Summary: "Diagnose the local management Core",
 			Usage: "baha platform local doctor [--fix --yes] [-o json|--output json]",
-			Run:   localPlatformOperation(doctorCommand),
+			Run:   platformOperation(false, doctorCommand),
 		},
 	)
 	remote := registeredCLICommand(root, []string{"platform", "remote"})
-	remote.Children = append(remote.Children, &cli.Command{
-		Name: "connect", Summary: "Redeem a private workstation invitation for a remote Core",
-		Usage: "baha platform remote connect PRIVATE_FILE [--target-name NAME] [--trust-host-ca|--skip-host-trust] [--configure-hosts|--skip-hosts]",
-		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
-			return runOnboardImport(ctx, args, out)
+	remote.Children = append(remote.Children,
+		platformRemoteConnectCommand(),
+		&cli.Command{
+			Name: "status", CompatibilityPath: "baha status", Summary: "Show the selected remote Core state",
+			Usage: "baha platform remote status [-o json]",
+			Run: platformOperation(true, func(ctx context.Context, args []string, out, errOut io.Writer) error {
+				return controlPlaneStatusCLI(ctx, args, out)
+			}),
 		},
-	})
+		&cli.Command{
+			Name: "doctor", CompatibilityPath: "baha doctor", Summary: "Diagnose the selected remote Core",
+			Usage: "baha platform remote doctor [--fix --yes] [-o json]",
+			Run:   platformOperation(true, doctorCommand),
+		},
+	)
 	user := registeredCLICommand(root, []string{"access", "user"})
 	user.Children = append(user.Children, &cli.Command{
 		Name: "invite", Summary: "Invite a person and their first workstation on the owning Core",
@@ -167,18 +205,21 @@ func registerCanonicalPlatformAndEnrollment(root *cli.Command) {
 	tenant := registeredCLICommand(root, []string{"access", "tenant"})
 	tenant.Children = append(tenant.Children, &cli.Command{
 		Name: "init", Summary: "Initialize tenant access on the owning Core",
-		Usage: "baha access tenant init [-e ENV] [--tenant-slug SLUG --tenant-name NAME]",
+		Usage: "baha access tenant init [-e ENV] [--tenant-slug SLUG --tenant-name NAME] [--ca FILE] [--auth-code-file FILE] [--no-browser]",
 		Run:   runOnboardInitialTenant,
 	})
 }
 
-func localPlatformOperation(run cli.RunFunc) cli.RunFunc {
+func platformOperation(remote bool, run cli.RunFunc) cli.RunFunc {
 	return func(ctx context.Context, args []string, out, errOut io.Writer) error {
 		target, err := effectiveTarget(ctx)
 		if err != nil {
 			return err
 		}
-		if target.AccessProvider != "" && target.AccessProvider != "local" {
+		if remote && !remoteCoreTarget(target) {
+			return usageError("platform remote requires a connected Core Target", "Select the Target for the verified remote Core.")
+		}
+		if !remote && target.AccessProvider != "" && target.AccessProvider != "local" {
 			return usageError("platform local requires a local Target", "Select the Target on the owning Core host.")
 		}
 		return run(withTargetOverride(ctx, target.Name), args, out, errOut)
@@ -200,6 +241,7 @@ func registeredCLICommand(root *cli.Command, path []string) *cli.Command {
 func cloneCLIHelpPath(command *cli.Command, oldPath, newPath, compatibilityPath string) *cli.Command {
 	clone := *command
 	clone.CompatibilityPath = compatibilityPath
+	clone.Aliases = nil
 	clone.Usage = strings.ReplaceAll(command.Usage, oldPath, newPath)
 	clone.Long = strings.ReplaceAll(command.Long, oldPath, newPath)
 	clone.Examples = slices.Clone(command.Examples)

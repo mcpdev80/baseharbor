@@ -276,8 +276,8 @@ type workstationEnrollmentProvider interface {
 
 // operatorOIDCVerifier builds the operator API token verifier.
 // cfg.OperatorOIDCTrustFile adds the managed operator CA on top of the system
-// trust pool (additive only), so `baha serve` verifies a managed-Keycloak
-// issuer exactly like `baha login` does; an empty value keeps the previous
+// trust pool (additive only), so `baha platform local serve` verifies a managed-Keycloak
+// issuer exactly like `baha access login` does; an empty value keeps the previous
 // system-trust-only behavior. TLS verification is never disabled.
 func operatorOIDCVerifier(ctx context.Context, cfg Config) (*auth.OIDCVerifier, error) {
 	return auth.NewOIDCVerifier(ctx, auth.Config{Issuer: cfg.OIDCIssuer, Audiences: cfg.OIDCAudiences, TrustFile: cfg.OperatorOIDCTrustFile})

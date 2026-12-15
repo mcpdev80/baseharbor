@@ -90,7 +90,7 @@ func assertRegistryConflictError(t *testing.T, err error, twinIDs [2]string) {
 	if !strings.Contains(joined, twinIDs[0]) || !strings.Contains(joined, twinIDs[1]) {
 		t.Fatalf("the conflict must name BOTH colliding deployment uuids for the --uuid repair: %v", failure)
 	}
-	if !strings.Contains(joined, "baha app destroy --uuid") || !strings.Contains(joined, "--yes") {
+	if !strings.Contains(joined, "baha app setup destroy --uuid") || !strings.Contains(joined, "--yes") {
 		t.Fatalf("the conflict must name the verified repair command (destroy --uuid ... --yes): %v", failure)
 	}
 	if !errors.Is(err, deployment.ErrRegistryConflict) && !errors.Is(failure.Cause, deployment.ErrRegistryConflict) {
@@ -300,7 +300,7 @@ func newApplicationDestroyResolvedForRepair(t *testing.T, args []string) (*appli
 // recovery regression (0427-175 acceptance (2), lesson 162): the repair the
 // conflict text ADVERTISES,
 //
-//	baha app destroy --uuid <deployment-id> --full-reset
+//	baha app setup destroy --uuid <deployment-id>
 //
 // must reach the production deletion seam (deployment.DeleteDeploymentRecord)
 // with the identity it resolved, and remove ONLY the selected twin. A conflict
@@ -336,7 +336,7 @@ func TestRegistryConflictRepairCommandDeletesSelectedTwinOnly(t *testing.T) {
 	// selected twin, and the selection must survive into the execution that
 	// authorizes, preflights and mutates. This fails if --uuid parsing or
 	// routing is disabled (0427-175 acceptance (1)).
-	args := []string{"--uuid", victim, "--full-reset", "--yes"}
+	args := []string{"--uuid", victim, "--yes"}
 	execution, err := newApplicationDestroyExecution(t.Context(), application.Store{}, args, io.Discard, io.Discard)
 	if err != nil {
 		if deployment.IsRegistryConflict(err) {
@@ -348,7 +348,7 @@ func TestRegistryConflictRepairCommandDeletesSelectedTwinOnly(t *testing.T) {
 		t.Fatalf("the repair routed at the wrong deployment: got %q want %q", execution.resolved.DeploymentIdentity.DeploymentID, victim)
 	}
 	if !execution.fullReset || !execution.confirmed {
-		t.Fatalf("--full-reset/--yes must survive the uuid routing: fullReset=%t confirmed=%t", execution.fullReset, execution.confirmed)
+		t.Fatalf("--yes must survive the uuid routing: fullReset=%t confirmed=%t", execution.fullReset, execution.confirmed)
 	}
 	if err := execution.runPreflight(t.Context()); err != nil {
 		t.Fatalf("the repair must pass the production preflight of the SELECTED twin: %v", err)
@@ -390,7 +390,7 @@ func TestRegistryConflictRepairCommandDeletesSelectedTwinOnly(t *testing.T) {
 
 // TestRegistryConflictRepairViaRealCLIDeletesSelectedDirAndBand drives the REAL
 // destroy CLI entry (executeApplicationDestroyLifecycle) with the advertised
-// selector `--uuid <id> --full-reset --yes` instead of calling the execution
+// selector `--uuid <id> --yes` instead of calling the execution
 // seams directly. resolution, authorization, preflight and mutation all run on
 // the production path; the identity-vs-selector check runs BEFORE
 // DeleteDeploymentRecord; and the repair removes the selected twin's whole
@@ -505,7 +505,7 @@ func TestRegistryConflictRepairViaRealCLIDeletesSelectedDirAndBand(t *testing.T)
 	// executeApplicationDestroyLifecycle calls in-path: newApplicationDestroyExecution
 	// (resolve) -> runPreflight (preflight) -> removeApplicationState (authorization
 	// + mutation, including the pre-delete identity guard).
-	args := []string{"--uuid", id, "--full-reset", "--yes"}
+	args := []string{"--uuid", id, "--yes"}
 	execution, sErr := newApplicationDestroyResolvedForRepair(t, args)
 	if sErr != nil {
 		t.Fatalf("the advertised repair command failed to resolve: %v", sErr)
@@ -586,7 +586,7 @@ func TestRegistryConflictIdentityDriftRefusedWithoutDeletingEitherTwin(t *testin
 	// Build an execution resolving keeper. resolveApplication routes --uuid to the
 	// matching record, so the resolved twin IS keeper here.
 	execution, err := newApplicationDestroyExecution(t.Context(), application.Store{},
-		[]string{"--uuid", keeper, "--full-reset", "--yes"}, io.Discard, io.Discard)
+		[]string{"--uuid", keeper, "--yes"}, io.Discard, io.Discard)
 	if err != nil {
 		t.Fatalf("build execution for drift cell: %v", err)
 	}
@@ -629,9 +629,9 @@ func TestRegistryConflictRepairOmittedOrInvalidUUIDFailsClosed(t *testing.T) {
 	_ = target
 
 	cases := map[string][]string{
-		"no selector at all":      {"--full-reset", "--yes"},
-		"--uuid without a value":  {"--uuid", "--full-reset"},
-		"empty uuid value":        {"--uuid", "", "--full-reset", "--yes"},
+		"no selector at all":      {"--yes"},
+		"--uuid without a value":  {"--uuid"},
+		"empty uuid value":        {"--uuid", "", "--yes"},
 		"uuid and NAME together":  {"twin", "--uuid", twinIDs[0]},
 		"conflicting uuid values": {"--uuid", twinIDs[0], "--uuid", twinIDs[1]},
 	}

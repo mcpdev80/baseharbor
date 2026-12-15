@@ -16,7 +16,7 @@ func appInspectCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "inspect",
 		Summary: "Inspect a repository without changing it",
-		Usage:   "baha app inspect [PATH] [--verbose] [-o json|--output json|--json]",
+		Usage:   "baha app setup inspect [PATH] [--verbose] [-o json|--output json|--json]",
 		Long:    "Analyzes a local repository/path or remote Git URL read-only. Human output summarizes source-neutral workload evidence and detected capability intent; --verbose adds source provenance and detailed evidence. -o json, --output json and --json emit the complete shared machine-readable result.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			root, format, verbose, err := parseAppInspectArgs(args)
@@ -57,11 +57,11 @@ func parseAppInspectArgs(args []string) (string, cliOutputFormat, bool, error) {
 	}
 	root := "."
 	if len(filtered) > 1 {
-		return "", "", false, usageError("baha app inspect accepts at most one PATH", "Example: baha app inspect . --verbose")
+		return "", "", false, usageError("baha app setup inspect accepts at most one PATH", "Example: baha app setup inspect . --verbose")
 	}
 	if len(filtered) == 1 {
 		if strings.HasPrefix(filtered[0], "-") {
-			return "", "", false, usageError("unknown option "+filtered[0], "Run 'baha app inspect --help' for usage.")
+			return "", "", false, usageError("unknown option "+filtered[0], "Run 'baha app setup inspect --help' for usage.")
 		}
 		root = filtered[0]
 	}

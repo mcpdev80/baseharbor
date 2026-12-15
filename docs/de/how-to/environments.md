@@ -16,10 +16,10 @@ baha env show -o json
 Im Application-Repository mit konfiguriertem Runtime-Target:
 
 ```bash
-baha plan -e dev
-baha up -e dev
-baha status -e dev
-baha doctor -e dev
+baha app plan -e dev
+baha app up -e dev
+baha app status -e dev
+baha app doctor -e dev
 ```
 
 Application, Umgebung und Target der Ausgabe prüfen, bevor URLs oder Daten verwendet werden.
@@ -27,9 +27,9 @@ Application, Umgebung und Target der Ausgabe prüfen, bevor URLs oder Daten verw
 Test-Policy ohne Deployment vergleichen:
 
 ```bash
-baha plan -e test
-baha policy check -e test
-baha policy explain -e test
+baha app plan -e test
+baha app policy check -e test
+baha app policy explain -e test
 ```
 
 | Umgebung | Zweck |
@@ -54,7 +54,7 @@ baha env destroy NAME --keep-data
 baha env destroy NAME --delete-data --confirm-delete-data --yes
 ```
 
-`baha app destroy NAME` ist eine andere Operation: Es entfernt eine einzelne Application und ihre ausschließlich eigenen Daten, unabhängig von der Umgebung. `baha destroy` wirkt installationsweit und entfernt die gesamte BaseHarbor-Installation über alle konfigurierten Targets, nicht eine einzelne Umgebung.
+`baha app setup destroy NAME` ist eine andere Operation: Es entfernt eine einzelne Application und ihre ausschließlich eigenen Daten, unabhängig von der Umgebung. `baha platform destroy` wirkt installationsweit und entfernt die gesamte BaseHarbor-Installation über alle konfigurierten Targets, nicht eine einzelne Umgebung.
 
 [Kanonische Anleitung (EN)](https://mcpdev80.github.io/baseharbor/how-to/environments/).
 

@@ -83,7 +83,7 @@ func TestPrintListNextActionsReportsMissingWithExactCommand(t *testing.T) {
 	out.Reset()
 	printListNextActions(&out, items)
 	got := out.String()
-	if !strings.Contains(got, "MISSING") || !strings.Contains(got, "baha app prune") {
+	if !strings.Contains(got, "MISSING") || !strings.Contains(got, "baha app setup prune") {
 		t.Fatalf("MISSING next-action missing exact prune command:\n%s", got)
 	}
 }
@@ -104,7 +104,7 @@ func TestPrintListNextActionsHintsReupWithObservedDate(t *testing.T) {
 	if !strings.Contains(got, "DEGRADED") && !strings.Contains(got, "failed") {
 		t.Fatalf("failed record should hint re-up, got:\n%s", got)
 	}
-	if !strings.Contains(got, "re-up") && !strings.Contains(got, "baha up") && !strings.Contains(got, "re-run") {
+	if !strings.Contains(got, "re-up") && !strings.Contains(got, "baha app up") && !strings.Contains(got, "re-run") {
 		t.Fatalf("failed record should offer a rebuild hint, got:\n%s", got)
 	}
 	if !strings.Contains(got, "2026-11-08") {

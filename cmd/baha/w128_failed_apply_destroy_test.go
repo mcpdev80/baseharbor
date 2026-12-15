@@ -25,12 +25,12 @@ import (
 // (t-20261116-r28-bug-failed-apply-destroy).
 //
 // The J-Commerce live transcript shows the state this test reproduces:
-//   - `baha app apply` on a fresh application writes its "applying" deployment
+//   - `baha app up` on a fresh application writes its "applying" deployment
 //     record and retains the intended provider owners in the Target provider
 //     registry BEFORE any runtime is realized (app_apply.go),
 //   - preflight then rejects the candidate (the reported case: privileged
 //     cadvisor and a docker.sock-mounted floci) and the apply fails,
-//   - `baha app destroy --yes` afterwards failed closed with
+//   - `baha app setup destroy --yes` afterwards failed closed with
 //     "Retained provider ownership could not be verified through its canonical
 //     deployment and native renderer" (machine.ErrorOwnershipAmbiguous,
 //     cause retained_provider_ownership_unverified). On baseline the retained
@@ -317,7 +317,7 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	}
 	retainedProviderRuntimeForApplication = previousRuntimeForRetry
 	var unconfirmedOut, unconfirmedErr bytes.Buffer
-	if err := runWithIOAsTestOperator(destroyOperatorContext(), []string{"app", "destroy"}, &unconfirmedOut, &unconfirmedErr); err == nil {
+	if err := runWithIOAsTestOperator(destroyOperatorContext(), []string{"app", "setup", "destroy"}, &unconfirmedOut, &unconfirmedErr); err == nil {
 		t.Fatalf("unconfirmed second destroy must not use the success receipt: %s%s", unconfirmedOut.String(), unconfirmedErr.String())
 	}
 	registryAfterUnconfirmedRetry, err := os.ReadFile(registryPath)
@@ -326,7 +326,7 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	}
 	out.Reset()
 	errOut.Reset()
-	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "destroy", "--yes"}, &out, &errOut); err != nil {
+	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "setup", "destroy", "--yes"}, &out, &errOut); err != nil {
 		t.Fatalf("second destroy must be idempotent, got: %v\noutput:\n%s%s", err, out.String(), errOut.String())
 	}
 	if !strings.Contains(out.String(), "Application already destroyed. No changes were made.") {
@@ -343,7 +343,7 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	}
 	out.Reset()
 	errOut.Reset()
-	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "destroy", "--yes"}, &out, &errOut); err == nil {
+	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "setup", "destroy", "--yes"}, &out, &errOut); err == nil {
 		t.Fatalf("confirmed destroy accepted a latest cleanup receipt without its current registry: %s%s", out.String(), errOut.String())
 	}
 	if strings.Contains(out.String(), "Application already destroyed. No changes were made.") {
@@ -360,7 +360,7 @@ func TestW128DestroyAfterInterruptedFirstApplyReconcilesRetainedOwners(t *testin
 	}
 	out.Reset()
 	errOut.Reset()
-	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "destroy", "--yes"}, &out, &errOut); err == nil {
+	if err := runWithIOAsTestOperator(destroyOperatorContextWithConsent(resolved), []string{"app", "setup", "destroy", "--yes"}, &out, &errOut); err == nil {
 		t.Fatalf("destroy after later partial-retirement audit must fail closed: %s%s", out.String(), errOut.String())
 	}
 	if strings.Contains(out.String(), "Application already destroyed. No changes were made.") {
@@ -531,7 +531,7 @@ func isMissingDeploymentRecord(err error) bool {
 // destroyOperatorContext layers a verified test operator principal onto the
 // non-interactive machine context so managed-environment destroy passes the
 // operator-authentication boundary without weakening it. The real CLI binds
-// this principal through 'baha login'; the test supplies the canonical test
+// this principal through 'baha access login'; the test supplies the canonical test
 // operator so the production seam runs, not a stub.
 func destroyOperatorContext() context.Context {
 	ctx := machineNoninteractiveContext(context.Background())

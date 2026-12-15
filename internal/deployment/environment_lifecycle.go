@@ -21,7 +21,7 @@ import (
 //   - EditEnvironment:   rename preserving the stable identity
 //   - EnvironmentExists: presence check for the wizard's context resolution
 //
-// The destructive delete path is NOT re-implemented here. `baha env delete`
+// The destructive delete path is NOT re-implemented here. `baha env destroy`
 // reuses the already-merged env destroy lifecycle (CollectEnvironmentDestroyScope
 // + applyAndRemoveEnvironmentIdentity) directly from the CLI layer, so there
 // is exactly one destroy implementation and one audit seam.

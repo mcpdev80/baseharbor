@@ -12,10 +12,10 @@ The product contract is:
 pristine ordinary repository
         |
         v
-optional: baha app inspect .
+optional: baha app setup inspect .
         |
         v
-baha app init
+baha app setup init
         |
         +--> detect workload and replaceable infrastructure
         +--> ask only about ambiguous/user-owned decisions
@@ -26,7 +26,7 @@ baha app init
 baseharbor.yaml
         |
         v
-baha up
+baha app up
         |
         +--> OpenBao first-run recovery handling
         +--> managed provider/runtime credentials
@@ -48,7 +48,7 @@ The normal journey must not require:
 - a mandatory `plan -> preflight -> apply` command sequence;
 - shell piping for normal human secret input.
 
-`plan`, `preflight`, explicit `app apply`, `secret set --stdin` and lower-level lifecycle commands remain supported automation/troubleshooting interfaces.
+Automation and troubleshooting can use `baha app plan`, `baha app preflight` and `baha app data secrets set --stdin`.
 
 ## Guided and deterministic acceptance are separate
 
@@ -76,13 +76,13 @@ It proves:
 - application-secret naming/policy;
 - human-readable confirmation;
 - unchanged repository Compose;
-- OpenBao first-run handling through `baha up`;
+- OpenBao first-run handling through `baha app up`;
 - inline missing-secret resolution;
 - convergence to READY in the same normal repository flow.
 
 ### Deterministic automation acceptance
 
-The separate `init` gate exercises `baha app inspect` and `baha app init --quick` on an unambiguous ordinary repository fixture.
+The separate `init` gate exercises `baha app setup inspect` and `baha app setup init --quick` on an unambiguous ordinary repository fixture.
 
 It proves that CI/agents can use deterministic detection without interactive assumptions and that heuristic secret candidates are not silently promoted.
 
@@ -130,6 +130,6 @@ Failure summaries retain bounded, redacted original assertions before cleanup. L
 
 ## Product rule
 
-> Clone an ordinary application repository, run `baha app init`, then `baha up`. Provide only what BaseHarbor cannot safely derive or generate, and get a verified working application.
+> Clone an ordinary application repository, run `baha app setup init`, then `baha app up`. Provide only what BaseHarbor cannot safely derive or generate, and get a verified working application.
 
-Once `baseharbor.yaml` exists, `baha up` remains the normal lifecycle command.
+Once `baseharbor.yaml` exists, `baha app up` remains the normal lifecycle command.

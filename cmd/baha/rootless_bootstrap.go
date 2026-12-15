@@ -193,7 +193,7 @@ func checkRootlessSubIDs() error {
 			return fmt.Errorf("read Rootless Docker subordinate ID mappings /etc/%s: %w", name, err)
 		}
 		if !hasRootlessSubIDRange(string(contents), current.Username) && !hasRootlessSubIDRange(string(contents), current.Uid) {
-			return fmt.Errorf("Rootless Docker requires a subordinate ID allocation for %s in /etc/%s (at least 65536 IDs); configure a non-overlapping allocation with your system administrator, then rerun baha up; no system changes made", current.Username, name)
+			return fmt.Errorf("Rootless Docker requires a subordinate ID allocation for %s in /etc/%s (at least 65536 IDs); configure a non-overlapping allocation with your system administrator, then rerun baha platform local up; no system changes made", current.Username, name)
 		}
 	}
 	return nil

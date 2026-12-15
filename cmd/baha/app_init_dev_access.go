@@ -101,7 +101,7 @@ func printGuidedDevAccessSummary(out io.Writer, setup guidedDevAccessSetup) {
 		} else {
 			fmt.Fprintln(out, "  Password      custom (hidden)")
 		}
-		fmt.Fprintln(out, "  Reveal later  baha dev credentials")
+		fmt.Fprintln(out, "  Reveal later  baha system credentials")
 	} else {
 		fmt.Fprintln(out, "  Dev login     existing target credentials")
 	}

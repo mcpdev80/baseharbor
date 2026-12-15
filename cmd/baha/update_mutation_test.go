@@ -175,7 +175,7 @@ func TestPerformSelfUpdateRestoresBinaryWhenRuntimeVerificationFails(t *testing.
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "baha")
 	oldBinary := []byte(candidateVersionBody("baha 0.2.0 (commit old, built test)", "0.2.0"))
-	newBinary := []byte("#!/bin/sh\nif [ \"$1\" = \"version\" ]; then echo 'baha 0.3.0 (commit new, built test)'; printf '{\"version\":\"0.3.0\"}\n'; exit 0; fi\nexit 42\n")
+	newBinary := []byte("#!/bin/sh\nif [ \"$1\" = system ] && [ \"$2\" = version ]; then echo 'baha 0.3.0 (commit new, built test)'; printf '{\"version\":\"0.3.0\"}\n'; exit 0; fi\nexit 42\n")
 	if err := os.WriteFile(executable, oldBinary, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -321,12 +321,12 @@ func TestSelfUpdateUpToDateVerifiesUnchangedCore(t *testing.T) {
 	}
 }
 
-// candidateVersionScript writes a shell candidate whose `version --json`
+// candidateVersionScript writes a shell candidate whose `system version -o json`
 // rendering can include a human banner before the machine-readable document.
 func candidateVersionScript(t *testing.T, path, humanLine, jsonBody string) {
 	t.Helper()
 	script := "#!/bin/sh\n" +
-		"if [ \"$#\" -eq 3 ] && [ \"$1\" = version ] && [ \"$2\" = -o ] && [ \"$3\" = json ]; then echo '" + humanLine + "'; printf '%s\\n' '" + jsonBody + "'; exit 0; fi\n" +
+		"if [ \"$#\" -eq 4 ] && [ \"$1\" = system ] && [ \"$2\" = version ] && [ \"$3\" = -o ] && [ \"$4\" = json ]; then echo '" + humanLine + "'; printf '%s\\n' '" + jsonBody + "'; exit 0; fi\n" +
 		"exit 3\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -438,7 +438,7 @@ func TestVerifyCandidateVersionRejectsMissingOrEmptyVersionField(t *testing.T) {
 
 func TestVerifyCandidateVersionRejectsCommandFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "baha")
-	script := "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'candidate broken' >&2; exit 42; fi\nexit 0\n"
+	script := "#!/bin/sh\nif [ \"$1\" = system ] && [ \"$2\" = version ]; then echo 'candidate broken' >&2; exit 42; fi\nexit 0\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -454,9 +454,9 @@ func TestVerifyCandidateVersionRejectsCommandFailure(t *testing.T) {
 func TestPerformSelfUpdateRejectsCandidateWithMismatchedJSONVersion(t *testing.T) {
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "baha")
-	oldBinary := []byte("#!/bin/sh\nif [ \"$1\" = version ]; then echo 'baha 0.2.0'; printf '{\"version\":\"0.2.0\"}\\n'; exit 0; fi\nexit 3\n")
+	oldBinary := []byte("#!/bin/sh\nif [ \"$1\" = system ] && [ \"$2\" = version ]; then echo 'baha 0.2.0'; printf '{\"version\":\"0.2.0\"}\\n'; exit 0; fi\nexit 3\n")
 	// Downloaded candidate reports a different JSON version than the target.
-	newBinary := []byte("#!/bin/sh\nif [ \"$1\" = version ]; then echo 'baha 9.9.9'; printf '{\"version\":\"9.9.9\"}\\n'; exit 0; fi\nexit 3\n")
+	newBinary := []byte("#!/bin/sh\nif [ \"$1\" = system ] && [ \"$2\" = version ]; then echo 'baha 9.9.9'; printf '{\"version\":\"9.9.9\"}\\n'; exit 0; fi\nexit 3\n")
 	if err := os.WriteFile(executable, oldBinary, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -489,6 +489,6 @@ func TestPerformSelfUpdateRejectsCandidateWithMismatchedJSONVersion(t *testing.T
 // candidateVersionBody renders a shell script that answers `version --json`
 // with the real CLI's human banner plus machine-readable JSON document.
 func candidateVersionBody(humanLine, jsonVersion string) string {
-	return "#!/bin/sh\nif [ \"$1\" = version ]; then echo '" + humanLine +
+	return "#!/bin/sh\nif [ \"$1\" = system ] && [ \"$2\" = version ]; then echo '" + humanLine +
 		"'; printf '{\"version\":\"" + jsonVersion + "\"}\\n'; exit 0; fi\nexit 3\n"
 }

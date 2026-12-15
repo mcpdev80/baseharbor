@@ -281,7 +281,7 @@ func bindProviderResource(registry *capability.Registry, m Manifest, resource ca
 	if placement.Scope == capability.ScopeExternal {
 		instance, err := registry.ResolvePlacement(resource.Provider, placement, m.ApplicationID)
 		if err != nil {
-			return fmt.Errorf("resolve registered external provider %q for %s: %w; register it first with 'baha provider add'", placement.ExternalReference, resource.Provider, err)
+			return fmt.Errorf("resolve registered external provider %q for %s: %w; register it first with 'baha platform provider add'", placement.ExternalReference, resource.Provider, err)
 		}
 		return registry.BindDeployment(resource, m.ApplicationID, m.Environment, instance.ID)
 	}

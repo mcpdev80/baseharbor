@@ -8,10 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.4.28]
 
+### Changed
+
+- The CLI and JSON output use the grouped command paths. MCP tools, Machine HTTP operation names and the published read-model schemas use the corresponding namespaces. Update integrations to the names advertised by discovery.
+
 ### Added
 
 - Environment identity commands `baha env new`, `baha env show` and `baha env edit`, plus `baha app setup env` for application environment settings. Renaming preserves the environment ID.
-- Validated certificate and private-key import with `baha app secret tls-set`. BaseHarbor verifies the pair before writing it to OpenBao.
+- Validated certificate and private-key import with `baha app data secrets tls-set`. BaseHarbor verifies the pair before writing it to OpenBao.
 - Optional Perses visualization surface for the v0.4.28 release. Perses is a provider-owned, dashboard-as-code surface, not an application capability and is not part of the required Core bundle. The Perses provider pin v0.55.1 (image `persesdev/perses:v0.55.1`) is separate from BaseHarbor’s own release version. The status reports `not_configured` for an unselected surface, `configured_unverified` when selection is valid but a live check has not verified it, and `verified` after successful live verification.
 
 - Added the public CLI manual to both Linux archives. The installer places it under the selected prefix for `man baha`.

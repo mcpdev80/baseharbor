@@ -13,11 +13,11 @@ Choose messaging intent from what the application does, rather than from the pre
 From a parent directory, with `baha` installed:
 
 ```bash
-baha app new mail-worker --stack go --queue
+baha app setup new mail-worker --stack go --queue
 cd mail-worker
-baha plan
-baha up -e dev
-baha app env --format json
+baha app plan
+baha app up -e dev
+baha app data env --format json
 ```
 
 `up` requires a configured runtime Target. The scaffold prepares the AMQP client and declares `AMQP_URL` and `RABBITMQ_CA_FILE`. It checks broker connectivity; you still implement job publication, consumption, acknowledgements and retries.
@@ -35,8 +35,8 @@ Check `err` before publishing to `queue.Name`. A durable queue alone does not gu
 Run these separately from the parent directory:
 
 ```bash
-baha app new event-feed --stack go --pubsub
-baha app new audit-events --stack go --stream
+baha app setup new event-feed --stack go --pubsub
+baha app setup new audit-events --stack go --stream
 ```
 
-Both request distinct portable contracts even though RabbitMQ is the reference provider. They do not generate a complete subscription or replay implementation. Run `baha doctor` inside each deployed repository to verify its requested capability.
+Both request distinct portable contracts even though RabbitMQ is the reference provider. They do not generate a complete subscription or replay implementation. Run `baha app doctor` inside each deployed repository to verify its requested capability.

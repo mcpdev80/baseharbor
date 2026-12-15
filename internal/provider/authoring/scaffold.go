@@ -196,7 +196,7 @@ Rules:
 Validate the descriptor with:
 
 ~~~bash
-baha provider test .
+baha platform provider author test .
 ~~~
 
 Then exercise the SDK conformance harness from provider tests before publishing.

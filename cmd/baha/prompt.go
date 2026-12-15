@@ -19,7 +19,7 @@ func configCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "config",
 		Summary: "Configure BaseHarbor user preferences",
-		Usage:   "baha config prompt [options]",
+		Usage:   "baha system shell prompt [options]",
 		Children: []*cli.Command{
 			configPromptCommand(),
 			configOrganizationCommand(),
@@ -31,7 +31,7 @@ func configPromptCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "prompt",
 		Summary: "Configure the optional BaseHarbor shell prompt segment",
-		Usage:   "baha config prompt [--enable|--disable] [--preset minimal|compact|accessible|detailed|none] [--position before-path|after-path|right] [--environment never|critical-only|always] [--show-application|--hide-application] [--text-only|--color-output] [--prod-indicator TEXT] [--label TARGET=LABEL] [--color KEY=VALUE]",
+		Usage:   "baha system shell prompt [--enable|--disable] [--preset minimal|compact|accessible|detailed|none] [--position before-path|after-path|right] [--environment never|critical-only|always] [--show-application|--hide-application] [--text-only|--color-output] [--prod-indicator TEXT] [--label TARGET=LABEL] [--color KEY=VALUE]",
 		Long:    "Configures prompt presentation only. Target identity, lifecycle ownership and deployment selection are never changed by prompt labels or colors. With no options, interactive terminals open a compact setup wizard with a live preview.",
 		Run:     runConfigPrompt,
 	}
@@ -61,7 +61,7 @@ func runConfigPrompt(ctx context.Context, args []string, out, errOut io.Writer) 
 
 	if len(args) == 0 {
 		if noInput(ctx) || !readerIsTerminal(os.Stdin) {
-			return usageError("config prompt requires explicit options in non-interactive mode", "Use 'baha config prompt --enable --preset compact' or run interactively.")
+			return usageError("config prompt requires explicit options in non-interactive mode", "Use 'baha system shell prompt --enable --preset compact' or run interactively.")
 		}
 		return runPromptWizard(cfg, prompt, out)
 	}
@@ -82,7 +82,7 @@ func runConfigPrompt(ctx context.Context, args []string, out, errOut io.Writer) 
 			prompt.TextOnly = false
 		case "--preset", "--position", "--environment", "--prod-indicator", "--label", "--color":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return usageError(args[i]+" requires a value", "Run 'baha config prompt --help' for usage.")
+				return usageError(args[i]+" requires a value", "Run 'baha system shell prompt --help' for usage.")
 			}
 			key, value := args[i], strings.TrimSpace(args[i+1])
 			i++
@@ -121,7 +121,7 @@ func runConfigPrompt(ctx context.Context, args []string, out, errOut io.Writer) 
 				prompt.Colors[strings.TrimSpace(name)] = strings.TrimSpace(color)
 			}
 		default:
-			return unknownOptionUsage("baha config prompt", args[i], "--enable", "--disable", "--preset", "--position", "--environment", "--show-application", "--hide-application", "--text-only", "--color-output", "--prod-indicator", "--label", "--color")
+			return unknownOptionUsage("baha system shell prompt", args[i], "--enable", "--disable", "--preset", "--position", "--environment", "--show-application", "--hide-application", "--text-only", "--color-output", "--prod-indicator", "--label", "--color")
 		}
 	}
 	cfg.Prompt = prompt
@@ -205,7 +205,7 @@ func runPromptWizardInput(cfg deployment.Config, prompt deployment.PromptConfig,
 func readPromptAnswer(reader *bufio.Reader) (string, error) {
 	value, err := reader.ReadString('\n')
 	if err != nil {
-		return "", usageError("prompt input ended before confirmation; configuration unchanged", "Run 'baha config prompt' in a terminal or supply explicit configuration flags.")
+		return "", usageError("prompt input ended before confirmation; configuration unchanged", "Run 'baha system shell prompt' in a terminal or supply explicit configuration flags.")
 	}
 	return strings.TrimSpace(value), nil
 }
@@ -265,7 +265,7 @@ func promptCommand() *cli.Command {
 		Name:    "prompt",
 		Hidden:  true,
 		Summary: "Render the local BaseHarbor prompt segment",
-		Usage:   "baha prompt [--plain|--position-only]",
+		Usage:   "baha system shell render-prompt [--plain|--position-only]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			plain := false
 			positionOnly := false
@@ -276,7 +276,7 @@ func promptCommand() *cli.Command {
 				case "--position-only":
 					positionOnly = true
 				default:
-					return unknownOptionUsage("baha prompt", arg, "--plain", "--position-only")
+					return unknownOptionUsage("baha system shell render-prompt", arg, "--plain", "--position-only")
 				}
 			}
 			cfg, err := deployment.LoadConfig()
@@ -427,11 +427,11 @@ func shellInitCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "shell-init",
 		Summary: "Generate BaseHarbor shell integration for Bash, Zsh or Fish",
-		Usage:   "baha shell-init bash|zsh|fish",
+		Usage:   "baha system shell init bash|zsh|fish",
 		Long:    "Generates shell-local target activation helpers and optional prompt integration. Prompt rendering reads only local config and repository metadata and never contacts a runtime.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			if len(args) != 1 {
-				return usageError("shell-init requires exactly one shell", "Use: baha shell-init bash|zsh|fish")
+				return usageError("shell-init requires exactly one shell", "Use: baha system shell init bash|zsh|fish")
 			}
 			switch args[0] {
 			case "bash":
@@ -453,8 +453,8 @@ func bashShellInit() string {
 baha_target_deactivate() { unset BASEHARBOR_TARGET; }
 _baha_prompt_command() {
     local bh position base
-    bh="$(command baha prompt 2>/dev/null || true)"
-    position="$(command baha prompt --position-only 2>/dev/null || true)"
+    bh="$(command baha system shell render-prompt 2>/dev/null || true)"
+    position="$(command baha system shell render-prompt --position-only 2>/dev/null || true)"
     if [ -n "$BH_BASE_PS1" ]; then
         base="$BH_BASE_PS1"
     else
@@ -477,8 +477,8 @@ baha_target_deactivate() { unset BASEHARBOR_TARGET; }
 autoload -Uz add-zsh-hook
 _baha_prompt_command() {
     local bh position
-    bh="$(command baha prompt 2>/dev/null)"
-    position="$(command baha prompt --position-only 2>/dev/null)"
+    bh="$(command baha system shell render-prompt 2>/dev/null)"
+    position="$(command baha system shell render-prompt --position-only 2>/dev/null)"
     if [[ "$position" == "right" ]]; then
         RPROMPT="$bh"
         PROMPT="${BH_BASE_PROMPT:-$PROMPT}"
@@ -507,8 +507,8 @@ end
 if functions -q fish_prompt; and not functions -q __baha_original_fish_prompt
     functions -c fish_prompt __baha_original_fish_prompt
     function fish_prompt
-        set -l position (command baha prompt --position-only 2>/dev/null)
-        set -l bh (command baha prompt 2>/dev/null)
+        set -l position (command baha system shell render-prompt --position-only 2>/dev/null)
+        set -l bh (command baha system shell render-prompt 2>/dev/null)
         if test "$position" = "before-path"; and test -n "$bh"
             printf "%s " "$bh"
         end
@@ -521,18 +521,18 @@ end
 if functions -q fish_right_prompt; and not functions -q __baha_original_fish_right_prompt
     functions -c fish_right_prompt __baha_original_fish_right_prompt
     function fish_right_prompt
-        set -l position (command baha prompt --position-only 2>/dev/null)
+        set -l position (command baha system shell render-prompt --position-only 2>/dev/null)
         if test "$position" = "right"
-            command baha prompt 2>/dev/null
+            command baha system shell render-prompt 2>/dev/null
         else
             __baha_original_fish_right_prompt
         end
     end
 else if not functions -q fish_right_prompt
     function fish_right_prompt
-        set -l position (command baha prompt --position-only 2>/dev/null)
+        set -l position (command baha system shell render-prompt --position-only 2>/dev/null)
         if test "$position" = "right"
-            command baha prompt 2>/dev/null
+            command baha system shell render-prompt 2>/dev/null
         end
     end
 end

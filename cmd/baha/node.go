@@ -140,13 +140,13 @@ func nodeCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "node",
 		Summary: "Enroll and manage remote Docker or Podman nodes",
-		Usage:   "baha node [add|connect|list|status|disconnect]",
+		Usage:   "baha platform node [add|connect|list|status|disconnect]",
 		Children: []*cli.Command{
-			{Name: "add", Summary: "Create a remote Target and one-use enrollment bundle", Usage: "baha node add [NODE] --runtime docker|podman [--target NAME] [--core-url https://HOST:PORT] [--core-address HOST:PORT] [--ca-file FILE] [--tenant-id UUID] [--environment ENV] [--output FILE] [--json]", Run: nodeAdd},
-			{Name: "connect", Summary: "Enroll this host and start the rootless connector service", Usage: "baha node connect [ENROLLMENT-FILE] [--connector-bin FILE] [--json]", Run: nodeConnect},
-			{Name: "list", Summary: "List configured remote connector nodes", Usage: "baha node list [--json]", Run: nodeList},
-			{Name: "status", Summary: "Inspect Core enrollment state for a remote node", Usage: "baha node status TARGET [--json]", Run: nodeStatus},
-			{Name: "disconnect", Summary: "Revoke node access after impact acknowledgement and retain recovery owners", Usage: "baha node disconnect TARGET --yes [--json]", Run: nodeDisconnect},
+			{Name: "add", Summary: "Create a remote Target and one-use enrollment bundle", Usage: "baha platform node add [NODE] --runtime docker|podman [--target NAME] [--core-url https://HOST:PORT] [--core-address HOST:PORT] [--ca-file FILE] [--tenant-id UUID] [--environment ENV] [--output FILE] [--json]", Run: nodeAdd},
+			{Name: "connect", Summary: "Enroll this host and start the rootless connector service", Usage: "baha platform node connect [ENROLLMENT-FILE] [--connector-bin FILE] [--json]", Run: nodeConnect},
+			{Name: "list", Summary: "List configured remote connector nodes", Usage: "baha platform node list [--json]", Run: nodeList},
+			{Name: "status", Summary: "Inspect Core enrollment state for a remote node", Usage: "baha platform node status TARGET [--json]", Run: nodeStatus},
+			{Name: "disconnect", Summary: "Revoke node access after impact acknowledgement and retain recovery owners", Usage: "baha platform node disconnect TARGET --yes [--json]", Run: nodeDisconnect},
 		},
 	}
 }
@@ -162,7 +162,7 @@ func nodeAdd(ctx context.Context, args []string, out, errOut io.Writer) error {
 	}
 	if opts.NodeID == "" || (opts.Runtime == "" && !noInput(ctx) && readerIsTerminal(nodeInput)) {
 		if noInput(ctx) || !readerIsTerminal(nodeInput) {
-			return usageError("baha node add requires NODE in non-interactive mode", "Provide NODE and --runtime; Core address, CA and verified tenant are taken from the owned Core authority.")
+			return usageError("baha platform node add requires NODE in non-interactive mode", "Provide NODE and --runtime; Core address, CA and verified tenant are taken from the owned Core authority.")
 		}
 		opts, err = promptNodeAdd(opts, out)
 		if err != nil {
@@ -177,7 +177,7 @@ func nodeAdd(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return err
 	}
 	if coreTarget.AccessProvider != "local" {
-		return usageError("node add must run against a local Core authority Target", "Select the local Core with 'baha target activate NAME' and retry.")
+		return usageError("node add must run against a local Core authority Target", "Select the local Core with 'baha context use NAME' and retry.")
 	}
 	profile, err := loadNodeAuthorityProfile(coreTarget.Name)
 	if err != nil {
@@ -265,7 +265,7 @@ func nodeAdd(ctx context.Context, args []string, out, errOut io.Writer) error {
 	}
 	fmt.Fprintf(out, "Node %s prepared as Target %s.\n", opts.NodeID, opts.TargetID)
 	fmt.Fprintf(out, "Enrollment file: %s\n", opts.Output)
-	fmt.Fprintln(out, "Copy this one owner-only file to the remote host, then run: baha node connect <file>")
+	fmt.Fprintln(out, "Copy this one owner-only file to the remote host, then run: baha platform node connect <file>")
 	return nil
 }
 
@@ -281,7 +281,7 @@ func parseNodeAddArgs(args []string) (nodeAddOptions, error) {
 	}
 	for i := 0; i < len(args); i++ {
 		if i+1 >= len(args) {
-			return o, usageError(args[i]+" requires a value", "Run 'baha node add --help' for usage.")
+			return o, usageError(args[i]+" requires a value", "Run 'baha platform node add --help' for usage.")
 		}
 		key, value := args[i], strings.TrimSpace(args[i+1])
 		i++
@@ -303,7 +303,7 @@ func parseNodeAddArgs(args []string) (nodeAddOptions, error) {
 		case "--output":
 			o.Output = value
 		default:
-			return o, unknownOptionUsage("baha node add", key, "--target", "--runtime", "--tenant-id", "--core-url", "--core-address", "--ca-file", "--environment", "--output", "--json")
+			return o, unknownOptionUsage("baha platform node add", key, "--target", "--runtime", "--tenant-id", "--core-url", "--core-address", "--ca-file", "--environment", "--output", "--json")
 		}
 	}
 	return o, nil
@@ -651,12 +651,12 @@ func nodeDisconnect(ctx context.Context, args []string, out, errOut io.Writer) e
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
-			return unknownOptionUsage("baha node disconnect", arg, "--yes", "--json")
+			return unknownOptionUsage("baha platform node disconnect", arg, "--yes", "--json")
 		}
 		positional = append(positional, arg)
 	}
 	if len(positional) != 1 {
-		return usageError("baha node disconnect requires TARGET", "Run 'baha node list' to choose the remote Target.")
+		return usageError("baha platform node disconnect requires TARGET", "Run 'baha platform node list' to choose the remote Target.")
 	}
 	if !yes {
 		return machine.NewError(machine.ErrorApprovalRequired, "node disconnect requires explicit approval", "Re-run with --yes after reviewing the Target.", false)
@@ -683,16 +683,16 @@ func nodeConnect(ctx context.Context, args []string, out, errOut io.Writer) erro
 			continue
 		}
 		if strings.HasPrefix(filtered[i], "-") {
-			return unknownOptionUsage("baha node connect", filtered[i], "--connector-bin", "--json")
+			return unknownOptionUsage("baha platform node connect", filtered[i], "--connector-bin", "--json")
 		}
 		if bundlePath != "" {
-			return usageError("baha node connect accepts one enrollment file", "Run 'baha node connect <file>'.")
+			return usageError("baha platform node connect accepts one enrollment file", "Run 'baha platform node connect <file>'.")
 		}
 		bundlePath = filtered[i]
 	}
 	if bundlePath == "" {
 		if noInput(ctx) || !readerIsTerminal(nodeInput) {
-			return usageError("baha node connect requires an enrollment file in non-interactive mode", "Copy the file produced by 'baha node add' and pass its path.")
+			return usageError("baha platform node connect requires an enrollment file in non-interactive mode", "Copy the file produced by 'baha platform node add' and pass its path.")
 		}
 		reader := bufioNewReader(nodeInput)
 		bundlePath, err = promptLine(reader, out, "Enrollment file", "")

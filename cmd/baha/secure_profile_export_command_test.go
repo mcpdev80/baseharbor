@@ -57,7 +57,7 @@ func TestSecureProfileExportCommandPathAssemblesProductionWiring(t *testing.T) {
 	}
 
 	// Repository contract discovered by the real application resolver. The
-	// authored manifest carries no id; a real non-interactive `baha app init`
+	// authored manifest carries no id; a real non-interactive `baha app setup init`
 	// materialized the identity in the repository owner store (.baseharbor/apps),
 	// which the resolver reads during the command path below.
 	const appID = "11111111-1111-4111-8111-111111111111"
@@ -75,7 +75,7 @@ func TestSecureProfileExportCommandPathAssemblesProductionWiring(t *testing.T) {
 	}
 	// The repository identity owner store that resolveRepositoryLifecycleIntent
 	// reads (.baseharbor/apps under the repository root); materialized here the
-	// same way a one-time `baha app init` creates it. The authored repository
+	// same way a one-time `baha app setup init` creates it. The authored repository
 	// manifest stays id-free (system-owned identity); the store copy carries it.
 	// The id is the one the command writes into the export manifest below, so
 	// the assertion checks the resolver projected THIS identity through.
@@ -110,7 +110,7 @@ func TestSecureProfileExportCommandPathAssemblesProductionWiring(t *testing.T) {
 
 	// Invoke through the FULL production command path, with the same
 	// invocation context runWithIO builds for every real CLI call: rootCommand()
-	// -> "app" -> "secure-profile" -> "export" -> executeSecureProfileExport.
+	// -> "app" -> "data" -> "secure-profile" -> "export" -> executeSecureProfileExport.
 	// Without NAME, the real resolver discovers the application from the
 	// repository manifest in the current directory.
 	ctx := localWorkloadScope(
@@ -118,11 +118,11 @@ func TestSecureProfileExportCommandPathAssemblesProductionWiring(t *testing.T) {
 		applicationBoundaryOperation("secure-profile"))
 	var out, errOut bytes.Buffer
 	if err := root.Execute(ctx, []string{
-		"app", "secure-profile", "export",
+		"app", "data", "secure-profile", "export",
 		"--password-file", passwordPath,
 		"--output", outputPath,
 	}, &out, &errOut); err != nil {
-		t.Fatalf("baha app secure-profile export through the command tree failed: %v (stderr: %s)", err, errOut.String())
+		t.Fatalf("baha app data secure-profile export through the command tree failed: %v (stderr: %s)", err, errOut.String())
 	}
 
 	// The command wrote the file.

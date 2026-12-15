@@ -11,7 +11,7 @@ func TestDevelopmentGatewayUpstreamDiagnostic(t *testing.T) {
 		upstream := errors.New("browser surface final response is HTTP " + code + " at /private/Caddyfile/state.json")
 		diagnosed := diagnoseDevelopmentGatewayVerification(upstream)
 		got := diagnosed.Error()
-		for _, required := range []string{"HTTP " + code, "exposure.http.port", "selected Target", "baha doctor"} {
+		for _, required := range []string{"HTTP " + code, "exposure.http.port", "selected Target", "baha app doctor"} {
 			if !strings.Contains(got, required) {
 				t.Errorf("%s diagnostic missing %q: %s", code, required, got)
 			}

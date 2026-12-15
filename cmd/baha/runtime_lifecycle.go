@@ -19,7 +19,7 @@ func runtimeDestroy(parent context.Context, args []string, out io.Writer) error 
 		case "--delete-data":
 			parent = withSelectedCoreDataDeletion(parent, true)
 		default:
-			return usageError("unknown argument "+arg, "Usage: baha destroy [--yes] [--delete-data]")
+			return usageError("unknown argument "+arg, "Usage: baha platform destroy [--yes] [--delete-data]")
 		}
 	}
 
@@ -82,8 +82,8 @@ func runtimeStatus(parent context.Context, out io.Writer) error {
 }
 
 func initConfig(out io.Writer) error {
-	fmt.Fprintln(out, "baha init no longer creates a global baseharbor.yaml.")
-	fmt.Fprintln(out, "Application intent belongs in the repository manifest: run 'baha app init'.")
-	fmt.Fprintln(out, "Deployment runtime/target selection belongs in Target configuration: run 'baha target create --help'.")
+	fmt.Fprintln(out, "baha app setup init no longer creates a global baseharbor.yaml.")
+	fmt.Fprintln(out, "Application intent belongs in the repository manifest: run 'baha app setup init'.")
+	fmt.Fprintln(out, "Deployment runtime/target selection belongs in Target configuration: run 'baha target new --help'.")
 	return nil
 }

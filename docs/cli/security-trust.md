@@ -3,9 +3,9 @@
 ## Host trust
 
 ```text
-baha trust status
-baha trust export --output PATH
-baha trust install --yes
+baha system trust status
+baha system trust export --output PATH
+baha system trust install --yes
 ```
 
 `trust install` is an explicit host mutation and always requires approval.
@@ -15,10 +15,10 @@ BaseHarbor exports/installs only the public managed-local CA. External PKI/BYOC 
 ## OpenBao control-plane operations
 
 ```text
-baha openbao status
-baha openbao bootstrap --recovery-file PATH
-baha openbao unseal --recovery-file PATH
-baha openbao rotate --recovery-file PATH
+baha platform secrets status
+baha platform secrets bootstrap --recovery-file PATH
+baha platform secrets unseal --recovery-file PATH
+baha platform secrets rotate --recovery-file PATH
 ```
 
 The rotate command replaces the manager AppRole credential, control-plane database credentials and managed service PKI. Replacement paths are verified before prior material is retired.
@@ -26,9 +26,9 @@ The rotate command replaces the manager AppRole credential, control-plane databa
 ## Operator authentication
 
 ```text
-baha login
-baha logout
-baha whoami
+baha access login
+baha access logout
+baha access whoami
 ```
 
 Development can remain trusted-local where configured; test/prod operator access follows the configured authentication boundary.
@@ -37,14 +37,14 @@ Development can remain trusted-local where configured; test/prod operator access
 
 Connecting a developer workstation to its owning Core is a separate device
 enrollment flow, not an operator OIDC login or Node Connector enrollment. On
-the Core VM use `baha up` followed by `baha onboard --invite`. The wizard asks
+the Core VM use `baha platform local up` followed by `baha access user invite`. The wizard asks
 for the person's name, login, email, workstation name and certificate
 lifetime, then securely prompts for an initial password. Keycloak requires
 that temporary password to be changed on first login. The email address is
 contact information only; SMTP is not required. BaseHarbor does not store the
 password. Transfer the resulting private JSON invitation to the workstation and import it with
-`baha onboard --import FILE`. Accept the suggested workstation alias or pass
-`--target-name NAME`, then select it with `baha use NAME`. The alias is separate
+`baha platform remote connect FILE`. Accept the suggested workstation alias or pass
+`--target-name NAME`, then select it with `baha context use NAME`. The alias is separate
 from the Core Target in the invitation. The invitation establishes a
 least-privilege device identity. It does not grant an operator role. See the
 [Core-to-workstation onboarding contract](../spec/zero-friction-workstation-onboarding-v0427.md).
@@ -52,11 +52,11 @@ least-privilege device identity. It does not grant an operator role. See the
 Manage enrolled devices from the owning Core host:
 
 ```text
-baha workstation list
-baha user list
-baha workstation new
-baha workstation revoke marcel-dev-pc
-baha user offboard LOGIN
+baha access workstation list
+baha access user list
+baha access workstation new
+baha access workstation revoke marcel-dev-pc
+baha access user offboard LOGIN
 ```
 
 `workstation list` displays each station name, owner, issue time, certificate
@@ -78,7 +78,7 @@ system trust and adds the CA to supported existing Linux browser NSS stores
 No private keys or browser security settings are imported. Restart browsers
 after installation. Browser-specific failures are reported separately.
 
-For scripts, use `baha onboard --import FILE --trust-host-ca` to explicitly approve
+For scripts, use `baha platform remote connect FILE --trust-host-ca` to explicitly approve
 this installation, or `--skip-host-trust` to leave trust stores unchanged.
 Without explicit approval, noninteractive imports do not modify host trust.
 System installation may require sudo; browser import requires NSS `certutil`
@@ -88,11 +88,11 @@ reported with manual guidance; BaseHarbor does not install browser tools silentl
 Enrollment remains saved if trust installation fails. Do not reuse the one-use
 invitation: retry with `baha --target NAME trust install --yes`. This command
 verifies the remote Core and installs trust on the workstation, without starting
-a local Core. `baha trust uninstall --yes` removes only recorded, unchanged
+a local Core. `baha system trust uninstall --yes` removes only recorded, unchanged
 BaseHarbor-owned system and browser certificates; operator-installed certificates
 are preserved.
 
-Human operators continue to use the configured `baha login` OIDC boundary.
+Human operators continue to use the configured `baha access login` OIDC boundary.
 Device enrollment does not alter or bypass that authentication policy.
 
 ## Connections
@@ -100,9 +100,9 @@ Device enrollment does not alter or bypass that authentication policy.
 Connection-oriented commands include:
 
 ```text
-baha connect
-baha disconnect
-baha connections
+baha app connection add
+baha app connection remove
+baha app connection list
 ```
 
 Credentials, private keys and secret values must not appear in portable Application Intent or normal machine output.
@@ -114,25 +114,25 @@ See [Security](../explanation/security.md) and [Authentication](../explanation/a
 After a successful local deployment has created the managed development CA:
 
 ```bash
-baha trust status
-baha trust export --output ./baseharbor-dev-ca.pem
+baha system trust status
+baha system trust export --output ./baseharbor-dev-ca.pem
 ```
 
 The exported file is a public CA certificate, not a private key or application secret. Inspect it before deciding to trust it. To approve installation into the supported host trust store explicitly:
 
 ```bash
-baha trust install --yes
+baha system trust install --yes
 ```
 
-Host installation may need platform-specific permissions. Check `baha trust status` afterward. This does not install an external provider's company CA or change its ownership.
+Host installation may need platform-specific permissions. Check `baha system trust status` afterward. This does not install an external provider's company CA or change its ownership.
 
 ## Example: check the current operator
 
 ```bash
-baha whoami
-baha login
-baha whoami
-baha logout
+baha access whoami
+baha access login
+baha access whoami
+baha access logout
 ```
 
 Use the configured authentication flow; do not paste tokens into command arguments. The reported identity helps verify authorization context before a protected operation. Login does not grant permissions beyond the effective policy.

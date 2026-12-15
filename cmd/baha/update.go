@@ -74,7 +74,7 @@ func updateCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "update",
 		Summary: "Safely inspect or update BaseHarbor itself",
-		Usage:   "baha update [--check] [--yes] [--channel stable|rc | --version VERSION] [--recover]",
+		Usage:   "baha system update [--check] [--yes] [--channel stable|rc | --version VERSION] [--recover]",
 		Long:    "Checks or installs published BaseHarbor releases. Stable is the default channel; prereleases are considered only when --channel rc or an explicit prerelease --version is supplied. Mutation requires --yes, verifies release checksums and the candidate binary before replacement, retains a recovery binary, and verifies the updated CLI/runtime before reporting success. --recover --version VERSION --yes explicitly restores the owned Core HA PostgreSQL and DCS to that update's verified backup point, retains displaced volumes, and does not replace the CLI. Transactions after that backup point are not included.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "update")
@@ -127,7 +127,7 @@ func parseSelfUpdateOptions(args []string) (selfUpdateOptions, error) {
 		case "--channel":
 			i++
 			if i >= len(args) {
-				return selfUpdateOptions{}, usageError("--channel requires stable or rc", "Run 'baha update --help' for usage.")
+				return selfUpdateOptions{}, usageError("--channel requires stable or rc", "Run 'baha system update --help' for usage.")
 			}
 			opts.Channel = strings.ToLower(strings.TrimSpace(args[i]))
 			channelSet = true
@@ -137,11 +137,11 @@ func parseSelfUpdateOptions(args []string) (selfUpdateOptions, error) {
 		case "--version":
 			i++
 			if i >= len(args) || strings.TrimSpace(args[i]) == "" {
-				return selfUpdateOptions{}, usageError("--version requires a release version", "Example: baha update --check --version 0.3.0")
+				return selfUpdateOptions{}, usageError("--version requires a release version", "Example: baha system update --check --version 0.3.0")
 			}
 			opts.Version = normalizeReleaseVersion(args[i])
 		default:
-			return selfUpdateOptions{}, usageError("unknown baha update option: "+args[i], "Run 'baha update --help' for usage.")
+			return selfUpdateOptions{}, usageError("unknown baha system update option: "+args[i], "Run 'baha system update --help' for usage.")
 		}
 	}
 	if opts.Version != "" && channelSet {

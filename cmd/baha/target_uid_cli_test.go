@@ -31,7 +31,7 @@ func configPathForCollision(t *testing.T) string {
 	return filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "baseharbor", "config.yaml")
 }
 
-// TestCLITargetCreateGeneratesStableUID exercises the real `baha target create`
+// TestCLITargetCreateGeneratesStableUID exercises the real `baha target new`
 // command end to end (global option parsing, dispatch, config write) and proves
 // the stable Target UID is auto-generated (no manual UUID request) and persisted
 // on the written definition through the real CLI entry point.
@@ -40,7 +40,7 @@ func TestCLITargetCreateGeneratesStableUID(t *testing.T) {
 
 	var out bytes.Buffer
 	if err := runWithIOAsTestOperator(context.Background(), []string{
-		"target", "create", "podman-prod",
+		"target", "new", "podman-prod",
 		"--runtime-provider", "podman",
 		"--access", "local-docker",
 		"--access-provider", "local",
@@ -75,7 +75,7 @@ func TestCLITargetCreateCanBootstrapSelectedTargetName(t *testing.T) {
 
 	var out bytes.Buffer
 	err := runWithIOAsTestOperator(context.Background(), []string{
-		"target", "create", "first-target",
+		"target", "new", "first-target",
 		"--runtime-provider", "docker",
 		"--access", "local-docker",
 		"--access-provider", "local",
@@ -103,7 +103,7 @@ func TestCLITargetUIDStableAcrossReads(t *testing.T) {
 
 	var out bytes.Buffer
 	if err := runWithIOAsTestOperator(context.Background(), []string{
-		"target", "create", "alpha",
+		"target", "new", "alpha",
 		"--runtime-provider", "docker",
 		"--access", "local-docker",
 		"--access-provider", "local",

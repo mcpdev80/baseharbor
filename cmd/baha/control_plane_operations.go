@@ -213,10 +213,10 @@ func collectControlPlaneDoctorChecks(ctx context.Context) []health.Check {
 			}
 		}
 		if state == "not_installed" {
-			return append(checks, health.Check{Name: "core-deployment", OK: true, Message: "NOT DEPLOYED: this Target has no materialized Core; use baha up when ready to install it"})
+			return append(checks, health.Check{Name: "core-deployment", OK: true, Message: "NOT DEPLOYED: this Target has no materialized Core; use baha platform local up when ready to install it"})
 		}
 		if state == "incomplete" {
-			return append(checks, health.Check{Name: "runtime-config", OK: false, Message: "Core installation is incomplete; inspect retained installation state before retrying baha up"})
+			return append(checks, health.Check{Name: "runtime-config", OK: false, Message: "Core installation is incomplete; inspect retained installation state before retrying baha platform local up"})
 		}
 	}
 	if target.AccessProvider == "" || target.AccessProvider == "local" {

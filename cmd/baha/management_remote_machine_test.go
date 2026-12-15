@@ -70,7 +70,7 @@ func TestPinnedRemoteMachineExecutionKeepsAuthorityAndIdempotency(t *testing.T) 
 			}
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||
 				r.Header.Get("Idempotency-Key") != "stable-req-one" ||
-				request.OperationID != "status" || request.Context.Target != "local" ||
+				request.OperationID != "app.status" || request.Context.Target != "local" ||
 				request.Context.Environment != "dev" || request.Context.Application != "demo" {
 				http.Error(w, "bad machine request", http.StatusBadRequest)
 				return
@@ -85,7 +85,7 @@ func TestPinnedRemoteMachineExecutionKeepsAuthorityAndIdempotency(t *testing.T) 
 			_ = json.NewEncoder(w).Encode(machine.Execution{
 				ContractVersion: machine.ExecutionContractVersion,
 				ExecutionID:     "execution-one",
-				OperationID:     "status",
+				OperationID:     "app.status",
 				Context:         request.Context,
 				State:           machine.ExecutionPending,
 			})
@@ -142,7 +142,7 @@ func TestRemoteInstallationDestroyUsesSameRequestTerminalReceipt(t *testing.T) {
 			WaitForTerminal bool                     `json:"wait_for_terminal"`
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/machine/executions" || json.NewDecoder(r.Body).Decode(&request) != nil ||
-			request.OperationID != "installation.destroy" || request.Context.Target != "local" || !request.WaitForTerminal ||
+			request.OperationID != "platform.destroy" || request.Context.Target != "local" || !request.WaitForTerminal ||
 			r.Header.Get("Idempotency-Key") != "one-shot-destroy" {
 			http.Error(w, "invalid terminal destroy request", http.StatusBadRequest)
 			return
