@@ -107,7 +107,7 @@ func TestRetainedPrometheusInventorySurvivesOtherProviderSourceWithdrawal(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, invalid := range []string{"project", "scope", "duplicate-source", "permissions", "symlink", "missing"} {
+	for _, invalid := range []string{"project", "scope", "duplicate-source", "foreign-verification", "invalid-verification", "permissions", "symlink", "missing"} {
 		t.Run(invalid, func(t *testing.T) {
 			if err := os.Remove(snapshotPath); err != nil {
 				t.Fatal(err)
@@ -129,6 +129,10 @@ func TestRetainedPrometheusInventorySurvivesOtherProviderSourceWithdrawal(t *tes
 				retained.Scope = capability.ScopeExternal
 			case "duplicate-source":
 				retained.Sources = append(retained.Sources, retained.Sources[0])
+			case "foreign-verification":
+				retained.Verification["foreign-source"] = capability.ObservabilityVerifyNone
+			case "invalid-verification":
+				retained.Verification[source.ID] = "unknown"
 			}
 			data, err := json.Marshal(retained)
 			if err != nil {
