@@ -600,6 +600,8 @@ jobs:
         run: bash scripts/ci-install-oras.sh
       - name: Run selected native gate
         shell: bash
+        env:
+          CORE_CAPABILITY_TESTS_ALSO_SELECTED: ${{ matrix.core_capability_tests_also_selected || 'false' }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"

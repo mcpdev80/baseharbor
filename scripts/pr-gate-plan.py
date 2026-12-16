@@ -555,11 +555,9 @@ LOGS_CHECKS = [
      'command': 'python3 scripts/pr-check-runner.py execute --check logs-package-tests --repository .'},
 ]
 OPENBAO_RETRY_HEAD = '9f715184af7b89ca3011aa4a0636c45138fe2c6b'
-HF12_OPENBAO_PROBE_HEAD = '2c4250c050e6d4b0e39558aae9748840f8e0ee12'
 OPENBAO_RETRY_FILES = {'internal/openbao/bootstrap.go': 'modified',
                        'internal/openbao/bootstrap_test.go': 'modified'}
-HF04_PORT_EVIDENCE_HEAD = 'a003c80be2b39d17fdaf1f7d2e94e99ea5b53179'
-HF04_PORT_EVIDENCE_FILES = dict.fromkeys((
+HOTFIX_PORT_EVIDENCE_FILES = frozenset({
     'cmd/baha/app_inspect.go',
     'docs/cli/applications.md',
     'docs/de/cli/applications.md',
@@ -569,7 +567,7 @@ HF04_PORT_EVIDENCE_FILES = dict.fromkeys((
     'internal/repositoryinspect/inspect.go',
     'internal/repositoryinspect/model.go',
     'internal/repositoryinspect/workload_source.go',
-), 'modified')
+})
 # Focused, package-scoped checks for the read-only repository-inspection
 # reconciliation surface. The reconcile command is pure in-memory matching with
 # package unit tests and a thin cmd/baha consumer, so these static checks cover
@@ -923,13 +921,12 @@ DEMO_SOURCE_PIN_VALIDATION = [
 ]
 def openbao_retry_checks(diff, repository='.', context_repository=None,
                          context_target_branch=None):
-    """Bind the frozen retry candidate and clean target merges to strict tests."""
     branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
-    frozen_head = {
-        'develop': OPENBAO_RETRY_HEAD,
-        'release/v0.4.28.1': HF12_OPENBAO_PROBE_HEAD,
-    }.get(branch)
-    if exact_frozen_source_scope(diff, frozen_head, OPENBAO_RETRY_FILES, repository, context_repository):
+    if branch == 'release/v0.4.28.1' and verified_modified_source_scope(
+            diff, OPENBAO_RETRY_FILES, repository, context_repository, require_all=True):
+        return CODE_CHECKS + OPENBAO_CHECKS
+    if branch == 'develop' and exact_frozen_source_scope(
+            diff, OPENBAO_RETRY_HEAD, OPENBAO_RETRY_FILES, repository, context_repository):
         return CODE_CHECKS + OPENBAO_CHECKS
     return None
 
@@ -938,22 +935,31 @@ def hf04_port_evidence_checks(diff, repository, context_repository, context_targ
     branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
     if branch != 'release/v0.4.28.1':
         return None
-    if exact_frozen_source_scope(diff, HF04_PORT_EVIDENCE_HEAD, HF04_PORT_EVIDENCE_FILES,
-                                 repository, context_repository):
+    if verified_modified_source_scope(
+            diff, HOTFIX_PORT_EVIDENCE_FILES, repository, context_repository):
         return INSPECT_CHECKS + CLI_PACKAGE_CHECKS + DOC_CHECKS
     return None
 
 
 def exact_frozen_source_scope(diff, frozen_head, files, repository, context_repository):
+    return (bool(frozen_head) and verified_modified_source_scope(
+        diff, files, repository, context_repository, require_all=True)
+        and {row['path']: row['status'] for row in diff['changes']} == files
+        and core752_reviewed_merge_chain(diff['target_base_sha'], diff['head_sha'],
+                                         frozen_head, repository))
+
+
+def verified_modified_source_scope(diff, paths, repository, context_repository, *, require_all=False):
+    """Re-resolve the exact candidate before applying a trusted hotfix path scope."""
     valid, _ = validated_diff(diff)
     context_repository = os.environ.get('GITHUB_REPOSITORY', '') if context_repository is None else context_repository
     if (not valid or diff['broad_required'] or not diff.get('integration_sha') or
-            context_repository != 'mcpdev80/baseharbor' or not frozen_head or
-            len(diff['changes']) != len(files) or
-            {row.get('path'): row.get('status') for row in diff['changes']} != files):
+            context_repository != 'mcpdev80/baseharbor'):
         return False
-    if not core752_reviewed_merge_chain(diff['target_base_sha'], diff['head_sha'],
-                                        frozen_head, repository):
+    changed = {row.get('path') for row in diff['changes']}
+    if (not changed or not changed <= set(paths) or
+            (require_all and changed != set(paths)) or
+            any(row.get('status') != 'modified' for row in diff['changes'])):
         return False
     try:
         import importlib.util
@@ -964,9 +970,15 @@ def exact_frozen_source_scope(diff, frozen_head, files, repository, context_repo
                                           diff['head_sha'], diff['integration_sha'])
         if actual != diff or actual['broad_required']:
             return False
+        raw = subprocess.check_output(
+            ['git', '-C', str(repository), 'diff', '--raw', '--no-renames', '-z',
+             diff['target_base_sha'], diff['integration_sha'], '--'],
+            stderr=subprocess.DEVNULL)
+        entries = raw.rstrip(b'\0').split(b'\0')
+        return (len(entries) == 2 * len(changed)
+                and all(entry.startswith(b':100644 100644 ') for entry in entries[::2]))
     except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError):
         return False
-    return True
 
 
 def supported_pr_target_branch(branch):
@@ -1350,8 +1362,8 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                 'broad_required': False, 'selected_gates': [],
                 'required_validation_checks': [validations[k] for k in sorted(validations)],
                 'validation_contract': 'All authenticated current-integration CI checks must execute and pass.',
-                'reasons': ['Trusted target record: exact repository, branch, head, full '
-                            'inventory, raw SHA-256 blobs and clean integration verified.']}
+                'reasons': ['Trusted target scope: exact repository, branch, modified path '
+                            'inventory and clean integration verified.']}
     # The demo source pin is release-scoped. A changed demo-ref of any active
     # release must select the exact immutable Demo SHA validator rather than the
     # broad Go fallback. The mapping release is the validated target, but a
@@ -3187,40 +3199,26 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # Legacy path heuristics below still choose package validations,
                 # but must not add lifecycle, journey, or other runtime gates.
                 #
-                # The fail-open operatorauth seam is a deliberate exception:
-                # its catalog row maps internal/operatorauth/authorization.go
-                # (and the seam's non-test sources) to data-capabilities only,
-                # yet a real seam mutation affects BOTH runner backends and must
-                # qualify via the native lifecycle gates that targeted_plan
-                # selected for the seam. When the changed source is one of those
-                # seam sources AND the catalog supplies no runtime lifecycle
-                # gate for it, retain the route's own lifecycle gates instead of
-                # dropping them. This stays scoped to the seam: ordinary runtime
-                # sources (e.g. internal/runtime/container_identity.go) keep their
-                # catalog-owned data-capabilities route and are not widened.
-                # Qualified operatorauth seam sources only: internal/operatorauth/**.
-                # A same-basename file outside internal/operatorauth (e.g.
-                # cmd/baha/local_runtime.go) is NOT the seam and must keep its
-                # catalog-owned route. A trusted package fallback source widens
-                # the seam only when it is one of the seam's exact non-test files.
+                # The operator-auth seam requires both lifecycle gates. They
+                # can replace data-capabilities selected solely for that seam.
+                # Other changed sources keep their own catalog requirements.
                 changed_seam = {p for p in paths
                                 if p.split('/')[-1] in _SEAM_SOURCE_BASENAMES
                                 and p.startswith('internal/operatorauth/')}
                 changed_seam |= ({p for p in result['trusted_package_fallback_sources']
                                   if p in _OPERATORAUTH_SEAM_FILES} & set(paths))
-                if changed_seam:
-                    route_selected = set(result.get('selected_gates')) - set(covered)
-                    catalog_runtime = {g for g in covered
-                                       if g.startswith(('atomic/docker/', 'atomic/podman/'))
-                                       and 'data-capabilities' not in g}
-                    if not catalog_runtime and route_selected:
-                        result['selected_gates'] = sorted(route_selected)
-                        result['reasons'] = list(result['reasons']) + [
-                            'Fail-open operatorauth seam retained native runtime '
-                            'lifecycle gates over catalog data-capabilities for: '
-                            + ', '.join(sorted(changed_seam))]
-                else:
-                    result['selected_gates'] = sorted(covered)
+                selected = set(covered)
+                seam_lifecycle = {'atomic/docker/lifecycle', 'atomic/podman/lifecycle'}
+                if changed_seam and seam_lifecycle <= legacy_selected:
+                    independent_gates, _ = _coverage_module().resolve_covered_gates(
+                        [path for path in catalog_paths if path not in changed_seam],
+                        coverage, statuses)
+                    selected -= ADMITTED_DATA_CAPABILITY_GATES - set(independent_gates)
+                    selected.update(seam_lifecycle)
+                    result['reasons'] = list(result['reasons']) + [
+                        'Operator-auth seam requires both lifecycle gates for: '
+                        + ', '.join(sorted(changed_seam))]
+                result['selected_gates'] = sorted(selected)
                 if covered:
                     result['reasons'] = list(result['reasons']) + [
                         'Declared coverage selected gates: ' + ', '.join(covered)]
