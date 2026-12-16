@@ -15,6 +15,8 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/database"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identity"
+	"github.com/mcpdev80/baseharbor/internal/identityprovider"
+	"github.com/mcpdev80/baseharbor/internal/openbao"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 )
@@ -103,4 +105,21 @@ func initializeLocalOperatorTenant(ctx context.Context, target deployment.Resolv
 		return database.InitialOperatorTenant{}, err
 	}
 	return result, nil
+}
+
+func configureInitialManagedOperatorGroup(ctx context.Context, target deployment.ResolvedTarget, environment string, principal *identity.Principal) error {
+	files, err := initialOperatorLocalCoreFiles(ctx, target)
+	if err != nil {
+		return err
+	}
+	provider, err := detectRuntimeForTarget(ctx, target)
+	if err != nil {
+		return err
+	}
+	dataDir, err := deployment.TargetStateRoot(target.Name)
+	if err != nil {
+		return err
+	}
+	issuer := openbao.NewServiceIssuer(provider, files)
+	return identityprovider.EnsureInitialOperatorGroup(ctx, issuer, dataDir, target.Name, environment, principal.Issuer, principal.Subject)
 }
