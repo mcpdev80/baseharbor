@@ -21,11 +21,10 @@ const (
 	adminFileName   = "openbao-admin.env"
 	recoveryVersion = 1
 
-	// memberRestartAttempts bounds how often the Unseal path re-probes an HA
-	// member that answers its in-container seal-status probe with a transport
-	// error during the control-plane restart race window. The per-attempt
-	// budget (5s, see probeMemberState) plus this cap keep the window finite
-	// while a wobbly second between Inspect and Unseal no longer fails fast.
+	// Slow rootless Podman can take more than ten seconds to exec a healthy
+	// member probe. Allow that latency while bounding status retries separately.
+	memberProbeTimeout    = 15 * time.Second
+	memberProbeBudget     = 30 * time.Second
 	memberRestartAttempts = 5
 	memberRetryDelay      = 500 * time.Millisecond
 )
@@ -180,6 +179,18 @@ func inspectMemberState(ctx context.Context, executor Executor, files bhruntime.
 // exhausts its retry budget, still fails fast — the race window is bounded by
 // the caller, not open-ended.
 func probeMemberState(ctx context.Context, executor Executor, files bhruntime.Files, member string, retry bool) (State, error) {
+	return probeMemberStateWithTiming(ctx, executor, files, member, retry, memberProbeTiming{
+		timeout: memberProbeTimeout, budget: memberProbeBudget, delay: memberRetryDelay,
+	})
+}
+
+type memberProbeTiming struct {
+	timeout time.Duration
+	budget  time.Duration
+	delay   time.Duration
+}
+
+func probeMemberStateWithTiming(ctx context.Context, executor Executor, files bhruntime.Files, member string, retry bool, timing memberProbeTiming) (State, error) {
 	// Probe each HA member from inside that member instead of routing the
 	// readiness check through openbao-admin. This keeps initial readiness
 	// independent from cross-container DNS/alias convergence (notably with
@@ -189,32 +200,55 @@ func probeMemberState(ctx context.Context, executor Executor, files bhruntime.Fi
 		"BAO_ADDR=https://127.0.0.1:8200 bao status -format=json || code=$?\n" +
 		"if [ \"$code\" -eq 0 ] || [ \"$code\" -eq 2 ]; then exit 0; fi\n" +
 		"exit \"$code\""
+	budgetCtx, cancelBudget := context.WithTimeout(ctx, timing.budget)
+	defer cancelBudget()
+	budgetError := func() error {
+		return fmt.Errorf("OpenBao member %s status probe exhausted its %s budget: %w", member, timing.budget, context.DeadlineExceeded)
+	}
 	for attempt := 1; ; attempt++ {
-		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := ctx.Err(); err != nil {
+			return State{}, err
+		}
+		if budgetCtx.Err() != nil {
+			return State{}, budgetError()
+		}
+		probeCtx, cancel := context.WithTimeout(budgetCtx, timing.timeout)
 		out, err := executor.ExecProject(probeCtx, projectNameForFiles(files), files.Compose, files.Env, member, "sh", "-c", script)
+		timedOut := errors.Is(probeCtx.Err(), context.DeadlineExceeded)
 		cancel()
-		var state State
-		if err != nil {
-			if !retry {
-				return State{}, err
-			}
-			if !isTransientError(err) {
-				return State{}, err
-			}
-			if attempt >= memberRestartAttempts {
-				return State{}, err
-			}
-			select {
-			case <-ctx.Done():
-				return State{}, ctx.Err()
-			case <-time.After(memberRetryDelay):
-			}
-			continue
+		if parentErr := ctx.Err(); parentErr != nil {
+			return State{}, parentErr
 		}
-		if err := json.Unmarshal([]byte(out), &state); err != nil {
-			return State{}, errors.New("invalid status response")
+		if permanentErrorCause(err) != "" {
+			return State{}, err
 		}
-		return state, nil
+		if budgetCtx.Err() != nil {
+			return State{}, budgetError()
+		}
+		if !timedOut && err == nil {
+			var state struct {
+				Initialized *bool  `json:"initialized"`
+				Sealed      *bool  `json:"sealed"`
+				Version     string `json:"version"`
+			}
+			if err := json.Unmarshal([]byte(out), &state); err != nil || state.Initialized == nil || state.Sealed == nil {
+				return State{}, errors.New("invalid status response")
+			}
+			return State{Initialized: *state.Initialized, Sealed: *state.Sealed, Version: state.Version}, nil
+		}
+		if timedOut {
+			err = fmt.Errorf("OpenBao member %s status probe timed out after %s: %w", member, timing.timeout, context.DeadlineExceeded)
+		}
+		if !retry || (!timedOut && !isTransientError(err)) {
+			return State{}, err
+		}
+		if attempt >= memberRestartAttempts {
+			return State{}, fmt.Errorf("OpenBao member %s status probe exhausted %d attempts within its %s budget: %w", member, attempt, timing.budget, err)
+		}
+		select {
+		case <-budgetCtx.Done():
+		case <-time.After(timing.delay):
+		}
 	}
 }
 

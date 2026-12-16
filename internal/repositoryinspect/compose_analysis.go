@@ -19,6 +19,9 @@ func MarshalJSONResult(result Result) ([]byte, error) {
 // short syntax. It is intentionally conservative and returns false on ambiguity.
 func ParsePublishedPort(value string) (int, bool) {
 	value = strings.TrimSpace(strings.Trim(value, "\"'"))
+	if unresolvedComposePort(value) {
+		return 0, false
+	}
 	parts := strings.Split(value, ":")
 	if len(parts) < 2 {
 		return 0, false
@@ -32,6 +35,11 @@ func ParsePublishedPort(value string) (int, bool) {
 		return 0, false
 	}
 	return port, true
+}
+
+func unresolvedComposePort(value string) bool {
+	// A Compose variable or fallback is not the effective runtime value.
+	return strings.Contains(value, "$")
 }
 
 func detectedLogicalInstanceName(serviceName, kind string) string {
@@ -115,7 +123,7 @@ func AnalyzeComposeFile(root, rel string) (ComposeAnalysis, error) {
 		}
 		for _, port := range service.Ports {
 			analysis.Ports = append(analysis.Ports, PortEvidence{
-				Path: filepath.ToSlash(cleanRel), Service: service.Name, Value: port,
+				Path: filepath.ToSlash(cleanRel), Service: service.Name, Value: port, Unresolved: unresolvedComposePort(port),
 			})
 		}
 		if service.WorkloadProtocol != "" {

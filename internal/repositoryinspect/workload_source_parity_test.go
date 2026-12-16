@@ -2,9 +2,50 @@ package repositoryinspect
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/mcpdev80/baseharbor/internal/machine"
 )
+
+func TestInspectBoundsHomeAndUnreadableSources(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writeTestFile(t, home, ".local/share/docker/machine/compose.yaml", "services: {}\n")
+	_, err := Inspect(t.Context(), home)
+	if classified := machine.Classify(err); classified == nil || classified.CauseCode != "inspection_root_too_broad" || classified.Next == "" {
+		t.Fatalf("expected actionable home-root error, got %v", err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("requires an unprivileged user for repository permission checks")
+	}
+
+	project := filepath.Join(home, "project")
+	dotted := ".deployment/compose.yaml"
+	writeTestFile(t, project, dotted, "services:\n  api:\n    image: nginx:alpine\n")
+	ignored := filepath.Join(project, "node_modules")
+	if err := os.Mkdir(ignored, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ignored, 0o700) })
+	result, err := Inspect(t.Context(), project)
+	if err != nil || result.SelectedCompose != dotted {
+		t.Fatalf("project dot-directory was not inspected: selected %q, error %v", result.SelectedCompose, err)
+	}
+
+	unreadable := filepath.Join(project, dotted)
+	if err := os.Chmod(unreadable, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	result, err = Inspect(t.Context(), project)
+	classified := machine.Classify(err)
+	if classified == nil || classified.CauseCode != "repository_path_unreadable" || classified.Resource != dotted || classified.Next == "" ||
+		strings.Contains(classified.Message, home) || result.Root != "" {
+		t.Fatalf("unreadable selected source produced result %+v and error %+v", result, classified)
+	}
+}
 
 func TestWorkloadSourceCrossSourceSemanticParity(t *testing.T) {
 	fixtures := map[string]string{
@@ -228,4 +269,50 @@ func resultFindByCapability(result Result, capability string) *Finding {
 		}
 	}
 	return nil
+}
+
+func TestInspectRequiresExplicitDevcontainerComposeSelection(t *testing.T) {
+	root := t.TempDir()
+	fixturePath := ".devcontainer/docker-compose.yml"
+	writeTestFile(t, root, fixturePath, `services:
+  dev:
+    image: nginx:alpine
+    ports: ["127.0.0.1:8080:80"]
+  database:
+    image: postgres:17-alpine
+`)
+	for _, name := range []string{"basic.yml", "caddy.yml", "traefik.yml"} {
+		writeTestFile(t, root, "contrib/docker-compose/"+name, "services:\n  api:\n    image: nginx:alpine\n")
+	}
+	result, err := Inspect(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.WorkloadSourceResolution.State != WorkloadSourceResolutionNotDetected ||
+		result.SelectedWorkloadSource != nil || len(result.Ports) != 0 || len(result.InfrastructureServices) != 0 {
+		t.Fatalf("inspection inferred deployment from a devcontainer: %+v", result)
+	}
+	if len(result.WorkloadSourceCandidates) != 1 || result.WorkloadSourceCandidates[0].Path != fixturePath {
+		t.Fatalf("expected the devcontainer to be available for explicit selection: %+v", result.WorkloadSourceCandidates)
+	}
+
+	writeTestFile(t, root, "compose.yaml", "services:\n  api:\n    image: nginx:alpine\n")
+	result, err = Inspect(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SelectedCompose != "compose.yaml" || len(result.Ports) != 0 || len(result.InfrastructureServices) != 0 {
+		t.Fatalf("root Compose did not isolate the devcontainer: %+v", result)
+	}
+
+	if _, err := WriteRepositoryMetadata(root, WorkloadSourceCandidate{Kind: WorkloadSourceCompose, Path: fixturePath}); err != nil {
+		t.Fatal(err)
+	}
+	result, err = Inspect(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SelectedCompose != fixturePath || len(result.Ports) != 1 || len(result.InfrastructureServices) != 1 {
+		t.Fatalf("explicit devcontainer selection was not respected: %+v", result)
+	}
 }

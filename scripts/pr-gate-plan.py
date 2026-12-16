@@ -933,7 +933,7 @@ def hotfix_scoped_product_checks(diff, repository, context_repository, context_t
     if branch != 'release/v0.4.28.1':
         return None
     valid, _ = validated_diff(diff)
-    if not valid:
+    if not valid or any(row.get('status') != 'modified' for row in diff['changes']):
         return None
     changed = {row['path'] for row in diff['changes']}
     scope = set()
