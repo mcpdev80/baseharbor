@@ -1204,6 +1204,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Prepare isolated rootless Docker with public image cache
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Prepare candidate binary and image independently of Docs
         shell: bash
         run: |
@@ -1664,6 +1668,10 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y zsh fish
+      - name: Prepare isolated rootless Docker with public image cache
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Test affected packages
         shell: bash
         env:
@@ -1713,6 +1721,38 @@ jobs:
           sudo apt-get install -y zsh fish
           echo "zsh: $(command -v zsh)"
           echo "fish: $(command -v fish)"
+      - name: Configure public image cache on the rootful lifecycle fixture
+        if: matrix.shard == 'cli-2'
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="$RUNNER_TEMP/baseharbor-rootful-public-cache.endpoint"
+          python3 scripts/ci-public-image-cache.py --host 127.0.0.1 --endpoint-file "$endpoint" > "$RUNNER_TEMP/baseharbor-rootful-public-cache.log" 2>&1 &
+          for _ in {1..40}; do
+            [ -s "$endpoint" ] && break
+            sleep 0.25
+          done
+          test -s "$endpoint"
+          mirror="$(cat "$endpoint")"
+          sudo python3 - "$mirror" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          config = Path("/etc/docker/daemon.json")
+          config.parent.mkdir(parents=True, exist_ok=True)
+          settings = json.loads(config.read_text()) if config.exists() else {}
+          preferred = ["https://mirror.gcr.io", sys.argv[1]]
+          settings["registry-mirrors"] = preferred + [
+              mirror for mirror in settings.get("registry-mirrors", []) if mirror not in preferred
+          ]
+          config.write_text(json.dumps(settings) + "\n")
+          PYTHON
+          sudo systemctl restart docker
+          docker --host unix:///var/run/docker.sock info --format '{{json .RegistryConfig.Mirrors}}' | grep -F "$mirror"
+      - name: Prepare isolated rootless Docker with public image cache
+        if: matrix.shard != 'reuse'
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Execute selected Go tests with isolated PostgreSQL
         if: matrix.shard != 'reuse'
         shell: bash
@@ -1737,6 +1777,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Prepare isolated rootless Docker with public image cache
+        if: matrix.check == 'go-unit-tests'
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Execute existing validation owner without publication
         env:
           VALIDATION: ${{ matrix.check }}
