@@ -433,6 +433,9 @@ jobs:
           export ARTIFACT_DIR="$RUNNER_TEMP/baseharbor-reference-artifacts"
           workdir="${{ steps.demo.outputs.workdir }}"
           cd "$workdir"
+          if [ -f tests/policy/reference-managed-owner.py ]; then
+            export BASEHARBOR_DEMO_REFERENCE_MANAGED_OWNER=1
+          fi
           started=$(date +%s)
           set +e
           BASEHARBOR_ALLOW_MUTABLE_DEVELOPMENT_IMAGE=1 \
