@@ -305,14 +305,6 @@ func classifyMachineCLIError(err error) error {
 	if errors.As(err, &usage) {
 		return machine.Wrap(machine.ErrorValidationFailed, err, usage.Hint, false)
 	}
-	if errors.Is(err, operatorauth.ErrConfigurationRequired) {
-		problem := machine.Classify(operatorauth.ErrConfigurationRequired)
-		problem.Cause = err
-		problem.CauseCode = "operator_oidc_configuration_required"
-		problem.Resource = machine.Classify(err).Resource
-		problem.Next = "On a ready local Core without a tenant, run 'baha access tenant init -e ENV'. " + problem.Next
-		return problem
-	}
 	if errors.Is(err, development.ErrWorkspaceModelMissing) {
 		return &machine.Error{
 			Code:        machine.ErrorSourceMissing,
@@ -394,6 +386,12 @@ func classifyMachineCLIError(err error) error {
 	// classified entry points. The registry in error_surface.go already maps
 	// them; error_surface_sentinel_test.go proves that reachability set.
 	classified := machine.Classify(err)
+	if classified.Code == machine.ErrorAuthenticationFailed && classified.CauseCode != "operator_oidc_configuration_required" && errors.Is(err, operatorauth.ErrConfigurationRequired) {
+		problem := *classified
+		problem.CauseCode = "operator_oidc_configuration_required"
+		problem.Next = "On a ready local Core without a tenant, run 'baha access tenant init -e ENV'. " + problem.Next
+		return &problem
+	}
 	if classified.Code == machine.ErrorAuthenticationFailed && classified.CauseCode == "" && errors.Is(err, operatorauth.ErrAuthenticationRequired) {
 		classified.CauseCode = "operator_authentication_required"
 	}

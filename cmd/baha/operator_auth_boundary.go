@@ -92,6 +92,9 @@ func operatorBoundaryError(err error, target, environment string) error {
 	}
 	problem := machine.Classify(err)
 	problem.Resource = target + "/" + environment
+	if errors.Is(err, operatorauth.ErrConfigurationRequired) {
+		problem.Message = "operator authentication requires OIDC configuration for managed environments"
+	}
 	return problem
 }
 
