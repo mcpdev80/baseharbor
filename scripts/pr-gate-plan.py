@@ -38,6 +38,13 @@ PRODUCT_REFERENCE_DOCS = frozenset({
     'docs/reference/runtime-resource-api.md',
     'docs/de/reference/runtime-resource-api.md',
 })
+# These two explicitly reviewed prose guides require the complete existing
+# documentation check set, not a second runtime owner. Product source changes
+# in the same candidate keep their independently selected runtime gates.
+PRODUCT_GUIDE_DOCS = frozenset({
+    'docs/how-to/environments.md',
+    'docs/de/how-to/environments.md',
+})
 RUNTIME_RESOURCE_OPENAPI = 'spec/runtime-api/v1/openapi.yaml'
 
 
@@ -548,9 +555,19 @@ LOGS_CHECKS = [
      'command': 'python3 scripts/pr-check-runner.py execute --check logs-package-tests --repository .'},
 ]
 OPENBAO_RETRY_HEAD = '9f715184af7b89ca3011aa4a0636c45138fe2c6b'
-HF12_OPENBAO_PROBE_HEAD = '2c4250c050e6d4b0e39558aae9748840f8e0ee12'
 OPENBAO_RETRY_FILES = {'internal/openbao/bootstrap.go': 'modified',
                        'internal/openbao/bootstrap_test.go': 'modified'}
+HOTFIX_PORT_EVIDENCE_FILES = frozenset({
+    'cmd/baha/app_inspect.go',
+    'docs/cli/applications.md',
+    'docs/de/cli/applications.md',
+    'internal/repositoryinspect/compose_analysis.go',
+    'internal/repositoryinspect/compose_detection.go',
+    'internal/repositoryinspect/compose_resolution_test.go',
+    'internal/repositoryinspect/inspect.go',
+    'internal/repositoryinspect/model.go',
+    'internal/repositoryinspect/workload_source.go',
+})
 # Focused, package-scoped checks for the read-only repository-inspection
 # reconciliation surface. The reconcile command is pure in-memory matching with
 # package unit tests and a thin cmd/baha consumer, so these static checks cover
@@ -904,34 +921,72 @@ DEMO_SOURCE_PIN_VALIDATION = [
 ]
 def openbao_retry_checks(diff, repository='.', context_repository=None,
                          context_target_branch=None):
-    """Bind the frozen retry candidate and clean target merges to strict tests."""
+    branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
+    if branch == 'develop' and exact_frozen_source_scope(
+            diff, OPENBAO_RETRY_HEAD, OPENBAO_RETRY_FILES, repository, context_repository):
+        return CODE_CHECKS + OPENBAO_CHECKS
+    return None
+
+
+def hotfix_scoped_product_checks(diff, repository, context_repository, context_target_branch):
+    branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
+    if branch != 'release/v0.4.28.1':
+        return None
+    valid, _ = validated_diff(diff)
+    if not valid or any(row.get('status') != 'modified' for row in diff['changes']):
+        return None
+    changed = {row['path'] for row in diff['changes']}
+    scope = set()
+    checks = []
+    if changed.intersection(HOTFIX_PORT_EVIDENCE_FILES):
+        scope.update(HOTFIX_PORT_EVIDENCE_FILES)
+        checks.extend(INSPECT_CHECKS + CLI_PACKAGE_CHECKS + DOC_CHECKS)
+    if OPENBAO_RETRY_FILES.keys() <= changed:
+        scope.update(OPENBAO_RETRY_FILES)
+        checks.extend(CODE_CHECKS + OPENBAO_CHECKS)
+    if checks and verified_modified_source_scope(diff, scope, repository, context_repository):
+        return checks
+    return None
+
+
+def exact_frozen_source_scope(diff, frozen_head, files, repository, context_repository):
+    return (bool(frozen_head) and verified_modified_source_scope(
+        diff, files, repository, context_repository, require_all=True)
+        and {row['path']: row['status'] for row in diff['changes']} == files
+        and core752_reviewed_merge_chain(diff['target_base_sha'], diff['head_sha'],
+                                         frozen_head, repository))
+
+
+def verified_modified_source_scope(diff, paths, repository, context_repository, *, require_all=False):
+    """Re-resolve the exact candidate before applying a trusted hotfix path scope."""
     valid, _ = validated_diff(diff)
     context_repository = os.environ.get('GITHUB_REPOSITORY', '') if context_repository is None else context_repository
-    context_target_branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
-    frozen_head = {
-        'develop': OPENBAO_RETRY_HEAD,
-        'release/v0.4.28.1': HF12_OPENBAO_PROBE_HEAD,
-    }.get(context_target_branch)
     if (not valid or diff['broad_required'] or not diff.get('integration_sha') or
-            context_repository != 'mcpdev80/baseharbor' or not frozen_head or
-            len(diff['changes']) != len(OPENBAO_RETRY_FILES) or
-            {row.get('path'): row.get('status') for row in diff['changes']} != OPENBAO_RETRY_FILES):
-        return None
-    if not core752_reviewed_merge_chain(diff['target_base_sha'], diff['head_sha'],
-                                        frozen_head, repository):
-        return None
+            context_repository != 'mcpdev80/baseharbor'):
+        return False
+    changed = {row.get('path') for row in diff['changes']}
+    if (not changed or not changed <= set(paths) or
+            (require_all and changed != set(paths)) or
+            any(row.get('status') != 'modified' for row in diff['changes'])):
+        return False
     try:
         import importlib.util
-        spec = importlib.util.spec_from_file_location('openbao_diff', ROOT / 'pr-diff-base.py')
+        spec = importlib.util.spec_from_file_location('exact_frozen_diff', ROOT / 'pr-diff-base.py')
         resolver = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(resolver)
         actual = resolver.resolve_pr_diff(repository, diff['target_base_sha'],
                                           diff['head_sha'], diff['integration_sha'])
         if actual != diff or actual['broad_required']:
-            return None
+            return False
+        raw = subprocess.check_output(
+            ['git', '-C', str(repository), 'diff', '--raw', '--no-renames', '-z',
+             diff['target_base_sha'], diff['integration_sha'], '--'],
+            stderr=subprocess.DEVNULL)
+        entries = raw.rstrip(b'\0').split(b'\0')
+        return (len(entries) == 2 * len(changed)
+                and all(entry.startswith(b':100644 100644 ') for entry in entries[::2]))
     except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError):
-        return None
-    return CODE_CHECKS + OPENBAO_CHECKS
+        return False
 
 
 def supported_pr_target_branch(branch):
@@ -1301,9 +1356,12 @@ def targeted_plan(diff, requirements, mapping, repository='.',
     # record from PR head. The verified diff resolver validates integration
     # parents/tree separately; a moved target base is allowed, but PR content
     # and original merge-base remain immutable.
-    binding_checks = (openbao_retry_checks(
-        diff, repository, context_repository, context_target_branch)
-        if not unresolved else None)
+    binding_checks = None
+    if not unresolved:
+        binding_checks = (
+            openbao_retry_checks(diff, repository, context_repository, context_target_branch) or
+            hotfix_scoped_product_checks(diff, repository, context_repository, context_target_branch)
+        )
     if binding_checks:
         require(binding_checks)
         return {'schema': 'baseharbor.pr-gate-plan/v1', **identifiers,
@@ -1312,8 +1370,8 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                 'broad_required': False, 'selected_gates': [],
                 'required_validation_checks': [validations[k] for k in sorted(validations)],
                 'validation_contract': 'All authenticated current-integration CI checks must execute and pass.',
-                'reasons': ['Trusted target record: exact repository, branch, head, full '
-                            'inventory, raw SHA-256 blobs and clean integration verified.']}
+                'reasons': ['Trusted target scope: exact repository, branch, modified path '
+                            'inventory and clean integration verified.']}
     # The demo source pin is release-scoped. A changed demo-ref of any active
     # release must select the exact immutable Demo SHA validator rather than the
     # broad Go fallback. The mapping release is the validated target, but a
@@ -1328,8 +1386,13 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             and path.endswith('.demo-ref') else None
         if tag is not None and tag in requirements.get('releases', []):
             area = 'release-demo-source-pin'
-            require(DEMO_SOURCE_PIN_VALIDATION)
-            if len(paths) != 1 or path_status.get(path) != 'modified':
+            require([dict(DEMO_SOURCE_PIN_VALIDATION[0], release=tag)])
+            branch = (os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None
+                      else context_target_branch)
+            hotfix_pin = (tag == release and path_status.get(path) == 'added'
+                          and set(paths) <= _coverage_module().hotfix_release_metadata_paths(
+                              tag, branch, requirements))
+            if not hotfix_pin and (len(paths) != 1 or path_status.get(path) != 'modified'):
                 unresolved.append(
                     '{} Demo source pin must be a standalone modified file'.format(tag))
         elif re.fullmatch(r'docs/releases/v0\.4\.(?:23|24|25|26)\.consumer-pins\.json', path):
@@ -3149,40 +3212,26 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # Legacy path heuristics below still choose package validations,
                 # but must not add lifecycle, journey, or other runtime gates.
                 #
-                # The fail-open operatorauth seam is a deliberate exception:
-                # its catalog row maps internal/operatorauth/authorization.go
-                # (and the seam's non-test sources) to data-capabilities only,
-                # yet a real seam mutation affects BOTH runner backends and must
-                # qualify via the native lifecycle gates that targeted_plan
-                # selected for the seam. When the changed source is one of those
-                # seam sources AND the catalog supplies no runtime lifecycle
-                # gate for it, retain the route's own lifecycle gates instead of
-                # dropping them. This stays scoped to the seam: ordinary runtime
-                # sources (e.g. internal/runtime/container_identity.go) keep their
-                # catalog-owned data-capabilities route and are not widened.
-                # Qualified operatorauth seam sources only: internal/operatorauth/**.
-                # A same-basename file outside internal/operatorauth (e.g.
-                # cmd/baha/local_runtime.go) is NOT the seam and must keep its
-                # catalog-owned route. A trusted package fallback source widens
-                # the seam only when it is one of the seam's exact non-test files.
+                # The operator-auth seam requires both lifecycle gates. They
+                # can replace data-capabilities selected solely for that seam.
+                # Other changed sources keep their own catalog requirements.
                 changed_seam = {p for p in paths
                                 if p.split('/')[-1] in _SEAM_SOURCE_BASENAMES
                                 and p.startswith('internal/operatorauth/')}
                 changed_seam |= ({p for p in result['trusted_package_fallback_sources']
                                   if p in _OPERATORAUTH_SEAM_FILES} & set(paths))
-                if changed_seam:
-                    route_selected = set(result.get('selected_gates')) - set(covered)
-                    catalog_runtime = {g for g in covered
-                                       if g.startswith(('atomic/docker/', 'atomic/podman/'))
-                                       and 'data-capabilities' not in g}
-                    if not catalog_runtime and route_selected:
-                        result['selected_gates'] = sorted(route_selected)
-                        result['reasons'] = list(result['reasons']) + [
-                            'Fail-open operatorauth seam retained native runtime '
-                            'lifecycle gates over catalog data-capabilities for: '
-                            + ', '.join(sorted(changed_seam))]
-                else:
-                    result['selected_gates'] = sorted(covered)
+                selected = set(covered)
+                seam_lifecycle = {'atomic/docker/lifecycle', 'atomic/podman/lifecycle'}
+                if changed_seam and seam_lifecycle <= legacy_selected:
+                    independent_gates, _ = _coverage_module().resolve_covered_gates(
+                        [path for path in catalog_paths if path not in changed_seam],
+                        coverage, statuses)
+                    selected -= ADMITTED_DATA_CAPABILITY_GATES - set(independent_gates)
+                    selected.update(seam_lifecycle)
+                    result['reasons'] = list(result['reasons']) + [
+                        'Operator-auth seam requires both lifecycle gates for: '
+                        + ', '.join(sorted(changed_seam))]
+                result['selected_gates'] = sorted(selected)
                 if covered:
                     result['reasons'] = list(result['reasons']) + [
                         'Declared coverage selected gates: ' + ', '.join(covered)]
@@ -3208,7 +3257,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         )
                     validation_ids = {check['id'] for check in result['required_validation_checks']}
                     doc_check_ids = {check['id'] for check in DOC_CHECKS}
-                    qualified_reference_docs = PRODUCT_REFERENCE_DOCS
+                    qualified_reference_docs = PRODUCT_REFERENCE_DOCS | PRODUCT_GUIDE_DOCS
                     if unified_cli_patch:
                         qualified_reference_docs |= UNIFIED_CLI_REFERENCE_DOCS
                     if remote_attachment_patch:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -68,7 +69,9 @@ def trusted_package_fallback_paths(changed_paths: list[str], trusted_plan: dict,
 def plan_native_impact(changed_paths: list[str], coverage: dict,
                        requirements: dict, candidate: dict | None = None,
                        trusted_package_sources: set[str] | None = None,
-                       approved_native_additions: dict[str, list[str]] | None = None) -> dict:
+                       approved_native_additions: dict[str, list[str]] | None = None,
+                       trusted_runtime_gates: set[str] | None = None,
+                       trusted_release: str | None = None, target_branch: str = '') -> dict:
     """Resolve native gates after the trusted planner's package-only paths."""
     validator = load_validator()
     # Card 0428-429: the qualification signal is verified trusted-base policy
@@ -84,6 +87,16 @@ def plan_native_impact(changed_paths: list[str], coverage: dict,
     _, unowned = validator.resolve_covered_gates(native_paths, coverage)
     new_sources = validator.runtime_unowned(unowned)
     if candidate is not None:
+        # A registered hotfix can advance only the release label on the same
+        # trusted catalog. Any source or coverage change still follows normal
+        # same-release additive validation.
+        metadata_paths = validator.hotfix_release_metadata_paths(
+            trusted_release, target_branch, requirements)
+        if (isinstance(candidate, dict) and 'scripts/pr-gate-coverage.json' in changed_paths
+                and set(changed_paths) <= metadata_paths
+                and candidate == dict(coverage, release=trusted_release)
+                and trusted_release.rsplit('.', 1)[0] == coverage.get('release')):
+            candidate = coverage
         coverage = validator.additive_candidate_coverage(
             coverage, candidate, new_sources, requirements, native_paths,
             approved_native_additions=approved_native_additions)
@@ -93,8 +106,32 @@ def plan_native_impact(changed_paths: list[str], coverage: dict,
     include = {row["id"]: row["runtime"] for row in matrix["include"]}
     for member in qualification_members:
         include[member["id"]] = member["runtime"]
-    return {"include": [{"id": gate_id, "runtime": include[gate_id]}
-                        for gate_id in sorted(include)]}
+    if qualification_members:
+        return {"include": [{"id": gate_id, "runtime": include[gate_id]}
+                            for gate_id in sorted(include)]}
+
+    # The Podman lifecycle runner executes this same mock-based test for this
+    # source pair. An unrelated source or a standalone native invocation
+    # cannot delegate the test to an absent atomic follow-up.
+    service_stop_sources = {'internal/runtime/service_stop.go',
+                            'internal/runtime/service_stop_test.go'}
+    if ('atomic/podman/lifecycle' in (trusted_runtime_gates or set())
+            and service_stop_sources.intersection(changed_paths)):
+        include.pop('native/podman/service-stop', None)
+
+    onboarding = {"docker": "native/docker/onboarding",
+                  "podman": "native/podman/workstation-onboarding"}
+    for runtime, gate_id in onboarding.items():
+        if gate_id in include:
+            include.pop(f"native/{runtime}/guided", None)
+    rows = []
+    for gate_id, runtime in sorted(include.items()):
+        row = {"id": gate_id, "runtime": runtime}
+        if (gate_id == f"native/{runtime}/data-capabilities"
+                and f"native/{runtime}/coreless-lifecycle" in include):
+            row["core_capability_tests_also_selected"] = True
+        rows.append(row)
+    return {"include": rows}
 
 
 def main() -> int:
@@ -125,6 +162,8 @@ def main() -> int:
     try:
         trusted_package_sources = set()
         approved_native_additions = {}
+        trusted_runtime_gates = set()
+        trusted_release = None
         if trusted_plan is not None:
             if not all((args.target_base_sha, args.head_sha, args.integration_sha)):
                 raise ValueError('trusted planner artifact requires exact base, head and integration SHAs')
@@ -133,6 +172,11 @@ def main() -> int:
                 target_base_sha=args.target_base_sha,
                 head_sha=args.head_sha,
                 integration_sha=args.integration_sha)
+            selected = trusted_plan.get('selected_gates', [])
+            if not isinstance(selected, list) or not all(isinstance(gate, str) for gate in selected):
+                raise ValueError('trusted planner artifact has invalid runtime gates')
+            trusted_runtime_gates = set(selected)
+            trusted_release = trusted_plan.get('release')
             approved_native_additions = trusted_plan.get('approved_native_minima_additions', {})
             if (not isinstance(approved_native_additions, dict)
                     or any(path not in changed_paths or not isinstance(surfaces, list)
@@ -146,7 +190,9 @@ def main() -> int:
             raise ValueError('exact plan SHAs require a trusted planner artifact')
         print(json.dumps(plan_native_impact(
             changed_paths, coverage, requirements, candidate,
-            trusted_package_sources, approved_native_additions), separators=(',', ':')))
+            trusted_package_sources, approved_native_additions, trusted_runtime_gates,
+            trusted_release, os.environ.get('BASE_REF', os.environ.get('GITHUB_BASE_REF', ''))),
+            separators=(',', ':')))
     except (KeyError, ValueError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

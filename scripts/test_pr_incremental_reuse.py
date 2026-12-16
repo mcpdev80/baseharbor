@@ -250,6 +250,32 @@ class RefreshContractTests(unittest.TestCase):
                     [{"id": "cli-package-tests"}], [], paths,
                     {"id": 42, "conclusion": "success"}))
 
+    def test_partial_failure_refresh_reuses_only_unambiguous_successes(self):
+        new = self.refresh([("docs/guide.md", "new guide")])
+        previous = {"id": 42, "status": "completed", "conclusion": "failure"}
+        paths = reuse.qualified_completed_refresh(
+            previous, self.old, new, new["head_sha"], new["integration_sha"])
+        self.assertEqual(["docs/guide.md"], paths)
+        matrix = {"include": [{"check": name} for name in
+                             ("go-build", "go-vet", "cli-package-tests", "cli-gofmt")]}
+        jobs = [job("PR · Validation · go-build"),
+                job("PR · Validation · go-vet"),
+                job("PR · Validation · go-vet", "failure"),
+                job("PR · Validation · cli-package-tests", "failure")]
+        result = reuse.filter_selected(
+            matrix, {"include": []}, jobs, paths, previous_run=42,
+            demo_matches=False, dependencies={})
+        self.assertEqual(["go-build"], result["reused_checks"])
+        self.assertEqual({"go-vet", "cli-package-tests", "cli-gofmt"},
+                         {row["check"] for row in result["matrix"]["include"]})
+        for status, conclusion in (("completed", "cancelled"), ("in_progress", None)):
+            self.assertIsNone(reuse.qualified_completed_refresh(
+                {**previous, "status": status, "conclusion": conclusion},
+                self.old, new, new["head_sha"], new["integration_sha"]))
+        overlap = self.refresh([("internal/feature/source.go", "upstream")])
+        self.assertIsNone(reuse.qualified_completed_refresh(
+            previous, self.old, overlap, overlap["head_sha"], overlap["integration_sha"]))
+
     def test_metadata_only_update_keeps_entire_integration_tree(self):
         new = self.refresh()
         self.assertEqual([], self.prove(new))
