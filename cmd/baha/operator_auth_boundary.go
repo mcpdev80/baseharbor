@@ -11,6 +11,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
@@ -73,16 +74,28 @@ func ensureOperatorAuthForBoundary(ctx context.Context, target, environment stri
 	}
 	cfg, err := resolveOperatorAuthBoundaryConfig(ctx, target, environment)
 	if err != nil {
-		return err
+		return operatorBoundaryError(err, target, environment)
 	}
 	_, err = operatorauth.Ensure(ctx, target, environment, cfg)
 	if err != nil {
-		return err
+		return operatorBoundaryError(err, target, environment)
 	}
 	if cfg.Provider == "managed-keycloak" {
 		return finalizeManagedOperatorKeycloak(ctx, target, environment)
 	}
 	return nil
+}
+
+func operatorBoundaryError(err error, target, environment string) error {
+	if !errors.Is(err, operatorauth.ErrConfigurationRequired) && !errors.Is(err, operatorauth.ErrAuthenticationRequired) {
+		return err
+	}
+	problem := machine.Classify(err)
+	problem.Resource = target + "/" + environment
+	if errors.Is(err, operatorauth.ErrConfigurationRequired) {
+		problem.Message = "operator authentication requires OIDC configuration for managed environments"
+	}
+	return problem
 }
 
 func resolveStoredOperatorAuthBoundary(target, environment string) (operatorauth.Config, bool, error) {
@@ -116,12 +129,9 @@ func resolveOperatorAuthBoundaryConfig(ctx context.Context, target, environment 
 		return envCfg, nil
 	}
 
-	if noInput(ctx) || assumeYes(ctx) {
-		return operatorauth.Config{}, operatorauth.ErrConfigurationRequired
-	}
 	interactive, ok := operatorauth.InteractiveFromContext(ctx)
-	if !ok || interactive.In == nil || !readerIsTerminal(interactive.In) {
-		return operatorauth.Config{}, usageError("operator authentication needs interactive setup but input is not a terminal", "Configure operator OIDC using explicit environment settings or re-run in an interactive terminal; BaseHarbor will not prompt on piped input.")
+	if noInput(ctx) || assumeYes(ctx) || !ok || interactive.In == nil || !readerIsTerminal(interactive.In) {
+		return operatorauth.Config{}, operatorauth.ErrConfigurationRequired
 	}
 
 	fmt.Fprintf(interactive.Out, "%s requires authenticated BaseHarbor operator access.\n", strings.ToUpper(environment))

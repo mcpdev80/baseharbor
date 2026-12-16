@@ -72,7 +72,7 @@ func envWizardCommand() *cli.Command {
 // envWizardShow is the `baha env show` handler. It is the read-only identity
 // report; it never allocates.
 func envWizardShow(ctx context.Context, args []string, out, errOut io.Writer) error {
-	filtered, _, err := parseReadOutputArgs(args, "env show")
+	filtered, format, err := parseReadOutputArgs(args, "env show")
 	if err != nil {
 		return err
 	}
@@ -92,9 +92,13 @@ func envWizardShow(ctx context.Context, args []string, out, errOut io.Writer) er
 	if err != nil {
 		return err
 	}
-	return writeJSON(out, envShowResult{
-		ContractVersion: machine.ContractVersion, Target: target.Name, EnvironmentID: record.Identity, EnvironmentName: record.Name,
-	})
+	if format == outputJSON {
+		return writeJSON(out, envShowResult{
+			ContractVersion: machine.ContractVersion, Target: target.Name, EnvironmentID: record.Identity, EnvironmentName: record.Name,
+		})
+	}
+	_, err = fmt.Fprintf(out, "Environment  %s\nID           %s\nTarget       %s\n", record.Name, record.Identity, target.Name)
+	return err
 }
 
 // envWizardNew is the `baha env new` handler.
