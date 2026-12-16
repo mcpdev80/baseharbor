@@ -6,12 +6,15 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,7 +32,11 @@ func TestLoginHeadlessCompletionViaCodeFile(t *testing.T) {
 	}
 
 	var issuer string
-	verifierCh := make(chan string, 1)
+	var issuedChallenge atomic.Pointer[string]
+	issuedCode, err := randomState()
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
@@ -50,20 +57,28 @@ func TestLoginHeadlessCompletionViaCodeFile(t *testing.T) {
 					"e":   "AQAB",
 				}},
 			})
+		case "/authorize":
+			query := r.URL.Query()
+			challenge := query.Get("code_challenge")
+			if query.Get("state") == "" || query.Get("code_challenge_method") != "S256" || challenge == "" {
+				http.Error(w, "missing fresh authorization challenge", http.StatusBadRequest)
+				return
+			}
+			issuedChallenge.Store(&challenge)
+			_, _ = io.WriteString(w, issuedCode)
 		case "/token":
 			if err := r.ParseForm(); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			if r.Form.Get("grant_type") != "authorization_code" || r.Form.Get("code") != "headless-code" {
-				http.Error(w, "unexpected authorization code exchange", http.StatusBadRequest)
+			digest := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+			challenge := issuedChallenge.Load()
+			if r.Form.Get("grant_type") != "authorization_code" || r.Form.Get("code") != issuedCode ||
+				challenge == nil || *challenge != base64.RawURLEncoding.EncodeToString(digest[:]) ||
+				!issuedChallenge.CompareAndSwap(challenge, nil) {
+				http.Error(w, "authorization code is not valid for this PKCE challenge", http.StatusBadRequest)
 				return
 			}
-			if r.Form.Get("code_verifier") == "" {
-				http.Error(w, "missing PKCE verifier", http.StatusBadRequest)
-				return
-			}
-			verifierCh <- r.Form.Get("code_verifier")
 			now := time.Now()
 			idToken := signOperatorAuthIDToken(t, key, map[string]any{
 				"iss": issuer,
@@ -86,12 +101,7 @@ func TestLoginHeadlessCompletionViaCodeFile(t *testing.T) {
 	defer server.Close()
 	issuer = server.URL
 
-	// The headless session reads the authorization code from a file rather than
-	// completing the loopback callback.
 	authCodePath := filepath.Join(t.TempDir(), "auth-code.txt")
-	if err := os.WriteFile(authCodePath, []byte("headless-code\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	runtimeDir := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
@@ -116,8 +126,6 @@ func TestLoginHeadlessCompletionViaCodeFile(t *testing.T) {
 		resultCh <- err
 	}()
 
-	// The printed auth URL is what a non-browser operator pastes into the code
-	// file after completing the IdP flow.
 	var authURL string
 	deadline := time.Now().Add(5 * time.Second)
 	for authURL == "" && time.Now().Before(deadline) {
@@ -128,6 +136,11 @@ func TestLoginHeadlessCompletionViaCodeFile(t *testing.T) {
 			}
 		}
 		if authURL == "" {
+			select {
+			case err := <-resultCh:
+				t.Fatalf("login ended before publishing the authorization URL: %v", err)
+			default:
+			}
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
@@ -146,16 +159,25 @@ func TestLoginHeadlessCompletionViaCodeFile(t *testing.T) {
 	if query.Get("state") == "" {
 		t.Fatalf("headless authorization request missing state: %s", authURL)
 	}
+	response, err := server.Client().Get(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("authorize from the live URL: HTTP %d, %v", response.StatusCode, err)
+	}
+	if err := os.WriteFile(authCodePath, code, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := <-resultCh; err != nil {
 		t.Fatalf("headless operator OIDC login: %v", err)
 	}
 
-	verifier := <-verifierCh
-	challengeDigest := sha256.Sum256([]byte(verifier))
-	got := base64.RawURLEncoding.EncodeToString(challengeDigest[:])
-	if got != query.Get("code_challenge") {
-		t.Fatalf("headless PKCE verifier does not match challenge: got %q want %q", got, query.Get("code_challenge"))
+	if issuedChallenge.Load() != nil {
+		t.Fatal("the challenge-bound authorization code was not consumed")
 	}
 
 	session, err := LoadSession("local", "test")
@@ -164,5 +186,55 @@ func TestLoginHeadlessCompletionViaCodeFile(t *testing.T) {
 	}
 	if session.Subject != "headless-operator" {
 		t.Fatalf("headless session subject = %q", session.Subject)
+	}
+}
+
+func TestLoginHeadlessCodeFileRejectsInvalidInput(t *testing.T) {
+	const redirect = "http://127.0.0.1:18080/callback"
+	for _, value := range []string{
+		"expected-state",
+		redirect + "?state=wrong&code=valid-looking",
+		redirect + "?state=expected-state&state=duplicate&code=valid-looking",
+		"http://127.0.0.1:18081/callback?state=expected-state&code=valid-looking",
+	} {
+		if _, err := parseAuthCode(value, redirect, "expected-state"); err == nil {
+			t.Errorf("unexpectedly accepted invalid input %q", value)
+		}
+	}
+	if got, err := parseAuthCode(redirect+"?state=expected-state&code=valid-looking", redirect, "expected-state"); err != nil || got != "valid-looking" {
+		t.Fatalf("matching callback = %q, %v", got, err)
+	}
+	file := filepath.Join(t.TempDir(), "code")
+	if err := os.WriteFile(file, []byte("valid-looking"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readAuthCodeFile(file); err == nil {
+		t.Fatal("accepted an authorization file readable by other users")
+	}
+	if err := os.Chmod(file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, file+"-symlink"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readAuthCodeFile(file + "-symlink"); err == nil {
+		t.Fatal("accepted a symlink as the authorization file")
+	}
+}
+
+func TestLoginHeadlessCodeFileCancellation(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "code")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := waitForOperatorAuthorization(ctx, nil, file, "", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled login = %v", err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), 125*time.Millisecond)
+	defer cancel()
+	if _, err := waitForOperatorAuthorization(ctx, nil, file, "", ""); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("empty-file login = %v", err)
 	}
 }

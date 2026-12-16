@@ -49,12 +49,17 @@ func TestGatewayVerificationUsesRecordedBindAndRealmPath(t *testing.T) {
 }
 
 func TestGatewayVerificationRetriesStalledAdminWithoutSkippingOtherRoutes(t *testing.T) {
-	var admin, health atomic.Int32
+	var admin, account, health atomic.Int32
 	var persistentlyStalled atomic.Bool
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/admin/dev/console/":
 			if admin.Add(1) == 1 || persistentlyStalled.Load() {
+				<-r.Context().Done()
+				return
+			}
+		case "/realms/dev/account/":
+			if account.Add(1) == 1 {
 				<-r.Context().Done()
 				return
 			}
@@ -76,6 +81,7 @@ func TestGatewayVerificationRetriesStalledAdminWithoutSkippingOtherRoutes(t *tes
 	port := server.Listener.Addr().(*net.TCPAddr).Port
 	if err := saveState(files.State, state{HostPort: port, Routes: []Route{
 		{Key: "identity/admin", Host: "example.com", PathPrefix: "/admin", LandingPath: "/admin/dev/console/"},
+		{Key: "identity/login", Host: "example.com", PathPrefix: "/realms", LandingPath: "/realms/dev/account/"},
 		{Key: "workload/ready", Host: "example.com", LandingPath: "/ready"},
 	}}); err != nil {
 		t.Fatal(err)
@@ -90,9 +96,9 @@ func TestGatewayVerificationRetriesStalledAdminWithoutSkippingOtherRoutes(t *tes
 	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
 	defer cancel()
 	err = Verify(ctx, target)
-	if err != nil || admin.Load() < 2 || health.Load() < 1 {
-		t.Fatalf("want two admin attempts and a verified workload route, got admin=%d workload=%d: %v",
-			admin.Load(), health.Load(), err)
+	if err != nil || admin.Load() < 2 || account.Load() < 2 || health.Load() != 1 {
+		t.Fatalf("want retried admin and account routes and one successful workload probe, got admin=%d account=%d workload=%d: %v",
+			admin.Load(), account.Load(), health.Load(), err)
 	}
 	persistentlyStalled.Store(true)
 	health.Store(0)

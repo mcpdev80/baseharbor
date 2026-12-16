@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -203,6 +204,9 @@ func printInspectionSummary(out io.Writer, result repositoryinspect.Result) {
 	}
 	fmt.Fprintln(out, "\nCapabilities:")
 	for _, finding := range result.Findings {
+		if inspectionDefaultAlias(finding, result) {
+			continue
+		}
 		label := inspectionFindingLabel(finding)
 		detail := string(finding.Confidence)
 		if finding.Protocol != "" {
@@ -220,6 +224,40 @@ func printInspectionSummary(out io.Writer, result repositoryinspect.Result) {
 		}
 		fmt.Fprintf(out, "  %-18s %s\n", label, detail)
 	}
+}
+
+// Keep the observed name in the plain summary when the manifest's default
+// already reconciles to one detected instance. The raw findings retain both.
+func inspectionDefaultAlias(finding repositoryinspect.Finding, result repositoryinspect.Result) bool {
+	if finding.Name != "default" || len(finding.Evidence) == 0 {
+		return false
+	}
+	for _, evidence := range finding.Evidence {
+		if evidence.Kind != repositoryinspect.EvidenceManifest {
+			return false
+		}
+	}
+	for _, item := range result.Reconciliation {
+		if item.State != repositoryinspect.ReconciliationSatisfied || item.Confidence != repositoryinspect.ConfidenceDetected ||
+			item.Capability != finding.Capability || item.Name != finding.Name || item.Direction != finding.Direction {
+			continue
+		}
+		detected := 0
+		for _, candidate := range result.Findings {
+			if candidate.Capability != item.Capability || candidate.Name == "" || candidate.Name == finding.Name ||
+				candidate.Confidence != repositoryinspect.ConfidenceDetected {
+				continue
+			}
+			for _, evidence := range candidate.Evidence {
+				if slices.Contains(item.Evidence, evidence) {
+					detected++
+					break
+				}
+			}
+		}
+		return detected == 1
+	}
+	return false
 }
 
 func inspectionFindingLabel(finding repositoryinspect.Finding) string {
