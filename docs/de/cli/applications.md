@@ -162,6 +162,9 @@ Compose-Portangaben mit Variablen bleiben bei der Inspektion unaufgelöst. Die A
 
 Compose, Repository-Quadlet und Raw Kubernetes YAML werden über denselben Source-Vertrag erkannt. Das garantiert nicht ihre Runtime-Ausführung. Mehrdeutige Quellen werden nicht stillschweigend ausgewählt. `--quick` scheitert sicher, wenn keine deterministische Wahl möglich ist.
 
+Starte die Inspektion im Projektverzeichnis oder gib es als Pfad an. Fehlende
+Leserechte meldet die Inspektion mit dem relativen Pfad im Repository.
+
 Explizite Source-/Komponentenwahl, wenn im Repository tatsächlich vorhanden:
 
 ```bash

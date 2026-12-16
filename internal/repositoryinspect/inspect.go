@@ -62,19 +62,9 @@ func Inspect(ctx context.Context, root string) (Result, error) {
 }
 
 func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
-	if root == "" {
-		root = "."
-	}
-	absRoot, err := filepath.Abs(root)
+	absRoot, err := resolveInspectionRoot(root)
 	if err != nil {
-		return Result{}, fmt.Errorf("resolve inspection root: %w", err)
-	}
-	info, err := os.Stat(absRoot)
-	if err != nil {
-		return Result{}, fmt.Errorf("inspect repository root: %w", err)
-	}
-	if !info.IsDir() {
-		return Result{}, fmt.Errorf("inspection root %s is not a directory", absRoot)
+		return Result{}, err
 	}
 
 	snapshot, artifacts, err := collectSnapshot(ctx, absRoot)
@@ -293,6 +283,36 @@ func (d composeYAMLDiagnostic) Error() string {
 
 func (d composeYAMLDiagnostic) Unwrap() error { return d.cause }
 
+func resolveInspectionRoot(root string) (string, error) {
+	if root == "" {
+		root = "."
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve inspection root: %w", err)
+	}
+	info, err := os.Stat(absRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return "", repositoryReadError(absRoot, err)
+		}
+		return "", fmt.Errorf("inspect repository root: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("inspection root %s is not a directory", absRoot)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if homeInfo, err := os.Stat(home); err == nil && os.SameFile(info, homeInfo) {
+			problem := machine.NewError(machine.ErrorValidationFailed,
+				"The home directory is too broad for repository inspection.",
+				"Run 'baha app setup inspect PATH' with the project directory, or change to that directory before running 'baha app setup init --quick'.", false)
+			problem.CauseCode = "inspection_root_too_broad"
+			return "", problem
+		}
+	}
+	return absRoot, nil
+}
+
 func snapshotForSelectedWorkloadSource(snapshot Snapshot, selected *WorkloadSourceCandidate) Snapshot {
 	filtered := Snapshot{Root: snapshot.Root, Files: make(map[string][]byte, len(snapshot.Files))}
 	selectedCompose := ""
@@ -389,6 +409,9 @@ func collectSnapshot(ctx context.Context, root string) (Snapshot, []Artifact, er
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return Snapshot{}, nil, err
 		}
+		if errors.Is(err, os.ErrPermission) {
+			return Snapshot{}, nil, repositoryReadError(root, err)
+		}
 		return Snapshot{}, nil, fmt.Errorf("inspect repository: %w", err)
 	}
 	sort.Slice(artifacts, func(i, j int) bool {
@@ -398,6 +421,23 @@ func collectSnapshot(ctx context.Context, root string) (Snapshot, []Artifact, er
 		return artifacts[i].Path < artifacts[j].Path
 	})
 	return snapshot, artifacts, nil
+}
+
+func repositoryReadError(root string, err error) error {
+	resource := "."
+	var pathError *os.PathError
+	if errors.As(err, &pathError) {
+		if relative, relErr := filepath.Rel(root, pathError.Path); relErr == nil && filepath.IsLocal(relative) {
+			resource = filepath.ToSlash(relative)
+		}
+	}
+	problem := machine.NewError(machine.ErrorValidationFailed,
+		fmt.Sprintf("Repository inspection could not read %q.", resource),
+		"Check read and directory access in the selected project, or inspect a narrower project directory.", false)
+	problem.CauseCode = "repository_path_unreadable"
+	problem.Resource = resource
+	problem.Cause = err
+	return problem
 }
 
 func classifyFile(rel string) (string, bool) {
