@@ -257,6 +257,41 @@ func TestRenderComposeProjectQuadletsLeavesRegistryImagePullable(t *testing.T) {
 	}
 }
 
+func TestRenderComposeProjectQuadletsResolvesDockerfileAgainstBuildContext(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	context := filepath.Join(root, "backend")
+	absolute := filepath.Join(root, "custom.Containerfile")
+	if err := os.WriteFile(compose, []byte(`services:
+  default-file:
+    build: ./backend
+  nested-file:
+    build:
+      context: ./backend
+      dockerfile: definitions/Containerfile
+  absolute-file:
+    build:
+      context: ./backend
+      dockerfile: `+absolute+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := RenderComposeProjectQuadlets(compose, "", "build-path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for service, want := range map[string]string{
+		"default-file":  filepath.Join(context, "Dockerfile"),
+		"nested-file":   filepath.Join(context, "definitions", "Containerfile"),
+		"absolute-file": absolute,
+	} {
+		unit := got.Files["build-path-"+service+".build"]
+		if !strings.Contains(unit, "File="+systemdEscapeValue(want)+"\n") {
+			t.Errorf("%s did not use its build context for the Dockerfile:\n%s", service, unit)
+		}
+	}
+}
+
 func TestRenderComposeProjectQuadletsPreservesPodmanStorageEnvironment(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "/tmp/baseharbor-xdg-config")
 	t.Setenv("XDG_DATA_HOME", "/tmp/baseharbor-xdg-data")

@@ -268,8 +268,11 @@ class ReleaseCheckPlanTests(unittest.TestCase):
                     for unreviewed in ((b'other-base', current), (previous, b'other-candidate')):
                         with patch.object(plan, 'git', side_effect=unreviewed):
                             overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
-                        with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
-                            self.affected(demo_paths=[path], demo_overrides=overrides)
+                        if path == fixture:
+                            self.assertEqual(gates, self.affected(demo_paths=[path], demo_overrides=overrides))
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
+                                self.affected(demo_paths=[path], demo_overrides=overrides)
 
         historical = reviewed[wrapper][0]
         blobs = [historical['from_blob'].encode(), historical['to_blob'].encode()]
@@ -279,6 +282,45 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         with patch.object(plan, 'git', side_effect=blobs):
             with self.assertRaisesRegex(ValueError, 'ambiguous reviewed transition'):
                 plan.reviewed_transitions([wrapper], 'old', 'new', {wrapper: [historical, historical]})
+
+    def test_demo_terminal_cleanup_status_routes_without_blob_bindings(self):
+        path = 'scripts/acceptance.sh'
+        original = b'''cleanup() {
+  skip_full_destroy_cleanup=0
+  if [ "$status" -eq 0 ] \\
+    && [ "${last_gate_activity:-}" = "${last_executed_gate:-}" ] \\
+    && [ "${last_executed_gate_status:-}" = "PASS" ] \\
+    && [ "${gate_failure_seen:-0}" -eq 0 ] \\
+    && [ ! -e "$state_root" ]; then
+    skip_full_destroy_cleanup=1
+  fi
+}
+trap cleanup EXIT
+'''
+        status = b'''  terminal_cleanup_eligible=0
+  if [ "$status" -eq 0 ] && [ "${gate_failure_seen:-0}" -eq 0 ]; then
+    terminal_cleanup_eligible=1
+  elif [ "$status" -eq 1 ] && [ "${gate_failure_seen:-0}" -eq 1 ] \\
+    && [ "${last_executed_gate:-}" = "full-destroy" ]; then
+    terminal_cleanup_eligible=1
+  fi
+  if [ "$terminal_cleanup_eligible" -eq 1 ] \\
+'''
+        candidate = original.replace(b'  if [ "$status" -eq 0 ] \\\n', status).replace(
+            b'    && [ "${gate_failure_seen:-0}" -eq 0 ] \\\n', b'')
+        with patch.object(plan, 'git', side_effect=[original, candidate]):
+            overrides = plan.demo_terminal_cleanup_route([path], 'old', 'new', None)
+        self.assertEqual(set(plan.DEMO_CLEANUP_GATES), set(self.affected(demo_paths=[path], demo_overrides=overrides)))
+        for unsafe in (
+            candidate.replace(b'&& [ ! -e "$state_root" ]', b'&& [ true ]'),
+            candidate.replace(b'terminal_cleanup_eligible=0', b'source other-script'),
+            candidate + b'echo later-change\n',
+        ):
+            with self.subTest(unsafe=unsafe), patch.object(plan, 'git', side_effect=[original, unsafe]):
+                overrides = plan.demo_terminal_cleanup_route([path], 'old', 'new', None)
+                self.assertEqual({}, overrides)
+                with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
+                    self.affected(demo_paths=[path], demo_overrides=overrides)
 
     def test_ci_sources_do_not_select_duplicate_runtime_gate(self):
         self.assertNotIn('atomic/static/ci-fast-check',
