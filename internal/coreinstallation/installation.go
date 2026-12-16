@@ -38,23 +38,26 @@ func (r MachineRole) Defaults() Defaults {
 }
 
 type State struct {
-	Version        string          `json:"version"`
-	ID             string          `json:"installation_id"`
-	Owner          string          `json:"owner"`
-	Spec           Spec            `json:"spec"`
-	Defaults       Defaults        `json:"defaults"`
-	Placement      string          `json:"placement"`
-	Phase          string          `json:"phase"`
-	Ready          bool            `json:"ready"`
-	Capabilities   map[string]bool `json:"capabilities"`
-	IdentityIssuer string          `json:"identity_issuer,omitempty"`
+	Version               string          `json:"version"`
+	ID                    string          `json:"installation_id"`
+	Owner                 string          `json:"owner"`
+	Spec                  Spec            `json:"spec"`
+	Defaults              Defaults        `json:"defaults"`
+	Placement             string          `json:"placement"`
+	Phase                 string          `json:"phase"`
+	Ready                 bool            `json:"ready"`
+	LocalBootstrapPending bool            `json:"local_bootstrap_pending,omitempty"`
+	Capabilities          map[string]bool `json:"capabilities"`
+	IdentityIssuer        string          `json:"identity_issuer,omitempty"`
 }
 type Steps struct {
-	Preflight func(context.Context, State) error
-	SQL       func(context.Context, State) error
-	Secrets   func(context.Context, State) error
-	Identity  func(context.Context, State) (string, error)
-	Verify    func(context.Context, State) error
+	// LocalBootstrap is set only by the explicit, locally authorized CLI path.
+	LocalBootstrap bool
+	Preflight      func(context.Context, State) error
+	SQL            func(context.Context, State) error
+	Secrets        func(context.Context, State) error
+	Identity       func(context.Context, State) (string, error)
+	Verify         func(context.Context, State) error
 }
 
 func validate(spec Spec) error {
@@ -91,7 +94,7 @@ func Load(root string) (State, error) {
 			return State{}, errors.New("Core state lacks a mandatory capability")
 		}
 	}
-	if state.Ready && state.Phase != "ready" {
+	if state.Ready && (state.Phase != "ready" || state.LocalBootstrapPending) {
 		return State{}, errors.New("Core readiness state is inconsistent")
 	}
 	if state.Capabilities["identity"] {
@@ -161,6 +164,9 @@ func Run(ctx context.Context, root string, spec Spec, steps Steps) (State, error
 	}
 	defer unlock()
 	state, err := Load(root)
+	if steps.LocalBootstrap && err == nil && (state.Ready || !state.LocalBootstrapPending) {
+		return state, errors.New("existing Core requires authenticated operator access")
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		// Existing pre-freeze runtime state cannot be silently reinterpreted/adopted.
 		for _, name := range []string{"compose.yaml", "runtime.env", "topology.json"} {
@@ -175,6 +181,7 @@ func Run(ctx context.Context, root string, spec Spec, steps Steps) (State, error
 			return State{}, e
 		}
 		state = State{Version: "baseharbor.core-installation/v1", ID: id, Owner: "baseharbor", Spec: spec, Defaults: spec.MachineRole.Defaults(), Placement: "shared", Phase: "preflight", Capabilities: map[string]bool{"sql": false, "secrets": false, "identity": false}}
+		state.LocalBootstrapPending = steps.LocalBootstrap
 	} else if err != nil {
 		return State{}, err
 	}
@@ -223,5 +230,6 @@ func Run(ctx context.Context, root string, spec Spec, steps Steps) (State, error
 	}
 	state.Phase = "ready"
 	state.Ready = true
+	state.LocalBootstrapPending = false
 	return state, save(root, state)
 }
