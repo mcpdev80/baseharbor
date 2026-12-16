@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Support explicit managed Keycloak setup on a host without a browser and wait for the callback file from the live PKCE challenge.
 - Show a reconciled default capability once in plain repository inspection and retain ambiguous or distinct instances.
 - Bound development gateway requests and retry the routes that have yet to pass verification.
+- Authenticate the Prometheus browser route over mutual TLS and retain the management login. Report optional Perses alert evaluation independently of application readiness.
 
 ## [0.4.28]
 
