@@ -45,7 +45,10 @@ func inspectApplicationScopeOwnership(ctx context.Context, executor Executor, fi
 	if err != nil {
 		return false, false, err
 	}
+	return verifyApplicationScopeOwnership(ctx, executor, files, managerToken, identity, allowMissing)
+}
 
+func verifyApplicationScopeOwnership(ctx context.Context, executor Executor, files bhruntime.Files, managerToken string, identity ApplicationIdentity, allowMissing bool) (bool, bool, error) {
 	roleName := applicationRoleName(identity)
 	out, err := execWithToken(ctx, executor, files, managerToken, fmt.Sprintf(`exec bao read -format=json auth/approle/role/%s`, roleName))
 	rolePresent := err == nil
