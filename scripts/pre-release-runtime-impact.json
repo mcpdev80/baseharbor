@@ -662,6 +662,19 @@
     },
     {
       "paths": [
+        "cmd/baha/application_metrics_gateway_retirement.go",
+        "internal/devgateway/gateway_projection.go",
+        "internal/devgateway/render.go"
+      ],
+      "gates": [
+        "atomic/docker/lifecycle",
+        "atomic/docker/observability",
+        "atomic/podman/lifecycle",
+        "atomic/podman/observability"
+      ]
+    },
+    {
+      "paths": [
         "cmd/baha/app_dev_routing.go",
         "cmd/baha/connectivity.go",
         "internal/devgateway/gateway_bind.go",
