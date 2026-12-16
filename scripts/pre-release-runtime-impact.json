@@ -38,10 +38,6 @@
   ],
   "core": {
     "cmd/baha/onboarding_import_command.go": ["atomic/docker/team-authority", "atomic/podman/team-authority"],
-    "cmd/baha/mcp.go": [
-      "atomic/static/mcp", "atomic/docker/guided", "atomic/podman/guided",
-      "integration/docker/coreless-lifecycle", "integration/podman/coreless-lifecycle"
-    ],
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/app_machine_adapters_test.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/ci_integration_operator_enabled.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
