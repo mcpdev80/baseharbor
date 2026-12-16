@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/machine"
@@ -56,5 +57,36 @@ func TestMissingOperatorConfigurationKeepsExitAndRemediationAcrossInputModes(t *
 				t.Errorf("%v: missing configuration guidance in human output %q", args, plain.String())
 			}
 		}
+	}
+}
+
+func TestInstallationDestroyJSONDoesNotStartInteractiveOperatorLogin(t *testing.T) {
+	clearTargetCreateOperatorAuthEnvironment(t)
+	target := configureIsolatedTestTarget(t)
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("BASEHARBOR_NO_BROWSER", "1")
+	t.Chdir(t.TempDir())
+
+	issuer := startManagedOperatorOIDCServer(t, "editor")
+	t.Setenv("BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE", "")
+	if err := persistOperatorAuthBoundary(target.Name, "dev", operatorauth.Config{
+		Provider: "external-oidc", Issuer: issuer, ClientID: "baseharbor-cli",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var out, diagnostics bytes.Buffer
+	err := runWithIO(ctx, []string{"platform", "destroy", "--yes", "--json"}, &out, &diagnostics)
+	if !errors.Is(err, operatorauth.ErrAuthenticationRequired) ||
+		machine.Classify(err).CauseCode != "operator_authentication_required" {
+		t.Fatalf("destroy error = %v, want structured missing-session error", err)
+	}
+	if strings.Contains(out.String()+diagnostics.String(), "authorization URL:") {
+		t.Fatal("JSON destroy started an interactive operator login")
+	}
+	if _, found, err := resolveStoredOperatorAuthBoundary(target.Name, "dev"); err != nil || !found {
+		t.Fatalf("target auth configuration was changed by denied destroy: found=%t err=%v", found, err)
 	}
 }

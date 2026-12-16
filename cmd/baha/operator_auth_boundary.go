@@ -76,6 +76,9 @@ func ensureOperatorAuthForBoundary(ctx context.Context, target, environment stri
 	if err != nil {
 		return operatorBoundaryError(err, target, environment)
 	}
+	if noInput(ctx) {
+		ctx = operatorauth.WithInteractive(ctx, nil, nil, nil)
+	}
 	_, err = operatorauth.Ensure(ctx, target, environment, cfg)
 	if err != nil {
 		return operatorBoundaryError(err, target, environment)
