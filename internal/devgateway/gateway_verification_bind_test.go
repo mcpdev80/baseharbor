@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,6 +46,27 @@ func TestGatewayVerificationUsesRecordedBindAndRealmPath(t *testing.T) {
 	}
 	if !called {
 		t.Fatal("recorded LAN binding was not reached")
+	}
+}
+
+func TestGatewayVerificationRejectsMisdirectedRequests(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusMisdirectedRequest)
+	}))
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	_, raw, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = verifyRoute(t.Context(), roots, Route{Host: "example.com"}, port)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 421") {
+		t.Fatalf("misdirected request must fail route verification, got %v", err)
 	}
 }
 
