@@ -132,24 +132,25 @@ func ResolveTrustFile(opts TrustOptions) ([]byte, string, error) {
 
 // discoveryClient returns an *http.Client whose TLS roots include the resolved
 // managed CA on top of the system trust pool. When no explicit CA is
-// configured (no --ca flag and no BASEHARBOR_OPERATOR_OIDC_CA_FILE env) it
-// returns (nil, nil) so the caller keeps the default transport / any client
-// already injected via context. When an explicit CA is configured but cannot
-// be read or is not a certificate, it returns ErrNoOperatorTrust so the caller
-// can attach a precise remedy. The system trust pool is never replaced
-// (additive only).
+// configured, managed Keycloak uses its protected bootstrap CA and external
+// OIDC keeps the caller's existing transport. The system trust pool is never
+// replaced (additive only).
 func discoveryClient(ctx context.Context, cfg Config, opts TrustOptions) (*http.Client, error) {
 	explicit := strings.TrimSpace(opts.ExplicitCaFile)
 	env := strings.TrimSpace(os.Getenv(EnvTrustFile))
-	if explicit == "" && env == "" {
-		// No explicit trust override: preserve the default system-trust
-		// transport (or a client the caller injected through the context).
+	if explicit == "" && env == "" && cfg.Provider != "managed-keycloak" {
 		return nil, nil
 	}
 
 	candidate := explicit
 	if candidate == "" {
 		candidate = env
+	}
+	if candidate == "" {
+		candidate = DefaultTrustPath()
+		if candidate == "" {
+			return nil, ErrNoOperatorTrust
+		}
 	}
 	data, err := os.ReadFile(candidate)
 	if err != nil {

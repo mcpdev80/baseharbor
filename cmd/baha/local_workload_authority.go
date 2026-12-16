@@ -146,18 +146,16 @@ func verifiedLocalWorkloadAuthorityWithRuntime(ctx context.Context, target, envi
 	if !ok {
 		return nil, false, nil
 	}
-	environmentID, err := deployment.EnvironmentID(target, environment)
-	if err != nil {
-		return nil, false, err
-	}
 	applicationID, _ := ctx.Value(localApplicationIDKey{}).(string)
 	if applicationID == "" {
 		// Observation callers can report the runtime check but cannot issue a
 		// grant without a canonical application UID.
 		return nil, true, nil
 	}
-	grant, err := operatorauth.CheckLocalRuntimeGrant(operationContract, environmentID, applicationID, func() error {
+	grant, err := operatorauth.CheckLocalRuntimeGrantWithEnvironment(operationContract, applicationID, func() error {
 		return verifyLocalRuntimeBinding(ctx, selected, provider)
+	}, func() (string, error) {
+		return deployment.EnvironmentID(target, environment)
 	})
 	if err != nil {
 		return nil, false, localRuntimeAuthorityUnavailable(err)
