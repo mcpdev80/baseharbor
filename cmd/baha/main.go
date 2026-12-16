@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -119,12 +120,19 @@ func interruptibleProcessContext() (context.Context, func()) {
 }
 
 func defaultRuntimeImage(buildVersion string) string {
-	versionTag := strings.TrimSpace(strings.TrimPrefix(buildVersion, "v"))
+	versionTag := strings.TrimPrefix(strings.TrimSpace(buildVersion), "v")
+	if versionTag != "" && (!runtimeImageTag.MatchString(versionTag) || unstampedRuntimeDevelopment.MatchString(versionTag)) {
+		return ""
+	}
 	if versionTag == "" || versionTag == "dev" || strings.HasPrefix(versionTag, "dev-") || strings.Contains(versionTag, "dirty") {
 		versionTag = "edge"
 	}
 	return "ghcr.io/mcpdev80/baseharbor-runtime:" + versionTag
 }
+
+var runtimeImageTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+
+var unstampedRuntimeDevelopment = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?-(?:dev|hf[0-9]+)$`)
 
 func run(args []string) error {
 	return runWithIO(context.Background(), args, os.Stdout, os.Stderr)
