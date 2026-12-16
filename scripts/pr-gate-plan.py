@@ -38,6 +38,13 @@ PRODUCT_REFERENCE_DOCS = frozenset({
     'docs/reference/runtime-resource-api.md',
     'docs/de/reference/runtime-resource-api.md',
 })
+# These two explicitly reviewed prose guides require the complete existing
+# documentation check set, not a second runtime owner. Product source changes
+# in the same candidate keep their independently selected runtime gates.
+PRODUCT_GUIDE_DOCS = frozenset({
+    'docs/how-to/environments.md',
+    'docs/de/how-to/environments.md',
+})
 RUNTIME_RESOURCE_OPENAPI = 'spec/runtime-api/v1/openapi.yaml'
 
 
@@ -3239,7 +3246,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         )
                     validation_ids = {check['id'] for check in result['required_validation_checks']}
                     doc_check_ids = {check['id'] for check in DOC_CHECKS}
-                    qualified_reference_docs = PRODUCT_REFERENCE_DOCS
+                    qualified_reference_docs = PRODUCT_REFERENCE_DOCS | PRODUCT_GUIDE_DOCS
                     if unified_cli_patch:
                         qualified_reference_docs |= UNIFIED_CLI_REFERENCE_DOCS
                     if remote_attachment_patch:
