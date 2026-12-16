@@ -3108,6 +3108,12 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
                 self.assertIn('openbao-package-tests', [c['id'] for c in planned['required_validation_checks']])
                 self.assertIsNone(checks(value, repo='other/repo'))
                 self.assertIsNone(checks(value, branch='main'))
+                hotfix = 'release/v0.4.28.1'
+                self.assertIsNone(checks(value, branch=hotfix))
+                with patch.object(planner, 'HF12_OPENBAO_PROBE_HEAD', reviewed):
+                    self.assertEqual(planner.CODE_CHECKS + planner.OPENBAO_CHECKS,
+                                     checks(value, branch=hotfix))
+                    self.assertIsNone(checks(value, branch='release/v0.4.28'))
                 for key, changed in (('integration_sha', None), ('merge_base_sha', 'f' * 40),
                                      ('changes', value['changes'][:1])):
                     forged = copy.deepcopy(value)
