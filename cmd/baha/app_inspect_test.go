@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/cli"
 	repositoryinspect "github.com/mcpdev80/baseharbor/internal/repositoryinspect"
 )
 
@@ -58,9 +59,18 @@ func TestAppInspectJSONUsesSharedResult(t *testing.T) {
 }
 
 func TestAppInspectRejectsUnknownOptions(t *testing.T) {
-	err := appInspectCommand().Run(context.Background(), []string{"--write"}, &bytes.Buffer{}, &bytes.Buffer{})
-	if err == nil {
-		t.Fatal("expected usage error")
+	for _, tt := range []struct {
+		args []string
+		flag string
+	}{
+		{args: []string{"--write"}, flag: "--write"},
+		{args: []string{".", "--workload-source", "compose:compose.yaml"}, flag: "--workload-source"},
+	} {
+		var out, diagnostics bytes.Buffer
+		err := runWithIO(t.Context(), append([]string{"app", "setup", "inspect"}, tt.args...), &out, &diagnostics)
+		if cli.ExitCode(err) != 2 || !strings.Contains(err.Error(), "unknown option "+tt.flag) || out.Len() != 0 {
+			t.Fatalf("%v: stdout %q, error %v", tt.args, out.String(), err)
+		}
 	}
 }
 
@@ -72,6 +82,63 @@ func mustWriteInspectTestFile(t *testing.T, root, rel, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAppInspectGuidesExplicitWorkloadSelection(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "demo")
+	mustWriteInspectTestFile(t, root, "compose.yaml", "services:\n  api:\n    image: nginx:alpine\n")
+	mustWriteInspectTestFile(t, root, "docker-compose.yml", "services:\n  worker:\n    image: nginx:alpine\n")
+	t.Chdir(root)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	for _, name := range []string{"BASEHARBOR_TARGET", "BASEHARBOR_ENVIRONMENT"} {
+		t.Setenv(name, "")
+	}
+	var human, rawJSON, diagnostics bytes.Buffer
+	if err := runWithIO(t.Context(), []string{"app", "setup", "inspect", ".", "--plain"}, &human, &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"compose.yaml", "docker-compose.yml"} {
+		want := "baha app setup init --workload-source 'compose:" + path + "'"
+		if !strings.Contains(human.String(), want) {
+			t.Errorf("missing selection command %q in %s", want, human.String())
+		}
+	}
+	if err := runWithIO(t.Context(), []string{"app", "setup", "inspect", ".", "-o", "json"}, &rawJSON, &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	var result repositoryinspect.Result
+	if err := json.Unmarshal(rawJSON.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.WorkloadSourceResolution.State != repositoryinspect.WorkloadSourceResolutionAmbiguous ||
+		result.SelectedWorkloadSource != nil || len(result.WorkloadSourceCandidates) != 2 {
+		t.Fatalf("JSON lost the ambiguity: %+v", result.WorkloadSourceResolution)
+	}
+	for _, name := range []string{"baseharbor.yaml", repositoryinspect.RepositoryMetadataName} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Fatalf("inspect changed %s: %v", name, err)
+		}
+	}
+
+	ctx := testOperatorContext(t.Context())
+	for _, bad := range []string{"compose:missing.yml", "compose:../foreign.yml"} {
+		err := runWithIO(ctx, []string{"app", "setup", "init", "--workload-source", bad}, &bytes.Buffer{}, &diagnostics)
+		if err == nil || !strings.Contains(err.Error(), "was not detected") {
+			t.Fatalf("invalid source %q returned %v", bad, err)
+		}
+	}
+	if err := runWithIO(ctx, []string{"app", "setup", "init", "--workload-source", "compose:docker-compose.yml"}, &bytes.Buffer{}, &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(repositoryinspect.RepositoryMetadataName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := repositoryinspect.ParseRepositoryMetadata(data)
+	if err != nil || metadata.WorkloadSource.Path != "docker-compose.yml" {
+		t.Fatalf("init saved metadata %+v, error %v", metadata, err)
 	}
 }
 
