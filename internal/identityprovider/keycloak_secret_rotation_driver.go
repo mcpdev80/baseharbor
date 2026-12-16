@@ -37,7 +37,7 @@ func (d *KeycloakDriver) RotateClientSecret(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := admin.ensureClientSecretRotationPolicy(ctx, d.realm); err != nil {
+	if err := admin.ensureClientSecretRotationPolicy(ctx, d.realm, keycloakOwnership(d.app)); err != nil {
 		return err
 	}
 	clientUUID, err := admin.resolveClientUUID(ctx, d.realm, d.clientID)
