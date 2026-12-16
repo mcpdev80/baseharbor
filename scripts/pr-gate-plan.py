@@ -922,22 +922,30 @@ DEMO_SOURCE_PIN_VALIDATION = [
 def openbao_retry_checks(diff, repository='.', context_repository=None,
                          context_target_branch=None):
     branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
-    if branch == 'release/v0.4.28.1' and verified_modified_source_scope(
-            diff, OPENBAO_RETRY_FILES, repository, context_repository, require_all=True):
-        return CODE_CHECKS + OPENBAO_CHECKS
     if branch == 'develop' and exact_frozen_source_scope(
             diff, OPENBAO_RETRY_HEAD, OPENBAO_RETRY_FILES, repository, context_repository):
         return CODE_CHECKS + OPENBAO_CHECKS
     return None
 
 
-def hf04_port_evidence_checks(diff, repository, context_repository, context_target_branch):
+def hotfix_scoped_product_checks(diff, repository, context_repository, context_target_branch):
     branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
     if branch != 'release/v0.4.28.1':
         return None
-    if verified_modified_source_scope(
-            diff, HOTFIX_PORT_EVIDENCE_FILES, repository, context_repository):
-        return INSPECT_CHECKS + CLI_PACKAGE_CHECKS + DOC_CHECKS
+    valid, _ = validated_diff(diff)
+    if not valid or any(row.get('status') != 'modified' for row in diff['changes']):
+        return None
+    changed = {row['path'] for row in diff['changes']}
+    scope = set()
+    checks = []
+    if changed.intersection(HOTFIX_PORT_EVIDENCE_FILES):
+        scope.update(HOTFIX_PORT_EVIDENCE_FILES)
+        checks.extend(INSPECT_CHECKS + CLI_PACKAGE_CHECKS + DOC_CHECKS)
+    if OPENBAO_RETRY_FILES.keys() <= changed:
+        scope.update(OPENBAO_RETRY_FILES)
+        checks.extend(CODE_CHECKS + OPENBAO_CHECKS)
+    if checks and verified_modified_source_scope(diff, scope, repository, context_repository):
+        return checks
     return None
 
 
@@ -1352,7 +1360,7 @@ def targeted_plan(diff, requirements, mapping, repository='.',
     if not unresolved:
         binding_checks = (
             openbao_retry_checks(diff, repository, context_repository, context_target_branch) or
-            hf04_port_evidence_checks(diff, repository, context_repository, context_target_branch)
+            hotfix_scoped_product_checks(diff, repository, context_repository, context_target_branch)
         )
     if binding_checks:
         require(binding_checks)
@@ -1378,8 +1386,13 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             and path.endswith('.demo-ref') else None
         if tag is not None and tag in requirements.get('releases', []):
             area = 'release-demo-source-pin'
-            require(DEMO_SOURCE_PIN_VALIDATION)
-            if len(paths) != 1 or path_status.get(path) != 'modified':
+            require([dict(DEMO_SOURCE_PIN_VALIDATION[0], release=tag)])
+            branch = (os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None
+                      else context_target_branch)
+            hotfix_pin = (tag == release and path_status.get(path) == 'added'
+                          and set(paths) <= _coverage_module().hotfix_release_metadata_paths(
+                              tag, branch, requirements))
+            if not hotfix_pin and (len(paths) != 1 or path_status.get(path) != 'modified'):
                 unresolved.append(
                     '{} Demo source pin must be a standalone modified file'.format(tag))
         elif re.fullmatch(r'docs/releases/v0\.4\.(?:23|24|25|26)\.consumer-pins\.json', path):

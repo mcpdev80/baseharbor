@@ -3098,6 +3098,8 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
                 integration = git('commit-tree', tree, '-p', base, '-p', head, '-m', 'integration')
                 return resolver.resolve_pr_diff(root, base, head, integration)
             def checks(value, repo='mcpdev80/baseharbor', branch='develop'):
+                if branch == 'release/v0.4.28.1':
+                    return planner.hotfix_scoped_product_checks(value, root, repo, branch)
                 return planner.openbao_retry_checks(value, root, repo, branch)
             with patch.object(planner, 'OPENBAO_RETRY_HEAD', reviewed):
                 value = actual(target, reviewed)
@@ -3146,6 +3148,12 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
 
 
 class HotfixPortEvidenceRouteTests(unittest.TestCase):
+    def test_scoped_product_checks_leave_renames_to_the_normal_classifier(self):
+        source = 'internal/repositoryinspect/compose_analysis.go'
+        changes = [{'status': 'renamed', 'old_path': source, 'new_path': source + '.old'}]
+        self.assertIsNone(planner.hotfix_scoped_product_checks(
+            diff(changes), ROOT, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+
     def test_hotfix_port_evidence_keeps_package_consumer_and_docs_checks(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -3153,6 +3161,11 @@ class HotfixPortEvidenceRouteTests(unittest.TestCase):
             source = root / 'internal/repositoryinspect/compose_analysis.go'
             source.parent.mkdir(parents=True)
             source.write_text('base\n')
+            openbao = root / 'internal/openbao/bootstrap.go'
+            openbao.parent.mkdir()
+            openbao_test = openbao.with_name('bootstrap_test.go')
+            for path in (openbao, openbao_test):
+                path.write_text('base\n')
             git_add_commit(root)
             base = git_rev_parse(root, 'HEAD')
             source.write_text('candidate\n')
@@ -3165,23 +3178,61 @@ class HotfixPortEvidenceRouteTests(unittest.TestCase):
             spec.loader.exec_module(resolver)
             source_diff = resolver.resolve_pr_diff(root, base, head, integration)
             expected = planner.INSPECT_CHECKS + planner.CLI_PACKAGE_CHECKS + planner.DOC_CHECKS
-            self.assertEqual(expected, planner.hf04_port_evidence_checks(
+            self.assertEqual(expected, planner.hotfix_scoped_product_checks(
                 source_diff, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
-            self.assertIsNone(planner.hf04_port_evidence_checks(
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
                 source_diff, root, 'mcpdev80/baseharbor', 'develop'))
-            self.assertIsNone(planner.hf04_port_evidence_checks(
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
                 source_diff, root, 'other/repository', 'release/v0.4.28.1'))
             forged = dict(source_diff, integration_sha='f' * 40)
-            self.assertIsNone(planner.hf04_port_evidence_checks(
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
                 forged, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+            for path in (openbao, openbao_test):
+                path.write_text('candidate\n')
+                subprocess.run(['git', '-C', str(root), 'commit', '-qam', f'edit {path.name}'],
+                               check=True, capture_output=True)
+                head = git_rev_parse(root, 'HEAD')
+                integration = git_commit_tree(root, base, head)
+                combined = resolver.resolve_pr_diff(root, base, head, integration)
+                checks = planner.hotfix_scoped_product_checks(
+                    combined, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1')
+                if path == openbao:
+                    self.assertIsNone(checks)
+                else:
+                    self.assertEqual(expected + planner.CODE_CHECKS + planner.OPENBAO_CHECKS, checks)
             source.chmod(0o755)
             subprocess.run(['git', '-C', str(root), 'commit', '-qam', 'changed file mode'],
                            check=True, capture_output=True)
             head = git_rev_parse(root, 'HEAD')
             integration = git_commit_tree(root, base, head)
             changed_mode = resolver.resolve_pr_diff(root, base, head, integration)
-            self.assertIsNone(planner.hf04_port_evidence_checks(
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
                 changed_mode, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+
+
+class HotfixMetadataRoutingTests(unittest.TestCase):
+    def test_initial_pin_uses_the_registered_release_and_rejects_unrelated_paths(self):
+        release = 'v0.4.28.1'
+        mapping = dict(MAP, release=release)
+        branch = f'release/{release}'
+        pin = {'path': f'docs/releases/{release}.demo-ref', 'status': 'added'}
+        metadata = {'path': 'scripts/pr-gate-coverage.json', 'status': 'modified'}
+        result = planner.targeted_plan(diff([pin, metadata]), REQ_CURRENT, mapping,
+                                       context_target_branch=branch)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        checks = {row['id']: row for row in result['required_validation_checks']}
+        self.assertEqual(release, checks['demo-source-pin-validation']['release'])
+        for changes, target in (([pin, metadata], 'develop'),
+                                ([pin, metadata, *paths('cmd/baha/main.go')], branch)):
+            result = planner.targeted_plan(diff(changes), REQ_CURRENT, mapping,
+                                           context_target_branch=target)
+            self.assertEqual('unresolved', result['coverage_status'], result)
+
+    def test_existing_pin_modifications_remain_standalone(self):
+        changed = paths('docs/releases/v0.4.28.demo-ref', 'docs/releases/index.md')
+        result = planner.targeted_plan(diff(changed), REQ_CURRENT, MAP,
+                                       context_target_branch='release/v0.4.28')
+        self.assertEqual('unresolved', result['coverage_status'], result)
 
 
 class PinsDataCanonicalExecutionTests(unittest.TestCase):
