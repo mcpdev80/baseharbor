@@ -16,6 +16,9 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 )
 
+// Reserve time in the verification sweep for other routes and retry a stalled upstream.
+const gatewayBrowserProbeTimeout = 4 * time.Second
+
 func VerifyHosts(ctx context.Context, target string, hosts []string) error {
 	wanted := map[string]struct{}{}
 	for _, host := range hosts {
@@ -91,7 +94,7 @@ func verifyDirectIPRoute(ctx context.Context, roots *x509.CertPool, current stat
 		},
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
+	client := &http.Client{Transport: transport, Timeout: gatewayBrowserProbeTimeout}
 	if err := serviceaccess.VerifyBrowserRouteWithAllowedAuthorities(ctx, client, directURL, allowed...); err != nil {
 		return routeVerificationFailure("management UI IP "+route.ManagementKey, err)
 	}
@@ -133,7 +136,7 @@ func verifyRouteBound(ctx context.Context, roots *x509.CertPool, route Route, ho
 		},
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
+	client := &http.Client{Transport: transport, Timeout: gatewayBrowserProbeTimeout}
 	if err := serviceaccess.VerifyBrowserRouteWithAllowedAuthorities(ctx, client, canonicalURL(route.Host, hostPort)+managementLandingPath(route), allowedURLs...); err != nil {
 		return routeVerificationFailure(route.Host, err)
 	}
