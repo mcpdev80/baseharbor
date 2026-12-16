@@ -1,9 +1,11 @@
 """Focused regression tests for ephemeral, fail-closed PR check reuse."""
 from datetime import datetime, timedelta, timezone
 import importlib.util
+import json
 from pathlib import Path
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -35,6 +37,30 @@ class EphemeralReuseTests(unittest.TestCase):
         return reuse.filter_selected(
             self.checks, self.runtime, self.jobs, paths, previous_run=1234,
             demo_matches=demo, dependencies=dependencies or {})
+
+    def test_fallback_keeps_the_trusted_demo_source_pin_release(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = root / 'plan.json'
+            plan.write_text(json.dumps({'required_validation_checks': [
+                {'id': 'demo-source-pin-validation', 'release': 'v0.4.28.1'},
+                {'id': 'documentation-audit'},
+            ]}))
+            runtime = root / 'runtime.json'
+            runtime.write_text(json.dumps(self.runtime))
+            output = root / 'output'
+            args = ['reuse', '--repo', 'owner/repo', '--branch', 'hotfix',
+                    '--head', 'a' * 40, '--integration', 'b' * 40, '--run-id', '1',
+                    '--pr-number', '2', '--token', '', '--demo-ref', '',
+                    '--plan', str(plan), '--runtime-matrix', str(runtime), '--output', str(output)]
+            with mock.patch.object(sys, 'argv', args), mock.patch.object(
+                    reuse, 'request_json', side_effect=OSError('no earlier run evidence')):
+                reuse.main()
+            row = next(line for line in output.read_text().splitlines() if line.startswith('matrix='))
+            self.assertEqual({'include': [
+                {'check': 'demo-source-pin-validation', 'release': 'v0.4.28.1'},
+                {'check': 'documentation-audit'},
+            ]}, json.loads(row.removeprefix('matrix=')))
 
     def test_full_fallback_runtime_matrix_is_valid_github_strategy(self):
         source_plan = {

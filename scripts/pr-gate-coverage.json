@@ -191,7 +191,19 @@
       "id": "source.internal.operatorauth.trust_go",
       "path": "internal/operatorauth/trust.go",
       "surfaces": [
-        "workstation.onboarding"
+        "workstation.onboarding",
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_operatorauth_session_go",
+      "path": "internal/operatorauth/session.go",
+      "surfaces": [
+        "workstation.onboarding",
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle"
       ],
       "runtime_specific": true
     },
@@ -5736,6 +5748,7 @@
         "source.internal.coreinstallation.installation_go",
         "source.internal.operatorauth.login_ca_integration_test_go",
         "source.internal.operatorauth.trust_go",
+        "source.internal_operatorauth_session_go",
         "workstation.onboarding-tests",
         "workstation.checkout-attachment",
         "workstation.operator-api-runbook",
@@ -5762,6 +5775,7 @@
         "source.internal.coreinstallation.installation_go",
         "source.internal.operatorauth.login_ca_integration_test_go",
         "source.internal.operatorauth.trust_go",
+        "source.internal_operatorauth_session_go",
         "workstation.onboarding-tests",
         "workstation.checkout-attachment",
         "workstation.operator-api-runbook",
