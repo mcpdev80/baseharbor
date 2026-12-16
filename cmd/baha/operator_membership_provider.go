@@ -49,7 +49,7 @@ func (p *cliOperatorMembershipProvider) ResolveClaimMembership(ctx context.Conte
 func resolveManagedLocalClaimMembership(ctx context.Context, principal *identity.Principal) ([]tenancy.Membership, error) {
 	targetName, environment := operatorauth.MembershipBoundary(ctx)
 	transport, _ := ctx.Value(localInvocationKey{}).(string)
-	if transport != "cli" || targetName == "" || environment == "" || principal == nil || !principal.IssuerVerified {
+	if (transport != "cli" && transport != "stdio") || targetName == "" || environment == "" || principal == nil || !principal.IssuerVerified {
 		return nil, database.ErrMissingDSN
 	}
 	cfg, found, err := resolveStoredOperatorAuthBoundary(targetName, environment)

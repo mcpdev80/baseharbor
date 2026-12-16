@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/machine"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -148,5 +151,44 @@ func TestMCPStdioPreservesSDKNegotiatedBatchRejection(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("batch rejection did not close the session")
+	}
+}
+
+func TestLocalMCPToolCallsDoNotShareAuthorizationDecisions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(operatorauth.WithEnforcement(t.Context()), 5*time.Second)
+	defer cancel()
+	server := newLocalMCPServer(ctx, application.Store{})
+	mcp.AddTool(server, &mcp.Tool{Name: "test.request_authority"},
+		func(request context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			if _, exists := operatorauth.AuthorizationDecisionFromContext(request); exists {
+				return nil, nil, errors.New("tool call inherited a previous authorization decision")
+			}
+			operation, _ := machine.OperationByID("app.footprint.show")
+			_, err := operatorauth.AuthorizeMachineOperation(request, operatorauth.AuthorizationRequest{Operation: operation})
+			if err == nil {
+				return nil, nil, errors.New("tool call authorized without credentials")
+			}
+			if _, exists := operatorauth.AuthorizationDecisionFromContext(request); !exists {
+				return nil, nil, errors.New("tool call lacks its request authorization state")
+			}
+			return &mcp.CallToolResult{}, nil, nil
+		})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "local-mcp-authority-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for range 2 {
+		callMCPAcceptanceTool(t, ctx, session, "test.request_authority", nil)
+	}
+	if _, exists := operatorauth.AuthorizationDecisionFromContext(ctx); exists {
+		t.Fatal("tool call mutated the session authorization state")
 	}
 }

@@ -105,6 +105,12 @@
   "demo": {
     "baseharbor-core.ref": ["atomic/static/config-matrix", "atomic/static/mcp"],
     "tests/test_fixture_consent.py": ["atomic/docker/policy", "atomic/podman/policy"],
+    "tests/gates.json": [
+      "atomic/static/shell-ux", "atomic/static/init", "atomic/static/mcp",
+      "atomic/docker/guided", "atomic/podman/guided",
+      "atomic/docker/team-authority", "atomic/podman/team-authority"
+    ],
+    "tests/mcp/new-edit-static.py": ["atomic/static/mcp", "atomic/docker/guided", "atomic/podman/guided"],
     "tests/fixture-consent.py": ["atomic/docker/guided", "atomic/podman/guided", "atomic/docker/policy", "atomic/podman/policy", "atomic/docker/reconciliation", "atomic/podman/reconciliation"],
     "scripts/report.sh": [],
     "tests/data-capabilities/new_edit_helpers_test.py": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
