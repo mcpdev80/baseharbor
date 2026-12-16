@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -323,11 +324,8 @@ func (composeWorkloadSourceAdapter) Resolve(snapshot Snapshot, candidate Workloa
 			}
 			location := "services." + service + "." + key
 			if key == "ports" {
-				for _, port := range composePortValues(raw) {
-					if unresolvedComposePort(port) {
-						resolved.Unresolved = append(resolved.Unresolved, location)
-						break
-					}
+				if slices.ContainsFunc(composePortValues(raw), unresolvedComposePort) {
+					resolved.Unresolved = append(resolved.Unresolved, location)
 				}
 				continue
 			}
