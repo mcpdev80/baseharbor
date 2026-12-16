@@ -193,8 +193,7 @@
       "surfaces": [
         "workstation.onboarding",
         "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle",
-        "gate.team-authority"
+        "source.gate.atomic.podman.lifecycle"
       ],
       "runtime_specific": true
     },
@@ -204,8 +203,7 @@
       "surfaces": [
         "workstation.onboarding",
         "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle",
-        "gate.team-authority"
+        "source.gate.atomic.podman.lifecycle"
       ],
       "runtime_specific": true
     },
