@@ -105,6 +105,7 @@
     "tests/test_fixture_consent.py": ["atomic/docker/policy", "atomic/podman/policy"],
     "tests/fixture-consent.py": ["atomic/docker/guided", "atomic/podman/guided", "atomic/docker/policy", "atomic/podman/policy", "atomic/docker/reconciliation", "atomic/podman/reconciliation"],
     "scripts/report.sh": [],
+    "scripts/test_owned_runtime_diagnostics.py": ["atomic/docker/failure", "atomic/podman/failure", "atomic/docker/full-destroy", "atomic/podman/full-destroy"],
     "tests/data-capabilities/new_edit_helpers_test.py": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "tests/guided/drive.py": [
       "atomic/docker/guided", "atomic/podman/guided",
