@@ -31,6 +31,7 @@ REQUIRED_CLIENT_TESTS = {
     "TestCLIAppUpDoesNotStartLoginInAutomation",
     "TestStampedDevelopmentRuntimeImageIdentity",
     "TestRuntimeImageResolutionDiagnosticNoUnverifiedPull",
+    "TestInspectPlainReconciledDefaultCapabilitiesOnce",
     "TestCLIHelpGoldenMatchesEveryExecutableHelpInvocation",
     "TestMachineDocumentationTracksRegistryAndCommandTree",
     "TestHTTPActualCoreExecutorStartsAndAdvertisesCanonicalOperations",
