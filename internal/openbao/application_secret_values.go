@@ -20,19 +20,7 @@ const (
 
 var ErrApplicationSecretNotFound = errors.New("application secret does not exist")
 
-func EnsureApplicationSecretNamespace(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string) error {
-	if err := InspectApplicationScope(ctx, executor, files, identity, credentialsPath); err != nil {
-		return err
-	}
-	credentials, err := loadApplicationCredentials(credentialsPath)
-	if err != nil {
-		return err
-	}
-	token, err := loginApplication(ctx, executor, files, credentials)
-	if err != nil {
-		return err
-	}
-
+func ensureApplicationSecretNamespace(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, token string) error {
 	path := applicationSecretKeyPath(identity, applicationSecretSentinel)
 	out, readErr := execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv get -field=value -mount=baseharbor %s`, path))
 	if readErr == nil {
@@ -45,7 +33,10 @@ func EnsureApplicationSecretNamespace(ctx context.Context, executor Executor, fi
 	if _, err := execWithTokenInput(ctx, executor, files, token, fmt.Sprintf(`exec bao kv put -mount=baseharbor %s value=-`, path), []byte("managed")); err != nil {
 		return errors.New("OpenBao application secret namespace could not be initialized")
 	}
-	out, err = execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv get -field=value -mount=baseharbor %s`, path))
+	out, err := execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv get -field=value -mount=baseharbor %s`, path))
+	if ctx.Err() != nil {
+		return fmt.Errorf("verify OpenBao application secret namespace: %w", ctx.Err())
+	}
 	if err != nil || strings.TrimSpace(out) != "managed" {
 		return errors.New("OpenBao application secret namespace verification failed")
 	}

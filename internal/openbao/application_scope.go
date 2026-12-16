@@ -73,6 +73,9 @@ func EnsureApplicationScope(ctx context.Context, executor Executor, files bhrunt
 	}); err != nil {
 		return errors.New("OpenBao manager cannot provision application AppRoles; bootstrap or reconcile the trust plane with the current BaseHarbor version")
 	}
+	if _, _, err := verifyApplicationScopeOwnership(ctx, executor, files, managerToken, identity, false); err != nil {
+		return err
+	}
 
 	roleID, err := readApplicationRoleID(ctx, executor, files, managerToken, roleName)
 	if err != nil {
@@ -95,13 +98,14 @@ func EnsureApplicationScope(ctx context.Context, executor Executor, files bhrunt
 		return errors.New("OpenBao application RoleID changed unexpectedly; refusing implicit credential rotation")
 	}
 
-	if err := verifyApplicationScope(ctx, executor, files, identity, credentials); err != nil {
+	token, err := verifyApplicationScope(ctx, executor, files, identity, credentials)
+	if err != nil {
 		if createdCredentials {
 			_ = os.Remove(credentialsPath)
 		}
 		return err
 	}
-	if err := EnsureApplicationSecretNamespace(ctx, executor, files, identity, credentialsPath); err != nil {
+	if err := ensureApplicationSecretNamespace(ctx, executor, files, identity, token); err != nil {
 		if createdCredentials {
 			_ = os.Remove(credentialsPath)
 		}
@@ -155,7 +159,8 @@ func CheckApplicationScope(ctx context.Context, executor Executor, files bhrunti
 	if err != nil {
 		return err
 	}
-	return verifyApplicationScope(ctx, executor, files, identity, credentials)
+	_, err = verifyApplicationScope(ctx, executor, files, identity, credentials)
+	return err
 }
 
 func DestroyApplicationScope(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity) error {
@@ -371,23 +376,23 @@ func loginApplication(ctx context.Context, executor Executor, files bhruntime.Fi
 	return reply.Auth.ClientToken, nil
 }
 
-func verifyApplicationScope(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentials ApplicationCredentials) error {
+func verifyApplicationScope(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentials ApplicationCredentials) (string, error) {
 	token, err := loginApplication(ctx, executor, files, credentials)
 	if err != nil {
-		return err
+		return "", err
 	}
 	path := applicationProbePath(identity)
 	if _, err := execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv put -mount=baseharbor %s __baseharbor_probe=ok`, path)); err != nil {
-		return errors.New("OpenBao application identity cannot write its verification scope")
+		return "", errors.New("OpenBao application identity cannot write its verification scope")
 	}
 	out, err := execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv get -field=__baseharbor_probe -mount=baseharbor %s`, path))
 	if err != nil || strings.TrimSpace(out) != "ok" {
-		return errors.New("OpenBao application identity cannot read its verification scope")
+		return "", errors.New("OpenBao application identity cannot read its verification scope")
 	}
 	if _, err := execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv metadata delete -mount=baseharbor %s`, path)); err != nil {
-		return errors.New("OpenBao application identity cannot clean its verification scope")
+		return "", errors.New("OpenBao application identity cannot clean its verification scope")
 	}
-	return nil
+	return token, nil
 }
 
 func loadApplicationCredentials(path string) (ApplicationCredentials, error) {
