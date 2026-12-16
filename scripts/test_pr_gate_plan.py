@@ -3228,6 +3228,75 @@ class HotfixMetadataRoutingTests(unittest.TestCase):
                                            context_target_branch=target)
             self.assertEqual('unresolved', result['coverage_status'], result)
 
+    def test_trusted_base_accepts_only_the_exact_label_only_hotfix_rollover(self):
+        temporary = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        repository = temporary / 'repository'
+        repository.mkdir()
+        git_init(repository)
+        policy = temporary / 'policy'
+        policy.mkdir()
+        for name in ('pr-diff-base.py', 'validate-pr-gate-coverage.py'):
+            shutil.copyfile(ROOT / name, policy / name)
+
+        scripts = repository / 'scripts'
+        scripts.mkdir()
+        mapping = dict(MAP, release='v0.4.28')
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        coverage['release'] = mapping['release']
+        (policy / 'pr-gate-coverage.json').write_text(json.dumps(coverage))
+        mapping_path = scripts / 'pr-gate-map-v1.json'
+        coverage_path = scripts / 'pr-gate-coverage.json'
+        mapping_path.write_text(json.dumps(mapping))
+        coverage_path.write_text(json.dumps(coverage))
+        git_add_commit(repository)
+        base = git_rev_parse(repository, 'HEAD')
+
+        release = 'v0.4.28.1'
+        branch = 'release/' + release
+        candidate_mapping = dict(mapping, release=release)
+        candidate_coverage = dict(coverage, release=release)
+        mapping_path.write_text(json.dumps(candidate_mapping))
+        coverage_path.write_text(json.dumps(candidate_coverage))
+        pin = repository / 'docs/releases/v0.4.28.1.demo-ref'
+        pin.parent.mkdir(parents=True)
+        pin.write_text('1' * 40 + '\n')
+
+        def resolve(branch_name, supplied=None):
+            subprocess.run(['git', '-C', str(repository), 'add', '.'], check=True)
+            subprocess.run(['git', '-C', str(repository), 'commit', '-qm', branch_name], check=True)
+            head = git_rev_parse(repository, 'HEAD')
+            integration = git_commit_tree(repository, base, head)
+            resolver_spec = importlib.util.spec_from_file_location('rollover_diff', ROOT / 'pr-diff-base.py')
+            resolver = importlib.util.module_from_spec(resolver_spec)
+            resolver_spec.loader.exec_module(resolver)
+            exact = resolver.resolve_pr_diff(repository, base, head, integration)
+            with patch.object(planner, 'ROOT', policy):
+                return planner.plan(exact, REQ_CURRENT, mapping, repository, 'mcpdev80/baseharbor',
+                                    branch_name, candidate_coverage=supplied or candidate_coverage)
+
+        result = resolve(branch)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual(release, result['release'])
+        self.assertEqual([], result['selected_gates'])
+        checks = {row['id']: row for row in result['required_validation_checks']}
+        self.assertEqual(release, checks['demo-source-pin-validation']['release'])
+
+        mapping_path.write_text(json.dumps(dict(candidate_mapping, policy='other')))
+        with self.assertRaisesRegex(ValueError, 'hotfix catalog rollover'):
+            resolve(branch)
+        mapping_path.write_text(json.dumps(candidate_mapping))
+        changed_coverage = copy.deepcopy(candidate_coverage)
+        changed_coverage['components'].pop()
+        coverage_path.write_text(json.dumps(changed_coverage))
+        with self.assertRaisesRegex(ValueError, 'hotfix catalog rollover'):
+            resolve(branch, changed_coverage)
+        coverage_path.write_text(json.dumps(candidate_coverage))
+        other = repository / 'cmd/baha/unrelated.go'
+        other.parent.mkdir(parents=True)
+        other.write_text('package main\n')
+        with self.assertRaisesRegex(ValueError, 'hotfix catalog rollover'):
+            resolve(branch)
+
     def test_existing_pin_modifications_remain_standalone(self):
         changed = paths('docs/releases/v0.4.28.demo-ref', 'docs/releases/index.md')
         result = planner.targeted_plan(diff(changed), REQ_CURRENT, MAP,
