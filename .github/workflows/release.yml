@@ -35,9 +35,18 @@ jobs:
         git fetch origin "refs/tags/$tag:refs/tags/$tag"
         sha="$(git rev-parse "$tag^{commit}")"
         if [[ "$tag" == v0.4.28 ]]; then
-          if [[ "$GITHUB_REF" != "refs/tags/$tag" ]] ||
-             [[ "$(git rev-parse "$GITHUB_SHA^{commit}")" != "$sha" ]]; then
-            echo "Run publication from the exact $tag tag." >&2
+          if [[ "$GITHUB_REF" == "refs/tags/$tag" ]]; then
+            test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$sha"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]; then
+            # The original tag is immutable. Use this protected publication fix
+            # with the original tagged source and qualified build artifacts.
+            test "$(git rev-parse "$tag^{tag}")" = daa16cc07c46c8b5ff69bf1089f7cf979508204b
+            test "$sha" = 7989ba873438814bcd0d9e541be00ff730cab9ef
+            test "$(git rev-parse "$GITHUB_SHA^")" = "$sha"
+            test "$(git diff --no-renames --name-only "$sha" "$GITHUB_SHA")" = "$(printf '%s\n' \
+              .github/workflows/ci.yml .github/workflows/release.yml scripts/test_pr_required_final.py)"
+          else
+            echo "Use the exact $tag tag or its protected publication recovery on main." >&2
             exit 1
           fi
         fi
@@ -185,6 +194,12 @@ jobs:
         printf '%s  %s\n' "$ARCHIVES" dist/checksums.txt \
           "$RUNTIME" "$RUNNER_TEMP/qualified-runtime/release-runtime.oci.tar" | sha256sum --strict -c -
         (cd dist && sha256sum --strict -c checksums.txt)
+    - name: Log in to GHCR for image publication and attestation
+      uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
     - name: Promote the qualified runtime image
       id: runtime
       env:
@@ -213,7 +228,6 @@ jobs:
           --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/pre-release.yml" \
           --source-ref "refs/pull/$PROMOTION_PR/merge" --source-digest "$QUALIFIED_INTEGRATION" --format json \
           | jq -e 'length == 1' > /dev/null
-        printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
         if skopeo inspect --raw "docker://$image:$version" \
           > "$RUNNER_TEMP/versioned-image" 2>"$RUNNER_TEMP/versioned-image-error"; then
           test "$(sha256sum "$RUNNER_TEMP/versioned-image" | cut -d' ' -f1)" = "$qualified"
@@ -340,6 +354,6 @@ jobs:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to publish or recover. Dispatch from that tag.
+        description: Existing release tag to publish. The v0.4.28 publication recovery runs from main.
         required: true
         type: string
