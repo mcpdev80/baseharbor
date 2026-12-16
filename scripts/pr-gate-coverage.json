@@ -2969,6 +2969,42 @@
       ]
     },
     {
+      "id": "source.internal_development_project_go",
+      "path": "internal/development/project.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_bootstrap_go",
+      "path": "internal/openbao/bootstrap.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_development_runtime_image_go",
+      "path": "cmd/baha/development_runtime_image.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_application_registry_source_go",
+      "path": "cmd/baha/application_registry_source.go",
+      "surfaces": [
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal_repositoryinspect_inspect_go",
       "path": "internal/repositoryinspect/inspect.go",
       "surfaces": [
