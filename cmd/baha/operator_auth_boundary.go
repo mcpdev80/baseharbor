@@ -76,7 +76,10 @@ func ensureOperatorAuthForBoundary(ctx context.Context, target, environment stri
 	if err != nil {
 		return operatorBoundaryError(err, target, environment)
 	}
-	if noInput(ctx) {
+	interactive, hasInteractiveIO := operatorauth.InteractiveFromContext(ctx)
+	hasTerminalInput := interactive.In != nil && readerIsTerminal(interactive.In)
+	headlessLoginRequested := strings.TrimSpace(os.Getenv("BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE")) != ""
+	if noInput(ctx) || (hasInteractiveIO && !hasTerminalInput && !headlessLoginRequested) {
 		ctx = operatorauth.WithInteractive(ctx, nil, nil, nil)
 	}
 	_, err = operatorauth.Ensure(ctx, target, environment, cfg)
