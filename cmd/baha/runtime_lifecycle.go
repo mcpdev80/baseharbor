@@ -53,6 +53,14 @@ func runtimeStatus(parent context.Context, out io.Writer) error {
 	case "stopped":
 		fmt.Fprintln(out, "  STOPPED")
 	default:
+		if result.Installation == nil && len(result.Checks) == 0 && len(result.Running) == 0 {
+			if result.Ready {
+				fmt.Fprintln(out, "  READY")
+			} else {
+				fmt.Fprintln(out, "  NOT READY")
+			}
+			return nil
+		}
 		if len(result.Checks) == 0 {
 			fmt.Fprintf(out, "  RUNNING    %d service(s)\n", len(result.Running))
 		}

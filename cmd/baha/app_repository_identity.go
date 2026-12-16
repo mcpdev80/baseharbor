@@ -181,8 +181,22 @@ func resolveRepositoryLifecycleIntent(ctx context.Context, target deployment.Res
 		if _, err := (capability.RegistryStore{Path: filepath.Join(stateRoot, "provider-registry.json")}).Load(); err != nil {
 			return selection, err
 		}
-		if err := authorizeMCPOperation(ctx, "app.adopt", target.Name, m.Environment, "", selection.ManifestPath); err != nil {
-			return selection, err
+		if _, authenticated := operatorauth.PrincipalFromContext(ctx); !authenticated {
+			_, local, err := localRuntimeAuthorityTarget(ctx, target.Name, m.Environment)
+			if err != nil {
+				return selection, err
+			}
+			if local {
+				m, err = authorizeLocalRepositoryAdoption(ctx, target, m, selection.ManifestPath)
+				if err != nil {
+					return selection, err
+				}
+			}
+		}
+		if m.ApplicationID == "" {
+			if err := authorizeMCPOperation(ctx, "app.adopt", target.Name, m.Environment, "", selection.ManifestPath); err != nil {
+				return selection, err
+			}
 		}
 		m, err = owner.InitializeIdentity(m, snapshot)
 		if err != nil {

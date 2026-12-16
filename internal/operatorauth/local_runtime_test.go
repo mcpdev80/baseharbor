@@ -3,11 +3,43 @@ package operatorauth
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/tenancy"
 )
+
+func TestLocalCoreBootstrapGrantBindsOneInstallationOperation(t *testing.T) {
+	up, _ := machine.OperationByID("control-plane.up")
+	stop, _ := machine.OperationByID("control-plane.stop")
+	request := AuthorizationRequest{Operation: up, Context: OperationContext{Target: "local", Resource: t.TempDir()}}
+	if _, err := CheckLocalCoreBootstrapGrant(request, func() error { return errors.New("not a local engine") }); err == nil {
+		t.Fatal("failed runtime proof produced a grant")
+	}
+	grant, err := CheckLocalCoreBootstrapGrant(request, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*AuthorizationRequest){
+		func(r *AuthorizationRequest) { r.Operation = stop },
+		func(r *AuthorizationRequest) { r.Context.Target = "other" },
+		func(r *AuthorizationRequest) { r.Context.Resource = filepath.Join(r.Context.Resource, "other") },
+		func(r *AuthorizationRequest) { r.TargetTenantID = "other" },
+	} {
+		other := request
+		change(&other)
+		if _, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), other, grant); err == nil {
+			t.Fatal("bootstrap grant escaped its installation or operation")
+		}
+	}
+	if decision, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), request, grant); err != nil || !decision.Allowed {
+		t.Fatalf("local installation request was rejected: %v", err)
+	}
+	if _, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), request, grant); err == nil {
+		t.Fatal("bootstrap grant was reused")
+	}
+}
 
 func TestLocalEnvironmentGrantBindsRegistryMutationAndScope(t *testing.T) {
 	create, _ := machine.OperationByID("env.new")

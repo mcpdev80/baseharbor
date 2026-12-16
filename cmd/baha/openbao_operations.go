@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 type openBaoOperationResult struct {
@@ -57,6 +59,10 @@ func bootstrapManagedOpenBaoProgress(ctx context.Context, recoveryPath string, o
 	if err != nil {
 		return err
 	}
+	return initializeOwnedOpenBao(ctx, compose, files, recoveryPath, onProgress)
+}
+
+func initializeOwnedOpenBao(ctx context.Context, compose bhruntime.RuntimeProvider, files bhruntime.Files, recoveryPath string, onProgress func(string)) error {
 	for _, path := range []string{files.Compose, files.Env} {
 		if err := ownerOnly(path); err != nil {
 			return fmt.Errorf("OpenBao bootstrap preflight: %w", err)
@@ -88,6 +94,10 @@ func unsealManagedOpenBao(ctx context.Context, recoveryPath string) error {
 	if err != nil {
 		return err
 	}
+	return unsealOwnedOpenBao(ctx, compose, files, recoveryPath)
+}
+
+func unsealOwnedOpenBao(ctx context.Context, compose bhruntime.RuntimeProvider, files bhruntime.Files, recoveryPath string) error {
 	if err := platformopenbao.Unseal(ctx, compose, files, recoveryPath); err != nil {
 		return err
 	}
