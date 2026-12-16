@@ -191,13 +191,7 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 			}
 		}
 	}
-	for _, rel := range artifactPaths(artifacts, "dockerfile") {
-		ports, health := inspectDockerfile(snapshot.Files[rel], rel)
-		result.Ports = append(result.Ports, ports...)
-		result.HealthChecks = append(result.HealthChecks, health...)
-	}
-
-	collectSecretEvidence(&result, snapshot, artifacts)
+	collectSupplementaryArtifactEvidence(&result, snapshot, artifacts)
 	result.DatabaseBootstrapServices = uniqueSorted(result.DatabaseBootstrapServices)
 	result.SecretCandidates = uniqueSorted(result.SecretCandidates)
 	result.WorkloadServices = uniqueSorted(result.WorkloadServices)
@@ -245,7 +239,13 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 	return result, nil
 }
 
-func collectSecretEvidence(result *Result, snapshot Snapshot, artifacts []Artifact) {
+func collectSupplementaryArtifactEvidence(result *Result, snapshot Snapshot, artifacts []Artifact) {
+	for _, rel := range artifactPaths(artifacts, "dockerfile") {
+		ports, health := inspectDockerfile(snapshot.Files[rel], rel)
+		result.Ports = append(result.Ports, ports...)
+		result.HealthChecks = append(result.HealthChecks, health...)
+	}
+
 	for _, rel := range artifactPaths(artifacts, "env") {
 		for _, name := range readEnvNames(snapshot.Files[rel]) {
 			if likelySecretName(name) {
