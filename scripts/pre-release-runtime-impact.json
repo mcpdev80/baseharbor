@@ -37,26 +37,6 @@
     "tests/**/README.md"
   ],
   "core": {
-    "cmd/baha/openbao_operations.go": [
-      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
-      "atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"
-    ],
-    "cmd/baha/operator_membership_provider.go": [
-      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
-      "atomic/docker/lifecycle", "atomic/podman/lifecycle",
-      "atomic/docker/policy", "atomic/podman/policy"
-    ],
-    "cmd/baha/operator_tenant_bootstrap.go": [
-      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
-      "atomic/docker/lifecycle", "atomic/podman/lifecycle",
-      "atomic/docker/policy", "atomic/podman/policy"
-    ],
-    "cmd/baha/stack_operations.go": ["atomic/docker/guided", "atomic/podman/guided"],
-    "internal/operatorauth/login.go": [
-      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
-      "atomic/docker/lifecycle", "atomic/podman/lifecycle",
-      "atomic/docker/policy", "atomic/podman/policy"
-    ],
     "cmd/baha/onboarding_import_command.go": ["atomic/docker/team-authority", "atomic/podman/team-authority"],
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/app_machine_adapters_test.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
@@ -183,6 +163,29 @@
     "scripts/ci-onboarding-native-proof.py"
   ],
   "release_core_routes": [
+    {
+      "paths": ["cmd/baha/openbao_operations.go"],
+      "gates": [
+        "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+        "atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/operator_membership_provider.go",
+        "cmd/baha/operator_tenant_bootstrap.go",
+        "internal/operatorauth/login.go"
+      ],
+      "gates": [
+        "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+        "atomic/docker/lifecycle", "atomic/podman/lifecycle",
+        "atomic/docker/policy", "atomic/podman/policy"
+      ]
+    },
+    {
+      "paths": ["cmd/baha/stack_operations.go"],
+      "gates": ["atomic/docker/guided", "atomic/podman/guided"]
+    },
     {
       "paths": ["cmd/baha/app_repository_identity.go", "cmd/baha/mcp_adoption_tools.go"],
       "gates": ["atomic/docker/lifecycle", "atomic/podman/lifecycle"]
