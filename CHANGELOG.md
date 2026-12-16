@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Report actionable errors for invalid Compose input, inaccessible project paths, ambiguous sources, scaffold options and missing authentication. Repository inspection keeps unresolved Compose ports visible and omits devcontainer files from automatic workload selection.
 - Restore human output for `baha env show` and preserve its v1 JSON output. Scaffolded Go profiles can be reused with `--stack-profile`.
 - Use the exact locally built runtime image in stamped developer builds.
+- Return an authentication error promptly when unattended application or installation cleanup needs an operator session.
+- Use both the mutual TLS identity and management credentials for Prometheus readiness checks when the development UI is enabled.
 
 ## [0.4.28]
 

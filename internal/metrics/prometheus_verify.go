@@ -340,15 +340,20 @@ func providerHTTPClient(m application.Manifest, files ProviderFiles) (*http.Clie
 			}
 		}
 		if values["BASEHARBOR_PROMETHEUS_UI_USER"] != "" && values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"] != "" {
-			client, err := serviceaccess.NewHTTPClientWithBasicAuth(
-				material,
-				values["BASEHARBOR_PROMETHEUS_UI_USER"],
-				values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"],
-			)
+			username := strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_USER"])
+			if username == "" {
+				return nil, errors.New("Prometheus management authentication requires a username")
+			}
+			requireClient := policy.AuthenticationRequired && policy.Authentication == serviceaccess.AuthenticationMTLS
+			client, err := serviceaccess.NewHTTPClient(material, requireClient)
 			if err != nil {
 				return nil, err
 			}
-			return withPrometheusHostHeader(client, policy.ServerName), nil
+			client.Transport = prometheusHostHeaderTransport{
+				base: client.Transport, host: policy.ServerName,
+				username: username, password: values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"],
+			}
+			return client, nil
 		}
 	}
 	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
@@ -359,13 +364,18 @@ func providerHTTPClient(m application.Manifest, files ProviderFiles) (*http.Clie
 }
 
 type prometheusHostHeaderTransport struct {
-	base http.RoundTripper
-	host string
+	base     http.RoundTripper
+	host     string
+	username string
+	password string
 }
 
 func (t prometheusHostHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
 	clone.Host = t.host
+	if t.username != "" {
+		clone.SetBasicAuth(t.username, t.password)
+	}
 	return t.base.RoundTrip(clone)
 }
 
