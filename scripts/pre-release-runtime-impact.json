@@ -97,6 +97,9 @@
       "ha/docker/identity", "ha/podman/identity"
     ],
     "internal/identityprovider/keycloak_ha_runtime_integration_test.go": [],
+    "internal/openbao/application_scope.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/backup-restore"],
+    "internal/openbao/application_scope_ownership.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/backup-restore"],
+    "internal/openbao/application_secret_values.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/backup-restore"],
     "internal/openbao/bootstrap_auth.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],
     "internal/openbao/bootstrap_auth_test.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],
     "internal/openbao/service_issuer.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],

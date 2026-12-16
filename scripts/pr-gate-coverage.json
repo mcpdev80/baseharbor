@@ -4062,11 +4062,35 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal_openbao_application_scope_go",
+      "path": "internal/openbao/application_scope.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.backup.restore",
+        "source.gate.atomic.podman.backup.restore"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_openbao_application_scope_ownership_go",
+      "path": "internal/openbao/application_scope_ownership.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.backup.restore",
+        "source.gate.atomic.podman.backup.restore"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal_openbao_application_secret_values_go",
       "path": "internal/openbao/application_secret_values.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.backup.restore",
+        "source.gate.atomic.podman.backup.restore"
       ],
       "runtime_specific": true
     },
