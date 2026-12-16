@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/mcpdev80/baseharbor/internal/application"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/machine"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -59,19 +63,9 @@ func Inspect(ctx context.Context, root string) (Result, error) {
 }
 
 func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
-	if root == "" {
-		root = "."
-	}
-	absRoot, err := filepath.Abs(root)
+	absRoot, err := resolveInspectionRoot(root)
 	if err != nil {
-		return Result{}, fmt.Errorf("resolve inspection root: %w", err)
-	}
-	info, err := os.Stat(absRoot)
-	if err != nil {
-		return Result{}, fmt.Errorf("inspect repository root: %w", err)
-	}
-	if !info.IsDir() {
-		return Result{}, fmt.Errorf("inspection root %s is not a directory", absRoot)
+		return Result{}, err
 	}
 
 	snapshot, artifacts, err := collectSnapshot(ctx, absRoot)
@@ -111,7 +105,7 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 				Path: repositoryMetadata.WorkloadSource.Path,
 			}
 		}
-		result.WorkloadSourceResolution = ResolveWorkloadSource(workloadCandidates, explicit)
+		result.WorkloadSourceResolution = resolveInspectionWorkloadSource(workloadCandidates, explicit)
 		if result.WorkloadSourceResolution.State == WorkloadSourceResolutionInvalid && result.WorkloadSourceResolution.Message == "" {
 			result.WorkloadSourceResolution.Message = fmt.Sprintf("%s does not match any detected workload source", RepositoryMetadataName)
 		}
@@ -119,9 +113,9 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 	selected := result.WorkloadSourceResolution.Selected
 	if selected != nil {
 		result.SelectedWorkloadSource = selected
-		evidence, normalizeErr := NormalizeWorkloadSource(snapshot, *selected)
-		if normalizeErr != nil {
-			return Result{}, fmt.Errorf("normalize workload source %s %s: %w", selected.Kind, selected.Path, normalizeErr)
+		evidence, err := normalizeSelectedWorkloadSource(snapshot, *selected)
+		if err != nil {
+			return Result{}, err
 		}
 		result.WorkloadEvidence = &evidence
 	}
@@ -254,6 +248,87 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 	return result, nil
 }
 
+func normalizeSelectedWorkloadSource(snapshot Snapshot, selected WorkloadSourceCandidate) (WorkloadEvidence, error) {
+	evidence, err := NormalizeWorkloadSource(snapshot, selected)
+	if err == nil {
+		return evidence, nil
+	}
+	if selected.Kind == WorkloadSourceCompose {
+		// Valid YAML can still fail normalization for a different reason.
+		var document composeDocument
+		if decodeErr := yaml.Unmarshal(snapshot.Files[selected.Path], &document); decodeErr != nil {
+			problem := machine.NewError(machine.ErrorInvalidWorkload,
+				fmt.Sprintf("Compose file %q has invalid YAML or structure.", selected.Path),
+				"Check YAML syntax and indentation and make sure services is a mapping, then rerun repository inspection.", false)
+			problem.CauseCode = "invalid_compose_yaml"
+			problem.Resource = selected.Path
+			problem.Cause = composeYAMLDiagnostic{cause: decodeErr}
+			return WorkloadEvidence{}, problem
+		}
+	}
+	return WorkloadEvidence{}, fmt.Errorf("normalize workload source %s %s: %w", selected.Kind, selected.Path, err)
+}
+
+type composeYAMLDiagnostic struct {
+	cause error
+}
+
+func (d composeYAMLDiagnostic) Error() string {
+	// Raw YAML diagnostics can quote authored values and report parser offsets.
+	var typeError *yaml.TypeError
+	if errors.As(d.cause, &typeError) {
+		return "The YAML parser found a field with an unexpected type."
+	}
+	return "The YAML parser could not decode the selected Compose document."
+}
+
+func (d composeYAMLDiagnostic) Unwrap() error { return d.cause }
+
+func resolveInspectionRoot(root string) (string, error) {
+	if root == "" {
+		root = "."
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve inspection root: %w", err)
+	}
+	info, err := os.Stat(absRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return "", repositoryReadError(absRoot, err)
+		}
+		return "", fmt.Errorf("inspect repository root: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("inspection root %s is not a directory", absRoot)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if homeInfo, err := os.Stat(home); err == nil && os.SameFile(info, homeInfo) {
+			problem := machine.NewError(machine.ErrorValidationFailed,
+				"The home directory is too broad for repository inspection.",
+				"Run 'baha app setup inspect PATH' with the project directory, or change to that directory before running 'baha app setup init --quick'.", false)
+			problem.CauseCode = "inspection_root_too_broad"
+			return "", problem
+		}
+	}
+	return absRoot, nil
+}
+
+func resolveInspectionWorkloadSource(candidates []WorkloadSourceCandidate, explicit *WorkloadSourceCandidate) WorkloadSourceResolution {
+	eligible := candidates
+	if explicit == nil {
+		// Dev container Compose files configure tooling. Preserve them in
+		// inspection evidence and permit the user to select one explicitly.
+		eligible = slices.DeleteFunc(slices.Clone(candidates), func(candidate WorkloadSourceCandidate) bool {
+			return candidate.Kind == WorkloadSourceCompose &&
+				slices.Contains(strings.Split(filepath.ToSlash(candidate.Path), "/"), ".devcontainer")
+		})
+	}
+	resolution := ResolveWorkloadSource(eligible, explicit)
+	resolution.CandidateCount = len(candidates)
+	return resolution
+}
+
 func snapshotForSelectedWorkloadSource(snapshot Snapshot, selected *WorkloadSourceCandidate) Snapshot {
 	filtered := Snapshot{Root: snapshot.Root, Files: make(map[string][]byte, len(snapshot.Files))}
 	selectedCompose := ""
@@ -350,6 +425,9 @@ func collectSnapshot(ctx context.Context, root string) (Snapshot, []Artifact, er
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return Snapshot{}, nil, err
 		}
+		if errors.Is(err, os.ErrPermission) {
+			return Snapshot{}, nil, repositoryReadError(root, err)
+		}
 		return Snapshot{}, nil, fmt.Errorf("inspect repository: %w", err)
 	}
 	sort.Slice(artifacts, func(i, j int) bool {
@@ -359,6 +437,23 @@ func collectSnapshot(ctx context.Context, root string) (Snapshot, []Artifact, er
 		return artifacts[i].Path < artifacts[j].Path
 	})
 	return snapshot, artifacts, nil
+}
+
+func repositoryReadError(root string, err error) error {
+	resource := "."
+	var pathError *os.PathError
+	if errors.As(err, &pathError) {
+		if relative, relErr := filepath.Rel(root, pathError.Path); relErr == nil && filepath.IsLocal(relative) {
+			resource = filepath.ToSlash(relative)
+		}
+	}
+	problem := machine.NewError(machine.ErrorValidationFailed,
+		fmt.Sprintf("Repository inspection could not read %q.", resource),
+		"Check read and directory access in the selected project, or inspect a narrower project directory.", false)
+	problem.CauseCode = "repository_path_unreadable"
+	problem.Resource = resource
+	problem.Cause = err
+	return problem
 }
 
 func classifyFile(rel string) (string, bool) {

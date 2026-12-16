@@ -55,14 +55,16 @@ func parseAppInspectArgs(args []string) (string, cliOutputFormat, bool, error) {
 	if err != nil {
 		return "", "", false, err
 	}
+	for _, arg := range filtered {
+		if strings.HasPrefix(arg, "-") {
+			return "", "", false, usageError("unknown option "+arg, "Run 'baha app setup inspect --help' for usage.")
+		}
+	}
 	root := "."
 	if len(filtered) > 1 {
 		return "", "", false, usageError("baha app setup inspect accepts at most one PATH", "Example: baha app setup inspect . --verbose")
 	}
 	if len(filtered) == 1 {
-		if strings.HasPrefix(filtered[0], "-") {
-			return "", "", false, usageError("unknown option "+filtered[0], "Run 'baha app setup inspect --help' for usage.")
-		}
 		root = filtered[0]
 	}
 	return root, format, verbose, nil
@@ -113,6 +115,14 @@ func printRepositoryInspection(out io.Writer, result repositoryinspect.Result, v
 					}
 				}
 			}
+		}
+	}
+	if result.WorkloadSourceResolution.State == repositoryinspect.WorkloadSourceResolutionAmbiguous {
+		fmt.Fprintln(out, "From the local repository root, choose one source:")
+		for _, candidate := range result.WorkloadSourceCandidates {
+			// Use a single POSIX shell argument even for paths containing quotes.
+			source := string(candidate.Kind) + ":" + candidate.Path
+			fmt.Fprintf(out, "  baha app setup init --workload-source '%s'\n", strings.ReplaceAll(source, "'", "'\"'\"'"))
 		}
 	}
 	if result.WorkloadEvidence != nil && len(result.WorkloadEvidence.Components) > 0 {
