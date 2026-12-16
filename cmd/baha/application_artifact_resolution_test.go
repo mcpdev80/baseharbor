@@ -99,7 +99,7 @@ func artifactServiceNames(services map[string]renderedArtifactService) []string 
 // scriptedRunner records each native invocation. The registry seam
 // (resolveRegistrySource) is driven by the same script: a "resolve" call that
 // is not an oras call consults s.resolve; the native image tool answers
-// `exists` and `inspect` from the local store script.
+// `inspect` from the local store script.
 type scriptedRunner struct {
 	calls   []string
 	resolve map[string]string
@@ -140,10 +140,7 @@ func (s *scriptedRunner) fn(_ context.Context, name string, args ...string) (str
 	}
 	switch {
 	case strings.Contains(call, "image exists"):
-		if digest, ok := s.store[ref]; ok && digest != "" {
-			return "", nil
-		}
-		return "", errors.New(name + ": image not known to local store")
+		return "", errors.New(name + ": unknown command image exists")
 	case strings.Contains(call, "image inspect"):
 		if strings.Contains(call, "Architecture") {
 			if _, ok := s.store[ref]; ok {
@@ -153,15 +150,15 @@ func (s *scriptedRunner) fn(_ context.Context, name string, args ...string) (str
 		}
 		digest, ok := s.store[ref]
 		if !ok || digest == "" {
-			return "", errors.New(name + ": no such image")
+			return "", errLocalArtifactMissing
 		}
-		if strings.Contains(call, "range") {
-			// The probe format: one repository@digest line per repo digest.
-			var lines strings.Builder
+		if strings.Contains(call, "json .RepoDigests") {
+			var references []string
 			for _, d := range strings.Split(digest, ",") {
-				lines.WriteString(imageArtifactRepository(ref) + "@" + d + "\n")
+				references = append(references, imageArtifactRepository(ref)+"@"+d)
 			}
-			return lines.String(), nil
+			output, err := json.Marshal(references)
+			return string(output), err
 		}
 		return imageArtifactRepository(ref) + "@" + strings.Split(digest, ",")[0], nil
 	}
@@ -294,80 +291,53 @@ func TestResolveArtifactServiceDecisionMatrix(t *testing.T) {
 	}
 }
 
-func TestResolveLocalRegistryArtifact(t *testing.T) {
-	t.Run("carries immutable digest", func(t *testing.T) {
-		runner := &scriptedRunner{store: map[string]string{artifactRepo + ":stable": artifactDigestA}}
-		identity, err := resolveLocalRegistryArtifact(context.Background(), runner.fn, dockerArtifactCLI(), artifactRepo+":stable")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if identity.Repository != artifactRepo || identity.Digest != artifactDigestA {
-			t.Fatalf("identity = %+v", identity)
-		}
-		if identity.ImmutableIdentity() != artifactRepo+"@"+artifactDigestA {
-			t.Fatalf("immutable identity = %q", identity.ImmutableIdentity())
-		}
-		runner.mustHaveCall(t, "docker image inspect")
-	})
-	t.Run("missing image fails closed", func(t *testing.T) {
-		runner := &scriptedRunner{store: map[string]string{}}
-		_, err := resolveLocalRegistryArtifact(context.Background(), runner.fn, dockerArtifactCLI(), artifactRepo+":stable")
-		if !errors.Is(err, ErrArtifactResolutionUnavailable) {
-			t.Fatalf("err = %v, want unavailable sentinel", err)
-		}
-	})
-	t.Run("mutable tag reply is not an identity", func(t *testing.T) {
-		runner := &scriptedRunner{store: map[string]string{artifactRepo + ":stable": "@"}}
-		_, err := resolveLocalRegistryArtifact(context.Background(), runner.fn, dockerArtifactCLI(), artifactRepo+":stable")
-		if !errors.Is(err, ErrArtifactResolutionUnavailable) {
-			t.Fatalf("err = %v, want unavailable sentinel", err)
-		}
-	})
-}
-
-func TestLocalArtifactAvailable(t *testing.T) {
-	t.Run("present image with digest", func(t *testing.T) {
-		runner := &scriptedRunner{store: map[string]string{artifactRepo + ":stable": artifactDigestA}}
-		available, err := localArtifactAvailable(context.Background(), runner.fn, dockerArtifactCLI(), artifactRepo+":stable")
-		if err != nil || !available {
-			t.Fatalf("available = %v, err = %v", available, err)
-		}
-		runner.mustHaveCall(t, "docker image exists")
-	})
-	t.Run("absent image", func(t *testing.T) {
-		runner := &scriptedRunner{store: map[string]string{}}
-		available, err := localArtifactAvailable(context.Background(), runner.fn, dockerArtifactCLI(), artifactRepo+":stable")
-		if err != nil || available {
-			t.Fatalf("available = %v, err = %v, want false,nil", available, err)
-		}
-	})
-	t.Run("conflicting digests are ambiguous", func(t *testing.T) {
-		runner := &scriptedRunner{store: map[string]string{artifactRepo + ":stable": artifactDigestA}}
-		exec := func(ctx context.Context, name string, args ...string) (string, error) {
-			out, err := runner.fn(ctx, name, args...)
-			if strings.Contains(strings.Join(args, " "), "range") {
-				// append a second conflicting digest to the probe reply
-				out += artifactRepo + "@" + artifactDigestB + "\n"
+func TestProbeLocalRegistryArtifact(t *testing.T) {
+	ref := artifactRepo + ":stable"
+	for _, tool := range []string{"docker", "podman"} {
+		t.Run(tool, func(t *testing.T) {
+			for _, tc := range []struct {
+				name  string
+				reply string
+				want  string
+				err   error
+			}{
+				{name: "present", reply: artifactDigestA, want: artifactDigestA},
+				{name: "absent"},
+				{name: "no immutable digest", reply: "mutable"},
+				{name: "same digest on multiple references", reply: artifactDigestA + "," + artifactDigestA, want: artifactDigestA},
+				{name: "conflicting digests", reply: artifactDigestA + "," + artifactDigestB, err: ErrArtifactResolutionAmbiguous},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					runner := &scriptedRunner{store: map[string]string{ref: tc.reply}}
+					result, err := probeLocalRegistryArtifact(context.Background(), runner.fn, imageTransferCLI{name: tool}, ref)
+					if !errors.Is(err, tc.err) || result.Digest != tc.want {
+						t.Fatalf("artifact = %+v, err = %v; want digest %q, err %v", result, err, tc.want, tc.err)
+					}
+					if tc.want != "" && result.ImmutableIdentity() != artifactRepo+"@"+tc.want {
+						t.Fatalf("immutable identity = %q", result.ImmutableIdentity())
+					}
+					if len(runner.calls) != 1 || !strings.HasPrefix(runner.calls[0], tool+" image inspect --format ") {
+						t.Fatalf("expected one native image inspection, got %v", runner.calls)
+					}
+				})
 			}
-			return out, err
-		}
-		_, err := localArtifactAvailable(context.Background(), exec, dockerArtifactCLI(), artifactRepo+":stable")
-		if !errors.Is(err, ErrArtifactResolutionAmbiguous) {
-			t.Fatalf("err = %v, want ambiguity sentinel", err)
-		}
-	})
-	t.Run("exists but uninspectable is absent", func(t *testing.T) {
-		exec := func(_ context.Context, name string, args ...string) (string, error) {
-			if strings.Contains(strings.Join(args, " "), "image exists") {
-				return "", nil
+		})
+	}
+	for _, tc := range []struct {
+		name, output string
+		err          error
+	}{
+		{name: "malformed output", output: "not JSON"},
+		{name: "unreachable daemon", err: errors.New("docker: command failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exec := func(context.Context, string, ...string) (string, error) { return tc.output, tc.err }
+			_, err := probeLocalRegistryArtifact(context.Background(), exec, dockerArtifactCLI(), ref)
+			if !errors.Is(err, ErrArtifactResolutionUnavailable) {
+				t.Fatalf("err = %v, want unavailable sentinel", err)
 			}
-			return "", errors.New(name + ": no such image")
-		}
-		available, err := localArtifactAvailable(context.Background(), exec, dockerArtifactCLI(), artifactRepo+":stable")
-		if err != nil || available {
-			t.Fatalf("available = %v, err = %v, want false,nil", available, err)
-		}
-	})
+		})
+	}
 }
 
 func TestResolveRenderedWorkloadArtifactsExistingMode(t *testing.T) {
@@ -406,7 +376,8 @@ func TestResolveRenderedWorkloadArtifactsExistingMode(t *testing.T) {
 		if decisions["api"].Action != ArtifactActionUseExisting || decisions["api"].Identity.Digest != artifactDigestA {
 			t.Fatalf("existing image must win over the declared build: %+v", decisions["api"])
 		}
-		runner.mustHaveCall(t, "image exists")
+		runner.mustHaveCall(t, "image inspect")
+		runner.mustNotHaveCall(t, "image exists")
 	})
 	t.Run("neither registry nor store fails closed", func(t *testing.T) {
 		runner := &scriptedRunner{store: map[string]string{}}
@@ -426,7 +397,7 @@ func TestResolveRenderedWorkloadArtifactsExistingMode(t *testing.T) {
 		if !errors.Is(err, ErrRegistrySourceUnavailable) || !errors.Is(err, errClassDenied) {
 			t.Fatalf("err = %v, want denial class", err)
 		}
-		runner.mustNotHaveCall(t, "image exists")
+		runner.mustNotHaveCall(t, "image exists", "image inspect")
 	})
 	t.Run("public default fails closed", func(t *testing.T) {
 		runner := &scriptedRunner{}
@@ -532,7 +503,7 @@ func TestResolveRenderedWorkloadArtifactsCheckoutMode(t *testing.T) {
 		if decisions["tool"].Identity.Digest != artifactDigestA || decisions["tool"].Action != ArtifactActionUseExisting {
 			t.Fatalf("decision = %+v", decisions["tool"])
 		}
-		runner.mustHaveCall(t, "docker image exists local-tool:1.0")
+		runner.mustHaveCall(t, "docker image inspect --format {{json .RepoDigests}} local-tool:1.0")
 	})
 	t.Run("imageless buildless service is ambiguous", func(t *testing.T) {
 		runner := &scriptedRunner{}
