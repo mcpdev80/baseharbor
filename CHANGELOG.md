@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Use the exact locally built runtime image in stamped developer builds.
 - Return an authentication error promptly when unattended application or installation cleanup needs an operator session.
 - Use both the mutual TLS identity and management credentials for Prometheus readiness checks when the development UI is enabled.
+- Collect Keycloak metrics over verified HTTPS on a dedicated internal network.
 
 ## [0.4.28]
 
