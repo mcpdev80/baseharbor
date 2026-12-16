@@ -120,9 +120,9 @@ func ensureInitialOperatorGroupMapper(ctx context.Context, admin *keycloakAdmin,
 
 func initialOperatorGroupID(ctx context.Context, admin *keycloakAdmin, realmPath string) (string, error) {
 	type group struct {
-		ID   string `json:"id"`
+		ID   string `json:"id,omitempty"`
 		Name string `json:"name"`
-		Path string `json:"path"`
+		Path string `json:"path,omitempty"`
 	}
 	path := realmPath + "/groups"
 	query := path + "?search=" + url.QueryEscape(InitialOperatorGroup) + "&exact=true"

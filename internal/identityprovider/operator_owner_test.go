@@ -63,3 +63,42 @@ func TestManagedOperatorGroupMapperRequiresOwnedClient(t *testing.T) {
 		})
 	}
 }
+
+func TestInitialOperatorGroupCreateUsesNameOnly(t *testing.T) {
+	created := false
+	const realm = "/admin/realms/bh-operators-dev"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != realm+"/groups" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			if r.URL.Query().Get("search") != InitialOperatorGroup || r.URL.Query().Get("exact") != "true" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if created {
+				_, _ = w.Write([]byte(`[{"id":"editor-id","name":"editor","path":"/editor"}]`))
+			} else {
+				_, _ = w.Write([]byte("[]"))
+			}
+		case http.MethodPost:
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 1 || body["name"] != InitialOperatorGroup {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			created = true
+			w.WriteHeader(http.StatusCreated)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+	admin := &keycloakAdmin{endpoint: server.URL, client: server.Client()}
+	id, err := initialOperatorGroupID(t.Context(), admin, realm)
+	if err != nil || id != "editor-id" {
+		t.Fatalf("managed group ID %q: %v", id, err)
+	}
+}
