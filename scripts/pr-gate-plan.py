@@ -2315,6 +2315,42 @@ def local_stdio_startup_only(diff, changed_statuses, repository):
     return outside[0] == outside[1]
 
 
+APP_LIST_CLI_SOURCE = 'cmd/baha/app_commands.go'
+APP_LIST_CLI_GATES = {
+    'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+    'integration/static/public-contracts',
+}
+
+
+def app_list_cli_only(diff, changed_statuses, repository):
+    """Match the existing app-list command body in both immutable trees."""
+    revisions = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False
+            or changed_statuses.get(APP_LIST_CLI_SOURCE) != 'modified'
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in revisions)):
+        return False
+    start = b'\nfunc appListCommand() *cli.Command {\n'
+    end = b'\nfunc appManifestShowCommand(store application.Store) *cli.Command {\n'
+    outside = []
+    for sha in revisions:
+        try:
+            blob = subprocess.check_output(
+                ['git', '-C', str(repository), 'show', f'{sha}:{APP_LIST_CLI_SOURCE}'],
+                stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            return False
+        if blob.count(start) != 1 or blob.count(end) != 1:
+            return False
+        prefix, _, remainder = blob.partition(start)
+        body, separator, suffix = remainder.partition(end)
+        if not separator or [line for line in body.splitlines() if line and not line.startswith(
+                (b' ', b'\t'))] != [b'}']:
+            return False
+        outside.append((prefix, suffix))
+    return outside[0] == outside[1]
+
+
 def exact_modified_blob_patch(diff, changed_statuses, repository, patch):
     """Verify an exact modified-file delta in immutable Git trees."""
     identifiers = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
@@ -3176,6 +3212,19 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     'Exact remote attachment patch requires the public contract and both native onboarding checks.')
             base_target = diff.get('target_base_sha')
             base_coverage = _base_catalog_document(base_target, repository) if isinstance(base_target, str) else {}
+            if (context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)
+                    and APP_LIST_CLI_GATES <= set(covered)
+                    and app_list_cli_only(diff, changed_statuses, repository)):
+                base_gates, unowned = _coverage_module().resolve_covered_gates(
+                    [APP_LIST_CLI_SOURCE], base_coverage)
+                if not unowned and APP_LIST_CLI_GATES <= set(base_gates):
+                    legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + APP_LIST_CLI_SOURCE)
+                    checks = {row['id'] for row in result['required_validation_checks']}
+                    result['required_validation_checks'].extend(
+                        check for check in CLI_PACKAGE_CHECKS + CLI_CHECKS if check['id'] not in checks)
+                    result['reasons'].append(
+                        'The app-list CLI body retains both data-capability gates and public contracts.')
             scope_changes = (OPENBAO_APPLICATION_SCOPE_SOURCES | {OPENBAO_APPLICATION_SCOPE_TEST}) & set(changed_statuses)
             if (scope_changes & OPENBAO_APPLICATION_SCOPE_SOURCES
                     and context_repository == 'mcpdev80/baseharbor'
