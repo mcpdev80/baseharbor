@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 	"go.yaml.in/yaml/v3"
@@ -100,6 +101,36 @@ func TestPrometheusReadinessSendsClientCertificateAndManagementCredentials(t *te
 	defer unauthenticated.Body.Close()
 	if unauthenticated.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("mTLS alone returned %d, want 401 from native management authentication", unauthenticated.StatusCode)
+	}
+}
+
+func TestPrometheusBrowserTLSRequiresNativeAuthenticationAndDevelopmentRegistrations(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	m := application.Manifest{Name: "browser-auth", Environment: "dev"}
+	m.Services.ObservabilityManagementUI = true
+	files, err := EnsureProviderFiles(t.Context(), serviceissuer.New(t), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	material, err := DevelopmentBrowserTLS(m, files, capability.ScopeApplication)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if material.ClientCertificate == "" || material.ClientKey == "" || material.ServerName != "prometheus" {
+		t.Fatal("browser transport did not retain the gateway's verified client identity")
+	}
+	if err := os.WriteFile(files.Registrations, []byte(`[{"application":"managed","environment":"prod"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DevelopmentBrowserTLS(m, files, capability.ScopeShared); err == nil {
+		t.Fatal("mixed managed registrations allowed browser transport delegation")
+	}
+	if err := os.WriteFile(files.WebConfig, []byte("basic_auth_users: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DevelopmentBrowserTLS(m, files, capability.ScopeApplication); err == nil {
+		t.Fatal("browser delegation allowed a provider without native authentication")
 	}
 }
 
