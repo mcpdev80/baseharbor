@@ -177,7 +177,7 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 			}
 			for _, port := range service.Ports {
 				result.Ports = append(result.Ports, PortEvidence{
-					Path: rel, Service: service.Name, Value: port,
+					Path: rel, Service: service.Name, Value: port, Unresolved: unresolvedComposePort(port),
 				})
 			}
 			if service.HealthCheck {
@@ -416,7 +416,7 @@ func reconcileSelectedComposeInspectionView(result *Result, data []byte) error {
 		}
 		for _, port := range service.Ports {
 			ports = append(ports, PortEvidence{
-				Path: result.SelectedCompose, Service: service.Name, Value: port,
+				Path: result.SelectedCompose, Service: service.Name, Value: port, Unresolved: unresolvedComposePort(port),
 			})
 		}
 		if service.HealthCheck {

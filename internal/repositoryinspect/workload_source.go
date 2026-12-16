@@ -321,17 +321,19 @@ func (composeWorkloadSourceAdapter) Resolve(snapshot Snapshot, candidate Workloa
 			if !ok || raw == nil {
 				continue
 			}
-			var values []string
+			location := "services." + service + "." + key
 			if key == "ports" {
-				values = composePortValues(raw)
-			} else {
-				values = []string{strings.TrimSpace(fmt.Sprint(raw))}
-			}
-			for _, value := range values {
-				value = resolveComposeDeterministicDefaults(value)
-				for _, ref := range composeInterpolationReferences(value) {
-					resolved.Unresolved = append(resolved.Unresolved, "services."+service+"."+key+" "+ref)
+				for _, port := range composePortValues(raw) {
+					if unresolvedComposePort(port) {
+						resolved.Unresolved = append(resolved.Unresolved, location)
+						break
+					}
 				}
+				continue
+			}
+			value := resolveComposeDeterministicDefaults(strings.TrimSpace(fmt.Sprint(raw)))
+			for _, ref := range composeInterpolationReferences(value) {
+				resolved.Unresolved = append(resolved.Unresolved, location+" "+ref)
 			}
 		}
 	}

@@ -92,9 +92,10 @@ type Artifact struct {
 }
 
 type PortEvidence struct {
-	Path    string `json:"path"`
-	Service string `json:"service,omitempty"`
-	Value   string `json:"value"`
+	Path       string `json:"path"`
+	Service    string `json:"service,omitempty"`
+	Value      string `json:"value"`
+	Unresolved bool   `json:"unresolved,omitempty"`
 }
 
 type Result struct {
