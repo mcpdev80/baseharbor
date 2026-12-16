@@ -259,6 +259,11 @@ jobs:
     name: Develop · Native Console and Connector (Docker + Podman)
     if: always() && needs.resolve.result == 'success' && needs.ecosystem_source.result == 'success' && needs.resolve.outputs.runtime == 'both'
     needs: [resolve, ecosystem_source]
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/pre-release.yml
     with:
       develop_mode: true
