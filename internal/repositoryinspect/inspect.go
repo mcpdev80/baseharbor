@@ -112,17 +112,7 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 				Path: repositoryMetadata.WorkloadSource.Path,
 			}
 		}
-		eligibleSources := workloadCandidates
-		if explicit == nil {
-			// These Compose files are fixtures for the development environment.
-			// Keep them visible and available when deliberately selected.
-			eligibleSources = slices.DeleteFunc(slices.Clone(workloadCandidates), func(candidate WorkloadSourceCandidate) bool {
-				return candidate.Kind == WorkloadSourceCompose &&
-					slices.Contains(strings.Split(filepath.ToSlash(candidate.Path), "/"), ".devcontainer")
-			})
-		}
-		result.WorkloadSourceResolution = ResolveWorkloadSource(eligibleSources, explicit)
-		result.WorkloadSourceResolution.CandidateCount = len(workloadCandidates)
+		result.WorkloadSourceResolution = resolveInspectionWorkloadSource(workloadCandidates, explicit)
 		if result.WorkloadSourceResolution.State == WorkloadSourceResolutionInvalid && result.WorkloadSourceResolution.Message == "" {
 			result.WorkloadSourceResolution.Message = fmt.Sprintf("%s does not match any detected workload source", RepositoryMetadataName)
 		}
@@ -263,6 +253,21 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 	result.Declared, result.Reconciliation = Reconcile(result.Findings, declared)
 	sortResult(&result)
 	return result, nil
+}
+
+func resolveInspectionWorkloadSource(candidates []WorkloadSourceCandidate, explicit *WorkloadSourceCandidate) WorkloadSourceResolution {
+	eligible := candidates
+	if explicit == nil {
+		// Dev container Compose files configure tooling. Preserve them in
+		// inspection evidence and permit the user to select one explicitly.
+		eligible = slices.DeleteFunc(slices.Clone(candidates), func(candidate WorkloadSourceCandidate) bool {
+			return candidate.Kind == WorkloadSourceCompose &&
+				slices.Contains(strings.Split(filepath.ToSlash(candidate.Path), "/"), ".devcontainer")
+		})
+	}
+	resolution := ResolveWorkloadSource(eligible, explicit)
+	resolution.CandidateCount = len(candidates)
+	return resolution
 }
 
 func snapshotForSelectedWorkloadSource(snapshot Snapshot, selected *WorkloadSourceCandidate) Snapshot {
