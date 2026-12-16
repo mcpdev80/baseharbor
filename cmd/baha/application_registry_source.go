@@ -242,6 +242,24 @@ func (s RegistrySource) run(ctx context.Context, action, ref string) (string, er
 	return run(ctx, "oras", args...)
 }
 
+var errLocalArtifactMissing = errors.New("local artifact image is absent")
+
+// nativeImageInspectMissing recognizes the native engine's missing-image reply
+// without emitting stderr or conflating an unreachable daemon with absence.
+func nativeImageInspectMissing(name string, args []string, stderr string) bool {
+	if len(args) < 3 || args[0] != "image" || args[1] != "inspect" {
+		return false
+	}
+	ref := args[len(args)-1]
+	switch name {
+	case "docker":
+		return strings.TrimSpace(stderr) == "Error response from daemon: No such image: "+ref
+	case "podman":
+		return strings.TrimSpace(stderr) == "Error: "+ref+": image not known"
+	}
+	return false
+}
+
 // execArtifact is the production runner backed by os/exec.
 func execArtifact(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -256,6 +274,9 @@ func execArtifact(ctx context.Context, name string, args ...string) (string, err
 		var execErr *exec.Error
 		if errors.As(err, &execErr) && errors.Is(execErr.Err, exec.ErrNotFound) {
 			return "", fmt.Errorf("%w: %s: executable file not found in $PATH", err, name)
+		}
+		if nativeImageInspectMissing(name, args, stderr.String()) {
+			return "", errLocalArtifactMissing
 		}
 		return "", exitStatusError(name, err)
 	}
