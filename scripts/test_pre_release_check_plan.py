@@ -268,11 +268,13 @@ class ReleaseCheckPlanTests(unittest.TestCase):
                     for unreviewed in ((b'other-base', current), (previous, b'other-candidate')):
                         with patch.object(plan, 'git', side_effect=unreviewed):
                             overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
-                        if path == fixture:
+                        if path in (diagnostics, fixture):
                             self.assertEqual(gates, self.affected(demo_paths=[path], demo_overrides=overrides))
                         else:
                             with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
                                 self.affected(demo_paths=[path], demo_overrides=overrides)
+
+        self.assertEqual(gates, self.affected(demo_paths=[diagnostics]))
 
         historical = reviewed[wrapper][0]
         blobs = [historical['from_blob'].encode(), historical['to_blob'].encode()]
