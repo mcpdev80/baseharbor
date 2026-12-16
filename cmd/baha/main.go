@@ -245,7 +245,7 @@ func formatCLIErrorVerbose(w io.Writer, err error, verbose bool) {
 	if cli.IsPresented(err) {
 		return
 	}
-	if errors.Is(err, operatorauth.ErrConfigurationRequired) {
+	if errors.Is(err, operatorauth.ErrConfigurationRequired) || errors.Is(err, operatorauth.ErrAuthenticationRequired) {
 		err = classifyMachineCLIError(err)
 	}
 	var operational *machine.Error
@@ -310,6 +310,7 @@ func classifyMachineCLIError(err error) error {
 		problem.Cause = err
 		problem.CauseCode = "operator_oidc_configuration_required"
 		problem.Resource = machine.Classify(err).Resource
+		problem.Next = "On a ready local Core without a tenant, run 'baha access tenant init -e ENV'. " + problem.Next
 		return problem
 	}
 	if errors.Is(err, development.ErrWorkspaceModelMissing) {
@@ -393,6 +394,9 @@ func classifyMachineCLIError(err error) error {
 	// classified entry points. The registry in error_surface.go already maps
 	// them; error_surface_sentinel_test.go proves that reachability set.
 	classified := machine.Classify(err)
+	if classified.Code == machine.ErrorAuthenticationFailed && classified.CauseCode == "" && errors.Is(err, operatorauth.ErrAuthenticationRequired) {
+		classified.CauseCode = "operator_authentication_required"
+	}
 	// Canonicalize operator-auth denials at the CLI/JSON/MCP boundary. Keeping
 	// this here preserves transport-specific guidance on machine HTTP routes.
 	if classified != nil && classified.Code == machine.ErrorAuthenticationFailed &&

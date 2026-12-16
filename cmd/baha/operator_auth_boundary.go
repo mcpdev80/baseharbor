@@ -11,6 +11,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
@@ -73,16 +74,25 @@ func ensureOperatorAuthForBoundary(ctx context.Context, target, environment stri
 	}
 	cfg, err := resolveOperatorAuthBoundaryConfig(ctx, target, environment)
 	if err != nil {
-		return err
+		return operatorBoundaryError(err, target, environment)
 	}
 	_, err = operatorauth.Ensure(ctx, target, environment, cfg)
 	if err != nil {
-		return err
+		return operatorBoundaryError(err, target, environment)
 	}
 	if cfg.Provider == "managed-keycloak" {
 		return finalizeManagedOperatorKeycloak(ctx, target, environment)
 	}
 	return nil
+}
+
+func operatorBoundaryError(err error, target, environment string) error {
+	if !errors.Is(err, operatorauth.ErrConfigurationRequired) && !errors.Is(err, operatorauth.ErrAuthenticationRequired) {
+		return err
+	}
+	problem := machine.Classify(err)
+	problem.Resource = target + "/" + environment
+	return problem
 }
 
 func resolveStoredOperatorAuthBoundary(target, environment string) (operatorauth.Config, bool, error) {

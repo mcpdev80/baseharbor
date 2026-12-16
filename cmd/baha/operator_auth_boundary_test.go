@@ -38,7 +38,7 @@ func TestMissingOperatorConfigurationKeepsExitAndRemediationAcrossInputModes(t *
 	t.Chdir(t.TempDir())
 	for _, command := range [][]string{
 		{"app", "list"},
-		{"target", "new", "denied", "--runtime-provider", "docker", "--access", "local-docker", "--reference", "local"},
+		{"target", "new", "denied", "--runtime-provider", "docker", "--access", "local-docker", "--reference", "local", "--docker-mode", "rootless"},
 	} {
 		for _, options := range [][]string{{"--plain"}, {"--plain", "--no-input"}, {"--json"}, {"--json", "--no-input"}} {
 			args := append(append([]string(nil), command...), options...)
