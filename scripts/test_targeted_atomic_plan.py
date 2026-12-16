@@ -28,5 +28,30 @@ class RemainingPlanTests(unittest.TestCase):
             planner.remaining_plan({'releases': ['v0.4.23'], 'gates': []}, 'v0.4.23')
 
 
+class DemoPlanTests(unittest.TestCase):
+    def test_selects_each_gate_and_respects_the_resource_class(self):
+        suites = {'journey': ['shell-ux', 'guided'], 'team': ['team-authority']}
+        gates = [{'name': name} for name in ('shell-ux', 'guided', 'team-authority')]
+        resources = {'shell-ux': {'class': 'static'}, 'guided': {'class': 'runtime'},
+                     'team-authority': {'class': 'runtime'}}
+        self.assertEqual(planner.demo_plan(suites, gates, resources), [
+            {'gate': 'shell-ux', 'runtime': 'static'},
+            {'gate': 'guided', 'runtime': 'docker'},
+            {'gate': 'guided', 'runtime': 'podman'},
+            {'gate': 'team-authority', 'runtime': 'docker'},
+            {'gate': 'team-authority', 'runtime': 'podman'},
+        ])
+
+    def test_rejects_missing_duplicate_or_unroutable_gates(self):
+        gates = [{'name': 'guided'}, {'name': 'mcp'}]
+        resources = {'guided': {'class': 'runtime'}, 'mcp': {'class': 'static'}}
+        with self.assertRaises(ValueError):
+            planner.demo_plan({'journey': ['guided']}, gates, resources)
+        with self.assertRaises(ValueError):
+            planner.demo_plan({'journey': ['guided', 'mcp', 'mcp']}, gates, resources)
+        with self.assertRaises(ValueError):
+            planner.demo_plan({'journey': ['guided', 'mcp']}, gates, {})
+
+
 if __name__ == '__main__':
     unittest.main()

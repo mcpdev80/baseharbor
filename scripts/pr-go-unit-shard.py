@@ -25,6 +25,8 @@ REQUIRED_CLIENT_TESTS = {
     "TestExplicitRepositoryAttachmentRejectsAmbiguousCoreRegistry",
     "TestUnifiedEnvironmentWizardRoutes",
     "TestUnifiedCLIRoutesPreserveLegacyAuthority",
+    "TestLocalCoreBootstrapRejectsRemoteAndRedirectedState",
+    "TestFirstRunStackDiscoveryReadsOnlyBuiltins",
     "TestCLIHelpGoldenMatchesEveryExecutableHelpInvocation",
     "TestMachineDocumentationTracksRegistryAndCommandTree",
     "TestHTTPActualCoreExecutorStartsAndAdvertisesCanonicalOperations",

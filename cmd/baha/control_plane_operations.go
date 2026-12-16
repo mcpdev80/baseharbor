@@ -33,11 +33,14 @@ type controlPlaneReport struct {
 }
 
 func inspectControlPlane(ctx context.Context) (controlPlaneReport, error) {
-	if err := authorizeCurrentMCPContext(ctx, "control-plane.status", "", "", ""); err != nil {
-		return controlPlaneReport{}, err
-	}
 	target, err := effectiveTarget(ctx)
 	if err != nil {
+		return controlPlaneReport{}, err
+	}
+	if result, limited, err := inspectCoreBeforeOperatorSetup(ctx, target); err != nil || limited {
+		return result, err
+	}
+	if err := authorizeCurrentMCPContext(ctx, "control-plane.status", "", "", ""); err != nil {
 		return controlPlaneReport{}, err
 	}
 	result := controlPlaneReport{Target: target.Name, State: "not_deployed", DevelopmentHosts: observedDevelopmentHosts(target)}
