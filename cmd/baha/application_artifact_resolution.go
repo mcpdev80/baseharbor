@@ -156,72 +156,36 @@ func artifactSourceLocation(image string) (location, requested string, digest st
 	return image, "", ""
 }
 
-// resolveLocalRegistryArtifact asks the host's native image tool which concrete
-// digests the given reference carries locally. A missing image is unavailable;
-// several conflicting digests are ambiguous and never collapsed to a winner.
-func resolveLocalRegistryArtifact(ctx context.Context, exec ExecFunc, cli imageTransferCLI, ref string) (ArtifactIdentity, error) {
-	line, err := runTransfer(ctx, exec, cli.name, "image", "inspect", "--format", cli.repoDigestFormat, ref)
+// probeLocalRegistryArtifact resolves the local image from one native
+// inspection. Only a verified digest may be used, and a conflicting set is
+// never reduced to the first tag match.
+func probeLocalRegistryArtifact(ctx context.Context, exec ExecFunc, cli imageTransferCLI, ref string) (ArtifactIdentity, error) {
+	out, err := runTransfer(ctx, exec, cli.name, "image", "inspect", "--format", "{{json .RepoDigests}}", ref)
+	if errors.Is(err, errLocalArtifactMissing) {
+		return ArtifactIdentity{}, nil
+	}
 	if err != nil {
 		return ArtifactIdentity{}, fmt.Errorf("%w: local inspect for %q: %v", ErrArtifactResolutionUnavailable, ref, err)
 	}
-	repository, digest := splitDigestReference(strings.TrimSpace(line))
-	if digest == "" || !validImageDigest(digest) {
-		return ArtifactIdentity{}, fmt.Errorf("%w: local image %q carries no immutable sha256 digest", ErrArtifactResolutionUnavailable, ref)
+	var references []string
+	if err := json.Unmarshal([]byte(out), &references); err != nil {
+		return ArtifactIdentity{}, fmt.Errorf("%w: local image %q has an invalid digest list", ErrArtifactResolutionUnavailable, ref)
 	}
-	return ArtifactIdentity{Repository: repository, Digest: digest, Requested: ref}, nil
-}
-
-// localArtifactAvailable probes the host's local image store through the native
-// tool. The probe runs two calls: `image exists` for presence and
-// `image inspect` over the repo digests for the immutable identity lines. An
-// image that the store does not know is absent without an error; a present
-// image with one digest is available; several conflicting digests are
-// ambiguous, and a present-but-uninspectable reply fails closed with the tool
-// error. The strict resolver surfaces the ambiguity when the concrete artifact
-// is actually needed.
-func localArtifactAvailable(ctx context.Context, exec ExecFunc, cli imageTransferCLI, ref string) (bool, error) {
-	if _, err := runTransfer(ctx, exec, cli.name, "image", "exists", ref); err != nil {
-		if isTransferMissing(err) {
-			return false, nil
-		}
-		return false, fmt.Errorf("%w: local availability probe for %q: %v", ErrArtifactResolutionUnavailable, ref, err)
-	}
-	out, err := runTransfer(ctx, exec, cli.name, "image", "inspect", "--format", "{{range .RepoDigests}}{{.}}\n{{end}}", ref)
-	if err != nil {
-		// A tool that reports the image as existing but cannot inspect it at
-		// all is treated as absent rather than guessed available.
-		return false, nil
-	}
-	seen := map[string]struct{}{}
-	for _, line := range strings.Split(out, "\n") {
-		_, digest := splitDigestReference(strings.TrimSpace(line))
-		if digest == "" || !validImageDigest(digest) {
+	var identity ArtifactIdentity
+	for _, reference := range references {
+		repository, digest := splitDigestReference(strings.TrimSpace(reference))
+		if repository == "" || !validImageDigest(digest) {
 			continue
 		}
-		if _, dup := seen[digest]; dup {
+		if identity.Digest != "" {
+			if identity.Digest != digest {
+				return ArtifactIdentity{}, fmt.Errorf("%w: local reference %q carries conflicting digests", ErrArtifactResolutionAmbiguous, ref)
+			}
 			continue
 		}
-		seen[digest] = struct{}{}
+		identity = ArtifactIdentity{Repository: repository, Digest: digest, Requested: ref}
 	}
-	switch len(seen) {
-	case 0:
-		return false, nil
-	case 1:
-		return true, nil
-	default:
-		// Several conflicting digests behind one reference: the store is
-		// ambiguous, and no arbitrary winner may realize the selection.
-		return false, fmt.Errorf("%w: local reference %q carries %d conflicting digests", ErrArtifactResolutionAmbiguous, ref, len(seen))
-	}
-}
-
-// isTransferMissing reports whether a native `image exists` failure is the
-// store's plain "I do not know this image" answer rather than a tool failure.
-// Only the plain missing answer is a silent absence; a broken tool still fails
-// closed.
-func isTransferMissing(err error) bool {
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "no such image") || strings.Contains(msg, "not known")
+	return identity, nil
 }
 
 // resolveRenderedWorkloadArtifacts is the bounded artifact-realization adapter:
@@ -294,18 +258,12 @@ func resolveRenderedWorkloadArtifacts(ctx context.Context, exec ExecFunc, cli im
 			}
 			// Endpoint unavailable: consult the local store, which is the
 			// existing-image path the card demands before any build.
-			available, probeErr := localArtifactAvailable(ctx, exec, cli, location+":"+requestedAt(requested))
+			local, probeErr := probeLocalRegistryArtifact(ctx, exec, cli, location+":"+requestedAt(requested))
 			if probeErr != nil {
-				// An ambiguous local store fails closed in every mode: no
-				// arbitrary digest may realize the selection and a conflicting
-				// store must never be papered over by a build.
+				// A broken or ambiguous store must not be papered over by a build.
 				return nil, fmt.Errorf("probe local artifact for service %q: %w", service, probeErr)
 			}
-			if available {
-				local, localErr := resolveLocalRegistryArtifact(ctx, exec, cli, location+":"+requestedAt(requested))
-				if localErr != nil {
-					return nil, fmt.Errorf("resolve local artifact for service %q: %w", service, localErr)
-				}
+			if local.Digest != "" {
 				resolved = local
 				// The available existing artifact wins over the checkout
 				// build: the native build machinery must stay untouched.

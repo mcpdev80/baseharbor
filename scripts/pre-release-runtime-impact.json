@@ -37,6 +37,7 @@
     "tests/**/README.md"
   ],
   "core": {
+    "cmd/baha/application_artifact_resolution.go": ["atomic/docker/lifecycle", "atomic/podman/lifecycle"],
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/app_machine_adapters_test.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/ci_integration_operator_enabled.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],

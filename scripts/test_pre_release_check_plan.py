@@ -46,6 +46,11 @@ class ReleaseCheckPlanTests(unittest.TestCase):
             ['CHANGELOG.md', 'docs/releases/v0.4.28.md'], [], self.inventory,
             'v0.4.28', coverage, impact))
 
+    def test_local_artifact_resolution_keeps_both_runtime_lifecycle_gates(self):
+        self.assertEqual(
+            ['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+            self.affected(['cmd/baha/application_artifact_resolution.go']))
+
     def test_browser_and_ha_follow_concrete_inputs(self):
         self.assertNotIn('integration/static/browser-terminal',
                          self.affected(['internal/application/perses_management_ui.go']))
