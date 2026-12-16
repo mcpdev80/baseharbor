@@ -2969,6 +2969,24 @@
       ]
     },
     {
+      "id": "source.internal_repositoryinspect_inspect_go",
+      "path": "internal/repositoryinspect/inspect.go",
+      "surfaces": [
+        "source.gate.atomic.docker.connectivity",
+        "source.gate.atomic.podman.connectivity"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_app_inspect_go",
+      "path": "cmd/baha/app_inspect.go",
+      "surfaces": [
+        "source.gate.atomic.docker.connectivity",
+        "source.gate.atomic.podman.connectivity"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal_repositoryinspect_workload_source_go",
       "path": "internal/repositoryinspect/workload_source.go",
       "surfaces": [
