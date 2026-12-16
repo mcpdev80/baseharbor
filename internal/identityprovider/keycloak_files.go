@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -578,25 +579,7 @@ func projectKeycloakTLSMaterial(dir string, material serviceaccess.TLSMaterial) 
 			return "", fmt.Errorf("Keycloak TLS material %s is empty", name)
 		}
 		target := filepath.Join(dir, name)
-		// The derived directory is mounted read-only into a fixed UID.
-		// Set the projected mode explicitly after the private write so a
-		// restrictive launcher umask cannot block that UID from reading it.
-		tmp, err := os.CreateTemp(dir, ".native-tls-")
-		if err != nil {
-			return "", err
-		}
-		defer os.Remove(tmp.Name())
-		defer tmp.Close()
-		if _, err := tmp.Write(data); err != nil {
-			return "", err
-		}
-		if err := tmp.Chmod(0o644); err != nil {
-			return "", err
-		}
-		if err := tmp.Close(); err != nil {
-			return "", err
-		}
-		if err := os.Rename(tmp.Name(), target); err != nil {
+		if err := writeKeycloakRuntimeTrustFile(target, data); err != nil {
 			return "", err
 		}
 		return target, nil
@@ -615,6 +598,33 @@ func projectKeycloakTLSMaterial(dir string, material serviceaccess.TLSMaterial) 
 		return serviceaccess.TLSMaterial{}, err
 	}
 	return material, nil
+}
+
+// These derived files are mounted read-only into a fixed UID. Write existing
+// inodes in place so single-file mounts see reconciled data and permissions.
+func writeKeycloakRuntimeTrustFile(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("Keycloak runtime TLS projection must be a regular file")
+	}
+	if err := file.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		return err
+	}
+	if err := file.Chmod(0o644); err != nil {
+		return err
+	}
+	return file.Close()
 }
 
 func randomIdentitySecret(bytes int) (string, error) {
