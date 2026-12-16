@@ -54,6 +54,7 @@ func writeDirectIPReverseProxy(b *strings.Builder, routes []Route, route Route, 
 		fmt.Fprintf(b, "%stransport http {\n%stls\n", indent, indent)
 		fmt.Fprintf(b, "%stls_trust_pool file /gateway/trust/route-%03d.pem\n", indent, index)
 		fmt.Fprintf(b, "%stls_server_name %s\n", indent, route.ServerName)
+		writeUpstreamClientIdentity(b, route, indent)
 		fmt.Fprintf(b, "%s}\n%s}\n", indent, indent)
 		return
 	}
@@ -66,10 +67,18 @@ func writeReverseProxy(b *strings.Builder, route Route, index int, indent string
 		fmt.Fprintf(b, "%stransport http {\n%stls\n", indent, indent)
 		fmt.Fprintf(b, "%stls_trust_pool file /gateway/trust/route-%03d.pem\n", indent, index)
 		fmt.Fprintf(b, "%stls_server_name %s\n", indent, route.ServerName)
+		writeUpstreamClientIdentity(b, route, indent)
 		fmt.Fprintf(b, "%s}\n%s}\n", indent, indent)
 		return
 	}
 	fmt.Fprintf(b, "%sreverse_proxy %s\n", indent, route.Upstream)
+}
+
+func writeUpstreamClientIdentity(b *strings.Builder, route Route, indent string) {
+	if name := route.projectedClientIdentity; name != "" {
+		path := "/gateway/upstream-clients/" + name
+		fmt.Fprintf(b, "%stls_client_auth %s-cert.pem %s-key.pem\n", indent, path, path)
+	}
 }
 
 func renderCompose(files Files, routes []Route, trust map[string]string, hostPort int) string {
