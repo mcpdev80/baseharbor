@@ -252,14 +252,16 @@ func EnsureManagedUserInvite(ctx context.Context, runtime KeycloakRuntime, issue
 	}
 	return admin.inviteManagedUser(ctx, realm, target, environment, email, ownership)
 }
-func FinalizeManagedOperatorOIDC(ctx context.Context, runtime KeycloakRuntime, issuer serviceaccess.Issuer, dataDir, namespace, target, environment string) error {
+func FinalizeManagedOperatorOIDC(ctx context.Context, dataDir, target, environment string) error {
 	app := application.Manifest{
 		Version:     application.CurrentVersion,
 		Name:        "operator-access",
 		Environment: strings.TrimSpace(environment),
 		Services:    application.Services{Identity: true},
 	}
-	files, err := EnsureKeycloakFilesAt(ctx, app, issuer, dataDir, namespace)
+	// Authorization also protects OpenBao recovery. Use the existing Keycloak
+	// trust material so closing registration never depends on issuing new PKI.
+	files, err := ExistingKeycloakFilesAt(app, dataDir, target)
 	if err != nil {
 		return err
 	}

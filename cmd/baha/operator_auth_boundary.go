@@ -329,18 +329,15 @@ func finalizeManagedOperatorKeycloak(ctx context.Context, target, environment st
 	if err != nil {
 		return err
 	}
-	compose, err := detectRuntimeForTarget(ctx, resolvedTarget)
-	if err != nil {
+	if _, err := detectRuntimeForTarget(ctx, resolvedTarget); err != nil {
 		return err
 	}
-	platformFiles, err := existingTargetRuntimeFiles(ctx)
-	if err != nil {
+	if _, err := existingTargetRuntimeFiles(ctx); err != nil {
 		return err
 	}
-	issuer := openbao.NewServiceIssuer(compose, platformFiles)
 	dataDir, err := deployment.TargetStateRoot(target)
 	if err != nil {
 		return err
 	}
-	return identityprovider.FinalizeManagedOperatorOIDC(ctx, compose, issuer, dataDir, target, target, environment)
+	return identityprovider.FinalizeManagedOperatorOIDC(ctx, dataDir, target, environment)
 }
