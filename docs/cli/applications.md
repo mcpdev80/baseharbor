@@ -193,6 +193,8 @@ The scaffold declares SQL and cache intent, adds Go clients, and records `DATABA
 
 For adoption, start inside your existing repository with `baha app setup inspect .`, then `baha app setup init`. Do not create a second scaffold over existing application files.
 
+Compose port expressions that depend on interpolation remain unresolved in inspection. The report preserves the source expression. The runtime environment determines the effective published port.
+
 ## Local workload without managed capabilities (v0.4.25)
 
 A developer-authored `baseharbor.yaml` must omit `app.id`; `services` is optional:

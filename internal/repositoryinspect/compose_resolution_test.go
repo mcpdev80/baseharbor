@@ -30,7 +30,7 @@ func TestComposeExternalInterpolationRemainsExplicit(t *testing.T) {
 	}
 }
 
-func TestComposeDeterministicDefaultsResolve(t *testing.T) {
+func TestComposePortInterpolationRemainsUnresolved(t *testing.T) {
 	services, err := detectComposeServices([]byte(`services:
   api:
     image: example/api:${TAG:-release}
@@ -49,11 +49,45 @@ func TestComposeDeterministicDefaultsResolve(t *testing.T) {
 	for _, service := range services {
 		byName[service.Name] = service
 	}
-	if got := byName["api"]; got.Image != "example/api:release" || got.Build != "." || len(got.Ports) != 1 || got.Ports[0] != "8080:8080" {
+	if got := byName["api"]; got.Image != "example/api:release" || got.Build != "." || len(got.Ports) != 1 || got.Ports[0] != "${PORT:-8080}:8080" {
 		t.Fatalf("api = %#v", got)
 	}
-	if got := byName["gateway"]; got.Image != "example/gateway:latest" || len(got.Ports) != 1 || got.Ports[0] != "8000:8000/tcp" {
+	if got := byName["gateway"]; got.Image != "example/gateway:latest" || len(got.Ports) != 1 || got.Ports[0] != "${PUBLIC_PORT:-${INNER_PORT:-8000}}:8000/tcp" {
 		t.Fatalf("gateway = %#v", got)
+	}
+}
+
+func TestInspectDoesNotGuessInterpolatedPublishedPorts(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, ".env", "APP_PORT=8081\n")
+	writeTestFile(t, root, "compose.yaml", `services:
+  api:
+    image: nginx
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:80"
+      - published: "$OTHER_PORT"
+        target: 81
+      - "8082:82"
+`)
+	result, err := Inspect(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Ports) != 3 {
+		t.Fatalf("ports = %#v", result.Ports)
+	}
+	ports := map[string]bool{}
+	for _, port := range result.Ports {
+		ports[port.Value] = port.Unresolved
+	}
+	if !ports["127.0.0.1:${APP_PORT:-8080}:80"] || !ports["$OTHER_PORT:81"] {
+		t.Fatalf("interpolated ports were not marked unresolved: %#v", result.Ports)
+	}
+	if unresolved, exists := ports["8082:82"]; !exists || unresolved {
+		t.Fatalf("literal port was not retained: %#v", result.Ports)
+	}
+	if _, ok := ParsePublishedPort("8082:${TARGET}"); ok {
+		t.Fatal("an unresolved port declaration was treated as confirmed")
 	}
 }
 
