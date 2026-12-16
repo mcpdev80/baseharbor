@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## 0.4.28.1
+
+### Fixed
+
+- Start a fresh local Core before enrolling its first operator. The first verified managed tenant owner can then use the local Target. Podman-only hosts receive an explicit local Podman Target command.
+- Preserve access to native Keycloak TLS and PostgreSQL CA projections when starting Core with a restrictive umask. Retry transient OpenBao member-status failures within a fixed time budget.
+- Report actionable errors for invalid Compose input, inaccessible project paths, ambiguous sources, scaffold options and missing authentication. Repository inspection keeps unresolved Compose ports visible and omits devcontainer files from automatic workload selection.
+- Restore human output for `baha env show` and preserve its v1 JSON output. Scaffolded Go profiles can be reused with `--stack-profile`.
+- Use the exact locally built runtime image in stamped developer builds.
+
 ## [0.4.28]
 
 ### Changed
