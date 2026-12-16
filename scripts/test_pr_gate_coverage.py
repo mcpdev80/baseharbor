@@ -659,6 +659,9 @@ class CoverageCatalogTests(unittest.TestCase):
                 # so only require gates active for that coverage version here.
                 expected = set(expected) & active_release_gates
                 expected_release_only = expected & release_only_gates
+                if path == "internal/identityprovider/keycloak_files.go":
+                    # The stock HA identity runners execute during release qualification.
+                    expected_release_only |= expected & {"ha/docker/identity", "ha/podman/identity"}
                 if expected_release_only:
                     release_selected = release_planner.affected_gates(
                         [path], [], requirements, current["release"], current, legacy)
