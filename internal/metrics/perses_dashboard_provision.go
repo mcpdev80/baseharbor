@@ -154,9 +154,8 @@ var identitySelectionWitness = func(ctx context.Context, m application.Manifest,
 
 // keycloakMetricsSourceID resolves the Keycloak metrics source registered for
 // this exact Target through the same Target-bound resolver used by the identity
-// witness. The recorded target carries the canonical attribution;
-// keycloakScrapeTarget resolves it through the same dialable endpoint used by
-// file_sd projection.
+// witness. The resolver checks both Target attribution and the scrape endpoint
+// used by file_sd.
 func keycloakMetricsSourceID(m application.Manifest, targetStateRoot, targetName string) string {
 	placement, err := application.ResolveProviderPlacement(m, capability.ProviderKeycloak)
 	if err != nil {
@@ -164,10 +163,6 @@ func keycloakMetricsSourceID(m application.Manifest, targetStateRoot, targetName
 	}
 	source, found, err := keycloakTargetMetricSource(m, placement, targetStateRoot, targetName)
 	if err != nil || !found {
-		return ""
-	}
-	target, ok := keycloakScrapeTarget(source.Target)
-	if !ok || target != "keycloak:9000" {
 		return ""
 	}
 	return source.ID
