@@ -102,7 +102,10 @@ jobs:
             ref="$GITHUB_SHA"
             version="$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?\]/{line=$0; sub(/^## \[/, "", line); sub(/\].*$/, "", line); print line; exit}' CHANGELOG.md)"
             test -n "$version"
-            if [ "$version" = 0.4.24 ]; then
+            if [[ "$runtime" == batch && "$gate" == demo ]]; then
+              # runtime-validation/targeted/batch/demo/<immutable-demo-sha>
+              demo_ref="${rest#*/}"
+            elif [ "$version" = 0.4.24 ]; then
               demo_ref="$(gh api repos/mcpdev80/baseharbor-demo/git/ref/heads/work/v0.4.24-ecosystem-release --jq '.object.sha')"
               [[ "$demo_ref" =~ ^[0-9a-f]{40}$ ]]
               demo_core="$(gh api "repos/mcpdev80/baseharbor-demo/contents/baseharbor-core.ref?ref=$demo_ref" --jq '.content' | base64 --decode | tr -d '[:space:]')"
@@ -147,8 +150,20 @@ jobs:
             gates='[{"runtime":"docker","gate":"lifecycle"},{"runtime":"podman","gate":"lifecycle"}]'
           elif [ "$runtime" = batch ]; then
             test "$EVENT_NAME" = push
-            test "$gate" = remaining
-            gates="$(python scripts/targeted-atomic-plan.py --tag "v$version")"
+            case "$gate" in
+              remaining) gates="$(python scripts/targeted-atomic-plan.py --tag "v$version")" ;;
+              demo)
+                demo_inputs="$RUNNER_TEMP/targeted-demo-inputs"
+                git init --quiet "$demo_inputs"
+                git -C "$demo_inputs" fetch --no-tags --depth=1 https://github.com/mcpdev80/baseharbor-demo.git "$demo_ref"
+                test "$(git -C "$demo_inputs" rev-parse FETCH_HEAD)" = "$demo_ref"
+                for file in pre-release-suites.json gates.json gate-resources.json; do
+                  git -C "$demo_inputs" show "$demo_ref:tests/$file" > "$demo_inputs/$file"
+                done
+                gates="$(python scripts/targeted-atomic-plan.py --demo-inputs "$demo_inputs")"
+                ;;
+              *) echo "Unsupported targeted batch: $gate" >&2; exit 2 ;;
+            esac
           else
             gates="$(python -c 'import json,sys; print(json.dumps([{"runtime":sys.argv[1],"gate":sys.argv[2]}]))' "$runtime" "$gate")"
           fi
@@ -195,7 +210,7 @@ jobs:
 
   runtime_candidate:
     name: Targeted · Build the exact runtime candidate
-    if: needs.resolve.outputs.gate == 'full-destroy' || needs.resolve.outputs.gate == 'team-authority'
+    if: needs.resolve.outputs.gate == 'full-destroy' || needs.resolve.outputs.gate == 'team-authority' || (needs.resolve.outputs.runtime == 'batch' && needs.resolve.outputs.gate == 'demo')
     needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -240,7 +255,7 @@ jobs:
     if: >-
       always() && needs.resolve.result == 'success' && needs.resolve.outputs.gate != 'reference-journey' &&
       (needs.resolve.outputs.runtime != 'both' || needs.resolve.outputs.gate == 'team-authority' || needs.ecosystem_source.result == 'success') &&
-      ((needs.resolve.outputs.gate != 'full-destroy' && needs.resolve.outputs.gate != 'team-authority') || needs.runtime_candidate.result == 'success')
+      ((needs.resolve.outputs.gate != 'full-destroy' && needs.resolve.outputs.gate != 'team-authority' && needs.resolve.outputs.gate != 'demo') || needs.runtime_candidate.result == 'success')
     needs: [resolve, ecosystem_source, runtime_candidate]
     strategy:
       fail-fast: false
@@ -259,6 +274,11 @@ jobs:
     name: Develop · Native Console and Connector (Docker + Podman)
     if: always() && needs.resolve.result == 'success' && needs.ecosystem_source.result == 'success' && needs.resolve.outputs.runtime == 'both'
     needs: [resolve, ecosystem_source]
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/pre-release.yml
     with:
       develop_mode: true
