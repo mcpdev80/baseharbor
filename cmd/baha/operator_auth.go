@@ -14,10 +14,10 @@ import (
 )
 
 func operatorLoginCommand() *cli.Command {
-	return operatorLogin(false)
+	return operatorLogin(false, false)
 }
 
-func operatorLogin(allowTenantInit bool) *cli.Command {
+func operatorLogin(allowTenantInit, configureManaged bool) *cli.Command {
 	return &cli.Command{
 		Name:    "login",
 		Summary: "Authenticate the BaseHarbor operator through OIDC",
@@ -68,7 +68,7 @@ func operatorLogin(allowTenantInit bool) *cli.Command {
 					return err
 				}
 			}
-			cfg, err := resolveOperatorAuthBoundaryConfig(ctx, target.Name, environment)
+			cfg, err := resolveExplicitOperatorLoginConfig(ctx, target.Name, environment, initTenant, configureManaged)
 			if err != nil {
 				return err
 			}

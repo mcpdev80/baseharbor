@@ -32,6 +32,7 @@ REQUIRED_CLIENT_TESTS = {
     "TestStampedDevelopmentRuntimeImageIdentity",
     "TestRuntimeImageResolutionDiagnosticNoUnverifiedPull",
     "TestInspectPlainReconciledDefaultCapabilitiesOnce",
+    "TestOperatorAuthHeadlessTenantInitConfigurationPath",
     "TestCLIHelpGoldenMatchesEveryExecutableHelpInvocation",
     "TestMachineDocumentationTracksRegistryAndCommandTree",
     "TestHTTPActualCoreExecutorStartsAndAdvertisesCanonicalOperations",

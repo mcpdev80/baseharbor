@@ -98,24 +98,29 @@ remedy path (install the managed CA or point `--ca`/`BASEHARBOR_OPERATOR_OIDC_CA
 
 ### Headless PKCE on non-browser hosts
 
-On SSH/PTY-less hosts the operator login does not require a real browser. The loopback callback
-still binds (a fixed port when `BASEHARBOR_OPERATOR_OIDC_CALLBACK_PORT` is set) and the CLI prints
-the authorization URL; the authorization code is completed headless:
+On a fresh, ready local Core, opt in to managed Keycloak through the explicit tenant setup command.
+Run the CLI on the owning Core and complete the printed authorization URL in a browser on your workstation.
 
 ```sh
-# 1. Start the login; it prints the authorization URL and waits for the code.
-baha access tenant init -e dev --auth-code-file /tmp/baha-auth-code --no-browser
-
-# 2. In another shell, open the printed URL in a real browser, authenticate, and copy the
-#    returned authorization code into the file.
-printf 'MjM0UTflfn...authorization-code...' > /tmp/baha-auth-code
+code_file=$(mktemp)
+printf 'Private code file: %s\n' "$code_file"
+baha access tenant init -e dev --configure-managed-keycloak --no-input --no-browser --auth-code-file "$code_file"
+rm -f -- "$code_file"
 ```
 
-`BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE` is the state-wide alias of `--auth-code-file`, and
-`BASEHARBOR_NO_BROWSER=1` is the alias of `--no-browser`. The callback port is honored end-to-end
-via `BASEHARBOR_OPERATOR_OIDC_CALLBACK_PORT`, so the printed loopback URL is directly addressable.
-The same headless boundary applies to `baha platform node add`, which completes the operator session the
-same way before it enrolls a remote node.
+The workstation must reach the HTTPS issuer using the hostname and port in the URL. If the issuer is
+bound to the Core's loopback, use authenticated SSH local forwarding for that port, retain the original
+hostname for TLS, and trust the selected Target's CA in the workstation browser. A second SSH forward
+for the printed loopback callback port lets the browser finish the same login directly.
+
+If the browser cannot reach the callback, copy the complete callback URL from its address bar. In
+a second SSH shell on the Core use `read -rs callback`, paste the URL, then use
+`printf '%s\n' "$callback" > "$code_file"` with the exact path printed above. Clear the variable with
+`unset callback`. The file must have mode `0600`. The CLI waits for up to five minutes for that login's
+callback URL or code. A code from a different login cannot complete the current PKCE exchange.
+
+Use `baha access login -e dev --no-browser --auth-code-file FILE` for subsequent logins.
+`BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE` and `BASEHARBOR_NO_BROWSER=1` are the corresponding environment settings.
 
 ## Installation-owned first-operator tenant
 
