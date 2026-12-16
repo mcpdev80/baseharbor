@@ -239,6 +239,10 @@ func quadletRenderServiceImage(result *QuadletProject, composePath, project, ser
 	if dockerfile == "" {
 		dockerfile = "Dockerfile"
 	}
+	if !filepath.IsAbs(dockerfile) {
+		// Quadlet can invoke Podman from the user manager's working directory.
+		dockerfile = filepath.Join(contextDir, dockerfile)
+	}
 	var build strings.Builder
 	fmt.Fprintf(&build,
 		"[Unit]\nDescription=BaseHarbor Quadlet build for %s/%s\n\n[Build]\nImageTag=localhost/%s:quadlet\nSetWorkingDirectory=%s\nFile=%s\n",
