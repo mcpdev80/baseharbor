@@ -20,6 +20,26 @@ coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
 
 
 class NativeGatePlanTests(unittest.TestCase):
+    def test_registered_hotfix_can_roll_over_an_unchanged_catalog(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        release = 'v0.4.28.1'
+        branch = f'release/{release}'
+        paths = ['scripts/pr-gate-coverage.json', 'scripts/pr-gate-map-v1.json']
+        candidate = dict(coverage, release=release)
+        self.assertEqual({'include': []}, planner.plan_native_impact(
+            paths, coverage, requirements, candidate, trusted_release=release,
+            target_branch=branch))
+        modified = copy.deepcopy(candidate)
+        modified['components'].pop()
+        for changes, incoming, target in (
+                (paths, modified, branch),
+                (paths, candidate, 'develop'),
+                ([*paths, 'cmd/baha/main.go'], candidate, branch)):
+            with self.subTest(paths=changes, target=target):
+                with self.assertRaisesRegex(ValueError, 'invalid candidate coverage'):
+                    planner.plan_native_impact(changes, coverage, requirements, incoming,
+                                               trusted_release=release, target_branch=target)
+
     def test_equivalent_onboarding_and_capability_tests_execute_once_per_runtime(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
         paths = ['cmd/baha/runtime_integration_test_support_test.go',

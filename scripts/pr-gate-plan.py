@@ -1378,8 +1378,13 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             and path.endswith('.demo-ref') else None
         if tag is not None and tag in requirements.get('releases', []):
             area = 'release-demo-source-pin'
-            require(DEMO_SOURCE_PIN_VALIDATION)
-            if len(paths) != 1 or path_status.get(path) != 'modified':
+            require([dict(DEMO_SOURCE_PIN_VALIDATION[0], release=tag)])
+            branch = (os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None
+                      else context_target_branch)
+            hotfix_pin = (tag == release and path_status.get(path) == 'added'
+                          and set(paths) <= _coverage_module().hotfix_release_metadata_paths(
+                              tag, branch, requirements))
+            if not hotfix_pin and (len(paths) != 1 or path_status.get(path) != 'modified'):
                 unresolved.append(
                     '{} Demo source pin must be a standalone modified file'.format(tag))
         elif re.fullmatch(r'docs/releases/v0\.4\.(?:23|24|25|26)\.consumer-pins\.json', path):

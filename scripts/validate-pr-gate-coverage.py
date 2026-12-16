@@ -24,6 +24,29 @@ QUALIFICATION_GROUP_RE = SURFACE_RE
 TEST_NAME_RE = re.compile(r"^Test[A-Za-z0-9_]+$")
 
 
+def hotfix_release_metadata_paths(release: str, branch: str, requirements: dict) -> set[str]:
+    """Return the files allowed in the initial registered four-part hotfix metadata."""
+    if not isinstance(release, str) or not re.fullmatch(r'v0\.4\.[0-9]+\.[1-9][0-9]*', release):
+        return set()
+    parent = release.rsplit('.', 1)[0]
+    inheritance = requirements.get('inherit_affected_gate_coverage', {})
+    releases = requirements.get('releases', [])
+    if (branch != f'release/{release}' or release not in releases or parent not in releases
+            or not isinstance(inheritance, dict) or inheritance.get(release) != parent):
+        return set()
+    return {
+        'CHANGELOG.md',
+        'docs/releases/index.md',
+        'docs/de/releases/index.md',
+        f'docs/releases/{release}.md',
+        f'docs/de/releases/{release}.md',
+        f'docs/releases/{release}.demo-ref',
+        'scripts/pr-gate-map-v1.json',
+        'scripts/pr-gate-coverage.json',
+        'scripts/test_ci_v0427_gate_catalog.py',
+    }
+
+
 def resolve_covered_gates(changed_paths: list[str], coverage: dict,
                           statuses: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
     """Resolve changed repository paths to owning runtime gates.

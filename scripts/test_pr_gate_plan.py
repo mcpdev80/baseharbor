@@ -3184,6 +3184,31 @@ class HotfixPortEvidenceRouteTests(unittest.TestCase):
                 changed_mode, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
 
 
+class HotfixMetadataRoutingTests(unittest.TestCase):
+    def test_initial_pin_uses_the_registered_release_and_rejects_unrelated_paths(self):
+        release = 'v0.4.28.1'
+        mapping = dict(MAP, release=release)
+        branch = f'release/{release}'
+        pin = {'path': f'docs/releases/{release}.demo-ref', 'status': 'added'}
+        metadata = {'path': 'scripts/pr-gate-coverage.json', 'status': 'modified'}
+        result = planner.targeted_plan(diff([pin, metadata]), REQ_CURRENT, mapping,
+                                       context_target_branch=branch)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        checks = {row['id']: row for row in result['required_validation_checks']}
+        self.assertEqual(release, checks['demo-source-pin-validation']['release'])
+        for changes, target in (([pin, metadata], 'develop'),
+                                ([pin, metadata, *paths('cmd/baha/main.go')], branch)):
+            result = planner.targeted_plan(diff(changes), REQ_CURRENT, mapping,
+                                           context_target_branch=target)
+            self.assertEqual('unresolved', result['coverage_status'], result)
+
+    def test_existing_pin_modifications_remain_standalone(self):
+        changed = paths('docs/releases/v0.4.28.demo-ref', 'docs/releases/index.md')
+        result = planner.targeted_plan(diff(changed), REQ_CURRENT, MAP,
+                                       context_target_branch='release/v0.4.28')
+        self.assertEqual('unresolved', result['coverage_status'], result)
+
+
 class PinsDataCanonicalExecutionTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
