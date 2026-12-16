@@ -160,6 +160,59 @@
   ],
   "components": [
     {
+      "id": "source.hf01.scripts.pr-go-unit-shard",
+      "path": "scripts/pr-go-unit-shard.py",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.hf01.docs.de.cli.core",
+      "path": "docs/de/cli/core.md",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.hf01.docs.cli.core",
+      "path": "docs/cli/core.md",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.internal.operatorauth.login_ca_integration_test_go",
+      "path": "internal/operatorauth/login_ca_integration_test.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal.operatorauth.trust_go",
+      "path": "internal/operatorauth/trust.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal.coreinstallation.installation_go",
+      "path": "internal/coreinstallation/installation.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd.baha.core_bootstrap_authority_go",
+      "path": "cmd/baha/core_bootstrap_authority.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.canonical-cli.connectivity-relay-compose",
       "path": "internal/connectivityrelay/compose.go",
       "surfaces": [
@@ -5662,6 +5715,10 @@
         "workstation.onboarding"
       ],
       "source_components": [
+        "source.cmd.baha.core_bootstrap_authority_go",
+        "source.internal.coreinstallation.installation_go",
+        "source.internal.operatorauth.login_ca_integration_test_go",
+        "source.internal.operatorauth.trust_go",
         "workstation.onboarding-tests",
         "workstation.checkout-attachment",
         "workstation.operator-api-runbook",
@@ -5684,6 +5741,10 @@
         "workstation.onboarding"
       ],
       "source_components": [
+        "source.cmd.baha.core_bootstrap_authority_go",
+        "source.internal.coreinstallation.installation_go",
+        "source.internal.operatorauth.login_ca_integration_test_go",
+        "source.internal.operatorauth.trust_go",
         "workstation.onboarding-tests",
         "workstation.checkout-attachment",
         "workstation.operator-api-runbook",
