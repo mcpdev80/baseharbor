@@ -167,10 +167,14 @@ func printRepositoryInspection(out io.Writer, result repositoryinspect.Result, v
 	if len(result.Ports) > 0 {
 		fmt.Fprintln(out, "\nPublished ports:")
 		for _, port := range result.Ports {
+			note := ""
+			if port.Unresolved {
+				note = " [unresolved Compose interpolation]"
+			}
 			if port.Service != "" {
-				fmt.Fprintf(out, "  - %s: %s (%s)\n", port.Service, port.Value, port.Path)
+				fmt.Fprintf(out, "  - %s: %s (%s)%s\n", port.Service, port.Value, port.Path, note)
 			} else {
-				fmt.Fprintf(out, "  - %s (%s)\n", port.Value, port.Path)
+				fmt.Fprintf(out, "  - %s (%s)%s\n", port.Value, port.Path, note)
 			}
 		}
 	}
