@@ -115,7 +115,12 @@ func runOnboardInitialTenant(ctx context.Context, args []string, out, errOut io.
 	environment := "dev"
 	slug, name := "baseharbor", "BaseHarbor"
 	advanced := false
+	configureManaged := false
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--configure-managed-keycloak" {
+			configureManaged = true
+			continue
+		}
 		if i+1 >= len(args) {
 			return usageError(args[i]+" requires a value", "Use --environment, --tenant-slug or --tenant-name with a value.")
 		}
@@ -129,7 +134,7 @@ func runOnboardInitialTenant(ctx context.Context, args []string, out, errOut io.
 		case "--tenant-name":
 			name, advanced = value, true
 		default:
-			return unknownOptionUsage("baha access tenant init", flag, "-e", "--environment", "--tenant-slug", "--tenant-name")
+			return unknownOptionUsage("baha access tenant init", flag, "-e", "--environment", "--tenant-slug", "--tenant-name", "--configure-managed-keycloak")
 		}
 	}
 	if strings.TrimSpace(environment) == "" {
@@ -137,7 +142,7 @@ func runOnboardInitialTenant(ctx context.Context, args []string, out, errOut io.
 	}
 	// A normal interactive installation asks only one decision; advanced
 	// settings remain optional. The user must still complete a real OIDC login.
-	if !advanced && !noInput(ctx) && readerIsTerminal(onboardingInput) {
+	if !advanced && !configureManaged && !noInput(ctx) && readerIsTerminal(onboardingInput) {
 		reader := bufio.NewReader(onboardingInput)
 		fmt.Fprintln(out, "Initial Core operator and tenant setup:")
 		fmt.Fprintln(out, "  1. Recommended: managed Keycloak, tenant baseharbor")
@@ -171,5 +176,5 @@ func runOnboardInitialTenant(ctx context.Context, args []string, out, errOut io.
 	if noBrowser {
 		loginArgs = append(loginArgs, "--no-browser")
 	}
-	return operatorLogin(true).Run(ctx, loginArgs, out, errOut)
+	return operatorLogin(true, configureManaged).Run(ctx, loginArgs, out, errOut)
 }
