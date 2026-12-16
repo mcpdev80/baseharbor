@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/mcpdev80/baseharbor/internal/application"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/machine"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -121,6 +124,20 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 		result.SelectedWorkloadSource = selected
 		evidence, normalizeErr := NormalizeWorkloadSource(snapshot, *selected)
 		if normalizeErr != nil {
+			if selected.Kind == WorkloadSourceCompose {
+				// Confirm a decoder failure before replacing the generic error.
+				// Valid YAML can still fail normalization for a different reason.
+				var document composeDocument
+				if decodeErr := yaml.Unmarshal(snapshot.Files[selected.Path], &document); decodeErr != nil {
+					problem := machine.NewError(machine.ErrorInvalidWorkload,
+						fmt.Sprintf("Compose file %q has invalid YAML or structure.", selected.Path),
+						"Check YAML syntax and indentation and make sure services is a mapping, then rerun repository inspection.", false)
+					problem.CauseCode = "invalid_compose_yaml"
+					problem.Resource = selected.Path
+					problem.Cause = composeYAMLDiagnostic{cause: decodeErr}
+					return Result{}, problem
+				}
+			}
 			return Result{}, fmt.Errorf("normalize workload source %s %s: %w", selected.Kind, selected.Path, normalizeErr)
 		}
 		result.WorkloadEvidence = &evidence
@@ -253,6 +270,21 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 	sortResult(&result)
 	return result, nil
 }
+
+type composeYAMLDiagnostic struct {
+	cause error
+}
+
+func (d composeYAMLDiagnostic) Error() string {
+	// Raw YAML diagnostics can quote authored values and report parser offsets.
+	var typeError *yaml.TypeError
+	if errors.As(d.cause, &typeError) {
+		return "The YAML parser found a field with an unexpected type."
+	}
+	return "The YAML parser could not decode the selected Compose document."
+}
+
+func (d composeYAMLDiagnostic) Unwrap() error { return d.cause }
 
 func snapshotForSelectedWorkloadSource(snapshot Snapshot, selected *WorkloadSourceCandidate) Snapshot {
 	filtered := Snapshot{Root: snapshot.Root, Files: make(map[string][]byte, len(snapshot.Files))}
