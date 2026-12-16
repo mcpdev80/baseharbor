@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	repositoryinspect "github.com/mcpdev80/baseharbor/internal/repositoryinspect"
 )
 
@@ -36,6 +38,41 @@ func TestAppInspectCommandIsReadOnlyAndReportsConfidence(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "baseharbor.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("inspect mutated repository, stat err = %v", err)
+	}
+}
+
+func TestAppInspectMalformedComposeHasActionableError(t *testing.T) {
+	const privateValue = "noecho"
+	for _, tt := range []struct {
+		name    string
+		content string
+	}{
+		{name: "indentation", content: "services:\n  api:\n    image: nginx:alpine\n   ports:\n      - 8080:80\n"},
+		{name: "invalid syntax", content: "services: [\n"},
+		{name: "invalid structure", content: "services: " + privateValue + "\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			const file = "deploy/compose.yaml"
+			mustWriteInspectTestFile(t, root, file, tt.content)
+			var out, diagnostics, human bytes.Buffer
+			err := runWithIO(t.Context(), []string{"app", "setup", "inspect", root, "-o", "json"}, &out, &diagnostics)
+			problem := machine.Classify(classifyMachineCLIError(err))
+			if cli.ResolveProcessExitCode(err) != 1 || problem.Code != machine.ErrorInvalidWorkload ||
+				problem.CauseCode != "invalid_compose_yaml" || problem.Resource != file || problem.Next == "" || out.Len() != 0 {
+				t.Fatalf("expected structured invalid Compose error, got %+v and stdout %q", problem, out.String())
+			}
+			data, err := json.Marshal(machine.ResultError(problem))
+			if err != nil {
+				t.Fatal(err)
+			}
+			formatCLIErrorVerbose(&human, problem, true)
+			for _, output := range []string{string(data), human.String()} {
+				if strings.Contains(output, privateValue) || strings.Contains(output, "yaml: line 1") || !strings.Contains(output, file) {
+					t.Fatalf("unsafe or incomplete diagnostic: %s", output)
+				}
+			}
+		})
 	}
 }
 
