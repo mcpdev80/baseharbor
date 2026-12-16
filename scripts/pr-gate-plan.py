@@ -957,6 +957,15 @@ def exact_frozen_source_scope(diff, frozen_head, files, repository, context_repo
                                          frozen_head, repository))
 
 
+def resolve_exact_pr_diff(diff, repository):
+    spec = importlib.util.spec_from_file_location('exact_candidate_diff', ROOT / 'pr-diff-base.py')
+    resolver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(resolver)
+    base, head, integration = (diff[key] for key in ('target_base_sha', 'head_sha', 'integration_sha'))
+    base_tip = base if integration == head else None
+    return resolver.resolve_pr_diff(repository, base, head, integration, base_tip)
+
+
 def verified_modified_source_scope(diff, paths, repository, context_repository, *, require_all=False):
     """Re-resolve the exact candidate before applying a trusted hotfix path scope."""
     valid, _ = validated_diff(diff)
@@ -970,12 +979,7 @@ def verified_modified_source_scope(diff, paths, repository, context_repository, 
             any(row.get('status') != 'modified' for row in diff['changes'])):
         return False
     try:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('exact_frozen_diff', ROOT / 'pr-diff-base.py')
-        resolver = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(resolver)
-        actual = resolver.resolve_pr_diff(repository, diff['target_base_sha'],
-                                          diff['head_sha'], diff['integration_sha'])
+        actual = resolve_exact_pr_diff(diff, repository)
         if actual != diff or actual['broad_required']:
             return False
         raw = subprocess.check_output(
@@ -2453,11 +2457,11 @@ def _candidate_tree_paths(repository, head_sha, paths):
     return present
 
 
-def _base_catalog_document(target_base, repository):
+def _base_catalog_document(target_base, repository, filename='pr-gate-coverage.json'):
     try:
         text = subprocess.check_output(
             ['git', '-C', str(repository), 'show',
-             target_base + ':scripts/pr-gate-coverage.json'],
+             target_base + ':scripts/' + filename],
             stderr=subprocess.DEVNULL, text=True)
         return json.loads(text)
     except (OSError, subprocess.CalledProcessError, ValueError):
@@ -2856,10 +2860,61 @@ def canonical_only_cli_resolves_document(path, status):
                  or (path.startswith('docs/') and path.endswith('.md'))))
 
 
+def hotfix_rollover_catalog(diff, requirements, mapping, coverage, candidate, repository,
+                            context_repository, context_target_branch):
+    if (context_repository != 'mcpdev80/baseharbor' or not isinstance(candidate, dict)
+            or candidate.get('release') == coverage.get('release')):
+        return mapping, coverage
+    release = candidate.get('release')
+    allowed = _coverage_module().hotfix_release_metadata_paths(
+        release, context_target_branch, requirements)
+    if not allowed:
+        return mapping, coverage
+
+    map_path = 'scripts/pr-gate-map-v1.json'
+    coverage_path = 'scripts/pr-gate-coverage.json'
+    valid, _ = validated_diff(diff)
+    if (not valid or diff['broad_required'] or not diff.get('integration_sha')
+            or any(row.get('path') not in allowed or row.get('status') not in ('added', 'modified')
+                   for row in diff['changes'])):
+        raise ValueError('invalid hotfix catalog rollover scope')
+    changes = {row['path']: row['status'] for row in diff['changes']}
+    base = diff['target_base_sha']
+    integration = diff['integration_sha']
+    trusted_map = _base_catalog_document(base, repository, 'pr-gate-map-v1.json')
+    expected_map = dict(trusted_map, release=release)
+    expected_coverage = dict(coverage, release=release)
+    if (any(changes.get(path) != 'modified' for path in (map_path, coverage_path))
+            or trusted_map.get('release') != release.rsplit('.', 1)[0]
+            or trusted_map.get('release') != coverage.get('release')
+            or mapping not in (trusted_map, expected_map)
+            or coverage != _base_catalog_document(base, repository)
+            or candidate != expected_coverage
+            or candidate != _base_catalog_document(integration, repository)
+            or expected_map != _base_catalog_document(integration, repository, 'pr-gate-map-v1.json')
+            or resolve_exact_pr_diff(diff, repository) != diff):
+        raise ValueError('invalid hotfix catalog rollover: only the registered release label may change')
+    raw = subprocess.check_output(
+        ['git', '-C', str(repository), 'diff', '--raw', '--no-renames', '-z',
+         base, integration, '--', map_path, coverage_path])
+    entries = raw.rstrip(b'\0').split(b'\0')
+    if len(entries) != 4 or any(not row.startswith(b':100644 100644 ') for row in entries[::2]):
+        raise ValueError('invalid hotfix catalog rollover file modes')
+    return expected_map, expected_coverage
+
+
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
          context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None,
          candidate_native_minima=None, trusted_native_minima=None):
     """Select only classified impact; leave unknown impact unresolved."""
+    coverage_path = ROOT / 'pr-gate-coverage.json'
+    coverage = None
+    if coverage_path.is_file():
+        coverage = (_base_catalog_document(diff['target_base_sha'], repository)
+                    if trusted_native_minima is not None else json.loads(coverage_path.read_text()))
+        mapping, coverage = hotfix_rollover_catalog(
+            diff, requirements, mapping, coverage, candidate_coverage, repository,
+            context_repository, context_target_branch)
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
     # The native impact planner consumes this target-base classification to
@@ -2883,10 +2938,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
              else trusted_native_minima), candidate_native_minima,
             [row['path'] for row in diff['changes'] if isinstance(row.get('path'), str)])
         result['approved_native_minima_additions'] = approved_additions
-    coverage_path = ROOT / 'pr-gate-coverage.json'
-    if coverage_path.is_file():
-        coverage = (_base_catalog_document(diff['target_base_sha'], repository)
-                    if trusted_native_minima is not None else json.loads(coverage_path.read_text()))
+    if coverage is not None:
         if trusted_native_minima is not None and coverage.get('release') != result['release']:
             raise ValueError('candidate advisory cannot load trusted base coverage')
         if coverage.get('release') == result['release']:
