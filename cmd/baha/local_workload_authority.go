@@ -204,6 +204,8 @@ func applicationBoundaryOperation(command string) string {
 		return "app.stop"
 	case "show":
 		return "app.show"
+	case "footprint show":
+		return "app.footprint.show"
 	case "preflight":
 		return "app.preflight"
 	default:
