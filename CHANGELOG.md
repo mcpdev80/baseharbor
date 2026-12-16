@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Bound development gateway requests and retry the routes that have yet to pass verification.
 - Authenticate the Prometheus browser route over mutual TLS and retain the management login. Report optional Perses alert evaluation independently of application readiness.
 - Use the same verified local runtime and managed operator authority for local MCP and CLI Footprint reads.
+- Restore application secrets through the verified OpenBao scope without repeated sign-ins. Keep the scope verification bounded on slower native runtimes.
+- Complete shared Valkey isolation checks on slower Podman hosts and use the exact source build context for generated Quadlet builds.
 
 ## [0.4.28]
 
