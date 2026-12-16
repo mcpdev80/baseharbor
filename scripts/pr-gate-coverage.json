@@ -163,7 +163,8 @@
       "path": "internal/identityprovider/keycloak_files.go",
       "surfaces": [
         "source.package.atomic.docker.identity",
-        "source.package.atomic.podman.identity"
+        "source.package.atomic.podman.identity",
+        "ha.identity"
       ],
       "runtime_specific": true
     },
