@@ -256,6 +256,11 @@ func TestLocalWorkloadAuthorityPreservesAllNonlocalAndPolicyBoundaries(t *testin
 			if scenario == "local-podman" && native.observations != 1 {
 				t.Fatal("Podman authority inferred from provider kind without actual local observation")
 			}
+			if scenario == "unknown-podman" || scenario == "binding-mismatch" {
+				if exists, err := deployment.EnvironmentStateExists(target.Name, "prod"); err != nil || exists {
+					t.Fatalf("unverified runtime registered an environment: exists=%t err=%v", exists, err)
+				}
+			}
 			observation := collectOperatorAuthObservationWithLocalAuthority(ctx, target.Name, "prod", func(observeCtx context.Context, target, environment string) (operatorauth.LocalOperationGrant, bool, error) {
 				return verifiedLocalWorkloadAuthorityWithRuntime(observeCtx, target, environment, resolve)
 			})
