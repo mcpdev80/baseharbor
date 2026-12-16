@@ -3458,6 +3458,15 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal.devgateway.route.verification",
+      "path": "internal/devgateway/gateway_verification.go",
+      "surfaces": [
+        "source.package.atomic.docker.identity",
+        "source.package.atomic.podman.identity"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal_exposure_caddy_go",
       "path": "internal/exposure/caddy.go",
       "surfaces": [
