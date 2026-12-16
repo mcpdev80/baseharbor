@@ -548,6 +548,7 @@ LOGS_CHECKS = [
      'command': 'python3 scripts/pr-check-runner.py execute --check logs-package-tests --repository .'},
 ]
 OPENBAO_RETRY_HEAD = '9f715184af7b89ca3011aa4a0636c45138fe2c6b'
+HF12_OPENBAO_PROBE_HEAD = '2c4250c050e6d4b0e39558aae9748840f8e0ee12'
 OPENBAO_RETRY_FILES = {'internal/openbao/bootstrap.go': 'modified',
                        'internal/openbao/bootstrap_test.go': 'modified'}
 # Focused, package-scoped checks for the read-only repository-inspection
@@ -907,13 +908,17 @@ def openbao_retry_checks(diff, repository='.', context_repository=None,
     valid, _ = validated_diff(diff)
     context_repository = os.environ.get('GITHUB_REPOSITORY', '') if context_repository is None else context_repository
     context_target_branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
+    frozen_head = {
+        'develop': OPENBAO_RETRY_HEAD,
+        'release/v0.4.28.1': HF12_OPENBAO_PROBE_HEAD,
+    }.get(context_target_branch)
     if (not valid or diff['broad_required'] or not diff.get('integration_sha') or
-            context_repository != 'mcpdev80/baseharbor' or context_target_branch != 'develop' or
+            context_repository != 'mcpdev80/baseharbor' or not frozen_head or
             len(diff['changes']) != len(OPENBAO_RETRY_FILES) or
             {row.get('path'): row.get('status') for row in diff['changes']} != OPENBAO_RETRY_FILES):
         return None
     if not core752_reviewed_merge_chain(diff['target_base_sha'], diff['head_sha'],
-                                        OPENBAO_RETRY_HEAD, repository):
+                                        frozen_head, repository):
         return None
     try:
         import importlib.util
