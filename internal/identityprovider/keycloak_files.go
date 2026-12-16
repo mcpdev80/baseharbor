@@ -32,6 +32,11 @@ const (
 	keycloakHTTPSPort  = 8443
 )
 
+// KeycloakMetricsNetworkName isolates management traffic from identity consumers.
+func KeycloakMetricsNetworkName(consumerNetwork string) string {
+	return consumerNetwork + "-metrics"
+}
+
 // KeycloakRuntime is the legacy local-runtime realization used by the current
 // Docker/Podman reference implementation.
 type KeycloakRuntime interface {
@@ -275,6 +280,7 @@ func ensureKeycloakAccessAndCompose(ctx context.Context, app application.Manifes
 	publicPolicy.ServerName = keycloakPublicHost
 	providerAlias := devaccess.ProviderAlias(files.Project, "identity")
 	providerAdminAlias := devaccess.ProviderAlias(files.Project, "identity-admin")
+	metricsAlias := devaccess.ProviderAlias(files.Project, "identity-metrics")
 	nativeMaterial, err := serviceaccess.EnsureTLSMaterial(
 		ctx,
 		issuer,
@@ -283,6 +289,7 @@ func ensureKeycloakAccessAndCompose(ctx context.Context, app application.Manifes
 		keycloakPublicHost,
 		providerAlias,
 		providerAdminAlias,
+		metricsAlias,
 		"keycloak",
 		"127.0.0.1",
 	)
@@ -507,6 +514,7 @@ func keycloakCompose(app application.Manifest, files KeycloakFiles) string {
 			result = strings.Replace(result, "jdbc:postgresql://keycloak-db:5432/", "jdbc:postgresql://postgres:5432/", 1)
 			result = strings.Replace(result, "      identity-internal: {}\n", "      identity-internal: {}\n      core-sql: {}\n", 1)
 		}
+		result += fmt.Sprintf("      identity-metrics:\n        aliases: [%q]\n", devaccess.ProviderAlias(files.Project, "identity-metrics"))
 		return result
 	}
 
@@ -557,6 +565,7 @@ func keycloakCompose(app application.Manifest, files KeycloakFiles) string {
 	b.WriteString("\nnetworks:\n")
 	fmt.Fprintf(&b, "  identity-consumer:\n    name: %s\n", files.ConsumerNetwork)
 	fmt.Fprintf(&b, "  identity-internal:\n    name: %s\n", files.InternalNetwork)
+	fmt.Fprintf(&b, "  identity-metrics:\n    name: %s\n    internal: true\n", KeycloakMetricsNetworkName(files.ConsumerNetwork))
 	if files.SharedSQL != nil {
 		fmt.Fprintf(&b, "  core-sql:\n    external: true\n    name: %s\n", bhruntime.ControlPlaneNetworkName(files.SharedSQL.ResourceProject))
 	}

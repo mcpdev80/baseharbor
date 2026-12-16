@@ -77,6 +77,39 @@ func TestKeycloakComposeInheritsManagementHTTPS(t *testing.T) {
 	}
 }
 
+func TestKeycloakManagementNetworkIsPrivate(t *testing.T) {
+	app := application.WithHA(application.New("demo", "dev", false, false, false), true)
+	graph := keycloakCompose(app, KeycloakFiles{
+		Project: "owned", ConsumerNetwork: "owned-consumer", InternalNetwork: "owned-internal",
+	})
+	var doc struct {
+		Services map[string]struct {
+			Networks map[string]struct{ Aliases []string }
+			Ports    []string
+		}
+		Networks map[string]struct {
+			Name     string
+			Internal bool
+		}
+	}
+	if err := yaml.Unmarshal([]byte(graph), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if network := doc.Networks["identity-metrics"]; !network.Internal || network.Name != "owned-consumer-metrics" {
+		t.Fatalf("unexpected management network: %#v", network)
+	}
+	for _, name := range []string{"keycloak-1", "keycloak-2", "keycloak-3"} {
+		member := doc.Services[name]
+		aliases := member.Networks["identity-metrics"].Aliases
+		if len(aliases) != 1 || aliases[0] != "bh-dev-owned-identity-metrics" || len(member.Ports) != 0 {
+			t.Fatalf("Keycloak member %s does not provide the private management route", name)
+		}
+	}
+	if _, ok := doc.Services["keycloak-access"].Networks["identity-metrics"]; ok {
+		t.Fatal("public identity gateway joins the private management network")
+	}
+}
+
 func TestKeycloakHAPostgresHAProxyUsesRuntimeDNS(t *testing.T) {
 	dir := t.TempDir()
 	if err := ensureKeycloakPostgresHA(dir); err != nil {
