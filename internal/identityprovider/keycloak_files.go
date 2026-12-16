@@ -578,7 +578,25 @@ func projectKeycloakTLSMaterial(dir string, material serviceaccess.TLSMaterial) 
 			return "", fmt.Errorf("Keycloak TLS material %s is empty", name)
 		}
 		target := filepath.Join(dir, name)
-		if err := os.WriteFile(target, data, 0o644); err != nil {
+		// The derived directory is mounted read-only into a fixed UID.
+		// Set the projected mode explicitly after the private write so a
+		// restrictive launcher umask cannot block that UID from reading it.
+		tmp, err := os.CreateTemp(dir, ".native-tls-")
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(tmp.Name())
+		defer tmp.Close()
+		if _, err := tmp.Write(data); err != nil {
+			return "", err
+		}
+		if err := tmp.Chmod(0o644); err != nil {
+			return "", err
+		}
+		if err := tmp.Close(); err != nil {
+			return "", err
+		}
+		if err := os.Rename(tmp.Name(), target); err != nil {
 			return "", err
 		}
 		return target, nil
