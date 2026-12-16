@@ -551,6 +551,18 @@ OPENBAO_RETRY_HEAD = '9f715184af7b89ca3011aa4a0636c45138fe2c6b'
 HF12_OPENBAO_PROBE_HEAD = '2c4250c050e6d4b0e39558aae9748840f8e0ee12'
 OPENBAO_RETRY_FILES = {'internal/openbao/bootstrap.go': 'modified',
                        'internal/openbao/bootstrap_test.go': 'modified'}
+HF04_PORT_EVIDENCE_HEAD = 'a40e6ff7dc05f3ac884cb5f9321ee4b5250e1ae6'
+HF04_PORT_EVIDENCE_FILES = dict.fromkeys((
+    'cmd/baha/app_inspect.go',
+    'docs/cli/applications.md',
+    'docs/de/cli/applications.md',
+    'internal/repositoryinspect/compose_analysis.go',
+    'internal/repositoryinspect/compose_detection.go',
+    'internal/repositoryinspect/compose_resolution_test.go',
+    'internal/repositoryinspect/inspect.go',
+    'internal/repositoryinspect/model.go',
+    'internal/repositoryinspect/workload_source.go',
+), 'modified')
 # Focused, package-scoped checks for the read-only repository-inspection
 # reconciliation surface. The reconcile command is pure in-memory matching with
 # package unit tests and a thin cmd/baha consumer, so these static checks cover
@@ -905,33 +917,49 @@ DEMO_SOURCE_PIN_VALIDATION = [
 def openbao_retry_checks(diff, repository='.', context_repository=None,
                          context_target_branch=None):
     """Bind the frozen retry candidate and clean target merges to strict tests."""
-    valid, _ = validated_diff(diff)
-    context_repository = os.environ.get('GITHUB_REPOSITORY', '') if context_repository is None else context_repository
-    context_target_branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
+    branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
     frozen_head = {
         'develop': OPENBAO_RETRY_HEAD,
         'release/v0.4.28.1': HF12_OPENBAO_PROBE_HEAD,
-    }.get(context_target_branch)
+    }.get(branch)
+    if exact_frozen_source_scope(diff, frozen_head, OPENBAO_RETRY_FILES, repository, context_repository):
+        return CODE_CHECKS + OPENBAO_CHECKS
+    return None
+
+
+def hf04_port_evidence_checks(diff, repository, context_repository, context_target_branch):
+    branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
+    if branch != 'release/v0.4.28.1':
+        return None
+    if exact_frozen_source_scope(diff, HF04_PORT_EVIDENCE_HEAD, HF04_PORT_EVIDENCE_FILES,
+                                 repository, context_repository):
+        return INSPECT_CHECKS + CLI_PACKAGE_CHECKS + DOC_CHECKS
+    return None
+
+
+def exact_frozen_source_scope(diff, frozen_head, files, repository, context_repository):
+    valid, _ = validated_diff(diff)
+    context_repository = os.environ.get('GITHUB_REPOSITORY', '') if context_repository is None else context_repository
     if (not valid or diff['broad_required'] or not diff.get('integration_sha') or
             context_repository != 'mcpdev80/baseharbor' or not frozen_head or
-            len(diff['changes']) != len(OPENBAO_RETRY_FILES) or
-            {row.get('path'): row.get('status') for row in diff['changes']} != OPENBAO_RETRY_FILES):
-        return None
+            len(diff['changes']) != len(files) or
+            {row.get('path'): row.get('status') for row in diff['changes']} != files):
+        return False
     if not core752_reviewed_merge_chain(diff['target_base_sha'], diff['head_sha'],
                                         frozen_head, repository):
-        return None
+        return False
     try:
         import importlib.util
-        spec = importlib.util.spec_from_file_location('openbao_diff', ROOT / 'pr-diff-base.py')
+        spec = importlib.util.spec_from_file_location('exact_frozen_diff', ROOT / 'pr-diff-base.py')
         resolver = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(resolver)
         actual = resolver.resolve_pr_diff(repository, diff['target_base_sha'],
                                           diff['head_sha'], diff['integration_sha'])
         if actual != diff or actual['broad_required']:
-            return None
+            return False
     except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError):
-        return None
-    return CODE_CHECKS + OPENBAO_CHECKS
+        return False
+    return True
 
 
 def supported_pr_target_branch(branch):
@@ -1301,9 +1329,12 @@ def targeted_plan(diff, requirements, mapping, repository='.',
     # record from PR head. The verified diff resolver validates integration
     # parents/tree separately; a moved target base is allowed, but PR content
     # and original merge-base remain immutable.
-    binding_checks = (openbao_retry_checks(
-        diff, repository, context_repository, context_target_branch)
-        if not unresolved else None)
+    binding_checks = None
+    if not unresolved:
+        binding_checks = (
+            openbao_retry_checks(diff, repository, context_repository, context_target_branch) or
+            hf04_port_evidence_checks(diff, repository, context_repository, context_target_branch)
+        )
     if binding_checks:
         require(binding_checks)
         return {'schema': 'baseharbor.pr-gate-plan/v1', **identifiers,
