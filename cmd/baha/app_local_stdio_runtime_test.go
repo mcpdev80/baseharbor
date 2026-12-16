@@ -48,5 +48,13 @@ func qualifyActualLocalStdioWorkloadAuthority(t *testing.T, ctx context.Context,
 		}
 		callMCPAcceptanceTool(t, ctx, session, tool, arguments)
 	}
-	t.Log("actual local stdio prod plan/apply/status/doctor succeeded on the owned rootless Target without an OIDC login or management bootstrap")
+	footprint := callMCPAcceptanceTool(t, ctx, session, "baseharbor.app.footprint.show", map[string]any{
+		"target": target.Name, "environment": manifest.Environment, "name": manifest.Name,
+	})
+	fields, ok := footprint.StructuredContent.(map[string]any)
+	applicationID, _ := fields["application_id"].(string)
+	if !ok || fields["version"] != application.FootprintVersion || fields["target"] != target.Name || applicationID == "" || applicationID != resolved.Manifest.ApplicationID {
+		t.Fatalf("local stdio Footprint did not bind the canonical application and Target: %v", footprint.StructuredContent)
+	}
+	t.Log("actual local stdio prod plan/apply/status/doctor and Footprint succeeded on the owned rootless Target without an OIDC login or management bootstrap")
 }

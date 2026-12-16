@@ -226,7 +226,24 @@ func mcpCommand(store application.Store) *cli.Command {
 
 func runMCPServer(ctx context.Context, store application.Store) error {
 	ctx = withLocalInvocation(ctx, "stdio")
-	return newMCPServerForContext(ctx, store).Run(ctx, &drainingMCPTransport{reader: os.Stdin, writer: mcpStdoutWriter{os.Stdout}, timeout: time.Minute})
+	return newLocalMCPServer(ctx, store).Run(ctx, &drainingMCPTransport{reader: os.Stdin, writer: mcpStdoutWriter{os.Stdout}, timeout: time.Minute})
+}
+
+func newLocalMCPServer(ctx context.Context, store application.Store) *mcp.Server {
+	server := newMCPServerForContext(ctx, store)
+	// Boundary checks cache the current operator in enforcement state. Keep
+	// that state local to one tool call so a managed login for one Target is
+	// never inherited by a later call for a different Target or environment.
+	principal, _ := operatorauth.PrincipalFromContext(ctx)
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/call" {
+				ctx = operatorauth.WithVerifiedPrincipal(ctx, principal)
+			}
+			return next(ctx, method, req)
+		}
+	})
+	return server
 }
 
 func newMCPServer(store application.Store) *mcp.Server {
