@@ -41,8 +41,9 @@ func envWizardCommand() *cli.Command {
 				Name:    "show",
 				Summary: "Show the durable identity of the selected environment",
 				Usage:   "baha env show [NAME] [-t TARGET] [-o json|--output json|--json]",
-				Long:    "Reports the durable identity of an existing environment on the effective Target. Supply NAME or set BASEHARBOR_ENVIRONMENT.",
-				Run:     envWizardShow,
+				Long: "Reports the durable identity of an existing environment on the effective Target. " +
+					"Supply NAME or set BASEHARBOR_ENVIRONMENT. Use -o json for the machine-readable identity.",
+				Run: envWizardShow,
 			},
 			{
 				Name:    "new",
@@ -72,7 +73,7 @@ func envWizardCommand() *cli.Command {
 // envWizardShow is the `baha env show` handler. It is the read-only identity
 // report; it never allocates.
 func envWizardShow(ctx context.Context, args []string, out, errOut io.Writer) error {
-	filtered, _, err := parseReadOutputArgs(args, "env show")
+	filtered, format, err := parseReadOutputArgs(args, "env show")
 	if err != nil {
 		return err
 	}
@@ -92,9 +93,13 @@ func envWizardShow(ctx context.Context, args []string, out, errOut io.Writer) er
 	if err != nil {
 		return err
 	}
-	return writeJSON(out, envShowResult{
-		ContractVersion: machine.ContractVersion, Target: target.Name, EnvironmentID: record.Identity, EnvironmentName: record.Name,
-	})
+	if format == outputJSON {
+		return writeJSON(out, envShowResult{
+			ContractVersion: machine.ContractVersion, Target: target.Name, EnvironmentID: record.Identity, EnvironmentName: record.Name,
+		})
+	}
+	_, err = fmt.Fprintf(out, "Environment  %s\nID           %s\nTarget       %s\n", record.Name, record.Identity, target.Name)
+	return err
 }
 
 // envWizardNew is the `baha env new` handler.

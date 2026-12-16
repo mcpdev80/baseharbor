@@ -276,6 +276,10 @@ ecosystem acceptance; individual green fixtures do not establish readiness.
 
 ### Deployment identity and recovery
 
+`baha env show dev` displays the environment name, its stable ID, and the
+selected Target. Scripts can use `baha env show dev -o json` for the v1 JSON
+document. The command only reads an existing identity.
+
 Each application environment is registered exactly once per Target: the
 `application_id` and environment identify one deployment, and a first
 registration is serialized against concurrent registrations, so racing

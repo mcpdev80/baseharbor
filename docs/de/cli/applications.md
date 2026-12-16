@@ -271,6 +271,10 @@ belegen keine Pre-Release-Bereitschaft.
 
 ### Deploymente Identität und Wiederherstellung
 
+`baha env show dev` zeigt den Namen der Umgebung, ihre stabile ID und den
+ausgewählten Target an. Skripte erhalten mit `baha env show dev -o json` das
+JSON-Dokument im Format v1. Der Befehl liest eine vorhandene Identität.
+
 Jede Anwendungs-Umgebung wird pro Target genau einmal registriert: Die
 Kombination aus application_id und Umgebung identifiziert ein Deployment, und
 Erstregistrierungen sind gegen gleichzeitige Registrierungen serialisiert,
