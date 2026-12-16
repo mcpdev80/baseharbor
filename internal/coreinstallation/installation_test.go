@@ -84,6 +84,37 @@ func TestCorePartialFailureReconcilesSameInstallation(t *testing.T) {
 	}
 }
 
+func TestLocalCoreBootstrapOnlyResumesItsOwnIncompleteInstallation(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		root := filepath.Join(t.TempDir(), "installation")
+		var order []string
+		steps := testSteps(&order)
+		steps.LocalBootstrap = local
+		steps.SQL = func(context.Context, State) error { return errors.New("interrupted") }
+		pending, err := Run(t.Context(), root, testSpec(), steps)
+		if err == nil || pending.Ready || pending.LocalBootstrapPending != local {
+			t.Fatalf("bootstrap interruption lost its authority: %+v %v", pending, err)
+		}
+		order = nil
+		steps = testSteps(&order)
+		steps.LocalBootstrap = true
+		ready, err := Run(t.Context(), root, testSpec(), steps)
+		if !local {
+			if err == nil || len(order) != 0 {
+				t.Fatalf("local bootstrap took over a different installation: %+v %v", ready, err)
+			}
+			continue
+		}
+		if err != nil || ready.ID != pending.ID || !ready.Ready || ready.LocalBootstrapPending {
+			t.Fatalf("bootstrap did not finish its original installation: %+v %v", ready, err)
+		}
+		order = nil
+		if _, err := Run(t.Context(), root, testSpec(), steps); err == nil || len(order) != 0 {
+			t.Fatal("finished Core accepted the startup authority again")
+		}
+	}
+}
+
 func TestCorePreflightAndForeignResourcesPreventProvisioning(t *testing.T) {
 	for _, resource := range []string{"preflight", "compose.yaml", "runtime.env", "topology.json", "installation.json"} {
 		t.Run(resource, func(t *testing.T) {

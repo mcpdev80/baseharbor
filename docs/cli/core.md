@@ -6,7 +6,7 @@ the locally owned Core. `baha platform local up` never assigns the first tenant 
 
 ## Connect a developer workstation
 
-On the Core VM, outside an application repository, run `baha platform local up` and then
+On the Core VM, start the Core and initialize the first operator as described under [local Core startup](#baha-platform-local-up). Then run
 `baha access user invite`. `baha platform local up` starts the Core providers and checks for ORAS before
 changing provider state. If ORAS is missing, Baha explains its OCI digest and
 artifact-verification role and asks before installing a checksum-verified
@@ -43,7 +43,14 @@ These commands form the shortest normal BaseHarbor workflow.
 
 ## `baha platform local up`
 
-Use `baha platform local up` to bootstrap or reconcile a Core on its owning host.
+Use `baha platform local up` to start a fresh Core from the CLI on the owning
+host with a verified rootless Docker or Podman runtime. The first start uses the
+local OS and runtime ownership and can resume its own incomplete installation.
+Once the Core reports `READY`, run `baha access tenant init -e dev`, choose
+**Managed/shared Keycloak**, and complete the browser sign-in. Existing Core
+operations use an authenticated operator. If you have already configured external
+OIDC, the Core follows that operator policy.
+See [Operator authentication](../explanation/authentication.md#operator-authentication).
 
 Fresh targets use one native PostgreSQL server and one OpenBao server. Stable endpoints, administration and bootstrap services remain separate; the standard startup plan contains seven services, not a hidden HA cluster. OpenBao keeps authoritative PostgreSQL storage with native TLS. Memory planning counts the selected topology and reports estimates, not measured usage.
 

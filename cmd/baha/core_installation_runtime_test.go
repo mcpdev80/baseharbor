@@ -122,13 +122,18 @@ func runCoreOnlyBootstrapRuntimeWithHA(t *testing.T, role coreinstallation.Machi
 		}
 		opts.RecoveryFile = ""
 	}
-	first, err := installCore(ctx, strings.NewReader(""), &out, opts)
+	firstStart, cancelFirstStart := context.WithTimeout(withLocalInvocation(operatorauth.WithEnforcement(t.Context()), "cli"), 12*time.Minute)
+	defer cancelFirstStart()
+	first, err := installCore(firstStart, strings.NewReader(""), &out, opts)
 	if err != nil {
 		logCoreBootstrapFailure(t, runtime, target.Name, target.RuntimeProvider)
 		t.Fatalf("Core-only bootstrap failed: %v", err)
 	}
 	if !first.Ready || first.IdentityIssuer == "" || first.Spec.MachineRole != role {
 		t.Fatalf("Core not ready: %+v", first)
+	}
+	if _, err := installCore(firstStart, strings.NewReader(""), io.Discard, opts); err == nil {
+		t.Fatal("an established Core accepted bootstrap authority without an operator")
 	}
 	report, err := inspectControlPlane(ctx)
 	if err != nil || !report.Ready || report.Installation == nil || report.Installation.ID != first.ID {

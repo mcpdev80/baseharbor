@@ -166,7 +166,7 @@ func runOnboardImport(ctx context.Context, args []string, out io.Writer) error {
 		// The redeemed invitation and verified device certificate authorize the
 		// first local connection to this exact Core. Its operator session cannot
 		// exist before the workstation has a Target for the Core.
-		_, err = saveNewTargetDefinition(targetName, input, true)
+		_, err = saveNewTargetDefinition(targetName, input, createFirstWorkstationTarget)
 	} else {
 		_, err = createTargetDefinition(ctx, input)
 	}
