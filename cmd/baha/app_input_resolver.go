@@ -550,7 +550,7 @@ func runtimeUpCommandWithInputResolver(ctx context.Context, args []string, out, 
 		if err != nil {
 			return err
 		}
-		if selected.AccessProvider != "" && selected.AccessProvider != "local" {
+		if selected.AccessProvider != "" && !isLocalRuntimeAccessProvider(selected.AccessProvider) {
 			return usageError("remote control-plane bootstrap is not supported by baha platform local up", "Run the Core bootstrap on its owning Docker/Podman host and configure a verified remote management connection; the selected remote Target will not fall back to the local Docker daemon.")
 		}
 	}

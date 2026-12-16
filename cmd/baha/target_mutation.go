@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/machine"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 )
 
 type machineTargetCreateInput struct {
@@ -61,13 +64,67 @@ func createTargetDefinition(ctx context.Context, input machineTargetCreateInput)
 	if err := deployment.ValidateTargetName(name); err != nil {
 		return targetMutationResult{}, err
 	}
+	if first, err := authorizeFirstLocalTarget(ctx, name, input); err != nil || first {
+		if err != nil {
+			return targetMutationResult{}, err
+		}
+		return saveNewTargetDefinition(name, input, createFirstLocalTarget)
+	}
 	if err := authorizeTargetCreation(ctx, name); err != nil {
 		return targetMutationResult{}, err
 	}
-	return saveNewTargetDefinition(name, input, false)
+	return saveNewTargetDefinition(name, input, createOperatorTarget)
 }
 
-func saveNewTargetDefinition(name string, input machineTargetCreateInput, firstWorkstationTarget bool) (targetMutationResult, error) {
+type targetCreationMode int
+
+const (
+	createOperatorTarget targetCreationMode = iota
+	createFirstWorkstationTarget
+	createFirstLocalTarget
+)
+
+func authorizeFirstLocalTarget(ctx context.Context, name string, input machineTargetCreateInput) (bool, error) {
+	if input.Reference != "local" || (input.AccessProvider != "" && input.AccessProvider != "local") ||
+		(input.RuntimeProvider != "docker" && input.RuntimeProvider != "podman") || input.UID != "" ||
+		input.TenantID != "" || input.DeploymentPolicy != nil || input.DockerContext != "" ||
+		input.DockerEndpoint != "" || input.DockerMode != "" {
+		return false, nil
+	}
+	target := deployment.ResolvedTarget{Name: name, AccessProvider: "local", RuntimeProvider: input.RuntimeProvider}
+	eligible, err := localCoreBeforeOperatorSetup(ctx, target)
+	if err != nil || !eligible {
+		return false, err
+	}
+	cfg, err := deployment.ReadConfig()
+	if err != nil || len(cfg.Targets) != 0 {
+		return false, err
+	}
+	configPath, err := deployment.ConfigPath()
+	if err != nil {
+		return false, err
+	}
+	root, err := targetRuntimeStateRoot(target)
+	if err != nil {
+		return false, err
+	}
+	if err := inspectLocalBootstrapRoot(root); err != nil {
+		return false, err
+	}
+	if _, err := coreinstallation.Load(root); !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	operation, _ := machine.OperationByID("target.create")
+	request := operatorauth.AuthorizationRequest{Operation: operation, Context: machine.OperationContext{Target: name, Resource: configPath}}
+	grant, err := operatorauth.CheckFirstLocalTargetGrant(request, func() error { return verifyLocalBootstrapRuntime(ctx, target, true) })
+	if err != nil {
+		return false, localRuntimeAuthorityUnavailable(err)
+	}
+	_, err = operatorauth.AuthorizeMachineOperationWithLocalGrant(ctx, request, grant)
+	return err == nil, err
+}
+
+func saveNewTargetDefinition(name string, input machineTargetCreateInput, mode targetCreationMode) (targetMutationResult, error) {
 	runtimeProvider, accessProvider, accessName, reference, scope, makeDefault := strings.TrimSpace(input.RuntimeProvider), strings.TrimSpace(input.AccessProvider), strings.TrimSpace(input.Access), strings.TrimSpace(input.Reference), strings.TrimSpace(input.Scope), input.Default
 	if runtimeProvider == "" || accessName == "" || reference == "" {
 		return targetMutationResult{}, machine.Wrap(machine.ErrorValidationFailed, fmt.Errorf("runtime provider, access and reference are required"), "Provide explicit target configuration.", false)
@@ -83,7 +140,7 @@ func saveNewTargetDefinition(name string, input machineTargetCreateInput, firstW
 	if err != nil {
 		return targetMutationResult{}, err
 	}
-	if firstWorkstationTarget && (len(cfg.Targets) != 0 || !makeDefault) {
+	if (mode != createOperatorTarget && len(cfg.Targets) != 0) || (mode == createFirstWorkstationTarget && !makeDefault) {
 		return targetMutationResult{}, deployment.ErrConfigurationChanged
 	}
 	if _, exists := cfg.Targets[name]; exists {

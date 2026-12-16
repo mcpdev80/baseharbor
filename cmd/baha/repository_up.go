@@ -187,6 +187,16 @@ func detectedApplicationProject(d appProjectDetection) bool {
 }
 
 func ensureRepositoryOpenBaoReady(ctx context.Context, in io.Reader, out, errOut io.Writer, opts runtimeUpOptions) error {
+	return ensureOpenBaoReady(ctx, in, out, opts,
+		func(path string) error {
+			return openBaoBootstrapCommand().Run(ctx, []string{"--recovery-file", path}, out, errOut)
+		},
+		func(path string) error {
+			return openBaoUnsealCommand().Run(ctx, []string{"--recovery-file", path}, out, errOut)
+		})
+}
+
+func ensureOpenBaoReady(ctx context.Context, in io.Reader, out io.Writer, opts runtimeUpOptions, initialize, unseal func(string) error) error {
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	compose, files, err := openBaoRuntime(checkCtx)
@@ -205,14 +215,14 @@ func ensureRepositoryOpenBaoReady(ctx context.Context, in io.Reader, out, errOut
 			return err
 		}
 		fmt.Fprintln(out, "OpenBao is not initialized; bootstrapping the managed trust plane...")
-		return openBaoBootstrapCommand().Run(ctx, []string{"--recovery-file", recoveryPath}, out, errOut)
+		return initialize(recoveryPath)
 	case state.Sealed:
 		recoveryPath, err := recoveryFileForRepositoryUp(ctx, in, out, opts, "unseal")
 		if err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "OpenBao is sealed; unsealing from the operator recovery file...")
-		return openBaoUnsealCommand().Run(ctx, []string{"--recovery-file", recoveryPath}, out, errOut)
+		return unseal(recoveryPath)
 	default:
 		if err := platformopenbao.CheckManager(checkCtx, compose, files); err != nil {
 			return errors.New("OpenBao is initialized and unsealed but manager authentication is unavailable; run 'baha platform secrets status' for details")
