@@ -1721,6 +1721,11 @@ jobs:
           sudo apt-get install -y zsh fish
           echo "zsh: $(command -v zsh)"
           echo "fish: $(command -v fish)"
+      - name: Prepare isolated rootless Docker with public image cache
+        if: matrix.shard != 'reuse'
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Execute selected Go tests with isolated PostgreSQL
         if: matrix.shard != 'reuse'
         shell: bash
@@ -1745,6 +1750,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Prepare isolated rootless Docker with public image cache
+        if: matrix.check == 'go-unit-tests'
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Execute existing validation owner without publication
         env:
           VALIDATION: ${{ matrix.check }}
