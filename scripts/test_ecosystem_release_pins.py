@@ -652,8 +652,12 @@ gh() {
         self.assertIn('--source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"', attestation['run'])
         self.assertIn('test "sha256:$qualified" = "$RUNTIME_INDEX"', run)
         signature = 'runtime-index-attestation.jsonl'
-        self.assertLess(run.index(signature), run.index('skopeo login'))
-        self.assertLess(run.index(signature), run.index('skopeo copy'))
+        version_probe = 'skopeo inspect --raw "docker://$image:$version"'
+        self.assertLess(run.index(signature), run.index(version_probe))
+        self.assertLess(run.index(version_probe), run.index('skopeo copy'))
+        self.assertIn('''test "$(sha256sum "$RUNNER_TEMP/versioned-image" | cut -d' ' -f1)" = "$qualified"''',
+                      run)
+        self.assertIn("elif grep -Eqi 'manifest unknown|name unknown'", run)
         self.assertIn('--source-ref "refs/pull/$PROMOTION_PR/merge"', run)
         self.assertIn('--source-digest "$QUALIFIED_INTEGRATION"', run)
         # The attestation step must run after promotion so it verifies the
