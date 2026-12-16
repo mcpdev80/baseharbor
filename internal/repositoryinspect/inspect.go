@@ -61,31 +61,9 @@ func Inspect(ctx context.Context, root string) (Result, error) {
 }
 
 func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
-	if root == "" {
-		root = "."
-	}
-	absRoot, err := filepath.Abs(root)
+	absRoot, err := resolveInspectionRoot(root)
 	if err != nil {
-		return Result{}, fmt.Errorf("resolve inspection root: %w", err)
-	}
-	info, err := os.Stat(absRoot)
-	if err != nil {
-		if errors.Is(err, os.ErrPermission) {
-			return Result{}, repositoryReadError(absRoot, err)
-		}
-		return Result{}, fmt.Errorf("inspect repository root: %w", err)
-	}
-	if !info.IsDir() {
-		return Result{}, fmt.Errorf("inspection root %s is not a directory", absRoot)
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		if homeInfo, err := os.Stat(home); err == nil && os.SameFile(info, homeInfo) {
-			problem := machine.NewError(machine.ErrorValidationFailed,
-				"The home directory is too broad for repository inspection.",
-				"Run 'baha app setup inspect PATH' with the project directory, or change to that directory before running 'baha app setup init --quick'.", false)
-			problem.CauseCode = "inspection_root_too_broad"
-			return Result{}, problem
-		}
+		return Result{}, err
 	}
 
 	snapshot, artifacts, err := collectSnapshot(ctx, absRoot)
@@ -266,6 +244,36 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 	result.Declared, result.Reconciliation = Reconcile(result.Findings, declared)
 	sortResult(&result)
 	return result, nil
+}
+
+func resolveInspectionRoot(root string) (string, error) {
+	if root == "" {
+		root = "."
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve inspection root: %w", err)
+	}
+	info, err := os.Stat(absRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return "", repositoryReadError(absRoot, err)
+		}
+		return "", fmt.Errorf("inspect repository root: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("inspection root %s is not a directory", absRoot)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if homeInfo, err := os.Stat(home); err == nil && os.SameFile(info, homeInfo) {
+			problem := machine.NewError(machine.ErrorValidationFailed,
+				"The home directory is too broad for repository inspection.",
+				"Run 'baha app setup inspect PATH' with the project directory, or change to that directory before running 'baha app setup init --quick'.", false)
+			problem.CauseCode = "inspection_root_too_broad"
+			return "", problem
+		}
+	}
+	return absRoot, nil
 }
 
 func snapshotForSelectedWorkloadSource(snapshot Snapshot, selected *WorkloadSourceCandidate) Snapshot {
