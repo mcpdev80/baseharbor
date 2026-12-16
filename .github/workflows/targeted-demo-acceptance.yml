@@ -105,6 +105,9 @@ jobs:
             if [[ "$runtime" == batch && "$gate" == demo ]]; then
               # runtime-validation/targeted/batch/demo/<immutable-demo-sha>
               demo_ref="${rest#*/}"
+            elif [[ "$gate" == reference-journey && "${rest#*/}" =~ ^[0-9a-f]{40}$ ]]; then
+              # runtime-validation/targeted/<engine>/reference-journey/<immutable-demo-sha>
+              demo_ref="${rest#*/}"
             elif [ "$version" = 0.4.24 ]; then
               demo_ref="$(gh api repos/mcpdev80/baseharbor-demo/git/ref/heads/work/v0.4.24-ecosystem-release --jq '.object.sha')"
               [[ "$demo_ref" =~ ^[0-9a-f]{40}$ ]]
