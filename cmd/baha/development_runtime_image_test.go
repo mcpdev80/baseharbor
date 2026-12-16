@@ -19,6 +19,16 @@ type developmentImageRuntime struct {
 	fail           error
 }
 
+func (r *developmentImageRuntime) DirectOutput(_ context.Context, args ...string) (string, error) {
+	if len(args) != 6 || args[0] != "build" || args[1] != "--file" || args[3] != "--tag" || !filepath.IsAbs(args[2]) {
+		return "", errors.New("unexpected native image build arguments")
+	}
+	if filepath.Dir(args[2]) != args[5] || !strings.HasPrefix(args[4], "localhost/baseharbor-runtime:dev-") {
+		return "", errors.New("native build did not bind the exact context and candidate tag")
+	}
+	return "", r.BuildProjectFilesSelectedProgress(context.Background(), "", args[5], nil, nil, nil)
+}
+
 func (r *developmentImageRuntime) BuildProjectFilesSelectedProgress(_ context.Context, _, dir string, _ map[string]string, _ []string, _ func(string), _ ...string) error {
 	r.built++
 	r.binary, _ = os.ReadFile(filepath.Join(dir, "baha"))
@@ -82,6 +92,43 @@ func TestDevelopmentRuntimeImageSupportsDynamicallyLinkedDeveloperBuilds(t *test
 	} {
 		if !strings.Contains(controlplaneassets.BinaryDockerfile, required) {
 			t.Fatalf("runtime image recipe does not support the installed developer CLI: missing %q", required)
+		}
+	}
+}
+
+func TestStampedDevelopmentRuntimeImageIdentity(t *testing.T) {
+	previousVersion, previousCommit, previousExecutable := version, commit, developmentRuntimeExecutable
+	t.Cleanup(func() {
+		version, commit, developmentRuntimeExecutable = previousVersion, previousCommit, previousExecutable
+	})
+	binary := filepath.Join(t.TempDir(), "baha")
+	if err := os.WriteFile(binary, []byte("stamped runtime binary"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	developmentRuntimeExecutable = func() (string, error) { return binary, nil }
+	for _, tt := range []struct {
+		version, commit, image string
+		build, wantErr         bool
+	}{
+		{version: "0.4.28.1-hf01+cbd5b9d", commit: "cbd5b9d97ff896bad76eb4797d1b20519b3982f6", build: true},
+		{version: "v0.4.28-dev+cbd5b9d", commit: "cbd5b9d97ff896bad76eb4797d1b20519b3982f6", build: true},
+		{version: "0.4.28.1-hf01+cbd5b9d", commit: strings.Repeat("a", 40), wantErr: true},
+		{version: "0.4.28.1-hf01+cbd5b9d", commit: "cbd5b9d", wantErr: true},
+		{version: "0.4.28.1-hf01+bad/value", wantErr: true},
+		{version: "0.4.28.1-hf01+cbd5b9d", image: "registry.example/runtime@sha256:" + strings.Repeat("a", 64)},
+	} {
+		version, commit = tt.version, tt.commit
+		t.Setenv("BASEHARBOR_RUNTIME_IMAGE", tt.image)
+		engine := &developmentImageRuntime{}
+		handled, err := ensureMatchingDevelopmentRuntimeImage(t.Context(), engine, io.Discard)
+		if handled != (tt.build || tt.wantErr) || (err != nil) != tt.wantErr || (engine.built == 1) != tt.build {
+			t.Errorf("%q: handled %t, %d builds, error %v", version, handled, engine.built, err)
+		}
+		if tt.build && (string(engine.binary) != "stamped runtime binary" || string(engine.recipe) != controlplaneassets.BinaryDockerfile) {
+			t.Errorf("%q: wrong binary or build recipe", version)
+		}
+		if !tt.build && os.Getenv("BASEHARBOR_RUNTIME_IMAGE") != tt.image {
+			t.Errorf("%q: changed image without a candidate build", version)
 		}
 	}
 }

@@ -43,6 +43,8 @@ These commands form the shortest normal BaseHarbor workflow.
 
 ## `baha platform local up`
 
+The implicit `local` Target uses Docker. On a Podman-only host, register rootless Podman first with `baha target new podman-local --runtime-provider podman --access local-podman --reference local --default`, then run `baha platform local up`.
+
 Use `baha platform local up` to start a fresh Core from the CLI on the owning
 host with a verified rootless Docker or Podman runtime. The first start uses the
 local OS and runtime ownership and can resume its own incomplete installation.
