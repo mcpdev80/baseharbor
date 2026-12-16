@@ -194,6 +194,34 @@ class WorkflowWiring(unittest.TestCase):
         cls.targeted = yaml.safe_load((cls.workflows / 'targeted-demo-acceptance.yml').read_text())
         cls.suite = yaml.safe_load((cls.workflows / 'pre-release-runtime-suite.yml').read_text())
 
+
+    def test_reference_summary_renders_real_demo_groups(self):
+        steps = self.targeted['jobs']['reference_journey']['steps']
+        run = next(step['run'] for step in steps
+                   if step.get('name') == 'Summarize journey groups and duration')
+        run = run.replace("${{ needs.resolve.outputs.runtime }}", "docker")
+        run = run.replace("${{ steps.journey.outputs.duration_seconds }}", "121")
+        run = run.replace("${{ steps.cleanup.outcome }}", "success")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            groups = root / 'baseharbor-reference-artifacts/groups.tsv'
+            groups.parent.mkdir()
+            groups.write_text(
+                'guided\tPASS\texercised\n'
+                'full-destroy\tBLOCKED\tprerequisite failed\n'
+                'invalid|row\tPASS\tignored\n'
+                'policy\tUNKNOWN\tignored\n',
+                encoding='utf-8')
+            output = root / 'summary.md'
+            env = {**os.environ, 'RUNNER_TEMP': tmp, 'GITHUB_STEP_SUMMARY': str(output)}
+            script = '\n'.join(run.splitlines()[1:-1])
+            subprocess.run([sys.executable, '-c', script], env=env, check=True)
+            summary = output.read_text(encoding='utf-8')
+            self.assertIn('| demo-guided | PASS |', summary)
+            self.assertIn('| demo-full-destroy | BLOCKED |', summary)
+            self.assertNotIn('invalid', summary)
+            self.assertNotIn('UNKNOWN', summary)
+
     def test_resolve_job_normalizes_dispatch_ref_and_has_tooling_on_all_events(self):
         steps = self.targeted['jobs']['resolve']['steps']
         checkout = next(s for s in steps if s.get('name', '').startswith('Checkout'))
