@@ -218,6 +218,18 @@ def qualified_refresh(old_plan, new_plan, current_head, current_integration):
     return diff_paths(oi, ni)
 
 
+def qualified_completed_refresh(previous, old_plan, new_plan, current_head, current_integration):
+    """Reuse individually successful checks even if another check failed.
+
+    Exact refresh proof is identical to a green run. Failed, missing or
+    ambiguous jobs are still selected again; whole Go shard reuse retains
+    its stricter successful aggregate requirement.
+    """
+    if previous.get("status") != "completed" or previous.get("conclusion") not in ("success", "failure"):
+        return None
+    return qualified_refresh(old_plan, new_plan, current_head, current_integration)
+
+
 def reusable_unit_run(checks, jobs, paths, previous):
     """Only reuse whole Go shards when the entire tested integration tree matches."""
     if paths or previous.get("conclusion") != "success":
@@ -322,10 +334,21 @@ def impacts(check, paths, dependencies):
     return False
 
 
+def successful_job_names(jobs):
+    # Do not let a green duplicate mask a failed or incomplete job with the
+    # same name. Only an unambiguous exact job can attest previous execution.
+    counts = {}
+    for job in jobs:
+        name = job.get("name")
+        counts[name] = counts.get(name, 0) + 1
+    return {job.get("name") for job in jobs
+                 if counts[job.get("name")] == 1 and job.get("status") == "completed"
+                 and job.get("conclusion") == "success"}
+
+
 def filter_selected(matrix, runtime_matrix, jobs, paths, *, previous_run, demo_matches,
                     dependencies):
-    succeeded = {job.get("name") for job in jobs if job.get("status") == "completed"
-                 and job.get("conclusion") == "success"}
+    succeeded = successful_job_names(jobs)
     checks = matrix["include"]
     gates = runtime_matrix["include"]
     retained_checks = []
@@ -406,8 +429,8 @@ def main():
             paths = (qualified_ancestry(old_plan["integration_sha"], a.integration, a.head)
                      if same_base else None)
             pure_refresh = paths is None
-            if pure_refresh and previous.get("conclusion") == "success":
-                paths = qualified_refresh(old_plan, plan, a.head, a.integration)
+            if pure_refresh:
+                paths = qualified_completed_refresh(previous, old_plan, plan, a.head, a.integration)
             if paths is not None and not pure_refresh:
                 trusted = plan["target_base_sha"]
                 for source in (old_plan["integration_sha"], a.integration):
@@ -424,10 +447,7 @@ def main():
                 native_preconditions = {
                     "PR · Demo Pin", "PR · Exact Candidate", "PR · Runner Interface"
                 }
-                native_ready = native_preconditions <= {
-                    job.get("name") for job in jobs
-                    if job.get("conclusion") == "success" and job.get("status") == "completed"
-                }
+                native_ready = native_preconditions <= successful_job_names(jobs)
                 # Ecosystem inputs may include independent Console/Connector revisions.
                 deps = plan.get("required_consumer_dependencies", [])
                 native_ready = native_ready and deps in (["core", "demo"], ["core"])
