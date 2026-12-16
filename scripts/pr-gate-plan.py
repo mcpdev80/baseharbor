@@ -2697,6 +2697,33 @@ APP_SECRET_OPENBAO_TESTS = {
     'internal/openbao/application_secret_values_test.go':
         'internal/openbao/application_secret_values.go',
 }
+OPENBAO_APPLICATION_SCOPE_SOURCES = frozenset({
+    'internal/openbao/application_scope.go',
+    'internal/openbao/application_scope_ownership.go',
+    'internal/openbao/application_secret_values.go',
+})
+OPENBAO_APPLICATION_SCOPE_TEST = 'internal/openbao/application_scope_test.go'
+OPENBAO_APPLICATION_SCOPE_GATES = ADMITTED_DATA_CAPABILITY_GATES | {
+    'atomic/docker/backup-restore', 'atomic/podman/backup-restore',
+}
+
+
+def trusted_openbao_application_scope_reasons(base_coverage, changed_statuses, present, selected):
+    """Require the protected catalog and all recovery gates for existing scope files."""
+    if not OPENBAO_APPLICATION_SCOPE_GATES <= set(selected):
+        return set()
+    registered = {row.get('path') for row in base_coverage.get('components', [])
+                  if row.get('runtime_specific') is True}
+    sources = set()
+    for path in OPENBAO_APPLICATION_SCOPE_SOURCES & registered & present:
+        if changed_statuses.get(path) == 'modified':
+            gates, unowned = _coverage_module().resolve_covered_gates([path], base_coverage)
+            if not unowned and OPENBAO_APPLICATION_SCOPE_GATES <= set(gates):
+                sources.add(path)
+    if sources and OPENBAO_APPLICATION_SCOPE_TEST in present and changed_statuses.get(
+            OPENBAO_APPLICATION_SCOPE_TEST) == 'modified':
+        sources.add(OPENBAO_APPLICATION_SCOPE_TEST)
+    return {OPENBAO_UNRESOLVED + path for path in sources}
 
 
 def approved_lifecycle_reasons(approved_minima, candidate_coverage, coverage,
@@ -3147,6 +3174,20 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 legacy_path_reasons.add(CLI_RUNTIME_IMPACT_UNRESOLVED + REMOTE_ATTACHMENT_SOURCE)
                 result['reasons'].append(
                     'Exact remote attachment patch requires the public contract and both native onboarding checks.')
+            base_target = diff.get('target_base_sha')
+            base_coverage = _base_catalog_document(base_target, repository) if isinstance(base_target, str) else {}
+            scope_changes = (OPENBAO_APPLICATION_SCOPE_SOURCES | {OPENBAO_APPLICATION_SCOPE_TEST}) & set(changed_statuses)
+            if (scope_changes & OPENBAO_APPLICATION_SCOPE_SOURCES
+                    and context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)):
+                scope_reasons = trusted_openbao_application_scope_reasons(
+                    base_coverage, changed_statuses,
+                    _candidate_tree_paths(repository, diff.get('head_sha'), scope_changes), covered)
+                if scope_reasons:
+                    legacy_path_reasons.update(scope_reasons)
+                    checks = {row['id'] for row in result['required_validation_checks']}
+                    result['required_validation_checks'].extend(
+                        check for check in OPENBAO_CHECKS if check['id'] not in checks)
             remaining = [reason for reason in result['unresolved_coverage']
                          if reason not in legacy_path_reasons]
             if remaining != result['unresolved_coverage']:
@@ -3172,8 +3213,6 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # the working-tree catalog: a row already on develop that names a
             # file absent on that same base is the ghost that must fail loud,
             # while a present source keeps selecting its declared gate.
-            base_target = diff.get('target_base_sha')
-            base_coverage = _base_catalog_document(base_target, repository) if isinstance(base_target, str) else {}
             # A real base catalog is the only input that makes the presence
             # check meaningful: it lists which declared source rows were
             # forward-registered for a source the candidate does not contain.

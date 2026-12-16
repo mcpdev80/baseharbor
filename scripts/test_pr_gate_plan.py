@@ -2767,6 +2767,24 @@ class Core754ExecutionWithoutQualificationTests(unittest.TestCase):
 
 # OpenBao package-tests validation and fail-closed handling.
 class OpenBaoValidationTests(unittest.TestCase):
+    def test_application_scope_requires_protected_mapping_and_all_four_gates(self):
+        source = 'internal/openbao/application_scope.go'
+        test = planner.OPENBAO_APPLICATION_SCOPE_TEST
+        unrelated = 'internal/openbao/unreviewed_security_mutation.go'
+        gates = planner.OPENBAO_APPLICATION_SCOPE_GATES
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        changes = {source: 'modified', test: 'modified', unrelated: 'modified'}
+        present = set(changes)
+        decide = planner.trusted_openbao_application_scope_reasons
+        self.assertEqual({planner.OPENBAO_UNRESOLVED + p for p in (source, test)},
+                         decide(coverage, changes, present, gates))
+        self.assertFalse(decide({}, changes, present, gates))
+        self.assertFalse(decide(coverage, changes, present - {source}, gates))
+        self.assertFalse(decide(coverage, changes, present, gates - {'atomic/podman/backup-restore'}))
+        for status in ('added', 'deleted', 'renamed'):
+            with self.subTest(status=status):
+                self.assertFalse(decide(coverage, dict(changes, **{source: status}), present, gates))
+
     def test_openbao_package_tests_is_a_known_check(self):
         """openbao-package-tests must resolve to unresolved for any unreviewed path."""
         self.assertIn('internal/openbao', planner.__dict__.get('OPENBAO_CHECKS', [])[0]['owner'])
