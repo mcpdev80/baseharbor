@@ -4439,6 +4439,32 @@ class CLIErrorReferenceDocumentationRoutingTests(unittest.TestCase):
                          'source-contracts', 'cli-package-tests',
                          'cli-vet', 'cli-build'} <= check_ids)
 
+    def test_modified_environment_guides_keep_existing_docs_and_product_gates(self):
+        product = paths('cmd/baha/docker_engine.go', 'cmd/baha/docker_engine_podman_test.go')
+        baseline = planner.plan(diff(product), REQ_CURRENT, MAP)
+        result = planner.plan(diff(product + paths(
+            'docs/how-to/environments.md', 'docs/de/how-to/environments.md')), REQ_CURRENT, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'])
+        self.assertEqual(baseline['selected_gates'], result['selected_gates'])
+        self.assertTrue({'documentation-audit', 'mkdocs-en-strict',
+                         'mkdocs-de-strict', 'pages-candidate-build',
+                         'source-contracts', 'cli-package-tests',
+                         'cli-vet', 'cli-build'} <= {
+                             row['id'] for row in result['required_validation_checks']})
+
+    def test_environment_guide_allowance_rejects_neighboring_or_non_modified_paths(self):
+        for change in (
+                {'status': 'modified', 'path': 'docs/how-to/environments-extra.md'},
+                {'status': 'added', 'path': 'docs/how-to/environments.md'},
+                {'status': 'deleted', 'path': 'docs/de/how-to/environments.md'}):
+            with self.subTest(change=change):
+                result = planner.plan(diff(paths('cmd/baha/docker_engine.go') + [change]),
+                                      REQ_CURRENT, MAP)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(any(change['path'] in reason
+                                    for reason in result['unresolved_coverage']))
+
     def test_neighboring_or_added_error_doc_does_not_inherit_the_exact_allowance(self):
         for change in (
                 {'status': 'modified', 'path': 'docs/reference/errors-extra.md'},
