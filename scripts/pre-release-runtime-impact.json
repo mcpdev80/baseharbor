@@ -172,6 +172,16 @@
       ]
     },
     {
+      "paths": ["internal/operatorauth/session.go", "internal/operatorauth/trust.go"],
+      "gates": [
+        "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+        "atomic/docker/guided", "atomic/podman/guided",
+        "atomic/docker/lifecycle", "atomic/podman/lifecycle",
+        "atomic/docker/policy", "atomic/podman/policy",
+        "atomic/docker/team-authority", "atomic/podman/team-authority"
+      ]
+    },
+    {
       "paths": ["cmd/baha/stack_operations.go"],
       "gates": ["atomic/docker/guided", "atomic/podman/guided"]
     },
@@ -665,7 +675,7 @@
       },
       {
         "from_blob": "a8037bcb5e37a6dcfeff98e39eabd431d8098cbd",
-        "to_blob": "a6314ab61ffc94b72b573a3e912b236d27f34c82",
+        "to_blobs": ["a6314ab61ffc94b72b573a3e912b236d27f34c82", "03af36b8e736f38b08a0fa86172ba20bba363493"],
         "gates": [
           "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
           "atomic/static/config-matrix",
