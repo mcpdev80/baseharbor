@@ -30,6 +30,7 @@ func TestApplicationStatusTimeoutMatrixValues(t *testing.T) {
 		{"PostgreSQL", applicationPostgresStatusTimeout, 15 * time.Second},
 		{"broker", applicationBrokerStatusTimeout, 10 * time.Second},
 		{"Valkey", applicationValkeyStatusTimeout, 10 * time.Second},
+		{"shared Valkey isolation", applicationSharedValkeyStatusTimeout, 30 * time.Second},
 		{"logs", applicationLogsStatusTimeout, 10 * time.Second},
 	}
 	for _, tc := range cases {
