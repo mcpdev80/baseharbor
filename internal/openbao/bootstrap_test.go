@@ -1099,6 +1099,86 @@ func TestProbeMemberStateInvalidJSONNoRetry(t *testing.T) {
 	}
 }
 
+type memberStatusExecutor struct {
+	Executor
+	probe func(context.Context) (string, error)
+}
+
+func (e memberStatusExecutor) ExecProject(ctx context.Context, _, _, _, _ string, _ ...string) (string, error) {
+	return e.probe(ctx)
+}
+
+func TestProbeMemberStateKeepsParentCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	called := false
+	executor := memberStatusExecutor{probe: func(ctx context.Context) (string, error) {
+		called = true
+		<-ctx.Done()
+		return "", errors.New("signal: killed")
+	}}
+	_, err := probeMemberState(ctx, executor, bhruntime.Files{}, "member", false)
+	if err != context.Canceled || called {
+		t.Fatalf("canceled parent returned %v, probe called %v", err, called)
+	}
+}
+
+func TestProbeMemberStateChildDeadlineRetry(t *testing.T) {
+	calls := 0
+	executor := memberStatusExecutor{probe: func(ctx context.Context) (string, error) {
+		calls++
+		if calls == 1 {
+			<-ctx.Done()
+			return "", errors.New("signal: killed")
+		}
+		return `{"initialized":true,"sealed":false,"version":"2.5.0"}`, nil
+	}}
+	timing := memberProbeTiming{timeout: 10 * time.Millisecond, budget: time.Second, delay: time.Millisecond}
+	state, err := probeMemberStateWithTiming(t.Context(), executor, bhruntime.Files{}, "member", true, timing)
+	if err != nil || !state.Initialized || state.Sealed || calls != 2 {
+		t.Fatalf("state %+v, calls %d, error %v", state, calls, err)
+	}
+}
+
+func TestProbeMemberStateExternalKillDoesNotRetry(t *testing.T) {
+	calls := 0
+	killed := errors.New("signal: killed")
+	executor := memberStatusExecutor{probe: func(context.Context) (string, error) {
+		calls++
+		return "", killed
+	}}
+	_, err := probeMemberState(t.Context(), executor, bhruntime.Files{}, "member", true)
+	if !errors.Is(err, killed) || calls != 1 {
+		t.Fatalf("calls %d, error %v", calls, err)
+	}
+}
+
+func TestInspectSlowMemberDeadline(t *testing.T) {
+	executor := memberStatusExecutor{probe: func(ctx context.Context) (string, error) {
+		deadline, hasDeadline := ctx.Deadline()
+		if !hasDeadline || time.Until(deadline) <= 10*time.Second || time.Until(deadline) > memberProbeTimeout {
+			t.Fatalf("probe deadline %v does not cover measured slow startup within the member timeout", deadline)
+		}
+		return `{"initialized":true,"sealed":false}`, nil
+	}}
+	state, err := Inspect(t.Context(), executor, bhruntime.Files{})
+	if err != nil || !state.Initialized || state.Sealed {
+		t.Fatalf("state %+v, error %v", state, err)
+	}
+}
+
+func TestProbeMemberStateReportsTotalBudget(t *testing.T) {
+	executor := memberStatusExecutor{probe: func(ctx context.Context) (string, error) {
+		<-ctx.Done()
+		return "", errors.New("signal: killed")
+	}}
+	timing := memberProbeTiming{timeout: time.Second, budget: 10 * time.Millisecond, delay: time.Millisecond}
+	_, err := probeMemberStateWithTiming(t.Context(), executor, bhruntime.Files{}, "member-a", true, timing)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "member-a status probe exhausted its 10ms budget") {
+		t.Fatalf("budget error = %v", err)
+	}
+}
+
 // TestIsTransientErrorRejectsIncidentalTemporary proves a permanent error that
 // merely contains the incidental word "temporary" is classified permanent and
 // not retried. This guards against any reintroduction of a bare-word admission.
