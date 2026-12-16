@@ -21,6 +21,22 @@ import (
 const gatewayBrowserProbeTimeout = 4 * time.Second
 const gatewayBrowserProbeConcurrency = 4
 
+type gatewayAuthorityTransport struct {
+	http.RoundTripper
+}
+
+func (t gatewayAuthorityTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	response, err := t.RoundTripper.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode == http.StatusMisdirectedRequest {
+		response.Body.Close()
+		return nil, errors.New("HTTP 421: browser request reached the wrong upstream authority")
+	}
+	return response, nil
+}
+
 func VerifyHosts(ctx context.Context, target string, hosts []string) error {
 	wanted := map[string]struct{}{}
 	for _, host := range hosts {
@@ -118,7 +134,7 @@ func verifyDirectIPRoute(ctx context.Context, roots *x509.CertPool, current stat
 		},
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: gatewayBrowserProbeTimeout}
+	client := &http.Client{Transport: gatewayAuthorityTransport{transport}, Timeout: gatewayBrowserProbeTimeout}
 	if err := serviceaccess.VerifyBrowserRouteWithAllowedAuthorities(ctx, client, directURL, allowed...); err != nil {
 		return routeVerificationFailure("management UI IP "+route.ManagementKey, err)
 	}
@@ -160,7 +176,7 @@ func verifyRouteBound(ctx context.Context, roots *x509.CertPool, route Route, ho
 		},
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: gatewayBrowserProbeTimeout}
+	client := &http.Client{Transport: gatewayAuthorityTransport{transport}, Timeout: gatewayBrowserProbeTimeout}
 	if err := serviceaccess.VerifyBrowserRouteWithAllowedAuthorities(ctx, client, canonicalURL(route.Host, hostPort)+managementLandingPath(route), allowedURLs...); err != nil {
 		return routeVerificationFailure(route.Host, err)
 	}

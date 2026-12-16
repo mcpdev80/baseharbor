@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -152,7 +153,7 @@ func renderApplicationStatusWithExtra(ctx context.Context, out, errOut io.Writer
 	if result.Ready {
 		applicationState = "READY"
 		applicationDetail = "BaseHarbor-managed capabilities, bindings and workload readiness verified"
-	} else if !result.HasFailures() && result.HasUnverified() {
+	} else if !applicationStatusHasFailures(result) && result.HasUnverified() {
 		applicationState = "RUNNING"
 		applicationDetail = "workload is running; readiness remains unverified"
 	}
@@ -185,7 +186,9 @@ func renderApplicationStatusWithExtra(ctx context.Context, out, errOut io.Writer
 			if section == "Observability" {
 				state = "VERIFIED"
 			}
-			if check.State == "unverified" {
+			if isAdvisoryPersesAlertEvaluator(check) && check.State == persesAlertEvaluatorStateNotConfigured {
+				state = "NOT CONFIGURED"
+			} else if check.State == "unverified" || isAdvisoryPersesAlertEvaluator(check) {
 				state = "UNVERIFIED"
 			} else if !check.OK {
 				state = "FAILED"
@@ -199,7 +202,7 @@ func renderApplicationStatusWithExtra(ctx context.Context, out, errOut io.Writer
 
 	if result.Ready {
 		fmt.Fprintln(out, "\nREADY")
-	} else if !result.HasFailures() && result.HasUnverified() {
+	} else if !applicationStatusHasFailures(result) && result.HasUnverified() {
 		fmt.Fprintln(out, "\nRUNNING")
 		fmt.Fprintln(out, "Readiness: UNVERIFIED")
 	} else {
@@ -315,10 +318,15 @@ func applicationStatusCommandError(result application.StatusResult) error {
 	if result.State == "stopped" || result.State == "not_applied" {
 		return nil
 	}
-	if !result.Ready && result.HasFailures() {
+	if !result.Ready && applicationStatusHasFailures(result) {
 		return cli.Presented(errors.New("application is not ready"))
 	}
 	return nil
+}
+
+func applicationStatusHasFailures(result application.StatusResult) bool {
+	result.Checks = slices.DeleteFunc(slices.Clone(result.Checks), isAdvisoryPersesAlertEvaluator)
+	return result.HasFailures()
 }
 
 // renderStatusVersions emits the unified version section of the human status
