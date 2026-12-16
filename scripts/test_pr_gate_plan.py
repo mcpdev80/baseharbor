@@ -4384,7 +4384,7 @@ class CurrentProductSeamRoutingTests(unittest.TestCase):
         cases = (
             ((), lifecycle),
             (('internal/identityprovider/keycloak_files.go',),
-             lifecycle | {'atomic/docker/identity'}),
+             lifecycle | {'atomic/docker/identity', 'atomic/podman/identity'}),
             (('cmd/baha/env_wizard.go',), lifecycle | {
                 'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
             }),

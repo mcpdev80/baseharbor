@@ -159,6 +159,33 @@
   ],
   "components": [
     {
+      "id": "source.identity.keycloak.files",
+      "path": "internal/identityprovider/keycloak_files.go",
+      "surfaces": [
+        "source.package.atomic.docker.identity",
+        "source.package.atomic.podman.identity"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.identity.keycloak.metrics.registration",
+      "path": "internal/identityprovider/keycloak_realization.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.metrics.keycloak.target",
+      "path": "internal/metrics/keycloak_metrics_target.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.hf01.scripts.pr-go-unit-shard",
       "path": "scripts/pr-go-unit-shard.py",
       "surfaces": [
