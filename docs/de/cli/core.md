@@ -48,6 +48,8 @@ baha platform local up --ha --yes
 
 ## Einrichtung und Konvergenz
 
+Das implizite Target `local` verwendet Docker. Auf einem Rechner mit Podman registrierst du zuerst Rootless Podman mit `baha target new podman-local --runtime-provider podman --access local-podman --reference local --default`. Danach startest du den Core mit `baha platform local up`.
+
 Starte einen neuen Core mit `baha platform local up` auf dem Rechner, dem die
 Installation gehört. Der Erststart setzt verifiziertes Rootless Docker oder
 Podman und lokalen Besitz voraus. Er kann seine eigene unterbrochene Installation

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,6 +53,13 @@ func interactiveFromContext(ctx context.Context) (Interactive, bool) {
 }
 
 func Login(ctx context.Context, target, environment string, cfg Config, out io.Writer, opts TrustOptions) (*identity.Principal, error) {
+	return LoginWithVerifiedSetup(ctx, target, environment, cfg, out, opts, nil)
+}
+
+// LoginWithVerifiedSetup runs first-owner setup after verifying the initial
+// token and before persisting a session. Setup may request a freshly signed ID
+// token after updating membership claims. The refresh token stays in memory.
+func LoginWithVerifiedSetup(ctx context.Context, target, environment string, cfg Config, out io.Writer, opts TrustOptions, setup func(context.Context, *identity.Principal) (string, error)) (*identity.Principal, error) {
 	dialerClient, err := discoveryClient(ctx, cfg, opts)
 	if err != nil {
 		return nil, err
@@ -180,6 +188,23 @@ func Login(ctx context.Context, target, environment string, cfg Config, out io.W
 		return nil, err
 	}
 
+	if setup != nil {
+		requiredClaim, err := setup(ctx, principal)
+		if err != nil {
+			return nil, err
+		}
+		if requiredClaim != "" && !slices.Contains(principal.ClaimSets(), requiredClaim) {
+			nextToken, nextIDToken, nextPrincipal, err := refreshVerifiedLogin(ctx, oauthCfg, oidcVerifier, token, principal)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.Contains(nextPrincipal.ClaimSets(), requiredClaim) {
+				return nil, errors.New("refreshed managed operator token does not carry the required tenant role")
+			}
+			token, rawIDToken, principal = nextToken, nextIDToken, nextPrincipal
+		}
+	}
+
 	expiry := token.Expiry
 	if expiry.IsZero() {
 		expiry = time.Now().Add(10 * time.Minute)
@@ -197,6 +222,22 @@ func Login(ctx context.Context, target, environment string, cfg Config, out io.W
 		return nil, err
 	}
 	return principal, nil
+}
+
+func refreshVerifiedLogin(ctx context.Context, config oauth2.Config, verifier *auth.OIDCVerifier, token *oauth2.Token, principal *identity.Principal) (*oauth2.Token, string, *identity.Principal, error) {
+	if strings.TrimSpace(token.RefreshToken) == "" {
+		return nil, "", nil, errors.New("managed operator setup did not receive a refresh token")
+	}
+	refreshed, err := config.TokenSource(ctx, &oauth2.Token{RefreshToken: token.RefreshToken}).Token()
+	if err != nil {
+		return nil, "", nil, errors.New("could not refresh the managed operator session after tenant setup")
+	}
+	raw, _ := refreshed.Extra("id_token").(string)
+	verified, err := verifier.Verify(ctx, raw)
+	if err != nil || verified == nil || verified.Issuer != principal.Issuer || verified.Subject != principal.Subject {
+		return nil, "", nil, errors.New("refreshed managed operator token did not verify as the same identity")
+	}
+	return refreshed, raw, verified, nil
 }
 
 func Ensure(ctx context.Context, target, environment string, cfg Config) (context.Context, error) {
