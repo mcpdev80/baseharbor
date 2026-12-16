@@ -245,6 +245,9 @@ func formatCLIErrorVerbose(w io.Writer, err error, verbose bool) {
 	if cli.IsPresented(err) {
 		return
 	}
+	if errors.Is(err, operatorauth.ErrConfigurationRequired) {
+		err = classifyMachineCLIError(err)
+	}
 	var operational *machine.Error
 	if errors.As(err, &operational) {
 		fmt.Fprintln(w, "Error")
@@ -301,6 +304,13 @@ func classifyMachineCLIError(err error) error {
 	var usage *cli.UsageError
 	if errors.As(err, &usage) {
 		return machine.Wrap(machine.ErrorValidationFailed, err, usage.Hint, false)
+	}
+	if errors.Is(err, operatorauth.ErrConfigurationRequired) {
+		problem := machine.Classify(operatorauth.ErrConfigurationRequired)
+		problem.Cause = err
+		problem.CauseCode = "operator_oidc_configuration_required"
+		problem.Resource = machine.Classify(err).Resource
+		return problem
 	}
 	if errors.Is(err, development.ErrWorkspaceModelMissing) {
 		return &machine.Error{
