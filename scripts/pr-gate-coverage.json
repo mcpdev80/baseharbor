@@ -2198,7 +2198,9 @@
       "id": "source.cmd.baha.mcp.go",
       "path": "cmd/baha/mcp.go",
       "surfaces": [
-        "gate.mcp"
+        "gate.mcp",
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
       ],
       "runtime_specific": true
     },
