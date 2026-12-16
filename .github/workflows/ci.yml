@@ -869,6 +869,7 @@ jobs:
             git show "$controller:scripts/$policy_file" > "$RUNNER_TEMP/$policy_file"
           done
           git show "$controller:scripts/pr-check-runner.py" > "$RUNNER_TEMP/pr-check-runner.py"
+          git show "$effective_base:scripts/pr-diff-base.py" > "$RUNNER_TEMP/pr-diff-base.py"
           if git cat-file -e "$controller:scripts/pr-native-source-minima.json" 2>/dev/null; then
             git show "$controller:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
           fi
