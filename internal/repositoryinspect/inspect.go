@@ -122,23 +122,9 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 	selected := result.WorkloadSourceResolution.Selected
 	if selected != nil {
 		result.SelectedWorkloadSource = selected
-		evidence, normalizeErr := NormalizeWorkloadSource(snapshot, *selected)
-		if normalizeErr != nil {
-			if selected.Kind == WorkloadSourceCompose {
-				// Confirm a decoder failure before replacing the generic error.
-				// Valid YAML can still fail normalization for a different reason.
-				var document composeDocument
-				if decodeErr := yaml.Unmarshal(snapshot.Files[selected.Path], &document); decodeErr != nil {
-					problem := machine.NewError(machine.ErrorInvalidWorkload,
-						fmt.Sprintf("Compose file %q has invalid YAML or structure.", selected.Path),
-						"Check YAML syntax and indentation and make sure services is a mapping, then rerun repository inspection.", false)
-					problem.CauseCode = "invalid_compose_yaml"
-					problem.Resource = selected.Path
-					problem.Cause = composeYAMLDiagnostic{cause: decodeErr}
-					return Result{}, problem
-				}
-			}
-			return Result{}, fmt.Errorf("normalize workload source %s %s: %w", selected.Kind, selected.Path, normalizeErr)
+		evidence, err := normalizeSelectedWorkloadSource(snapshot, *selected)
+		if err != nil {
+			return Result{}, err
 		}
 		result.WorkloadEvidence = &evidence
 	}
@@ -269,6 +255,27 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 	result.Declared, result.Reconciliation = Reconcile(result.Findings, declared)
 	sortResult(&result)
 	return result, nil
+}
+
+func normalizeSelectedWorkloadSource(snapshot Snapshot, selected WorkloadSourceCandidate) (WorkloadEvidence, error) {
+	evidence, err := NormalizeWorkloadSource(snapshot, selected)
+	if err == nil {
+		return evidence, nil
+	}
+	if selected.Kind == WorkloadSourceCompose {
+		// Valid YAML can still fail normalization for a different reason.
+		var document composeDocument
+		if decodeErr := yaml.Unmarshal(snapshot.Files[selected.Path], &document); decodeErr != nil {
+			problem := machine.NewError(machine.ErrorInvalidWorkload,
+				fmt.Sprintf("Compose file %q has invalid YAML or structure.", selected.Path),
+				"Check YAML syntax and indentation and make sure services is a mapping, then rerun repository inspection.", false)
+			problem.CauseCode = "invalid_compose_yaml"
+			problem.Resource = selected.Path
+			problem.Cause = composeYAMLDiagnostic{cause: decodeErr}
+			return WorkloadEvidence{}, problem
+		}
+	}
+	return WorkloadEvidence{}, fmt.Errorf("normalize workload source %s %s: %w", selected.Kind, selected.Path, err)
 }
 
 type composeYAMLDiagnostic struct {
