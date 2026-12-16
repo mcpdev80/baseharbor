@@ -103,7 +103,7 @@ Run the CLI on the owning Core and complete the printed authorization URL in a b
 
 ```sh
 code_file=$(mktemp)
-printf 'Private code file: %s\n' "$code_file"
+printf '%s\n' "$code_file"
 baha access tenant init -e dev --configure-managed-keycloak --no-input --no-browser --auth-code-file "$code_file"
 rm -f -- "$code_file"
 ```
