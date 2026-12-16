@@ -600,33 +600,43 @@ func TestCLIEnvEditRejectsAmbiguousMutationSelectors(t *testing.T) {
 	}
 }
 
-// TestCLIEnvShowReportsIdentity verifies `baha env show` reports the identity.
+// TestCLIEnvShowReportsIdentity verifies the human and machine output contracts.
 func TestCLIEnvShowReportsIdentity(t *testing.T) {
-	stateDir := t.TempDir()
-	t.Setenv("BASEHARBOR_STATE_DIR", stateDir)
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("BASEHARBOR_ENVIRONMENT", "dev")
-
-	// Create the environment first.
-	var out, errOut bytes.Buffer
-	err := envWizardNew(testOperatorContext(context.Background()), []string{"dev", "--json"}, &out, &errOut)
+	t.Setenv("BASEHARBOR_TARGET", "local")
+	record, err := deployment.CreateEnvironment("local", "dev")
 	if err != nil {
-		t.Fatalf("env new failed: %v", err)
+		t.Fatal(err)
 	}
-
-	var out2, errOut2 bytes.Buffer
-	err = envWizardShow(context.Background(), []string{"--json"}, &out2, &errOut2)
-	if err != nil {
-		t.Fatalf("env show failed: %v", err)
-	}
-	var shown envShowResult
-	if err := json.Unmarshal(out2.Bytes(), &shown); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
-	if shown.EnvironmentName != "dev" {
-		t.Errorf("expected environment dev, got %q", shown.EnvironmentName)
-	}
-	if shown.EnvironmentID == "" {
-		t.Error("expected non-empty environment ID")
+	human := "Environment  dev\nID           " + record.Identity + "\nTarget       local\n"
+	machineJSON := `{"contract_version":"v1","target":"local","environment_id":"` + record.Identity + `","environment_name":"dev"}` + "\n"
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+		exit int
+	}{
+		{name: "default", want: human},
+		{name: "plain", args: []string{"--plain"}, want: human},
+		{name: "no color", args: []string{"--no-color"}, want: human},
+		{name: "quiet", args: []string{"--quiet"}, want: human},
+		{name: "json flag", args: []string{"--json"}, want: machineJSON},
+		{name: "short output", args: []string{"-o", "json"}, want: machineJSON},
+		{name: "long output", args: []string{"--output", "json"}, want: machineJSON},
+		{name: "plain json", args: []string{"--plain", "--json"}, want: machineJSON},
+		{name: "invalid format", args: []string{"--output", "yaml"}, exit: 2},
+		{name: "unknown environment", args: []string{"missing"}, exit: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out, diagnostics bytes.Buffer
+			args := append([]string{"env", "show"}, tt.args...)
+			err := runWithIO(t.Context(), args, &out, &diagnostics)
+			if cli.ExitCode(err) != tt.exit || out.String() != tt.want || diagnostics.Len() != 0 {
+				t.Fatalf("%v: stdout %q, diagnostics %q, error %v (exit %d)", args, out.String(), diagnostics.String(), err, cli.ExitCode(err))
+			}
+		})
 	}
 }
 

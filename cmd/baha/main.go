@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -119,12 +120,19 @@ func interruptibleProcessContext() (context.Context, func()) {
 }
 
 func defaultRuntimeImage(buildVersion string) string {
-	versionTag := strings.TrimSpace(strings.TrimPrefix(buildVersion, "v"))
+	versionTag := strings.TrimPrefix(strings.TrimSpace(buildVersion), "v")
+	if versionTag != "" && (!runtimeImageTag.MatchString(versionTag) || unstampedRuntimeDevelopment.MatchString(versionTag)) {
+		return ""
+	}
 	if versionTag == "" || versionTag == "dev" || strings.HasPrefix(versionTag, "dev-") || strings.Contains(versionTag, "dirty") {
 		versionTag = "edge"
 	}
 	return "ghcr.io/mcpdev80/baseharbor-runtime:" + versionTag
 }
+
+var runtimeImageTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+
+var unstampedRuntimeDevelopment = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?-(?:dev|hf[0-9]+)$`)
 
 func run(args []string) error {
 	return runWithIO(context.Background(), args, os.Stdout, os.Stderr)
@@ -244,6 +252,9 @@ func formatCLIErrorVerbose(w io.Writer, err error, verbose bool) {
 	}
 	if cli.IsPresented(err) {
 		return
+	}
+	if errors.Is(err, operatorauth.ErrConfigurationRequired) || errors.Is(err, operatorauth.ErrAuthenticationRequired) {
+		err = classifyMachineCLIError(err)
 	}
 	var operational *machine.Error
 	if errors.As(err, &operational) {
@@ -383,6 +394,15 @@ func classifyMachineCLIError(err error) error {
 	// classified entry points. The registry in error_surface.go already maps
 	// them; error_surface_sentinel_test.go proves that reachability set.
 	classified := machine.Classify(err)
+	if classified.Code == machine.ErrorAuthenticationFailed && classified.CauseCode != "operator_oidc_configuration_required" && errors.Is(err, operatorauth.ErrConfigurationRequired) {
+		problem := *classified
+		problem.CauseCode = "operator_oidc_configuration_required"
+		problem.Next = "On a ready local Core without a tenant, run 'baha access tenant init -e ENV'. " + problem.Next
+		return &problem
+	}
+	if classified.Code == machine.ErrorAuthenticationFailed && classified.CauseCode == "" && errors.Is(err, operatorauth.ErrAuthenticationRequired) {
+		classified.CauseCode = "operator_authentication_required"
+	}
 	// Canonicalize operator-auth denials at the CLI/JSON/MCP boundary. Keeping
 	// this here preserves transport-specific guidance on machine HTTP routes.
 	if classified != nil && classified.Code == machine.ErrorAuthenticationFailed &&

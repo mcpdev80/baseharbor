@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -74,11 +75,21 @@ func appNewCommand() *cli.Command {
 				if err != nil {
 					return err
 				}
-				resolved, err := development.ResolveStackProfile(options.StackProfile, development.ProfileMap(catalog))
-				if err != nil {
-					return err
+				if _, named := catalog[options.StackProfile]; !named {
+					if stack, generated := strings.CutPrefix(options.StackProfile, "generated/"); generated {
+						id := "development/" + stack
+						if _, err := registry.Resolve(id); err == nil {
+							adapterID = id
+						}
+					}
 				}
-				profile = &resolved.Profile
+				if adapterID == "" {
+					resolved, err := development.ResolveStackProfile(options.StackProfile, development.ProfileMap(catalog))
+					if err != nil {
+						return usageError(err.Error(), "Run 'baha platform stack list' and choose an available Stack Profile.")
+					}
+					profile = &resolved.Profile
+				}
 			} else {
 				adapterID, err = developmentAdapterID(options.Stack)
 				if err != nil {
@@ -96,6 +107,9 @@ func appNewCommand() *cli.Command {
 				BackstageOwner:     options.BackstageOwner,
 				BackstageLifecycle: options.BackstageLifecycle,
 			}, registry)
+			if errors.Is(err, development.ErrProjectDirectoryNotEmpty) {
+				return usageError(err.Error(), "Choose an empty directory with --directory and a new application name.")
+			}
 			if err != nil {
 				return err
 			}

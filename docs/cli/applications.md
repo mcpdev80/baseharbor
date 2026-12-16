@@ -33,6 +33,12 @@ v0.4.19 capability flags remain semantic rather than product-specific. Applicati
 
 Human inspection reports the standardized source-resolution state. JSON/MCP expose `baseharbor.workload-source-resolution/v1`.
 
+Run inspection inside a project or pass its directory explicitly. Inspection
+reports unreadable project files and directories by their repository-relative path.
+
+Compose files under `.devcontainer` are available for explicit source selection.
+Automatic inspection skips them when choosing a deployment source.
+
 For deterministic non-interactive adoption, use logical component identity plus an explicit repository source when ambiguity exists:
 
 ```text

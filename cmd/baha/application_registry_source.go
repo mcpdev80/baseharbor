@@ -303,6 +303,9 @@ func isEndpointDenial(err error) bool {
 // install a fake runner that records the invocation and canned resolve output.
 var registrySourceExec ExecFunc = execArtifact
 
+var runtimeReleaseTag = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-rc[.-]?[0-9]+)?$`)
+var runtimeReferenceText = regexp.MustCompile(`^[A-Za-z0-9\[][A-Za-z0-9_./:\[\]-]*(?:@sha256:[0-9a-f]{64})?$`)
+
 // resolveUnavailable reports whether the resolve failure is of the merely-
 // unavailable class: the endpoint was unreachable or the tool failed to
 // reach/answer it. A hard rejection (denial, public default, or an
@@ -436,6 +439,19 @@ func pullResolvedRuntimeImage(ctx context.Context, compose bhruntime.RuntimeProv
 }
 
 func pullResolvedRuntimeImageProgress(ctx context.Context, compose bhruntime.RuntimeProvider, location, requested string, onProgress func(string)) error {
+	if !runtimeReferenceText.MatchString(location) || strings.Contains(location, "://") {
+		return fmt.Errorf("invalid BaseHarbor runtime image reference: set BASEHARBOR_RUNTIME_IMAGE to an OCI image tag or sha256 digest")
+	}
+	_, tag := splitReference(location)
+	if requested != "" {
+		tag = requested
+	}
+	if tag != "" && !runtimeImageTag.MatchString(tag) {
+		return fmt.Errorf("invalid BaseHarbor runtime image tag: set BASEHARBOR_RUNTIME_IMAGE to an OCI image tag or sha256 digest")
+	}
+	// An explicit development opt-in cannot substitute a mutable pull for a
+	// release tag or bypass verification of an immutable image reference.
+	allowFallback := allowMutableDevelopmentRuntimeImage() && !runtimeReleaseTag.MatchString(tag) && !strings.Contains(location, "@")
 	report := func(detail string) {
 		if onProgress != nil {
 			onProgress(detail)
@@ -450,9 +466,9 @@ func pullResolvedRuntimeImageProgress(ctx context.Context, compose bhruntime.Run
 			// "oras: command failed", even when the mutable development
 			// opt-in is on. The opt-in below still governs the pull reference;
 			// this branch only names the resolve cause.
-			return fmt.Errorf("resolve development runtime image: %w", err)
+			return fmt.Errorf("resolve BaseHarbor runtime image %q: %w", location, err)
 		}
-		if resolveUnavailable(err) && allowMutableDevelopmentRuntimeImage() {
+		if resolveUnavailable(err) && allowFallback {
 			// A reference explicitly under localhost may already name the exact
 			// candidate image loaded into this runtime (for example, a CI
 			// acceptance image). In the opt-in development fallback, reuse that
@@ -469,7 +485,7 @@ func pullResolvedRuntimeImageProgress(ctx context.Context, compose bhruntime.Run
 			// bypasses no rejection rule.
 			resolvedImage = location
 		} else {
-			return fmt.Errorf("resolve development runtime image: %w", err)
+			return fmt.Errorf("resolve BaseHarbor runtime image %q: %w", location, err)
 		}
 	}
 	report("pulling the verified immutable runtime image")

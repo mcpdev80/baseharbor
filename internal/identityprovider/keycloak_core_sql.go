@@ -115,7 +115,7 @@ func projectKeycloakCoreSQLCA(files KeycloakFiles, core bhruntime.Files) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "ca.pem"), data, 0o644)
+	return writeKeycloakRuntimeTrustFile(filepath.Join(dir, "ca.pem"), data)
 }
 
 // RefreshCoreIdentitySQLTrust updates only the existing installation-owned SQL

@@ -166,17 +166,22 @@ def reviewed_transitions(paths, from_ref, to_ref, routes, cwd=None):
     """Use reviewed routes only when both Git blob identities match."""
     matches = {}
     for path in paths:
-        route = routes.get(path)
-        if not route:
+        configured = routes.get(path)
+        if not configured:
             continue
         try:
             old = git('rev-parse', '--verify', '--quiet', f'{from_ref}:{path}', cwd=cwd).decode().strip()
             new = git('rev-parse', '--verify', '--quiet', f'{to_ref}:{path}', cwd=cwd).decode().strip()
         except subprocess.CalledProcessError:
             continue
-        candidates = route.get('to_blobs', [route.get('to_blob')])
-        if old == route['from_blob'] and new in candidates:
-            matches[path] = route['gates']
+        variants = configured if isinstance(configured, list) else [configured]
+        matching = [route['gates'] for route in variants
+                    if old == route['from_blob']
+                    and new in route.get('to_blobs', [route.get('to_blob')])]
+        if len(matching) > 1:
+            raise ValueError(f'ambiguous reviewed transition: {path}')
+        if matching:
+            matches[path] = matching[0]
     return matches
 
 
