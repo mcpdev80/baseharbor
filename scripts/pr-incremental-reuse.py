@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -402,7 +403,11 @@ def main():
     a = parser.parse_args()
     plan = json.loads(Path(a.plan).read_text())
     checks = plan["required_validation_checks"]
-    matrix = {"include": [{"check": c["id"]} for c in checks] or [{"check": "not-required"}]}
+    # The workflow stages this runner and the reuse controller from the same
+    # trusted source. Its matrix owns check metadata such as the Demo release.
+    runner = Path(__file__).with_name("pr-check-runner.py")
+    matrix = json.loads(subprocess.check_output(
+        [sys.executable, str(runner), "matrix", "--plan", a.plan], text=True))
     runtime_matrix = strategy_runtime_matrix(json.loads(Path(a.runtime_matrix).read_text()))
     result = {"matrix": matrix, "runtime_matrix": runtime_matrix,
               "reused_checks": [], "reused_gates": [], "previous_run": None,
