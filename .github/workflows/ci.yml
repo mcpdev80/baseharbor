@@ -1154,6 +1154,10 @@ jobs:
           if [[ "$BASE_REF" == release/v* ]]; then
             demo_sha="$(tr -d '[:space:]' < "docs/releases/${BASE_REF#release/}.demo-ref")"
             test -z "$PLANNED_DEMO_SHA" || test "$PLANNED_DEMO_SHA" = "$demo_sha"
+          elif [[ "$BASE_REF" == develop && -z "$PLANNED_DEMO_SHA" && "$demo_sha" == 1424693feab626a2f9ad813a90054e5014558bbd ]]; then
+            # The old override calls the removed root-level `baha version`.
+            # Use the Demo source verified with the published canonical CLI.
+            demo_sha=1dbe4f036a9fa15d9d67ae4c4b80aff75f450fa4
           elif [ -z "$demo_sha" ]; then
             demo_sha="$(git ls-remote -h https://github.com/mcpdev80/baseharbor-demo.git refs/heads/main | awk '{print $1}')"
           fi
