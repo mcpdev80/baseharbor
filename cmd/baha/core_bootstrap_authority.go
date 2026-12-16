@@ -129,6 +129,20 @@ func authorizeLocalCoreBootstrap(ctx context.Context, target deployment.Resolved
 		return verifyLocalBootstrapRuntime(ctx, target, fresh)
 	})
 	if err != nil {
+		if fresh && target.Name == "local" && target.RuntimeProvider == "docker" && errors.Is(err, bhruntime.ErrRuntimeNotFound) {
+			cfg, configErr := deployment.ReadConfig()
+			if configErr != nil {
+				return false, configErr
+			}
+			if _, configured := cfg.Targets[target.Name]; !configured {
+				return false, &machine.Error{
+					Code: machine.ErrorRuntimeUnavailable, CauseCode: "implicit_docker_unavailable",
+					Message:  "The implicit local Target uses Docker, and Docker Compose is unavailable.",
+					Next:     "Start rootless Docker, or on a Podman host run 'baha target new podman-local --runtime-provider podman --access local-podman --reference local --default' and then 'baha platform local up'.",
+					Resource: target.Name, Cause: err, Retryable: true,
+				}
+			}
+		}
 		return false, localRuntimeAuthorityUnavailable(err)
 	}
 	_, err = operatorauth.AuthorizeMachineOperationWithLocalGrant(ctx, request, grant)
