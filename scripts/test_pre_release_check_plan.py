@@ -192,7 +192,9 @@ class ReleaseCheckPlanTests(unittest.TestCase):
     def test_demo_cleanup_fixture_selects_failure_and_full_destroy_on_both_runtimes(self):
         gates = sorted(f'atomic/{runtime}/{check}' for runtime in ('docker', 'podman')
                        for check in ('failure', 'full-destroy'))
-        self.assertEqual(gates, self.affected(demo_paths=['scripts/test_owned_runtime_diagnostics.py']))
+        for path in ('scripts/failure-runtime-diagnostics.sh', 'scripts/test_owned_runtime_diagnostics.py'):
+            with self.subTest(path=path):
+                self.assertEqual(gates, self.affected(demo_paths=[path]))
 
     def test_demo_terminal_cleanup_status_routes_without_blob_bindings(self):
         path = 'scripts/acceptance.sh'
