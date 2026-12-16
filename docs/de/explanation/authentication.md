@@ -47,7 +47,7 @@ Autorisierungs-URL im Browser deines Arbeitsplatzrechners.
 
 ```sh
 code_file=$(mktemp)
-printf 'Private Code-Datei: %s\n' "$code_file"
+printf '%s\n' "$code_file"
 baha access tenant init -e dev --configure-managed-keycloak --no-input --no-browser --auth-code-file "$code_file"
 rm -f -- "$code_file"
 ```
