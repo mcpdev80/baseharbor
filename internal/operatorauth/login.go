@@ -60,7 +60,7 @@ func Login(ctx context.Context, target, environment string, cfg Config, out io.W
 // token and before persisting a session. Setup may request a freshly signed ID
 // token after updating membership claims. The refresh token stays in memory.
 func LoginWithVerifiedSetup(ctx context.Context, target, environment string, cfg Config, out io.Writer, opts TrustOptions, setup func(context.Context, *identity.Principal) (string, error)) (*identity.Principal, error) {
-	dialerClient, err := discoveryClient(ctx, cfg, opts)
+	dialerClient, err := discoveryClient(ctx, target, cfg, opts)
 	if err != nil {
 		return nil, err
 	}

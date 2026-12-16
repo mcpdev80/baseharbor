@@ -63,6 +63,15 @@ func buildManagedCALeaf(t *testing.T, caPath string) ([]byte, []byte) {
 // headless PKCE (login_headless_test.go) fixtures into the one production path
 // that neither covers on its own.
 func TestLoginThroughManagedCAProvesCombinedProductionPath(t *testing.T) {
+	t.Run("explicit-state-root", func(t *testing.T) {
+		testLoginThroughManagedCA(t, false)
+	})
+	t.Run("default-target-state", func(t *testing.T) {
+		testLoginThroughManagedCA(t, true)
+	})
+}
+
+func testLoginThroughManagedCA(t *testing.T, targetScope bool) {
 	idKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +81,12 @@ func TestLoginThroughManagedCAProvesCombinedProductionPath(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", dir)
 	t.Setenv(EnvTrustFile, "")
 	caPath := filepath.Join(dir, DefaultManagedCAFile)
+	if targetScope {
+		t.Setenv("BASEHARBOR_STATE_DIR", "")
+		t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
+		t.Setenv("XDG_RUNTIME_DIR", filepath.Join(dir, "run"))
+		caPath = filepath.Join(dir, "data", "baseharbor", "targets", "local", DefaultManagedCAFile)
+	}
 	if err := os.MkdirAll(filepath.Dir(caPath), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -225,6 +240,10 @@ func TestLoginThroughManagedCAProvesCombinedProductionPath(t *testing.T) {
 	}
 	if session.Issuer != issuer {
 		t.Fatalf("combined login issuer = %q", session.Issuer)
+	}
+	verified, err := VerifySession(t.Context(), "local", "test", cfg)
+	if err != nil || verified == nil || verified.Subject != "ca-operator" {
+		t.Fatalf("verify the same scoped operator after login: %v", err)
 	}
 }
 

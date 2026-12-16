@@ -101,6 +101,8 @@ class ReleaseCheckPlanTests(unittest.TestCase):
             'cmd/baha/operator_membership_provider.go': bootstrap | lifecycle | policy,
             'cmd/baha/operator_tenant_bootstrap.go': bootstrap | lifecycle | policy,
             'internal/operatorauth/login.go': bootstrap | lifecycle | policy,
+            'internal/operatorauth/session.go': bootstrap | guided | lifecycle | policy,
+            'internal/operatorauth/trust.go': bootstrap | guided | lifecycle | policy,
             'cmd/baha/stack_operations.go': guided,
         }
         for path, gates in routes.items():
@@ -114,6 +116,13 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         git_blobs = [b'a8037bcb5e37a6dcfeff98e39eabd431d8098cbd',
                      b'a6314ab61ffc94b72b573a3e912b236d27f34c82']
         with patch.object(plan, 'git', side_effect=git_blobs):
+            overrides = plan.reviewed_transitions(
+                [shared], 'v0.4.28', 'head', self.impact['reviewed_demo_changes'])
+        self.assertEqual(fixture_gates | bootstrap, set(self.affected(
+            demo_paths=[shared, fixture], demo_overrides=overrides)))
+        with patch.object(plan, 'git', side_effect=(
+            git_blobs[0], b'03af36b8e736f38b08a0fa86172ba20bba363493'
+        )):
             overrides = plan.reviewed_transitions(
                 [shared], 'v0.4.28', 'head', self.impact['reviewed_demo_changes'])
         self.assertEqual(fixture_gates | bootstrap, set(self.affected(
