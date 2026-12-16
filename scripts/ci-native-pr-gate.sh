@@ -110,11 +110,15 @@ PY
   native/docker/data-capabilities|native/podman/data-capabilities)
     run_exact_test TestEnvironmentWizardNativeRegistryAuthority 2m ./cmd/baha \
       BASEHARBOR_ENV_WIZARD_ACCEPTANCE=1
-    prepare_exact_runtime_image
-    run_exact_test TestApplicationCapabilityLifecycleExistingCore 20m ./cmd/baha \
-      BASEHARBOR_CORELESS_ACCEPTANCE=1
-    run_exact_test TestApplicationCapabilityLifecycleFootprintShowDigestConsent 20m ./cmd/baha \
-      BASEHARBOR_CORELESS_ACCEPTANCE=1
+    if [[ "${CORE_CAPABILITY_TESTS_ALSO_SELECTED:-false}" == "true" ]]; then
+      printf 'The required %s Core-less lifecycle job runs both existing-Core capability tests.\n' "$runtime"
+    else
+      prepare_exact_runtime_image
+      run_exact_test TestApplicationCapabilityLifecycleExistingCore 20m ./cmd/baha \
+        BASEHARBOR_CORELESS_ACCEPTANCE=1
+      run_exact_test TestApplicationCapabilityLifecycleFootprintShowDigestConsent 20m ./cmd/baha \
+        BASEHARBOR_CORELESS_ACCEPTANCE=1
+    fi
     if [[ "$gate_id" == native/docker/data-capabilities ]]; then
       recovery_engine=docker
     else
