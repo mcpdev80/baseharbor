@@ -9,6 +9,8 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/devaccess"
+	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	"github.com/mcpdev80/baseharbor/internal/observability"
 )
 
@@ -19,6 +21,14 @@ import (
 func providerScrapeTarget(source observability.MetricsSource) (string, error) {
 	if source.Provider != capability.ProviderKeycloak {
 		return source.Target, nil
+	}
+	if source.Security.TLSRequired {
+		project, _, ok := observability.ParseRuntimeTarget(source.Target)
+		if !ok || !keycloakRecordEndpoint(source.Target) ||
+			source.Security.ServerName != devaccess.ProviderAlias(project, "identity-metrics") {
+			return "", fmt.Errorf("metrics source %q has no verified Keycloak management endpoint", source.ID)
+		}
+		return source.Security.ServerName + ":9000", nil
 	}
 	target, ok := keycloakScrapeTarget(source.Target)
 	if !ok {
@@ -129,6 +139,12 @@ func keycloakSourceMatchesTarget(source observability.SignalSource, m applicatio
 	}
 	if source.Mode != expectedSignal.Mode || source.Protocol != expectedSignal.Protocol || source.Path != expectedSignal.Path || source.Verification != expectedSignal.Verification {
 		return false
+	}
+	if source.Security.TLSRequired {
+		expectedNetwork = identityprovider.KeycloakMetricsNetworkName(expectedNetwork)
+		if source.Security.ServerName != devaccess.ProviderAlias(expectedProject, "identity-metrics") {
+			return false
+		}
 	}
 	if strings.TrimSpace(source.Network) != expectedNetwork {
 		return false
