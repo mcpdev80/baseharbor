@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"strings"
+
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
-	"strings"
+	"github.com/mcpdev80/baseharbor/internal/tenancy"
 )
 
 type operatorIdentityResult struct {
@@ -44,6 +46,18 @@ func inspectOperatorIdentity(ctx context.Context, environment string) (operatorI
 	principal, err := operatorauth.VerifySession(ctx, target.Name, environment, cfg)
 	if err != nil {
 		return result, machine.Wrap(machine.ErrorAuthenticationFailed, err, machine.CanonicalAuthenticationNext(), false)
+	}
+	// An operator on the owning Core can inspect their own verified session
+	// before other CLI operations have a tenant membership resolver. This is
+	// an identity read only; it creates no tenant context or operation grant.
+	transport, _ := ctx.Value(localInvocationKey{}).(string)
+	_, scoped := tenancy.FromContext(ctx)
+	managed := ctx.Value(coreAuthorityContextKey{}) != nil
+	if transport == "cli" && !scoped && !managed && cfg.Provider == "managed-keycloak" {
+		if _, err := initialOperatorLocalCoreFiles(ctx, target); err == nil {
+			result.Actor = machine.ActorRef{Mode: "authenticated", Issuer: principal.Issuer, Subject: principal.Subject, Assurance: principal.Assurance, Methods: principal.Methods}
+			return result, nil
+		}
 	}
 	ctx = operatorauth.WithVerifiedPrincipal(ctx, principal)
 	if err := authorizeMCPOperation(ctx, "operator.identity", target.Name, environment, "", ""); err != nil {

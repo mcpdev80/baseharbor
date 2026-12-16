@@ -17,7 +17,6 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/identity"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
-	"github.com/mcpdev80/baseharbor/internal/targetaccess"
 )
 
 var errInitialOperatorLocalOnly = errors.New("initial operator tenant requires the locally owned, ready management Core")
@@ -26,7 +25,7 @@ var errInitialOperatorLocalOnly = errors.New("initial operator tenant requires t
 // Target, uninitialized Core or foreign root cannot grant first-tenant powers.
 // Protected PostgreSQL bootstrap credentials are never sent to a remote node.
 func initialOperatorLocalCoreFiles(ctx context.Context, target deployment.ResolvedTarget) (bhruntime.Files, error) {
-	if target.AccessProvider != "" && target.AccessProvider != string(targetaccess.ProviderLocal) {
+	if target.AccessProvider != "" && !isLocalRuntimeAccessProvider(target.AccessProvider) {
 		return bhruntime.Files{}, errInitialOperatorLocalOnly
 	}
 	if err := checkBoundCoreTarget(ctx, target); err != nil {
