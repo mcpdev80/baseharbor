@@ -2281,6 +2281,40 @@ def exact_static_demo_fixture_patch(diff, changed_statuses, repository):
             and exact_modified_blob_patch(diff, changed_statuses, repository, STATIC_DEMO_FIXTURE_PATCH))
 
 
+
+def local_stdio_startup_only(diff, changed_statuses, repository):
+    """Keep the mixed MCP file fail-closed outside its local stdio startup."""
+    path = 'cmd/baha/mcp.go'
+    revisions = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False or changed_statuses.get(path) != 'modified'
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in revisions)):
+        return False
+    start = b'\nfunc runMCPServer(ctx context.Context, store application.Store) error {\n'
+    end = b'\nfunc newMCPServer(store application.Store) *mcp.Server {\n'
+    outside = []
+    for sha in revisions:
+        try:
+            blob = subprocess.check_output(['git', '-C', str(repository), 'show', f'{sha}:{path}'],
+                                           stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            return False
+        if blob.count(start) != 1 or blob.count(end) != 1:
+            return False
+        prefix, _, remainder = blob.partition(start)
+        startup, separator, suffix = remainder.partition(end)
+        if not separator or not startup.strip():
+            return False
+        # Gofmt puts top-level declarations at column zero. Only the local
+        # server constructor may sit next to the existing stdio entry point.
+        constructor = b'func newLocalMCPServer(ctx context.Context, store application.Store) *mcp.Server {'
+        top_level = [line for line in startup.splitlines() if line and not line.startswith((b' ', b'\t'))]
+        if top_level not in ([b'}'], [b'}', constructor, b'}']):
+            return False
+        outside.append((prefix, suffix))
+    return outside[0] == outside[1]
+
+
 def exact_modified_blob_patch(diff, changed_statuses, repository, patch):
     """Verify an exact modified-file delta in immutable Git trees."""
     identifiers = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
@@ -3074,6 +3108,19 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp.go')
                 result['reasons'].append(
                     'The exact static fixture patch keeps the existing test-only and runtime checks.')
+            if (context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)
+                    and local_stdio_startup_only(diff, changed_statuses, repository)):
+                legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp.go')
+                if changed_statuses.get('cmd/baha/mcp_stdio_test.go') == 'modified':
+                    legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp_stdio_test.go')
+                validations = {row['id'] for row in result['required_validation_checks']}
+                for row in CLI_PACKAGE_CHECKS + CLI_CHECKS:
+                    if row['id'] not in validations:
+                        result['required_validation_checks'].append(row)
+                        validations.add(row['id'])
+                result['reasons'].append(
+                    'Local stdio startup changes retain MCP and both native coreless lifecycle checks.')
             if unified_cli_patch:
                 legacy_path_reasons.update({
                     MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp_environment_destroy.go',

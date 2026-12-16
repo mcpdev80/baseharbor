@@ -47,6 +47,30 @@ def diff(changes, broad=False):
             'changes': changes}
 
 
+
+class LocalStdioStartupScopeTests(unittest.TestCase):
+    def test_only_local_stdio_startup_body_qualifies(self):
+        path = 'cmd/baha/mcp.go'
+        before = (b'package main\n'
+                  b'func runMCPServer(ctx context.Context, store application.Store) error {\n'
+                  b'    return original(ctx)\n}\n'
+                  b'func newMCPServer(store application.Store) *mcp.Server {\n'
+                  b'    return registeredTools()\n}\n')
+        startup = before.replace(b'original(ctx)', b'withRequestAuthority(ctx)')
+        for candidate, expected in (
+                (startup, True),
+                (startup.replace(b'registeredTools()', b'changedRegistration()'), False),
+                (startup.replace(b'package main', b'package other'), False),
+                (startup.replace(b'func newMCPServer', b'func init() {}\nfunc newMCPServer'), False),
+                (startup.replace(b'func newMCPServer', b'func missingAnchor'), False)):
+            with self.subTest(candidate=candidate), patch.object(
+                    planner.subprocess, 'check_output', side_effect=[before, candidate]):
+                self.assertEqual(expected, planner.local_stdio_startup_only(
+                    diff(paths(path)), {path: 'modified'}, ROOT))
+        self.assertFalse(planner.local_stdio_startup_only(
+            diff(paths(path), broad=True), {path: 'modified'}, ROOT))
+
+
 def paths(*names):
     return [{'status': 'modified', 'path': path} for path in names]
 
