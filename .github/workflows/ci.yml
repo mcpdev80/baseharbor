@@ -1721,11 +1721,6 @@ jobs:
           sudo apt-get install -y zsh fish
           echo "zsh: $(command -v zsh)"
           echo "fish: $(command -v fish)"
-      - name: Prepare isolated rootless Docker with public image cache
-        if: matrix.shard != 'reuse' && matrix.shard != 'cli-2'
-        env:
-          BASEHARBOR_TEST_RUNTIME: docker
-        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Configure public image cache on the rootful lifecycle fixture
         if: matrix.shard == 'cli-2'
         shell: bash
@@ -1752,9 +1747,12 @@ jobs:
           config.write_text(json.dumps(settings) + "\n")
           PYTHON
           sudo systemctl restart docker
-          docker context use default
           docker --host unix:///var/run/docker.sock info --format '{{json .RegistryConfig.Mirrors}}' | grep -F "$mirror"
-          printf 'DOCKER_HOST=unix:///var/run/docker.sock\nDOCKER_CONTEXT=\n' >> "$GITHUB_ENV"
+      - name: Prepare isolated rootless Docker with public image cache
+        if: matrix.shard != 'reuse'
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Execute selected Go tests with isolated PostgreSQL
         if: matrix.shard != 'reuse'
         shell: bash
