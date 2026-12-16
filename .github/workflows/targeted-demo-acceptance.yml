@@ -453,17 +453,23 @@ jobs:
         shell: bash
         run: |
           python - <<'PY_SUMMARY'
-          import csv, os, pathlib
+          import csv, os, pathlib, re
           report = pathlib.Path(os.environ['RUNNER_TEMP']) / 'baseharbor-reference-artifacts/groups.tsv'
+          statuses = {'PASS', 'FAIL', 'ERROR', 'BLOCKED', 'SKIP'}
+          groups = []
+          if report.is_file():
+              with report.open(encoding='utf-8') as rows:
+                  for row in csv.reader(rows, delimiter='\t'):
+                      if (len(row) >= 2 and len(row[0]) <= 75 and
+                              re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', row[0]) and row[1] in statuses):
+                          groups.append((row[0], row[1]))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
               output.write('### Full journey · ${{ needs.resolve.outputs.runtime }}\n\n')
               output.write('Duration: ${{ steps.journey.outputs.duration_seconds }} seconds. Cleanup: ${{ steps.cleanup.outcome }}.\n\n')
               output.write('| Group | Result |\n| --- | --- |\n')
-              if report.is_file():
-                  for row in csv.reader(report.open(), delimiter='\t'):
-                      if len(row) >= 2 and row[0].startswith('demo-') and row[1] in ('PASS', 'FAIL', 'ERROR', 'BLOCKED', 'SKIP'):
-                          name = ''.join(c for c in row[0] if c.isalnum() or c == '-')[:80]
-                          output.write(f'| {name} | {row[1]} |\n')
+              if groups:
+                  for name, result in groups:
+                      output.write(f'| demo-{name} | {result} |\n')
               else:
                   output.write('| Setup | No group report; inspect the first failed step |\n')
           PY_SUMMARY
