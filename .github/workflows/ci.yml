@@ -777,6 +777,8 @@ jobs:
           OWNER_AUTHORED: ${{ github.event.pull_request.user.id == github.event.repository.owner.id }}
           # Merged lane-compatible planner; old lane bases fall back to this immutable commit.
           MIGRATION_CONTROLLER: 85965486154284d4ae7974573f504002335d4523
+          # The published release tree already supports the four-part hotfix lane.
+          HOTFIX_04281_PUBLISHED_BASE: 7989ba873438814bcd0d9e541be00ff730cab9ef
         run: |
           set -euo pipefail
           git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA" "$INTEGRATION_SHA"
@@ -843,7 +845,10 @@ jobs:
           # Once merged, ordinary trusted-target policy is used automatically.
           git fetch --no-tags origin "$MIGRATION_CONTROLLER"
           controller="$effective_base"
-          if ! git merge-base --is-ancestor "$MIGRATION_CONTROLLER" "$effective_base"; then
+          # Keep the protected base's policy for this hotfix lane; the old controller predates it.
+          if ! git merge-base --is-ancestor "$MIGRATION_CONTROLLER" "$effective_base" &&
+             ! { [[ "$BASE_REF" == release/v0.4.28.1 ]] &&
+                 git merge-base --is-ancestor "$HOTFIX_04281_PUBLISHED_BASE" "$effective_base"; }; then
             controller="$MIGRATION_CONTROLLER"
           fi
           migration_args=()
