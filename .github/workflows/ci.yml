@@ -1192,7 +1192,15 @@ jobs:
           # commit. Fail-closed: every existing check below is kept.
           demo_sha="${PLANNED_DEMO_SHA:-$EXPLICIT_PR_DEMO_SHA}"
           if [[ "$BASE_REF" == release/v* ]]; then
-            demo_sha="$(tr -d '[:space:]' < "docs/releases/${BASE_REF#release/}.demo-ref")"
+            demo_ref_path="docs/releases/${BASE_REF#release/}.demo-ref"
+            if [[ "$BASE_REF" == release/v0.4.28.1 && ! -e "$demo_ref_path" ]]; then
+              # This correction branch inherits the verified consumer source of its published line.
+              published_core=7989ba873438814bcd0d9e541be00ff730cab9ef
+              git fetch --no-tags --depth=1 origin "$published_core"
+              demo_sha="$(git show "$published_core:docs/releases/v0.4.28.demo-ref" | tr -d '[:space:]')"
+            else
+              demo_sha="$(tr -d '[:space:]' < "$demo_ref_path")"
+            fi
             test -z "$PLANNED_DEMO_SHA" || test "$PLANNED_DEMO_SHA" = "$demo_sha"
           elif [ -z "$demo_sha" ]; then
             demo_sha="$(git ls-remote -h https://github.com/mcpdev80/baseharbor-demo.git refs/heads/main | awk '{print $1}')"
