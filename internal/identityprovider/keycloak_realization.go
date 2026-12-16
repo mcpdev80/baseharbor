@@ -204,8 +204,13 @@ func (r *localKeycloakRealization) registerKeycloakSignals() error {
 			return err
 		}
 		signals["keycloak-metrics"] = observability.ProviderSignalRuntime{
-			Network: r.files.ConsumerNetwork,
+			Network: KeycloakMetricsNetworkName(r.files.ConsumerNetwork),
 			Target:  observability.RuntimeTarget(r.files.Project, attribution),
+			Security: observability.Security{
+				TLSRequired: true,
+				TrustFile:   filepath.Join(r.files.Dir, "native-tls", "runtime", "ca.pem"),
+				ServerName:  devaccess.ProviderAlias(r.files.Project, "identity-metrics"),
+			},
 		}
 	}
 

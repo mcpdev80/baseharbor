@@ -72,6 +72,12 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         self.assertEqual(set(), set(self.affected(
             ['internal/telemetry/otlp_interaction_trace.go'])) & ha)
 
+    def test_keycloak_management_network_selects_both_identity_topologies(self):
+        self.assertEqual({
+            'atomic/docker/identity', 'atomic/podman/identity',
+            'ha/docker/identity', 'ha/podman/identity',
+        }, set(self.affected(['internal/identityprovider/keycloak_files.go'])))
+
     def test_perses_smoke_replacement_uses_its_declared_native_source(self):
         sources = ['internal/application/perses_runtime.go',
                    'internal/application/perses_runtime_test.go']

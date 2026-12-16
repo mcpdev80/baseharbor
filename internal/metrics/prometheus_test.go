@@ -18,6 +18,29 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 )
 
+func TestKeycloakProviderMetricsRenderPrivateHTTPSTarget(t *testing.T) {
+	const hostname = "bh-dev-bh-test-core-shared-identity-metrics"
+	source := observability.MetricsSource{
+		ID: "keycloak:bh-test-core-shared@test", Provider: capability.ProviderKeycloak,
+		Target: "runtime://bh-test-core-shared/keycloak@test:9000", Path: "/metrics",
+		Security: observability.Security{TLSRequired: true, ServerName: hostname, TrustFile: "/managed/ca.pem"},
+	}
+	payload, err := targetGroupPayload(source)
+	if err != nil || !strings.Contains(string(payload), hostname+":9000") {
+		t.Fatalf("Keycloak scrape target lost its private address: %s (%v)", payload, err)
+	}
+	rendered := prometheusConfig(nil, false, []observability.MetricsSource{source})
+	for _, want := range []string{"scheme: https", "server_name: " + "\"" + hostname + "\"", "ca_file:"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("Keycloak scrape job missing %q", want)
+		}
+	}
+	source.Security.ServerName = "foreign.localhost"
+	if _, err := targetGroupPayload(source); err == nil {
+		t.Fatal("foreign Keycloak TLS name accepted")
+	}
+}
+
 func TestProviderComposeYAMLIsValidYAML(t *testing.T) {
 	placement := Placement{
 		Scope:   capability.ScopeShared,

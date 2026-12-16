@@ -9,33 +9,39 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/devaccess"
+	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	"github.com/mcpdev80/baseharbor/internal/observability"
 )
 
 // providerScrapeTarget resolves the address Prometheus must dial for a provider
-// source. The Keycloak producer records its canonical runtime:// target
-// attribution there, while the dialable endpoint remains the shared Keycloak
-// service endpoint. Other source classes keep their already dialable target.
+// source. Keycloak carries canonical runtime attribution and a separately
+// verified TLS server identity. Other providers store a dialable target.
 func providerScrapeTarget(source observability.MetricsSource) (string, error) {
 	if source.Provider != capability.ProviderKeycloak {
 		return source.Target, nil
 	}
-	target, ok := keycloakScrapeTarget(source.Target)
+	target, ok := keycloakScrapeTarget(source.Target, source.Security)
 	if !ok {
 		return "", fmt.Errorf("metrics source %q has no dialable Keycloak target", source.ID)
 	}
 	return target, nil
 }
 
-// keycloakScrapeTarget maps the accepted Keycloak registry target forms to the
-// one dialable service endpoint. It is shared by file_sd projection and the
-// identity-dashboard source reducer so both paths interpret the recorded
-// attribution identically.
-func keycloakScrapeTarget(target string) (string, bool) {
-	if keycloakRecordEndpoint(target) {
+// keycloakScrapeTarget is shared by file_sd and dashboard export. Retained
+// records use their legacy endpoint until the owner reconciles the provider.
+func keycloakScrapeTarget(target string, security observability.Security) (string, bool) {
+	if !keycloakRecordEndpoint(target) {
+		return "", false
+	}
+	if !security.TLSRequired {
 		return "keycloak:9000", true
 	}
-	return "", false
+	project, _, ok := observability.ParseRuntimeTarget(target)
+	if !ok || security.ServerName != devaccess.ProviderAlias(project, "identity-metrics") {
+		return "", false
+	}
+	return security.ServerName + ":9000", true
 }
 
 // keycloakTargetMetricSource resolves the unique native Keycloak metrics source
@@ -130,10 +136,13 @@ func keycloakSourceMatchesTarget(source observability.SignalSource, m applicatio
 	if source.Mode != expectedSignal.Mode || source.Protocol != expectedSignal.Protocol || source.Path != expectedSignal.Path || source.Verification != expectedSignal.Verification {
 		return false
 	}
+	if source.Security.TLSRequired {
+		expectedNetwork = identityprovider.KeycloakMetricsNetworkName(expectedNetwork)
+	}
 	if strings.TrimSpace(source.Network) != expectedNetwork {
 		return false
 	}
-	if !keycloakRecordEndpoint(source.Target) {
+	if _, ok := keycloakScrapeTarget(source.Target, source.Security); !ok {
 		return false
 	}
 	project, _, ok := observability.ParseRuntimeTarget(source.Target)
