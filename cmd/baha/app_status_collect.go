@@ -287,9 +287,11 @@ func (c *applicationStatusCollection) collectCacheCheck(ctx context.Context) {
 	if !(c.manifest.Services.Cache || c.manifest.Services.KeyValue) {
 		return
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, applicationValkeyStatusTimeout)
-	defer cancel()
 	if application.UsesSharedValkey(c.manifest) {
+		// Shared readiness verifies topology and isolation across each
+		// registered namespace through separate native runtime probes.
+		checkCtx, cancel := context.WithTimeout(ctx, applicationSharedValkeyStatusTimeout)
+		defer cancel()
 		if err := application.VerifySharedValkey(checkCtx, c.compose, c.resolved.TargetStateRoot, c.resolved.Target.Name, c.manifest); err != nil {
 			c.result.AddCheck("valkey", false, "shared provider readiness failed: "+err.Error())
 			return
@@ -297,6 +299,8 @@ func (c *applicationStatusCollection) collectCacheCheck(ctx context.Context) {
 		c.result.AddCheck("valkey", true, fmt.Sprintf("%d app-isolated Valkey resource(s) ready on shared Target provider", len(application.ValkeyInstanceNames(c.manifest))))
 		return
 	}
+	checkCtx, cancel := context.WithTimeout(ctx, applicationValkeyStatusTimeout)
+	defer cancel()
 	if !containsString(c.services, "valkey") {
 		c.result.AddCheck("valkey", false, "not running")
 		return

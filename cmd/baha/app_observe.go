@@ -84,6 +84,8 @@ const (
 	applicationRabbitMQStatusTimeout = applicationManagementServiceStatusTimeout
 	applicationMongoDBStatusTimeout  = applicationManagementServiceStatusTimeout
 	applicationLogsStatusTimeout     = applicationFastServiceStatusTimeout
+
+	applicationSharedValkeyStatusTimeout = applicationManagementServiceStatusTimeout
 )
 
 func collectApplicationStatus(ctx context.Context, store application.Store, args []string) (application.StatusResult, error) {
