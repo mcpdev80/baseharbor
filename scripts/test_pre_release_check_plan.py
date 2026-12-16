@@ -89,6 +89,46 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'precise routing'):
             self.affected(['internal/unowned/release_behavior.go'])
 
+    def test_hotfix_routes_the_affected_cli_and_managed_owner_surfaces(self):
+        both = ('docker', 'podman')
+        bootstrap = {f'integration/{runtime}/core-bootstrap' for runtime in both}
+        lifecycle = {f'atomic/{runtime}/lifecycle' for runtime in both}
+        policy = {f'atomic/{runtime}/policy' for runtime in both}
+        guided = {f'atomic/{runtime}/guided' for runtime in both}
+        recovery = {f'atomic/{runtime}/control-plane-recovery' for runtime in both}
+        routes = {
+            'cmd/baha/openbao_operations.go': bootstrap | recovery,
+            'cmd/baha/operator_membership_provider.go': bootstrap | lifecycle | policy,
+            'cmd/baha/operator_tenant_bootstrap.go': bootstrap | lifecycle | policy,
+            'internal/operatorauth/login.go': bootstrap | lifecycle | policy,
+            'cmd/baha/stack_operations.go': guided,
+        }
+        for path, gates in routes.items():
+            with self.subTest(path=path):
+                self.assertEqual(gates, set(self.affected([path])))
+
+        fixture = 'tests/policy/reference-managed-owner.py'
+        fixture_gates = guided | lifecycle | policy | {'atomic/static/config-matrix'}
+        self.assertEqual(fixture_gates, set(self.affected(demo_paths=[fixture])))
+        shared = 'tests/lib.sh'
+        git_blobs = [b'a8037bcb5e37a6dcfeff98e39eabd431d8098cbd',
+                     b'a6314ab61ffc94b72b573a3e912b236d27f34c82']
+        with patch.object(plan, 'git', side_effect=git_blobs):
+            overrides = plan.reviewed_transitions(
+                [shared], 'v0.4.28', 'head', self.impact['reviewed_demo_changes'])
+        self.assertEqual(fixture_gates | bootstrap, set(self.affected(
+            demo_paths=[shared, fixture], demo_overrides=overrides)))
+        with patch.object(plan, 'git', side_effect=[git_blobs[0], b'unreviewed']):
+            overrides = plan.reviewed_transitions(
+                [shared], 'v0.4.28', 'head', self.impact['reviewed_demo_changes'])
+        with self.assertRaisesRegex(ValueError, 'Demo:tests/lib.sh'):
+            self.affected(demo_paths=[shared, fixture], demo_overrides=overrides)
+        reviewed = self.impact['reviewed_demo_changes'][shared][1]
+        with patch.object(plan, 'git', side_effect=git_blobs):
+            with self.assertRaisesRegex(ValueError, 'ambiguous reviewed transition'):
+                plan.reviewed_transitions(
+                    [shared], 'v0.4.28', 'head', {shared: [reviewed, reviewed]})
+
     def test_actionlint_config_requires_workflow_ci(self):
         self.assertTrue(plan.requires_workflow_ci(['.github/actionlint.yaml']))
         self.assertFalse(plan.requires_workflow_ci(['docs/releases/v0.4.28.md']))
@@ -121,7 +161,7 @@ class ReleaseCheckPlanTests(unittest.TestCase):
 
     def test_reviewed_demo_reporting_transition_does_not_select_runtime(self):
         path = 'tests/lib.sh'
-        route = self.impact['reviewed_demo_changes'][path]
+        route = self.impact['reviewed_demo_changes'][path][0]
         with patch.object(plan, 'git', side_effect=[route['from_blob'].encode(), route['to_blob'].encode()]):
             overrides = plan.reviewed_transitions(
                 [path], 'old', 'new', self.impact['reviewed_demo_changes'])
