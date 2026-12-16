@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -208,6 +209,44 @@ func TestKeycloakNativeTLSReloadMeetsProviderMinimum(t *testing.T) {
 			if !found {
 				t.Fatalf("%s missing native certificate reload contract", service)
 			}
+		}
+	}
+}
+
+func TestKeycloakNativeTLSProjectionRepairsRuntimePermissions(t *testing.T) {
+	root := t.TempDir()
+	runtime := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtime, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"ca.pem", "server.pem", "server-key.pem"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("protected source "+name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(runtime, name), []byte("stale projection"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	material := serviceaccess.TLSMaterial{
+		CA: filepath.Join(root, names[0]), ServerCertificate: filepath.Join(root, names[1]),
+		ServerKey: filepath.Join(root, names[2]),
+	}
+	if _, err := projectKeycloakTLSMaterial(runtime, material); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		projected, err := os.Stat(filepath.Join(runtime, name))
+		if err != nil || projected.Mode().Perm() != 0o644 {
+			t.Fatalf("runtime projection %s: %v, %v", name, projected, err)
+		}
+		source, err := os.Stat(filepath.Join(root, name))
+		if err != nil || source.Mode().Perm() != 0o600 {
+			t.Fatalf("protected source %s: %v, %v", name, source, err)
+		}
+		data, err := os.ReadFile(filepath.Join(runtime, name))
+		if err != nil || string(data) != "protected source "+name {
+			t.Fatalf("runtime projection %s has stale material: %v", name, err)
 		}
 	}
 }
