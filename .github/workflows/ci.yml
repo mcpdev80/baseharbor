@@ -986,7 +986,15 @@ jobs:
             exit 0
           fi
           if [[ "$BASE_REF" == release/v* ]]; then
-            demo_sha="$(git show "$INTEGRATION_SHA:docs/releases/${BASE_REF#release/}.demo-ref" | tr -d '[:space:]')"
+            demo_ref_path="docs/releases/${BASE_REF#release/}.demo-ref"
+            if [[ "$BASE_REF" == release/v0.4.28.1 ]] && ! git cat-file -e "$INTEGRATION_SHA:$demo_ref_path"; then
+              # Keep the planner and the verifier bound to the published Demo source.
+              published_core=7989ba873438814bcd0d9e541be00ff730cab9ef
+              git fetch --no-tags origin "$published_core"
+              demo_sha="$(git show "$published_core:docs/releases/v0.4.28.demo-ref" | tr -d '[:space:]')"
+            else
+              demo_sha="$(git show "$INTEGRATION_SHA:$demo_ref_path" | tr -d '[:space:]')"
+            fi
           elif [ -n "$EXPLICIT_PR_DEMO_SHA" ]; then
             demo_sha="$EXPLICIT_PR_DEMO_SHA"
           else
