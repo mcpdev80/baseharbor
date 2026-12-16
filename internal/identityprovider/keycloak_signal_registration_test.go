@@ -1,6 +1,7 @@
 package identityprovider
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -62,7 +63,7 @@ func TestKeycloakSignalRegistrationRegistersNativeMetricsSignal(t *testing.T) {
 	r := &localKeycloakRealization{
 		app:       app,
 		namespace: "target",
-		files:     KeycloakFiles{Project: "identity-provider", ConsumerNetwork: "baseharbor-identity"},
+		files:     KeycloakFiles{Dir: dir, Project: "identity-provider", ConsumerNetwork: "baseharbor-identity"},
 	}
 	if err := r.registerKeycloakSignals(); err != nil {
 		t.Fatalf("registerKeycloakSignals: %v", err)
@@ -92,6 +93,11 @@ func TestKeycloakSignalRegistrationRegistersNativeMetricsSignal(t *testing.T) {
 		found = true
 		if source.Kind != observability.SignalMetrics || source.Protocol != "openmetrics" || source.Path != "/metrics" {
 			t.Fatalf("registered keycloak-metrics source mismatch: %#v", source)
+		}
+		if source.Network != "baseharbor-identity-metrics" || !source.Security.TLSRequired ||
+			source.Security.ServerName != "bh-dev-identity-provider-identity-metrics" ||
+			source.Security.TrustFile != filepath.Join(dir, "native-tls", "runtime", "ca.pem") {
+			t.Fatalf("Keycloak metrics lack a private, TLS-verified scrape route: %#v", source)
 		}
 	}
 	if !found {
@@ -123,7 +129,7 @@ func TestKeycloakSignalRegistrationApplicationScopeEnvironmentIsolation(t *testi
 		app:       app,
 		namespace: targetName,
 		dataDir:   stateRoot,
-		files:     KeycloakFiles{Project: project, ConsumerNetwork: network},
+		files:     KeycloakFiles{Dir: stateRoot, Project: project, ConsumerNetwork: network},
 	}
 	if err := r.registerKeycloakSignals(); err != nil {
 		t.Fatalf("registerKeycloakSignals: %v", err)
@@ -133,8 +139,9 @@ func TestKeycloakSignalRegistrationApplicationScopeEnvironmentIsolation(t *testi
 	if err != nil {
 		t.Fatalf("ListMetrics matching environment: %v", err)
 	}
-	if len(matching) != 1 || matching[0].ID != keycloakMetricsSignalID(project, targetName) || matching[0].Network != network {
-		t.Fatalf("matching environment sources = %#v, want one producer record %q on %q", matching, keycloakMetricsSignalID(project, targetName), network)
+	metricsNetwork := network + "-metrics"
+	if len(matching) != 1 || matching[0].ID != keycloakMetricsSignalID(project, targetName) || matching[0].Network != metricsNetwork {
+		t.Fatalf("matching environment sources = %#v, want one producer record %q on %q", matching, keycloakMetricsSignalID(project, targetName), metricsNetwork)
 	}
 	foreign, err := observability.ListMetrics(placement, []string{app.Name}, true, true, "prod")
 	if err != nil {
