@@ -305,6 +305,9 @@ func appDestroyCommand(store application.Store) *cli.Command {
 			if err != nil {
 				return err
 			}
+			if format == outputJSON {
+				ctx = machineNoninteractiveContext(ctx)
+			}
 			if handled, err := finishUninitializedRepositoryDestroy(ctx, target, filtered, format, out); handled || err != nil {
 				return err
 			}
