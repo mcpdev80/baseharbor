@@ -64,6 +64,27 @@ func doctorCommand(ctx context.Context, args []string, out, errOut io.Writer) er
 	if remoteCoreTarget(target) {
 		return remoteCoreDoctorCommand(ctx, target, format, fix, approved, out, errOut)
 	}
+	if !fix {
+		if result, limited, err := inspectCoreBeforeOperatorSetup(ctx, target); err != nil || limited {
+			if err != nil {
+				return err
+			}
+			if format == outputJSON {
+				return writeJSON(out, controlPlaneDoctorReport{Ready: result.Ready, CoreVersion: version, CoreCommit: commit,
+					Checks: []publicControlPlaneCheck{{Name: "Core readiness", Ready: result.Ready}}})
+			}
+			fmt.Fprintf(out, "Local Core %s: %s\n", target.Name, result.State)
+			if result.Ready {
+				fmt.Fprintln(out, "Initialize the first tenant with 'baha access tenant init -e dev'.")
+				return nil
+			}
+			if result.State == "not_deployed" {
+				fmt.Fprintln(out, "Run 'baha platform local up' to install the local Core.")
+				return nil
+			}
+			return cli.Presented(errors.New("local Core is not ready"))
+		}
+	}
 	if format == outputJSON {
 		if fix {
 			return usageError("structured doctor output is read-only", "Use the platform.local.repair operation or the appropriate platform doctor command with --fix.")

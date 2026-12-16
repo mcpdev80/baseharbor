@@ -128,7 +128,7 @@ func validateTargetDockerBinding(ctx context.Context, target deployment.Resolved
 }
 
 func ensureTargetDockerBinding(ctx context.Context, target deployment.ResolvedTarget) error {
-	if target.AccessProvider != "" && target.AccessProvider != "local" {
+	if target.AccessProvider != "" && !isLocalRuntimeAccessProvider(target.AccessProvider) {
 		return nil
 	}
 	if target.RuntimeProvider != "docker" && target.RuntimeProvider != "podman" {
