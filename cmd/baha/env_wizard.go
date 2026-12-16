@@ -41,9 +41,8 @@ func envWizardCommand() *cli.Command {
 				Name:    "show",
 				Summary: "Show the durable identity of the selected environment",
 				Usage:   "baha env show [NAME] [-t TARGET] [-o json|--output json|--json]",
-				Long: "Reports the durable identity of an existing environment on the effective Target. " +
-					"Supply NAME or set BASEHARBOR_ENVIRONMENT. Use -o json for the machine-readable identity.",
-				Run: envWizardShow,
+				Long:    "Reports the durable identity of an existing environment on the effective Target. Supply NAME or set BASEHARBOR_ENVIRONMENT.",
+				Run:     envWizardShow,
 			},
 			{
 				Name:    "new",
