@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Show a reconciled default capability once in plain repository inspection and retain ambiguous or distinct instances.
 - Bound development gateway requests and retry the routes that have yet to pass verification.
 - Authenticate the Prometheus browser route over mutual TLS and retain the management login. Report optional Perses alert evaluation independently of application readiness.
+- Use the same verified local runtime and managed operator authority for local MCP and CLI Footprint reads.
 
 ## [0.4.28]
 

@@ -38,6 +38,10 @@
   ],
   "core": {
     "cmd/baha/onboarding_import_command.go": ["atomic/docker/team-authority", "atomic/podman/team-authority"],
+    "cmd/baha/mcp.go": [
+      "atomic/static/mcp", "atomic/docker/guided", "atomic/podman/guided",
+      "integration/docker/coreless-lifecycle", "integration/podman/coreless-lifecycle"
+    ],
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/app_machine_adapters_test.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/ci_integration_operator_enabled.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
@@ -105,6 +109,12 @@
   "demo": {
     "baseharbor-core.ref": ["atomic/static/config-matrix", "atomic/static/mcp"],
     "tests/test_fixture_consent.py": ["atomic/docker/policy", "atomic/podman/policy"],
+    "tests/gates.json": [
+      "atomic/static/shell-ux", "atomic/static/init", "atomic/static/mcp",
+      "atomic/docker/guided", "atomic/podman/guided",
+      "atomic/docker/team-authority", "atomic/podman/team-authority"
+    ],
+    "tests/mcp/new-edit-static.py": ["atomic/static/mcp", "atomic/docker/guided", "atomic/podman/guided"],
     "tests/fixture-consent.py": ["atomic/docker/guided", "atomic/podman/guided", "atomic/docker/policy", "atomic/podman/policy", "atomic/docker/reconciliation", "atomic/podman/reconciliation"],
     "scripts/report.sh": [],
     "tests/data-capabilities/new_edit_helpers_test.py": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
