@@ -7,6 +7,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -111,7 +112,17 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 				Path: repositoryMetadata.WorkloadSource.Path,
 			}
 		}
-		result.WorkloadSourceResolution = ResolveWorkloadSource(workloadCandidates, explicit)
+		eligibleSources := workloadCandidates
+		if explicit == nil {
+			// These Compose files are fixtures for the development environment.
+			// Keep them visible and available when deliberately selected.
+			eligibleSources = slices.DeleteFunc(slices.Clone(workloadCandidates), func(candidate WorkloadSourceCandidate) bool {
+				return candidate.Kind == WorkloadSourceCompose &&
+					slices.Contains(strings.Split(filepath.ToSlash(candidate.Path), "/"), ".devcontainer")
+			})
+		}
+		result.WorkloadSourceResolution = ResolveWorkloadSource(eligibleSources, explicit)
+		result.WorkloadSourceResolution.CandidateCount = len(workloadCandidates)
 		if result.WorkloadSourceResolution.State == WorkloadSourceResolutionInvalid && result.WorkloadSourceResolution.Message == "" {
 			result.WorkloadSourceResolution.Message = fmt.Sprintf("%s does not match any detected workload source", RepositoryMetadataName)
 		}

@@ -160,6 +160,9 @@ Bei vorhandenem Repository beginnst du dort mit `baha app setup inspect .`, dana
 
 Compose, Repository-Quadlet und Raw Kubernetes YAML werden über denselben Source-Vertrag erkannt. Das garantiert nicht ihre Runtime-Ausführung. Mehrdeutige Quellen werden nicht stillschweigend ausgewählt. `--quick` scheitert sicher, wenn keine deterministische Wahl möglich ist.
 
+Compose-Dateien unter `.devcontainer` lassen sich gezielt als Quelle auswählen.
+Die automatische Auswahl einer Deployment-Quelle überspringt diese Dateien.
+
 Explizite Source-/Komponentenwahl, wenn im Repository tatsächlich vorhanden:
 
 ```bash
