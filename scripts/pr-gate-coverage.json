@@ -2144,6 +2144,28 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal.metrics.runtime.source.snapshot.go",
+      "path": "internal/metrics/runtime_source_snapshot.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal.metrics.runtime.source.retention.test.go",
+      "path": "internal/metrics/runtime_source_retention_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal.development.source.go",
       "path": "internal/development/source.go",
       "surfaces": [
