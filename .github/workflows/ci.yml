@@ -1204,6 +1204,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Prepare isolated rootless Docker with public image cache
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Prepare candidate binary and image independently of Docs
         shell: bash
         run: |
@@ -1664,6 +1668,10 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y zsh fish
+      - name: Prepare isolated rootless Docker with public image cache
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Test affected packages
         shell: bash
         env:
