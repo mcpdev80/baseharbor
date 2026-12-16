@@ -3139,6 +3139,20 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
 
 
 
+class HotfixPortEvidenceRouteTests(unittest.TestCase):
+    def test_hotfix_port_evidence_keeps_package_consumer_and_docs_checks(self):
+        diff = {"head_sha": planner.HF04_PORT_EVIDENCE_HEAD}
+        with patch.object(planner, 'exact_frozen_source_scope', return_value=True) as matches:
+            self.assertIsNone(planner.hf04_port_evidence_checks(
+                diff, '.', 'mcpdev80/baseharbor', 'develop'))
+            matches.assert_not_called()
+            selected = planner.hf04_port_evidence_checks(
+                diff, '.', 'mcpdev80/baseharbor', 'release/v0.4.28.1')
+            self.assertEqual(planner.INSPECT_CHECKS + planner.CLI_PACKAGE_CHECKS + planner.DOC_CHECKS, selected)
+            matches.assert_called_once_with(diff, planner.HF04_PORT_EVIDENCE_HEAD,
+                                            planner.HF04_PORT_EVIDENCE_FILES, '.', 'mcpdev80/baseharbor')
+
+
 class PinsDataCanonicalExecutionTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
