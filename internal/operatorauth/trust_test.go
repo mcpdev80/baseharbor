@@ -134,7 +134,7 @@ func TestDiscoveryClientAdditiveRoots(t *testing.T) {
 	_ = server
 
 	t.Setenv(EnvTrustFile, caPath)
-	client, err := discoveryClient(t.Context(), Config{Issuer: "https://issuer.example.test"}, TrustOptions{})
+	client, err := discoveryClient(t.Context(), "local", Config{Issuer: "https://issuer.example.test"}, TrustOptions{})
 	if err != nil {
 		t.Fatalf("discoveryClient with managed CA should succeed: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestDiscoveryClientAdditiveRoots(t *testing.T) {
 }
 
 func TestDiscoveryClientNoExplicitCAKeepsDefaultTransport(t *testing.T) {
-	client, err := discoveryClient(t.Context(), Config{Issuer: "https://example.test"}, TrustOptions{})
+	client, err := discoveryClient(t.Context(), "local", Config{Issuer: "https://example.test"}, TrustOptions{})
 	if err != nil {
 		t.Fatalf("no explicit CA must not error, got %v", err)
 	}
@@ -169,7 +169,7 @@ func TestDiscoveryClientRejectsNonCertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(EnvTrustFile, bad)
-	if _, err := discoveryClient(t.Context(), Config{Issuer: "https://example.test"}, TrustOptions{}); !errors.Is(err, ErrNoOperatorTrust) {
+	if _, err := discoveryClient(t.Context(), "local", Config{Issuer: "https://example.test"}, TrustOptions{}); !errors.Is(err, ErrNoOperatorTrust) {
 		t.Fatalf("expected ErrNoOperatorTrust for a non-certificate CA file, got %v", err)
 	}
 }
