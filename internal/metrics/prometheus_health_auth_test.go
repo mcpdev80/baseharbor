@@ -2,8 +2,12 @@ package metrics
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,10 +15,93 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/bcrypt"
 )
+
+func TestPrometheusReadinessSendsClientCertificateAndManagementCredentials(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	m := application.Manifest{Name: "health-auth", Environment: "dev"}
+	m.Services.ObservabilityManagementUI = true
+	files, err := EnsureProviderFiles(t.Context(), serviceissuer.New(t), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := readPrometheusEnvironment(files.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := serviceaccess.Resolve(m.Environment, "prometheus", serviceaccess.AuthenticationMTLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.ServerName = "prometheus"
+	material, err := serviceaccess.ExistingTLSMaterial(policy, filepath.Join(files.Dir, "service-access", "pki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverCert, err := tls.LoadX509KeyPair(material.ServerCertificate, material.ServerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := os.ReadFile(material.CA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientCAs := x509.NewCertPool()
+	if !clientCAs.AppendCertsFromPEM(ca) {
+		t.Fatal("invalid Prometheus client CA")
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/-/ready" {
+			http.NotFound(w, r)
+			return
+		}
+		username, password, ok := r.BasicAuth()
+		if !ok || username != values["BASEHARBOR_PROMETHEUS_UI_USER"] || password != values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"] {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	server.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{serverCert},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    clientCAs,
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	client, err := providerHTTPClient(m, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Get(server.URL + "/-/ready")
+	if err != nil {
+		t.Fatalf("Prometheus readiness rejected the provider client: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("Prometheus readiness returned %d, want 200", resp.StatusCode)
+	}
+
+	tlsOnly, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthenticated, err := tlsOnly.Get(server.URL + "/-/ready")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unauthenticated.Body.Close()
+	if unauthenticated.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("mTLS alone returned %d, want 401 from native management authentication", unauthenticated.StatusCode)
+	}
+}
 
 func TestPrometheusManagementUIAuthenticatesMemberHealthChecks(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())

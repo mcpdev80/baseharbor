@@ -2083,6 +2083,28 @@
       ]
     },
     {
+      "id": "source.internal.metrics.prometheus.verify.go",
+      "path": "internal/metrics/prometheus_verify.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal.metrics.prometheus.health.auth.test.go",
+      "path": "internal/metrics/prometheus_health_auth_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true,
+      "required_test_names": [
+        "TestPrometheusManagementUIAuthenticatesMemberHealthChecks",
+        "TestPrometheusReadinessSendsClientCertificateAndManagementCredentials"
+      ]
+    },
+    {
       "id": "source.internal.metrics.realization.go",
       "path": "internal/metrics/realization.go",
       "surfaces": [
