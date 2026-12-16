@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -126,11 +127,15 @@ func CreateManifest(target, application, environment, base string, entries []Ent
 	return m, m.Validate()
 }
 
-// Capture includes uncommitted and untracked regular files. Excluded cache,
-// Git metadata and secret directories are never transmitted. Any symlink fails
-// closed, avoiding traversal into an unowned filesystem.
+// Capture includes dirty tracked files and regular untracked files selected
+// by Git. Non-Git sources retain the filesystem traversal and its exclusions.
+// Cache, Git metadata and secret directories are never transmitted.
 func Capture(ctx context.Context, root, target, app, environment, base string) (Manifest, map[string][]byte, error) {
 	root, err := filepath.Abs(root)
+	if err != nil {
+		return Manifest{}, nil, err
+	}
+	selection, err := gitCaptureSelection(ctx, root)
 	if err != nil {
 		return Manifest{}, nil, err
 	}
@@ -152,10 +157,32 @@ func Capture(ctx context.Context, root, target, app, environment, base string) (
 			return nil
 		}
 		p := filepath.ToSlash(rel)
+		listed, selected := selection[p]
+		if selection != nil && !selected {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			switch d.Name() {
 			case ".git", ".baseharbor", ".terraform", ".aws", ".ssh", ".kube", ".gnupg", ".docker", "node_modules", ".next", "dist", "build", ".venv", "venv", "__pycache__":
 				return filepath.SkipDir
+			}
+			// Git lists a nested worktree as one index entry. Apply that
+			// worktree's own ignore rules before walking its selected files.
+			if listed {
+				if _, err := os.Lstat(filepath.Join(filename, ".git")); err == nil {
+					nested, err := gitCaptureSelection(ctx, filename)
+					if err != nil {
+						return err
+					}
+					for name, direct := range nested {
+						selection[p+"/"+name] = direct
+					}
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("inspect nested Git source %q: %w", p, err)
+				}
 			}
 			return validatePath(p)
 		}
@@ -186,7 +213,7 @@ func Capture(ctx context.Context, root, target, app, environment, base string) (
 		}
 		if info.Size() > MaxFileBytes || len(entries) >= MaxFiles {
 			f.Close()
-			return errors.New("source file count or size exceeds limit")
+			return fmt.Errorf("source file count or size exceeds limit at %q", p)
 		}
 		b, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
 		closeErr := f.Close()
@@ -226,6 +253,64 @@ func Capture(ctx context.Context, root, target, app, environment, base string) (
 	}
 	m, err := CreateManifest(target, app, environment, base, entries)
 	return m, contents, err
+}
+
+// Direct Git entries map to true; ancestor directories are traversal-only.
+// A nil selection means the source has no Git worktree metadata.
+func gitCaptureSelection(ctx context.Context, root string) (map[string]bool, error) {
+	for dir := root; ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("inspect Git source boundary: %w", err)
+		}
+		if filepath.Dir(dir) == dir {
+			return nil, nil
+		}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "ls-files",
+		"-z", "--cached", "--others", "--exclude-standard", "--", ".")
+	cmd.Dir = root
+	environment := os.Environ()
+	cmd.Env = make([]string, 0, len(environment))
+	for _, entry := range environment {
+		if !strings.HasPrefix(entry, "GIT_") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("read Git source selection: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("list Git source files: %w", err)
+	}
+	data, readErr := io.ReadAll(io.LimitReader(stdout, MaxFileBytes+1))
+	if readErr != nil || int64(len(data)) > MaxFileBytes {
+		cancel()
+		_ = cmd.Wait()
+		return nil, errors.New("Git source file list could not be read within its byte limit")
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, fmt.Errorf("list Git source files: %w", err)
+	}
+	selection := make(map[string]bool)
+	for name := range strings.SplitSeq(string(data), "\x00") {
+		name = strings.TrimSuffix(name, "/")
+		if name == "" {
+			continue
+		}
+		selection[name] = true
+		for dir := path.Dir(name); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			if _, known := selection[dir]; known {
+				break
+			}
+			selection[dir] = false
+		}
+	}
+	return selection, nil
 }
 
 type activeTransfer struct {
