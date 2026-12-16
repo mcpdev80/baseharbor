@@ -551,7 +551,7 @@ OPENBAO_RETRY_HEAD = '9f715184af7b89ca3011aa4a0636c45138fe2c6b'
 HF12_OPENBAO_PROBE_HEAD = '2c4250c050e6d4b0e39558aae9748840f8e0ee12'
 OPENBAO_RETRY_FILES = {'internal/openbao/bootstrap.go': 'modified',
                        'internal/openbao/bootstrap_test.go': 'modified'}
-HF04_PORT_EVIDENCE_HEAD = 'a40e6ff7dc05f3ac884cb5f9321ee4b5250e1ae6'
+HF04_PORT_EVIDENCE_HEAD = 'a003c80be2b39d17fdaf1f7d2e94e99ea5b53179'
 HF04_PORT_EVIDENCE_FILES = dict.fromkeys((
     'cmd/baha/app_inspect.go',
     'docs/cli/applications.md',
