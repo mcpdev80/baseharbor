@@ -3124,6 +3124,12 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
 
 
 class HotfixPortEvidenceRouteTests(unittest.TestCase):
+    def test_scoped_product_checks_leave_renames_to_the_normal_classifier(self):
+        source = 'internal/repositoryinspect/compose_analysis.go'
+        changes = [{'status': 'renamed', 'old_path': source, 'new_path': source + '.old'}]
+        self.assertIsNone(planner.hotfix_scoped_product_checks(
+            diff(changes), ROOT, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+
     def test_hotfix_port_evidence_keeps_package_consumer_and_docs_checks(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
