@@ -151,6 +151,38 @@ func resolveOperatorAuthBoundaryConfig(ctx context.Context, target, environment 
 	return bootstrapOperatorAuthBoundary(ctx, target, environment, interactive)
 }
 
+// The tenant command checks local Core ownership before offering managed setup.
+// Other login and operation entry points still use the ordinary auth boundary.
+func resolveExplicitOperatorLoginConfig(ctx context.Context, target, environment string, initTenant, configureManaged bool) (operatorauth.Config, error) {
+	if initTenant && configureManaged {
+		cfg, found, err := resolveStoredOperatorAuthBoundary(target, environment)
+		if err != nil {
+			return operatorauth.Config{}, err
+		}
+		if found {
+			if cfg.Provider != "managed-keycloak" {
+				return operatorauth.Config{}, usageError("an external operator OIDC provider is already configured", "Omit --configure-managed-keycloak to use the configured provider.")
+			}
+			return cfg, nil
+		}
+		if _, err := operatorauth.ConfigFromEnv(); err == nil {
+			return operatorauth.Config{}, usageError("an operator OIDC provider is configured through the environment", "Omit --configure-managed-keycloak to use the configured provider.")
+		}
+		cfg, err = bootstrapManagedOperatorKeycloak(ctx, target, environment)
+		if err != nil {
+			return operatorauth.Config{}, err
+		}
+		return cfg, persistOperatorAuthBoundary(target, environment, cfg)
+	}
+	cfg, err := resolveOperatorAuthBoundaryConfig(ctx, target, environment)
+	if initTenant && errors.Is(err, operatorauth.ErrConfigurationRequired) {
+		problem := machine.Classify(operatorBoundaryError(err, target, environment))
+		problem.Next = "On the owning Core, rerun 'baha access tenant init -e ENV --configure-managed-keycloak --no-browser' with the selected environment, or supply an external OIDC configuration."
+		return operatorauth.Config{}, problem
+	}
+	return cfg, err
+}
+
 func bootstrapOperatorAuthBoundary(ctx context.Context, target, environment string, interactive operatorauth.Interactive) (operatorauth.Config, error) {
 	reader := bufio.NewReader(interactive.In)
 	fmt.Fprintln(interactive.Out, "Operator authentication:")

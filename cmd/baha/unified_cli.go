@@ -205,7 +205,7 @@ func registerCanonicalPlatformAndEnrollment(root *cli.Command) {
 	tenant := registeredCLICommand(root, []string{"access", "tenant"})
 	tenant.Children = append(tenant.Children, &cli.Command{
 		Name: "init", Summary: "Initialize tenant access on the owning Core",
-		Usage: "baha access tenant init [-e ENV] [--tenant-slug SLUG --tenant-name NAME] [--ca FILE] [--auth-code-file FILE] [--no-browser]",
+		Usage: "baha access tenant init [-e ENV] [--tenant-slug SLUG --tenant-name NAME] [--configure-managed-keycloak] [--ca FILE] [--auth-code-file FILE] [--no-browser]",
 		Run:   runOnboardInitialTenant,
 	})
 }

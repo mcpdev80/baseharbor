@@ -94,6 +94,53 @@ func TestAppInspectJSONUsesSharedResult(t *testing.T) {
 	}
 }
 
+func TestInspectPlainReconciledDefaultCapabilitiesOnce(t *testing.T) {
+	for _, test := range []struct {
+		name, manifest, additional string
+		sqlRows, cacheRows         int
+	}{
+		{name: "reconciled", manifest: "", sqlRows: 1, cacheRows: 1},
+		{name: "distinct", additional: "  replica:\n    image: postgres:17\n  second-cache:\n    image: redis:7\n", sqlRows: 3, cacheRows: 3},
+		{name: "manifest free", manifest: "absent", sqlRows: 1, cacheRows: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			mustWriteInspectTestFile(t, root, "compose.yaml", "services:\n  app:\n    image: example/app:1\n  db:\n    image: postgres:17\n  broker:\n    image: redis:7\n"+test.additional)
+			if test.manifest != "absent" {
+				mustWriteInspectTestFile(t, root, "baseharbor.yaml", "version: 1\napp:\n  name: inspect-app\n  environment: dev\nservices:\n  sql:\n    enabled: true\n  cache:\n    enabled: true\n")
+			}
+			var plain, wire bytes.Buffer
+			for format, out := range map[string]*bytes.Buffer{"--plain": &plain, "--json": &wire} {
+				if err := runWithIO(t.Context(), []string{"app", "setup", "inspect", root, format}, out, &bytes.Buffer{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if sql, cache := strings.Count(plain.String(), "  SQL Database "), strings.Count(plain.String(), "  Cache "); sql != test.sqlRows || cache != test.cacheRows {
+				t.Errorf("plain SQL rows = %d, cache rows = %d:\n%s", sql, cache, plain.String())
+			}
+			var result repositoryinspect.Result
+			if err := json.Unmarshal(wire.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if test.name == "reconciled" {
+				for _, capability := range []string{"database.sql", "cache.key-value"} {
+					evidence := map[repositoryinspect.EvidenceKind]bool{}
+					for _, finding := range result.Findings {
+						if finding.Capability == capability {
+							for _, entry := range finding.Evidence {
+								evidence[entry.Kind] = true
+							}
+						}
+					}
+					if !evidence[repositoryinspect.EvidenceManifest] || !evidence[repositoryinspect.EvidenceCompose] {
+						t.Errorf("missing raw %s provenance: %v", capability, evidence)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestAppInspectRejectsUnknownOptions(t *testing.T) {
 	for _, tt := range []struct {
 		args []string

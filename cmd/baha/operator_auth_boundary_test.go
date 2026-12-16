@@ -33,6 +33,37 @@ func TestOperatorAuthBoundaryEnvironmentNamesFailClosed(t *testing.T) {
 	}
 }
 
+func TestOperatorAuthHeadlessTenantInitConfigurationPath(t *testing.T) {
+	clearTargetCreateOperatorAuthEnvironment(t)
+	target := configureIsolatedTestTarget(t).Name
+	ctx := cli.WithOutputOptions(t.Context(), cli.OutputOptions{NonInteractive: true})
+	const environment = "dev"
+	_, err := resolveExplicitOperatorLoginConfig(ctx, target, environment, true, false)
+	if !errors.Is(err, operatorauth.ErrConfigurationRequired) || !strings.Contains(machine.Classify(err).Next, "--configure-managed-keycloak --no-browser") {
+		t.Fatalf("headless tenant init must name its explicit configuration path: %v", err)
+	}
+	if _, found, err := resolveStoredOperatorAuthBoundary(target, environment); err != nil || found {
+		t.Fatalf("denial persisted operator configuration: found=%t err=%v", found, err)
+	}
+	external := operatorauth.Config{Provider: "external-oidc", Issuer: "https://identity.example.test", ClientID: "operator"}
+	if err := persistOperatorAuthBoundary(target, environment, external); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveExplicitOperatorLoginConfig(ctx, target, environment, true, true); err == nil {
+		t.Fatal("explicit managed setup must not replace an existing external provider")
+	}
+	if got, err := resolveExplicitOperatorLoginConfig(ctx, target, environment, true, false); err != nil || got.Issuer != external.Issuer {
+		t.Fatalf("configured external provider = %v, %v", got, err)
+	}
+	managed := operatorauth.Config{Provider: "managed-keycloak", Issuer: "https://operator.localhost/realms/dev", ClientID: "operator"}
+	if err := persistOperatorAuthBoundary(target, environment, managed); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveExplicitOperatorLoginConfig(ctx, target, environment, true, true); err != nil || got.Issuer != managed.Issuer {
+		t.Fatalf("existing managed provider should be reused: %v, %v", got, err)
+	}
+}
+
 func TestMissingOperatorConfigurationKeepsExitAndRemediationAcrossInputModes(t *testing.T) {
 	clearTargetCreateOperatorAuthEnvironment(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
