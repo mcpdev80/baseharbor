@@ -71,6 +71,29 @@ class LocalStdioStartupScopeTests(unittest.TestCase):
             diff(paths(path), broad=True), {path: 'modified'}, ROOT))
 
 
+class AppListCLIScopeTests(unittest.TestCase):
+    def test_only_app_list_body_qualifies(self):
+        path = planner.APP_LIST_CLI_SOURCE
+        before = (b'package main\n'
+                  b'func appListCommand() *cli.Command {\n'
+                  b'    return localList()\n}\n'
+                  b'func appManifestShowCommand(store application.Store) *cli.Command {\n'
+                  b'    return showManifest()\n}\n')
+        selected = before.replace(b'localList()', b'coreList()')
+        for candidate, expected in (
+                (selected, True),
+                (selected.replace(b'showManifest()', b'registerOther()'), False),
+                (selected.replace(b'package main', b'package other'), False),
+                (selected.replace(b'func appManifestShowCommand', b'func init() {}\nfunc appManifestShowCommand'), False),
+                (selected.replace(b'func appManifestShowCommand', b'func missingAnchor'), False)):
+            with self.subTest(candidate=candidate), patch.object(
+                    planner.subprocess, 'check_output', side_effect=[before, candidate]):
+                self.assertEqual(expected, planner.app_list_cli_only(
+                    diff(paths(path)), {path: 'modified'}, ROOT))
+        self.assertFalse(planner.app_list_cli_only(
+            diff(paths(path), broad=True), {path: 'modified'}, ROOT))
+
+
 def paths(*names):
     return [{'status': 'modified', 'path': path} for path in names]
 
