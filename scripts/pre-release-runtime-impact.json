@@ -37,6 +37,26 @@
     "tests/**/README.md"
   ],
   "core": {
+    "cmd/baha/openbao_operations.go": [
+      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+      "atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"
+    ],
+    "cmd/baha/operator_membership_provider.go": [
+      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+      "atomic/docker/lifecycle", "atomic/podman/lifecycle",
+      "atomic/docker/policy", "atomic/podman/policy"
+    ],
+    "cmd/baha/operator_tenant_bootstrap.go": [
+      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+      "atomic/docker/lifecycle", "atomic/podman/lifecycle",
+      "atomic/docker/policy", "atomic/podman/policy"
+    ],
+    "cmd/baha/stack_operations.go": ["atomic/docker/guided", "atomic/podman/guided"],
+    "internal/operatorauth/login.go": [
+      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+      "atomic/docker/lifecycle", "atomic/podman/lifecycle",
+      "atomic/docker/policy", "atomic/podman/policy"
+    ],
     "cmd/baha/onboarding_import_command.go": ["atomic/docker/team-authority", "atomic/podman/team-authority"],
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/app_machine_adapters_test.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
@@ -117,6 +137,12 @@
     "tests/native_default_topology_test.py": ["*"],
     "tests/gate-resources.json": ["*"],
     "tests/pre-release-suites.json": ["*"],
+    "tests/policy/reference-managed-owner.py": [
+      "atomic/static/config-matrix",
+      "atomic/docker/guided", "atomic/podman/guided",
+      "atomic/docker/lifecycle", "atomic/podman/lifecycle",
+      "atomic/docker/policy", "atomic/podman/policy"
+    ],
     "tests/lib.sh": ["*"],
     "scripts/acceptance.sh": ["*"],
     "compose.yaml": ["atomic/docker/guided", "atomic/docker/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/guided", "atomic/podman/data-capabilities", "atomic/podman/backup-restore"],
@@ -799,11 +825,23 @@
         ]
       }
     ],
-    "tests/lib.sh": {
-      "from_blob": "3baefc0cd1e61401cf20fc909acf53811f3f847a",
-      "to_blob": "a8037bcb5e37a6dcfeff98e39eabd431d8098cbd",
-      "gates": []
-    }
+    "tests/lib.sh": [
+      {
+        "from_blob": "3baefc0cd1e61401cf20fc909acf53811f3f847a",
+        "to_blob": "a8037bcb5e37a6dcfeff98e39eabd431d8098cbd",
+        "gates": []
+      },
+      {
+        "from_blob": "a8037bcb5e37a6dcfeff98e39eabd431d8098cbd",
+        "to_blob": "a6314ab61ffc94b72b573a3e912b236d27f34c82",
+        "gates": [
+          "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+          "atomic/static/config-matrix",
+          "atomic/docker/guided", "atomic/podman/guided",
+          "atomic/docker/lifecycle", "atomic/podman/lifecycle"
+        ]
+      }
+    ]
   },
   "ha_observability_inputs": {
     "prometheus": [
