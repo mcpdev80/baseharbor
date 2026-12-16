@@ -197,16 +197,7 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 		result.HealthChecks = append(result.HealthChecks, health...)
 	}
 
-	for _, rel := range artifactPaths(artifacts, "env") {
-		for _, name := range readEnvNames(snapshot.Files[rel]) {
-			if likelySecretName(name) {
-				result.SecretCandidates = append(result.SecretCandidates, name)
-				if _, exists := result.SecretSources[name]; !exists {
-					result.SecretSources[name] = rel
-				}
-			}
-		}
-	}
+	collectSecretEvidence(&result, snapshot, artifacts)
 	result.DatabaseBootstrapServices = uniqueSorted(result.DatabaseBootstrapServices)
 	result.SecretCandidates = uniqueSorted(result.SecretCandidates)
 	result.WorkloadServices = uniqueSorted(result.WorkloadServices)
@@ -252,6 +243,19 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 	result.Declared, result.Reconciliation = Reconcile(result.Findings, declared)
 	sortResult(&result)
 	return result, nil
+}
+
+func collectSecretEvidence(result *Result, snapshot Snapshot, artifacts []Artifact) {
+	for _, rel := range artifactPaths(artifacts, "env") {
+		for _, name := range readEnvNames(snapshot.Files[rel]) {
+			if likelySecretName(name) {
+				result.SecretCandidates = append(result.SecretCandidates, name)
+				if _, exists := result.SecretSources[name]; !exists {
+					result.SecretSources[name] = rel
+				}
+			}
+		}
+	}
 }
 
 func snapshotForSelectedWorkloadSource(snapshot Snapshot, selected *WorkloadSourceCandidate) Snapshot {
