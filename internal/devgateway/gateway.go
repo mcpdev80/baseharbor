@@ -721,6 +721,9 @@ func validateRoute(route Route) error {
 	if hasClientCertificate != hasClientKey || (hasClientCertificate && !strings.HasPrefix(route.Upstream, "https://")) {
 		return fmt.Errorf("development gateway route %s requires a complete client identity on an HTTPS upstream", route.Key)
 	}
+	if hasClientCertificate && strings.ContainsAny(route.ServerName, " \t\r\n/@") {
+		return fmt.Errorf("development gateway route %s requires a valid TLS host for client authentication", route.Key)
+	}
 	if strings.ContainsAny(route.Host, "/:@ \t\r\n") {
 		return fmt.Errorf("development gateway host %q is invalid", route.Host)
 	}

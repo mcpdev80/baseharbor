@@ -109,6 +109,7 @@ func TestGatewayProjectsClientIdentityOnlyOnItsOwnHTTPSRoute(t *testing.T) {
 	name := route.projectedClientIdentity
 	clientAuth := "tls_client_auth /gateway/upstream-clients/" + name + "-cert.pem /gateway/upstream-clients/" + name + "-key.pem"
 	if strings.Count(config, clientAuth) != 2 || strings.Count(config, "tls_client_auth") != 2 ||
+		strings.Count(config, `header_up Host "prometheus"`) != 2 || strings.Count(config, "header_up Host") != 2 ||
 		strings.Contains(config, "header_up Authorization") || strings.Contains(config, "tls_insecure_skip_verify") {
 		t.Fatalf("client TLS must be limited to the canonical and direct-IP metrics proxies:\n%s", config)
 	}
