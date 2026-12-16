@@ -25,9 +25,10 @@ class NativeGatePlanTests(unittest.TestCase):
         release = 'v0.4.28.1'
         branch = f'release/{release}'
         paths = ['scripts/pr-gate-coverage.json', 'scripts/pr-gate-map-v1.json']
-        candidate = dict(coverage, release=release)
+        published_catalog = dict(coverage, release='v0.4.28')
+        candidate = dict(published_catalog, release=release)
         self.assertEqual({'include': []}, planner.plan_native_impact(
-            paths, coverage, requirements, candidate, trusted_release=release,
+            paths, published_catalog, requirements, candidate, trusted_release=release,
             target_branch=branch))
         modified = copy.deepcopy(candidate)
         modified['components'].pop()
@@ -37,7 +38,7 @@ class NativeGatePlanTests(unittest.TestCase):
                 ([*paths, 'cmd/baha/main.go'], candidate, branch)):
             with self.subTest(paths=changes, target=target):
                 with self.assertRaisesRegex(ValueError, 'invalid candidate coverage'):
-                    planner.plan_native_impact(changes, coverage, requirements, incoming,
+                    planner.plan_native_impact(changes, published_catalog, requirements, incoming,
                                                trusted_release=release, target_branch=target)
 
     def test_equivalent_onboarding_and_capability_tests_execute_once_per_runtime(self):

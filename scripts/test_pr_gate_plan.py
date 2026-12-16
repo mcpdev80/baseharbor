@@ -3098,6 +3098,8 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
                 integration = git('commit-tree', tree, '-p', base, '-p', head, '-m', 'integration')
                 return resolver.resolve_pr_diff(root, base, head, integration)
             def checks(value, repo='mcpdev80/baseharbor', branch='develop'):
+                if branch == 'release/v0.4.28.1':
+                    return planner.hotfix_scoped_product_checks(value, root, repo, branch)
                 return planner.openbao_retry_checks(value, root, repo, branch)
             with patch.object(planner, 'OPENBAO_RETRY_HEAD', reviewed):
                 value = actual(target, reviewed)
@@ -3153,6 +3155,11 @@ class HotfixPortEvidenceRouteTests(unittest.TestCase):
             source = root / 'internal/repositoryinspect/compose_analysis.go'
             source.parent.mkdir(parents=True)
             source.write_text('base\n')
+            openbao = root / 'internal/openbao/bootstrap.go'
+            openbao.parent.mkdir()
+            openbao_test = openbao.with_name('bootstrap_test.go')
+            for path in (openbao, openbao_test):
+                path.write_text('base\n')
             git_add_commit(root)
             base = git_rev_parse(root, 'HEAD')
             source.write_text('candidate\n')
@@ -3165,22 +3172,35 @@ class HotfixPortEvidenceRouteTests(unittest.TestCase):
             spec.loader.exec_module(resolver)
             source_diff = resolver.resolve_pr_diff(root, base, head, integration)
             expected = planner.INSPECT_CHECKS + planner.CLI_PACKAGE_CHECKS + planner.DOC_CHECKS
-            self.assertEqual(expected, planner.hf04_port_evidence_checks(
+            self.assertEqual(expected, planner.hotfix_scoped_product_checks(
                 source_diff, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
-            self.assertIsNone(planner.hf04_port_evidence_checks(
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
                 source_diff, root, 'mcpdev80/baseharbor', 'develop'))
-            self.assertIsNone(planner.hf04_port_evidence_checks(
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
                 source_diff, root, 'other/repository', 'release/v0.4.28.1'))
             forged = dict(source_diff, integration_sha='f' * 40)
-            self.assertIsNone(planner.hf04_port_evidence_checks(
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
                 forged, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+            for path in (openbao, openbao_test):
+                path.write_text('candidate\n')
+                subprocess.run(['git', '-C', str(root), 'commit', '-qam', f'edit {path.name}'],
+                               check=True, capture_output=True)
+                head = git_rev_parse(root, 'HEAD')
+                integration = git_commit_tree(root, base, head)
+                combined = resolver.resolve_pr_diff(root, base, head, integration)
+                checks = planner.hotfix_scoped_product_checks(
+                    combined, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1')
+                if path == openbao:
+                    self.assertIsNone(checks)
+                else:
+                    self.assertEqual(expected + planner.CODE_CHECKS + planner.OPENBAO_CHECKS, checks)
             source.chmod(0o755)
             subprocess.run(['git', '-C', str(root), 'commit', '-qam', 'changed file mode'],
                            check=True, capture_output=True)
             head = git_rev_parse(root, 'HEAD')
             integration = git_commit_tree(root, base, head)
             changed_mode = resolver.resolve_pr_diff(root, base, head, integration)
-            self.assertIsNone(planner.hf04_port_evidence_checks(
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
                 changed_mode, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
 
 
