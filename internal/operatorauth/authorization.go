@@ -32,6 +32,15 @@ type MembershipProvider interface {
 	ResolveClaimMembership(ctx context.Context, principal *identity.Principal) ([]tenancy.Membership, error)
 }
 
+type membershipBoundaryKey struct{}
+
+// MembershipBoundary supplies the authorization request's exact Target and
+// environment to providers that need to choose an authoritative connection.
+func MembershipBoundary(ctx context.Context) (target, environment string) {
+	boundary, _ := ctx.Value(membershipBoundaryKey{}).(OperationContext)
+	return boundary.Target, boundary.Environment
+}
+
 // resolveClaimMembershipToTenant returns a single-tenant scope derived from the
 // verified claim sets, or an error. It requires an authenticated principal, an
 // explicit MembershipProvider and verified claims; without all three it fails
@@ -237,7 +246,8 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 	// current claim-to-membership result.
 	if !tenantScoped && ok {
 		provider := membershipProviderFromContext(ctx)
-		resolved, err := resolveClaimMembershipToTenant(ctx, principal, provider)
+		membershipCtx := context.WithValue(ctx, membershipBoundaryKey{}, decision.Context)
+		resolved, err := resolveClaimMembershipToTenant(membershipCtx, principal, provider)
 		if err != nil || resolved == nil {
 			decision.ReasonCode = "claim_membership_unresolved"
 			decision.Reason = "The verified operator carried no claim-based tenant membership that permits this machine operation."
