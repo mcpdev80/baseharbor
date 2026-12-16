@@ -27,6 +27,8 @@ REQUIRED_CLIENT_TESTS = {
     "TestUnifiedCLIRoutesPreserveLegacyAuthority",
     "TestLocalCoreBootstrapRejectsRemoteAndRedirectedState",
     "TestFirstRunStackDiscoveryReadsOnlyBuiltins",
+    "TestStampedDevelopmentRuntimeImageIdentity",
+    "TestRuntimeImageResolutionDiagnosticNoUnverifiedPull",
     "TestCLIHelpGoldenMatchesEveryExecutableHelpInvocation",
     "TestMachineDocumentationTracksRegistryAndCommandTree",
     "TestHTTPActualCoreExecutorStartsAndAdvertisesCanonicalOperations",

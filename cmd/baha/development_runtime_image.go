@@ -15,10 +15,15 @@ import (
 
 	controlplaneassets "github.com/mcpdev80/baseharbor/deploy/control-plane"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 var developmentRuntimeExecutable = os.Executable
+
+var stampedRuntimeDevelopment = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?-(?:dev|hf[0-9]+)\+([0-9a-f]{7,40})$`)
+var fullRuntimeCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var managedDevelopmentImage = regexp.MustCompile(`^localhost/baseharbor-runtime:dev-[0-9a-f]{64}$`)
 
 // Development CLIs cannot consume an unrelated moving edge build. Package the
 // installed binary with the canonical glibc-compatible runtime recipe on the
@@ -26,10 +31,18 @@ var developmentRuntimeExecutable = os.Executable
 // release images retain their existing behavior.
 func ensureMatchingDevelopmentRuntimeImage(ctx context.Context, provider bhruntime.RuntimeProvider, out io.Writer) (bool, error) {
 	requested := strings.TrimSpace(os.Getenv("BASEHARBOR_RUNTIME_IMAGE"))
-	managed := regexp.MustCompile(`^localhost/baseharbor-runtime:dev-[0-9a-f]{64}$`).MatchString(requested)
-	if defaultRuntimeImage(version) != "ghcr.io/mcpdev80/baseharbor-runtime:edge" ||
-		!regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(commit) ||
-		(requested != "" && requested != defaultRuntimeImage(version) && !managed) {
+	defaultImage := defaultRuntimeImage(version)
+	stamp := stampedRuntimeDevelopment.FindStringSubmatch(strings.TrimSpace(version))
+	if requested != "" && requested != defaultImage && !managedDevelopmentImage.MatchString(requested) {
+		return false, nil
+	}
+	if defaultImage == "" {
+		if len(stamp) != 2 || !fullRuntimeCommit.MatchString(commit) || !strings.HasPrefix(commit, stamp[1]) {
+			return true, machine.NewError(machine.ErrorInvalidWorkload,
+				"This BaseHarbor build cannot determine a matching runtime image.",
+				"Build the CLI with its full source commit or set BASEHARBOR_RUNTIME_IMAGE to an exact compatible image reference.", false)
+		}
+	} else if defaultImage != "ghcr.io/mcpdev80/baseharbor-runtime:edge" || !fullRuntimeCommit.MatchString(commit) {
 		return false, nil
 	}
 	if runtime.GOOS != "linux" {
@@ -53,16 +66,20 @@ func ensureMatchingDevelopmentRuntimeImage(ctx context.Context, provider bhrunti
 	if err := os.WriteFile(filepath.Join(buildDir, "baha"), binary, 0700); err != nil {
 		return true, err
 	}
-	if err := os.WriteFile(filepath.Join(buildDir, "Dockerfile"), []byte(controlplaneassets.BinaryDockerfile), 0600); err != nil {
+	dockerfile := filepath.Join(buildDir, "Dockerfile")
+	if err := os.WriteFile(dockerfile, []byte(controlplaneassets.BinaryDockerfile), 0600); err != nil {
 		return true, err
 	}
-	compose := filepath.Join(buildDir, "compose.yaml")
-	definition := "services:\n  runtime-image:\n    image: " + image + "\n    build:\n      context: .\n      dockerfile: Dockerfile\n"
-	if err := os.WriteFile(compose, []byte(definition), 0600); err != nil {
-		return true, err
+	// This requires an exact image tag. A Podman workload build installs a
+	// Quadlet unit and tags the image for that service.
+	engine, ok := provider.(interface {
+		DirectOutput(context.Context, ...string) (string, error)
+	})
+	if !ok {
+		return true, errors.New("the selected runtime has no native image build operation")
 	}
 	cli.ReportActivityDetail(out, "Preparing runtime image from the installed Core binary (cached build)")
-	if err := provider.BuildProjectFilesSelectedProgress(ctx, "baseharbor-runtime-image", buildDir, nil, []string{"runtime-image"}, func(detail string) { cli.ReportActivityDetail(out, detail) }, compose); err != nil {
+	if _, err := engine.DirectOutput(ctx, "build", "--file", dockerfile, "--tag", image, buildDir); err != nil {
 		return true, fmt.Errorf("build runtime image matching the installed Core: %w", err)
 	}
 	// Change selection only after a successful build. No registry tag is rewritten.
