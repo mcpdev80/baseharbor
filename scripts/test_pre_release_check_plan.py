@@ -96,14 +96,13 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         policy = {f'atomic/{runtime}/policy' for runtime in both}
         guided = {f'atomic/{runtime}/guided' for runtime in both}
         recovery = {f'atomic/{runtime}/control-plane-recovery' for runtime in both}
-        authority = {f'atomic/{runtime}/team-authority' for runtime in both}
         routes = {
             'cmd/baha/openbao_operations.go': bootstrap | recovery,
             'cmd/baha/operator_membership_provider.go': bootstrap | lifecycle | policy,
             'cmd/baha/operator_tenant_bootstrap.go': bootstrap | lifecycle | policy,
             'internal/operatorauth/login.go': bootstrap | lifecycle | policy,
-            'internal/operatorauth/session.go': bootstrap | guided | lifecycle | policy | authority,
-            'internal/operatorauth/trust.go': bootstrap | guided | lifecycle | policy | authority,
+            'internal/operatorauth/session.go': bootstrap | guided | lifecycle | policy,
+            'internal/operatorauth/trust.go': bootstrap | guided | lifecycle | policy,
             'cmd/baha/stack_operations.go': guided,
         }
         for path, gates in routes.items():

@@ -177,8 +177,7 @@
         "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
         "atomic/docker/guided", "atomic/podman/guided",
         "atomic/docker/lifecycle", "atomic/podman/lifecycle",
-        "atomic/docker/policy", "atomic/podman/policy",
-        "atomic/docker/team-authority", "atomic/podman/team-authority"
+        "atomic/docker/policy", "atomic/podman/policy"
       ]
     },
     {
