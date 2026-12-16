@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -104,7 +105,7 @@ func (e Engine) Inspect(ctx context.Context, root string) (Result, error) {
 				Path: repositoryMetadata.WorkloadSource.Path,
 			}
 		}
-		result.WorkloadSourceResolution = ResolveWorkloadSource(workloadCandidates, explicit)
+		result.WorkloadSourceResolution = resolveInspectionWorkloadSource(workloadCandidates, explicit)
 		if result.WorkloadSourceResolution.State == WorkloadSourceResolutionInvalid && result.WorkloadSourceResolution.Message == "" {
 			result.WorkloadSourceResolution.Message = fmt.Sprintf("%s does not match any detected workload source", RepositoryMetadataName)
 		}
@@ -311,6 +312,21 @@ func resolveInspectionRoot(root string) (string, error) {
 		}
 	}
 	return absRoot, nil
+}
+
+func resolveInspectionWorkloadSource(candidates []WorkloadSourceCandidate, explicit *WorkloadSourceCandidate) WorkloadSourceResolution {
+	eligible := candidates
+	if explicit == nil {
+		// Dev container Compose files configure tooling. Preserve them in
+		// inspection evidence and permit the user to select one explicitly.
+		eligible = slices.DeleteFunc(slices.Clone(candidates), func(candidate WorkloadSourceCandidate) bool {
+			return candidate.Kind == WorkloadSourceCompose &&
+				slices.Contains(strings.Split(filepath.ToSlash(candidate.Path), "/"), ".devcontainer")
+		})
+	}
+	resolution := ResolveWorkloadSource(eligible, explicit)
+	resolution.CandidateCount = len(candidates)
+	return resolution
 }
 
 func snapshotForSelectedWorkloadSource(snapshot Snapshot, selected *WorkloadSourceCandidate) Snapshot {

@@ -270,3 +270,49 @@ func resultFindByCapability(result Result, capability string) *Finding {
 	}
 	return nil
 }
+
+func TestInspectRequiresExplicitDevcontainerComposeSelection(t *testing.T) {
+	root := t.TempDir()
+	fixturePath := ".devcontainer/docker-compose.yml"
+	writeTestFile(t, root, fixturePath, `services:
+  dev:
+    image: nginx:alpine
+    ports: ["127.0.0.1:8080:80"]
+  database:
+    image: postgres:17-alpine
+`)
+	for _, name := range []string{"basic.yml", "caddy.yml", "traefik.yml"} {
+		writeTestFile(t, root, "contrib/docker-compose/"+name, "services:\n  api:\n    image: nginx:alpine\n")
+	}
+	result, err := Inspect(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.WorkloadSourceResolution.State != WorkloadSourceResolutionNotDetected ||
+		result.SelectedWorkloadSource != nil || len(result.Ports) != 0 || len(result.InfrastructureServices) != 0 {
+		t.Fatalf("inspection inferred deployment from a devcontainer: %+v", result)
+	}
+	if len(result.WorkloadSourceCandidates) != 1 || result.WorkloadSourceCandidates[0].Path != fixturePath {
+		t.Fatalf("expected the devcontainer to be available for explicit selection: %+v", result.WorkloadSourceCandidates)
+	}
+
+	writeTestFile(t, root, "compose.yaml", "services:\n  api:\n    image: nginx:alpine\n")
+	result, err = Inspect(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SelectedCompose != "compose.yaml" || len(result.Ports) != 0 || len(result.InfrastructureServices) != 0 {
+		t.Fatalf("root Compose did not isolate the devcontainer: %+v", result)
+	}
+
+	if _, err := WriteRepositoryMetadata(root, WorkloadSourceCandidate{Kind: WorkloadSourceCompose, Path: fixturePath}); err != nil {
+		t.Fatal(err)
+	}
+	result, err = Inspect(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SelectedCompose != fixturePath || len(result.Ports) != 1 || len(result.InfrastructureServices) != 1 {
+		t.Fatalf("explicit devcontainer selection was not respected: %+v", result)
+	}
+}

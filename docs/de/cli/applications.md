@@ -165,6 +165,9 @@ Compose, Repository-Quadlet und Raw Kubernetes YAML werden über denselben Sourc
 Starte die Inspektion im Projektverzeichnis oder gib es als Pfad an. Fehlende
 Leserechte meldet die Inspektion mit dem relativen Pfad im Repository.
 
+Compose-Dateien unter `.devcontainer` lassen sich gezielt als Quelle auswählen.
+Die automatische Auswahl einer Deployment-Quelle überspringt diese Dateien.
+
 Explizite Source-/Komponentenwahl, wenn im Repository tatsächlich vorhanden:
 
 ```bash
