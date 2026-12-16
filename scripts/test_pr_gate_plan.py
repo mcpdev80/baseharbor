@@ -3098,6 +3098,8 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
                 integration = git('commit-tree', tree, '-p', base, '-p', head, '-m', 'integration')
                 return resolver.resolve_pr_diff(root, base, head, integration)
             def checks(value, repo='mcpdev80/baseharbor', branch='develop'):
+                if branch == 'release/v0.4.28.1':
+                    return planner.hotfix_scoped_product_checks(value, root, repo, branch)
                 return planner.openbao_retry_checks(value, root, repo, branch)
             with patch.object(planner, 'OPENBAO_RETRY_HEAD', reviewed):
                 value = actual(target, reviewed)
@@ -3109,16 +3111,15 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
                 self.assertIsNone(checks(value, repo='other/repo'))
                 self.assertIsNone(checks(value, branch='main'))
                 hotfix = 'release/v0.4.28.1'
-                self.assertIsNone(checks(value, branch=hotfix))
-                with patch.object(planner, 'HF12_OPENBAO_PROBE_HEAD', reviewed):
-                    self.assertEqual(planner.CODE_CHECKS + planner.OPENBAO_CHECKS,
-                                     checks(value, branch=hotfix))
-                    self.assertIsNone(checks(value, branch='release/v0.4.28'))
+                self.assertEqual(planner.CODE_CHECKS + planner.OPENBAO_CHECKS,
+                                 checks(value, branch=hotfix))
+                self.assertIsNone(checks(value, branch='release/v0.4.28'))
                 for key, changed in (('integration_sha', None), ('merge_base_sha', 'f' * 40),
                                      ('changes', value['changes'][:1])):
                     forged = copy.deepcopy(value)
                     forged[key] = changed
                     self.assertIsNone(checks(forged))
+                    self.assertIsNone(checks(forged, branch=hotfix))
                 git('checkout', '-q', '--detach', target)
                 (root / 'accepted-target.md').write_text('accepted target\n')
                 git('add', '.')
@@ -3130,7 +3131,14 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
                 self.assertIsNotNone(checks(actual(target, head)))
                 (root / 'internal/openbao/bootstrap.go').write_text('unreviewed followup\n')
                 git('commit', '-qam', 'unreviewed followup')
-                self.assertIsNone(checks(actual(target, git('rev-parse', 'HEAD'))))
+                followup = actual(target, git('rev-parse', 'HEAD'))
+                self.assertIsNone(checks(followup))
+                self.assertEqual(planner.CODE_CHECKS + planner.OPENBAO_CHECKS,
+                                 checks(followup, branch=hotfix))
+                (root / 'internal/openbao/other.go').write_text('outside approved scope\n')
+                git('add', '.')
+                git('commit', '-qm', 'out of scope')
+                self.assertIsNone(checks(actual(target, git('rev-parse', 'HEAD')), branch=hotfix))
 
 
 
@@ -3141,16 +3149,84 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
 
 class HotfixPortEvidenceRouteTests(unittest.TestCase):
     def test_hotfix_port_evidence_keeps_package_consumer_and_docs_checks(self):
-        diff = {"head_sha": planner.HF04_PORT_EVIDENCE_HEAD}
-        with patch.object(planner, 'exact_frozen_source_scope', return_value=True) as matches:
-            self.assertIsNone(planner.hf04_port_evidence_checks(
-                diff, '.', 'mcpdev80/baseharbor', 'develop'))
-            matches.assert_not_called()
-            selected = planner.hf04_port_evidence_checks(
-                diff, '.', 'mcpdev80/baseharbor', 'release/v0.4.28.1')
-            self.assertEqual(planner.INSPECT_CHECKS + planner.CLI_PACKAGE_CHECKS + planner.DOC_CHECKS, selected)
-            matches.assert_called_once_with(diff, planner.HF04_PORT_EVIDENCE_HEAD,
-                                            planner.HF04_PORT_EVIDENCE_FILES, '.', 'mcpdev80/baseharbor')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git_init(root)
+            source = root / 'internal/repositoryinspect/compose_analysis.go'
+            source.parent.mkdir(parents=True)
+            source.write_text('base\n')
+            openbao = root / 'internal/openbao/bootstrap.go'
+            openbao.parent.mkdir()
+            openbao_test = openbao.with_name('bootstrap_test.go')
+            for path in (openbao, openbao_test):
+                path.write_text('base\n')
+            git_add_commit(root)
+            base = git_rev_parse(root, 'HEAD')
+            source.write_text('candidate\n')
+            subprocess.run(['git', '-C', str(root), 'commit', '-qam', 'port evidence'],
+                           check=True, capture_output=True)
+            head = git_rev_parse(root, 'HEAD')
+            integration = git_commit_tree(root, base, head)
+            spec = importlib.util.spec_from_file_location('port_diff', ROOT / 'pr-diff-base.py')
+            resolver = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(resolver)
+            source_diff = resolver.resolve_pr_diff(root, base, head, integration)
+            expected = planner.INSPECT_CHECKS + planner.CLI_PACKAGE_CHECKS + planner.DOC_CHECKS
+            self.assertEqual(expected, planner.hotfix_scoped_product_checks(
+                source_diff, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
+                source_diff, root, 'mcpdev80/baseharbor', 'develop'))
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
+                source_diff, root, 'other/repository', 'release/v0.4.28.1'))
+            forged = dict(source_diff, integration_sha='f' * 40)
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
+                forged, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+            for path in (openbao, openbao_test):
+                path.write_text('candidate\n')
+                subprocess.run(['git', '-C', str(root), 'commit', '-qam', f'edit {path.name}'],
+                               check=True, capture_output=True)
+                head = git_rev_parse(root, 'HEAD')
+                integration = git_commit_tree(root, base, head)
+                combined = resolver.resolve_pr_diff(root, base, head, integration)
+                checks = planner.hotfix_scoped_product_checks(
+                    combined, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1')
+                if path == openbao:
+                    self.assertIsNone(checks)
+                else:
+                    self.assertEqual(expected + planner.CODE_CHECKS + planner.OPENBAO_CHECKS, checks)
+            source.chmod(0o755)
+            subprocess.run(['git', '-C', str(root), 'commit', '-qam', 'changed file mode'],
+                           check=True, capture_output=True)
+            head = git_rev_parse(root, 'HEAD')
+            integration = git_commit_tree(root, base, head)
+            changed_mode = resolver.resolve_pr_diff(root, base, head, integration)
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
+                changed_mode, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+
+
+class HotfixMetadataRoutingTests(unittest.TestCase):
+    def test_initial_pin_uses_the_registered_release_and_rejects_unrelated_paths(self):
+        release = 'v0.4.28.1'
+        mapping = dict(MAP, release=release)
+        branch = f'release/{release}'
+        pin = {'path': f'docs/releases/{release}.demo-ref', 'status': 'added'}
+        metadata = {'path': 'scripts/pr-gate-coverage.json', 'status': 'modified'}
+        result = planner.targeted_plan(diff([pin, metadata]), REQ_CURRENT, mapping,
+                                       context_target_branch=branch)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        checks = {row['id']: row for row in result['required_validation_checks']}
+        self.assertEqual(release, checks['demo-source-pin-validation']['release'])
+        for changes, target in (([pin, metadata], 'develop'),
+                                ([pin, metadata, *paths('cmd/baha/main.go')], branch)):
+            result = planner.targeted_plan(diff(changes), REQ_CURRENT, mapping,
+                                           context_target_branch=target)
+            self.assertEqual('unresolved', result['coverage_status'], result)
+
+    def test_existing_pin_modifications_remain_standalone(self):
+        changed = paths('docs/releases/v0.4.28.demo-ref', 'docs/releases/index.md')
+        result = planner.targeted_plan(diff(changed), REQ_CURRENT, MAP,
+                                       context_target_branch='release/v0.4.28')
+        self.assertEqual('unresolved', result['coverage_status'], result)
 
 
 class PinsDataCanonicalExecutionTests(unittest.TestCase):
@@ -4343,6 +4419,25 @@ class ConcreteUnitTestExecutionTests(unittest.TestCase):
 
 
 class CurrentProductSeamRoutingTests(unittest.TestCase):
+    def test_operatorauth_lifecycle_preserves_independent_catalog_gates(self):
+        authorization = 'internal/operatorauth/authorization.go'
+        docker_lifecycle = 'atomic/docker/lifecycle'
+        podman_lifecycle = 'atomic/podman/lifecycle'
+        lifecycle = {docker_lifecycle, podman_lifecycle}
+        cases = (
+            ((), lifecycle),
+            (('internal/identityprovider/keycloak_files.go',),
+             lifecycle | {'atomic/docker/identity'}),
+            (('cmd/baha/env_wizard.go',), lifecycle | {
+                'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+            }),
+        )
+        for extra_paths, expected in cases:
+            with self.subTest(extra_paths=extra_paths):
+                result = planner.plan(diff(paths(authorization, *extra_paths)), REQ_CURRENT, MAP)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual(expected, set(result['selected_gates']))
+
     def test_openbao_manager_login_paths_resolve_package_tests(self):
         for name in ('internal/openbao/bootstrap_auth.go',
                      'internal/openbao/bootstrap_auth_test.go'):
