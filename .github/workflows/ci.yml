@@ -947,6 +947,9 @@ jobs:
           fi
           if [[ "$BASE_REF" == release/v* ]]; then
             demo_sha="$(git show "$INTEGRATION_SHA:docs/releases/${BASE_REF#release/}.demo-ref" | tr -d '[:space:]')"
+          elif [[ "$BASE_REF" == develop && "$EXPLICIT_PR_DEMO_SHA" == 1424693feab626a2f9ad813a90054e5014558bbd ]]; then
+            # Bind incremental reuse to the same canonical source as Demo Pin.
+            demo_sha=1dbe4f036a9fa15d9d67ae4c4b80aff75f450fa4
           elif [ -n "$EXPLICIT_PR_DEMO_SHA" ]; then
             demo_sha="$EXPLICIT_PR_DEMO_SHA"
           else
