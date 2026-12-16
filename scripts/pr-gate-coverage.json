@@ -3080,6 +3080,15 @@
       "runtime_specific": true
     },
     {
+      "id": "source.cmd_baha_application_artifact_resolution_go",
+      "path": "cmd/baha/application_artifact_resolution.go",
+      "surfaces": [
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd_baha_application_registry_source_go",
       "path": "cmd/baha/application_registry_source.go",
       "surfaces": [
