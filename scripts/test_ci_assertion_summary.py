@@ -11,6 +11,25 @@ spec.loader.exec_module(module)
 
 
 class AssertionSummaryTests(unittest.TestCase):
+    def test_passing_guided_transcript_does_not_hide_the_original_native_failure(self):
+        successful_transcript = (
+            "test_04_nonzero_with_foreign_error_aborts (test_consent_capture.ConsentCaptureRegression.test_04) "
+            "... Application name [demo]:core: panic: expected test inputok\n"
+            + "Error: expected consent test input\n" * 10
+            + "Ran 25 tests in 37.421s\n\nOK\n"
+        )
+        native_failure = "Managed Demo operator setup failed during operator-form-submit-http-400"
+        group_failure = "demo-guided ERROR — selected acceptance gate failed"
+        result = module.summarize(successful_transcript + native_failure + "\n" + group_failure)
+        self.assertEqual([native_failure, group_failure], result["assertions"])
+
+    def test_failed_or_interrupted_unittest_output_remains_visible(self):
+        failure = "test_fails (suite.test_fails) ... Error: genuine test failure"
+        for ending in ("", "\nRan 1 test in 0.001s\n\nFAILED (errors=1)\n"):
+            with self.subTest(ending=ending):
+                result = module.summarize(failure + ending)
+                self.assertIn(failure, result["assertions"])
+
     def test_failure_survives_cleanup_and_redacts_credentials(self):
         result = module.summarize('Error: preflight failed password="secret phrase" token=secret-token postgres://alice:pass@db/a\n[acceptance] cleanup: FAILED cleanup\n[runtime-reset] FAILED teardown')
         text = str(result)
