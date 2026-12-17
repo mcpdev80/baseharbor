@@ -287,9 +287,11 @@ func (c *applicationStatusCollection) collectCacheCheck(ctx context.Context) {
 	if !(c.manifest.Services.Cache || c.manifest.Services.KeyValue) {
 		return
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, applicationValkeyStatusTimeout)
-	defer cancel()
 	if application.UsesSharedValkey(c.manifest) {
+		// Shared readiness verifies topology and isolation across each
+		// registered namespace through separate native runtime probes.
+		checkCtx, cancel := context.WithTimeout(ctx, applicationSharedValkeyStatusTimeout)
+		defer cancel()
 		if err := application.VerifySharedValkey(checkCtx, c.compose, c.resolved.TargetStateRoot, c.resolved.Target.Name, c.manifest); err != nil {
 			c.result.AddCheck("valkey", false, "shared provider readiness failed: "+err.Error())
 			return
@@ -297,6 +299,8 @@ func (c *applicationStatusCollection) collectCacheCheck(ctx context.Context) {
 		c.result.AddCheck("valkey", true, fmt.Sprintf("%d app-isolated Valkey resource(s) ready on shared Target provider", len(application.ValkeyInstanceNames(c.manifest))))
 		return
 	}
+	checkCtx, cancel := context.WithTimeout(ctx, applicationValkeyStatusTimeout)
+	defer cancel()
 	if !containsString(c.services, "valkey") {
 		c.result.AddCheck("valkey", false, "not running")
 		return
@@ -502,8 +506,8 @@ func (c *applicationStatusCollection) collectManagementUICheck(ctx context.Conte
 //   - Any live probe error => "configured_unverified" with its concrete reason.
 //   - A successful live probe => "verified".
 //
-// The observation is added through AddObservation, so it never folds into
-// overall readiness, and no new state holder or manifest field is introduced.
+// The optional evaluator reports its own state without blocking application
+// readiness. Required status observations still use AddObservation.
 func (c *applicationStatusCollection) collectPersesAlertEvaluatorObservation(ctx context.Context) {
 	// The same three-state machine the 'baha app perses status' seam applies:
 	// an evaluator is wired only by an applied deployment, so the applied
@@ -512,7 +516,16 @@ func (c *applicationStatusCollection) collectPersesAlertEvaluatorObservation(ctx
 	// was never applied on this face).
 	applied, reason := deploymentApplied(c.resolved)
 	check := persesAlertEvaluatorObservation(ctx, c.manifest, applied, reason)
+	if isAdvisoryPersesAlertEvaluator(check) {
+		c.result.Checks = append(c.result.Checks, check)
+		return
+	}
 	c.result.AddObservation(check.Name, check.State, check.Detail)
+}
+
+func isAdvisoryPersesAlertEvaluator(check application.StatusCheck) bool {
+	return check.Name == persesAlertEvaluatorObservationName &&
+		(check.State == persesAlertEvaluatorStateNotConfigured || check.State == persesAlertEvaluatorStateConfiguredUnverified)
 }
 
 func (c *applicationStatusCollection) collectSecretsAndBrokerChecks(ctx context.Context) {

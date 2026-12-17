@@ -33,6 +33,12 @@ v0.4.19 capability flags remain semantic rather than product-specific. Applicati
 
 Human inspection reports the standardized source-resolution state. JSON/MCP expose `baseharbor.workload-source-resolution/v1`.
 
+Run inspection inside a project or pass its directory explicitly. Inspection
+reports unreadable project files and directories by their repository-relative path.
+
+Compose files under `.devcontainer` are available for explicit source selection.
+Automatic inspection skips them when choosing a deployment source.
+
 For deterministic non-interactive adoption, use logical component identity plus an explicit repository source when ambiguity exists:
 
 ```text
@@ -192,6 +198,8 @@ baha app plan
 The scaffold declares SQL and cache intent, adds Go clients, and records `DATABASE_URL`/`DATABASE_CA_FILE` and `REDIS_URL`/`REDIS_CA_FILE` binding names. It does not create shop-specific endpoints or tables. After deployment with `baha app up`, inspect the workload with `baha app logs app` and the masked bindings with `baha app data env --format json`.
 
 For adoption, start inside your existing repository with `baha app setup inspect .`, then `baha app setup init`. Do not create a second scaffold over existing application files.
+
+Compose port expressions that depend on interpolation remain unresolved in inspection. The report preserves the source expression. The runtime environment determines the effective published port.
 
 ## Local workload without managed capabilities (v0.4.25)
 

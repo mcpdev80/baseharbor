@@ -6,7 +6,7 @@ nicht automatisch zu. Siehe [Befehle für Sicherheit und Vertrauen](security-tru
 
 ## Entwicklungsrechner verbinden
 
-Melde auf dem Core-Rechner einen Operator an, wie unter [Einrichtung und Konvergenz](#einrichtung-und-konvergenz) beschrieben. Führe außerhalb eines Anwendungsordners `baha platform local up` und danach
+Starte den Core und richte den ersten Operator ein, wie unter [Einrichtung und Konvergenz](#einrichtung-und-konvergenz) beschrieben. Führe danach
 `baha access user invite` aus. `baha platform local up` prüft ORAS und lädt das BaseHarbor-Runtime-Image
 anhand seines unveränderlichen Digests, bevor es den Core startet. Fehlt ORAS,
 erklärt Baha den Zweck und fragt vor der Installation.
@@ -48,11 +48,15 @@ baha platform local up --ha --yes
 
 ## Einrichtung und Konvergenz
 
-Für einen neuen Core brauchst du vor dem Start einen bestehenden externen
-OIDC-Anbieter und eine Datenbank für Operator-Mitgliedschaften. Setze
-`BASEHARBOR_API_DATABASE_URL` auf diese Datenbank und melde dich mit
-`baha access login -e dev` an. Die verifizierten Ansprüche des Operators müssen
-einer Mitgliedschaft entsprechen, die das Einrichten des Cores erlaubt.
+Das implizite Target `local` verwendet Docker. Auf einem Rechner mit Podman registrierst du zuerst Rootless Podman mit `baha target new podman-local --runtime-provider podman --access local-podman --reference local --default`. Danach startest du den Core mit `baha platform local up`.
+
+Starte einen neuen Core mit `baha platform local up` auf dem Rechner, dem die
+Installation gehört. Der Erststart setzt verifiziertes Rootless Docker oder
+Podman und lokalen Besitz voraus. Er kann seine eigene unterbrochene Installation
+fortsetzen. Sobald der Core `READY` meldet, führe `baha access tenant init -e dev`
+aus, wähle **Managed/shared Keycloak** und schließe die Anmeldung im Browser ab.
+Für spätere Core-Änderungen brauchst du ein Operator-Login. Wenn bereits externes
+OIDC konfiguriert ist, gilt die vorhandene Operator-Richtlinie.
 Siehe [Operator-Zugriff](../explanation/authentication.md#operator-zugriff).
 
 Der Core benötigt SQL, Secrets und Identity mit PostgreSQL, OpenBao und Keycloak. `baha platform local up` richtet den Core ein. Verwende `baha app up` für den Abgleich einer Anwendung. TLS und geschützte Zugangsdaten bleiben verpflichtend.

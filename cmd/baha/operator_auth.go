@@ -7,14 +7,17 @@ import (
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/database"
+	"github.com/mcpdev80/baseharbor/internal/identity"
+	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 )
 
 func operatorLoginCommand() *cli.Command {
-	return operatorLogin(false)
+	return operatorLogin(false, false)
 }
 
-func operatorLogin(allowTenantInit bool) *cli.Command {
+func operatorLogin(allowTenantInit, configureManaged bool) *cli.Command {
 	return &cli.Command{
 		Name:    "login",
 		Summary: "Authenticate the BaseHarbor operator through OIDC",
@@ -65,30 +68,44 @@ func operatorLogin(allowTenantInit bool) *cli.Command {
 					return err
 				}
 			}
-			cfg, err := resolveOperatorAuthBoundaryConfig(ctx, target.Name, environment)
+			cfg, err := resolveExplicitOperatorLoginConfig(ctx, target.Name, environment, initTenant, configureManaged)
 			if err != nil {
 				return err
 			}
-			principal, err := operatorauth.Login(ctx, target.Name, environment, cfg, out, operatorauth.TrustOptions{
+			var initialTenant database.InitialOperatorTenant
+			var setup func(context.Context, *identity.Principal) (string, error)
+			if initTenant {
+				setup = func(ctx context.Context, principal *identity.Principal) (string, error) {
+					result, err := initializeLocalOperatorTenant(ctx, target, principal, tenantSlug, tenantName)
+					if err != nil {
+						return "", fmt.Errorf("initialize local operator tenant: %w", err)
+					}
+					initialTenant = result
+					if cfg.Provider != "managed-keycloak" {
+						return "", nil
+					}
+					if err := configureInitialManagedOperatorGroup(ctx, target, environment, principal); err != nil {
+						return "", fmt.Errorf("configure managed operator membership claim: %w", err)
+					}
+					if err := finalizeManagedOperatorKeycloak(ctx, target.Name, environment); err != nil {
+						return "", fmt.Errorf("finalize managed operator registration: %w", err)
+					}
+					return "group:" + identityprovider.InitialOperatorGroup, nil
+				}
+			}
+			principal, err := operatorauth.LoginWithVerifiedSetup(ctx, target.Name, environment, cfg, out, operatorauth.TrustOptions{
 				ExplicitCaFile: caFile,
 				AuthCodeFile:   authCodeFile,
 				NoBrowser:      noBrowser,
-			})
+			}, setup)
 			if err != nil {
+				if initTenant {
+					_ = operatorauth.ClearSession(target.Name, environment)
+				}
 				return err
 			}
 			if initTenant {
-				result, err := initializeLocalOperatorTenant(ctx, target, principal, tenantSlug, tenantName)
-				if err != nil {
-					_ = operatorauth.ClearSession(target.Name, environment)
-					return fmt.Errorf("initialize local operator tenant: %w", err)
-				}
-				if cfg.Provider == "managed-keycloak" {
-					if err := finalizeManagedOperatorKeycloak(ctx, target.Name, environment); err != nil {
-						return fmt.Errorf("finalize managed operator registration: %w", err)
-					}
-				}
-				fmt.Fprintf(out, "Initial tenant: %s (created=%t)\n", result.TenantID, result.Created)
+				fmt.Fprintf(out, "Initial tenant: %s (created=%t)\n", initialTenant.TenantID, initialTenant.Created)
 			}
 			fmt.Fprintf(out, "Authenticated operator: %s\nIssuer: %s\nTarget: %s\nEnvironment: %s\n", principal.Subject, principal.Issuer, target.Name, environment)
 			return nil

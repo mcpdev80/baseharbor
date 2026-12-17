@@ -102,7 +102,13 @@ jobs:
             ref="$GITHUB_SHA"
             version="$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?\]/{line=$0; sub(/^## \[/, "", line); sub(/\].*$/, "", line); print line; exit}' CHANGELOG.md)"
             test -n "$version"
-            if [ "$version" = 0.4.24 ]; then
+            if [[ "$runtime" == batch && "$gate" == demo ]]; then
+              # runtime-validation/targeted/batch/demo/<immutable-demo-sha>
+              demo_ref="${rest#*/}"
+            elif [[ "$gate" == reference-journey && "${rest#*/}" =~ ^[0-9a-f]{40}$ ]]; then
+              # runtime-validation/targeted/<engine>/reference-journey/<immutable-demo-sha>
+              demo_ref="${rest#*/}"
+            elif [ "$version" = 0.4.24 ]; then
               demo_ref="$(gh api repos/mcpdev80/baseharbor-demo/git/ref/heads/work/v0.4.24-ecosystem-release --jq '.object.sha')"
               [[ "$demo_ref" =~ ^[0-9a-f]{40}$ ]]
               demo_core="$(gh api "repos/mcpdev80/baseharbor-demo/contents/baseharbor-core.ref?ref=$demo_ref" --jq '.content' | base64 --decode | tr -d '[:space:]')"
@@ -147,8 +153,20 @@ jobs:
             gates='[{"runtime":"docker","gate":"lifecycle"},{"runtime":"podman","gate":"lifecycle"}]'
           elif [ "$runtime" = batch ]; then
             test "$EVENT_NAME" = push
-            test "$gate" = remaining
-            gates="$(python scripts/targeted-atomic-plan.py --tag "v$version")"
+            case "$gate" in
+              remaining) gates="$(python scripts/targeted-atomic-plan.py --tag "v$version")" ;;
+              demo)
+                demo_inputs="$RUNNER_TEMP/targeted-demo-inputs"
+                git init --quiet "$demo_inputs"
+                git -C "$demo_inputs" fetch --no-tags --depth=1 https://github.com/mcpdev80/baseharbor-demo.git "$demo_ref"
+                test "$(git -C "$demo_inputs" rev-parse FETCH_HEAD)" = "$demo_ref"
+                for file in pre-release-suites.json gates.json gate-resources.json; do
+                  git -C "$demo_inputs" show "$demo_ref:tests/$file" > "$demo_inputs/$file"
+                done
+                gates="$(python scripts/targeted-atomic-plan.py --demo-inputs "$demo_inputs")"
+                ;;
+              *) echo "Unsupported targeted batch: $gate" >&2; exit 2 ;;
+            esac
           else
             gates="$(python -c 'import json,sys; print(json.dumps([{"runtime":sys.argv[1],"gate":sys.argv[2]}]))' "$runtime" "$gate")"
           fi
@@ -195,7 +213,7 @@ jobs:
 
   runtime_candidate:
     name: Targeted · Build the exact runtime candidate
-    if: needs.resolve.outputs.gate == 'full-destroy' || needs.resolve.outputs.gate == 'team-authority'
+    if: needs.resolve.outputs.gate == 'full-destroy' || needs.resolve.outputs.gate == 'team-authority' || (needs.resolve.outputs.runtime == 'batch' && needs.resolve.outputs.gate == 'demo')
     needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -240,7 +258,7 @@ jobs:
     if: >-
       always() && needs.resolve.result == 'success' && needs.resolve.outputs.gate != 'reference-journey' &&
       (needs.resolve.outputs.runtime != 'both' || needs.resolve.outputs.gate == 'team-authority' || needs.ecosystem_source.result == 'success') &&
-      ((needs.resolve.outputs.gate != 'full-destroy' && needs.resolve.outputs.gate != 'team-authority') || needs.runtime_candidate.result == 'success')
+      ((needs.resolve.outputs.gate != 'full-destroy' && needs.resolve.outputs.gate != 'team-authority' && needs.resolve.outputs.gate != 'demo') || needs.runtime_candidate.result == 'success')
     needs: [resolve, ecosystem_source, runtime_candidate]
     strategy:
       fail-fast: false
@@ -259,6 +277,11 @@ jobs:
     name: Develop · Native Console and Connector (Docker + Podman)
     if: always() && needs.resolve.result == 'success' && needs.ecosystem_source.result == 'success' && needs.resolve.outputs.runtime == 'both'
     needs: [resolve, ecosystem_source]
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/pre-release.yml
     with:
       develop_mode: true
@@ -410,6 +433,9 @@ jobs:
           export ARTIFACT_DIR="$RUNNER_TEMP/baseharbor-reference-artifacts"
           workdir="${{ steps.demo.outputs.workdir }}"
           cd "$workdir"
+          if [ -f tests/policy/reference-managed-owner.py ]; then
+            export BASEHARBOR_DEMO_REFERENCE_MANAGED_OWNER=1
+          fi
           started=$(date +%s)
           set +e
           BASEHARBOR_ALLOW_MUTABLE_DEVELOPMENT_IMAGE=1 \
@@ -453,17 +479,23 @@ jobs:
         shell: bash
         run: |
           python - <<'PY_SUMMARY'
-          import csv, os, pathlib
+          import csv, os, pathlib, re
           report = pathlib.Path(os.environ['RUNNER_TEMP']) / 'baseharbor-reference-artifacts/groups.tsv'
+          statuses = {'PASS', 'FAIL', 'ERROR', 'BLOCKED', 'SKIP'}
+          groups = []
+          if report.is_file():
+              with report.open(encoding='utf-8') as rows:
+                  for row in csv.reader(rows, delimiter='\t'):
+                      if (len(row) >= 2 and len(row[0]) <= 75 and
+                              re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', row[0]) and row[1] in statuses):
+                          groups.append((row[0], row[1]))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
               output.write('### Full journey · ${{ needs.resolve.outputs.runtime }}\n\n')
               output.write('Duration: ${{ steps.journey.outputs.duration_seconds }} seconds. Cleanup: ${{ steps.cleanup.outcome }}.\n\n')
               output.write('| Group | Result |\n| --- | --- |\n')
-              if report.is_file():
-                  for row in csv.reader(report.open(), delimiter='\t'):
-                      if len(row) >= 2 and row[0].startswith('demo-') and row[1] in ('PASS', 'FAIL', 'ERROR', 'BLOCKED', 'SKIP'):
-                          name = ''.join(c for c in row[0] if c.isalnum() or c == '-')[:80]
-                          output.write(f'| {name} | {row[1]} |\n')
+              if groups:
+                  for name, result in groups:
+                      output.write(f'| demo-{name} | {result} |\n')
               else:
                   output.write('| Setup | No group report; inspect the first failed step |\n')
           PY_SUMMARY

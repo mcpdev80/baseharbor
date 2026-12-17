@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -73,6 +74,39 @@ func TestKeycloakComposeInheritsManagementHTTPS(t *testing.T) {
 		if strings.Contains(got, forbidden) {
 			t.Fatalf("Keycloak HA compose contains unescaped shell interpolation %q:\n%s", forbidden, got)
 		}
+	}
+}
+
+func TestKeycloakManagementNetworkIsPrivate(t *testing.T) {
+	app := application.WithHA(application.New("demo", "dev", false, false, false), true)
+	graph := keycloakCompose(app, KeycloakFiles{
+		Project: "owned", ConsumerNetwork: "owned-consumer", InternalNetwork: "owned-internal",
+	})
+	var doc struct {
+		Services map[string]struct {
+			Networks map[string]struct{ Aliases []string }
+			Ports    []string
+		}
+		Networks map[string]struct {
+			Name     string
+			Internal bool
+		}
+	}
+	if err := yaml.Unmarshal([]byte(graph), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if network := doc.Networks["identity-metrics"]; !network.Internal || network.Name != "owned-consumer-metrics" {
+		t.Fatalf("unexpected management network: %#v", network)
+	}
+	for _, name := range []string{"keycloak-1", "keycloak-2", "keycloak-3"} {
+		member := doc.Services[name]
+		aliases := member.Networks["identity-metrics"].Aliases
+		if len(aliases) != 1 || aliases[0] != "bh-dev-owned-identity-metrics" || len(member.Ports) != 0 {
+			t.Fatalf("Keycloak member %s does not provide the private management route", name)
+		}
+	}
+	if _, ok := doc.Services["keycloak-access"].Networks["identity-metrics"]; ok {
+		t.Fatal("public identity gateway joins the private management network")
 	}
 }
 
@@ -208,6 +242,44 @@ func TestKeycloakNativeTLSReloadMeetsProviderMinimum(t *testing.T) {
 			if !found {
 				t.Fatalf("%s missing native certificate reload contract", service)
 			}
+		}
+	}
+}
+
+func TestKeycloakNativeTLSProjectionRepairsRuntimePermissions(t *testing.T) {
+	root := t.TempDir()
+	runtime := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtime, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"ca.pem", "server.pem", "server-key.pem"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("protected source "+name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(runtime, name), []byte("stale projection"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	material := serviceaccess.TLSMaterial{
+		CA: filepath.Join(root, names[0]), ServerCertificate: filepath.Join(root, names[1]),
+		ServerKey: filepath.Join(root, names[2]),
+	}
+	if _, err := projectKeycloakTLSMaterial(runtime, material); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		projected, err := os.Stat(filepath.Join(runtime, name))
+		if err != nil || projected.Mode().Perm() != 0o644 {
+			t.Fatalf("runtime projection %s: %v, %v", name, projected, err)
+		}
+		source, err := os.Stat(filepath.Join(root, name))
+		if err != nil || source.Mode().Perm() != 0o600 {
+			t.Fatalf("protected source %s: %v, %v", name, source, err)
+		}
+		data, err := os.ReadFile(filepath.Join(runtime, name))
+		if err != nil || string(data) != "protected source "+name {
+			t.Fatalf("runtime projection %s has stale material: %v", name, err)
 		}
 	}
 }

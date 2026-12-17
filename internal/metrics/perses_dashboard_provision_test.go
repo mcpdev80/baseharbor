@@ -277,7 +277,16 @@ func TestKeycloakProducerTargetResolvesForExportAndFileSD(t *testing.T) {
 	}
 	m := application.New("perses-scrape-target", "dev", true, false, false)
 	project := bhruntime.TargetInstallationProject(targetName)
-	seedKeycloakMetricsSourceForTarget(t, m.Name, project, targetStateRoot, targetName)
+	source := seedKeycloakMetricsSourceForTarget(t, m.Name, project, targetStateRoot, targetName)
+	source.Network += "-metrics"
+	source.Security = observability.Security{
+		TLSRequired: true,
+		TrustFile:   filepath.Join(targetStateRoot, "identity-ca.pem"),
+		ServerName:  "bh-dev-" + project + "-identity-metrics",
+	}
+	if err := observability.UpdateSignal(source); err != nil {
+		t.Fatal(err)
+	}
 
 	wantID := "keycloak:" + project + "@" + targetName
 	if got := keycloakMetricsSourceID(m, targetStateRoot, targetName); got != wantID {
@@ -310,7 +319,7 @@ func TestKeycloakProducerTargetResolvesForExportAndFileSD(t *testing.T) {
 	if err := json.Unmarshal(payload, &groups); err != nil {
 		t.Fatalf("decode file_sd payload: %v", err)
 	}
-	if len(groups) != 1 || len(groups[0].Targets) != 1 || groups[0].Targets[0] != "keycloak:9000" {
+	if len(groups) != 1 || len(groups[0].Targets) != 1 || groups[0].Targets[0] != source.Security.ServerName+":9000" {
 		t.Fatalf("file_sd targets = %#v, want the dialable Keycloak endpoint", groups)
 	}
 	if groups[0].Labels["baseharbor_source"] != wantID || groups[0].Labels["job"] != "baseharbor-providers" {

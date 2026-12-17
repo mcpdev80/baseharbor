@@ -163,6 +163,9 @@ func TestInstalledIdentitySQLTrustRotationPreservesMountedFileAndOwnership(t *te
 				t.Fatal(err)
 			}
 			projected := filepath.Join(files.Dir, "db-ha", "runtime", "ca.pem")
+			if err := os.Chmod(projected, 0o600); err != nil {
+				t.Fatal(err)
+			}
 			before, err := os.Stat(projected)
 			if err != nil {
 				t.Fatal(err)
@@ -184,6 +187,9 @@ func TestInstalledIdentitySQLTrustRotationPreservesMountedFileAndOwnership(t *te
 			actual, _ := os.ReadFile(projected)
 			if !os.SameFile(before, after) || !bytes.Equal(actual, ca) {
 				t.Fatal("mounted SQL CA did not update in place")
+			}
+			if after.Mode().Perm() != 0o644 {
+				t.Fatalf("mounted SQL CA is unreadable by the runtime user: %s", after.Mode())
 			}
 			composeAfter, _ := os.ReadFile(files.Compose)
 			envAfter, _ := os.ReadFile(files.Env)

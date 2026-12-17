@@ -16,7 +16,7 @@ Exakte Optionen stehen in `baha COMMAND --help`. [Globale Optionen](global-optio
 | `baha access login` | Authenticate the BaseHarbor operator through OIDC | `baha access login -e ENV\|--environment ENV [--ca FILE] [--auth-code-file FILE] [--no-browser]` | [↗](applications.md) |
 | `baha access logout` | Remove a local BaseHarbor operator session | `baha access logout -e ENV\|--environment ENV` | [↗](applications.md) |
 | `baha access tenant` | Initialize tenant access on a Core | `baha access tenant <command> [options]` | [↗](applications.md) |
-| `baha access tenant init` | Initialize tenant access on the owning Core | `baha access tenant init [-e ENV] [--tenant-slug SLUG --tenant-name NAME] [--ca FILE] [--auth-code-file FILE] [--no-browser]` | [↗](applications.md) |
+| `baha access tenant init` | Initialize tenant access on the owning Core | `baha access tenant init [-e ENV] [--tenant-slug SLUG --tenant-name NAME] [--configure-managed-keycloak] [--ca FILE] [--auth-code-file FILE] [--no-browser]` | [↗](applications.md) |
 | `baha access user` | Manage people and their enrolled workstations | `baha access user list \| baha access user offboard LOGIN [--yes]` | [↗](applications.md) |
 | `baha access user invite` | Invite a person and their first workstation on the owning Core | `baha access user invite [--name PERSON] [--login LOGIN] [--email EMAIL] [--station DEVICE] [--certificate-ttl 5y] [--output PRIVATE_FILE]` | [↗](applications.md) |
 | `baha access user list` | List people and their enrolled workstation counts | `baha access user list` | [↗](applications.md) |

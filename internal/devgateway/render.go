@@ -45,6 +45,7 @@ func renderCaddyfile(routes []Route, listenPort int, ipAddresses ...string) stri
 func writeDirectIPReverseProxy(b *strings.Builder, routes []Route, route Route, index int, address string, canonicalPort int, indent string) {
 	if strings.HasPrefix(route.Upstream, "https://") {
 		fmt.Fprintf(b, "%sreverse_proxy %s {\n", indent, route.Upstream)
+		writeUpstreamClientAuthority(b, route, indent)
 		for _, candidate := range routes {
 			if candidate.Owner != route.Owner || candidate.ManagementKey == "" || candidate.DirectIPPort == 0 {
 				continue
@@ -54,6 +55,7 @@ func writeDirectIPReverseProxy(b *strings.Builder, routes []Route, route Route, 
 		fmt.Fprintf(b, "%stransport http {\n%stls\n", indent, indent)
 		fmt.Fprintf(b, "%stls_trust_pool file /gateway/trust/route-%03d.pem\n", indent, index)
 		fmt.Fprintf(b, "%stls_server_name %s\n", indent, route.ServerName)
+		writeUpstreamClientIdentity(b, route, indent)
 		fmt.Fprintf(b, "%s}\n%s}\n", indent, indent)
 		return
 	}
@@ -63,13 +65,30 @@ func writeDirectIPReverseProxy(b *strings.Builder, routes []Route, route Route, 
 func writeReverseProxy(b *strings.Builder, route Route, index int, indent string) {
 	if strings.HasPrefix(route.Upstream, "https://") {
 		fmt.Fprintf(b, "%sreverse_proxy %s {\n", indent, route.Upstream)
+		writeUpstreamClientAuthority(b, route, indent)
 		fmt.Fprintf(b, "%stransport http {\n%stls\n", indent, indent)
 		fmt.Fprintf(b, "%stls_trust_pool file /gateway/trust/route-%03d.pem\n", indent, index)
 		fmt.Fprintf(b, "%stls_server_name %s\n", indent, route.ServerName)
+		writeUpstreamClientIdentity(b, route, indent)
 		fmt.Fprintf(b, "%s}\n%s}\n", indent, indent)
 		return
 	}
 	fmt.Fprintf(b, "%sreverse_proxy %s\n", indent, route.Upstream)
+}
+
+func writeUpstreamClientAuthority(b *strings.Builder, route Route, indent string) {
+	if route.projectedClientIdentity != "" {
+		// The provider enforces Host/SNI agreement on its mTLS listener.
+		// The outer gateway still forwards the browser authority separately.
+		fmt.Fprintf(b, "%s  header_up Host %q\n", indent, route.ServerName)
+	}
+}
+
+func writeUpstreamClientIdentity(b *strings.Builder, route Route, indent string) {
+	if name := route.projectedClientIdentity; name != "" {
+		path := "/gateway/upstream-clients/" + name
+		fmt.Fprintf(b, "%stls_client_auth %s-cert.pem %s-key.pem\n", indent, path, path)
+	}
 }
 
 func renderCompose(files Files, routes []Route, trust map[string]string, hostPort int) string {

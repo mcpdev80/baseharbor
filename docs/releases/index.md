@@ -1,5 +1,7 @@
 # Release notes
 
+[v0.4.28.1](v0.4.28.1.md) — local Core startup, repository inspection and CLI corrections.
+
 [v0.4.28](v0.4.28.md) — consistent CLI command semantics and optional Perses observability integration.
 
 [v0.4.27](v0.4.27.md) — remote workstation onboarding, environment policies and safer application operations.

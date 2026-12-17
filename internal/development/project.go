@@ -3,6 +3,7 @@ package development
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 )
 
 const NewApplicationResultVersion = "baseharbor.app-new/v1"
+
+var ErrProjectDirectoryNotEmpty = errors.New("project directory is not empty")
 
 type ProjectResult struct {
 	SchemaVersion string                   `json:"schema_version"`
@@ -232,7 +235,7 @@ func ensureEmptyProjectRoot(root string) error {
 	entries, err := os.ReadDir(root)
 	if err == nil {
 		if len(entries) != 0 {
-			return fmt.Errorf("project directory %s is not empty", root)
+			return fmt.Errorf("%w: %s", ErrProjectDirectoryNotEmpty, root)
 		}
 		return nil
 	}

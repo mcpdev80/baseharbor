@@ -17,6 +17,12 @@ DEMO_REPORT_INPUTS = {
     'scripts/report.sh',
     'scripts/test_owned_runtime_diagnostics.py',
 }
+DEMO_ACCEPTANCE = 'scripts/acceptance.sh'
+DEMO_CLEANUP_GATES = tuple(
+    f'atomic/{runtime}/{name}'
+    for runtime in ('docker', 'podman')
+    for name in ('failure', 'full-destroy', 'team-authority')
+)
 PERSES_RUNTIME = 'native/docker/perses-runtime-smoke'
 HA_OBSERVABILITY = {'ha/docker/observability', 'ha/podman/observability'}
 
@@ -194,6 +200,46 @@ def reviewed_transitions(paths, from_ref, to_ref, routes, cwd=None):
     return matches
 
 
+def demo_terminal_cleanup_projection(source):
+    """Keep every byte except the status predicate for duplicate terminal cleanup."""
+    start = b'\n  skip_full_destroy_cleanup=0\n'
+    owner = b'\n    && [ "${last_gate_activity:-}" = "${last_executed_gate:-}" ] \\\n'
+    if source.count(start) != 1 or source.count(owner) != 1:
+        return None
+    before, remaining = source.split(start)
+    status, boundary, preserved = remaining.partition(owner)
+    # Only the existing status variables and a local Boolean assignment can
+    # vary here. Reject new commands, expansions or shell control constructs.
+    permitted = re.compile(
+        rb'(?:(?:  #[^\n]*\n)|(?: +(?:terminal_cleanup_eligible=[01]|fi)\n)|'
+        rb'(?: +(?:(?:if|elif) )?\[ (?:"\$status"|"\$\{gate_failure_seen:-0\}"|'
+        rb'"\$terminal_cleanup_eligible") -eq [01] \](?: && \[ "\$\{gate_failure_seen:-0\}" -eq [01] \])?'
+        rb'(?:; then| \\)?\n)|'
+        rb'(?: +&& \[ "\$\{last_executed_gate:-\}" = "full-destroy" \]; then\n))*'
+    )
+    if not boundary or not status or not permitted.fullmatch(status + b'\n'):
+        return None
+    old_failure_guard = (
+        b'    && [ "${last_executed_gate_status:-}" = "PASS" ] \\\n'
+        b'    && [ "${gate_failure_seen:-0}" -eq 0 ] \\\n'
+    )
+    preserved = preserved.replace(old_failure_guard, old_failure_guard.splitlines(keepends=True)[0], 1)
+    return before, preserved
+
+
+def demo_terminal_cleanup_route(paths, from_ref, to_ref, cwd):
+    if DEMO_ACCEPTANCE not in paths:
+        return {}
+    try:
+        old, new = (demo_terminal_cleanup_projection(git('show', f'{ref}:{DEMO_ACCEPTANCE}', cwd=cwd))
+                    for ref in (from_ref, to_ref))
+    except subprocess.CalledProcessError:
+        return {}
+    if old is not None and old == new:
+        return {DEMO_ACCEPTANCE: list(DEMO_CLEANUP_GATES)}
+    return {}
+
+
 def requires_demo_reporting(demo_paths):
     return bool(DEMO_REPORT_INPUTS.intersection(demo_paths))
 
@@ -229,6 +275,8 @@ def plan_release(inventory, tag, base_tag, demo_ref):
             demo_paths = changed_paths(old_demo, demo_ref, cwd=folder)
             demo_overrides = reviewed_transitions(
                 demo_paths, old_demo, demo_ref, impact.get('reviewed_demo_changes', {}), cwd=folder)
+            if DEMO_ACCEPTANCE not in demo_overrides:
+                demo_overrides.update(demo_terminal_cleanup_route(demo_paths, old_demo, demo_ref, folder))
     core_exclusions = reviewed_transitions(
         paths, base, 'HEAD', impact.get('reviewed_core_gate_exclusions', {}))
     gates = affected_gates(paths, demo_paths, inventory, tag, coverage, impact,

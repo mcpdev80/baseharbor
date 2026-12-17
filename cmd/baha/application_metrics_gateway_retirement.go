@@ -102,7 +102,16 @@ func retiredSharedMetricsGatewayRoutes(resolved resolvedApplication, provider bh
 					continue
 				}
 				if route != expected {
-					return nil, invalidProviderConsumerInventory(fmt.Errorf("metrics route differs from its canonical provider authority"))
+					runtimeTLS := filepath.Join(inventory.dir, "service-access", "runtime")
+					projected := expected
+					projected.TrustFile = filepath.Join(runtimeTLS, "ca.pem")
+					if route.ClientCertificate != "" || route.ClientKey != "" {
+						projected.ClientCertificate = filepath.Join(runtimeTLS, "client-cert.pem")
+						projected.ClientKey = filepath.Join(runtimeTLS, "client-key.pem")
+					}
+					if route != projected {
+						return nil, invalidProviderConsumerInventory(fmt.Errorf("metrics route differs from its canonical provider authority"))
+					}
 				}
 				found = true
 			}

@@ -14,7 +14,28 @@ import (
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
+	"golang.org/x/sync/errgroup"
 )
+
+// Reserve time in the verification sweep for other routes and retry a stalled upstream.
+const gatewayBrowserProbeTimeout = 4 * time.Second
+const gatewayBrowserProbeConcurrency = 4
+
+type gatewayAuthorityTransport struct {
+	http.RoundTripper
+}
+
+func (t gatewayAuthorityTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	response, err := t.RoundTripper.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode == http.StatusMisdirectedRequest {
+		response.Body.Close()
+		return nil, errors.New("HTTP 421: browser request reached the wrong upstream authority")
+	}
+	return response, nil
+}
 
 func VerifyHosts(ctx context.Context, target string, hosts []string) error {
 	wanted := map[string]struct{}{}
@@ -27,50 +48,72 @@ func VerifyHosts(ctx context.Context, target string, hosts []string) error {
 	if len(wanted) == 0 {
 		return nil
 	}
-	files, err := FilesFor(target)
+	current, roots, err := loadGatewayVerification(target)
 	if err != nil {
 		return err
-	}
-	current, err := loadState(files.State)
-	if err != nil {
-		return err
-	}
-	caPEM, err := os.ReadFile(files.CA)
-	if err != nil {
-		return err
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caPEM) {
-		return errors.New("development gateway CA contains no certificates")
 	}
 	seen := map[string]struct{}{}
-	var errs []error
+	var selected []Route
 	for _, route := range current.Routes {
 		if _, ok := wanted[route.Host]; !ok {
 			continue
 		}
 		seen[route.Host] = struct{}{}
-		allowed := relatedRedirectURLs(current.Routes, route, current.HostPort)
-
-		address := current.BindAddress
-		if address == "" {
-			address = "127.0.0.1"
-		}
-		if err := verifyRouteBound(ctx, roots, route, current.HostPort, address, allowed...); err != nil {
-			errs = append(errs, err)
-		}
-		if current.IPAccessAddress != "" && route.DirectIPPort > 0 {
-			if err := verifyDirectIPRoute(ctx, roots, current, route); err != nil {
-				errs = append(errs, err)
-			}
-		}
+		selected = append(selected, route)
 	}
+	errs := verifyGatewayRoutes(ctx, current, roots, selected)
 	for host := range wanted {
 		if _, ok := seen[host]; !ok {
 			errs = append(errs, fmt.Errorf("%s is not registered in the development gateway", host))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func loadGatewayVerification(target string) (state, *x509.CertPool, error) {
+	files, err := FilesFor(target)
+	if err != nil {
+		return state{}, nil, err
+	}
+	current, err := loadState(files.State)
+	if err != nil {
+		return state{}, nil, err
+	}
+	if len(current.Routes) == 0 {
+		return current, nil, nil
+	}
+	caPEM, err := os.ReadFile(files.CA)
+	if err != nil {
+		return state{}, nil, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caPEM) {
+		return state{}, nil, errors.New("development gateway CA contains no certificates")
+	}
+	return current, roots, nil
+}
+
+func verifyGatewayRoutes(ctx context.Context, current state, roots *x509.CertPool, selected []Route) []error {
+	address := current.BindAddress
+	if address == "" {
+		address = "127.0.0.1"
+	}
+	var workers errgroup.Group
+	workers.SetLimit(gatewayBrowserProbeConcurrency)
+	results := make([]error, len(selected))
+	for i, route := range selected {
+		workers.Go(func() error {
+			allowed := relatedRedirectURLs(current.Routes, route, current.HostPort)
+			canonical := verifyRouteBound(ctx, roots, route, current.HostPort, address, allowed...)
+			if current.IPAccessAddress != "" && route.DirectIPPort > 0 {
+				canonical = errors.Join(canonical, verifyDirectIPRoute(ctx, roots, current, route))
+			}
+			results[i] = canonical
+			return nil
+		})
+	}
+	_ = workers.Wait()
+	return results
 }
 
 func verifyDirectIPRoute(ctx context.Context, roots *x509.CertPool, current state, route Route) error {
@@ -91,7 +134,7 @@ func verifyDirectIPRoute(ctx context.Context, roots *x509.CertPool, current stat
 		},
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
+	client := &http.Client{Transport: gatewayAuthorityTransport{transport}, Timeout: gatewayBrowserProbeTimeout}
 	if err := serviceaccess.VerifyBrowserRouteWithAllowedAuthorities(ctx, client, directURL, allowed...); err != nil {
 		return routeVerificationFailure("management UI IP "+route.ManagementKey, err)
 	}
@@ -133,7 +176,7 @@ func verifyRouteBound(ctx context.Context, roots *x509.CertPool, route Route, ho
 		},
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
+	client := &http.Client{Transport: gatewayAuthorityTransport{transport}, Timeout: gatewayBrowserProbeTimeout}
 	if err := serviceaccess.VerifyBrowserRouteWithAllowedAuthorities(ctx, client, canonicalURL(route.Host, hostPort)+managementLandingPath(route), allowedURLs...); err != nil {
 		return routeVerificationFailure(route.Host, err)
 	}
@@ -153,13 +196,9 @@ func routeVerificationFailure(host string, err error) error {
 }
 
 func Verify(ctx context.Context, target string) error {
-	routes, err := Routes(target)
+	current, roots, err := loadGatewayVerification(target)
 	if err != nil {
 		return err
-	}
-	hosts := make([]string, 0, len(routes))
-	for _, route := range routes {
-		hosts = append(hosts, route.Host)
 	}
 
 	verifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -167,19 +206,22 @@ func Verify(ctx context.Context, target string) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 
-	var last error
+	pending := append([]Route(nil), current.Routes...)
 	for {
-		if err := VerifyHosts(verifyCtx, target, hosts); err == nil {
-			return nil
-		} else {
-			last = err
+		results := verifyGatewayRoutes(verifyCtx, current, roots, pending)
+		retry := pending[:0]
+		for i, result := range results {
+			if result != nil {
+				retry = append(retry, pending[i])
+			}
 		}
+		if len(retry) == 0 {
+			return nil
+		}
+		pending = retry
 		select {
 		case <-verifyCtx.Done():
-			if last != nil {
-				return last
-			}
-			return verifyCtx.Err()
+			return errors.Join(results...)
 		case <-ticker.C:
 		}
 	}

@@ -46,6 +46,30 @@ def diff(changes, broad=False):
             'changes': changes}
 
 
+
+class LocalStdioStartupScopeTests(unittest.TestCase):
+    def test_only_local_stdio_startup_body_qualifies(self):
+        path = 'cmd/baha/mcp.go'
+        before = (b'package main\n'
+                  b'func runMCPServer(ctx context.Context, store application.Store) error {\n'
+                  b'    return original(ctx)\n}\n'
+                  b'func newMCPServer(store application.Store) *mcp.Server {\n'
+                  b'    return registeredTools()\n}\n')
+        startup = before.replace(b'original(ctx)', b'withRequestAuthority(ctx)')
+        for candidate, expected in (
+                (startup, True),
+                (startup.replace(b'registeredTools()', b'changedRegistration()'), False),
+                (startup.replace(b'package main', b'package other'), False),
+                (startup.replace(b'func newMCPServer', b'func init() {}\nfunc newMCPServer'), False),
+                (startup.replace(b'func newMCPServer', b'func missingAnchor'), False)):
+            with self.subTest(candidate=candidate), patch.object(
+                    planner.subprocess, 'check_output', side_effect=[before, candidate]):
+                self.assertEqual(expected, planner.local_stdio_startup_only(
+                    diff(paths(path)), {path: 'modified'}, ROOT))
+        self.assertFalse(planner.local_stdio_startup_only(
+            diff(paths(path), broad=True), {path: 'modified'}, ROOT))
+
+
 def paths(*names):
     return [{'status': 'modified', 'path': path} for path in names]
 
@@ -2767,6 +2791,24 @@ class Core754ExecutionWithoutQualificationTests(unittest.TestCase):
 
 # OpenBao package-tests validation and fail-closed handling.
 class OpenBaoValidationTests(unittest.TestCase):
+    def test_application_scope_requires_protected_mapping_and_all_four_gates(self):
+        source = 'internal/openbao/application_scope.go'
+        test = planner.OPENBAO_APPLICATION_SCOPE_TEST
+        unrelated = 'internal/openbao/unreviewed_security_mutation.go'
+        gates = planner.OPENBAO_APPLICATION_SCOPE_GATES
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        changes = {source: 'modified', test: 'modified', unrelated: 'modified'}
+        present = set(changes)
+        decide = planner.trusted_openbao_application_scope_reasons
+        self.assertEqual({planner.OPENBAO_UNRESOLVED + p for p in (source, test)},
+                         decide(coverage, changes, present, gates))
+        self.assertFalse(decide({}, changes, present, gates))
+        self.assertFalse(decide(coverage, changes, present - {source}, gates))
+        self.assertFalse(decide(coverage, changes, present, gates - {'atomic/podman/backup-restore'}))
+        for status in ('added', 'deleted', 'renamed'):
+            with self.subTest(status=status):
+                self.assertFalse(decide(coverage, dict(changes, **{source: status}), present, gates))
+
     def test_openbao_package_tests_is_a_known_check(self):
         """openbao-package-tests must resolve to unresolved for any unreviewed path."""
         self.assertIn('internal/openbao', planner.__dict__.get('OPENBAO_CHECKS', [])[0]['owner'])
@@ -3098,6 +3140,8 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
                 integration = git('commit-tree', tree, '-p', base, '-p', head, '-m', 'integration')
                 return resolver.resolve_pr_diff(root, base, head, integration)
             def checks(value, repo='mcpdev80/baseharbor', branch='develop'):
+                if branch == 'release/v0.4.28.1':
+                    return planner.hotfix_scoped_product_checks(value, root, repo, branch)
                 return planner.openbao_retry_checks(value, root, repo, branch)
             with patch.object(planner, 'OPENBAO_RETRY_HEAD', reviewed):
                 value = actual(target, reviewed)
@@ -3108,11 +3152,16 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
                 self.assertIn('openbao-package-tests', [c['id'] for c in planned['required_validation_checks']])
                 self.assertIsNone(checks(value, repo='other/repo'))
                 self.assertIsNone(checks(value, branch='main'))
+                hotfix = 'release/v0.4.28.1'
+                self.assertEqual(planner.CODE_CHECKS + planner.OPENBAO_CHECKS,
+                                 checks(value, branch=hotfix))
+                self.assertIsNone(checks(value, branch='release/v0.4.28'))
                 for key, changed in (('integration_sha', None), ('merge_base_sha', 'f' * 40),
                                      ('changes', value['changes'][:1])):
                     forged = copy.deepcopy(value)
                     forged[key] = changed
                     self.assertIsNone(checks(forged))
+                    self.assertIsNone(checks(forged, branch=hotfix))
                 git('checkout', '-q', '--detach', target)
                 (root / 'accepted-target.md').write_text('accepted target\n')
                 git('add', '.')
@@ -3124,13 +3173,177 @@ class OpenBaoExactRetryRouteTests(unittest.TestCase):
                 self.assertIsNotNone(checks(actual(target, head)))
                 (root / 'internal/openbao/bootstrap.go').write_text('unreviewed followup\n')
                 git('commit', '-qam', 'unreviewed followup')
-                self.assertIsNone(checks(actual(target, git('rev-parse', 'HEAD'))))
+                followup = actual(target, git('rev-parse', 'HEAD'))
+                self.assertIsNone(checks(followup))
+                self.assertEqual(planner.CODE_CHECKS + planner.OPENBAO_CHECKS,
+                                 checks(followup, branch=hotfix))
+                (root / 'internal/openbao/other.go').write_text('outside approved scope\n')
+                git('add', '.')
+                git('commit', '-qm', 'out of scope')
+                self.assertIsNone(checks(actual(target, git('rev-parse', 'HEAD')), branch=hotfix))
 
 
 
 
 
 
+
+
+class HotfixPortEvidenceRouteTests(unittest.TestCase):
+    def test_scoped_product_checks_leave_renames_to_the_normal_classifier(self):
+        source = 'internal/repositoryinspect/compose_analysis.go'
+        changes = [{'status': 'renamed', 'old_path': source, 'new_path': source + '.old'}]
+        self.assertIsNone(planner.hotfix_scoped_product_checks(
+            diff(changes), ROOT, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+
+    def test_hotfix_port_evidence_keeps_package_consumer_and_docs_checks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git_init(root)
+            source = root / 'internal/repositoryinspect/compose_analysis.go'
+            source.parent.mkdir(parents=True)
+            source.write_text('base\n')
+            openbao = root / 'internal/openbao/bootstrap.go'
+            openbao.parent.mkdir()
+            openbao_test = openbao.with_name('bootstrap_test.go')
+            for path in (openbao, openbao_test):
+                path.write_text('base\n')
+            git_add_commit(root)
+            base = git_rev_parse(root, 'HEAD')
+            source.write_text('candidate\n')
+            subprocess.run(['git', '-C', str(root), 'commit', '-qam', 'port evidence'],
+                           check=True, capture_output=True)
+            head = git_rev_parse(root, 'HEAD')
+            integration = git_commit_tree(root, base, head)
+            spec = importlib.util.spec_from_file_location('port_diff', ROOT / 'pr-diff-base.py')
+            resolver = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(resolver)
+            source_diff = resolver.resolve_pr_diff(root, base, head, integration)
+            expected = planner.INSPECT_CHECKS + planner.CLI_PACKAGE_CHECKS + planner.DOC_CHECKS
+            self.assertEqual(expected, planner.hotfix_scoped_product_checks(
+                source_diff, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
+                source_diff, root, 'mcpdev80/baseharbor', 'develop'))
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
+                source_diff, root, 'other/repository', 'release/v0.4.28.1'))
+            forged = dict(source_diff, integration_sha='f' * 40)
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
+                forged, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+            for path in (openbao, openbao_test):
+                path.write_text('candidate\n')
+                subprocess.run(['git', '-C', str(root), 'commit', '-qam', f'edit {path.name}'],
+                               check=True, capture_output=True)
+                head = git_rev_parse(root, 'HEAD')
+                integration = git_commit_tree(root, base, head)
+                combined = resolver.resolve_pr_diff(root, base, head, integration)
+                checks = planner.hotfix_scoped_product_checks(
+                    combined, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1')
+                if path == openbao:
+                    self.assertIsNone(checks)
+                else:
+                    self.assertEqual(expected + planner.CODE_CHECKS + planner.OPENBAO_CHECKS, checks)
+            source.chmod(0o755)
+            subprocess.run(['git', '-C', str(root), 'commit', '-qam', 'changed file mode'],
+                           check=True, capture_output=True)
+            head = git_rev_parse(root, 'HEAD')
+            integration = git_commit_tree(root, base, head)
+            changed_mode = resolver.resolve_pr_diff(root, base, head, integration)
+            self.assertIsNone(planner.hotfix_scoped_product_checks(
+                changed_mode, root, 'mcpdev80/baseharbor', 'release/v0.4.28.1'))
+
+
+class HotfixMetadataRoutingTests(unittest.TestCase):
+    def test_initial_pin_uses_the_registered_release_and_rejects_unrelated_paths(self):
+        release = 'v0.4.28.1'
+        mapping = dict(MAP, release=release)
+        branch = f'release/{release}'
+        pin = {'path': f'docs/releases/{release}.demo-ref', 'status': 'added'}
+        metadata = {'path': 'scripts/pr-gate-coverage.json', 'status': 'modified'}
+        result = planner.targeted_plan(diff([pin, metadata]), REQ_CURRENT, mapping,
+                                       context_target_branch=branch)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        checks = {row['id']: row for row in result['required_validation_checks']}
+        self.assertEqual(release, checks['demo-source-pin-validation']['release'])
+        for changes, target in (([pin, metadata], 'develop'),
+                                ([pin, metadata, *paths('cmd/baha/main.go')], branch)):
+            result = planner.targeted_plan(diff(changes), REQ_CURRENT, mapping,
+                                           context_target_branch=target)
+            self.assertEqual('unresolved', result['coverage_status'], result)
+
+    def test_trusted_base_accepts_only_the_exact_label_only_hotfix_rollover(self):
+        temporary = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        repository = temporary / 'repository'
+        repository.mkdir()
+        git_init(repository)
+        policy = temporary / 'policy'
+        policy.mkdir()
+        for name in ('pr-diff-base.py', 'validate-pr-gate-coverage.py'):
+            shutil.copyfile(ROOT / name, policy / name)
+
+        scripts = repository / 'scripts'
+        scripts.mkdir()
+        mapping = dict(MAP, release='v0.4.28')
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        coverage['release'] = mapping['release']
+        (policy / 'pr-gate-coverage.json').write_text(json.dumps(coverage))
+        mapping_path = scripts / 'pr-gate-map-v1.json'
+        coverage_path = scripts / 'pr-gate-coverage.json'
+        mapping_path.write_text(json.dumps(mapping))
+        coverage_path.write_text(json.dumps(coverage))
+        git_add_commit(repository)
+        base = git_rev_parse(repository, 'HEAD')
+
+        release = 'v0.4.28.1'
+        branch = 'release/' + release
+        candidate_mapping = dict(mapping, release=release)
+        candidate_coverage = dict(coverage, release=release)
+        mapping_path.write_text(json.dumps(candidate_mapping))
+        coverage_path.write_text(json.dumps(candidate_coverage))
+        pin = repository / 'docs/releases/v0.4.28.1.demo-ref'
+        pin.parent.mkdir(parents=True)
+        pin.write_text('1' * 40 + '\n')
+
+        def resolve(branch_name, supplied=None):
+            subprocess.run(['git', '-C', str(repository), 'add', '.'], check=True)
+            subprocess.run(['git', '-C', str(repository), 'commit', '-qm', branch_name], check=True)
+            head = git_rev_parse(repository, 'HEAD')
+            integration = git_commit_tree(repository, base, head)
+            resolver_spec = importlib.util.spec_from_file_location('rollover_diff', ROOT / 'pr-diff-base.py')
+            resolver = importlib.util.module_from_spec(resolver_spec)
+            resolver_spec.loader.exec_module(resolver)
+            exact = resolver.resolve_pr_diff(repository, base, head, integration)
+            with patch.object(planner, 'ROOT', policy):
+                return planner.plan(exact, REQ_CURRENT, mapping, repository, 'mcpdev80/baseharbor',
+                                    branch_name, candidate_coverage=supplied or candidate_coverage)
+
+        result = resolve(branch)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual(release, result['release'])
+        self.assertEqual([], result['selected_gates'])
+        checks = {row['id']: row for row in result['required_validation_checks']}
+        self.assertEqual(release, checks['demo-source-pin-validation']['release'])
+
+        mapping_path.write_text(json.dumps(dict(candidate_mapping, policy='other')))
+        with self.assertRaisesRegex(ValueError, 'hotfix catalog rollover'):
+            resolve(branch)
+        mapping_path.write_text(json.dumps(candidate_mapping))
+        changed_coverage = copy.deepcopy(candidate_coverage)
+        changed_coverage['components'].pop()
+        coverage_path.write_text(json.dumps(changed_coverage))
+        with self.assertRaisesRegex(ValueError, 'hotfix catalog rollover'):
+            resolve(branch, changed_coverage)
+        coverage_path.write_text(json.dumps(candidate_coverage))
+        other = repository / 'cmd/baha/unrelated.go'
+        other.parent.mkdir(parents=True)
+        other.write_text('package main\n')
+        with self.assertRaisesRegex(ValueError, 'hotfix catalog rollover'):
+            resolve(branch)
+
+    def test_existing_pin_modifications_remain_standalone(self):
+        changed = paths('docs/releases/v0.4.28.demo-ref', 'docs/releases/index.md')
+        result = planner.targeted_plan(diff(changed), REQ_CURRENT, MAP,
+                                       context_target_branch='release/v0.4.28')
+        self.assertEqual('unresolved', result['coverage_status'], result)
 
 
 class PinsDataCanonicalExecutionTests(unittest.TestCase):
@@ -4323,6 +4536,25 @@ class ConcreteUnitTestExecutionTests(unittest.TestCase):
 
 
 class CurrentProductSeamRoutingTests(unittest.TestCase):
+    def test_operatorauth_lifecycle_preserves_independent_catalog_gates(self):
+        authorization = 'internal/operatorauth/authorization.go'
+        docker_lifecycle = 'atomic/docker/lifecycle'
+        podman_lifecycle = 'atomic/podman/lifecycle'
+        lifecycle = {docker_lifecycle, podman_lifecycle}
+        cases = (
+            ((), lifecycle),
+            (('internal/identityprovider/keycloak_files.go',),
+             lifecycle | {'atomic/docker/identity', 'atomic/podman/identity'}),
+            (('cmd/baha/env_wizard.go',), lifecycle | {
+                'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+            }),
+        )
+        for extra_paths, expected in cases:
+            with self.subTest(extra_paths=extra_paths):
+                result = planner.plan(diff(paths(authorization, *extra_paths)), REQ_CURRENT, MAP)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual(expected, set(result['selected_gates']))
+
     def test_openbao_manager_login_paths_resolve_package_tests(self):
         for name in ('internal/openbao/bootstrap_auth.go',
                      'internal/openbao/bootstrap_auth_test.go'):
@@ -4418,6 +4650,32 @@ class CLIErrorReferenceDocumentationRoutingTests(unittest.TestCase):
                          'mkdocs-de-strict', 'pages-candidate-build',
                          'source-contracts', 'cli-package-tests',
                          'cli-vet', 'cli-build'} <= check_ids)
+
+    def test_modified_environment_guides_keep_existing_docs_and_product_gates(self):
+        product = paths('cmd/baha/docker_engine.go', 'cmd/baha/docker_engine_podman_test.go')
+        baseline = planner.plan(diff(product), REQ_CURRENT, MAP)
+        result = planner.plan(diff(product + paths(
+            'docs/how-to/environments.md', 'docs/de/how-to/environments.md')), REQ_CURRENT, MAP)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'])
+        self.assertEqual(baseline['selected_gates'], result['selected_gates'])
+        self.assertTrue({'documentation-audit', 'mkdocs-en-strict',
+                         'mkdocs-de-strict', 'pages-candidate-build',
+                         'source-contracts', 'cli-package-tests',
+                         'cli-vet', 'cli-build'} <= {
+                             row['id'] for row in result['required_validation_checks']})
+
+    def test_environment_guide_allowance_rejects_neighboring_or_non_modified_paths(self):
+        for change in (
+                {'status': 'modified', 'path': 'docs/how-to/environments-extra.md'},
+                {'status': 'added', 'path': 'docs/how-to/environments.md'},
+                {'status': 'deleted', 'path': 'docs/de/how-to/environments.md'}):
+            with self.subTest(change=change):
+                result = planner.plan(diff(paths('cmd/baha/docker_engine.go') + [change]),
+                                      REQ_CURRENT, MAP)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(any(change['path'] in reason
+                                    for reason in result['unresolved_coverage']))
 
     def test_neighboring_or_added_error_doc_does_not_inherit_the_exact_allowance(self):
         for change in (

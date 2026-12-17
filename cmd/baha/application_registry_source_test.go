@@ -11,6 +11,36 @@ import (
 	"testing"
 )
 
+func TestExecArtifactRecognizesOnlyNativeMissingImage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test uses a shell fixture")
+	}
+	ref := "postgres:18-alpine"
+	for _, tc := range []struct {
+		name, engine, stderr string
+		missing              bool
+	}{
+		{name: "Docker absent", engine: "docker", stderr: "Error response from daemon: No such image: " + ref, missing: true},
+		{name: "Podman absent", engine: "podman", stderr: "Error: " + ref + ": image not known", missing: true},
+		{name: "other image", engine: "docker", stderr: "Error response from daemon: No such image: other:latest"},
+		{name: "permission error", engine: "docker", stderr: "permission denied: synthetic-diagnostic"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			path := filepath.Join(bin, tc.engine)
+			if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '%s\\n' \"$ARTIFACT_TEST_STDERR\" >&2\nexit 1\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("ARTIFACT_TEST_STDERR", tc.stderr)
+			_, err := execArtifact(context.Background(), tc.engine, "image", "inspect", "--format", "{{json .RepoDigests}}", ref)
+			if err == nil || errors.Is(err, errLocalArtifactMissing) != tc.missing || strings.Contains(err.Error(), tc.stderr) {
+				t.Fatalf("unexpected native error classification: %v", err)
+			}
+		})
+	}
+}
+
 // fakeExec records each invocation and returns queued outputs. It models the
 // native artifact tool (oras) that reuses the host credential helper / auth
 // file transparently: the caller only observes whether resolution succeeded,

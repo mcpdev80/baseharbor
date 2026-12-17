@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -55,14 +56,16 @@ func parseAppInspectArgs(args []string) (string, cliOutputFormat, bool, error) {
 	if err != nil {
 		return "", "", false, err
 	}
+	for _, arg := range filtered {
+		if strings.HasPrefix(arg, "-") {
+			return "", "", false, usageError("unknown option "+arg, "Run 'baha app setup inspect --help' for usage.")
+		}
+	}
 	root := "."
 	if len(filtered) > 1 {
 		return "", "", false, usageError("baha app setup inspect accepts at most one PATH", "Example: baha app setup inspect . --verbose")
 	}
 	if len(filtered) == 1 {
-		if strings.HasPrefix(filtered[0], "-") {
-			return "", "", false, usageError("unknown option "+filtered[0], "Run 'baha app setup inspect --help' for usage.")
-		}
 		root = filtered[0]
 	}
 	return root, format, verbose, nil
@@ -113,6 +116,14 @@ func printRepositoryInspection(out io.Writer, result repositoryinspect.Result, v
 					}
 				}
 			}
+		}
+	}
+	if result.WorkloadSourceResolution.State == repositoryinspect.WorkloadSourceResolutionAmbiguous {
+		fmt.Fprintln(out, "From the local repository root, choose one source:")
+		for _, candidate := range result.WorkloadSourceCandidates {
+			// Use a single POSIX shell argument even for paths containing quotes.
+			source := string(candidate.Kind) + ":" + candidate.Path
+			fmt.Fprintf(out, "  baha app setup init --workload-source '%s'\n", strings.ReplaceAll(source, "'", "'\"'\"'"))
 		}
 	}
 	if result.WorkloadEvidence != nil && len(result.WorkloadEvidence.Components) > 0 {
@@ -167,10 +178,14 @@ func printRepositoryInspection(out io.Writer, result repositoryinspect.Result, v
 	if len(result.Ports) > 0 {
 		fmt.Fprintln(out, "\nPublished ports:")
 		for _, port := range result.Ports {
+			note := ""
+			if port.Unresolved {
+				note = " [unresolved Compose interpolation]"
+			}
 			if port.Service != "" {
-				fmt.Fprintf(out, "  - %s: %s (%s)\n", port.Service, port.Value, port.Path)
+				fmt.Fprintf(out, "  - %s: %s (%s)%s\n", port.Service, port.Value, port.Path, note)
 			} else {
-				fmt.Fprintf(out, "  - %s (%s)\n", port.Value, port.Path)
+				fmt.Fprintf(out, "  - %s (%s)%s\n", port.Value, port.Path, note)
 			}
 		}
 	}
@@ -189,6 +204,9 @@ func printInspectionSummary(out io.Writer, result repositoryinspect.Result) {
 	}
 	fmt.Fprintln(out, "\nCapabilities:")
 	for _, finding := range result.Findings {
+		if inspectionDefaultAlias(finding, result) {
+			continue
+		}
 		label := inspectionFindingLabel(finding)
 		detail := string(finding.Confidence)
 		if finding.Protocol != "" {
@@ -206,6 +224,40 @@ func printInspectionSummary(out io.Writer, result repositoryinspect.Result) {
 		}
 		fmt.Fprintf(out, "  %-18s %s\n", label, detail)
 	}
+}
+
+// Keep the observed name in the plain summary when the manifest's default
+// already reconciles to one detected instance. The raw findings retain both.
+func inspectionDefaultAlias(finding repositoryinspect.Finding, result repositoryinspect.Result) bool {
+	if finding.Name != "default" || len(finding.Evidence) == 0 {
+		return false
+	}
+	for _, evidence := range finding.Evidence {
+		if evidence.Kind != repositoryinspect.EvidenceManifest {
+			return false
+		}
+	}
+	for _, item := range result.Reconciliation {
+		if item.State != repositoryinspect.ReconciliationSatisfied || item.Confidence != repositoryinspect.ConfidenceDetected ||
+			item.Capability != finding.Capability || item.Name != finding.Name || item.Direction != finding.Direction {
+			continue
+		}
+		detected := 0
+		for _, candidate := range result.Findings {
+			if candidate.Capability != item.Capability || candidate.Name == "" || candidate.Name == finding.Name ||
+				candidate.Confidence != repositoryinspect.ConfidenceDetected {
+				continue
+			}
+			for _, evidence := range candidate.Evidence {
+				if slices.Contains(item.Evidence, evidence) {
+					detected++
+					break
+				}
+			}
+		}
+		return detected == 1
+	}
+	return false
 }
 
 func inspectionFindingLabel(finding repositoryinspect.Finding) string {

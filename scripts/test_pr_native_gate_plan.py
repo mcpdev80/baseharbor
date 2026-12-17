@@ -20,6 +20,65 @@ coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
 
 
 class NativeGatePlanTests(unittest.TestCase):
+    def test_registered_hotfix_can_roll_over_an_unchanged_catalog(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        release = 'v0.4.28.1'
+        branch = f'release/{release}'
+        paths = ['scripts/pr-gate-coverage.json', 'scripts/pr-gate-map-v1.json']
+        published_catalog = dict(coverage, release='v0.4.28')
+        candidate = dict(published_catalog, release=release)
+        self.assertEqual({'include': []}, planner.plan_native_impact(
+            paths, published_catalog, requirements, candidate, trusted_release=release,
+            target_branch=branch))
+        modified = copy.deepcopy(candidate)
+        modified['components'].pop()
+        for changes, incoming, target in (
+                (paths, modified, branch),
+                (paths, candidate, 'develop'),
+                ([*paths, 'cmd/baha/main.go'], candidate, branch)):
+            with self.subTest(paths=changes, target=target):
+                with self.assertRaisesRegex(ValueError, 'invalid candidate coverage'):
+                    planner.plan_native_impact(changes, published_catalog, requirements, incoming,
+                                               trusted_release=release, target_branch=target)
+
+    def test_equivalent_onboarding_and_capability_tests_execute_once_per_runtime(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        paths = ['cmd/baha/runtime_integration_test_support_test.go',
+                 'cmd/baha/workstation_onboarding_remote_native_test.go']
+        baseline = planner.resolve_matrix(paths, coverage)['include']
+        self.assertEqual(8, len(baseline))
+        matrix = planner.plan_native_impact(paths, coverage, requirements)['include']
+        expected = set()
+        for runtime, name in (('docker', 'onboarding'), ('podman', 'workstation-onboarding')):
+            data = f'native/{runtime}/data-capabilities'
+            expected.update({f'native/{runtime}/{name}', f'native/{runtime}/coreless-lifecycle', data})
+            selected = next(row for row in matrix if row['id'] == data)
+            self.assertIs(selected['core_capability_tests_also_selected'], True)
+        self.assertEqual(expected, {row['id'] for row in matrix})
+
+    def test_guided_and_data_gates_keep_their_full_standalone_recipes(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        paths = ['cmd/baha/app_init_wizard_test.go']
+        self.assertEqual(planner.resolve_matrix(paths, coverage),
+                         planner.plan_native_impact(paths, coverage, requirements))
+
+    def test_atomic_service_stop_delegation_requires_its_exact_follow_up_paths(self):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        paths = ['internal/runtime/service_stop_test.go']
+        expected = {'include': [{'id': 'native/podman/service-stop', 'runtime': 'podman'}]}
+        self.assertEqual(expected, planner.plan_native_impact(paths, coverage, requirements))
+        self.assertEqual(expected, planner.plan_native_impact(
+            paths, coverage, requirements, trusted_runtime_gates={'atomic/docker/lifecycle'}))
+        lifecycle = {'atomic/podman/lifecycle'}
+        self.assertEqual({'include': []}, planner.plan_native_impact(
+            paths, coverage, requirements, trusted_runtime_gates=lifecycle))
+        self.assertEqual(expected, planner.plan_native_impact(
+            ['cmd/baha/control_plane_stop_native_test.go'], coverage, requirements,
+            trusted_runtime_gates=lifecycle))
+        runtime = (ROOT.parent / '.github/workflows/pre-release-runtime-suite.yml').read_text()
+        self.assertIn("run_native_test ./internal/runtime TestSelectedStopAcceptsPinnedContainerName",
+                      runtime)
+
     def test_workflow_loads_trusted_catalog_and_requirements_with_the_planner(self):
         workflow = (ROOT.parent / '.github/workflows/ci.yml').read_text()
         native_job = workflow.split('  pr_native_impact:', 1)[1].split(

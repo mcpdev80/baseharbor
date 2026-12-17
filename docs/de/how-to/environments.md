@@ -4,11 +4,13 @@ Die Umgebung steuert Policy, Placement und geschützten Deployment-Zustand. Sie 
 
 ## Die ausgewählte Umgebung prüfen
 
-`baha env show` löst die dauerhafte Identität der ausgewählten Umgebung auf und gibt sie aus. Der Befehl liest die ausgewählte Umgebung (aus `BASEHARBOR_ENVIRONMENT`) und nimmt kein Positionsargument an:
+`baha env show` zeigt den Namen der Umgebung, ihre stabile ID und das
+ausgewählte Target an. Gib einen Namen an oder setze `BASEHARBOR_ENVIRONMENT`.
+Skripte erhalten mit `-o json` das JSON-Dokument im Format v1.
 
 ```bash
-baha env show
-baha env show -o json
+baha env show dev
+baha env show dev -o json
 ```
 
 ## Entwicklung vor dem Start prüfen

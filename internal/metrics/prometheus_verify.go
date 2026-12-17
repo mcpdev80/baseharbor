@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func reloadConfig(ctx context.Context, client *http.Client, endpoint string) error {
@@ -309,6 +311,38 @@ func isDevelopmentEnvironment(environment string) bool {
 	}
 }
 
+// DevelopmentBrowserTLS delegates only the transport credential. Prometheus
+// still authenticates every browser request with its native Basic Auth.
+func DevelopmentBrowserTLS(m application.Manifest, files ProviderFiles, scope capability.ProviderScope) (serviceaccess.TLSMaterial, error) {
+	var registrations []sourceRegistration
+	if scope == capability.ScopeShared {
+		var err error
+		registrations, err = readRegistrations(files.Registrations)
+		if err != nil {
+			return serviceaccess.TLSMaterial{}, fmt.Errorf("read Prometheus browser route registrations: %w", err)
+		}
+	}
+	if !m.Services.ObservabilityManagementUI || prometheusAccessEnvironment(m, registrations) != "dev" {
+		return serviceaccess.TLSMaterial{}, errors.New("Prometheus browser client identity requires a development-only management UI")
+	}
+	values, err := readPrometheusEnvironment(files.Env)
+	if err != nil {
+		return serviceaccess.TLSMaterial{}, err
+	}
+	webConfig, err := os.ReadFile(files.WebConfig)
+	if err != nil {
+		return serviceaccess.TLSMaterial{}, err
+	}
+	var nativeAuth struct {
+		Users map[string]string `yaml:"basic_auth_users"`
+	}
+	user := strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_USER"])
+	if err := yaml.Unmarshal(webConfig, &nativeAuth); err != nil || user == "" || nativeAuth.Users[user] == "" {
+		return serviceaccess.TLSMaterial{}, errors.New("Prometheus browser route requires native management authentication")
+	}
+	return serviceaccess.GatewayReaderTLSMaterial(filepath.Join(files.Dir, "service-access"), "prometheus", false)
+}
+
 func prometheusAccessSpec() serviceaccess.HTTPGatewaySpec {
 	return serviceaccess.HTTPGatewaySpec{
 		ServiceName:      "prometheus-access",
@@ -340,15 +374,20 @@ func providerHTTPClient(m application.Manifest, files ProviderFiles) (*http.Clie
 			}
 		}
 		if values["BASEHARBOR_PROMETHEUS_UI_USER"] != "" && values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"] != "" {
-			client, err := serviceaccess.NewHTTPClientWithBasicAuth(
-				material,
-				values["BASEHARBOR_PROMETHEUS_UI_USER"],
-				values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"],
-			)
+			username := strings.TrimSpace(values["BASEHARBOR_PROMETHEUS_UI_USER"])
+			if username == "" {
+				return nil, errors.New("Prometheus management authentication requires a username")
+			}
+			requireClient := policy.AuthenticationRequired && policy.Authentication == serviceaccess.AuthenticationMTLS
+			client, err := serviceaccess.NewHTTPClient(material, requireClient)
 			if err != nil {
 				return nil, err
 			}
-			return withPrometheusHostHeader(client, policy.ServerName), nil
+			client.Transport = prometheusHostHeaderTransport{
+				base: client.Transport, host: policy.ServerName,
+				username: username, password: values["BASEHARBOR_PROMETHEUS_UI_PASSWORD"],
+			}
+			return client, nil
 		}
 	}
 	client, err := serviceaccess.NewHTTPClientForPolicy(material, policy)
@@ -359,13 +398,18 @@ func providerHTTPClient(m application.Manifest, files ProviderFiles) (*http.Clie
 }
 
 type prometheusHostHeaderTransport struct {
-	base http.RoundTripper
-	host string
+	base     http.RoundTripper
+	host     string
+	username string
+	password string
 }
 
 func (t prometheusHostHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
 	clone.Host = t.host
+	if t.username != "" {
+		clone.SetBasicAuth(t.username, t.password)
+	}
 	return t.base.RoundTrip(clone)
 }
 

@@ -18,6 +18,7 @@ import (
 	logsprovider "github.com/mcpdev80/baseharbor/internal/logs"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/provideroperation"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
@@ -79,6 +80,10 @@ func appApplyCommand(store application.Store) *cli.Command {
 				return err
 			}
 			ctx = withAssumeYes(ctx, options.Yes)
+			interactive, ok := operatorauth.InteractiveFromContext(ctx)
+			if options.Yes || noInput(ctx) || !ok || !readerIsTerminal(interactive.In) {
+				ctx = operatorauth.WithInteractive(ctx, nil, nil, nil)
+			}
 			ctx = withMemoryPreflightOverride(ctx, options.SkipMemoryPreflight)
 			ctx = withCandidateConsentDigest(ctx, confirm)
 			selector := upNameArgs(options.Name)

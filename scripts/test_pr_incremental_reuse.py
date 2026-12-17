@@ -1,9 +1,11 @@
 """Focused regression tests for ephemeral, fail-closed PR check reuse."""
 from datetime import datetime, timedelta, timezone
 import importlib.util
+import json
 from pathlib import Path
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -35,6 +37,30 @@ class EphemeralReuseTests(unittest.TestCase):
         return reuse.filter_selected(
             self.checks, self.runtime, self.jobs, paths, previous_run=1234,
             demo_matches=demo, dependencies=dependencies or {})
+
+    def test_fallback_keeps_the_trusted_demo_source_pin_release(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = root / 'plan.json'
+            plan.write_text(json.dumps({'required_validation_checks': [
+                {'id': 'demo-source-pin-validation', 'release': 'v0.4.28.1'},
+                {'id': 'documentation-audit'},
+            ]}))
+            runtime = root / 'runtime.json'
+            runtime.write_text(json.dumps(self.runtime))
+            output = root / 'output'
+            args = ['reuse', '--repo', 'owner/repo', '--branch', 'hotfix',
+                    '--head', 'a' * 40, '--integration', 'b' * 40, '--run-id', '1',
+                    '--pr-number', '2', '--token', '', '--demo-ref', '',
+                    '--plan', str(plan), '--runtime-matrix', str(runtime), '--output', str(output)]
+            with mock.patch.object(sys, 'argv', args), mock.patch.object(
+                    reuse, 'request_json', side_effect=OSError('no earlier run evidence')):
+                reuse.main()
+            row = next(line for line in output.read_text().splitlines() if line.startswith('matrix='))
+            self.assertEqual({'include': [
+                {'check': 'demo-source-pin-validation', 'release': 'v0.4.28.1'},
+                {'check': 'documentation-audit'},
+            ]}, json.loads(row.removeprefix('matrix=')))
 
     def test_full_fallback_runtime_matrix_is_valid_github_strategy(self):
         source_plan = {
@@ -249,6 +275,32 @@ class RefreshContractTests(unittest.TestCase):
                 self.assertEqual("", reuse.reusable_unit_run(
                     [{"id": "cli-package-tests"}], [], paths,
                     {"id": 42, "conclusion": "success"}))
+
+    def test_partial_failure_refresh_reuses_only_unambiguous_successes(self):
+        new = self.refresh([("docs/guide.md", "new guide")])
+        previous = {"id": 42, "status": "completed", "conclusion": "failure"}
+        paths = reuse.qualified_completed_refresh(
+            previous, self.old, new, new["head_sha"], new["integration_sha"])
+        self.assertEqual(["docs/guide.md"], paths)
+        matrix = {"include": [{"check": name} for name in
+                             ("go-build", "go-vet", "cli-package-tests", "cli-gofmt")]}
+        jobs = [job("PR · Validation · go-build"),
+                job("PR · Validation · go-vet"),
+                job("PR · Validation · go-vet", "failure"),
+                job("PR · Validation · cli-package-tests", "failure")]
+        result = reuse.filter_selected(
+            matrix, {"include": []}, jobs, paths, previous_run=42,
+            demo_matches=False, dependencies={})
+        self.assertEqual(["go-build"], result["reused_checks"])
+        self.assertEqual({"go-vet", "cli-package-tests", "cli-gofmt"},
+                         {row["check"] for row in result["matrix"]["include"]})
+        for status, conclusion in (("completed", "cancelled"), ("in_progress", None)):
+            self.assertIsNone(reuse.qualified_completed_refresh(
+                {**previous, "status": status, "conclusion": conclusion},
+                self.old, new, new["head_sha"], new["integration_sha"]))
+        overlap = self.refresh([("internal/feature/source.go", "upstream")])
+        self.assertIsNone(reuse.qualified_completed_refresh(
+            previous, self.old, overlap, overlap["head_sha"], overlap["integration_sha"]))
 
     def test_metadata_only_update_keeps_entire_integration_tree(self):
         new = self.refresh()

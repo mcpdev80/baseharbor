@@ -22,13 +22,18 @@ class V0427GateCatalogTests(unittest.TestCase):
         self.inventory = json.loads(REQUIREMENTS.read_text())
         self.mapping = json.loads(MAPPING.read_text())
 
-    def test_v0428_is_registered_as_candidate_release(self):
+    def test_hotfix_inherits_the_v0428_check_inventory(self):
         coverage = json.loads(COVERAGE.read_text())
-        self.assertEqual('v0.4.28', self.mapping['release'])
+        self.assertEqual('v0.4.28.1', self.mapping['release'])
         self.assertEqual(self.mapping['release'], coverage['release'])
-        self.assertIn('v0.4.28', self.inventory['releases'])
+        self.assertIn(self.mapping['release'], self.inventory['releases'])
         self.assertEqual('v0.4.27',
                          self.inventory['inherit_affected_gate_coverage']['v0.4.28'])
+        self.assertEqual('v0.4.28',
+                         self.inventory['inherit_affected_gate_coverage']['v0.4.28.1'])
+        planner = load('pre-release-check-plan')
+        self.assertEqual(planner.available_gates(self.inventory, 'v0.4.28'),
+                         planner.available_gates(self.inventory, 'v0.4.28.1'))
         self.assertEqual('baseharbor.pr-gate-map/v1', self.mapping['schema'])
 
     def test_v0427_requires_every_active_scope_gate(self):
@@ -125,7 +130,7 @@ class PrGateRolloverRegression(unittest.TestCase):
             ],
         )
         result = self._plan(diff)
-        self.assertEqual('v0.4.28', result['release'])
+        self.assertEqual(self.mapping['release'], result['release'])
         self.assertEqual('resolved', result['coverage_status'])
         ids = {row['id'] for row in result['required_validation_checks']}
         self.assertIn('openbao-package-tests', ids)
@@ -137,7 +142,7 @@ class PrGateRolloverRegression(unittest.TestCase):
             [{'path': 'internal/identityprovider/keycloak_files.go', 'status': 'modified'}],
         )
         result = self._plan(diff)
-        self.assertEqual('v0.4.28', result['release'])
+        self.assertEqual(self.mapping['release'], result['release'])
         self.assertIn('identity-provider-package-tests',
                       {row['id'] for row in result['required_validation_checks']})
 

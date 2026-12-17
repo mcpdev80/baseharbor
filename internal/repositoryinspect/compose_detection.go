@@ -194,9 +194,6 @@ func detectComposeServices(data []byte) ([]composeService, error) {
 		item.Volumes = composeReferenceValues(definition["volumes"])
 		if raw, ok := definition["ports"]; ok {
 			item.Ports = composePortValues(raw)
-			for i, port := range item.Ports {
-				item.Ports[i] = resolveComposeDeterministicDefaults(port)
-			}
 			item.HasPorts = len(item.Ports) > 0
 		}
 		if raw, ok := definition["healthcheck"]; ok && raw != nil {

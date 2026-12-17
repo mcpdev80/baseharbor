@@ -4,11 +4,13 @@ An environment selects policy, placement and protected deployment state. It does
 
 ## Inspect the selected environment
 
-`baha env show` resolves and reports the durable identity of the selected environment. It reads the selected environment (from `BASEHARBOR_ENVIRONMENT`) and does not accept a positional argument:
+`baha env show` displays the environment name, its stable ID and the selected
+Target. Pass a name or set `BASEHARBOR_ENVIRONMENT`. Scripts can request the
+v1 JSON document with `-o json`.
 
 ```bash
-baha env show
-baha env show -o json
+baha env show dev
+baha env show dev -o json
 ```
 
 ## Inspect development before starting it

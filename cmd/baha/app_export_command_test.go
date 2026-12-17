@@ -314,10 +314,8 @@ func TestAppExportManagedSecretWithoutOperatorFailsClosed(t *testing.T) {
 
 	// (1) Fail-closed operator-auth denial is the reason. The production path
 	// fails at the managed-environment operator-auth boundary (resolved during
-	// application resolution, before any secret value is read or written) with
-	// a usage error whose message text is fixed in the product; assert that
-	// exact text so the test cannot pass for an unrelated error.
-	if !strings.Contains(err.Error(), "operator authentication needs interactive setup but input is not a terminal") {
+	// application resolution, before any secret value is read or written).
+	if !errors.Is(err, operatorauth.ErrConfigurationRequired) {
 		t.Fatalf("expected the fixed operator-authentication denial as the failure reason; got: %v", err)
 	}
 

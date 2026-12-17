@@ -613,6 +613,10 @@ func (e *applicationApplyExecution) addDevelopmentManagementRoutes(_ context.Con
 	if err != nil {
 		return err
 	}
+	browserTLS, err := metrics.DevelopmentBrowserTLS(e.manifest, files, placement.Scope)
+	if err != nil {
+		return fmt.Errorf("prepare Prometheus browser route: %w", err)
+	}
 	service := "prometheus-access"
 	host, err := devaccess.SharedHost(plan.target, "prometheus")
 	owner := "shared/prometheus"
@@ -630,10 +634,12 @@ func (e *applicationApplyExecution) addDevelopmentManagementRoutes(_ context.Con
 		Owner: owner,
 		Routes: []devgateway.Route{{
 			Key: key, Host: host, ManagementKey: "metrics",
-			Upstream:   "https://" + service + ":9090",
-			Network:    metrics.PublishNetworkName(placement.Project),
-			TrustFile:  filepath.Join(files.Dir, "service-access", "pki", "ca.pem"),
-			ServerName: "prometheus",
+			Upstream:          "https://" + service + ":9090",
+			Network:           metrics.PublishNetworkName(placement.Project),
+			TrustFile:         browserTLS.CA,
+			ServerName:        browserTLS.ServerName,
+			ClientCertificate: browserTLS.ClientCertificate,
+			ClientKey:         browserTLS.ClientKey,
 		}},
 	})
 	return nil

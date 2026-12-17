@@ -46,6 +46,11 @@ class ReleaseCheckPlanTests(unittest.TestCase):
             ['CHANGELOG.md', 'docs/releases/v0.4.28.md'], [], self.inventory,
             'v0.4.28', coverage, impact))
 
+    def test_local_artifact_resolution_keeps_both_runtime_lifecycle_gates(self):
+        self.assertEqual(
+            ['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+            self.affected(['cmd/baha/application_artifact_resolution.go']))
+
     def test_browser_and_ha_follow_concrete_inputs(self):
         self.assertNotIn('integration/static/browser-terminal',
                          self.affected(['internal/application/perses_management_ui.go']))
@@ -71,6 +76,12 @@ class ReleaseCheckPlanTests(unittest.TestCase):
                 self.assertEqual(ha, set(self.affected([path])) & ha)
         self.assertEqual(set(), set(self.affected(
             ['internal/telemetry/otlp_interaction_trace.go'])) & ha)
+
+    def test_keycloak_management_network_selects_both_identity_topologies(self):
+        self.assertEqual({
+            'atomic/docker/identity', 'atomic/podman/identity',
+            'ha/docker/identity', 'ha/podman/identity',
+        }, set(self.affected(['internal/identityprovider/keycloak_files.go'])))
 
     def test_perses_smoke_replacement_uses_its_declared_native_source(self):
         sources = ['internal/application/perses_runtime.go',
@@ -135,6 +146,51 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'precise routing'):
             self.affected(['cmd/baha/unmapped_release_mutation.go'])
 
+    def test_hotfix_routes_the_affected_cli_and_managed_owner_surfaces(self):
+        both = ('docker', 'podman')
+        bootstrap = {f'integration/{runtime}/core-bootstrap' for runtime in both}
+        lifecycle = {f'atomic/{runtime}/lifecycle' for runtime in both}
+        policy = {f'atomic/{runtime}/policy' for runtime in both}
+        guided = {f'atomic/{runtime}/guided' for runtime in both}
+        recovery = {f'atomic/{runtime}/control-plane-recovery' for runtime in both}
+        authority = {f'atomic/{runtime}/team-authority' for runtime in both}
+        routes = {
+            'cmd/baha/openbao_operations.go': bootstrap | recovery,
+            'cmd/baha/operator_membership_provider.go': bootstrap | lifecycle | policy,
+            'cmd/baha/operator_tenant_bootstrap.go': bootstrap | lifecycle | policy,
+            'internal/operatorauth/login.go': bootstrap | lifecycle | policy,
+            'internal/operatorauth/session.go': bootstrap | guided | lifecycle | policy | authority,
+            'internal/operatorauth/trust.go': bootstrap | guided | lifecycle | policy | authority,
+            'cmd/baha/stack_operations.go': guided,
+        }
+        for path, gates in routes.items():
+            with self.subTest(path=path):
+                self.assertEqual(gates, set(self.affected([path])))
+
+        fixture = 'tests/policy/reference-managed-owner.py'
+        fixture_gates = guided | lifecycle | policy | {'atomic/static/config-matrix'}
+        self.assertEqual(fixture_gates, set(self.affected(demo_paths=[fixture])))
+        shared = 'tests/lib.sh'
+        git_blobs = [b'a8037bcb5e37a6dcfeff98e39eabd431d8098cbd',
+                     b'a6314ab61ffc94b72b573a3e912b236d27f34c82']
+        with patch.object(plan, 'git', side_effect=git_blobs):
+            overrides = plan.reviewed_transitions(
+                [shared], 'v0.4.28', 'head', self.impact['reviewed_demo_changes'])
+        self.assertEqual(fixture_gates | bootstrap, set(self.affected(
+            demo_paths=[shared, fixture], demo_overrides=overrides)))
+        with patch.object(plan, 'git', side_effect=(
+            git_blobs[0], b'03af36b8e736f38b08a0fa86172ba20bba363493'
+        )):
+            overrides = plan.reviewed_transitions(
+                [shared], 'v0.4.28', 'head', self.impact['reviewed_demo_changes'])
+        self.assertEqual(fixture_gates | bootstrap, set(self.affected(
+            demo_paths=[shared, fixture], demo_overrides=overrides)))
+        with patch.object(plan, 'git', side_effect=[git_blobs[0], b'unreviewed']):
+            overrides = plan.reviewed_transitions(
+                [shared], 'v0.4.28', 'head', self.impact['reviewed_demo_changes'])
+        with self.assertRaisesRegex(ValueError, 'Demo:tests/lib.sh'):
+            self.affected(demo_paths=[shared, fixture], demo_overrides=overrides)
+
     def test_actionlint_config_requires_workflow_ci(self):
         self.assertTrue(plan.requires_workflow_ci(['.github/actionlint.yaml']))
         self.assertFalse(plan.requires_workflow_ci(['docs/releases/v0.4.28.md']))
@@ -180,7 +236,7 @@ class ReleaseCheckPlanTests(unittest.TestCase):
 
     def test_reviewed_demo_reporting_transition_does_not_select_runtime(self):
         path = 'tests/lib.sh'
-        route = self.impact['reviewed_demo_changes'][path]
+        route = self.impact['reviewed_demo_changes'][path][0]
         with patch.object(plan, 'git', side_effect=[route['from_blob'].encode(), route['to_blob'].encode()]):
             overrides = plan.reviewed_transitions(
                 [path], 'old', 'new', self.impact['reviewed_demo_changes'])
@@ -217,8 +273,13 @@ class ReleaseCheckPlanTests(unittest.TestCase):
                     for unreviewed in ((b'other-base', current), (previous, b'other-candidate')):
                         with patch.object(plan, 'git', side_effect=unreviewed):
                             overrides = plan.reviewed_transitions([path], 'old', 'new', reviewed)
-                        with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
-                            self.affected(demo_paths=[path], demo_overrides=overrides)
+                        if path in (diagnostics, fixture):
+                            self.assertEqual(gates, self.affected(demo_paths=[path], demo_overrides=overrides))
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
+                                self.affected(demo_paths=[path], demo_overrides=overrides)
+
+        self.assertEqual(gates, self.affected(demo_paths=[diagnostics]))
 
         historical = reviewed[wrapper][0]
         blobs = [historical['from_blob'].encode(), historical['to_blob'].encode()]
@@ -228,6 +289,45 @@ class ReleaseCheckPlanTests(unittest.TestCase):
         with patch.object(plan, 'git', side_effect=blobs):
             with self.assertRaisesRegex(ValueError, 'ambiguous reviewed transition'):
                 plan.reviewed_transitions([wrapper], 'old', 'new', {wrapper: [historical, historical]})
+
+    def test_demo_terminal_cleanup_status_routes_without_blob_bindings(self):
+        path = 'scripts/acceptance.sh'
+        original = b'''cleanup() {
+  skip_full_destroy_cleanup=0
+  if [ "$status" -eq 0 ] \\
+    && [ "${last_gate_activity:-}" = "${last_executed_gate:-}" ] \\
+    && [ "${last_executed_gate_status:-}" = "PASS" ] \\
+    && [ "${gate_failure_seen:-0}" -eq 0 ] \\
+    && [ ! -e "$state_root" ]; then
+    skip_full_destroy_cleanup=1
+  fi
+}
+trap cleanup EXIT
+'''
+        status = b'''  terminal_cleanup_eligible=0
+  if [ "$status" -eq 0 ] && [ "${gate_failure_seen:-0}" -eq 0 ]; then
+    terminal_cleanup_eligible=1
+  elif [ "$status" -eq 1 ] && [ "${gate_failure_seen:-0}" -eq 1 ] \\
+    && [ "${last_executed_gate:-}" = "full-destroy" ]; then
+    terminal_cleanup_eligible=1
+  fi
+  if [ "$terminal_cleanup_eligible" -eq 1 ] \\
+'''
+        candidate = original.replace(b'  if [ "$status" -eq 0 ] \\\n', status).replace(
+            b'    && [ "${gate_failure_seen:-0}" -eq 0 ] \\\n', b'')
+        with patch.object(plan, 'git', side_effect=[original, candidate]):
+            overrides = plan.demo_terminal_cleanup_route([path], 'old', 'new', None)
+        self.assertEqual(set(plan.DEMO_CLEANUP_GATES), set(self.affected(demo_paths=[path], demo_overrides=overrides)))
+        for unsafe in (
+            candidate.replace(b'&& [ ! -e "$state_root" ]', b'&& [ true ]'),
+            candidate.replace(b'terminal_cleanup_eligible=0', b'source other-script'),
+            candidate + b'echo later-change\n',
+        ):
+            with self.subTest(unsafe=unsafe), patch.object(plan, 'git', side_effect=[original, unsafe]):
+                overrides = plan.demo_terminal_cleanup_route([path], 'old', 'new', None)
+                self.assertEqual({}, overrides)
+                with self.assertRaisesRegex(ValueError, 'release impact needs precise routing'):
+                    self.affected(demo_paths=[path], demo_overrides=overrides)
 
     def test_ci_sources_do_not_select_duplicate_runtime_gate(self):
         self.assertNotIn('atomic/static/ci-fast-check',

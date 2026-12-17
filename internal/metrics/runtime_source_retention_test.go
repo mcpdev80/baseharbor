@@ -10,8 +10,64 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/observability"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 )
+
+func TestRetainedPrometheusInventoryPreservesWorkloadOnlySources(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	t.Setenv(application.MetricsEnabledEnv, "true")
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderPrometheus), "shared")
+	root, target := t.TempDir(), "isolated"
+	app := application.New("metrics-owner", "dev", false, false, false)
+	project := bhruntime.ApplicationProjectName(target, app.Name, app.Environment)
+	source := observability.MetricsSource{
+		ID: "prometheus:" + project, Provider: capability.ProviderPrometheus,
+		Class: observability.SourceApplicationProvider, Scope: capability.ScopeApplication,
+		OwnerApplication: app.Name, Network: application.MetricsProviderNetworkName(app),
+		Target: observability.RuntimeTarget(project, "workload"), Path: "/metrics", Scheme: "http",
+		Verification: capability.ObservabilityVerifyNone,
+	}
+	if err := observability.Update(source); err != nil {
+		t.Fatal(err)
+	}
+	files, err := EnsureProviderFilesWithRuntimeCAAt(t.Context(), serviceissuer.New(t), root, target, app, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement := capability.ProviderPlacement{Scope: capability.ScopeShared, Ownership: capability.OwnershipBaseHarbor}
+	if err := observability.Remove(source.ID); err != nil {
+		t.Fatal(err)
+	}
+	definition, err := os.ReadFile(files.Compose)
+	if err != nil || bytes.Contains(definition, []byte(source.Network)) {
+		t.Fatalf("workload snapshot unexpectedly attached a scrape network: %v", err)
+	}
+	for _, legacy := range []bool{false, true} {
+		if legacy {
+			path := filepath.Join(files.Dir, "runtime-sources.json")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var snapshot map[string]json.RawMessage
+			if err := json.Unmarshal(data, &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			delete(snapshot, "verification")
+			data, err = json.Marshal(snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, _, _, err := ExistingRuntimeInventoryAt(root, target, app, placement); err != nil {
+			t.Fatalf("retained workload-only source (legacy=%t): %v", legacy, err)
+		}
+	}
+}
 
 func TestRetainedPrometheusInventorySurvivesOtherProviderSourceWithdrawal(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
@@ -51,7 +107,7 @@ func TestRetainedPrometheusInventorySurvivesOtherProviderSourceWithdrawal(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, invalid := range []string{"project", "scope", "duplicate-source", "permissions", "symlink", "missing"} {
+	for _, invalid := range []string{"project", "scope", "duplicate-source", "foreign-verification", "invalid-verification", "permissions", "symlink", "missing"} {
 		t.Run(invalid, func(t *testing.T) {
 			if err := os.Remove(snapshotPath); err != nil {
 				t.Fatal(err)
@@ -73,6 +129,10 @@ func TestRetainedPrometheusInventorySurvivesOtherProviderSourceWithdrawal(t *tes
 				retained.Scope = capability.ScopeExternal
 			case "duplicate-source":
 				retained.Sources = append(retained.Sources, retained.Sources[0])
+			case "foreign-verification":
+				retained.Verification["foreign-source"] = capability.ObservabilityVerifyNone
+			case "invalid-verification":
+				retained.Verification[source.ID] = "unknown"
 			}
 			data, err := json.Marshal(retained)
 			if err != nil {

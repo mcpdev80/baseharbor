@@ -71,6 +71,39 @@ func TestPersesAlertEvaluatorObservationUnavailableWhenSelectedWithoutContract(t
 	}
 }
 
+func TestPersesAlertEvaluatorObservationDoesNotFailApplicationReadiness(t *testing.T) {
+	manifest := persesAlertEvaluatorManifestSelection(false)
+	collection := applicationStatusCollection{
+		resolved: resolvedApplication{Manifest: manifest, Store: application.Store{Root: t.TempDir()}},
+		manifest: manifest,
+		result:   application.StatusResult{Ready: true},
+	}
+	collection.collectPersesAlertEvaluatorObservation(t.Context())
+	result := collection.result
+	if !result.Ready || applicationStatusHasFailures(result) || result.HasUnverified() ||
+		len(result.Checks) != 1 || result.Checks[0].State != persesAlertEvaluatorStateNotConfigured || result.Checks[0].OK {
+		t.Fatalf("the optional evaluator changed readiness or its own observation: %+v", result)
+	}
+	result.Checks = append(result.Checks, application.StatusCheck{
+		Name: persesAlertEvaluatorObservationName, State: persesAlertEvaluatorStateConfiguredUnverified, Detail: "live rule unavailable",
+	})
+	data, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded application.StatusResult
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.Ready || applicationStatusHasFailures(decoded) || decoded.HasUnverified() || decoded.Checks[1].OK {
+		t.Fatalf("the unavailable evaluator changed aggregate readiness: %+v", decoded)
+	}
+	decoded.AddObservation("required-service", persesAlertEvaluatorStateNotConfigured, "service unavailable")
+	if decoded.Ready || !applicationStatusHasFailures(decoded) {
+		t.Fatalf("a required failed service did not prevent readiness: %+v", decoded)
+	}
+}
+
 func TestPersesAlertEvaluatorObservationReflectsLiveHealth(t *testing.T) {
 	m := persesAlertEvaluatorManifestSelection(true)
 	for _, tc := range []struct {

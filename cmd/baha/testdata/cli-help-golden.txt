@@ -181,11 +181,11 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha access tenant init ===
-sha256 b3c53543ed591b627d5aca641591df35544c510686cb7d56909ad24fbceb6f1f
+sha256 914d8eb918206b1b5e5af37ffcd155599b547ded936869a595a2170de5927982
 init - Initialize tenant access on the owning Core
 
 Usage:
-  baha access tenant init [-e ENV] [--tenant-slug SLUG --tenant-name NAME] [--ca FILE] [--auth-code-file FILE] [--no-browser]
+  baha access tenant init [-e ENV] [--tenant-slug SLUG --tenant-name NAME] [--configure-managed-keycloak] [--ca FILE] [--auth-code-file FILE] [--no-browser]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output

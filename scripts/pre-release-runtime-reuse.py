@@ -178,6 +178,40 @@ def execution_tree_fingerprint(revision, paths, cwd=None):
                 # run starts, not what it qualifies. Preserve all manual/call
                 # inputs, jobs and execution steps in the fingerprint.
                 data = data.replace(b"    - release/v*\n", b"")
+                # The qualification publisher consumes completed test results.
+                # Preserve earlier runtime evidence across its output-only edits.
+                earlier, boundary, publication = data.partition(b"\n  qualified_release:\n")
+                if boundary:
+                    publication = publication.replace(
+                        b"    if: ${{ !cancelled() && inputs.qualify == true &&"
+                        b" needs.source_prepare.result == 'success'\n"
+                        b"      && needs.release_snapshot.result == 'success' &&"
+                        b" needs.runtime_candidate.result == 'success'\n"
+                        b"      && needs.checks.result == 'success' }}\n",
+                        b"    if: inputs.qualify == true && needs.checks.result == 'success'\n",
+                        1,
+                    )
+                    publication = publication.replace(
+                        b"    outputs:\n"
+                        b"      artifact_id: ${{ steps.qualification_upload.outputs.artifact-id }}\n",
+                        b"", 1,
+                    ).replace(b"      id: qualification_upload\n", b"", 1)
+                    publication = publication.replace(
+                        b"      qualification_artifact_id:\n"
+                        b"        description: Immutable release qualification manifest artifact ID\n"
+                        b"        value: ${{ jobs.qualified_release.outputs.artifact_id }}\n",
+                        b"", 1,
+                    )
+                    data = earlier + boundary + publication
+                # Reuse jobs validate prior evidence instead of downloading
+                # a current execution artifact. Native execution sees the same
+                # artifact in both workflow revisions.
+                for artifact in (b"pre-release-source-candidate", b"pre-release-runtime-candidate"):
+                    data = data.replace(
+                        b"      candidate_artifact: ${{ (!matrix.evidence_reuse || matrix.reuse_from == '')"
+                        b" && '" + artifact + b"' || '' }}\n",
+                        b"      candidate_artifact: " + artifact + b"\n",
+                    )
             # Artifact retention controls evidence availability, not the
             # Pre-Release execution contract. Retention policy updates must
             # not invalidate otherwise eligible successful gate evidence.
@@ -364,6 +398,21 @@ def job_succeeded(jobs, runtime, gate):
                and job.get("name", "").endswith(suffixes) for job in jobs)
 
 
+def reuse_rejected_by_execution_guard(job, reuse_job_suffix):
+    """Distinguish a known contradictory wrapper from a failed gate."""
+    if job.get("status") != "completed" or job.get("conclusion") != "failure":
+        return False
+    if not job.get("name", "").endswith(reuse_job_suffix):
+        return False
+    steps = job.get("steps") or []
+    succeeded = {step["name"] for step in steps if step.get("conclusion") == "success"}
+    failed = [step["name"] for step in steps
+              if step.get("conclusion") not in ("success", "skipped")]
+    return {"Validate prior gate evidence manifest",
+            "Report previously qualified run without executing native runtime"} <= succeeded and (
+                failed == ["Require candidate gate execution"])
+
+
 def valid_manifest(manifest, *, run_id, tag, runtime, gate, fingerprint,
                    workflow_version, catalog_version, now, run_created_at,
                    current_run_created_at, evidence_created_at):
@@ -521,7 +570,8 @@ def build_outputs(gates, tag, candidate_sha, demo_sha, current_run, token,
                     names = ("/ Executed " + runtime + " · " + gate,
                              "/ Reused " + runtime + " · " + gate)
                     if any(job.get("name", "").endswith(names) and
-                           job.get("conclusion") not in ("success", "skipped") for job in jobs):
+                           job.get("conclusion") not in ("success", "skipped") and
+                           not reuse_rejected_by_execution_guard(job, names[1]) for job in jobs):
                         break  # An older green must not conceal a newer red.
                     continue
                 expected_name = artifact_name(runtime, gate)

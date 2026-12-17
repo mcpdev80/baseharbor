@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/auth"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 )
 
 // TrustOptions carries the operator OIDC trust material that lets the CLI verify
@@ -55,13 +56,27 @@ var (
 	ErrNoOperatorTrust = errors.New("operator OIDC issuer served by a managed CA that is not trusted by this host's system trust pool")
 )
 
-// resolveSessionTrustFile returns the managed CA file for the persisted-session
-// verification path. It never fails: a missing file yields the empty string so
-// the additive trust pool simply omits the managed CA (verification then falls
-// back to system trust, exactly as before this fix).
-func resolveSessionTrustFile() string {
+func resolveSessionTrustFile(target string, cfg Config) string {
 	if env := strings.TrimSpace(os.Getenv(EnvTrustFile)); env != "" {
 		return env
+	}
+	if cfg.Provider == "managed-keycloak" {
+		return managedTrustFile(target)
+	}
+	return DefaultTrustPath()
+}
+
+// managedTrustFile uses the CA written for the selected Target. Existing
+// installations with a state-wide CA keep that default when the Target has no
+// CA yet. A present but unusable Target CA is validated by the caller.
+func managedTrustFile(target string) string {
+	if !deployment.StateRootSelected() {
+		if root, err := deployment.TargetStateRoot(target); err == nil {
+			path := filepath.Join(root, DefaultManagedCAFile)
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				return path
+			}
+		}
 	}
 	return DefaultTrustPath()
 }
@@ -132,18 +147,13 @@ func ResolveTrustFile(opts TrustOptions) ([]byte, string, error) {
 
 // discoveryClient returns an *http.Client whose TLS roots include the resolved
 // managed CA on top of the system trust pool. When no explicit CA is
-// configured (no --ca flag and no BASEHARBOR_OPERATOR_OIDC_CA_FILE env) it
-// returns (nil, nil) so the caller keeps the default transport / any client
-// already injected via context. When an explicit CA is configured but cannot
-// be read or is not a certificate, it returns ErrNoOperatorTrust so the caller
-// can attach a precise remedy. The system trust pool is never replaced
-// (additive only).
-func discoveryClient(ctx context.Context, cfg Config, opts TrustOptions) (*http.Client, error) {
+// configured, managed Keycloak uses its protected bootstrap CA and external
+// OIDC keeps the caller's existing transport. The system trust pool is never
+// replaced (additive only).
+func discoveryClient(ctx context.Context, target string, cfg Config, opts TrustOptions) (*http.Client, error) {
 	explicit := strings.TrimSpace(opts.ExplicitCaFile)
 	env := strings.TrimSpace(os.Getenv(EnvTrustFile))
-	if explicit == "" && env == "" {
-		// No explicit trust override: preserve the default system-trust
-		// transport (or a client the caller injected through the context).
+	if explicit == "" && env == "" && cfg.Provider != "managed-keycloak" {
 		return nil, nil
 	}
 
@@ -151,10 +161,16 @@ func discoveryClient(ctx context.Context, cfg Config, opts TrustOptions) (*http.
 	if candidate == "" {
 		candidate = env
 	}
+	if candidate == "" {
+		candidate = managedTrustFile(target)
+		if candidate == "" {
+			return nil, ErrNoOperatorTrust
+		}
+	}
 	data, err := os.ReadFile(candidate)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("%w: %s=%s not found: run the managed Core bootstrap so the managed CA is written to %s", ErrNoOperatorTrust, EnvTrustFile, candidate, DefaultTrustPath())
+			return nil, fmt.Errorf("%w: CA file %s not found: run the managed Core bootstrap or set %s to the managed CA", ErrNoOperatorTrust, candidate, EnvTrustFile)
 		}
 		return nil, fmt.Errorf("read operator OIDC CA file %s: %w", candidate, err)
 	}
