@@ -60,6 +60,8 @@ class FinalChecks(unittest.TestCase):
         self.assertIsNotNone(draft)
         self.assertIn('bash scripts/ci-workflow-policy.sh', draft.group(0))
         self.assertIn('needs: [workflow_policy, main_release_prerelease]', workflow)
+        self.assertIn('needs.main_release_prerelease.outputs.qualification_artifact_id', workflow)
+        self.assertIn('[[ "$QUALIFICATION_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]', workflow)
 
     def test_required_missing_failed_cancelled_skipped(self):
         for name in final.BASE_JOBS:
