@@ -709,6 +709,7 @@ jobs:
         env:
           POLICY: ${{ needs.workflow_policy.result }}
           QUALIFIED: ${{ needs.main_release_prerelease.result }}
+          QUALIFICATION_ARTIFACT_ID: ${{ needs.main_release_prerelease.outputs.qualification_artifact_id }}
           RECOVERED: ${{ needs.main_release_recovery.result }}
           RECOVERY: ${{ github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.number == 2073 && github.head_ref == 'fix/v0428-postmerge-recovery') || github.head_ref == 'release/v0.4.28-publication-recovery') }}
         run: |
@@ -720,6 +721,7 @@ jobs:
           else
             test "$QUALIFIED" = success
             test "$RECOVERED" = skipped
+            [[ "$QUALIFICATION_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           fi
 
   pr_plan:
