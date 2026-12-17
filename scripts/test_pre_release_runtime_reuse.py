@@ -328,6 +328,26 @@ class RuntimeReuseTests(unittest.TestCase):
                 manifest, "v0.4.27", gate, impact, current_core=changed_core,
                 current_demo=demo_sha, core_cwd=core, demo_cwd=demo_work))
 
+    def test_only_the_conflicting_reuse_guard_may_fall_back_to_older_evidence(self):
+        suffix = "/ Reused docker · lifecycle"
+        good_steps = [
+            {"name": "Validate prior gate evidence manifest", "conclusion": "success"},
+            {"name": "Report previously qualified run without executing native runtime",
+             "conclusion": "success"},
+            {"name": "Require candidate gate execution", "conclusion": "failure"},
+        ]
+        job = {"name": "Light " + suffix, "status": "completed", "conclusion": "failure",
+               "steps": good_steps}
+        self.assertTrue(reuse.reuse_rejected_by_execution_guard(job, suffix))
+        for patch in (
+            {"name": "Light / Executed docker · lifecycle"},
+            {"conclusion": "cancelled"},
+            {"steps": good_steps[1:]},
+            {"steps": good_steps + [{"name": "Run runtime gate", "conclusion": "failure"}]},
+        ):
+            with self.subTest(patch=patch):
+                self.assertFalse(reuse.reuse_rejected_by_execution_guard(job | patch, suffix))
+
     def test_execution_contract_digest_excludes_reuse_policy_files(self):
         impact = json.loads(Path(__file__).with_name("pre-release-runtime-impact.json").read_text())
         self.assertIn(".github/workflows/pre-release.yml", impact["execution_inputs"])
