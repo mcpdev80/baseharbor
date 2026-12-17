@@ -2402,8 +2402,12 @@ jobs:
   qualified_release:
     name: Pre-Release · Qualified candidate
     needs: [source_prepare, release_snapshot, runtime_candidate, checks]
-    if: inputs.qualify == true && needs.checks.result == 'success'
+    if: ${{ !cancelled() && inputs.qualify == true && needs.source_prepare.result == 'success'
+      && needs.release_snapshot.result == 'success' && needs.runtime_candidate.result == 'success'
+      && needs.checks.result == 'success' }}
     runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.qualification_upload.outputs.artifact-id }}
     steps:
     - name: Bind qualification to the immutable tree and Demo pin
       env:
@@ -2422,6 +2426,7 @@ jobs:
           --arg target "$TARGET_BRANCH" --arg archives "$ARCHIVES" --arg runtime "$RUNTIME" \
           '{tag:$tag,candidate:$candidate,tree:$tree,demo:$demo,pr:$pr,target:$target,archives:$archives,runtime:$runtime}' > qualified-release.json
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      id: qualification_upload
       with:
         name: qualified-release-${{ needs.source_prepare.outputs.tag }}
         path: qualified-release.json
@@ -2502,6 +2507,9 @@ jobs:
         default: ''
         type: string
     outputs:
+      qualification_artifact_id:
+        description: Immutable release qualification manifest artifact ID
+        value: ${{ jobs.qualified_release.outputs.artifact_id }}
       candidate_sha:
         description: Exact BaseHarbor source SHA checked by this workflow
         value: ${{ jobs.source_prepare.outputs.candidate_sha }}

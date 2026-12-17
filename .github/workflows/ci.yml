@@ -677,9 +677,11 @@ jobs:
         env:
           POLICY: ${{ needs.workflow_policy.result }}
           QUALIFIED: ${{ needs.main_release_prerelease.result }}
+          QUALIFICATION_ARTIFACT_ID: ${{ needs.main_release_prerelease.outputs.qualification_artifact_id }}
         run: |
           test "$POLICY" = success
           test "$QUALIFIED" = success
+          [[ "$QUALIFICATION_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
 
   pr_plan:
     name: PR · Trusted Plan
