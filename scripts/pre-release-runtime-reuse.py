@@ -178,6 +178,31 @@ def execution_tree_fingerprint(revision, paths, cwd=None):
                 # run starts, not what it qualifies. Preserve all manual/call
                 # inputs, jobs and execution steps in the fingerprint.
                 data = data.replace(b"    - release/v*\n", b"")
+                # The qualification publisher consumes completed test results.
+                # Preserve earlier runtime evidence across its output-only edits.
+                earlier, boundary, publication = data.partition(b"\n  qualified_release:\n")
+                if boundary:
+                    publication = publication.replace(
+                        b"    if: ${{ !cancelled() && inputs.qualify == true &&"
+                        b" needs.source_prepare.result == 'success'\n"
+                        b"      && needs.release_snapshot.result == 'success' &&"
+                        b" needs.runtime_candidate.result == 'success'\n"
+                        b"      && needs.checks.result == 'success' }}\n",
+                        b"    if: inputs.qualify == true && needs.checks.result == 'success'\n",
+                        1,
+                    )
+                    publication = publication.replace(
+                        b"    outputs:\n"
+                        b"      artifact_id: ${{ steps.qualification_upload.outputs.artifact-id }}\n",
+                        b"", 1,
+                    ).replace(b"      id: qualification_upload\n", b"", 1)
+                    publication = publication.replace(
+                        b"      qualification_artifact_id:\n"
+                        b"        description: Immutable release qualification manifest artifact ID\n"
+                        b"        value: ${{ jobs.qualified_release.outputs.artifact_id }}\n",
+                        b"", 1,
+                    )
+                    data = earlier + boundary + publication
             # Artifact retention controls evidence availability, not the
             # Pre-Release execution contract. Retention policy updates must
             # not invalidate otherwise eligible successful gate evidence.

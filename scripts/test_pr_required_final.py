@@ -116,20 +116,25 @@ class FinalChecks(unittest.TestCase):
         self.assertIn('needs: [workflow_policy, main_release_prerelease, main_release_recovery]',
                       promotion.group(0))
         check = textwrap.dedent(promotion.group(0).split('run: |', 1)[1])
-        for route, policy, qualified, recovered, passed in (
-            ('false', 'success', 'success', 'skipped', True),
-            ('false', 'success', 'skipped', 'success', False),
-            ('true', 'success', 'skipped', 'success', True),
-            ('true', 'success', 'skipped', 'skipped', False),
-            ('true', 'success', 'skipped', 'failure', False),
-            ('true', 'success', 'success', 'skipped', False),
-            ('true', 'failure', 'skipped', 'success', False),
+        for route, policy, qualified, recovered, artifact, passed in (
+            ('false', 'success', 'success', 'skipped', '12345', True),
+            ('false', 'success', 'success', 'skipped', '', False),
+            ('false', 'success', 'success', 'skipped', '0', False),
+            ('false', 'success', 'success', 'skipped', 'invalid', False),
+            ('false', 'success', 'skipped', 'success', '', False),
+            ('true', 'success', 'skipped', 'success', '', True),
+            ('true', 'success', 'skipped', 'skipped', '', False),
+            ('true', 'success', 'skipped', 'failure', '', False),
+            ('true', 'success', 'success', 'skipped', '12345', False),
+            ('true', 'failure', 'skipped', 'success', '', False),
         ):
-            with self.subTest(route=route, policy=policy, qualified=qualified, recovered=recovered):
+            with self.subTest(route=route, policy=policy, qualified=qualified,
+                              recovered=recovered, artifact=artifact):
                 result = subprocess.run(
                     ['bash', '-c', check],
                     env=dict(os.environ, RECOVERY=route, POLICY=policy,
-                             QUALIFIED=qualified, RECOVERED=recovered),
+                             QUALIFIED=qualified, RECOVERED=recovered,
+                             QUALIFICATION_ARTIFACT_ID=artifact),
                     capture_output=True)
                 self.assertEqual(passed, result.returncode == 0)
 
