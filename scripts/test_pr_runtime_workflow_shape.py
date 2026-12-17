@@ -43,6 +43,19 @@ class RuntimeWorkflowRoutingTests(unittest.TestCase):
                 self.assertEqual(1, len(re.findall(r"(?m)^      if:", block)),
                                  "duplicate YAML if key in runtime step")
 
+    def test_formal_reuse_does_not_request_a_current_candidate_artifact(self):
+        workflow = (WORKFLOW.parent / "pre-release.yml").read_text()
+        start = workflow.index("  static_gates:\n")
+        end = workflow.index("  runtime_heavy_gates:\n", start)
+        atomic_checks = workflow[start:end]
+        for artifact, count in (("pre-release-source-candidate", 1),
+                                ("pre-release-runtime-candidate", 4)):
+            assignment = (
+                "      candidate_artifact: ${{ (!matrix.evidence_reuse || matrix.reuse_from == '')"
+                f" && '{artifact}' || '' }}}}\n"
+            )
+            self.assertEqual(count, atomic_checks.count(assignment))
+
     def test_candidate_execution_verifier_rejects_reuse_and_missing_results(self):
         text = WORKFLOW.read_text()
         block = text.split('    - name: Require candidate gate execution\n', 1)[1].split('\n    - ', 1)[0]

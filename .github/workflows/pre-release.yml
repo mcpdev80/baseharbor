@@ -894,7 +894,7 @@ jobs:
       demo_ref: ${{ needs.source.outputs.demo_ref }}
       runtime: static
       gate: ${{ matrix.gate }}
-      candidate_artifact: pre-release-source-candidate
+      candidate_artifact: ${{ (!matrix.evidence_reuse || matrix.reuse_from == '') && 'pre-release-source-candidate' || '' }}
       tag: ${{ needs.source.outputs.tag }}
       input_fingerprint: ${{ matrix.input_fingerprint }}
       workflow_version: ${{ matrix.workflow_version }}
@@ -924,7 +924,7 @@ jobs:
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
       qualification_base_sha: ${{ needs.source.outputs.qualification_base_sha }}
-      candidate_artifact: pre-release-runtime-candidate
+      candidate_artifact: ${{ (!matrix.evidence_reuse || matrix.reuse_from == '') && 'pre-release-runtime-candidate' || '' }}
       tag: ${{ needs.source.outputs.tag }}
       input_fingerprint: ${{ matrix.input_fingerprint }}
       workflow_version: ${{ matrix.workflow_version }}
@@ -954,7 +954,7 @@ jobs:
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
       qualification_base_sha: ${{ needs.source.outputs.qualification_base_sha }}
-      candidate_artifact: pre-release-runtime-candidate
+      candidate_artifact: ${{ (!matrix.evidence_reuse || matrix.reuse_from == '') && 'pre-release-runtime-candidate' || '' }}
       tag: ${{ needs.source.outputs.tag }}
       input_fingerprint: ${{ matrix.input_fingerprint }}
       workflow_version: ${{ matrix.workflow_version }}
@@ -1004,7 +1004,7 @@ jobs:
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
       qualification_base_sha: ${{ needs.source.outputs.qualification_base_sha }}
-      candidate_artifact: pre-release-runtime-candidate
+      candidate_artifact: ${{ (!matrix.evidence_reuse || matrix.reuse_from == '') && 'pre-release-runtime-candidate' || '' }}
       tag: ${{ needs.source.outputs.tag }}
       input_fingerprint: ${{ matrix.input_fingerprint }}
       workflow_version: ${{ matrix.workflow_version }}
@@ -1034,7 +1034,7 @@ jobs:
       runtime: ${{ matrix.runtime }}
       gate: ${{ matrix.gate }}
       qualification_base_sha: ${{ needs.source.outputs.qualification_base_sha }}
-      candidate_artifact: pre-release-runtime-candidate
+      candidate_artifact: ${{ (!matrix.evidence_reuse || matrix.reuse_from == '') && 'pre-release-runtime-candidate' || '' }}
       tag: ${{ needs.source.outputs.tag }}
       input_fingerprint: ${{ matrix.input_fingerprint }}
       workflow_version: ${{ matrix.workflow_version }}
