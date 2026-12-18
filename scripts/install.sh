@@ -4,6 +4,7 @@ set -euo pipefail
 REPOSITORY="${BASEHARBOR_REPOSITORY:-mcpdev80/baseharbor}"
 VERSION="${1:-${BASEHARBOR_VERSION:-latest}}"
 INSTALL_DIR="${BASEHARBOR_INSTALL_DIR:-${HOME:-}/.local/bin}"
+INSTALL_DIR="${INSTALL_DIR%/}"
 MAN_DIR="${BASEHARBOR_MAN_DIR:-$(dirname -- "$INSTALL_DIR")/share/man/man1}"
 
 fail() {

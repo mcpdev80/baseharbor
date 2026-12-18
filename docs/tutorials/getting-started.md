@@ -64,7 +64,8 @@ Then prove the running application answers. `baha app open --print` emits the
 verified HTTPS endpoint and never invents a URL; request its `/healthz`:
 
 ```bash
-curl -sS "$(baha app open --print)/healthz"
+url="$(baha app open --print)"
+curl -sS "${url%/}/healthz"
 ```
 
 A live HTTP response is the last step and is not implied by created files or by Core

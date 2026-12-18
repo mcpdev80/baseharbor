@@ -2,7 +2,7 @@
 
 Mit BaseHarbor kannst du eine vorhandene Anwendung übernehmen oder eine neue erstellen. Du benötigst die `baha`-CLI und ein eingerichtetes Docker- oder Podman-Target. Falls noch keines vorhanden ist, siehe [Targets einrichten](../cli/targets.md).
 
-Der Installer prüft gerade installierte Binärdatei und gibt die Zeile aus, die dieses
+Der Installer prüft die gerade installierte Binärdatei und gibt die Zeile aus, die dieses
 Verzeichnis in deine `PATH` aufnimmt. Führe diese Zeile in derselben Shell aus und
 prüfe dann die Binärdatei, die du gleich verwendest:
 
@@ -12,7 +12,7 @@ baha system version
 ```
 
 `baha system version` muss aus `~/.local/bin/baha` antworten, also aus der von dem
-Installer geprüftten Binärdatei. Behalte diesen genauen Pfad bei, wenn ein älteres
+Installer geprüften Binärdatei. Behalte diesen genauen Pfad bei, wenn ein älteres
 `baha` früher in deiner `PATH` steht. Jeder `baha`-Befehl in dieser Anleitung ist in
 dieser ersten Shell ausführbar.
 
@@ -48,18 +48,18 @@ baha app up -e dev
 baha app status
 ```
 
-`--directory` wählt das Mutterverzeichnis, das `orders-api` erhält; entsteht ist das
+`--directory` wählt das Mutterverzeichnis, das `orders-api` erhält; dabei entsteht das
 Projekt `$HOME/src/examples/orders-api`. Es schreibt niemals in dein aktuelles
 Repository. Ein Pfad mit Leerzeichen funktioniert ebenso, weil der Wert ein einzelnes
-argument bleibt, in Anführungszeichen gesetzt.
+Argument bleibt, in Anführungszeichen gesetzt.
 
 Das Beispiel erstellt eine Go-HTTP-Anwendung mit PostgreSQL. Die drei Ergebnisse
 unten sind getrennte Tatsachen: das Scaffold hat Projektdateien geschrieben, `up`
 hat die Core-Bereitschaft gemeldet und `status` meldet die laufende Anwendung.
 
 ```bash
-ls "$HOME/src/examples/orders-api"          # scaffold wrote project files
-baha app status                             # Core readiness and the application URL
+ls "$HOME/src/examples/orders-api"          # Scaffold hat Projektdateien geschrieben
+baha app status                             # Core-Bereitschaft und die Anwendungs-URL
 ```
 
 Prüfe danach, dass die laufende Anwendung tatsächlich antwortet.
@@ -67,7 +67,8 @@ Prüfe danach, dass die laufende Anwendung tatsächlich antwortet.
 eine Adresse; frage dessen `/healthz` ab:
 
 ```bash
-curl -sS "$(baha app open --print)/healthz"
+url="$(baha app open --print)"
+curl -sS "${url%/}/healthz"
 ```
 
 Eine echte HTTP-Antwort ist der letzte Schritt und wird weder durch erzeugte Dateien

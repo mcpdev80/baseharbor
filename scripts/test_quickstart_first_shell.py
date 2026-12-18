@@ -191,7 +191,8 @@ class PublishedQuickstartSequence(unittest.TestCase):
             'export PATH="$HOME/.local/bin:$PATH"',
             'baha system version',
             'baha app open --print',
-            'curl -sS "$(baha app open --print)/healthz"',
+            'url="$(baha app open --print)"',
+            'curl -sS "${url%/}/healthz"',
             'baha access login -e dev',
             'baha access whoami -e dev',
         ])
@@ -206,7 +207,8 @@ class PublishedQuickstartSequence(unittest.TestCase):
             'export PATH="$HOME/.local/bin:$PATH"',
             'baha system version',
             'baha app open --print',
-            'curl -sS "$(baha app open --print)/healthz"',
+            'url="$(baha app open --print)"',
+            'curl -sS "${url%/}/healthz"',
             'baha access login -e dev',
             'baha access whoami -e dev',
         ])
