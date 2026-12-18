@@ -2,7 +2,7 @@
 
 **Status:** Design-only. No implementation. Card remains planned, waiting for v0.4.29 release-start intake.  
 **Release:** v0.4.29  
-**Depends on:** [t-20261017-release-0-4-29-updates](../../baseharbor-plan/tasks/t-20261017-release-0-4-29-updates.md)  
+**Depends on:** [t-20261017-release-0-4-29-updates](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261017-release-0-4-29-updates.md)  
 **Design influence:** Preserved branch head [`28842990d8fe86cc9090b1867c6b503b57adccdc`](https://github.com/mcpdev80/baseharbor/commit/28842990d8fe86cc9090b1867c6b503b57adccdc) on `lane/0427-186-target-policy-presets`.  
 **Early flag:** `early=true` records Owner intent to pull this design forward after the prerequisite.
 
@@ -250,7 +250,7 @@ The preserved branch head [`28842990d8fe86cc9090b1867c6b503b57adccdc`](https://g
 
 ## 9. Next Steps
 
-1. Wait for the v0.4.29 release-start intake prerequisite ([t-20261017-release-0-4-29-updates](../../baseharbor-plan/tasks/t-20261017-release-0-4-29-updates.md)).
+1. Wait for the v0.4.29 release-start intake prerequisite ([t-20261017-release-0-4-29-updates](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261017-release-0-4-29-updates.md)).
 2. After the prerequisite is met, implement the contracts defined here in a new task.
 3. The implementation will wire the Core-verified source provenance into the apply path, replacing the current `EvaluateDeploymentAdmission(policy, nil)` contract.
 4. The implementation will preserve the evidence/confirmation boundary and read/write encryption and access scope defined here.
@@ -258,6 +258,6 @@ The preserved branch head [`28842990d8fe86cc9090b1867c6b503b57adccdc`](https://g
 ## References
 
 - [Preserved branch head](https://github.com/mcpdev80/baseharbor/commit/28842990d8fe86cc9090b1867c6b503b57adccdc)
-- [Task card](../../baseharbor-plan/tasks/t-20261122-r29-target-policy-source-ingress-attestation-design.md)
-- [v0.4.29 release](../../baseharbor-plan/releases/v0.4.29.md)
+- [Task card](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261122-r29-target-policy-source-ingress-attestation-design.md)
+- [v0.4.29 release](https://github.com/mcpdev80/baseharbor-plan/blob/main/releases/v0.4.29.md)
 - [BaseHarbor development guidelines](../DEVELOPMENT_GUIDELINES.md)
