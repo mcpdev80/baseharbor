@@ -58,8 +58,8 @@ unten sind getrennte Tatsachen: das Scaffold hat Projektdateien geschrieben, `up
 hat die Core-Bereitschaft gemeldet und `status` meldet die laufende Anwendung.
 
 ```bash
-ls "$HOME/src/examples/orders-api"          # Scaffold hat Projektdateien geschrieben
-baha app status                             # Core-Bereitschaft und die Anwendungs-URL
+ls "$HOME/src/examples/orders-api"          # scaffold wrote project files
+baha app status                             # Core readiness and the application URL
 ```
 
 Prüfe danach, dass die laufende Anwendung tatsächlich antwortet.
