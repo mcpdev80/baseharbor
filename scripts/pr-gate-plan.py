@@ -1623,20 +1623,27 @@ def targeted_plan(diff, requirements, mapping, repository='.',
         elif path in (
                 'cmd/baha/guided_terminal_unix.go',
                 'cmd/baha/guided_terminal_linux.go',
-                'cmd/baha/guided_terminal_darwin.go'):
-            # Portable guided backup/restore terminal seam (card 0429-027).
-            # hideTerminalInput plus the Linux/Darwin ioctl-constant adapters
-            # are pure CLI terminal-interaction sources: they neither mutate
-            # runtime, capability nor delivery state and need no engine
-            # behavior proof beyond the candidate starting in each engine.
-            # The coverage catalog binds these exact sources to the existing
-            # focused runtime-smoke native checks on both engines (no new
-            # gate, no weakening); the ordinary CLI validations below build,
-            # vet and run the guided Linux regression, including the PTY
-            # restoration test. Without this branch the three added sources
-            # fell to the cli-unresolved-runtime-impact catch-all, whose
-            # reason the additive same-PR route cannot retire for new CLI
-            # sources. This branch must sit BEFORE that catch-all.
+                'cmd/baha/guided_terminal_darwin.go',
+                'cmd/baha/app_backup_restore_guided.go',
+                'cmd/baha/guided_password_file_linux.go',
+                'cmd/baha/guided_password_file_darwin.go'):
+            # Portable guided backup/restore terminal and password-file seam
+            # (card 0429-027). hideTerminalInput plus the Linux/Darwin
+            # ioctl-constant adapters are pure CLI terminal-interaction
+            # sources; the Linux memfd and native Darwin temporary password
+            # files are the platform file seam behind them; the guided caller
+            # changes in this card are exactly those two seam extractions.
+            # None of them mutate runtime, capability nor delivery state and
+            # they need no engine behavior proof beyond the candidate starting
+            # in each engine. The coverage catalog binds these exact sources
+            # to the existing focused runtime-smoke native checks on both
+            # engines (no new gate, no weakening); the ordinary CLI
+            # validations below build, vet and run the guided Linux
+            # regression, including the PTY restoration test. Without this
+            # branch the added sources fell to the
+            # cli-unresolved-runtime-impact catch-all, whose reason the
+            # additive same-PR route cannot retire for new CLI sources. This
+            # branch must sit BEFORE that catch-all.
             area = 'cli-guided-terminal-adapter'
             require(CODE_CHECKS)
             require(CLI_CHECKS)
