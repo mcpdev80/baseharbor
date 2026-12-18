@@ -4157,6 +4157,63 @@ class PodmanDoctorRuntimeImpactMappingTests(unittest.TestCase):
                       ' '.join(result['unresolved_coverage']))
 
 
+class GuidedTerminalAdapterMappingTests(unittest.TestCase):
+    """Card 0429-027: the three portable guided terminal adapter sources keep
+    their narrow CLI route instead of falling to the
+    cli-unresolved-runtime-impact catch-all, whose reason the additive
+    same-PR minima route cannot retire for new CLI sources. The coverage
+    catalog binds these exact sources to the existing focused runtime-smoke
+    native checks on both engines (no new gate, no weakening); this route
+    only retains the ordinary CLI validations."""
+
+    ADAPTER_SOURCES = [
+        {'status': 'added', 'path': 'cmd/baha/guided_terminal_unix.go'},
+        {'status': 'added', 'path': 'cmd/baha/guided_terminal_linux.go'},
+        {'status': 'added', 'path': 'cmd/baha/guided_terminal_darwin.go'},
+    ]
+
+    def test_adapter_sources_keep_narrow_route_without_catch_all(self):
+        result = planner.targeted_plan(diff(self.ADAPTER_SOURCES), REQ, MAP_26)
+        self.assertEqual('resolved', result['coverage_status'], result)
+        for change in self.ADAPTER_SOURCES:
+            self.assertIn(change['path'] + ': cli-guided-terminal-adapter',
+                          result['reasons'])
+        self.assertFalse(
+            any('CLI runtime impact needs qualified targeted native coverage'
+                in reason for reason in result['unresolved_coverage']),
+            result)
+
+    def test_adapter_route_requires_existing_cli_validations(self):
+        result = planner.targeted_plan(diff(self.ADAPTER_SOURCES), REQ, MAP_26)
+        ids = {check['id'] for check in result['required_validation_checks']}
+        required = {check['id'] for check in planner.CODE_CHECKS + planner.CLI_CHECKS}
+        self.assertTrue(required <= ids, (required, ids))
+
+    def test_adapter_route_does_not_select_runtime_gates(self):
+        # The catalog is the sole authority for runtime gate selection; the
+        # runtime-smoke native binding comes from the same-PR additive
+        # catalog rows, not from a legacy path heuristic.
+        result = planner.targeted_plan(diff(self.ADAPTER_SOURCES), REQ, MAP_26)
+        self.assertEqual([], result['selected_gates'])
+
+    def test_adapter_regression_test_file_still_uses_cli_package_route(self):
+        result = planner.targeted_plan(
+            diff([{'status': 'added',
+                   'path': 'cmd/baha/guided_terminal_linux_test.go'}]),
+            REQ, MAP_26)
+        self.assertIn('cmd/baha/guided_terminal_linux_test.go: cli-package-tests',
+                      result['reasons'])
+
+    def test_unrelated_cli_source_still_falls_to_catch_all(self):
+        result = planner.targeted_plan(
+            diff([{'status': 'added',
+                   'path': 'cmd/baha/guided_terminal_extra.go'}]),
+            REQ, MAP_26)
+        self.assertIn(
+            'cmd/baha/guided_terminal_extra.go: cli-unresolved-runtime-impact',
+            result['reasons'])
+
+
 def runner_validations():
     import importlib.util
     spec_v = importlib.util.spec_from_file_location('check_runner', ROOT / 'pr-check-runner.py')
