@@ -33,6 +33,21 @@ func scrubRuntimeStderr(message string, environment []string) string {
 	return apierror.ScrubSecrets(message, secrets...)
 }
 
+// credentialEnvironmentEntries returns the KEY=VALUE entries of the given
+// environment whose keys are credential-named. The image-build path uses them
+// so error scrubbing keeps redacting workload-only credential values as defense
+// in depth, even after those credentials were kept out of the build child
+// environment itself (card 0429-032, runtime secret isolation).
+func credentialEnvironmentEntries(environment map[string]string) []string {
+	entries := make([]string, 0, len(environment))
+	for key, value := range environment {
+		if value != "" && runtimeCredentialEnvironmentKey(key) {
+			entries = append(entries, key+"="+value)
+		}
+	}
+	return entries
+}
+
 func (c Compose) directOutput(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, c.command, append(append([]string{}, c.engineArgs...), args...)...)
 	cmd.Env, _ = c.commandEnvironment(nil)

@@ -375,3 +375,30 @@ func (c Compose) composeChildEnvironment(environment map[string]string) ([]strin
 	}
 	return merged, nil
 }
+
+// composeBuildChildEnvironment prepares the environment for the Docker Compose
+// IMAGE-BUILD child (card 0429-032, runtime secret isolation). Workload-only
+// credentials — the secret values projected into the workload environment —
+// stay in the workload configuration and are kept out of the environment
+// prepared for the image build: entries whose keys are credential-named, using
+// the same vocabulary the error scrubber applies, are dropped from the build
+// child environment. This is the primary control that keeps credentials out of
+// image builds; redaction of build output remains defense in depth. Explicitly
+// configured build credentials are a separate mechanism and are not projected
+// here. The runtime (up/start) child environment is deliberately unaffected:
+// the intended runtime delivery keeps the full workload configuration.
+func (c Compose) composeBuildChildEnvironment(environment map[string]string) ([]string, error) {
+	merged, err := c.composeChildEnvironment(environment)
+	if err != nil {
+		return nil, err
+	}
+	build := make([]string, 0, len(merged))
+	for _, entry := range merged {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && runtimeCredentialEnvironmentKey(key) {
+			continue
+		}
+		build = append(build, entry)
+	}
+	return build, nil
+}
