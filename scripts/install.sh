@@ -72,5 +72,22 @@ if [ -f "$tmp/extract/baha.1" ]; then
 fi
 
 printf 'Installed BaseHarbor to %s\n' "$INSTALL_DIR/baha"
+# Verify the binary that was just installed by its full path. A bare "baha" would
+# resolve an older executable earlier in PATH instead of this installation.
 "$INSTALL_DIR/baha" system version
+
+# The next documented command uses the bare name, so it needs this directory on
+# PATH. Report the concrete step instead of changing shell startup files.
+case ":$PATH:" in
+  *":$INSTALL_DIR:"*) resolved="$(command -v baha 2>/dev/null || true)" ;;
+  *) resolved="" ;;
+esac
+if [ -n "$resolved" ] && [ "$resolved" = "$INSTALL_DIR/baha" ]; then
+  printf 'Run "baha system version" to continue.\n'
+else
+  printf 'Note: %s is not on your PATH yet.\n' "$INSTALL_DIR"
+  printf 'Add it to this shell to continue with the bare command:\n'
+  printf '  export PATH="%s:$PATH"\n' "$INSTALL_DIR"
+  printf 'Add the same line to your shell startup file to keep it across sessions.\n'
+fi
 printf 'To uninstall later: run "baha platform destroy" first, then remove %s\n' "$INSTALL_DIR/baha"
