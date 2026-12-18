@@ -207,3 +207,79 @@ func TestComposeChildEnvironmentKeepsExplicitOverrideOverAmbientBase(t *testing.
 		t.Fatal("explicit BASEHARBOR_RUNTIME_IMAGE override was dropped")
 	}
 }
+
+// TestComposeBuildChildEnvironmentKeepsWorkloadCredentialOutOfBuildPreparation
+// is the card 0429-032 (runtime secret isolation) regression guard for the
+// image-build environment preparation: a synthetic workload-only credential
+// stays in the workload configuration and is absent from the environment
+// prepared for the Docker Compose image build, while non-credential workload
+// configuration and the documented runtime input still pass through.
+func TestComposeBuildChildEnvironmentKeepsWorkloadCredentialOutOfBuildPreparation(t *testing.T) {
+	t.Setenv("UNRELATED_AMBIENT_SECRET", "shh-should-not-escape")
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "docker.io/library/nginx:1.27")
+	const workloadCredential = "synthetic-workload-only-credential"
+	got, err := (&Compose{}).composeBuildChildEnvironment(map[string]string{
+		"WORKLOAD_ONLY_SECRET":     workloadCredential,
+		"WORKLOAD_APP_MODE":        "workload-value",
+		"BASEHARBOR_RUNTIME_IMAGE": "docker.io/library/redis:7",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, entry := range got {
+		if strings.Contains(entry, workloadCredential) {
+			t.Fatal("workload-only credential reached the image-build environment")
+		}
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	if _, present := values["WORKLOAD_ONLY_SECRET"]; present {
+		t.Fatal("workload-only credential key present in the image-build environment")
+	}
+	if values["WORKLOAD_APP_MODE"] != "workload-value" {
+		t.Fatal("non-credential workload configuration was dropped from the image-build environment")
+	}
+	if values["BASEHARBOR_RUNTIME_IMAGE"] != "docker.io/library/redis:7" {
+		t.Fatal("documented runtime input override was lost in the image-build environment")
+	}
+	if _, present := values["UNRELATED_AMBIENT_SECRET"]; present {
+		t.Fatal("unapproved ambient secret inherited by the image-build environment")
+	}
+}
+
+// TestComposeBuildChildEnvironmentStillBindsSelectedEngine pins that the build
+// environment inherits the selected-engine binding and the application
+// DOCKER_* fail-closed check from the compose child environment, so the
+// card 0429-032 build isolation never weakens engine selection (card
+// 0428-316).
+func TestComposeBuildChildEnvironmentStillBindsSelectedEngine(t *testing.T) {
+	endpoint := "unix:///run/user/1000/docker.sock"
+	c := NewDockerCLIBackend("/usr/bin/docker", DockerEngineObservation{Endpoint: endpoint, Mode: "rootless", Verified: true})
+	t.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+
+	got, err := c.composeBuildChildEnvironment(map[string]string{
+		"WORKLOAD_ONLY_SECRET": "synthetic-workload-only-credential",
+		"WORKLOAD_APP_MODE":    "workload-value",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, entry := range got {
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	if _, present := values["WORKLOAD_ONLY_SECRET"]; present {
+		t.Fatal("workload-only credential reached the image-build environment")
+	}
+	if values["WORKLOAD_APP_MODE"] != "workload-value" {
+		t.Fatal("non-credential workload configuration was dropped from the image-build environment")
+	}
+	if values["DOCKER_HOST"] != endpoint {
+		t.Fatalf("selected-engine binding missing in build environment: DOCKER_HOST=%q want %q", values["DOCKER_HOST"], endpoint)
+	}
+	if _, err := c.composeBuildChildEnvironment(map[string]string{"DOCKER_HOST": "unix:///var/run/docker.sock"}); err == nil {
+		t.Fatal("application selected another daemon for the image build")
+	}
+}
