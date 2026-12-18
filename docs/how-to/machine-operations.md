@@ -18,6 +18,15 @@ preserved and reported.
 
 Use `baha system agent describe -o json` and the MCP client's `tools/list` to inspect current operation IDs, required inputs, safety and approval. On supported local workloads, CLI/stdio can use verified local runtime access without a separate OIDC login, including `test`/`prod` when no operator policy or management consumer requires OIDC. Remote, protected HTTP, tenant-scoped and explicitly managed operation paths retain authenticated operator requirements. File references refer to the execution host where `baha system mcp serve` runs.
 
+## Approve mutating operations
+
+Every approval-gated MCP write follows one explicit approval lifecycle. The generated [MCP registry](../reference/mcp.md) is the authoritative scope: a tool with `Approval required: true` refuses the call unless the request carries `approval=true`.
+
+1. **Request.** The request carries its own approval; there is no separate pre-call approval step. `baseharbor.app.pull` without `approval` is refused before any source is inspected or pulled.
+2. **Approval.** Approval is per invocation. `approval=true` decides this exact request with its displayed consequences; BaseHarbor stores no approval, caches no decision and replays nothing.
+3. **Validity and expiry.** An approval is valid only inside its own request and expires with it: a later request never inherits an earlier approval, and there is no token to expire or reuse. Bound confirmations keep their own binding instead: `provider_change_consent` is bound to the displayed `plan_id` and a changed plan invalidates it (`stale-impact-consent`); a confirmed repository candidate is bound to its exact content digest (`confirm_candidate`) and changed candidate bytes invalidate the confirmation.
+4. **Enforcement.** The gate runs server-side, fail-closed, before any mutation: a missing or false `approval` returns the typed `approval_required` error with remediation, and no execution starts. A retry is a new request: it must carry `approval=true` again after review and is refused again if it does not.
+
 ## Create and inspect an application
 
 The CLI creates intent without starting containers:
