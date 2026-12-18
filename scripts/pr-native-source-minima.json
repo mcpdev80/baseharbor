@@ -330,6 +330,27 @@
       "surfaces": [
         "installation.second-target-conflict"
       ]
+    },
+    {
+      "path": "cmd/baha/guided_terminal_darwin.go",
+      "surfaces": [
+        "gate.docker-runtime-smoke",
+        "gate.podman-runtime-smoke"
+      ]
+    },
+    {
+      "path": "cmd/baha/guided_terminal_linux.go",
+      "surfaces": [
+        "gate.docker-runtime-smoke",
+        "gate.podman-runtime-smoke"
+      ]
+    },
+    {
+      "path": "cmd/baha/guided_terminal_unix.go",
+      "surfaces": [
+        "gate.docker-runtime-smoke",
+        "gate.podman-runtime-smoke"
+      ]
     }
   ]
 }

@@ -1620,6 +1620,26 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS + CLI_CHECKS)
             selected.update(('integration/docker/coreless-lifecycle',
                              'integration/podman/coreless-lifecycle'))
+        elif path in (
+                'cmd/baha/guided_terminal_unix.go',
+                'cmd/baha/guided_terminal_linux.go',
+                'cmd/baha/guided_terminal_darwin.go'):
+            # Portable guided backup/restore terminal seam (card 0429-027).
+            # hideTerminalInput plus the Linux/Darwin ioctl-constant adapters
+            # are pure CLI terminal-interaction sources: they neither mutate
+            # runtime, capability nor delivery state and need no engine
+            # behavior proof beyond the candidate starting in each engine.
+            # The coverage catalog binds these exact sources to the existing
+            # focused runtime-smoke native checks on both engines (no new
+            # gate, no weakening); the ordinary CLI validations below build,
+            # vet and run the guided Linux regression, including the PTY
+            # restoration test. Without this branch the three added sources
+            # fell to the cli-unresolved-runtime-impact catch-all, whose
+            # reason the additive same-PR route cannot retire for new CLI
+            # sources. This branch must sit BEFORE that catch-all.
+            area = 'cli-guided-terminal-adapter'
+            require(CODE_CHECKS)
+            require(CLI_CHECKS)
         elif path.startswith('cmd/baha/') and path.endswith('.go'):
             area = 'cli-unresolved-runtime-impact'
             require(CODE_CHECKS)
