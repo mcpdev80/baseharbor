@@ -261,12 +261,12 @@ func TestComposeBuildChildEnvironmentKeepsWorkloadCredentialOutOfBuildPreparatio
 // value still reaches it.
 func TestComposeBuildChildEnvironmentDropsRealWorkloadCredentials(t *testing.T) {
 	got, _ := (&Compose{}).composeBuildChildEnvironment(map[string]string{
-		"DATABASE_URL":          "postgres://u:s3cret-db@db:5432/app",
-		"REDIS_URL":             "redis://:s3cret-redis@cache:6379",
-		"VALKEY_URL":            "valkey://:s3cret-valkey@cache:6379",
+		"DATABASE_URL":               "postgres://u:s3cret-db@db:5432/app",
+		"REDIS_URL":                  "redis://:s3cret-redis@cache:6379",
+		"VALKEY_URL":                 "valkey://:s3cret-valkey@cache:6379",
 		"OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer s3cret-token",
-		"SECRET_DB_PASSWORD":    "s3cret-from-secretstore",
-		"WORKLOAD_APP_MODE":     "workload-value",
+		"SECRET_DB_PASSWORD":         "s3cret-from-secretstore",
+		"WORKLOAD_APP_MODE":          "workload-value",
 	})
 	values := map[string]string{}
 	for _, entry := range got {
