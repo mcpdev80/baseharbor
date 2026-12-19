@@ -78,7 +78,7 @@ func TestComposeOutputProjectFilesEnvProgressScrubsActualChildEnvSecret(t *testi
 	compose := failingComposeWithEnvSecret(t)
 	environment := map[string]string{composeScrubTestSecretKey: secret}
 
-	_, err := compose.outputProjectFilesEnvProgress(context.Background(), "demo", "", environment, nil, []string{"compose.yml"}, func(string) {}, "build")
+	_, err := compose.outputProjectFilesEnvProgress(context.Background(), "demo", "", environment, []string{"compose.yml"}, func(string) {}, "build")
 	assertComposeErrorScrubbed(t, err, secret, "compose build")
 }
 

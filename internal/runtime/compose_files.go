@@ -93,7 +93,7 @@ func (c Compose) UpProjectFilesSelected(ctx context.Context, project, workdir st
 }
 
 func composeUpArgs(services []string) []string {
-	args := []string{"up", "-d", "--build"}
+	args := []string{"up", "-d"}
 	if len(services) > 0 {
 		args = append(args, "--no-deps")
 		args = append(args, services...)
@@ -115,6 +115,7 @@ func (c Compose) BuildProjectFilesSelectedProgress(ctx context.Context, project,
 	args := composeBuildArgs(services)
 	output, err := c.outputProjectFilesEnvProgress(ctx, project, workdir, environment, composeFiles, onProgress, args...)
 	if err != nil && strings.TrimSpace(output) != "" {
+		output = scrubRuntimeStderr(output, credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...)
 		// Compose may write BuildKit's concrete step failure to stdout while
 		// stderr contains only the Dockerfile location and exit status.
 		return fmt.Errorf("%w\n%s", err, strings.TrimSpace(output))
@@ -328,7 +329,7 @@ func (c Compose) outputProjectFilesEnvProgress(ctx context.Context, project, wor
 		cmd.Dir = workdir
 	}
 	var err error
-	cmd.Env, err = c.composeChildEnvironment(environment)
+	cmd.Env, err = c.composeBuildChildEnvironment(environment)
 	if err != nil {
 		return "", err
 	}
@@ -340,7 +341,7 @@ func (c Compose) outputProjectFilesEnvProgress(ctx context.Context, project, wor
 	err = cmd.Run()
 	progress.Flush()
 	if err != nil {
-		message := scrubRuntimeStderr(strings.TrimSpace(progress.String()), cmd.Env)
+		message := scrubRuntimeStderr(strings.TrimSpace(progress.String()), append(credentialValuesFromEnv(cmd.Env), credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...)...)
 		if message == "" {
 			message = err.Error()
 		}
@@ -376,7 +377,7 @@ func (c Compose) outputProjectFilesInputEnv(ctx context.Context, project, workdi
 		cmd.Dir = workdir
 	}
 	var err error
-	cmd.Env, err = c.composeChildEnvironment(environment)
+	cmd.Env, err = c.composeBuildChildEnvironment(environment)
 	if err != nil {
 		return "", err
 	}
@@ -385,7 +386,7 @@ func (c Compose) outputProjectFilesInputEnv(ctx context.Context, project, workdi
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		message := scrubRuntimeStderr(strings.TrimSpace(stderr.String()), cmd.Env)
+		message := scrubRuntimeStderr(strings.TrimSpace(stderr.String()), append(credentialValuesFromEnv(cmd.Env), credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...)...)
 		if message == "" {
 			message = err.Error()
 		}
