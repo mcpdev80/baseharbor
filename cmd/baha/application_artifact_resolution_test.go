@@ -870,7 +870,7 @@ type recordingBuildRuntime struct {
 
 func (r *recordingBuildRuntime) Kind() bhruntime.ProviderKind { return bhruntime.ProviderDocker }
 
-func (r *recordingBuildRuntime) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
+func (r *recordingBuildRuntime) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, credentialKeys []string, onProgress func(string), composeFiles ...string) error {
 	return r.build(ctx, project, workdir, environment, services, onProgress, composeFiles...)
 }
 

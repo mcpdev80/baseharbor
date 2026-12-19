@@ -222,7 +222,7 @@ func TestComposeBuildChildEnvironmentKeepsWorkloadCredentialOutOfBuildPreparatio
 		"WORKLOAD_ONLY_SECRET":     workloadCredential,
 		"WORKLOAD_APP_MODE":        "workload-value",
 		"BASEHARBOR_RUNTIME_IMAGE": "docker.io/library/redis:7",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestComposeBuildChildEnvironmentDropsRealWorkloadCredentials(t *testing.T) 
 		"OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer s3cret-token",
 		"SECRET_DB_PASSWORD":         "s3cret-from-secretstore",
 		"WORKLOAD_APP_MODE":          "workload-value",
-	})
+	}, nil)
 	values := map[string]string{}
 	for _, entry := range got {
 		key, value, _ := strings.Cut(entry, "=")
@@ -301,7 +301,7 @@ func TestComposeBuildChildEnvironmentDropsNamedInstanceURLs(t *testing.T) {
 		"VALKEY_HISTORY_URL":  "valkey://:s3cret-history@cache:6379",
 		"REDIS_ORDERS_URL":    "redis://:s3cret-orders@cache:6379",
 		"WORKLOAD_APP_MODE":   "workload-value",
-	})
+	}, nil)
 	values := map[string]string{}
 	for _, entry := range got {
 		key, value, _ := strings.Cut(entry, "=")
@@ -352,7 +352,7 @@ func TestComposeBuildChildEnvironmentStillBindsSelectedEngine(t *testing.T) {
 	got, err := c.composeBuildChildEnvironment(map[string]string{
 		"WORKLOAD_ONLY_SECRET": "synthetic-workload-only-credential",
 		"WORKLOAD_APP_MODE":    "workload-value",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestComposeBuildChildEnvironmentStillBindsSelectedEngine(t *testing.T) {
 	if values["DOCKER_HOST"] != endpoint {
 		t.Fatalf("selected-engine binding missing in build environment: DOCKER_HOST=%q want %q", values["DOCKER_HOST"], endpoint)
 	}
-	if _, err := c.composeBuildChildEnvironment(map[string]string{"DOCKER_HOST": "unix:///var/run/docker.sock"}); err == nil {
+	if _, err := c.composeBuildChildEnvironment(map[string]string{"DOCKER_HOST": "unix:///var/run/docker.sock"}, nil); err == nil {
 		t.Fatal("application selected another daemon for the image build")
 	}
 }

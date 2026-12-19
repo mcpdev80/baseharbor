@@ -387,7 +387,7 @@ func (c Compose) composeChildEnvironment(environment map[string]string) ([]strin
 // configured build credentials are a separate mechanism and are not projected
 // here. The runtime (up/start) child environment is deliberately unaffected:
 // the intended runtime delivery keeps the full workload configuration.
-func (c Compose) composeBuildChildEnvironment(environment map[string]string) ([]string, error) {
+func (c Compose) composeBuildChildEnvironment(environment map[string]string, credentialKeys []string) ([]string, error) {
 	merged, err := c.composeChildEnvironment(environment)
 	if err != nil {
 		return nil, err
@@ -395,7 +395,7 @@ func (c Compose) composeBuildChildEnvironment(environment map[string]string) ([]
 	build := make([]string, 0, len(merged))
 	for _, entry := range merged {
 		key, _, ok := strings.Cut(entry, "=")
-		if ok && credentialEnvironmentKey(key) {
+		if ok && (credentialEnvironmentKey(key) || containsString(credentialKeys, key)) {
 			continue
 		}
 		build = append(build, entry)
