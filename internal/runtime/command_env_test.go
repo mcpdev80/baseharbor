@@ -207,3 +207,170 @@ func TestComposeChildEnvironmentKeepsExplicitOverrideOverAmbientBase(t *testing.
 		t.Fatal("explicit BASEHARBOR_RUNTIME_IMAGE override was dropped")
 	}
 }
+
+// TestComposeBuildChildEnvironmentKeepsWorkloadCredentialOutOfBuildPreparation
+// is the card 0429-032 (runtime secret isolation) regression guard for the
+// image-build environment preparation: a synthetic workload-only credential
+// stays in the workload configuration and is absent from the environment
+// prepared for the Docker Compose image build, while non-credential workload
+// configuration and the documented runtime input still pass through.
+func TestComposeBuildChildEnvironmentKeepsWorkloadCredentialOutOfBuildPreparation(t *testing.T) {
+	t.Setenv("UNRELATED_AMBIENT_SECRET", "shh-should-not-escape")
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", "docker.io/library/nginx:1.27")
+	const workloadCredential = "synthetic-workload-only-credential"
+	got, err := (&Compose{}).composeBuildChildEnvironment(map[string]string{
+		"WORKLOAD_ONLY_SECRET":     workloadCredential,
+		"WORKLOAD_APP_MODE":        "workload-value",
+		"BASEHARBOR_RUNTIME_IMAGE": "docker.io/library/redis:7",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, entry := range got {
+		if strings.Contains(entry, workloadCredential) {
+			t.Fatal("workload-only credential reached the image-build environment")
+		}
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	if _, present := values["WORKLOAD_ONLY_SECRET"]; present {
+		t.Fatal("workload-only credential key present in the image-build environment")
+	}
+	if values["WORKLOAD_APP_MODE"] != "workload-value" {
+		t.Fatal("non-credential workload configuration was dropped from the image-build environment")
+	}
+	if values["BASEHARBOR_RUNTIME_IMAGE"] != "docker.io/library/redis:7" {
+		t.Fatal("documented runtime input override was lost in the image-build environment")
+	}
+	if _, present := values["UNRELATED_AMBIENT_SECRET"]; present {
+		t.Fatal("unapproved ambient secret inherited by the image-build environment")
+	}
+}
+
+// TestComposeBuildChildEnvironmentStillBindsSelectedEngine pins that the build
+// environment inherits the selected-engine binding and the application
+// DOCKER_* fail-closed check from the compose child environment, so the
+// card 0429-032 build isolation never weakens engine selection (card
+// 0428-316).
+// TestComposeBuildChildEnvironmentDropsRealWorkloadCredentials extends the
+// card 0429-032 build isolation to the workload credential keys that the stack
+// actually projects: a URL that carries a password, telemetry authentication
+// headers, and a rendered secrets.required/secrets.optional reference must all
+// stay out of the image-build environment while a non-credential workload
+// value still reaches it.
+func TestComposeBuildChildEnvironmentDropsRealWorkloadCredentials(t *testing.T) {
+	got, _ := (&Compose{}).composeBuildChildEnvironment(map[string]string{
+		"DATABASE_URL":               "postgres://u:s3cret-db@db:5432/app",
+		"REDIS_URL":                  "redis://:s3cret-redis@cache:6379",
+		"VALKEY_URL":                 "valkey://:s3cret-valkey@cache:6379",
+		"OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer s3cret-token",
+		"SECRET_DB_PASSWORD":         "s3cret-from-secretstore",
+		"WORKLOAD_APP_MODE":          "workload-value",
+	})
+	values := map[string]string{}
+	for _, entry := range got {
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	for _, leaked := range []string{"s3cret-db", "s3cret-redis", "s3cret-valkey", "s3cret-token", "s3cret-from-secretstore"} {
+		for _, entry := range got {
+			if strings.Contains(entry, leaked) {
+				t.Fatalf("workload credential value %s reached the image-build environment: %s", leaked, entry)
+			}
+		}
+	}
+	for _, dropped := range []string{"DATABASE_URL", "REDIS_URL", "VALKEY_URL", "OTEL_EXPORTER_OTLP_HEADERS", "SECRET_DB_PASSWORD"} {
+		if _, present := values[dropped]; present {
+			t.Fatalf("workload credential %s present in the image-build environment", dropped)
+		}
+	}
+	if values["WORKLOAD_APP_MODE"] != "workload-value" {
+		t.Fatal("non-credential workload configuration was dropped from the image-build environment")
+	}
+}
+
+// TestComposeBuildChildEnvironmentDropsNamedInstanceURLs extends the card 0429-
+// 032 build isolation to the named-instance connection URLs the stack projects:
+// DATABASE_<INSTANCE>_URL, REDIS_<INSTANCE>_URL and VALKEY_<INSTANCE>_URL must
+// stay out of the image-build environment exactly like the base keys, while a
+// non-credential workload value still reaches it.
+func TestComposeBuildChildEnvironmentDropsNamedInstanceURLs(t *testing.T) {
+	got, _ := (&Compose{}).composeBuildChildEnvironment(map[string]string{
+		"DATABASE_ORDERS_URL": "postgres://u:s3cret-orders@db:5432/orders",
+		"VALKEY_HISTORY_URL":  "valkey://:s3cret-history@cache:6379",
+		"REDIS_ORDERS_URL":    "redis://:s3cret-orders@cache:6379",
+		"WORKLOAD_APP_MODE":   "workload-value",
+	})
+	values := map[string]string{}
+	for _, entry := range got {
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	for _, leaked := range []string{"s3cret-orders", "s3cret-history"} {
+		for _, entry := range got {
+			if strings.Contains(entry, leaked) {
+				t.Fatalf("workload credential value %s reached the image-build environment: %s", leaked, entry)
+			}
+		}
+	}
+	for _, dropped := range []string{"DATABASE_ORDERS_URL", "VALKEY_HISTORY_URL", "REDIS_ORDERS_URL"} {
+		if _, present := values[dropped]; present {
+			t.Fatalf("workload credential %s present in the image-build environment", dropped)
+		}
+	}
+	if values["WORKLOAD_APP_MODE"] != "workload-value" {
+		t.Fatal("non-credential workload configuration was dropped from the image-build environment")
+	}
+}
+
+// TestScrubRuntimeStderrRedactsNamedInstanceAndNamedSecretValues pins that the
+// error scrubber redacts the concrete values of named-instance connection URLs
+// and arbitrary secrets.required/secrets.optional names, even though their keys
+// carry no single predictable credential marker.
+func TestScrubRuntimeStderrRedactsNamedInstanceAndNamedSecretValues(t *testing.T) {
+	scrubbed := scrubRuntimeStderr(
+		"error connecting postgres://u:s3cret-orders@db:5432/orders and APP_KEY=s3cret-app-key",
+		allEnvironmentValues(map[string]string{
+			"DATABASE_ORDERS_URL": "postgres://u:s3cret-orders@db:5432/orders",
+			"APP_KEY":             "s3cret-app-key",
+			"WORKLOAD_APP_MODE":   "workload-value",
+		})...,
+	)
+	for _, leaked := range []string{"s3cret-orders", "s3cret-app-key"} {
+		if strings.Contains(scrubbed, leaked) {
+			t.Fatalf("scrubbed error still contains leaked credential value %q: %s", leaked, scrubbed)
+		}
+	}
+}
+
+func TestComposeBuildChildEnvironmentStillBindsSelectedEngine(t *testing.T) {
+	endpoint := "unix:///run/user/1000/docker.sock"
+	c := NewDockerCLIBackend("/usr/bin/docker", DockerEngineObservation{Endpoint: endpoint, Mode: "rootless", Verified: true})
+	t.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+
+	got, err := c.composeBuildChildEnvironment(map[string]string{
+		"WORKLOAD_ONLY_SECRET": "synthetic-workload-only-credential",
+		"WORKLOAD_APP_MODE":    "workload-value",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, entry := range got {
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	if _, present := values["WORKLOAD_ONLY_SECRET"]; present {
+		t.Fatal("workload-only credential reached the image-build environment")
+	}
+	if values["WORKLOAD_APP_MODE"] != "workload-value" {
+		t.Fatal("non-credential workload configuration was dropped from the image-build environment")
+	}
+	if values["DOCKER_HOST"] != endpoint {
+		t.Fatalf("selected-engine binding missing in build environment: DOCKER_HOST=%q want %q", values["DOCKER_HOST"], endpoint)
+	}
+	if _, err := c.composeBuildChildEnvironment(map[string]string{"DOCKER_HOST": "unix:///var/run/docker.sock"}); err == nil {
+		t.Fatal("application selected another daemon for the image build")
+	}
+}
