@@ -38,12 +38,12 @@ func TestMergeProcessEnvironmentRejectsNUL(t *testing.T) {
 }
 
 func TestComposeUpArgsNeverRebuildForRuntimeDelivery(t *testing.T) {
-	got := strings.Join(composeUpArgsNoBuild(nil), " ")
+	got := strings.Join(composeUpArgs(nil), " ")
 	if got != "up -d" {
 		t.Fatalf("compose up args=%q want %q", got, "up -d")
 	}
 
-	got = strings.Join(composeUpArgsNoBuild([]string{"api", "worker"}), " ")
+	got = strings.Join(composeUpArgs([]string{"api", "worker"}), " ")
 	if got != "up -d --no-deps api worker" {
 		t.Fatalf("selected compose up args=%q want %q", got, "up -d --no-deps api worker")
 	}

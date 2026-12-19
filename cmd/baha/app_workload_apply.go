@@ -28,6 +28,14 @@ type repositoryWorkloadExecution struct {
 	configFingerprints map[string]string
 	buildChanged       map[string]struct{}
 	artifactPlan       map[string]ArtifactResolution
+	// buildEnvironment holds the workload environment with arbitrary
+	// secrets.required/secrets.optional names removed (card 0429-032).
+	// It is used exclusively for image builds to keep arbitrary workload
+	// credentials out of the build child environment as the primary control.
+	buildEnvironment map[string]string
+	// buildEnvironmentCredentialValues holds the workload-only credential
+	// values that the image-build scrub redacts as defense in depth.
+	buildEnvironmentCredentialValues []string
 }
 
 func prepareRepositoryWorkloadExecution(ctx context.Context, out io.Writer, compose bhruntime.RuntimeProvider, resolved resolvedApplication, files application.RuntimeFiles) (*repositoryWorkloadExecution, bool, error) {
@@ -105,21 +113,31 @@ func prepareRepositoryWorkloadExecution(ctx context.Context, out io.Writer, comp
 		return nil, false, fmt.Errorf("resolve application workload artifacts: %w", err)
 	}
 
+	// Separate workload-only credentials from non-credential workload
+	// configuration for the image-build path (card 0429-032, runtime secret
+	// isolation). Arbitrary secrets.required/secrets.optional names and the
+	// documented credential keys are isolated from the build child
+	// environment as the primary control; their values are collected for
+	// defense-in-depth scrubbing of build failure output.
+	buildEnvironment, buildEnvironmentCredentialValues := buildIsolatedWorkloadEnvironment(resolved, environment)
+
 	return &repositoryWorkloadExecution{
-		compose:            compose,
-		resolved:           resolved,
-		files:              files,
-		workload:           workload,
-		environment:        environment,
-		composeFiles:       composeFiles,
-		expectedServices:   expectedServices,
-		workloadProtocols:  workloadProtocols,
-		beforeServices:     beforeServices,
-		freshStart:         len(beforeStates) == 0,
-		buildFingerprints:  buildFingerprints,
-		configFingerprints: configFingerprints,
-		buildChanged:       map[string]struct{}{},
-		artifactPlan:       artifactPlan,
+		compose:                          compose,
+		resolved:                         resolved,
+		files:                            files,
+		workload:                         workload,
+		environment:                      environment,
+		composeFiles:                     composeFiles,
+		expectedServices:                 expectedServices,
+		workloadProtocols:                workloadProtocols,
+		beforeServices:                   beforeServices,
+		freshStart:                       len(beforeStates) == 0,
+		buildFingerprints:                buildFingerprints,
+		configFingerprints:               configFingerprints,
+		buildChanged:                     map[string]struct{}{},
+		artifactPlan:                     artifactPlan,
+		buildEnvironment:                 buildEnvironment,
+		buildEnvironmentCredentialValues: buildEnvironmentCredentialValues,
 	}, true, nil
 }
 
@@ -154,7 +172,12 @@ func (e *repositoryWorkloadExecution) rebuildChangedServices(ctx context.Context
 	}
 
 	cli.ReportActivityDetail(out, "source changes detected: "+strings.Join(changed, ", "))
-	if err := e.compose.BuildProjectFilesSelectedProgress(ctx, e.workload.Project, e.workload.RepositoryRoot, e.environment, changed, func(detail string) {
+	// Use the isolated build environment that excludes arbitrary workload
+	// credentials (card 0429-032, runtime secret isolation). The credential
+	// values are collected for defense-in-depth scrubbing of build failure
+	// output, covering secrets.required/secrets.optional names with no
+	// detectable keyword marker.
+	if err := e.compose.BuildProjectFilesSelectedProgress(ctx, e.workload.Project, e.workload.RepositoryRoot, e.buildEnvironment, changed, func(detail string) {
 		cli.ReportActivityDetail(out, detail)
 	}, e.composeFiles...); err != nil {
 		return fmt.Errorf("rebuild changed application workload: %w", err)

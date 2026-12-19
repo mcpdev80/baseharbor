@@ -335,25 +335,6 @@ func quadletBuildProject(ctx context.Context, project QuadletProject, selected [
 	return err
 }
 
-// credentialBuildEnvironmentValues returns the workload-only credential values
-// of the given image-build environment so the build-error scrub can redact any
-// value echoed from a failed build. It scrubs only the values of the declared
-// credential keys as defense in depth, covering credential keys with no
-// detectable credential marker, such as arbitrary
-// secrets.required/secrets.optional names and named-instance connection URLs
-// (card 0429-032, runtime secret isolation). Scrubbing strictly the declared
-// credential values avoids mangaging benign values such as port numbers in
-// failure text.
-func credentialBuildEnvironmentValues(environment map[string]string, credentialKeys []string) []string {
-	values := make([]string, 0, len(credentialKeys))
-	for _, key := range credentialKeys {
-		if value, ok := environment[key]; ok && value != "" {
-			values = append(values, value)
-		}
-	}
-	return values
-}
-
 func quadletStartProject(ctx context.Context, project QuadletProject, selected []string) error {
 	return quadletStartProjectMode(ctx, project, selected, true)
 }

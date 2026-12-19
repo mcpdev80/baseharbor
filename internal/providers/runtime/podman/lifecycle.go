@@ -254,7 +254,12 @@ func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, p
 	if onProgress != nil {
 		onProgress("rebuilding changed Podman Quadlet workload image")
 	}
-	if err := quadletBuildProject(ctx, q, services); err != nil {
+	// Extract credential values from the workload environment for defense-in-depth
+	// scrubbing of build failure output (card 0429-032, runtime secret isolation).
+	// This covers credential keys with no detectable marker (APP_KEY, JWT_KEY, etc.)
+	// and named-instance connection URLs (DATABASE_<INSTANCE>_URL, etc.).
+	credentialValues := credentialBuildEnvironmentValuesFromEnvironment(environment)
+	if err := quadletBuildProject(ctx, q, services, credentialValues...); err != nil {
 		return err
 	}
 	cacheProjectEnvironment(project, environment)

@@ -1830,14 +1830,6 @@
       ]
     },
     {
-      "id": "source.internal_runtime_contract_api_go",
-      "path": "internal/runtime/contract/api.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "id": "source.cmd.baha.app.backend.selective.runtime.test.go",
       "path": "cmd/baha/app_backend_selective_runtime_test.go",
       "runtime_specific": true,
