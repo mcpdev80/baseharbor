@@ -177,29 +177,45 @@ func TestQuadletBuildFailureStderrDoesNotLogCredentialValues(t *testing.T) {
 
 // TestQuadletBuildFailureStderrRedactsNamedInstanceAndNamedSecretValues is the
 // card 0429-032 acceptance regression for named-instance connection URLs and
-// arbitrary secrets.required/secrets.optional names: the fake systemctl fails
-// and echoes those rendered values in stderr, and the credential values passed
-// by the image-build path must all be redacted from the captured error even
-// though their keys carry no single predictable credential marker. Only
-// pass/fail is reported for the runtime marker, and its value is never echoed
-// into test output or public evidence.
+// arbitrary secrets.required/secrets.optional names: the image-build path
+// passes those declared credential values — whose keys carry no single
+// predictable credential marker and are absent from the stripped render
+// environment — to PodmanProvider.BuildProjectFilesSelectedProgress. The fake
+// systemctl fails and echoes the rendered values in stderr; the captured error
+// must redact every passed credential value while surfacing the harmless
+// control marker. Only pass/fail is reported for the runtime marker, and its
+// value is never echoed into test output or public evidence.
 func TestQuadletBuildFailureStderrRedactsNamedInstanceAndNamedSecretValues(t *testing.T) {
+	compose, environment := writeBuildIsolationCompose(t)
+	ordersURL := "postgres://u:s3cret-orders@db:5432/orders"
+	appKey := "s3cret-app-key"
+	credentialValues := []string{ordersURL, appKey}
+
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	ordersURL := "postgres://u:s3cret-orders@db:5432/orders"
-	appKey := "s3cret-app-key"
 	script := "#!/bin/sh\n" +
+		"case \"${2-}\" in\n" +
+		"  daemon-reload) exit 0 ;;\n" +
+		"esac\n" +
 		"echo quadlet-failure-capture-control-marker >&2\n" +
-		"echo 'database_url=' + '" + ordersURL + "' >&2\n" +
-		"echo 'app_key=' + '" + appKey + "' >&2\n" +
+		"echo 'database_url=" + ordersURL + "' >&2\n" +
+		"echo 'app_key=" + appKey + "' >&2\n" +
 		"exit 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	_, err := quadletSystemctlMode(context.Background(), nil, false, []string{ordersURL, appKey}, "restart", "app.build")
+	// A passing generator keeps quadletInstallProject on the install path; the
+	// synthetic failure surfaces from the build restart below.
+	generator := "#!/bin/sh\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "podman-system-generator"), []byte(generator), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	provider := PodmanProvider{}
+	err := provider.BuildProjectFilesSelectedProgress(context.Background(), "buildsecret", filepath.Dir(compose), environment, credentialValues, []string{"app"}, nil, compose)
 	if err == nil {
-		t.Fatal("expected synthetic systemctl failure")
+		t.Fatal("expected synthetic build failure")
 	}
 	if !strings.Contains(err.Error(), "quadlet-failure-capture-control-marker") {
 		t.Fatal("systemctl stderr capture did not see the harmless control marker")
