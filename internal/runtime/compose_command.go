@@ -76,63 +76,6 @@ func credentialValuesFromEnv(entries []string) []string {
 	return values
 }
 
-// containsString reports whether want is one of values.
-func containsString(values []string, want string) bool {
-	for _, v := range values {
-		if v == want {
-			return true
-		}
-	}
-	return false
-}
-
-// BuildChildCredentialNames returns the workload credential key names that the
-// image-build child must keep out of its process environment. It is the union
-// of the keys the credential vocabulary already flags (connection URLs, telemetry
-// headers, and any key carrying a workload-secret marker) and the explicit
-// secret names the manifest declares for the workload (arbitrary
-// secrets.required/secrets.optional names such as APP_KEY or DB_DSN that carry
-// no keyword marker). The docker build child drops exactly these keys as the
-// primary isolation control; the error scrub redacts their values as defense in
-// depth (card 0429-032, runtime secret isolation).
-func BuildChildCredentialNames(environment map[string]string, manifestSecretNames []string) []string {
-	seen := make(map[string]struct{})
-	keys := make([]string, 0)
-	for key := range environment {
-		if credentialEnvironmentKey(key) {
-			if _, ok := seen[key]; !ok {
-				seen[key] = struct{}{}
-				keys = append(keys, key)
-			}
-		}
-	}
-	for _, name := range manifestSecretNames {
-		if _, present := environment[name]; present {
-			if _, ok := seen[name]; !ok {
-				seen[name] = struct{}{}
-				keys = append(keys, name)
-			}
-		}
-	}
-	return keys
-}
-
-// credentialValues returns the values of the given credential-named keys of the
-// workload environment. The image-build scrub passes these so defense-in-depth
-// redaction covers the exact credential values the caller declared, including
-// arbitrary secrets.required/secrets.optional names and named-instance
-// connection URLs that carry no detectable keyword marker, without scrubbing
-// benign values such as port strings (card 0429-032, runtime secret isolation).
-func credentialValues(environment map[string]string, credentialKeys []string) []string {
-	values := make([]string, 0, len(credentialKeys))
-	for _, key := range credentialKeys {
-		if value, ok := environment[key]; ok && value != "" {
-			values = append(values, value)
-		}
-	}
-	return values
-}
-
 // allEnvironmentValues returns every non-empty value of the given workload
 // environment. The build-error scrub is defense in depth, so it redacts these
 // values as well: credential keys with no detectable marker, such as arbitrary

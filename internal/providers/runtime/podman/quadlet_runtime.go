@@ -65,7 +65,11 @@ func quadletUserRuntimeEnv() []string {
 	return env
 }
 
-func quadletValidateProject(ctx context.Context, project QuadletProject) error {
+// quadletValidateProject validates the rendered Quadlet project with the
+// generator. credentialValues carries the workload-only credential values for
+// the failure scrub so generator stderr never leaks a declared secret value
+// (card 0429-032, runtime secret isolation).
+func quadletValidateProject(ctx context.Context, project QuadletProject, credentialValues ...string) error {
 	dir, err := os.MkdirTemp("", "baseharbor-quadlet-validate-*")
 	if err != nil {
 		return err
@@ -84,7 +88,7 @@ func quadletValidateProject(ctx context.Context, project QuadletProject) error {
 	cmd.Stdout = io.Discard
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("validate Quadlet project %s: %s", project.Project, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("validate Quadlet project %s: %s", project.Project, scrubQuadletStderr(strings.TrimSpace(stderr.String()), credentialValues...))
 	}
 	return nil
 }
@@ -172,7 +176,10 @@ func quadletRenderProjectFiles(composeFiles []string, environment map[string]str
 	return RenderComposeProjectFilesQuadletsEnv(composeFiles, "", environment, project, selected...)
 }
 
-func quadletInstallProject(ctx context.Context, project QuadletProject) error {
+// quadletInstallProject installs the rendered Quadlet project. credentialValues
+// carries the workload-only credential values for the validation and
+// daemon-reload failure scrubs (card 0429-032, runtime secret isolation).
+func quadletInstallProject(ctx context.Context, project QuadletProject, credentialValues ...string) error {
 	dir, err := quadletUserUnitDir()
 	if err != nil {
 		return err
@@ -189,7 +196,7 @@ func quadletInstallProject(ctx context.Context, project QuadletProject) error {
 		return nil
 	}
 
-	if err := quadletValidateProject(ctx, project); err != nil {
+	if err := quadletValidateProject(ctx, project, credentialValues...); err != nil {
 		return err
 	}
 
@@ -220,7 +227,7 @@ func quadletInstallProject(ctx context.Context, project QuadletProject) error {
 	if err := WriteQuadletProject(dir, project); err != nil {
 		return err
 	}
-	_, err = quadletSystemctl(ctx, nil, "daemon-reload")
+	_, err = quadletSystemctlMode(ctx, nil, true, credentialValues, "daemon-reload")
 	return err
 }
 
@@ -323,7 +330,7 @@ func quadletProjectBuildUnits(project QuadletProject, selected []string) []strin
 }
 
 func quadletBuildProject(ctx context.Context, project QuadletProject, selected []string, credentialValues ...string) error {
-	if err := quadletInstallProject(ctx, project); err != nil {
+	if err := quadletInstallProject(ctx, project, credentialValues...); err != nil {
 		return err
 	}
 	units := quadletProjectBuildUnits(project, selected)

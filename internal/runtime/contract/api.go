@@ -183,7 +183,7 @@ type RuntimeProvider interface {
 	ConfigJSONProjectFilesEnv(context.Context, string, string, map[string]string, ...string) (string, error)
 	UpProjectFiles(context.Context, string, string, ...string) error
 	UpProjectFilesSelected(context.Context, string, string, map[string]string, []string, ...string) error
-	BuildProjectFilesSelectedProgress(context.Context, string, string, map[string]string, []string, func(string), ...string) error
+	BuildProjectFilesSelectedProgress(context.Context, string, string, map[string]string, []string, []string, func(string), ...string) error
 	UpProjectFilesSelectedForceRecreateNoBuild(context.Context, string, string, map[string]string, []string, ...string) error
 	UpProjectFilesSelectedNoBuildProgress(context.Context, string, string, map[string]string, []string, func(string), ...string) error
 	UpProjectFilesSelectedProgress(context.Context, string, string, map[string]string, []string, func(string), ...string) error

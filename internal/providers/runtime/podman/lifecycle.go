@@ -242,7 +242,12 @@ func (p PodmanProvider) UpProjectFilesSelected(ctx context.Context, project, wor
 	return p.UpProjectFilesSelectedProgress(ctx, project, workdir, environment, services, nil, composeFiles...)
 }
 
-func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
+// BuildProjectFilesSelectedProgress rebuilds the selected services through
+// Quadlet units. credentialValues carries the workload-only credential values
+// the caller declared (arbitrary secrets.required/secrets.optional names with
+// no detectable keyword marker) so every build-path failure surface redacts
+// them as defense in depth (card 0429-032, runtime secret isolation).
+func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, credentialValues []string, services []string, onProgress func(string), composeFiles ...string) error {
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return err
@@ -257,9 +262,11 @@ func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, p
 	// Extract credential values from the workload environment for defense-in-depth
 	// scrubbing of build failure output (card 0429-032, runtime secret isolation).
 	// This covers credential keys with no detectable marker (APP_KEY, JWT_KEY, etc.)
-	// and named-instance connection URLs (DATABASE_<INSTANCE>_URL, etc.).
-	credentialValues := credentialBuildEnvironmentValuesFromEnvironment(environment)
-	if err := quadletBuildProject(ctx, q, services, credentialValues...); err != nil {
+	// and named-instance connection URLs (DATABASE_<INSTANCE>_URL, etc.). The
+	// caller-declared credentialValues (arbitrary secrets.required/secrets.optional
+	// values stripped from the render environment) are scrubbed as well.
+	scrubValues := append(append([]string{}, credentialValues...), credentialBuildEnvironmentValuesFromEnvironment(environment)...)
+	if err := quadletBuildProject(ctx, q, services, scrubValues...); err != nil {
 		return err
 	}
 	cacheProjectEnvironment(project, environment)

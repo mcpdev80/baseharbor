@@ -26,10 +26,10 @@ func (r *developmentImageRuntime) DirectOutput(_ context.Context, args ...string
 	if filepath.Dir(args[2]) != args[5] || !strings.HasPrefix(args[4], "localhost/baseharbor-runtime:dev-") {
 		return "", errors.New("native build did not bind the exact context and candidate tag")
 	}
-	return "", r.BuildProjectFilesSelectedProgress(context.Background(), "", args[5], nil, nil, nil)
+	return "", r.BuildProjectFilesSelectedProgress(context.Background(), "", args[5], nil, nil, nil, nil)
 }
 
-func (r *developmentImageRuntime) BuildProjectFilesSelectedProgress(_ context.Context, _, dir string, _ map[string]string, _ []string, _ func(string), _ ...string) error {
+func (r *developmentImageRuntime) BuildProjectFilesSelectedProgress(_ context.Context, _, dir string, _ map[string]string, _ []string, _ []string, _ func(string), _ ...string) error {
 	r.built++
 	r.binary, _ = os.ReadFile(filepath.Join(dir, "baha"))
 	r.recipe, _ = os.ReadFile(filepath.Join(dir, "Dockerfile"))
