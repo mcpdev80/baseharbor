@@ -174,3 +174,40 @@ func TestQuadletBuildFailureStderrDoesNotLogCredentialValues(t *testing.T) {
 		t.Fatal("defense-in-depth scrubbing did not redact the stderr credential value")
 	}
 }
+
+// TestQuadletBuildFailureStderrRedactsNamedInstanceAndNamedSecretValues is the
+// card 0429-032 acceptance regression for named-instance connection URLs and
+// arbitrary secrets.required/secrets.optional names: the fake systemctl fails
+// and echoes those rendered values in stderr, and the credential values passed
+// by the image-build path must all be redacted from the captured error even
+// though their keys carry no single predictable credential marker. Only
+// pass/fail is reported for the runtime marker, and its value is never echoed
+// into test output or public evidence.
+func TestQuadletBuildFailureStderrRedactsNamedInstanceAndNamedSecretValues(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ordersURL := "postgres://u:s3cret-orders@db:5432/orders"
+	appKey := "s3cret-app-key"
+	script := "#!/bin/sh\n" +
+		"echo quadlet-failure-capture-control-marker >&2\n" +
+		"echo 'database_url=' + '" + ordersURL + "' >&2\n" +
+		"echo 'app_key=' + '" + appKey + "' >&2\n" +
+		"exit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := quadletSystemctlMode(context.Background(), nil, false, []string{ordersURL, appKey}, "restart", "app.build")
+	if err == nil {
+		t.Fatal("expected synthetic systemctl failure")
+	}
+	if !strings.Contains(err.Error(), "quadlet-failure-capture-control-marker") {
+		t.Fatal("systemctl stderr capture did not see the harmless control marker")
+	}
+	if strings.Contains(err.Error(), ordersURL) || strings.Contains(err.Error(), appKey) {
+		t.Fatal("workload credential value present in captured systemctl stderr")
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Fatal("defense-in-depth scrubbing did not redact the named-instance and named-secret values")
+	}
+}

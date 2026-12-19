@@ -395,7 +395,7 @@ func (c Compose) composeBuildChildEnvironment(environment map[string]string) ([]
 	build := make([]string, 0, len(merged))
 	for _, entry := range merged {
 		key, _, ok := strings.Cut(entry, "=")
-		if ok && (credentialEnvironmentKey(key) || secretsReferenceKey(key)) {
+		if ok && credentialEnvironmentKey(key) {
 			continue
 		}
 		build = append(build, entry)

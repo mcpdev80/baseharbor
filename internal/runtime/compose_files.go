@@ -131,7 +131,13 @@ func (c Compose) BuildProjectFilesSelectedProgress(ctx context.Context, project,
 // the workload-only credentials, so the stdout is scrubbed against the intended
 // credential values as defense in depth (card 0429-032).
 func buildBuildError(err error, output string, environment map[string]string) error {
-	scrubbed := scrubRuntimeStderr(strings.TrimSpace(output), credentialEnvironmentEntries(environment))
+	// Scrub the actual workload-only credential values: the image-build child
+	// never receives them, so this redacts any value echoed from another source
+	// (for example a BuildKit step that prints the intended environment). Passing
+	// the concrete values covers credential keys with no detectable marker,
+	// such as arbitrary secrets.required/secrets.optional names and named-instance
+	// connection URLs (card 0429-032).
+	scrubbed := scrubRuntimeStderr(strings.TrimSpace(output), allEnvironmentValues(environment)...)
 	if scrubbed == "" {
 		scrubbed = strings.TrimSpace(output)
 	}
@@ -379,15 +385,18 @@ func (c Compose) outputProjectFilesEnvProgressMode(ctx context.Context, project,
 	err = cmd.Run()
 	progress.Flush()
 	if err != nil {
-		scrubEnvironment := cmd.Env
+		scrubValues := credentialValuesFromEnv(cmd.Env)
 		if imageBuild {
 			// The build child never receives the workload-only credentials, but
 			// a build output can still echo a credential value from another source
 			// (for example a build argument the Dockerfile prints). Scrubbing keeps
-			// covering those values as defense in depth (card 0429-032).
-			scrubEnvironment = append(append([]string{}, cmd.Env...), credentialEnvironmentEntries(environment)...)
+			// covering those values as defense in depth (card 0429-032). Passing
+			// every workload environment value covers credential keys with no
+			// detectable marker (arbitrary secrets.required/secrets.optional names
+			// and named-instance connection URLs).
+			scrubValues = append(scrubValues, allEnvironmentValues(environment)...)
 		}
-		message := scrubRuntimeStderr(strings.TrimSpace(progress.String()), scrubEnvironment)
+		message := scrubRuntimeStderr(strings.TrimSpace(progress.String()), scrubValues...)
 		if message == "" {
 			message = err.Error()
 		}
@@ -432,7 +441,7 @@ func (c Compose) outputProjectFilesInputEnv(ctx context.Context, project, workdi
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		message := scrubRuntimeStderr(strings.TrimSpace(stderr.String()), cmd.Env)
+		message := scrubRuntimeStderr(strings.TrimSpace(stderr.String()), credentialValuesFromEnv(cmd.Env)...)
 		if message == "" {
 			message = err.Error()
 		}

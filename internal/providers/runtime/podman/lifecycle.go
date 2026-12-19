@@ -254,7 +254,11 @@ func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, p
 	if onProgress != nil {
 		onProgress("rebuilding changed Podman Quadlet workload image")
 	}
-	if err := quadletBuildProject(ctx, q, services); err != nil {
+	// The image-build child never receives the workload-only credentials, so
+	// scrub any value echoed from a failed build against the actual intended
+	// credential values as defense in depth (card 0429-032).
+	credentialValues := credentialBuildEnvironmentValues(environment)
+	if err := quadletBuildProject(ctx, q, services, credentialValues...); err != nil {
 		return err
 	}
 	cacheProjectEnvironment(project, environment)

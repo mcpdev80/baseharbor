@@ -322,7 +322,7 @@ func quadletProjectBuildUnits(project QuadletProject, selected []string) []strin
 	return units
 }
 
-func quadletBuildProject(ctx context.Context, project QuadletProject, selected []string) error {
+func quadletBuildProject(ctx context.Context, project QuadletProject, selected []string, credentialValues ...string) error {
 	if err := quadletInstallProject(ctx, project); err != nil {
 		return err
 	}
@@ -330,8 +330,25 @@ func quadletBuildProject(ctx context.Context, project QuadletProject, selected [
 	if len(units) == 0 {
 		return nil
 	}
-	_, err := quadletSystemctlBlocking(ctx, nil, append([]string{"restart"}, units...)...)
+	restart := append([]string{"restart"}, units...)
+	_, err := quadletSystemctlMode(ctx, nil, false, credentialValues, restart...)
 	return err
+}
+
+// credentialBuildEnvironmentValues returns the workload-only credential values
+// of the given image-build environment so the build-error scrub can redact any
+// value echoed from a failed build. It scrubs every workload environment value
+// as defense in depth, covering credential keys with no detectable credential
+// marker, such as arbitrary secrets.required/secrets.optional names and
+// named-instance connection URLs (card 0429-032, runtime secret isolation).
+func credentialBuildEnvironmentValues(environment map[string]string) []string {
+	values := make([]string, 0, len(environment))
+	for _, value := range environment {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 func quadletStartProject(ctx context.Context, project QuadletProject, selected []string) error {
