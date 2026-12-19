@@ -242,7 +242,7 @@ func (p PodmanProvider) UpProjectFilesSelected(ctx context.Context, project, wor
 	return p.UpProjectFilesSelectedProgress(ctx, project, workdir, environment, services, nil, composeFiles...)
 }
 
-func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, credentialKeys []string, onProgress func(string), composeFiles ...string) error {
+func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return err
@@ -254,13 +254,7 @@ func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, p
 	if onProgress != nil {
 		onProgress("rebuilding changed Podman Quadlet workload image")
 	}
-	// The image-build child never receives the workload-only credentials, so
-	// scrub any value echoed from a failed build against the actual intended
-	// credential values as defense in depth (card 0429-032). Passing only the
-	// declared credential keys keeps the scrub from mangaging benign values such
-	// as port numbers.
-	credentialValues := credentialBuildEnvironmentValues(environment, credentialKeys)
-	if err := quadletBuildProject(ctx, q, services, credentialValues...); err != nil {
+	if err := quadletBuildProject(ctx, q, services); err != nil {
 		return err
 	}
 	cacheProjectEnvironment(project, environment)

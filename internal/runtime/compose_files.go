@@ -110,41 +110,16 @@ func composeUpArgsNoBuild(services []string) []string {
 	return args
 }
 
-func (c Compose) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, credentialKeys []string, onProgress func(string), composeFiles ...string) error {
+func (c Compose) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
 
 	args := composeBuildArgs(services)
-	output, err := c.outputProjectFilesEnvProgressMode(ctx, project, workdir, environment, credentialKeys, composeFiles, true, onProgress, args...)
-	if err != nil {
+	output, err := c.outputProjectFilesEnvProgress(ctx, project, workdir, environment, composeFiles, onProgress, args...)
+	if err != nil && strings.TrimSpace(output) != "" {
 		// Compose may write BuildKit's concrete step failure to stdout while
-		// stderr contains only the Dockerfile location and exit status. The
-		// child never received the workload-only credentials, so scrubbing the
-		// build output against the intended credential values keeps any echoed
-		// value redacted as defense in depth (card 0429-032).
-		return buildBuildError(err, output, environment)
+		// stderr contains only the Dockerfile location and exit status.
+		return fmt.Errorf("%w\n%s", err, strings.TrimSpace(output))
 	}
 	return err
-}
-
-// buildBuildError appends BuildKit's concrete step failure to the compose
-// build error. Compose may write that failure to stdout while stderr carries
-// only the Dockerfile location and exit status; the build child never receives
-// the workload-only credentials, so the stdout is scrubbed against the intended
-// credential values as defense in depth (card 0429-032).
-func buildBuildError(err error, output string, environment map[string]string) error {
-	// Scrub the actual workload-only credential values: the image-build child
-	// never receives them, so this redacts any value echoed from another source
-	// (for example a BuildKit step that prints the intended environment). Passing
-	// the concrete values covers credential keys with no detectable marker,
-	// such as arbitrary secrets.required/secrets.optional names and named-instance
-	// connection URLs (card 0429-032).
-	scrubbed := scrubRuntimeStderr(strings.TrimSpace(output), allEnvironmentValues(environment)...)
-	if scrubbed == "" {
-		scrubbed = strings.TrimSpace(output)
-	}
-	if scrubbed == "" {
-		return err
-	}
-	return fmt.Errorf("%w\n%s", err, scrubbed)
 }
 
 func composeBuildArgs(services []string) []string {
@@ -169,21 +144,14 @@ func (c Compose) UpProjectFilesSelectedForceRecreateNoBuild(ctx context.Context,
 func (c Compose) UpProjectFilesSelectedNoBuildProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
 
 	args := composeUpArgsNoBuild(services)
-	// The runtime up/start path never rebuilds, so no credentials are stripped
-	// and no build-error scrub is needed; credentialKeys stays nil.
-	_, err := c.outputProjectFilesEnvProgress(ctx, project, workdir, environment, nil, composeFiles, onProgress, args...)
+	_, err := c.outputProjectFilesEnvProgress(ctx, project, workdir, environment, composeFiles, onProgress, args...)
 	return err
 }
 
 func (c Compose) UpProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
 
-	// The runtime up/start path must not rebuild images. An "up --build" step
-	// would inherit the full workload configuration in the build child and
-	// reintroduce the workload-only credentials the primary control keeps out
-	// (card 0429-032). The intended runtime delivery keeps the full workload
-	// environment for the running container; only the build child is excluded.
-	args := composeUpArgsNoBuild(services)
-	_, err := c.outputProjectFilesEnvProgress(ctx, project, workdir, environment, nil, composeFiles, onProgress, args...)
+	args := composeUpArgs(services)
+	_, err := c.outputProjectFilesEnvProgress(ctx, project, workdir, environment, composeFiles, onProgress, args...)
 	return err
 }
 
@@ -333,18 +301,7 @@ func mergeProcessEnvironment(overrides map[string]string, composePath bool) ([]s
 	return env, nil
 }
 
-func (c Compose) outputProjectFilesEnvProgress(ctx context.Context, project, workdir string, environment map[string]string, credentialKeys []string, composeFiles []string, onProgress func(string), args ...string) (string, error) {
-	return c.outputProjectFilesEnvProgressMode(ctx, project, workdir, environment, credentialKeys, composeFiles, false, onProgress, args...)
-}
-
-// outputProjectFilesEnvProgressMode runs a Compose child command and captures
-// its progress output. imageBuild prepares the IMAGE-BUILD environment
-// (card 0429-032, runtime secret isolation): workload-only credentials stay in
-// the workload configuration and are kept out of the build child environment,
-// while failure scrubbing still redacts their values as defense in depth. The
-// runtime path keeps the full workload configuration, so the intended runtime
-// delivery is unchanged.
-func (c Compose) outputProjectFilesEnvProgressMode(ctx context.Context, project, workdir string, environment map[string]string, credentialKeys []string, composeFiles []string, imageBuild bool, onProgress func(string), args ...string) (string, error) {
+func (c Compose) outputProjectFilesEnvProgress(ctx context.Context, project, workdir string, environment map[string]string, composeFiles []string, onProgress func(string), args ...string) (string, error) {
 
 	if c.command == "" {
 		return "", ErrRuntimeNotFound
@@ -371,11 +328,7 @@ func (c Compose) outputProjectFilesEnvProgressMode(ctx context.Context, project,
 		cmd.Dir = workdir
 	}
 	var err error
-	if imageBuild {
-		cmd.Env, err = c.composeBuildChildEnvironment(environment, credentialKeys)
-	} else {
-		cmd.Env, err = c.composeChildEnvironment(environment)
-	}
+	cmd.Env, err = c.composeChildEnvironment(environment)
 	if err != nil {
 		return "", err
 	}
@@ -387,19 +340,7 @@ func (c Compose) outputProjectFilesEnvProgressMode(ctx context.Context, project,
 	err = cmd.Run()
 	progress.Flush()
 	if err != nil {
-		scrubValues := credentialValuesFromEnv(cmd.Env)
-		if imageBuild {
-			// The build child never receives the workload-only credentials, but
-			// a build output can still echo a credential value from another source
-			// (for example a build argument the Dockerfile prints). Scrubbing keeps
-			// covering those values as defense in depth (card 0429-032). Passing
-			// the concrete values of the credential keys the caller declared covers
-			// credential keys with no detectable marker (arbitrary
-			// secrets.required/secrets.optional names and named-instance
-			// connection URLs) without scrubbing benign values such as ports.
-			scrubValues = append(scrubValues, credentialValues(environment, credentialKeys)...)
-		}
-		message := scrubRuntimeStderr(strings.TrimSpace(progress.String()), scrubValues...)
+		message := scrubRuntimeStderr(strings.TrimSpace(progress.String()), cmd.Env)
 		if message == "" {
 			message = err.Error()
 		}
@@ -444,7 +385,7 @@ func (c Compose) outputProjectFilesInputEnv(ctx context.Context, project, workdi
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		message := scrubRuntimeStderr(strings.TrimSpace(stderr.String()), credentialValuesFromEnv(cmd.Env)...)
+		message := scrubRuntimeStderr(strings.TrimSpace(stderr.String()), cmd.Env)
 		if message == "" {
 			message = err.Error()
 		}

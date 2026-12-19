@@ -154,17 +154,7 @@ func (e *repositoryWorkloadExecution) rebuildChangedServices(ctx context.Context
 	}
 
 	cli.ReportActivityDetail(out, "source changes detected: "+strings.Join(changed, ", "))
-	// Keep the workload-only credentials out of the image-build child environment
-	// as the primary isolation control: the build child drops the credential
-	// key names the runtime resolves from the manifest secret names plus the
-	// credential-keyword vocabulary, while the runtime delivery keeps the full
-	// workload environment.
-	manifestSecretNames := append(
-		append([]string(nil), application.RequiredSecretNames(e.resolved.Manifest)...),
-		application.OptionalSecretNames(e.resolved.Manifest)...,
-	)
-	credentialKeys := bhruntime.BuildChildCredentialNames(e.environment, manifestSecretNames)
-	if err := e.compose.BuildProjectFilesSelectedProgress(ctx, e.workload.Project, e.workload.RepositoryRoot, e.environment, changed, credentialKeys, func(detail string) {
+	if err := e.compose.BuildProjectFilesSelectedProgress(ctx, e.workload.Project, e.workload.RepositoryRoot, e.environment, changed, func(detail string) {
 		cli.ReportActivityDetail(out, detail)
 	}, e.composeFiles...); err != nil {
 		return fmt.Errorf("rebuild changed application workload: %w", err)
