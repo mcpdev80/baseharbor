@@ -12,21 +12,43 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/apierror"
 )
 
-func runtimeCredentialEnvironmentKey(key string) bool {
-	key = strings.ToUpper(key)
-	for _, marker := range []string{"PASSWORD", "PASSWD", "SECRET", "TOKEN", "CREDENTIAL", "AUTHORIZATION", "API_KEY", "ACCESS_KEY", "PRIVATE_KEY"} {
-		if strings.Contains(key, marker) {
+// credentialEnvironmentKey reports whether an environment key names a
+// workload-only credential that must stay out of the image-build environment
+// (card 0429-032, runtime secret isolation). It accepts the documented
+// secret-name markers plus the concrete workload credential keys the stack
+// projects (DATABASE_URL/REDIS_URL/VALKEY_URL passwords, telemetry
+// authentication headers) and any key that references secrets.required/
+// secrets.optional. The build scrubber and the build child filter share this
+// one vocabulary so the primary control and the defense-in-depth scrub stay in
+// step. Explicitly configured build credentials remain a separate mechanism and
+// are not matched here.
+func credentialEnvironmentKey(key string) bool {
+	upper := strings.ToUpper(key)
+	for _, marker := range []string{
+		"PASSWORD", "PASSWD", "SECRET", "SECRET_KEY", "TOKEN", "CREDENTIAL",
+		"AUTHORIZATION", "API_KEY", "ACCESS_KEY", "PRIVATE_KEY",
+		"DATABASE_URL", "REDIS_URL", "VALKEY_URL",
+		"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_AUTH_HEADERS",
+	} {
+		if strings.Contains(upper, marker) {
 			return true
 		}
 	}
 	return false
 }
 
+// secretsReferenceKey reports whether an environment key is a rendered
+// secrets.required/secrets.optional reference (e.g. ${SECRET_DB_PASSWORD}).
+func secretsReferenceKey(key string) bool {
+	upper := strings.ToUpper(key)
+	return strings.Contains(upper, "SECRETS.REQUIRED.") || strings.Contains(upper, "SECRETS.OPTIONAL.")
+}
+
 func scrubRuntimeStderr(message string, environment []string) string {
 	secrets := make([]string, 0)
 	for _, entry := range environment {
 		key, value, ok := strings.Cut(entry, "=")
-		if ok && value != "" && runtimeCredentialEnvironmentKey(key) {
+		if ok && value != "" && (credentialEnvironmentKey(key) || secretsReferenceKey(key)) {
 			secrets = append(secrets, value)
 		}
 	}
@@ -41,7 +63,7 @@ func scrubRuntimeStderr(message string, environment []string) string {
 func credentialEnvironmentEntries(environment map[string]string) []string {
 	entries := make([]string, 0, len(environment))
 	for key, value := range environment {
-		if value != "" && runtimeCredentialEnvironmentKey(key) {
+		if value != "" && (credentialEnvironmentKey(key) || secretsReferenceKey(key)) {
 			entries = append(entries, key+"="+value)
 		}
 	}

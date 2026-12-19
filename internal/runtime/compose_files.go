@@ -114,12 +114,31 @@ func (c Compose) BuildProjectFilesSelectedProgress(ctx context.Context, project,
 
 	args := composeBuildArgs(services)
 	output, err := c.outputProjectFilesEnvProgressMode(ctx, project, workdir, environment, composeFiles, true, onProgress, args...)
-	if err != nil && strings.TrimSpace(output) != "" {
+	if err != nil {
 		// Compose may write BuildKit's concrete step failure to stdout while
-		// stderr contains only the Dockerfile location and exit status.
-		return fmt.Errorf("%w\n%s", err, strings.TrimSpace(output))
+		// stderr contains only the Dockerfile location and exit status. The
+		// child never received the workload-only credentials, so scrubbing the
+		// build output against the intended credential values keeps any echoed
+		// value redacted as defense in depth (card 0429-032).
+		return buildBuildError(err, output, environment)
 	}
 	return err
+}
+
+// buildBuildError appends BuildKit's concrete step failure to the compose
+// build error. Compose may write that failure to stdout while stderr carries
+// only the Dockerfile location and exit status; the build child never receives
+// the workload-only credentials, so the stdout is scrubbed against the intended
+// credential values as defense in depth (card 0429-032).
+func buildBuildError(err error, output string, environment map[string]string) error {
+	scrubbed := scrubRuntimeStderr(strings.TrimSpace(output), credentialEnvironmentEntries(environment))
+	if scrubbed == "" {
+		scrubbed = strings.TrimSpace(output)
+	}
+	if scrubbed == "" {
+		return err
+	}
+	return fmt.Errorf("%w\n%s", err, scrubbed)
 }
 
 func composeBuildArgs(services []string) []string {
@@ -150,7 +169,12 @@ func (c Compose) UpProjectFilesSelectedNoBuildProgress(ctx context.Context, proj
 
 func (c Compose) UpProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
 
-	args := composeUpArgs(services)
+	// The runtime up/start path must not rebuild images. An "up --build" step
+	// would inherit the full workload configuration in the build child and
+	// reintroduce the workload-only credentials the primary control keeps out
+	// (card 0429-032). The intended runtime delivery keeps the full workload
+	// environment for the running container; only the build child is excluded.
+	args := composeUpArgsNoBuild(services)
 	_, err := c.outputProjectFilesEnvProgress(ctx, project, workdir, environment, composeFiles, onProgress, args...)
 	return err
 }

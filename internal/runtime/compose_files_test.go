@@ -37,15 +37,15 @@ func TestMergeProcessEnvironmentRejectsNUL(t *testing.T) {
 	}
 }
 
-func TestComposeUpArgsAlwaysBuildCurrentRepositorySource(t *testing.T) {
-	got := strings.Join(composeUpArgs(nil), " ")
-	if got != "up -d --build" {
-		t.Fatalf("compose up args=%q want %q", got, "up -d --build")
+func TestComposeUpArgsNeverRebuildForRuntimeDelivery(t *testing.T) {
+	got := strings.Join(composeUpArgsNoBuild(nil), " ")
+	if got != "up -d" {
+		t.Fatalf("compose up args=%q want %q", got, "up -d")
 	}
 
-	got = strings.Join(composeUpArgs([]string{"api", "worker"}), " ")
-	if got != "up -d --build --no-deps api worker" {
-		t.Fatalf("selected compose up args=%q want %q", got, "up -d --build --no-deps api worker")
+	got = strings.Join(composeUpArgsNoBuild([]string{"api", "worker"}), " ")
+	if got != "up -d --no-deps api worker" {
+		t.Fatalf("selected compose up args=%q want %q", got, "up -d --no-deps api worker")
 	}
 }
 
@@ -210,6 +210,80 @@ func TestBuildProjectFilesSelectedProgressScrubsRuntimeOnlyMarkerEcho(t *testing
 	}
 	if !strings.Contains(err.Error(), "***") {
 		t.Fatal("defense-in-depth scrubbing did not redact the echoed credential value")
+	}
+}
+
+// TestBuildProjectFilesSelectedProgressScubsConcreteStdout is the card 0429-032
+// acceptance regression for captured build stdout: Compose may write BuildKit's
+// concrete step failure to stdout while stderr holds only the Dockerfile
+// location. The stdout is scrubbed against the intended workload credential
+// values so any echoed value is redacted as defense in depth, while a harmless
+// control marker is still surfaced.
+func TestBuildProjectFilesSelectedProgressScubsConcreteStdout(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	if err := os.WriteFile(compose, []byte("services:\n  app:\n    image: example/app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const runtimeCredential = "synthetic-runtime-only-credential"
+	command := filepath.Join(root, "docker")
+	script := "#!/bin/sh\n" +
+		"echo build-capture-control-marker\n" +
+		"printf 'leaked %s\\n' \"" + runtimeCredential + "\"\n" +
+		"exit 1\n"
+	if err := os.WriteFile(command, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backend := NewCLIBackend(command)
+	err := backend.BuildProjectFilesSelectedProgress(context.Background(), "demo", root, map[string]string{
+		"WORKLOAD_ONLY_SECRET": runtimeCredential,
+	}, []string{"app"}, nil, compose)
+	if err == nil {
+		t.Fatal("expected synthetic build failure")
+	}
+	if !strings.Contains(err.Error(), "build-capture-control-marker") {
+		t.Fatal("build stdout capture did not see the harmless control marker")
+	}
+	if strings.Contains(err.Error(), runtimeCredential) {
+		t.Fatal("workload-only credential value present in captured build stdout")
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Fatal("defense-in-depth scrubbing did not redact the stdout credential value")
+	}
+}
+
+// TestUpProjectFilesSelectedProgressNeverRebuilds pins that the runtime
+// up/start progress path uses no-build args so it cannot rebuild images and
+// re-inject the full workload credential environment into a build child
+// (card 0429-032). The intended runtime delivery keeps the full workload
+// environment for the running container; only the build child is excluded.
+func TestUpProjectFilesSelectedProgressNeverRebuilds(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	if err := os.WriteFile(compose, []byte("services:\n  app:\n    image: example/app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := filepath.Join(root, "up-args-report")
+	command := filepath.Join(root, "docker")
+	script := "#!/bin/sh\n" +
+		"echo \"$@\" >> \"" + report + "\"\n" +
+		"echo up-ok\nexit 0\n"
+	if err := os.WriteFile(command, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backend := NewCLIBackend(command)
+	err := backend.UpProjectFilesSelectedProgress(context.Background(), "demo", root, map[string]string{
+		"WORKLOAD_ONLY_SECRET": "synthetic-runtime-only-credential",
+	}, []string{"app"}, nil, compose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(report)
+	if err != nil {
+		t.Fatal("runtime child did not run; args report missing")
+	}
+	if strings.Contains(string(data), "--build") {
+		t.Fatalf("runtime up path triggered a rebuild, which would inherit the workload credential environment: %s", data)
 	}
 }
 

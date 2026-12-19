@@ -253,6 +253,43 @@ func TestComposeBuildChildEnvironmentKeepsWorkloadCredentialOutOfBuildPreparatio
 // DOCKER_* fail-closed check from the compose child environment, so the
 // card 0429-032 build isolation never weakens engine selection (card
 // 0428-316).
+// TestComposeBuildChildEnvironmentDropsRealWorkloadCredentials extends the
+// card 0429-032 build isolation to the workload credential keys that the stack
+// actually projects: a URL that carries a password, telemetry authentication
+// headers, and a rendered secrets.required/secrets.optional reference must all
+// stay out of the image-build environment while a non-credential workload
+// value still reaches it.
+func TestComposeBuildChildEnvironmentDropsRealWorkloadCredentials(t *testing.T) {
+	got, _ := (&Compose{}).composeBuildChildEnvironment(map[string]string{
+		"DATABASE_URL":          "postgres://u:s3cret-db@db:5432/app",
+		"REDIS_URL":             "redis://:s3cret-redis@cache:6379",
+		"VALKEY_URL":            "valkey://:s3cret-valkey@cache:6379",
+		"OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer s3cret-token",
+		"SECRET_DB_PASSWORD":    "s3cret-from-secretstore",
+		"WORKLOAD_APP_MODE":     "workload-value",
+	})
+	values := map[string]string{}
+	for _, entry := range got {
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	for _, leaked := range []string{"s3cret-db", "s3cret-redis", "s3cret-valkey", "s3cret-token", "s3cret-from-secretstore"} {
+		for _, entry := range got {
+			if strings.Contains(entry, leaked) {
+				t.Fatalf("workload credential value %s reached the image-build environment: %s", leaked, entry)
+			}
+		}
+	}
+	for _, dropped := range []string{"DATABASE_URL", "REDIS_URL", "VALKEY_URL", "OTEL_EXPORTER_OTLP_HEADERS", "SECRET_DB_PASSWORD"} {
+		if _, present := values[dropped]; present {
+			t.Fatalf("workload credential %s present in the image-build environment", dropped)
+		}
+	}
+	if values["WORKLOAD_APP_MODE"] != "workload-value" {
+		t.Fatal("non-credential workload configuration was dropped from the image-build environment")
+	}
+}
+
 func TestComposeBuildChildEnvironmentStillBindsSelectedEngine(t *testing.T) {
 	endpoint := "unix:///run/user/1000/docker.sock"
 	c := NewDockerCLIBackend("/usr/bin/docker", DockerEngineObservation{Endpoint: endpoint, Mode: "rootless", Verified: true})

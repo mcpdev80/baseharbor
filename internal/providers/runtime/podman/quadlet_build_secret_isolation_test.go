@@ -137,3 +137,40 @@ func TestQuadletBuildFailureOutputDoesNotLogWorkloadCredential(t *testing.T) {
 		t.Fatal("workload-only credential present in captured build output")
 	}
 }
+
+// TestQuadletBuildFailureStderrDoesNotLogCredentialValues is the card 0429-032
+// acceptance regression for the systemd systemctl error path: the fake
+// systemctl fails and echoes the rendered workload-only credential values in
+// stderr (simulating journal output that lists the rendered [EnvironmentFile]
+// values). The captured systemctl error must surface the harmless control
+// marker and redact those credential values; only pass/fail is reported for
+// the runtime marker, and its value is never echoed into test output or public
+// evidence.
+func TestQuadletBuildFailureStderrDoesNotLogCredentialValues(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const leakedValue = "synthetic-runtime-only-credential"
+	t.Setenv("WORKLOAD_ONLY_SECRET", leakedValue)
+	script := "#!/bin/sh\n" +
+		"echo quadlet-failure-capture-control-marker >&2\n" +
+		"echo 'Environment=WORKLOAD_ONLY_SECRET=' + '" + leakedValue + "' >&2\n" +
+		"echo 'Environment=WORKLOAD_ONLY_SECRET='" + leakedValue + " >&2\n" +
+		"exit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := quadletSystemctlBlocking(context.Background(), nil, "restart", "app.build")
+	if err == nil {
+		t.Fatal("expected synthetic systemctl failure")
+	}
+	if !strings.Contains(err.Error(), "quadlet-failure-capture-control-marker") {
+		t.Fatal("systemctl stderr capture did not see the harmless control marker")
+	}
+	if strings.Contains(err.Error(), leakedValue) {
+		t.Fatal("workload-only credential value present in captured systemctl stderr")
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Fatal("defense-in-depth scrubbing did not redact the stderr credential value")
+	}
+}
