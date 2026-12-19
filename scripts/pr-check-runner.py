@@ -118,6 +118,8 @@ CI_EXECUTION_SUITES = (
     'test_pr_runtime_source', 'test_pr_runner_isolation', 'test_pr_ci_fallback',
     'test_pr_gate_coverage',
     'test_pr_runtime_smoke',
+    # Card 0429-035: the published first-shell Quickstart and installer guidance.
+    'test_quickstart_first_shell',
 )
 
 

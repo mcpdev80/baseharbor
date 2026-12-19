@@ -1,0 +1,233 @@
+"""First-shell Quickstart regressions for card 0429-035 (release v0.4.29).
+
+Two confirmed v0.4.28.1 onboarding stops are pinned here. The installer verifies
+the executable it just placed by full path, but the next documented command used
+the bare `baha`, which a first shell may not resolve; and the sample scaffold
+command named no parent directory, so it failed with "project location is
+ambiguous" outside a matching empty directory.
+
+The installer assertions execute the real `scripts/install.sh` against a local
+stub release (no network, no Go build) in a controlled PATH, covering the default
+bin directory, a custom directory containing spaces, and an older `baha` shadowing
+the fresh install. The documentation assertions keep the published EN/DE sequence
+on the corrected commands.
+"""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+INSTALLER = ROOT / 'scripts' / 'install.sh'
+QUICKSTART_EN = ROOT / 'docs' / 'tutorials' / 'getting-started.md'
+QUICKSTART_DE = ROOT / 'docs' / 'de' / 'tutorials' / 'getting-started.md'
+README = ROOT / 'README.md'
+
+# The line the installer must print so the bare command resolves in this shell.
+EXPORT_LINE = re.compile(r'^  export PATH="(?P<dir>[^"]+):\$PATH"$', re.MULTILINE)
+
+
+class InstallerFirstShell(unittest.TestCase):
+    """Run the published installer and inspect what a first shell is told."""
+
+    def setUp(self):
+        if shutil.which('curl') is None or shutil.which('tar') is None:
+            self.skipTest('installer prerequisites unavailable')
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.root = Path(self._temporary.name)
+        self.release = self.root / 'release'
+        self.release.mkdir()
+        self._build_stub_release()
+        self._stub_curl()
+
+    def _build_stub_release(self):
+        payload = self.release / 'payload'
+        payload.mkdir()
+        binary = payload / 'baha'
+        # Echo the directory it lives in, so a test can prove which binary ran.
+        binary.write_text('#!/usr/bin/env bash\n'
+                          'if [ "$1" = "system" ] && [ "$2" = "version" ]; then\n'
+                          '  printf \'baha stub from %s\\n\' "$(dirname "$0")"\n'
+                          'fi\n')
+        binary.chmod(0o755)
+        archive = self.release / 'baseharbor_linux_amd64.tar.gz'
+        subprocess.run(['tar', '-czf', str(archive), '-C', str(payload), 'baha'],
+                       check=True)
+        digest = subprocess.run(['sha256sum', str(archive)], check=True,
+                                text=True, stdout=subprocess.PIPE).stdout.split()[0]
+        (self.release / 'checksums.txt').write_text(f'{digest}  baseharbor_linux_amd64.tar.gz\n')
+
+    def _stub_curl(self):
+        # Serve the local stub release for the installer download flags only.
+        stub = self.root / 'bin'
+        stub.mkdir()
+        curl = stub / 'curl'
+        curl.write_text('#!/usr/bin/env bash\n'
+                        'dest=""\nprev=""\n'
+                        'for arg in "$@"; do\n'
+                        '  if [ "$prev" = "-o" ]; then dest="$arg"; fi\n'
+                        '  prev="$arg"\n'
+                        'done\n'
+                        '[ -n "$dest" ] || exit 2\n'
+                        f'cp "{self.release}/$(basename "$dest")" "$dest"\n')
+        curl.chmod(0o755)
+        self.stub_bin = stub
+
+    def _run_installer(self, *, home, path, install_dir=None):
+        # Keep the core tools reachable: the scenario controls where `baha`
+        # resolves, not whether the installer's own prerequisites exist.
+        environment = {'HOME': str(home),
+                       'PATH': f'{path}:/usr/bin:/bin',
+                       'LANG': 'C.UTF-8'}
+        if install_dir is not None:
+            environment['BASEHARBOR_INSTALL_DIR'] = str(install_dir)
+        result = subprocess.run(['bash', str(INSTALLER), 'v0.0.0-test'],
+                                cwd=self.root, env=environment, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(0, result.returncode, result.stdout)
+        return result.stdout
+
+    def test_default_directory_is_not_on_path_and_gets_an_actionable_line(self):
+        home = self.root / 'home-default'
+        install_dir = home / '.local' / 'bin'
+        output = self._run_installer(home=home, path=self.stub_bin,
+                                     install_dir=install_dir)
+        # The installer still verifies the binary it placed, by full path.
+        self.assertIn(f'Installed BaseHarbor to {install_dir / "baha"}', output)
+        self.assertIn(f'baha stub from {install_dir}', output)
+        # It reports the concrete gap instead of editing shell startup files.
+        self.assertIn(f'{install_dir} is not on your PATH yet', output)
+        self.assertIn('startup file', output)
+        match = EXPORT_LINE.search(output)
+        self.assertIsNotNone(match, output)
+        self.assertEqual(str(install_dir), match.group('dir'))
+
+    def test_printed_line_makes_the_next_documented_command_resolve(self):
+        home = self.root / 'home-resolve'
+        install_dir = home / '.local' / 'bin'
+        output = self._run_installer(home=home, path=self.stub_bin,
+                                     install_dir=install_dir)
+        line = EXPORT_LINE.search(output).group(0).strip()
+        shell = {'HOME': str(home), 'PATH': f'{self.stub_bin}:/usr/bin:/bin'}
+        resolved = subprocess.run(['bash', '-c', f'{line}\ncommand -v baha'],
+                                  env=shell, text=True,
+                                  stdout=subprocess.PIPE).stdout.strip()
+        self.assertEqual(str(install_dir / 'baha'), resolved)
+        version = subprocess.run(['bash', '-c', f'{line}\nbaha system version'],
+                                 env=shell, text=True,
+                                 stdout=subprocess.PIPE).stdout
+        self.assertIn(f'baha stub from {install_dir}', version)
+
+    def test_older_baha_earlier_in_path_is_not_selected(self):
+        older = self.root / 'older'
+        older.mkdir()
+        shadow = older / 'baha'
+        shadow.write_text('#!/usr/bin/env bash\nprintf "OLDER baha\\n"\n')
+        shadow.chmod(0o755)
+        home = self.root / 'home-shadow'
+        install_dir = home / '.local' / 'bin'
+        output = self._run_installer(home=home,
+                                     path=f'{older}:{self.stub_bin}',
+                                     install_dir=install_dir)
+        # Verification ran the freshly installed binary, never the older one.
+        self.assertIn(f'baha stub from {install_dir}', output)
+        self.assertNotIn('OLDER baha', output)
+        # The gap is still reported, because a bare `baha` would hit the older one.
+        self.assertIn(f'{install_dir} is not on your PATH yet', output)
+
+    def test_custom_install_directory_containing_spaces(self):
+        install_dir = self.root / 'Custom Tools' / 'bin'
+        home = self.root / 'home-spaces'
+        output = self._run_installer(home=home, path=self.stub_bin,
+                                     install_dir=install_dir)
+        self.assertIn(f'Installed BaseHarbor to {install_dir / "baha"}', output)
+        self.assertIn(f'{install_dir} is not on your PATH yet', output)
+        match = EXPORT_LINE.search(output)
+        self.assertIsNotNone(match, output)
+        self.assertEqual(str(install_dir), match.group('dir'))
+        # The printed line keeps the spaced directory as one argument.
+        line = match.group(0).strip()
+        resolved = subprocess.run(['bash', '-c', f'{line}\ncommand -v baha'],
+                                  env={'HOME': str(home),
+                                       'PATH': f'{self.stub_bin}:/usr/bin:/bin'},
+                                  text=True, stdout=subprocess.PIPE).stdout.strip()
+        self.assertEqual(str(install_dir / 'baha'), resolved)
+
+    def test_stub_release_is_served_for_the_installer_download(self):
+        # Guards the fixture itself: a broken stub would silently pass nothing.
+        home = self.root / 'home-fixture'
+        output = self._run_installer(home=home, path=self.stub_bin,
+                                     install_dir=home / '.local' / 'bin')
+        self.assertIn('Downloading BaseHarbor v0.0.0-test for linux/amd64...', output)
+
+    def test_directory_already_on_path_gets_no_gap_report(self):
+        home = self.root / 'home-ready'
+        install_dir = home / '.local' / 'bin'
+        install_dir.mkdir(parents=True)
+        output = self._run_installer(home=home,
+                                     path=f'{install_dir}:{self.stub_bin}')
+        self.assertIn(f'Installed BaseHarbor to {install_dir / "baha"}', output)
+        self.assertNotIn('is not on your PATH yet', output)
+        self.assertIn('Run "baha system version" to continue.', output)
+
+
+class PublishedQuickstartSequence(unittest.TestCase):
+    """Keep the published sequence on the corrected, first-shell-runnable commands."""
+
+    def _assert_quickstart(self, path, expected):
+        text = path.read_text(encoding='utf-8')
+        for fragment in expected:
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, text)
+
+    def test_english_quickstart_names_an_explicit_destination(self):
+        self._assert_quickstart(QUICKSTART_EN, [
+            'baha app setup new orders-api --directory "$HOME/src/examples" --stack go --http --sql',
+            'cd "$HOME/src/examples/orders-api"',
+            'export PATH="$HOME/.local/bin:$PATH"',
+            'baha system version',
+            'baha app open --print',
+            'url="$(baha app open --print)"',
+            'curl -sS "${url%/}/healthz"',
+            'baha access login -e dev',
+            'baha access whoami -e dev',
+        ])
+        # The ambiguous form that failed in the first shell must not return.
+        self.assertNotIn('baha app setup new orders-api --stack go --http --sql\n',
+                         QUICKSTART_EN.read_text(encoding='utf-8'))
+
+    def test_german_quickstart_mirrors_the_corrected_commands(self):
+        self._assert_quickstart(QUICKSTART_DE, [
+            'baha app setup new orders-api --directory "$HOME/src/examples" --stack go --http --sql',
+            'cd "$HOME/src/examples/orders-api"',
+            'export PATH="$HOME/.local/bin:$PATH"',
+            'baha system version',
+            'baha app open --print',
+            'url="$(baha app open --print)"',
+            'curl -sS "${url%/}/healthz"',
+            'baha access login -e dev',
+            'baha access whoami -e dev',
+        ])
+
+    def test_readme_install_sequence_resolves_the_verified_binary(self):
+        text = README.read_text(encoding='utf-8')
+        installer_line = ('curl -fsSL https://raw.githubusercontent.com/'
+                          'mcpdev80/baseharbor/main/scripts/install.sh | bash')
+        self.assertIn(installer_line, text)
+        # The export must precede the bare version check in the same block that
+        # runs the installer, so the first shell resolves the fresh binary.
+        blocks = re.findall(r'```bash\n(?P<body>.*?)```', text, re.DOTALL)
+        install_blocks = [body for body in blocks if installer_line in body]
+        self.assertEqual(1, len(install_blocks), blocks)
+        body = install_blocks[0]
+        self.assertIn('export PATH="$HOME/.local/bin:$PATH"', body)
+        self.assertIn('baha system version', body)
+        self.assertLess(body.index('export PATH='), body.index('baha system version'))
+
+
+if __name__ == '__main__':
+    unittest.main()
