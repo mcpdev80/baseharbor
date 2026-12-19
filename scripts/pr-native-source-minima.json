@@ -330,20 +330,6 @@
       "surfaces": [
         "installation.second-target-conflict"
       ]
-    },
-    {
-      "path": "cmd/baha/app_workload_build_isolation.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "path": "internal/providers/runtime/podman/credential_extraction.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
     }
   ]
 }
