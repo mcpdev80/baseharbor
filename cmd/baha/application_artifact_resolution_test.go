@@ -807,7 +807,7 @@ func TestRebuildChangedServicesArtifactGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	var built []string
-	compose := &recordingBuildRuntime{build: func(_ context.Context, _, _ string, _ map[string]string, _ []string, services []string, _ func(string), _ ...string) error {
+	compose := &recordingBuildRuntime{build: func(_ context.Context, _, _ string, _ map[string]string, services []string, _ func(string), _ ...string) error {
 		built = append(built, services...)
 		return nil
 	}}
@@ -843,7 +843,7 @@ func TestRebuildChangedServicesWithoutPlanIsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	var built []string
-	compose := &recordingBuildRuntime{build: func(_ context.Context, _, _ string, _ map[string]string, _ []string, services []string, _ func(string), _ ...string) error {
+	compose := &recordingBuildRuntime{build: func(_ context.Context, _, _ string, _ map[string]string, services []string, _ func(string), _ ...string) error {
 		built = append(built, services...)
 		return nil
 	}}
@@ -865,13 +865,13 @@ func TestRebuildChangedServicesWithoutPlanIsUnchanged(t *testing.T) {
 
 type recordingBuildRuntime struct {
 	bhruntime.RuntimeProvider
-	build func(context.Context, string, string, map[string]string, []string, []string, func(string), ...string) error
+	build func(context.Context, string, string, map[string]string, []string, func(string), ...string) error
 }
 
 func (r *recordingBuildRuntime) Kind() bhruntime.ProviderKind { return bhruntime.ProviderDocker }
 
-func (r *recordingBuildRuntime) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, credentialValues []string, services []string, onProgress func(string), composeFiles ...string) error {
-	return r.build(ctx, project, workdir, environment, credentialValues, services, onProgress, composeFiles...)
+func (r *recordingBuildRuntime) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
+	return r.build(ctx, project, workdir, environment, services, onProgress, composeFiles...)
 }
 
 func (r *recordingBuildRuntime) StopProjectFilesSelected(context.Context, string, string, map[string]string, []string, ...string) error {

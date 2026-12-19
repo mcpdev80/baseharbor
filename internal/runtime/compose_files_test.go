@@ -81,7 +81,7 @@ func TestComposeBuildFailureRetainsConcreteStdoutDiagnostic(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend := NewCLIBackend(command, "compose")
-	err := backend.BuildProjectFilesSelectedProgress(context.Background(), "demo", root, nil, nil, []string{"demo-app"}, nil, filepath.Join(root, "compose.yaml"))
+	err := backend.BuildProjectFilesSelectedProgress(context.Background(), "demo", root, nil, []string{"demo-app"}, nil, filepath.Join(root, "compose.yaml"))
 	if err == nil || !strings.Contains(err.Error(), "proxy lookup failed") || !strings.Contains(err.Error(), "Dockerfile:4") {
 		t.Fatalf("lost concrete build failure: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestBuildProjectFilesSelectedProgressKeepsWorkloadCredentialOutOfBuildChild
 	err := backend.BuildProjectFilesSelectedProgress(context.Background(), "demo", root, map[string]string{
 		"WORKLOAD_ONLY_SECRET": "synthetic-workload-only-credential",
 		"WORKLOAD_APP_MODE":    "workload-value",
-	}, nil, []string{"app"}, nil, compose)
+	}, []string{"app"}, nil, compose)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestBuildProjectFilesSelectedProgressScrubsRuntimeOnlyMarkerEcho(t *testing
 	backend := NewCLIBackend(command)
 	err := backend.BuildProjectFilesSelectedProgress(context.Background(), "demo", root, map[string]string{
 		"WORKLOAD_ONLY_SECRET": runtimeOnlyMarker,
-	}, nil, []string{"app"}, nil, compose)
+	}, []string{"app"}, nil, compose)
 	if err == nil {
 		t.Fatal("expected synthetic build failure")
 	}
@@ -237,7 +237,7 @@ func TestBuildProjectFilesSelectedProgressScubsConcreteStdout(t *testing.T) {
 	backend := NewCLIBackend(command)
 	err := backend.BuildProjectFilesSelectedProgress(context.Background(), "demo", root, map[string]string{
 		"WORKLOAD_ONLY_SECRET": runtimeCredential,
-	}, []string{runtimeCredential}, []string{"app"}, nil, compose)
+	}, []string{"app"}, nil, compose)
 	if err == nil {
 		t.Fatal("expected synthetic build failure")
 	}
