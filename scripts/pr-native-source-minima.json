@@ -330,6 +330,13 @@
       "surfaces": [
         "installation.second-target-conflict"
       ]
+    },
+    {
+      "path": "internal/runtime/contract/api.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ]
 }
