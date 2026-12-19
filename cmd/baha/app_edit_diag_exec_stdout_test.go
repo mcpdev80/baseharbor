@@ -128,17 +128,29 @@ func TestAppEditDiagExecStdoutChild(t *testing.T) {
 		t.Fatalf("unknown diag-exec mode %q", mode)
 	}
 	if mode == "set" {
+		previous, present := os.LookupEnv("DIAG_EXEC")
+		if present {
+			defer os.Setenv("DIAG_EXEC", previous)
+		} else {
+			defer os.Unsetenv("DIAG_EXEC")
+		}
 		if err := os.Setenv("DIAG_EXEC", "on"); err != nil {
 			t.Fatal(err)
 		}
-		defer os.Unsetenv("DIAG_EXEC")
-	} else if _, present := os.LookupEnv("DIAG_EXEC"); present {
+	} else {
+		previous, present := os.LookupEnv("DIAG_EXEC")
 		// The unset mode must be genuinely unset, so a DIAG_EXEC value
 		// inherited from the parent environment cannot change what is measured.
-		if err := os.Unsetenv("DIAG_EXEC"); err != nil {
-			t.Fatal(err)
+		if present {
+			if err := os.Unsetenv("DIAG_EXEC"); err != nil {
+				t.Fatal(err)
+			}
 		}
-		defer os.Setenv("DIAG_EXEC", "")
+		if present {
+			defer os.Setenv("DIAG_EXEC", previous)
+		} else {
+			defer os.Unsetenv("DIAG_EXEC")
+		}
 	}
 
 	captureReader, captureWriter, pipeErr := os.Pipe()
