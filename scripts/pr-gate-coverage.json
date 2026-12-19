@@ -4501,6 +4501,14 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal_runtime_contract_api_go",
+      "path": "internal/runtime/contract/api.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.canonical-cli.cmd.baha.target.definition.native.test",
       "path": "cmd/baha/target_definition_native_test.go",
       "surfaces": [
