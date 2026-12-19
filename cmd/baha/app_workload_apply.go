@@ -174,10 +174,10 @@ func (e *repositoryWorkloadExecution) rebuildChangedServices(ctx context.Context
 	cli.ReportActivityDetail(out, "source changes detected: "+strings.Join(changed, ", "))
 	// Use the isolated build environment that excludes arbitrary workload
 	// credentials (card 0429-032, runtime secret isolation). The credential
-	// values are passed to the build path for defense-in-depth scrubbing of
-	// build failure output, covering secrets.required/secrets.optional names
-	// with no detectable keyword marker.
-	if err := e.compose.BuildProjectFilesSelectedProgress(ctx, e.workload.Project, e.workload.RepositoryRoot, e.buildEnvironment, e.buildEnvironmentCredentialValues, changed, func(detail string) {
+	// values are collected for defense-in-depth scrubbing of build failure
+	// output, covering secrets.required/secrets.optional names with no
+	// detectable keyword marker.
+	if err := e.compose.BuildProjectFilesSelectedProgress(ctx, e.workload.Project, e.workload.RepositoryRoot, e.buildEnvironment, changed, func(detail string) {
 		cli.ReportActivityDetail(out, detail)
 	}, e.composeFiles...); err != nil {
 		return fmt.Errorf("rebuild changed application workload: %w", err)
