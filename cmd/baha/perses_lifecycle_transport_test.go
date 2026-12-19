@@ -104,7 +104,7 @@ func TestPersesLifecycleTransportActionMatrix(t *testing.T) {
 						t.Fatalf("STOP CRITERION: the direct human CLI ran the shared apply lifecycle %d time(s) for perses %s; it must defer it", calls, action.name)
 					}
 					// STOP CRITERION: deferring requires the actionable hint.
-					if result.DeferredAction == "" || !strings.Contains(result.DeferredAction, "baha app apply") {
+					if result.DeferredAction == "" || !strings.Contains(result.DeferredAction, "baha app up") {
 						t.Fatalf("STOP CRITERION: the direct CLI deferred the apply but the result carries no deferred-action hint: %+v", result)
 					}
 					return
@@ -169,7 +169,7 @@ func TestPersesLifecycleHumanNoticeForEveryDeferredAction(t *testing.T) {
 			if *applyCalls != 0 {
 				t.Fatalf("the direct CLI must defer the shared apply lifecycle, but it ran %d time(s)", *applyCalls)
 			}
-			if !strings.Contains(out.String(), "baha app apply") {
+			if !strings.Contains(out.String(), "baha app up") {
 				t.Fatalf("STOP CRITERION: the direct CLI deferred convergence for %s but printed no actionable deferred-action notice: %q", tc.command, out.String())
 			}
 			if strings.Contains(out.String(), "No change") {

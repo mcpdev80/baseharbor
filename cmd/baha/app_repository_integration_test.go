@@ -49,7 +49,7 @@ func TestRepositoryWorkflowRealLifecycle(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "repo-e2e", "--sql", "--cache"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "repo-e2e", "--sql", "--cache"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "baseharbor.yaml")); err != nil {
@@ -61,7 +61,7 @@ func TestRepositoryWorkflowRealLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := runRepositoryFixtureApply(ctx, []string{"app", "apply"}, &out); err != nil {
+	if err := runRepositoryFixtureApply(ctx, []string{"app", "up"}, &out); err != nil {
 		var doctor bytes.Buffer
 		_ = runWithIOAsTestOperator(ctx, []string{"app", "doctor"}, &doctor, &doctor)
 		t.Fatalf("repository apply failed: %v\n%s\napp doctor diagnostics:\n%s", err, out.String(), doctor.String())
@@ -96,7 +96,7 @@ func TestRepositoryWorkflowRealLifecycle(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "env", "--path"}, &out, &out); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "data", "env", "--path"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	envPath := strings.TrimSpace(out.String())

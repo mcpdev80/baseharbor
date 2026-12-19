@@ -224,7 +224,7 @@ func fullDestroyInventoryError(target deployment.ResolvedTarget, err error) erro
 	if errors.Is(err, bhruntime.ErrRuntimeNotFound) {
 		return machine.NewError(machine.ErrorCapabilityMissing,
 			fmt.Sprintf("Cannot inspect Target %q because its %s runtime is unavailable on this workstation.", target.Name, target.RuntimeProvider),
-			fmt.Sprintf("Restore or install the %s runtime used by Target %q, then run 'baha destroy' again. No resources were removed.", target.RuntimeProvider, target.Name), true)
+			fmt.Sprintf("Restore or install the %s runtime used by Target %q, then run 'baha platform destroy' again. No resources were removed.", target.RuntimeProvider, target.Name), true)
 	}
 	return fmt.Errorf("full destroy inventory for target %s: %w", target.Name, err)
 }

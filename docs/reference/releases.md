@@ -107,7 +107,7 @@ Each release publishes:
 Verify binary metadata with:
 
 ```bash
-baha version
+baha system version
 ```
 
 Verify checksums with:

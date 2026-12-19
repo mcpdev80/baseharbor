@@ -143,7 +143,7 @@ func diagnoseDevelopmentGatewayVerification(err error) error {
 	}
 	for _, code := range []string{"502", "503", "504"} {
 		if strings.Contains(err.Error(), "HTTP "+code) {
-			return fmt.Errorf("development application upstream is unavailable (HTTP %s): check the selected Target, the workload listener against exposure.http.port, and gateway network connectivity; retry baha status and baha doctor", code)
+			return fmt.Errorf("development application upstream is unavailable (HTTP %s): check the selected Target, the workload listener against exposure.http.port, and gateway network connectivity; retry baha app status and baha app doctor", code)
 		}
 	}
 	return fmt.Errorf("verify development gateway upstream: %w", err)
@@ -613,6 +613,10 @@ func (e *applicationApplyExecution) addDevelopmentManagementRoutes(_ context.Con
 	if err != nil {
 		return err
 	}
+	browserTLS, err := metrics.DevelopmentBrowserTLS(e.manifest, files, placement.Scope)
+	if err != nil {
+		return fmt.Errorf("prepare Prometheus browser route: %w", err)
+	}
 	service := "prometheus-access"
 	host, err := devaccess.SharedHost(plan.target, "prometheus")
 	owner := "shared/prometheus"
@@ -630,10 +634,12 @@ func (e *applicationApplyExecution) addDevelopmentManagementRoutes(_ context.Con
 		Owner: owner,
 		Routes: []devgateway.Route{{
 			Key: key, Host: host, ManagementKey: "metrics",
-			Upstream:   "https://" + service + ":9090",
-			Network:    metrics.PublishNetworkName(placement.Project),
-			TrustFile:  filepath.Join(files.Dir, "service-access", "pki", "ca.pem"),
-			ServerName: "prometheus",
+			Upstream:          "https://" + service + ":9090",
+			Network:           metrics.PublishNetworkName(placement.Project),
+			TrustFile:         browserTLS.CA,
+			ServerName:        browserTLS.ServerName,
+			ClientCertificate: browserTLS.ClientCertificate,
+			ClientKey:         browserTLS.ClientKey,
 		}},
 	})
 	return nil

@@ -2,43 +2,96 @@
 
 Mit BaseHarbor kannst du eine vorhandene Anwendung übernehmen oder eine neue erstellen. Du benötigst die `baha`-CLI und ein eingerichtetes Docker- oder Podman-Target. Falls noch keines vorhanden ist, siehe [Targets einrichten](../cli/targets.md).
 
+Der Installer prüft die gerade installierte Binärdatei und gibt die Zeile aus, die dieses
+Verzeichnis in deine `PATH` aufnimmt. Führe diese Zeile in derselben Shell aus und
+prüfe dann die Binärdatei, die du gleich verwendest:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+baha system version
+```
+
+`baha system version` muss aus `~/.local/bin/baha` antworten, also aus der von dem
+Installer geprüften Binärdatei. Behalte diesen genauen Pfad bei, wenn ein älteres
+`baha` früher in deiner `PATH` steht. Jeder `baha`-Befehl in dieser Anleitung ist in
+dieser ersten Shell ausführbar.
+
 ## Vorhandene Anwendung übernehmen
 
 Öffne das Repository deiner Anwendung und führe aus:
 
 ```bash
-baha inspect .
-baha init
-baha plan
-baha up
-baha status
+baha app setup inspect .
+baha app setup init
+baha app plan
+baha app up
+baha app status
 ```
 
 `inspect` erkennt die Workloads, ohne Dateien zu verändern. `init` erstellt die Anwendungsbeschreibung und fragt nur bei notwendigen Entscheidungen nach. `plan` zeigt die geplanten Änderungen, `up` führt sie aus. `status` zeigt den Zustand und die Adresse der Anwendung.
 
-Bei Problemen hilft `baha doctor`. Mit `baha down` stoppst du die Anwendung, ohne persistente Daten zu löschen. `baha up` startet sie erneut.
+Bei Problemen hilft `baha app doctor`. Mit `baha app down` stoppst du die Anwendung, ohne persistente Daten zu löschen. `baha app up` startet sie erneut.
 
-Bei eindeutig erkannten Repositories kannst du für die Automatisierung `baha init --quick` verwenden. Bei Mehrdeutigkeiten ist eine ausdrückliche Auswahl notwendig.
+Bei eindeutig erkannten Repositories kannst du für die Automatisierung `baha app setup init --quick` verwenden. Bei Mehrdeutigkeiten ist eine ausdrückliche Auswahl notwendig.
 
 ## Neue Anwendung erstellen
 
-Wechsle in einen Ordner, der noch kein Verzeichnis `orders-api` enthält:
+Nenne das Mutterverzeichnis ausdrücklich, damit das Beispiel in ein eigenes
+Verzeichnis schreibt und ein anderes Checkout unberührt bleibt:
 
 ```bash
-baha new application orders-api --stack go --http --sql
-cd orders-api
-baha plan
-baha up -e dev
-baha status
+mkdir -p "$HOME/src/examples"
+baha app setup new orders-api --directory "$HOME/src/examples" --stack go --http --sql
+cd "$HOME/src/examples/orders-api"
+baha app plan
+baha app up -e dev
+baha app status
 ```
 
-Das Beispiel erstellt eine Go-HTTP-Anwendung mit PostgreSQL. Öffne die von `baha status` angezeigte HTTPS-Adresse und rufe `/healthz` auf. Bei Docker und rootless Podman können die Ports unterschiedlich sein.
+`--directory` wählt das Mutterverzeichnis, das `orders-api` erhält; dabei entsteht das
+Projekt `$HOME/src/examples/orders-api`. Es schreibt niemals in dein aktuelles
+Repository. Ein Pfad mit Leerzeichen funktioniert ebenso, weil der Wert ein einzelnes
+Argument bleibt, in Anführungszeichen gesetzt.
+
+Das Beispiel erstellt eine Go-HTTP-Anwendung mit PostgreSQL. Die drei Ergebnisse
+unten sind getrennte Tatsachen: das Scaffold hat Projektdateien geschrieben, `up`
+hat die Core-Bereitschaft gemeldet und `status` meldet die laufende Anwendung.
+
+```bash
+ls "$HOME/src/examples/orders-api"          # scaffold wrote project files
+baha app status                             # Core readiness and the application URL
+```
+
+Prüfe danach, dass die laufende Anwendung tatsächlich antwortet.
+`baha app open --print` gibt den verifizierten HTTPS-Endpunkt aus und erfindet nie
+eine Adresse; frage dessen `/healthz` ab:
+
+```bash
+url="$(baha app open --print)"
+curl -sS "${url%/}/healthz"
+```
+
+Eine echte HTTP-Antwort ist der letzte Schritt und wird weder durch erzeugte Dateien
+noch durch die Core-Bereitschaft allein belegt. Bei Docker und rootless Podman können
+die Ports unterschiedlich sein.
 
 ## Was passiert beim ersten Start?
 
 Eine lokale Anwendung ohne verwaltete Dienste benötigt keinen Core. Fordert sie beispielsweise SQL oder Secrets an, verwendet BaseHarbor eine passende Installation oder fragt vor deren Einrichtung um Zustimmung. Im nichtinteraktiven Modus wird Core nicht stillschweigend installiert.
 
 Gegebenenfalls fragt BaseHarbor nach erforderlichen Secrets, dem Ablageort einer Wiederherstellungsdatei oder einem Port. Geheimnisse werden ohne sichtbare Eingabe erfasst. Die Erstellung der Projektdateien startet noch keine Anwendung.
+
+Wenn deine Deployment-Richtlinie eine Operator-Sitzung verlangt, schließe sie vor dem
+Anwendungslebenszyklus ab und prüfe die Sitzung erneut:
+
+```bash
+baha access login -e dev
+baha access whoami -e dev
+```
+
+Ein nicht konfiguriertes trusted-local `dev` benötigt keinen Operator-Login. Die
+Einrichtung des ersten Operators steht unter
+[Operator-Bootstrap](../cli/security-trust.md).
 
 Für einen getrennten Entwicklungsrechner und Core-Host siehe [Entwicklungsrechner verbinden](../how-to/remote-workstation.md). Die Einrichtung des ersten Operators und das Enrollment entfernter Hosts sind eigenständige Abläufe.
 

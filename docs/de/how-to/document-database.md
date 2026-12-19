@@ -5,11 +5,11 @@
 Mit `baha` und konfiguriertem Runtime-Target:
 
 ```bash
-baha app new catalog-documents --stack go --http --document-db
+baha app setup new catalog-documents --stack go --http --document-db
 cd catalog-documents
-baha plan
-baha up -e dev
-baha app env --format json
+baha app plan
+baha app up -e dev
+baha app data env --format json
 ```
 
 Das Go-Scaffold liefert MongoDB-Treiber, TLS-konfigurierten `mongoClient` und Bindungsnamen `MONGODB_URL`/`MONGODB_CA_FILE`. Normale Ausgabe maskiert die URL-Zugangsdaten.
@@ -25,7 +25,7 @@ _, err := products.InsertOne(ctx, bson.M{
 })
 ```
 
-Fehler behandeln; keine fremde Application-Datenbank wählen. Dieses Fachverhalten ergänzt du selbst. `baha doctor` prüft die Capability; dauerhafte Dokumente gehören in [Backup/Restore](backup-restore.md).
+Fehler behandeln; keine fremde Application-Datenbank wählen. Dieses Fachverhalten ergänzt du selbst. `baha app doctor` prüft die Capability; dauerhafte Dokumente gehören in [Backup/Restore](backup-restore.md).
 
 [Kanonische Anleitung (EN)](https://mcpdev80.github.io/baseharbor/how-to/document-database/).
 

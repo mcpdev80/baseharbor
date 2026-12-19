@@ -108,8 +108,8 @@ func appStopCommand(store application.Store) *cli.Command {
 	run := command.Run
 	command.Name = "stop"
 	command.Summary = "Stop application runtimes while preserving data for reactivation"
-	command.Usage = "baha app stop [NAME] [--yes]"
-	command.Long = "Stops the owned workload and provider runtime, releases its active provider references, and retains persistent data, credentials, recovery material and the deployment owner so 'baha app apply' can reactivate it. Pass --yes to execute; the current provider consequence plan still requires its own acknowledgement. Use 'baha app destroy' to permanently delete app-owned data."
+	command.Usage = "baha app down [NAME] [--yes]"
+	command.Long = "Stops the owned workload and provider runtime, releases its active provider references, and retains persistent data, credentials, recovery material and the deployment owner so 'baha app up' can reactivate it. Pass --yes to execute; the current provider consequence plan still requires its own acknowledgement. Use 'baha app setup destroy' to permanently delete app-owned data."
 	command.Run = func(ctx context.Context, args []string, out, errOut io.Writer) error {
 		ctx = context.WithValue(ctx, applicationStopModeKey{}, true)
 		// 0428-060 down-convergence: 'app down' and 'app stop' share exactly
@@ -290,8 +290,8 @@ func appDestroyCommand(store application.Store) *cli.Command {
 		// unambiguous identity on a registry poisoned by two records claiming
 		// one application_id, and the conflict message advertises exactly this
 		// shape as the repair.
-		Usage: "baha app destroy [NAME] [--uuid DEPLOYMENT-ID] [--yes]",
-		Long:  "Permanently removes the application, its BaseHarbor-owned runtime resources, application data, credentials, recovery state and deployment registration. Exclusively app-owned Compose data volumes are removed too. Shared, foreign or ambiguously owned resources are preserved and reported. Use 'baha app stop' to stop runtime services while preserving data. Provider changes and permanent data deletion require explicit approval of the current plan.",
+		Usage: "baha app setup destroy [NAME] [--uuid DEPLOYMENT-ID] [--yes]",
+		Long:  "Permanently removes the application, its BaseHarbor-owned runtime resources, application data, credentials, recovery state and deployment registration. Exclusively app-owned Compose data volumes are removed too. Shared, foreign or ambiguously owned resources are preserved and reported. Use 'baha app down' to stop runtime services while preserving data. Provider changes and permanent data deletion require explicit approval of the current plan.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			ctx = withApplicationInput(ctx, runtimeInput)
 			target, err := effectiveTarget(ctx)
@@ -304,6 +304,9 @@ func appDestroyCommand(store application.Store) *cli.Command {
 			filtered, format, err := parseReadOutputArgs(args, "app destroy")
 			if err != nil {
 				return err
+			}
+			if format == outputJSON {
+				ctx = machineNoninteractiveContext(ctx)
 			}
 			if handled, err := finishUninitializedRepositoryDestroy(ctx, target, filtered, format, out); handled || err != nil {
 				return err
@@ -568,16 +571,14 @@ func parseDestroyArgs(args []string) (string, bool, bool, error) {
 		switch {
 		case arg == "--yes":
 			confirmed = true
-		case arg == "--full-reset":
-			fullReset = true
 		case arg == "--uuid":
 			i++
 		case strings.HasPrefix(arg, "--uuid="):
 		case strings.HasPrefix(arg, "-"):
-			return "", false, false, usageError("unknown option "+arg, "Run 'baha app destroy --help' for available options.")
+			return "", false, false, usageError("unknown option "+arg, "Run 'baha app setup destroy --help' for available options.")
 		default:
 			if name != "" {
-				return "", false, false, usageError("baha app destroy accepts at most one NAME", "Inside an application repository omit NAME.")
+				return "", false, false, usageError("baha app setup destroy accepts at most one NAME", "Inside an application repository omit NAME.")
 			}
 			name = arg
 		}

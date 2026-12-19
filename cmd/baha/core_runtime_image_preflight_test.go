@@ -83,4 +83,23 @@ func TestCoreUpPreflightFailsClosedWhenRuntimeImageCannotBeResolved(t *testing.T
 	}
 }
 
+func TestRuntimeImageResolutionDiagnosticNoUnverifiedPull(t *testing.T) {
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "true")
+	installFailingNativeResolve(t, "manifest unknown")
+	for _, tag := range []string{"0.4.28", "0.4.28.1", "0.4.28.1-rc.1"} {
+		image := "ghcr.io/mcpdev80/baseharbor-runtime:" + tag
+		engine := &registryPullRecordingCompose{}
+		err := pullResolvedRuntimeImage(t.Context(), engine, image, "")
+		if !errors.Is(err, ErrRegistrySourceUnavailable) || !strings.Contains(err.Error(), image) || len(engine.pulled) != 0 {
+			t.Errorf("release image %s: error %v, pulls %v", image, err, engine.pulled)
+		}
+	}
+	const privateValue = "private-api-token"
+	engine := &registryPullRecordingCompose{}
+	err := pullResolvedRuntimeImage(t.Context(), engine, "https://operator:"+privateValue+"@registry.example/runtime:dev", "")
+	if err == nil || strings.Contains(err.Error(), privateValue) || len(engine.pulled) != 0 {
+		t.Fatalf("invalid image reference leaked or pulled: %v, pulls %v", err, engine.pulled)
+	}
+}
+
 var _ bhruntime.RuntimeProvider = (*registryPullRecordingCompose)(nil)

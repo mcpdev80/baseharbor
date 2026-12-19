@@ -195,7 +195,7 @@ jobs:
           set -euo pipefail
           candidate_sha="$(git rev-parse HEAD)"
           CGO_ENABLED=0 go build -trimpath             -ldflags="-s -w -X main.version=v0.4.21 -X main.commit=$candidate_sha -X main.date=unknown"             -o "$RUNNER_TEMP/baha" ./cmd/baha
-          "$RUNNER_TEMP/baha" version | grep -F "$candidate_sha"
+          "$RUNNER_TEMP/baha" system version | grep -F "$candidate_sha"
 
   targeted_ha_docker:
     name: Targeted HA · docker
@@ -483,11 +483,11 @@ jobs:
           go build -trimpath -o /tmp/baha ./cmd/baha
           /tmp/baha --help >/tmp/baha-help.txt
           /tmp/baha app --help >/tmp/baha-app-help.txt
-          /tmp/baha agent describe -o json >/tmp/baha-agent.json
+          /tmp/baha system agent describe -o json >/tmp/baha-agent.json
           grep -q "Usage:" /tmp/baha-help.txt
           grep -q "init" /tmp/baha-app-help.txt
           grep -q '"contract_version":"v1"' /tmp/baha-agent.json
-          /tmp/baha version | grep -q '^baha '
+          /tmp/baha system version | grep -q '^baha '
 
       - name: Cleanup persistent runner state
         id: cleanup
@@ -531,6 +531,9 @@ jobs:
             git show "$BASE_SHA:scripts/validate-pr-gate-coverage.py" > "$RUNNER_TEMP/validate-pr-gate-coverage.py"
             git show "$BASE_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-gate-coverage.json"
             git show "$BASE_SHA:scripts/release-requirements.json" > "$RUNNER_TEMP/release-requirements.json"
+            if git cat-file -e "$BASE_SHA:scripts/pr-native-source-minima.json" 2>/dev/null; then
+              git show "$BASE_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
+            fi
             native_candidate_args=()
             if python3 "$RUNNER_TEMP/pr-native-gate-plan.py" --help | grep -q -- --candidate-coverage; then
               git show "$HEAD_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-native-candidate-coverage.json"
@@ -593,13 +596,20 @@ jobs:
       - name: Prepare isolated rootless runtime
         run: bash scripts/ci-core-rootless-runtime.sh
       - name: Install verified ORAS for native Core bootstrap
+        if: "!endsWith(matrix.id, '/runtime-smoke')"
         run: bash scripts/ci-install-oras.sh
       - name: Run selected native gate
         shell: bash
+        env:
+          CORE_CAPABILITY_TESTS_ALSO_SELECTED: ${{ matrix.core_capability_tests_also_selected || 'false' }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          bash scripts/ci-native-pr-gate.sh "$NATIVE_GATE_ID"
+          if [[ "$NATIVE_GATE_ID" == "native/$BASEHARBOR_TEST_RUNTIME/runtime-smoke" ]]; then
+            bash scripts/ci-pr-runtime-smoke.sh "$GITHUB_SHA"
+          else
+            bash scripts/ci-native-pr-gate.sh "$NATIVE_GATE_ID"
+          fi
       - name: Cleanup native runtime
         if: always()
         run: bash scripts/ci-runtime-reset.sh "${{ matrix.runtime }}"
@@ -667,9 +677,11 @@ jobs:
         env:
           POLICY: ${{ needs.workflow_policy.result }}
           QUALIFIED: ${{ needs.main_release_prerelease.result }}
+          QUALIFICATION_ARTIFACT_ID: ${{ needs.main_release_prerelease.outputs.qualification_artifact_id }}
         run: |
           test "$POLICY" = success
           test "$QUALIFIED" = success
+          [[ "$QUALIFICATION_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
 
   pr_plan:
     name: PR · Trusted Plan
@@ -683,6 +695,7 @@ jobs:
       matrix: ${{ steps.unit_split.outputs.validation_matrix }}
       unit_scope: ${{ steps.unit_split.outputs.unit_scope }}
       unit_matrix: ${{ steps.unit_split.outputs.unit_matrix }}
+      unit_reuse_from: ${{ steps.incremental.outputs.unit_reuse_from }}
       consumer_mode: ${{ steps.plan.outputs.consumer_mode }}
       runtime_matrix: ${{ steps.incremental.outputs.runtime_matrix || steps.plan.outputs.runtime_matrix }}
       runtime_required: ${{ steps.plan.outputs.runtime_required }}
@@ -728,6 +741,7 @@ jobs:
           INTEGRATION_SHA: ${{ github.sha }}
           BASE_REF: ${{ github.base_ref }}
           APPROVED_CI_PR_TREE: ${{ vars.BASEHARBOR_CI_MIGRATION }}
+          APPROVED_SAME_PR_MINIMA: ${{ vars.BASEHARBOR_SAME_PR_MINIMA }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
           OWNER_AUTHORED: ${{ github.event.pull_request.user.id == github.event.repository.owner.id }}
@@ -820,11 +834,28 @@ jobs:
             git show "$controller:scripts/$policy_file" > "$RUNNER_TEMP/$policy_file"
           done
           git show "$controller:scripts/pr-check-runner.py" > "$RUNNER_TEMP/pr-check-runner.py"
+          git show "$effective_base:scripts/pr-diff-base.py" > "$RUNNER_TEMP/pr-diff-base.py"
+          if git cat-file -e "$controller:scripts/pr-native-source-minima.json" 2>/dev/null; then
+            git show "$controller:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-native-source-minima.json"
+          fi
           # Keep old stacked branches compatible during rollout.
           candidate_args=()
           if python3 "$RUNNER_TEMP/pr-gate-plan.py" --help | grep -q -- --candidate-coverage; then
             git show "$INTEGRATION_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-candidate-coverage.json"
             candidate_args=(--candidate-coverage "$RUNNER_TEMP/pr-candidate-coverage.json")
+          fi
+          # A trusted reviewer admits data only, not a candidate controller.
+          # Each line names one protected PR/effective-base/head triple.
+          if [[ "$controller" == "$effective_base" ]] &&
+             python3 "$RUNNER_TEMP/pr-gate-plan.py" --help | grep -q -- --approved-candidate-native-minima &&
+             ! git diff --quiet "$effective_base" "$INTEGRATION_SHA" -- scripts/pr-native-source-minima.json; then
+            if [[ "$BASE_REF" != develop || "$SAME_REPOSITORY" != true ]] ||
+               ! grep -Fxq -- "$PR_NUMBER:$effective_base:$HEAD_SHA" <<< "$APPROVED_SAME_PR_MINIMA"; then
+              echo 'Native minima changes require an independent, exact PR/base/head approval.' >&2
+              exit 1
+            fi
+            git show "$INTEGRATION_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-approved-candidate-minima.json"
+            candidate_args+=(--approved-candidate-native-minima "$RUNNER_TEMP/pr-approved-candidate-minima.json")
           fi
           python3 "$RUNNER_TEMP/pr-gate-plan.py" --diff "$RUNNER_TEMP/pr-diff.json" --requirements scripts/release-requirements.json --mapping scripts/pr-gate-map-v1.json "${candidate_args[@]}" "${migration_args[@]}" > pr-plan.json
           echo "trusted_base_sha=$(python3 -c 'import json; print(json.load(open("pr-plan.json"))["target_base_sha"])')" >> "$GITHUB_OUTPUT"
@@ -921,6 +952,9 @@ jobs:
           fi
           if [[ "$BASE_REF" == release/v* ]]; then
             demo_sha="$(git show "$INTEGRATION_SHA:docs/releases/${BASE_REF#release/}.demo-ref" | tr -d '[:space:]')"
+          elif [[ "$BASE_REF" == develop && "$EXPLICIT_PR_DEMO_SHA" == 1424693feab626a2f9ad813a90054e5014558bbd ]]; then
+            # Bind incremental reuse to the same canonical source as Demo Pin.
+            demo_sha=1dbe4f036a9fa15d9d67ae4c4b80aff75f450fa4
           elif [ -n "$EXPLICIT_PR_DEMO_SHA" ]; then
             demo_sha="$EXPLICIT_PR_DEMO_SHA"
           else
@@ -978,6 +1012,7 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           SELECTED_MATRIX: ${{ steps.incremental.outputs.matrix || steps.plan.outputs.matrix }}
+          UNIT_REUSE_FROM: ${{ steps.incremental.outputs.unit_reuse_from }}
         run: |
           set -euo pipefail
           # Use the same event base, integration commit, and paths as workflow_policy.
@@ -1019,6 +1054,12 @@ jobs:
           shards = ['cli-0', 'cli-1', 'cli-2', 'cli-3']
           if scope == 'full':
               shards.extend(('packages', 'owner'))
+          reuse_from = os.environ.get('UNIT_REUSE_FROM', '')
+          if reuse_from:
+              if not reuse_from.isascii() or not reuse_from.isdecimal() or scope == 'none':
+                  raise SystemExit('invalid trusted Go shard evidence')
+              shards = ['reuse']
+
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('validation_matrix=' + json.dumps(
                   {'include': remaining}, separators=(',', ':')) + '\n')
@@ -1121,6 +1162,10 @@ jobs:
           if [[ "$BASE_REF" == release/v* ]]; then
             demo_sha="$(tr -d '[:space:]' < "docs/releases/${BASE_REF#release/}.demo-ref")"
             test -z "$PLANNED_DEMO_SHA" || test "$PLANNED_DEMO_SHA" = "$demo_sha"
+          elif [[ "$BASE_REF" == develop && -z "$PLANNED_DEMO_SHA" && "$demo_sha" == 1424693feab626a2f9ad813a90054e5014558bbd ]]; then
+            # The old override calls the removed root-level `baha version`.
+            # Use the Demo source verified with the published canonical CLI.
+            demo_sha=1dbe4f036a9fa15d9d67ae4c4b80aff75f450fa4
           elif [ -z "$demo_sha" ]; then
             demo_sha="$(git ls-remote -h https://github.com/mcpdev80/baseharbor-demo.git refs/heads/main | awk '{print $1}')"
           fi
@@ -1161,6 +1206,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Prepare isolated rootless Docker with public image cache
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Prepare candidate binary and image independently of Docs
         shell: bash
         run: |
@@ -1170,8 +1219,8 @@ jobs:
           mkdir -p "$out"
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.commit=$GITHUB_SHA -X main.date=unknown" -o "$out/baha" ./cmd/baha
           CGO_ENABLED=0 go build -trimpath -tags=baseharbor_ci_operator_testonly -ldflags="-s -w -X main.commit=$GITHUB_SHA -X main.date=unknown" -o "$out/baha-ci-operator-testonly" ./cmd/baha
-          "$out/baha" version | grep -F "$GITHUB_SHA"
-          "$out/baha-ci-operator-testonly" version | grep -F "$GITHUB_SHA"
+          "$out/baha" system version | grep -F "$GITHUB_SHA"
+          "$out/baha-ci-operator-testonly" system version | grep -F "$GITHUB_SHA"
           cp deploy/control-plane/Dockerfile.binary "$out/Dockerfile"
           docker build --pull -t localhost/baseharbor-runtime:pre-release "$out"
           docker image inspect localhost/baseharbor-runtime:pre-release >/dev/null
@@ -1227,9 +1276,57 @@ jobs:
           python3 "$driver" --base-plan pr-plan.json --diff pr-diff.json --repository . \
             --summary "$GITHUB_STEP_SUMMARY" --workflow-jobs "$RUNNER_TEMP/candidate-workflow-jobs.json"
           printf 'workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
-          jq -c '[.[] | select(. != "candidate_docker_data_capabilities" and . != "candidate_podman_lifecycle_gate" and . != "candidate_podman_data_capabilities" and . != "pr_runtime_selected" and . != "pr_native_selected")]' \
+          jq -c '[.[] | select(. != "candidate_docker_data_capabilities" and . != "candidate_podman_lifecycle_gate" and . != "candidate_podman_data_capabilities" and . != "pr_runtime_selected" and . != "pr_native_selected" and . != "candidate_docker_runtime_smoke" and . != "candidate_podman_runtime_smoke" and . != "candidate_same_pr_gate_contract")]' \
             "$RUNNER_TEMP/candidate-workflow-jobs.json" > "$RUNNER_TEMP/legacy-candidate-workflow-jobs.json"
           printf 'legacy_workflow_jobs=%s\n' "$(jq -c . "$RUNNER_TEMP/legacy-candidate-workflow-jobs.json")" >> "$GITHUB_OUTPUT"
+
+  candidate_docker_runtime_smoke:
+    name: Candidate gate · candidate_docker_runtime_smoke
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_docker_runtime_smoke')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        run: bash scripts/ci-pr-runtime-smoke.sh "$GITHUB_SHA"
+
+  candidate_podman_runtime_smoke:
+    name: Candidate gate · candidate_podman_runtime_smoke
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_podman_runtime_smoke')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: podman
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        run: bash scripts/ci-pr-runtime-smoke.sh "$GITHUB_SHA"
 
   candidate_same_pr_gate_contract:
     name: Candidate gate · candidate_same_pr_gate_contract
@@ -1249,8 +1346,8 @@ jobs:
 
   candidate_docker_data_capabilities:
     name: Candidate gate · candidate_docker_data_capabilities
-    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_runner_interface, pr_candidate_advisory]
-    if: always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_demo_pin.result == 'success' && needs.pr_runner_interface.result == 'success' && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_docker_data_capabilities')
+    needs: [pr_native_impact, pr_plan, pr_candidate, pr_demo_pin, pr_runner_interface, pr_candidate_advisory]
+    if: always() && !cancelled() && needs.pr_native_impact.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_demo_pin.result == 'success' && needs.pr_runner_interface.result == 'success' && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_docker_data_capabilities')
     uses: ./.github/workflows/pre-release-runtime-suite.yml
     permissions:
       contents: read
@@ -1265,8 +1362,8 @@ jobs:
 
   candidate_podman_lifecycle_gate:
     name: Candidate gate · candidate_podman_lifecycle_gate
-    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_runner_interface, pr_candidate_advisory]
-    if: always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_demo_pin.result == 'success' && needs.pr_runner_interface.result == 'success' && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_podman_lifecycle_gate')
+    needs: [pr_native_impact, pr_plan, pr_candidate, pr_demo_pin, pr_runner_interface, pr_candidate_advisory]
+    if: always() && !cancelled() && needs.pr_native_impact.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_demo_pin.result == 'success' && needs.pr_runner_interface.result == 'success' && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_podman_lifecycle_gate')
     uses: ./.github/workflows/pre-release-runtime-suite.yml
     permissions:
       contents: read
@@ -1281,8 +1378,8 @@ jobs:
 
   candidate_podman_data_capabilities:
     name: Candidate gate · candidate_podman_data_capabilities
-    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_runner_interface, pr_candidate_advisory]
-    if: always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_demo_pin.result == 'success' && needs.pr_runner_interface.result == 'success' && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_podman_data_capabilities')
+    needs: [pr_native_impact, pr_plan, pr_candidate, pr_demo_pin, pr_runner_interface, pr_candidate_advisory]
+    if: always() && !cancelled() && needs.pr_native_impact.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.pr_plan.result == 'success' && needs.pr_candidate.result == 'success' && needs.pr_demo_pin.result == 'success' && needs.pr_runner_interface.result == 'success' && needs.pr_candidate_advisory.result == 'success' && contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_podman_data_capabilities')
     uses: ./.github/workflows/pre-release-runtime-suite.yml
     permissions:
       contents: read
@@ -1476,6 +1573,12 @@ jobs:
                   and ([.[0].steps[]? | select(.name == "Run candidate gate" or
                                                     .name == "Run runtime gate")] |
                        length == 1 and .[0].conclusion == "success") then "success"
+                elif .[0].head_sha == $head and .[0].conclusion == "success"
+                  and ([.[0].steps[]? | select(.name == "Run candidate gate" or
+                                                    .name == "Run runtime gate")] |
+                       length == 1 and .[0].conclusion == null and
+                         (.[0].status == "in_progress" or .[0].status == "pending" or .[0].status == "queued"))
+                  then "pending"
                 else "failure" end] |
               if any(. == "failure") then "failure"
               elif any(. == "pending") then "pending" else "success" end' <<< "$data")"
@@ -1567,6 +1670,10 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y zsh fish
+      - name: Prepare isolated rootless Docker with public image cache
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Test affected packages
         shell: bash
         env:
@@ -1589,10 +1696,21 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Confirm trusted previous Go shard evidence
+        if: matrix.shard == 'reuse'
+        env:
+          REUSE_FROM: ${{ needs.pr_plan.outputs.unit_reuse_from }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REUSE_FROM" =~ ^[0-9]+$ ]]
+          echo "Go shards: reused same-PR green results from run $REUSE_FROM; tested integration tree is unchanged." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.shard != 'reuse'
         with:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        if: matrix.shard != 'reuse'
         with:
           go-version-file: go.mod
           cache: false
@@ -1605,7 +1723,40 @@ jobs:
           sudo apt-get install -y zsh fish
           echo "zsh: $(command -v zsh)"
           echo "fish: $(command -v fish)"
+      - name: Configure public image cache on the rootful lifecycle fixture
+        if: matrix.shard == 'cli-2'
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="$RUNNER_TEMP/baseharbor-rootful-public-cache.endpoint"
+          python3 scripts/ci-public-image-cache.py --host 127.0.0.1 --endpoint-file "$endpoint" > "$RUNNER_TEMP/baseharbor-rootful-public-cache.log" 2>&1 &
+          for _ in {1..40}; do
+            [ -s "$endpoint" ] && break
+            sleep 0.25
+          done
+          test -s "$endpoint"
+          mirror="$(cat "$endpoint")"
+          sudo python3 - "$mirror" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          config = Path("/etc/docker/daemon.json")
+          config.parent.mkdir(parents=True, exist_ok=True)
+          settings = json.loads(config.read_text()) if config.exists() else {}
+          preferred = ["https://mirror.gcr.io", sys.argv[1]]
+          settings["registry-mirrors"] = preferred + [
+              mirror for mirror in settings.get("registry-mirrors", []) if mirror not in preferred
+          ]
+          config.write_text(json.dumps(settings) + "\n")
+          PYTHON
+          sudo systemctl restart docker
+          docker --host unix:///var/run/docker.sock info --format '{{json .RegistryConfig.Mirrors}}' | grep -F "$mirror"
+      - name: Prepare isolated rootless Docker with public image cache
+        if: matrix.shard != 'reuse'
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Execute selected Go tests with isolated PostgreSQL
+        if: matrix.shard != 'reuse'
         shell: bash
         run: bash scripts/pr-unit-database.sh "${{ matrix.shard }}"
 
@@ -1628,6 +1779,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Prepare isolated rootless Docker with public image cache
+        if: matrix.check == 'go-unit-tests'
+        env:
+          BASEHARBOR_TEST_RUNTIME: docker
+        run: bash scripts/ci-core-rootless-runtime.sh
       - name: Execute existing validation owner without publication
         env:
           VALIDATION: ${{ matrix.check }}
@@ -1768,8 +1924,8 @@ jobs:
             --output "$RUNNER_TEMP/integration-public-contracts"
   pr_runtime_selected:
     name: PR · Selected Runtime
-    needs: [pr_plan, pr_candidate, pr_demo_pin, pr_consumer_pins, pr_runner_interface]
-    if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.runtime_required == 'true' && needs.pr_candidate.result == 'success' && needs.pr_runner_interface.result == 'success' && (needs.pr_demo_pin.result == 'success' || needs.pr_consumer_pins.result == 'success')
+    needs: [pr_native_impact, pr_plan, pr_candidate, pr_demo_pin, pr_consumer_pins, pr_runner_interface]
+    if: always() && !cancelled() && needs.pr_native_impact.result == 'success' && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.runtime_required == 'true' && needs.pr_candidate.result == 'success' && needs.pr_runner_interface.result == 'success' && (needs.pr_demo_pin.result == 'success' || needs.pr_consumer_pins.result == 'success')
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.pr_plan.outputs.runtime_matrix) }}
@@ -1788,8 +1944,8 @@ jobs:
 
   pr_selected_integration:
     name: PR · Selected Core-less · ${{ matrix.runtime }}
-    needs: [pr_plan, pr_demo_pin]
-    if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.integration_required == 'true' && needs.pr_plan.result == 'success' && needs.pr_demo_pin.result == 'success'
+    needs: [pr_native_impact, pr_plan, pr_demo_pin]
+    if: always() && !cancelled() && needs.pr_native_impact.result == 'success' && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.integration_required == 'true' && needs.pr_plan.result == 'success' && needs.pr_demo_pin.result == 'success'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.pr_plan.outputs.integration_matrix) }}
@@ -1843,7 +1999,7 @@ jobs:
   # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, pr_candidate_workflows, pr_affected_go]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go]
     if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1869,6 +2025,9 @@ jobs:
           DOCKER_DATA_CAPABILITIES_RESULT: ${{ needs.candidate_docker_data_capabilities.result }}
           PODMAN_LIFECYCLE_RESULT: ${{ needs.candidate_podman_lifecycle_gate.result }}
           PODMAN_DATA_CAPABILITIES_RESULT: ${{ needs.candidate_podman_data_capabilities.result }}
+          DOCKER_RUNTIME_SMOKE_RESULT: ${{ needs.candidate_docker_runtime_smoke.result }}
+          PODMAN_RUNTIME_SMOKE_RESULT: ${{ needs.candidate_podman_runtime_smoke.result }}
+          SAME_PR_GATE_CONTRACT_RESULT: ${{ needs.candidate_same_pr_gate_contract.result }}
           GO_REQUIRED: ${{ needs.pr_plan.outputs.go_changed }}
           GO_RESULT: ${{ needs.pr_affected_go.result }}
         run: |
@@ -1887,6 +2046,16 @@ jobs:
               if jq -e 'index("candidate_podman_data_capabilities") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
                 test "$PODMAN_DATA_CAPABILITIES_RESULT" = success
               else test "$PODMAN_DATA_CAPABILITIES_RESULT" = skipped; fi
+              # Use exact in-run dependencies for these fixed job IDs, not the jobs API.
+              if jq -e 'index("candidate_docker_runtime_smoke") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
+                test "$DOCKER_RUNTIME_SMOKE_RESULT" = success
+              else test "$DOCKER_RUNTIME_SMOKE_RESULT" = skipped; fi
+              if jq -e 'index("candidate_podman_runtime_smoke") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
+                test "$PODMAN_RUNTIME_SMOKE_RESULT" = success
+              else test "$PODMAN_RUNTIME_SMOKE_RESULT" = skipped; fi
+              if jq -e 'index("candidate_same_pr_gate_contract") != null' <<< "$CANDIDATE_WORKFLOWS" >/dev/null; then
+                test "$SAME_PR_GATE_CONTRACT_RESULT" = success
+              else test "$SAME_PR_GATE_CONTRACT_RESULT" = skipped; fi
               if [[ "$LEGACY_CANDIDATE_WORKFLOWS" == '[]' ]]; then
                 test "$CANDIDATE_WORKFLOW_RESULT" = skipped
               else
@@ -1898,7 +2067,10 @@ jobs:
               test "$CANDIDATE_WORKFLOW_RESULT" = skipped
               test "$DOCKER_DATA_CAPABILITIES_RESULT" = skipped
               test "$PODMAN_LIFECYCLE_RESULT" = skipped
-              test "$PODMAN_DATA_CAPABILITIES_RESULT" = skipped ;;
+              test "$PODMAN_DATA_CAPABILITIES_RESULT" = skipped
+              test "$DOCKER_RUNTIME_SMOKE_RESULT" = skipped
+              test "$PODMAN_RUNTIME_SMOKE_RESULT" = skipped
+              test "$SAME_PR_GATE_CONTRACT_RESULT" = skipped ;;
             *) exit 1 ;;
           esac
           case "$GO_REQUIRED" in

@@ -46,11 +46,12 @@ type Route struct {
 }
 
 type State struct {
-	Version int     `json:"version"`
-	Project string  `json:"project"`
-	Network string  `json:"network"`
-	Host    string  `json:"host"`
-	Routes  []Route `json:"routes"`
+	Version   int     `json:"version"`
+	WrittenBy string  `json:"written_by,omitempty"`
+	Project   string  `json:"project"`
+	Network   string  `json:"network"`
+	Host      string  `json:"host"`
+	Routes    []Route `json:"routes"`
 }
 
 type Files struct {
@@ -108,7 +109,7 @@ func (d *Driver) Preflight(ctx context.Context, resource capability.Resource, bi
 		return fmt.Errorf("Caddy cannot preflight capability %q", resource.Kind)
 	}
 	if strings.TrimSpace(d.deployment.Hostname) == "" {
-		return errors.New("managed HTTP exposure requires repository deployment initialization; run 'baha app init'")
+		return errors.New("managed HTTP exposure requires repository deployment initialization; run 'baha app setup init'")
 	}
 	if binding.HTTPExposure == nil {
 		return fmt.Errorf("HTTP exposure %q binding metadata is required", resource.Name)
@@ -329,7 +330,8 @@ func Load(runtime application.RuntimeFiles) (State, Files, error) {
 		return State{}, files, fmt.Errorf("decode Caddy exposure state: %w", err)
 	}
 	if state.Version != stateVersion {
-		return State{}, files, shared.NewVersionMismatch("Caddy exposure state", state.Version, stateVersion)
+		mismatch := shared.NewVersionMismatch("Caddy exposure state", state.Version, stateVersion)
+		return State{}, files, shared.WithStateWriterRelease(mismatch, state.WrittenBy)
 	}
 	return state, files, nil
 }
@@ -471,6 +473,7 @@ func (d *Driver) ensureFiles() (State, bool, error) {
 		Host:    d.deployment.Hostname,
 		Routes:  routes,
 	}
+	state.WrittenBy = shared.WriterRelease()
 	changed := oldErr != nil || !sameState(old, state)
 
 	routesDir := filepath.Join(d.files.Dir, "routes")

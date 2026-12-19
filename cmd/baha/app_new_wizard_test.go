@@ -259,7 +259,7 @@ func TestAppNewWizardCreateOnlyPreservesPreviewIdentity(t *testing.T) {
 	if !strings.Contains(string(manifest), "name: identity-preserved") {
 		t.Fatalf("created contract missing application name: %s", manifest)
 	}
-	if !strings.Contains(output.String(), "Next: cd ") || !strings.Contains(output.String(), "baha up") {
+	if !strings.Contains(output.String(), "Next: cd ") || !strings.Contains(output.String(), "baha app up") {
 		t.Fatal("create-only must advise explicit up, not start runtime")
 	}
 }

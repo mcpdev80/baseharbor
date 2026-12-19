@@ -94,7 +94,7 @@ func seedPoisonedNativeTwinRegistry(t *testing.T, ctx context.Context, base reso
 // is the executable recovery regression (0427-175, r6 acceptance 1-3): the
 // repair the conflict text ADVERTISES,
 //
-//	baha app destroy --uuid <deployment-id> --full-reset --yes
+//	baha app setup destroy --uuid <deployment-id> --yes
 //
 // runs the production destroy entry (executeApplicationDestroyLifecycle) in-path
 // — resolution, authorization (authorizeApplicationDestruction), preflight and
@@ -102,7 +102,7 @@ func seedPoisonedNativeTwinRegistry(t *testing.T, ctx context.Context, base reso
 // INCLUDING its retained '.owner' band, leaves the other twin (record + band)
 // byte-identical, and leaves the strict inventory seam healthy with exactly the
 // survivor. A conflict error is explicitly a test FAILURE. Native runtime only:
-// a --full-reset destroy reaches provider-authorization, which needs verified
+// application destruction reaches provider-authorization, which needs verified
 // runtime ownership.
 func TestRegistryConflictRepairViaRealCLIEntryDeletesSelectedTwinOnlyAndKeepsSibling(t *testing.T) {
 	if os.Getenv("BASEHARBOR_APP_FULL_RESET_ACCEPTANCE") != "1" {
@@ -125,7 +125,7 @@ func TestRegistryConflictRepairViaRealCLIEntryDeletesSelectedTwinOnlyAndKeepsSib
 	if err := os.WriteFile("baseharbor.yaml", []byte("version: 1\napp:\n  name: repair\n  environment: dev\nservices:\n  sql: true\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "--quick", "--json"}, io.Discard, io.Discard); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--quick", "--json"}, io.Discard, io.Discard); err != nil {
 		t.Fatalf("app init: %v", err)
 	}
 	applySelectiveIdentityIntent(t, ctx)
@@ -167,7 +167,7 @@ func TestRegistryConflictRepairViaRealCLIEntryDeletesSelectedTwinOnlyAndKeepsSib
 	destroyCtx := withProviderChangeConsent(ctx, ack)
 	var out, errOut bytes.Buffer
 	derr := executeApplicationDestroyLifecycle(destroyCtx, application.DefaultStore(),
-		[]string{"--uuid", twinIDs[1], "--full-reset", "--yes"}, &out, &errOut)
+		[]string{"--uuid", twinIDs[1], "--yes"}, &out, &errOut)
 	if derr != nil {
 		t.Fatalf("the advertised repair must reach the deletion, not stop at the poison gate or a stale scope: %v\n%s", derr, out.String())
 	}
@@ -244,7 +244,7 @@ func TestRegistryConflictCLIEntryDriftRefusedBeforeAnyMutation(t *testing.T) {
 	if err := os.WriteFile("baseharbor.yaml", []byte("version: 1\napp:\n  name: drift\n  environment: dev\nservices:\n  sql: true\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "--quick", "--json"}, io.Discard, io.Discard); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--quick", "--json"}, io.Discard, io.Discard); err != nil {
 		t.Fatalf("app init: %v", err)
 	}
 	applySelectiveIdentityIntent(t, ctx)
@@ -283,7 +283,7 @@ func TestRegistryConflictCLIEntryDriftRefusedBeforeAnyMutation(t *testing.T) {
 	ack := &application.ProviderChangeConsent{PlanID: plan.Scope.PlanID, First: true, Second: true, DeleteData: true}
 
 	exec, eerr := newApplicationDestroyExecution(withProviderChangeConsent(ctx, ack), application.DefaultStore(),
-		[]string{"--uuid", keeper, "--full-reset", "--yes"}, io.Discard, io.Discard)
+		[]string{"--uuid", keeper, "--yes"}, io.Discard, io.Discard)
 	if eerr != nil {
 		t.Fatalf("build execution for drift cell: %v", eerr)
 	}
@@ -297,7 +297,7 @@ func TestRegistryConflictCLIEntryDriftRefusedBeforeAnyMutation(t *testing.T) {
 	// removeApplicationState and refuses.
 	var out, errOut bytes.Buffer
 	derr := executeApplicationDestroyLifecycle(withProviderChangeConsent(ctx, ack), application.DefaultStore(),
-		[]string{"--uuid", keeper, "--full-reset", "--yes"}, &out, &errOut)
+		[]string{"--uuid", keeper, "--yes"}, &out, &errOut)
 	// The drift refusal surfaces through the entry. Either authorize accepts and
 	// the guard refuses in removeApplicationState, or the guard rejects earlier;
 	// in BOTH cases neither twin may be mutated.

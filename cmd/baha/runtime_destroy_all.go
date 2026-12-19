@@ -43,34 +43,24 @@ func runtimeDestroyCommand(parent context.Context, args []string, out, errOut io
 	}
 	args = filtered
 	if format == outputJSON {
-		confirmed, all, deleteData := false, true, false
+		confirmed, deleteData := false, false
 		for _, arg := range args {
 			switch arg {
 			case "--yes":
 				confirmed = true
-			case "--all": // Kept as a backwards-compatible alias; installation scope is now the default.
-				all = true
 			case "--delete-data":
 				deleteData = true
 			default:
-				return usageError("unknown destruction argument", "Use baha destroy [--yes].")
+				return usageError("unknown destruction argument", "Use baha platform destroy [--yes].")
 			}
 		}
-		parent, report := withDestroyReport(parent, all)
+		parent, report := withDestroyReport(parent, true)
 		parent = withSelectedCoreDataDeletion(parent, deleteData)
-		var err error
-		if all {
-			err = destroyInstallation(machineNoninteractiveContext(parent), confirmed, io.Discard, io.Discard)
-		} else {
-			err = destroyControlPlane(machineNoninteractiveContext(parent), confirmed, io.Discard)
-		}
-		if err != nil {
+		if err := destroyInstallation(machineNoninteractiveContext(parent), confirmed, io.Discard, io.Discard); err != nil {
 			// Preserve structured partial failure details, especially
 			// foreign or unverified host CA anchors.
-			if all {
-				if writeErr := writeJSON(out, report); writeErr != nil {
-					return errors.Join(err, writeErr)
-				}
+			if writeErr := writeJSON(out, report); writeErr != nil {
+				return errors.Join(err, writeErr)
 			}
 			return err
 		}
@@ -84,11 +74,11 @@ func runtimeDestroyAll(parent context.Context, args []string, out, errOut io.Wri
 	confirmed := false
 	for _, arg := range args {
 		switch arg {
-		case "--all", "--delete-data":
+		case "--delete-data":
 		case "--yes":
 			confirmed = true
 		default:
-			return usageError("unknown argument "+arg, "Usage: baha destroy [--yes]")
+			return usageError("unknown argument "+arg, "Usage: baha platform destroy [--yes]")
 		}
 	}
 
@@ -181,7 +171,7 @@ func destroyInstallation(parent context.Context, confirmed bool, out, errOut io.
 			continue
 		}
 		targetCtx := withTargetOverride(parent, record.Identity.Target)
-		args := []string{record.Identity.Application, "--environment", record.Identity.Environment, "--yes", "--full-reset"}
+		args := []string{record.Identity.Application, "--environment", record.Identity.Environment, "--yes"}
 		if err := executeApplicationDestroyLifecycle(targetCtx, application.Store{}, args, out, errOut); err != nil {
 			results = append(results, fullDestroyResult{
 				Status:   "FAILED",

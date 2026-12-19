@@ -68,6 +68,19 @@ func TestRetiredSharedMetricsWithdrawsOnlyItsAcknowledgedCanonicalGatewayRoute(t
 	if err != nil || len(groups) != 1 || groups[0].Owner != route.Owner || len(groups[0].Routes) != 0 {
 		t.Fatalf("retired metrics leaves a canonical gateway pointing at its absent upstream: %#v %v", groups, err)
 	}
+	projected := route
+	runtimeTLS := filepath.Join(files.Dir, "service-access", "runtime")
+	projected.TrustFile = filepath.Join(runtimeTLS, "ca.pem")
+	projected.ClientCertificate = filepath.Join(runtimeTLS, "client-cert.pem")
+	projected.ClientKey = filepath.Join(runtimeTLS, "client-key.pem")
+	groups, err = retiredSharedMetricsGatewayRoutes(resolved, runtime, plan, []devgateway.Route{projected, unrelated})
+	if err != nil || len(groups) != 1 || groups[0].Owner != route.Owner || len(groups[0].Routes) != 0 {
+		t.Fatalf("retirement did not recognize the browser transport identity: %#v %v", groups, err)
+	}
+	projected.ClientKey = filepath.Join(t.TempDir(), "foreign.pem")
+	if groups, err := retiredSharedMetricsGatewayRoutes(resolved, runtime, plan, []devgateway.Route{projected}); err == nil || len(groups) != 0 {
+		t.Fatal("foreign client identity authorized route retirement")
+	}
 	for _, kind := range []string{"consumer", "required", "incomplete active", "incomplete start", "incomplete", "foreign Target", "foreign owner", "wrong protocol", "foreign upstream", "foreign network", "foreign trust", "foreign host", "foreign path"} {
 		t.Run(kind, func(t *testing.T) {
 			bad := plan

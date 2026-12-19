@@ -66,7 +66,7 @@ func checkRequiredApplicationSecrets(
 				Message:     fmt.Sprintf("Required application secret %s is missing or unusable.", status.Name),
 				Resource:    status.Name,
 				Remediation: string(machine.RemediationRequiresDeveloperInput),
-				Next:        "Run 'baha app secret set " + status.Name + "' interactively or use --stdin for automation.",
+				Next:        "Run 'baha app data secrets set " + status.Name + "' interactively or use --stdin for automation.",
 				Cause:       err,
 			}
 		}
@@ -93,13 +93,13 @@ func printRequiredSecretStatus(out io.Writer, statuses []openbao.RequiredSecretS
 		switch {
 		case !status.Present && status.Generated:
 			state = "missing - will be generated automatically"
-			action = "baha app apply"
+			action = "baha app up"
 		case !status.Present:
 			state = "missing - user input required"
-			action = "baha app secret set " + status.Name
+			action = "baha app data secrets set " + status.Name
 		case !status.Usable:
 			state = "present but unusable"
-			action = "baha app secret set " + status.Name + " --stdin"
+			action = "baha app data secrets set " + status.Name + " --stdin"
 		}
 		fmt.Fprintf(out, "  %-24s %-38s %s\n", status.Name, state, action)
 	}

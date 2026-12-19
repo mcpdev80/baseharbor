@@ -30,20 +30,20 @@ func agentCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "agent",
 		Summary: "Discover the stable BaseHarbor machine interface",
-		Usage:   "baha agent describe [-o json|--output json]",
+		Usage:   "baha system agent describe [-o json|--output json]",
 		Long:    "Exposes the versioned semantic operations that coding agents and automation may use safely. Discovery describes BaseHarbor operations; it does not expose shell, Docker or Compose execution.",
 		Children: []*cli.Command{
 			{
 				Name:    "describe",
 				Summary: "Describe supported machine operations and contracts",
-				Usage:   "baha agent describe [-o json|--output json]",
+				Usage:   "baha system agent describe [-o json|--output json]",
 				Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 					filtered, format, err := parseReadOutputArgs(args, "agent describe")
 					if err != nil {
 						return err
 					}
 					if len(filtered) != 0 {
-						return usageError("baha agent describe does not accept positional arguments", "Run 'baha agent describe -o json'.")
+						return usageError("baha system agent describe does not accept positional arguments", "Run 'baha system agent describe -o json'.")
 					}
 					description := currentAgentDescription()
 					if format == outputJSON {
@@ -71,7 +71,7 @@ func currentAgentDescription() agentDescription {
 	return agentDescription{
 		ContractVersion:   machine.ContractVersion,
 		BaseHarborVersion: version,
-		Operations:        machine.Operations(),
+		Operations:        machine.PublicOperations(),
 		CLICoverage:       currentCommandCoverage(),
 		Capabilities:      machine.CapabilitySpecifications(),
 		MCP: agentMCPDescription{

@@ -3,11 +3,139 @@ package operatorauth
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/tenancy"
 )
+
+func TestLocalCoreBootstrapGrantBindsOneInstallationOperation(t *testing.T) {
+	up, _ := machine.OperationByID("control-plane.up")
+	stop, _ := machine.OperationByID("control-plane.stop")
+	request := AuthorizationRequest{Operation: up, Context: OperationContext{Target: "local", Resource: t.TempDir()}}
+	if _, err := CheckLocalCoreBootstrapGrant(request, func() error { return errors.New("not a local engine") }); err == nil {
+		t.Fatal("failed runtime proof produced a grant")
+	}
+	grant, err := CheckLocalCoreBootstrapGrant(request, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*AuthorizationRequest){
+		func(r *AuthorizationRequest) { r.Operation = stop },
+		func(r *AuthorizationRequest) { r.Context.Target = "other" },
+		func(r *AuthorizationRequest) { r.Context.Resource = filepath.Join(r.Context.Resource, "other") },
+		func(r *AuthorizationRequest) { r.TargetTenantID = "other" },
+	} {
+		other := request
+		change(&other)
+		if _, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), other, grant); err == nil {
+			t.Fatal("bootstrap grant escaped its installation or operation")
+		}
+	}
+	if decision, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), request, grant); err != nil || !decision.Allowed {
+		t.Fatalf("local installation request was rejected: %v", err)
+	}
+	if _, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), request, grant); err == nil {
+		t.Fatal("bootstrap grant was reused")
+	}
+}
+
+func TestLocalEnvironmentGrantBindsRegistryMutationAndScope(t *testing.T) {
+	create, _ := machine.OperationByID("env.new")
+	attach, _ := machine.OperationByID("app.environment.attach")
+	request := AuthorizationRequest{Operation: create, Context: OperationContext{Target: "local", Environment: "preview"}}
+	grant, err := CheckLocalEnvironmentGrant(request, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*AuthorizationRequest){
+		func(r *AuthorizationRequest) { r.Context.Target = "other" },
+		func(r *AuthorizationRequest) { r.Context.Environment = "other" },
+		func(r *AuthorizationRequest) { r.Operation = attach },
+		func(r *AuthorizationRequest) { r.TargetTenantID = "other" },
+		func(r *AuthorizationRequest) { r.ApplicationID = "5b09b7a8-9380-43cc-8000-000000000002" },
+	} {
+		other := request
+		change(&other)
+		if _, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), other, grant); err == nil {
+			t.Fatal("local environment grant was accepted outside its request")
+		}
+	}
+	if decision, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), request, grant); err != nil || !decision.Allowed {
+		t.Fatalf("exact environment creation request was rejected: %v", err)
+	}
+	if _, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), request, grant); err == nil {
+		t.Fatal("local environment grant was accepted twice")
+	}
+	request.Operation = attach
+	if _, err := CheckLocalEnvironmentGrant(request, func() error { return nil }); err == nil {
+		t.Fatal("local environment association grant accepted a missing application ID")
+	}
+}
+
+func TestLocalEnvironmentEditGrantBindsBothNames(t *testing.T) {
+	operation, _ := machine.OperationByID("env.edit")
+	request := AuthorizationRequest{
+		Operation: operation,
+		Context:   OperationContext{Target: "local", Environment: "preview", Resource: "staging"},
+	}
+	grant, err := CheckLocalEnvironmentGrant(request, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := request
+	other.Context.Resource = "prod"
+	if _, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), other, grant); err == nil {
+		t.Fatal("rename grant authorized a different destination")
+	}
+	if decision, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), request, grant); err != nil ||
+		!decision.Allowed || decision.Context.Resource != request.Context.Resource {
+		t.Fatalf("exact rename scope was not authorized: %+v %v", decision, err)
+	}
+}
+
+func TestLocalEnvironmentDestroyGrantBindsTheEnvironmentIdentity(t *testing.T) {
+	operation, _ := machine.OperationByID("env.destroy")
+	request := AuthorizationRequest{
+		Operation: operation,
+		Context:   OperationContext{Target: "local", Environment: "preview"},
+	}
+	if _, err := CheckLocalEnvironmentGrant(request, func() error { return nil }); err == nil {
+		t.Fatal("local environment destroy grant accepted a missing identity")
+	}
+	request.Context.Resource = "5b09b7a8-9380-43cc-8000-000000000001"
+	grant, err := CheckLocalEnvironmentGrant(request, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := request
+	other.Context.Resource = "5b09b7a8-9380-43cc-8000-000000000002"
+	if _, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), other, grant); err == nil {
+		t.Fatal("environment destroy grant authorized a different environment ID")
+	}
+	if decision, err := AuthorizeMachineOperationWithLocalGrant(t.Context(), request, grant); err != nil ||
+		!decision.Allowed || !decision.ConfirmationRequired {
+		t.Fatalf("exact environment destroy scope did not retain confirmation: %+v %v", decision, err)
+	}
+}
+
+func TestEnvironmentAuthorizationRequiresMembershipInTheTargetTenant(t *testing.T) {
+	operation, _ := machine.OperationByID("env.new")
+	request := AuthorizationRequest{Operation: operation, Context: OperationContext{Target: "local", Environment: "preview"}, TargetTenantID: "foreign-tenant"}
+	ctx := WithVerifiedTestOperator(t.Context())
+	if _, err := AuthorizeMachineOperation(ctx, request); err == nil {
+		t.Fatal("claim-derived editor from another tenant could create the environment")
+	}
+	request.TargetTenantID = "tenant-local"
+	if decision, err := AuthorizeMachineOperation(ctx, request); err != nil || !decision.Allowed {
+		t.Fatalf("matching target tenant was refused: %v", err)
+	}
+	ctx = tenancy.WithContext(ctx, &tenancy.Context{TenantID: "foreign-tenant", ExternalIdentityID: "operator", Roles: []string{"editor"}})
+	if _, err := AuthorizeMachineOperation(ctx, request); err == nil {
+		t.Fatal("explicit editor membership from another tenant could create the environment")
+	}
+}
 
 func TestLocalRuntimeGrantIsOperationTargetEnvironmentBoundAndSingleUse(t *testing.T) {
 	apply, _ := machine.OperationByID("apply")

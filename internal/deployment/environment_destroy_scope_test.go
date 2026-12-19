@@ -17,6 +17,32 @@ import (
 // while preserving only the sibling deployment record in another
 // environment. Application identity is used to locate sibling records, not to
 // make the selected environment's deployment global.
+func TestDestroyEnvironmentIdentityForScopeRefusesReplacement(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	const target = "default"
+	if _, err := CreateEnvironment(target, "preview"); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := CollectEnvironmentDestroyScope(target, "preview", EnvironmentDestroyKeepData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EditEnvironment(target, "preview", "former-preview"); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := CreateEnvironment(target, "preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DestroyEnvironmentIdentityForScope(scope); !errors.Is(err, ErrEnvironmentBindingMismatch) {
+		t.Fatalf("expected a stale destroy plan to be rejected: %v", err)
+	}
+	surviving, err := ReadEnvironment(target, "preview")
+	if err != nil || surviving.Identity != replacement.Identity {
+		t.Fatalf("stale plan changed the replacement identity: %+v %v", surviving, err)
+	}
+}
+
 func TestCollectEnvironmentDestroyScopeClassifiesScopedAndGlobal(t *testing.T) {
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	seedManagedTargetOwner(t, "default")

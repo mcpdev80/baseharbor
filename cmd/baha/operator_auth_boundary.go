@@ -11,6 +11,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
@@ -73,16 +74,34 @@ func ensureOperatorAuthForBoundary(ctx context.Context, target, environment stri
 	}
 	cfg, err := resolveOperatorAuthBoundaryConfig(ctx, target, environment)
 	if err != nil {
-		return err
+		return operatorBoundaryError(err, target, environment)
+	}
+	interactive, hasInteractiveIO := operatorauth.InteractiveFromContext(ctx)
+	hasTerminalInput := interactive.In != nil && readerIsTerminal(interactive.In)
+	headlessLoginRequested := strings.TrimSpace(os.Getenv("BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE")) != ""
+	if noInput(ctx) || (hasInteractiveIO && !hasTerminalInput && !headlessLoginRequested) {
+		ctx = operatorauth.WithInteractive(ctx, nil, nil, nil)
 	}
 	_, err = operatorauth.Ensure(ctx, target, environment, cfg)
 	if err != nil {
-		return err
+		return operatorBoundaryError(err, target, environment)
 	}
 	if cfg.Provider == "managed-keycloak" {
 		return finalizeManagedOperatorKeycloak(ctx, target, environment)
 	}
 	return nil
+}
+
+func operatorBoundaryError(err error, target, environment string) error {
+	if !errors.Is(err, operatorauth.ErrConfigurationRequired) && !errors.Is(err, operatorauth.ErrAuthenticationRequired) {
+		return err
+	}
+	problem := machine.Classify(err)
+	problem.Resource = target + "/" + environment
+	if errors.Is(err, operatorauth.ErrConfigurationRequired) {
+		problem.Message = "operator authentication requires OIDC configuration for managed environments"
+	}
+	return problem
 }
 
 func resolveStoredOperatorAuthBoundary(target, environment string) (operatorauth.Config, bool, error) {
@@ -116,12 +135,9 @@ func resolveOperatorAuthBoundaryConfig(ctx context.Context, target, environment 
 		return envCfg, nil
 	}
 
-	if noInput(ctx) || assumeYes(ctx) {
-		return operatorauth.Config{}, operatorauth.ErrConfigurationRequired
-	}
 	interactive, ok := operatorauth.InteractiveFromContext(ctx)
-	if !ok || interactive.In == nil || !readerIsTerminal(interactive.In) {
-		return operatorauth.Config{}, usageError("operator authentication needs interactive setup but input is not a terminal", "Configure operator OIDC using explicit environment settings or re-run in an interactive terminal; BaseHarbor will not prompt on piped input.")
+	if noInput(ctx) || assumeYes(ctx) || !ok || interactive.In == nil || !readerIsTerminal(interactive.In) {
+		return operatorauth.Config{}, operatorauth.ErrConfigurationRequired
 	}
 
 	fmt.Fprintf(interactive.Out, "%s requires authenticated BaseHarbor operator access.\n", strings.ToUpper(environment))
@@ -133,6 +149,38 @@ func resolveOperatorAuthBoundaryConfig(ctx context.Context, target, environment 
 		return operatorauth.Config{}, operatorauth.ErrConfigurationRequired
 	}
 	return bootstrapOperatorAuthBoundary(ctx, target, environment, interactive)
+}
+
+// The tenant command checks local Core ownership before offering managed setup.
+// Other login and operation entry points still use the ordinary auth boundary.
+func resolveExplicitOperatorLoginConfig(ctx context.Context, target, environment string, initTenant, configureManaged bool) (operatorauth.Config, error) {
+	if initTenant && configureManaged {
+		cfg, found, err := resolveStoredOperatorAuthBoundary(target, environment)
+		if err != nil {
+			return operatorauth.Config{}, err
+		}
+		if found {
+			if cfg.Provider != "managed-keycloak" {
+				return operatorauth.Config{}, usageError("an external operator OIDC provider is already configured", "Omit --configure-managed-keycloak to use the configured provider.")
+			}
+			return cfg, nil
+		}
+		if _, err := operatorauth.ConfigFromEnv(); err == nil {
+			return operatorauth.Config{}, usageError("an operator OIDC provider is configured through the environment", "Omit --configure-managed-keycloak to use the configured provider.")
+		}
+		cfg, err = bootstrapManagedOperatorKeycloak(ctx, target, environment)
+		if err != nil {
+			return operatorauth.Config{}, err
+		}
+		return cfg, persistOperatorAuthBoundary(target, environment, cfg)
+	}
+	cfg, err := resolveOperatorAuthBoundaryConfig(ctx, target, environment)
+	if initTenant && errors.Is(err, operatorauth.ErrConfigurationRequired) {
+		problem := machine.Classify(operatorBoundaryError(err, target, environment))
+		problem.Next = "On the owning Core, rerun 'baha access tenant init -e ENV --configure-managed-keycloak --no-browser' with the selected environment, or supply an external OIDC configuration."
+		return operatorauth.Config{}, problem
+	}
+	return cfg, err
 }
 
 func bootstrapOperatorAuthBoundary(ctx context.Context, target, environment string, interactive operatorauth.Interactive) (operatorauth.Config, error) {
@@ -214,7 +262,7 @@ func persistOperatorAuthBoundary(target, environment string, cfg operatorauth.Co
 	})
 	if err != nil {
 		if strings.TrimSpace(target) == "local" && strings.Contains(err.Error(), "not configured") {
-			return errors.New("managed test/prod operator authentication requires an explicit BaseHarbor target; create one with 'baha target create' or configure OIDC through environment inputs for this invocation")
+			return errors.New("managed test/prod operator authentication requires an explicit BaseHarbor target; create one with 'baha target new' or configure OIDC through environment inputs for this invocation")
 		}
 		return err
 	}
@@ -236,7 +284,7 @@ func bootstrapManagedOperatorKeycloak(ctx context.Context, target, environment s
 	}
 	platformFiles, err := existingTargetRuntimeFiles(ctx)
 	if err != nil {
-		return operatorauth.Config{}, errors.New("managed operator Keycloak requires the BaseHarbor control plane to be ready; run 'baha up --control-plane-only' first or choose an external OIDC provider")
+		return operatorauth.Config{}, errors.New("managed operator Keycloak requires the BaseHarbor control plane to be ready; run 'baha platform local up' first or choose an external OIDC provider")
 	}
 	issuer := openbao.NewServiceIssuer(compose, platformFiles)
 	status, err := issuer.Status(ctx)
@@ -281,18 +329,15 @@ func finalizeManagedOperatorKeycloak(ctx context.Context, target, environment st
 	if err != nil {
 		return err
 	}
-	compose, err := detectRuntimeForTarget(ctx, resolvedTarget)
-	if err != nil {
+	if _, err := detectRuntimeForTarget(ctx, resolvedTarget); err != nil {
 		return err
 	}
-	platformFiles, err := existingTargetRuntimeFiles(ctx)
-	if err != nil {
+	if _, err := existingTargetRuntimeFiles(ctx); err != nil {
 		return err
 	}
-	issuer := openbao.NewServiceIssuer(compose, platformFiles)
 	dataDir, err := deployment.TargetStateRoot(target)
 	if err != nil {
 		return err
 	}
-	return identityprovider.FinalizeManagedOperatorOIDC(ctx, compose, issuer, dataDir, target, target, environment)
+	return identityprovider.FinalizeManagedOperatorOIDC(ctx, dataDir, target, environment)
 }

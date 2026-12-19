@@ -55,7 +55,7 @@ func TestMCPWorkspaceInitAndMapShareCLIJSONOperations(t *testing.T) {
 	manifest := workspaceMutationFixture(t, "dev")
 	input := machineWorkspaceInitInput{Manifest: manifest, Sources: []development.SourceDefinition{{ID: "backend", Type: development.SourceRepository, Repository: "https://github.com/acme/api.git"}}, Components: []development.ComponentSource{{Component: "api", Source: "backend"}}}
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.workspace.init", Arguments: input})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.source.init", Arguments: input})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP init: %#v %v", result, err)
 	}
@@ -76,7 +76,7 @@ func TestMCPWorkspaceInitAndMapShareCLIJSONOperations(t *testing.T) {
 		t.Fatal("CLI JSON lacks source-model identity")
 	}
 	checkout := t.TempDir()
-	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.workspace.map", Arguments: machineWorkspaceMapInput{Manifest: manifest, Source: "backend", Path: checkout}})
+	result, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "baseharbor.app.source.map", Arguments: machineWorkspaceMapInput{Manifest: manifest, Source: "backend", Path: checkout}})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP map: %#v %v", result, err)
 	}
@@ -92,9 +92,9 @@ func TestMCPWorkspaceManagedDenialPrecedesMutation(t *testing.T) {
 	t.Setenv(operatorauth.EnvClientID, "")
 	manifest := workspaceMutationFixture(t, "prod")
 	session := workspaceMutationClientUnauthenticated(t)
-	for _, tool := range []string{"baseharbor.workspace.init", "baseharbor.workspace.map"} {
+	for _, tool := range []string{"baseharbor.app.source.init", "baseharbor.app.source.map"} {
 		arguments := map[string]any{"manifest": manifest}
-		if tool == "baseharbor.workspace.init" {
+		if tool == "baseharbor.app.source.init" {
 			arguments["sources"] = []any{}
 			arguments["components"] = []any{}
 		} else {

@@ -52,6 +52,34 @@ Eine Create-Anfrage ist anbieterneutral:
 
 Die Anwendung beantragt keine SeaweedFS, AWS S3, Ceph RGW oder ein anderes Betonprodukt.`object-storage.s3/v1`, der aktuelle lokale Referenzpfad löst sich auf SeaweedFS hinter der Provider-Grenze. Docker verwendet Docker Compose; Podman gibt die gleiche Definition wie Quadlet.
 
+## Seitennummerierung von Listen
+
+`GET /runtime/v1/capabilities` beantwortet eine begrenzte Seite und trägt
+immer das gemeinsame Seitennummerierungs-Objekt neben der Sammlung. Der
+Endpunkt akzeptiert die optionalen Query-Parameter `page` (one-based,
+Standard `1`, Minimum `1`) und `page_size` (Standard `100`, Maximum `100`):
+
+```json
+{
+  "capabilities": [ … ],
+  "pagination": {
+    "page": 1,
+    "page_size": 100,
+    "total": 1,
+    "total_pages": 1,
+    "next_page": null
+  }
+}
+```
+
+Ein fehlerhafter oder außerhalb des gültigen Bereichs liegender Parameter
+scheitert fail-closed mit der kanonischen `bad_request`-Struktur und HTTP 400;
+der Server kürzt eine fehlerhafte Anfrage niemals zusammen. Eine Seite jenseits
+der letzten Seite beantwortet die letzte Seite. Ein Consumer folgt
+`next_page`, bis es `null` ist, und darf die erste Seite nicht als
+vollständig behandeln, solange `next_page` vorhanden ist. Der normative
+Vertrag ist [Runtime list pagination v1](../spec/runtime-list-pagination-v1.md).
+
 ## Genehmigung
 
 Repository-Inspektion und Laufzeitgenehmigung sind bewusst getrennt. Quellennachweise wie ein S3 `CreateBucket` Anruf kann darauf hindeuten, dass `runtime.create` Es ist notwendig, aber es gewährt die Operation nie.

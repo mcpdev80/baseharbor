@@ -30,12 +30,12 @@ Repository deployment initialization uses the resolver for:
 - `tls_mode`
 - `cert_dir`, required only when `tls_mode=existing`
 
-Interactive `baha app init` asks only for unresolved values. Existing protected deployment state and explicitly supplied flags are treated as already resolved.
+Interactive `baha app setup init` asks only for unresolved values. Existing protected deployment state and explicitly supplied flags are treated as already resolved.
 
 Automation can inject declared non-secret deployment values explicitly:
 
 ```bash
-baha app init --yes \
+baha app setup init --yes \
   --input hostname=mail.example.com \
   --input tls_mode=existing \
   --input cert_dir=/secure/certificates
@@ -44,7 +44,7 @@ baha app init --yes \
 The existing dedicated flags remain compatible:
 
 ```bash
-baha app init --yes \
+baha app setup init --yes \
   --hostname mail.example.com \
   --tls existing \
   --cert-dir /secure/certificates
@@ -52,7 +52,7 @@ baha app init --yes \
 
 Conflicting values supplied through both mechanisms fail instead of silently choosing one.
 
-`baha up` uses the same declarations. When the repository contract and protected deployment state already satisfy every required input, it asks no questions. If values are missing in an interactive terminal, only those unresolved values are requested. Non-interactive mode uses only defined safe defaults/derivations and never invents an external certificate path.
+`baha app up` uses the same declarations. When the repository contract and protected deployment state already satisfy every required input, it asks no questions. If values are missing in an interactive terminal, only those unresolved values are requested. Non-interactive mode uses only defined safe defaults/derivations and never invents an external certificate path.
 
 ## TLS reference cases
 

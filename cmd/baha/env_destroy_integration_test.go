@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/delivery"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 )
 
 // TestEnvironmentDestroyNativeLifecycle proves KEEP retires the selected
@@ -61,7 +63,7 @@ func TestEnvironmentDestroyNativeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "init", "--quick", "--json"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(ctx, []string{"app", "setup", "init", "--quick", "--json"}, &output, &output); err != nil {
 		t.Fatalf("initialize native environment workload: %v\n%s", err, output.String())
 	}
 	destroyed := false
@@ -107,6 +109,24 @@ func TestEnvironmentDestroyNativeLifecycle(t *testing.T) {
 	if !workloadRunning {
 		t.Fatal("native prod workload had no owned runtime container before destroy")
 	}
+	output.Reset()
+	if err := runWithIOAsTestOperator(ctx, []string{"env", "destroy", "prod", "--keep-data", "--json"}, &output, io.Discard); err != nil {
+		t.Fatalf("preview the native CLI environment scope: %v", err)
+	}
+	var cliPlan envDestroyPlanResult
+	if err := json.Unmarshal(output.Bytes(), &cliPlan); err != nil {
+		t.Fatal(err)
+	}
+	machineResult, err := machineEnvironmentDestroy(ctx, machineEnvironmentDestroyInput{Target: target.Name, Environment: "prod"})
+	if err != nil {
+		t.Fatalf("preview the typed native environment scope: %v", err)
+	}
+	machinePlan, ok := machineResult.(machineEnvironmentDestroyPlan)
+	if !ok || machinePlan.PlanDigest == "" || !reflect.DeepEqual(cliPlan, machinePlan.envDestroyPlanResult) ||
+		len(cliPlan.Scoped) != 1 || cliPlan.Scoped[0].DeploymentID != resolved.DeploymentIdentity.DeploymentID {
+		t.Fatalf("CLI and typed plans must identify the same live owned deployment: CLI %+v, machine %+v", cliPlan, machineResult)
+	}
+
 	stopCtx := withApplicationInput(withTargetOverride(ctx, target.Name), runtimeInput)
 	stopCtx = context.WithValue(stopCtx, applicationStopModeKey{}, true)
 	destroyArgs := []string{"--uuid", resolved.DeploymentIdentity.DeploymentID, "--yes"}
@@ -123,6 +143,72 @@ func TestEnvironmentDestroyNativeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(providerChangeConsentEnv, string(consent))
+
+	// Card 0428-226: preview consent binds the stop plan computed for the
+	// Target resolved at preview time. Rebind the Target after that preview —
+	// without changing which Target the selection resolves to — so the stop
+	// plan re-resolves to a different PlanID. The captured preview consent must
+	// be rejected stale (stale-impact-consent) BEFORE any destructive effect:
+	// the environment identity and the running workload both survive.
+	configPath, cfgErr := deployment.ConfigPath()
+	if cfgErr != nil {
+		t.Fatalf("resolve protected config owner for target rebind: %v", cfgErr)
+	}
+	originalConfig, readErr := os.ReadFile(configPath)
+	if readErr != nil {
+		t.Fatalf("read protected config owner for target rebind: %v", readErr)
+	}
+	rebound, rebindErr := deployment.LoadConfig()
+	if rebindErr != nil {
+		t.Fatalf("load config for target rebind: %v", rebindErr)
+	}
+	definition, ok := rebound.Targets[target.Name]
+	if !ok {
+		t.Fatalf("target %q missing from config for target rebind", target.Name)
+	}
+	// The Target's deployment-policy binding changes: the same Target stays
+	// selected, resolvable and runtime-identical under Docker and rootless
+	// Podman, but the configuration content the stop-plan digest folds in is
+	// now different. The development preset imposes no admission restriction,
+	// so the probe is runtime-agnostic and inert for the lifecycle. Capture
+	// and restore the exact owner bytes so this probe never leaks a mutated
+	// binding into the real destroy below.
+	reboundDefinition := definition
+	reboundDefinition.DeploymentPolicy = &deployment.TargetDeploymentPolicy{Preset: "development", AllowDirty: true}
+	rebound.Targets[target.Name] = reboundDefinition
+	if err := rebound.Save(); err != nil {
+		t.Fatalf("rebind target for stale-consent probe: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.WriteFile(configPath, originalConfig, 0o600); err != nil {
+			t.Errorf("restore protected config owner after stale-consent probe: %v", err)
+		}
+	})
+	output.Reset()
+	rebindErr = runWithIOAsTestOperator(ctx, []string{"env", "destroy", "prod", "--keep-data", "--yes"}, &output, &output)
+	if rebindErr == nil || machine.Classify(rebindErr).CauseCode != "stale-impact-consent" {
+		t.Fatalf("target rebind after preview must reject the captured consent as stale, got %v\n%s", rebindErr, output.String())
+	}
+	if exists, err := deployment.EnvironmentStateExists(target.Name, "prod"); err != nil || !exists {
+		t.Fatalf("stale-consent rejection must retain the environment identity: exists=%t err=%v", exists, err)
+	}
+	containers, err = runtime.ListRuntimeContainers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stillRunning := false
+	for _, container := range containers {
+		if container.Project == workload.Project {
+			stillRunning = true
+		}
+	}
+	if !stillRunning {
+		t.Fatal("stale-consent rejection must leave the running workload untouched")
+	}
+	if err := os.WriteFile(configPath, originalConfig, 0o600); err != nil {
+		t.Fatalf("restore protected config owner for the real destroy: %v", err)
+	}
+
 	output.Reset()
 	if err := runWithIOAsTestOperator(ctx, []string{"env", "destroy", "prod", "--keep-data", "--yes"}, &output, &output); err != nil {
 		t.Fatalf("native env destroy: %v\n%s", err, output.String())
@@ -238,7 +324,7 @@ func TestCLIEnvDestroyFailsClosedWhenAppliedIntentIsMissing(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	if err := runWithIO(context.Background(), []string{"env", "destroy", "prod", "--yes"}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "no applied intent snapshot") {
+	if err := runWithIOAsTestOperator(t.Context(), []string{"env", "destroy", "prod", "--yes"}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "no applied intent snapshot") {
 		t.Fatalf("expected fail-closed missing-intent error, got %v; stderr:%s", err, errOut.String())
 	}
 
@@ -319,7 +405,7 @@ func TestCLIEnvDestroyConfirmedJSONEmitsOneResult(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	if err := envDestroyCommandRun(context.Background(), []string{"prod", "--yes", "--json"}, &out, &errOut); err != nil {
+	if err := envDestroyCommandRun(testOperatorContext(t.Context()), []string{"prod", "--yes", "--json"}, &out, &errOut); err != nil {
 		t.Fatalf("confirmed env destroy: %v; stderr: %s", err, errOut.String())
 	}
 	var result envDestroyResult
@@ -381,7 +467,7 @@ func TestCLIEnvDestroyDeleteDataNoInputRequiresSeparateFlag(t *testing.T) {
 
 	// The explicit non-interactive consent advances to lifecycle validation,
 	// where this deliberately incomplete fixture fails closed on missing intent.
-	err := runWithIO(context.Background(), []string{"--no-input", "env", "destroy", "prod", "--delete-data", "--confirm-delete-data", "--yes"}, &out, &errOut)
+	err := runWithIOAsTestOperator(t.Context(), []string{"--no-input", "env", "destroy", "prod", "--delete-data", "--confirm-delete-data", "--yes"}, &out, &errOut)
 	if err == nil || !strings.Contains(err.Error(), "no applied intent snapshot") {
 		t.Fatalf("explicit consent should reach the scoped lifecycle, got %v", err)
 	}

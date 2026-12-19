@@ -10,6 +10,8 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/orgconfig"
 )
 
 type completionCandidate struct {
@@ -23,11 +25,11 @@ func completionCommand(root *cli.Command, stores ...application.Store) *cli.Comm
 	return &cli.Command{
 		Name:    "completion",
 		Summary: "Generate shell completion for Bash, Zsh or Fish",
-		Usage:   "baha completion bash|zsh|fish",
+		Usage:   "baha system shell completion bash|zsh|fish",
 		Long:    "Prints shell completion code to stdout. Completion is deterministic, read-only and never invokes application mutation.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			if len(args) != 1 {
-				return usageError("completion requires exactly one shell", "Use: baha completion bash|zsh|fish")
+				return usageError("completion requires exactly one shell", "Use: baha system shell completion bash|zsh|fish")
 			}
 			switch args[0] {
 			case "bash":
@@ -48,9 +50,9 @@ func internalCompletionCommand(root *cli.Command, stores ...application.Store) *
 	return &cli.Command{
 		Name:   "__complete",
 		Hidden: true,
-		Usage:  "baha __complete [WORDS...]",
+		Usage:  "baha system shell __complete [WORDS...]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
-			for _, candidate := range completeCommandLine(root, args, stores...) {
+			for _, candidate := range completeCommandLine(ctx, root, args, stores...) {
 				fmt.Fprintf(out, "%s\t%s\n", candidate.Value, candidate.Description)
 			}
 			return nil
@@ -58,7 +60,7 @@ func internalCompletionCommand(root *cli.Command, stores ...application.Store) *
 	}
 }
 
-func completeCommandLine(root *cli.Command, words []string, stores ...application.Store) []completionCandidate {
+func completeCommandLine(ctx context.Context, root *cli.Command, words []string, stores ...application.Store) []completionCandidate {
 	current := root
 	consumed := make([]string, 0, len(words))
 	for i := 0; i < len(words)-1; i++ {
@@ -82,11 +84,7 @@ func completeCommandLine(root *cli.Command, words []string, stores ...applicatio
 		previous := consumed[len(consumed)-1]
 		switch previous {
 		case "-e", "--environment":
-			return filterCandidates([]completionCandidate{
-				{Value: "dev", Description: "developer-friendly local environment"},
-				{Value: "test", Description: "test environment"},
-				{Value: "prod", Description: "production environment"},
-			}, partial)
+			return filterCandidates(completionEnvironmentCandidates(ctx, consumed[:len(consumed)-1]), partial)
 		case "-o", "--output":
 			return filterCandidates([]completionCandidate{
 				{Value: "human", Description: "human-readable output"},
@@ -119,9 +117,46 @@ func completeCommandLine(root *cli.Command, words []string, stores ...applicatio
 		completionCandidate{Value: "--no-color", Description: "disable ANSI color"},
 		completionCandidate{Value: "--plain", Description: "stable styling-free line-oriented output"},
 		completionCandidate{Value: "--no-input", Description: "never prompt for interactive input"},
-		completionCandidate{Value: "--version", Description: "print the BaseHarbor version"},
 	)
 	return filterCandidates(uniqueCandidates(candidates), partial)
+}
+
+func completionEnvironmentCandidates(ctx context.Context, words []string) []completionCandidate {
+	for i := 0; i < len(words); i++ {
+		switch word := words[i]; {
+		case word == "--":
+			return nil
+		case word == "-t" || word == "--target":
+			i++
+			if i == len(words) || words[i] == "" || strings.HasPrefix(words[i], "-") {
+				return nil
+			}
+			ctx = withTargetOverride(ctx, words[i])
+		case strings.HasPrefix(word, "--target="):
+			name := strings.TrimPrefix(word, "--target=")
+			if strings.TrimSpace(name) == "" {
+				return nil
+			}
+			ctx = withTargetOverride(ctx, name)
+		}
+	}
+	cfg, err := deployment.ReadConfig()
+	if err != nil {
+		return nil
+	}
+	target, err := resolveEffectiveTarget(ctx, cfg, orgconfig.ReadActiveOptional)
+	if err != nil || target.AccessProvider != "local" {
+		return nil
+	}
+	names, err := deployment.ListEnvironmentNames(target.Name)
+	if err != nil {
+		return nil
+	}
+	candidates := make([]completionCandidate, 0, len(names))
+	for _, name := range names {
+		candidates = append(candidates, completionCandidate{Value: name, Description: "configured Target environment"})
+	}
+	return candidates
 }
 
 func completionAcceptsApplicationName(command *cli.Command) bool {
@@ -166,7 +201,7 @@ func commandUsageFlags(command *cli.Command) []completionCandidate {
 			description = "select output format"
 		case "-y", "--yes":
 			description = "accept safe defaults without prompting"
-		case "-q", "--quiet", "--silent":
+		case "-q", "--quiet":
 			description = "suppress progress and non-essential output"
 		case "-v", "--verbose":
 			description = "show diagnostic runtime details"
@@ -214,7 +249,7 @@ func bashCompletionScript() string {
 
     while IFS=$'\t' read -r value _; do
         COMPREPLY+=("$value")
-    done < <(command baha __complete "${words[@]}")
+    done < <(command baha system shell __complete "${words[@]}")
 }
 complete -o default -F _baha_completion baha
 ` + contextInteractiveInstall("bash")
@@ -225,7 +260,7 @@ func zshCompletionScript() string {
 _baha_completion() {
     local -a lines values descriptions
     local line value description
-    lines=("${(@f)$(command baha __complete "${words[@]:2}")}")
+    lines=("${(@f)$(command baha system shell __complete "${words[@]:2}")}")
     for line in "${lines[@]}"; do
         value="${line%%$'\t'*}"
         description="${line#*$'\t'}"
@@ -243,7 +278,7 @@ func fishCompletionScript() string {
     set -l tokens (commandline -opc)
     set -e tokens[1]
     set -a tokens (commandline -ct)
-    command baha __complete $tokens
+    command baha system shell __complete $tokens
 end
 complete -c baha -f -a '(__baha_complete)'
 ` + contextInteractiveInstall("fish")

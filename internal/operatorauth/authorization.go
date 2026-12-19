@@ -32,6 +32,15 @@ type MembershipProvider interface {
 	ResolveClaimMembership(ctx context.Context, principal *identity.Principal) ([]tenancy.Membership, error)
 }
 
+type membershipBoundaryKey struct{}
+
+// MembershipBoundary supplies the authorization request's exact Target and
+// environment to providers that need to choose an authoritative connection.
+func MembershipBoundary(ctx context.Context) (target, environment string) {
+	boundary, _ := ctx.Value(membershipBoundaryKey{}).(OperationContext)
+	return boundary.Target, boundary.Environment
+}
+
 // resolveClaimMembershipToTenant returns a single-tenant scope derived from the
 // verified claim sets, or an error. It requires an authenticated principal, an
 // explicit MembershipProvider and verified claims; without all three it fails
@@ -111,6 +120,7 @@ type OperationContext = machine.OperationContext
 type AuthorizationRequest struct {
 	Operation           machine.Operation
 	Context             OperationContext
+	TargetTenantID      string
 	EnvironmentID       string
 	TargetEnvironmentID string
 	ApplicationID       string
@@ -135,8 +145,8 @@ func AuthorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 
 // AuthorizeMachineOperationWithLocalGrant applies the same policy as
 // AuthorizeMachineOperation, with an opaque grant for the local-runtime path.
-// The grant type is intentionally unexported: callers can only pass a value
-// returned by CheckLocalRuntimeGrant.
+// The grant types are unexported and issued by the runtime and environment
+// grant checks for their respective operation scopes.
 func AuthorizeMachineOperationWithLocalGrant(ctx context.Context, request AuthorizationRequest, grant LocalOperationGrant) (AuthorizationDecision, error) {
 	return authorizeMachineOperation(ctx, request, grant, true)
 }
@@ -154,6 +164,7 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 			Environment: strings.ToLower(strings.TrimSpace(request.Context.Environment)),
 			Target:      strings.TrimSpace(request.Context.Target),
 			Workspace:   strings.TrimSpace(request.Context.Workspace),
+			Resource:    strings.TrimSpace(request.Context.Resource),
 		},
 	}
 
@@ -212,6 +223,7 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 		}
 		permission := machineOperationPermission(operation.Safety)
 		if strings.TrimSpace(tenant.TenantID) == "" || strings.TrimSpace(tenant.ExternalIdentityID) == "" ||
+			(request.TargetTenantID != "" && request.TargetTenantID != tenant.TenantID) ||
 			!authorization.NewService().Allowed(tenant.Roles, permission) {
 			decision.ReasonCode = "tenant_permission_denied"
 			decision.Reason = "The resolved tenant membership does not permit this machine operation."
@@ -234,7 +246,8 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 	// current claim-to-membership result.
 	if !tenantScoped && ok {
 		provider := membershipProviderFromContext(ctx)
-		resolved, err := resolveClaimMembershipToTenant(ctx, principal, provider)
+		membershipCtx := context.WithValue(ctx, membershipBoundaryKey{}, decision.Context)
+		resolved, err := resolveClaimMembershipToTenant(membershipCtx, principal, provider)
 		if err != nil || resolved == nil {
 			decision.ReasonCode = "claim_membership_unresolved"
 			decision.Reason = "The verified operator carried no claim-based tenant membership that permits this machine operation."
@@ -253,7 +266,8 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 			Methods: append([]string(nil), principal.Methods...),
 		}
 		permission := machineOperationPermission(operation.Safety)
-		if !authorization.NewService().Allowed(resolved.Roles, permission) {
+		if (request.TargetTenantID != "" && request.TargetTenantID != resolved.TenantID) ||
+			!authorization.NewService().Allowed(resolved.Roles, permission) {
 			decision.ReasonCode = "tenant_permission_denied"
 			decision.Reason = "The claim-based tenant membership does not permit this machine operation."
 			setAuthorizationDecision(ctx, decision)
@@ -267,7 +281,7 @@ func authorizeMachineOperation(ctx context.Context, request AuthorizationRequest
 		setAuthorizationDecision(ctx, decision)
 		return decision, nil
 	}
-	if !ok && grantValid {
+	if !ok && grantValid && request.TargetTenantID == "" {
 		decision.Allowed = true
 		decision.Actor = MachineActorRef{Mode: "local-runtime", Subject: "local-runtime/" + decision.Context.Target}
 		setAuthorizationDecision(ctx, decision)

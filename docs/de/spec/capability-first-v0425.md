@@ -27,7 +27,7 @@ nur bestehende systemeigene Store-/Backup-Adapter verwenden diesen Zugang.
 Ausgaben weg. Interne IDs und Machine-Ausgaben bleiben gültig und werden beim
 Lesen niemals neu erzeugt.
 
-MCP `app.create` und `app.adopt` nehmen dasselbe typisierte Intent ohne
+MCP `baseharbor.app.setup.register` und `baseharbor.app.setup.init` nehmen dasselbe typisierte Intent ohne
 `ApplicationID` entgegen. Ihre Eingabeschemas stammen aus den kanonischen
 Manifest-Typen, lassen das systemeigene Feld weg und lehnen mitgelieferte Werte
 vor Änderungen ab. `Version`, `Name` und `Environment` sind Pflichtfelder;

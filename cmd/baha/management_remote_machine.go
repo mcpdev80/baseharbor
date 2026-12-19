@@ -118,9 +118,10 @@ func (c *verifiedRemoteCore) requestMachineExecutionMode(
 			return machine.Execution{}, errors.New("remote Core does not support authenticated terminal receipts for installation.destroy; update the Core before retrying")
 		}
 	}
+	publicOperationID := machine.PublicOperationID(operationID)
 	supported := false
 	for _, operation := range discovery.Operations {
-		if operation.ID == operationID {
+		if operation.ID == publicOperationID {
 			supported = true
 			break
 		}
@@ -132,7 +133,7 @@ func (c *verifiedRemoteCore) requestMachineExecutionMode(
 		input = json.RawMessage("{}")
 	}
 	payload, err := json.Marshal(machinehttp.ExecuteRequest{
-		OperationID: operationID, Context: selectors, Input: input, WaitForTerminal: waitForTerminal,
+		OperationID: publicOperationID, Context: selectors, Input: input, WaitForTerminal: waitForTerminal,
 	})
 	if err != nil {
 		return machine.Execution{}, err
@@ -175,7 +176,7 @@ func (c *verifiedRemoteCore) requestMachineExecutionMode(
 		}
 	}
 	if execution.ContractVersion != machine.ExecutionContractVersion ||
-		execution.OperationID != operationID ||
+		execution.OperationID != publicOperationID ||
 		execution.Context.Target != c.serverTargetName() ||
 		execution.Context.Environment != selectors.Environment ||
 		execution.Context.Application != selectors.Application ||

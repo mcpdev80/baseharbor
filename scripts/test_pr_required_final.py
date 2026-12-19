@@ -60,6 +60,8 @@ class FinalChecks(unittest.TestCase):
         self.assertIsNotNone(draft)
         self.assertIn('bash scripts/ci-workflow-policy.sh', draft.group(0))
         self.assertIn('needs: [workflow_policy, main_release_prerelease]', workflow)
+        self.assertIn('needs.main_release_prerelease.outputs.qualification_artifact_id', workflow)
+        self.assertIn('[[ "$QUALIFICATION_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]', workflow)
 
     def test_required_missing_failed_cancelled_skipped(self):
         for name in final.BASE_JOBS:
@@ -125,6 +127,19 @@ class FinalChecks(unittest.TestCase):
         self.assertTrue(final.verify(self.plan, self.needs))
         self.plan['deferred_integration_gates'].append('integration/unknown')
         self.assertTrue(final.verify(self.plan, self.needs))
+
+    def test_core_bootstrap_remains_release_debt_while_native_pr_gate_runs(self):
+        bootstrap = ['integration/docker/core-bootstrap', 'integration/podman/core-bootstrap']
+        self.plan['selected_gates'] = [*bootstrap, 'atomic/docker/guided']
+        self.plan['required_consumer_dependencies'] = ['core', 'demo']
+        self.plan = stage.stage(self.plan)
+        self.assertEqual(bootstrap, self.plan['deferred_integration_gates'])
+        self.assertEqual(['atomic/docker/guided'], self.plan['selected_gates'])
+        self.assertIn('required job did not succeed: pr_runtime_selected',
+                      final.verify(self.plan, self.needs))
+        for name in ('pr_candidate', 'pr_runner_interface', 'pr_runtime_selected', 'pr_demo_pin'):
+            self.needs[name] = {'result': 'success'}
+        self.assertEqual([], final.verify(self.plan, self.needs))
 
     def test_unknown_empty_unresolved_and_stale_are_not_success(self):
         for change in ({'selected_gates': ['ha/docker/data']},

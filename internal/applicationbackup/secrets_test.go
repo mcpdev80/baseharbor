@@ -12,7 +12,7 @@ func TestOpenBaoSecretPayloadRoundTrip(t *testing.T) {
 	backup := openbao.ApplicationSecretBackup{
 		Identity: openbao.ApplicationIdentity{Name: "mailflow", Environment: "dev"},
 		Secrets: []openbao.ApplicationSecretBackupEntry{
-			{Key: "API_TOKEN", Value: []byte("static-secret")},
+			{Key: "API_TOKEN", Value: []byte("static-secret"), Category: "user-defined credential type"},
 			{Key: "dyn-0123456789abcdef0123456789abcdef", Value: []byte("dynamic-secret")},
 		},
 	}
@@ -34,6 +34,9 @@ func TestOpenBaoSecretPayloadRoundTrip(t *testing.T) {
 	}
 	if restored.Identity != backup.Identity || len(restored.Secrets) != 2 {
 		t.Fatalf("unexpected restored backup: %#v", restored)
+	}
+	if restored.Secrets[0].Category != backup.Secrets[0].Category || restored.Secrets[1].Category != "" {
+		t.Fatal("encrypted backup did not preserve typed and legacy secret categories")
 	}
 	if string(restored.Secrets[1].Value) != "dynamic-secret" {
 		t.Fatalf("dynamic value = %q", restored.Secrets[1].Value)

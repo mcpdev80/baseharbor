@@ -126,7 +126,6 @@ type machineApplyInput struct {
 }
 
 type machineAppNewInput struct {
-	Path               string   `json:"path,omitempty" jsonschema:"deprecated compatibility field: exact empty project root; prefer directory for new clients"`
 	Directory          string   `json:"directory,omitempty" jsonschema:"parent directory in which BaseHarbor creates a child directory named after the application; required unless the current empty directory already matches the application name"`
 	Name               string   `json:"name" jsonschema:"application name"`
 	Environment        string   `json:"environment,omitempty" jsonschema:"application environment; defaults to dev"`
@@ -171,7 +170,6 @@ type machineDestroyInput struct {
 	Name                  string                             `json:"name,omitempty" jsonschema:"optional stored application name; omit inside an application repository"`
 	Environment           string                             `json:"environment,omitempty" jsonschema:"optional deployment environment selected from repository intent"`
 	Approval              bool                               `json:"approval,omitempty" jsonschema:"explicit operator approval required before destructive mutation"`
-	FullReset             bool                               `json:"full_reset,omitempty" jsonschema:"deprecated compatibility field; destroy always deletes all exclusively app-owned persistent state"`
 }
 
 type machineToolError struct {
@@ -207,17 +205,17 @@ func mcpCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "mcp",
 		Summary: "Expose BaseHarbor semantic operations over MCP",
-		Usage:   "baha mcp serve",
+		Usage:   "baha system mcp serve",
 		Long:    "Runs a local stdio Model Context Protocol server exposing a deliberately small BaseHarbor semantic tool surface. It never exposes generic shell, Docker, Compose or Podman execution.",
 		Children: []*cli.Command{
 			{
 				Name:    "serve",
 				Summary: "Run the local stdio MCP server",
-				Usage:   "baha mcp serve",
+				Usage:   "baha system mcp serve",
 				Long:    "Uses stdin/stdout only. stdout is reserved exclusively for MCP protocol messages; diagnostics are returned as structured tool errors or written to stderr by the process entrypoint.",
 				Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 					if len(args) != 0 {
-						return usageError("baha mcp serve does not accept arguments", "Run 'baha mcp serve'.")
+						return usageError("baha system mcp serve does not accept arguments", "Run 'baha system mcp serve'.")
 					}
 					return runMCPServer(ctx, store)
 				},
@@ -228,7 +226,24 @@ func mcpCommand(store application.Store) *cli.Command {
 
 func runMCPServer(ctx context.Context, store application.Store) error {
 	ctx = withLocalInvocation(ctx, "stdio")
-	return newMCPServerForContext(ctx, store).Run(ctx, &drainingMCPTransport{reader: os.Stdin, writer: mcpStdoutWriter{os.Stdout}, timeout: time.Minute})
+	return newLocalMCPServer(ctx, store).Run(ctx, &drainingMCPTransport{reader: os.Stdin, writer: mcpStdoutWriter{os.Stdout}, timeout: time.Minute})
+}
+
+func newLocalMCPServer(ctx context.Context, store application.Store) *mcp.Server {
+	server := newMCPServerForContext(ctx, store)
+	// Boundary checks cache the current operator in enforcement state. Keep
+	// that state local to one tool call so a managed login for one Target is
+	// never inherited by a later call for a different Target or environment.
+	principal, _ := operatorauth.PrincipalFromContext(ctx)
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/call" {
+				ctx = operatorauth.WithVerifiedPrincipal(ctx, principal)
+			}
+			return next(ctx, method, req)
+		}
+	})
+	return server
 }
 
 func newMCPServer(store application.Store) *mcp.Server {
@@ -255,11 +270,17 @@ func newMCPServer(store application.Store) *mcp.Server {
 }
 
 type ciMCPToolsetContextKey struct{}
+type ciMCPSourceFixtureKey struct{}
 
 func newMCPServerForContext(ctx context.Context, store application.Store) *mcp.Server {
 	if onlyFootprint, _ := ctx.Value(ciMCPToolsetContextKey{}).(bool); onlyFootprint {
 		server := newMCPServerBase()
 		registerMCPFootprintShowTool(server, store)
+		return server
+	}
+	if register, _ := ctx.Value(ciMCPSourceFixtureKey{}).(func(*mcp.Server)); register != nil {
+		server := newMCPServerBase()
+		register(server)
 		return server
 	}
 	return newMCPServer(store)
@@ -331,7 +352,7 @@ func authorizeMCPOperation(ctx context.Context, operationID, target, environment
 				Message:     "Managed-environment machine operations require an authenticated BaseHarbor operator.",
 				Resource:    strings.TrimSpace(target) + "/" + environment,
 				Remediation: "authenticate the BaseHarbor operator",
-				Next:        "Configure operator OIDC if required, run 'baha login' for the selected Target/environment, then retry.",
+				Next:        "Configure operator OIDC if required, run 'baha access login' for the selected Target/environment, then retry.",
 				Cause:       err,
 			}
 		}

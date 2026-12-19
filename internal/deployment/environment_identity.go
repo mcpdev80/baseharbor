@@ -58,19 +58,24 @@ type EnvironmentRecord struct {
 // records. An environment is shared across applications and nodes, so it must
 // never be keyed, scanned or lock-scoped like a deployment.
 func environmentStateRoot(target, environmentName string) (string, string, error) {
-	if err := ValidateTargetName(target); err != nil {
+	root, err := environmentRegistryRoot(target)
+	if err != nil {
 		return "", "", err
 	}
 	name := strings.TrimSpace(environmentName)
 	if err := environment.ValidateName(name); err != nil {
 		return "", "", fmt.Errorf("invalid environment name: %w", err)
 	}
+	home := filepath.Join(root, name)
+	return home, filepath.Join(home, environmentRecordFile), nil
+}
+
+func environmentRegistryRoot(target string) (string, error) {
 	targetRoot, err := TargetStateRoot(target)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	home := filepath.Join(targetRoot, ".baseharbor", "environments", name)
-	return home, filepath.Join(home, environmentRecordFile), nil
+	return filepath.Join(targetRoot, ".baseharbor", "environments"), nil
 }
 
 // ErrEnvironmentBindingMismatch is returned when a persisted identity record's
@@ -304,6 +309,16 @@ func createEnvironmentUnderLock(target, home, path, name, id string) (Environmen
 // (which allocates the UUID), then the rename is a no-op metadata write under
 // the lock so callers get a stable, single identity regardless of ordering.
 func RenameEnvironment(target, oldName, newName string) (EnvironmentRecord, error) {
+	return renameEnvironment(target, oldName, newName, "")
+}
+
+// expectedIdentity binds a wizard edit to the source already observed by its
+// caller. The legacy rename entry point may allocate an absent identity.
+func renameEnvironment(target, oldName, newName, expectedIdentity string) (EnvironmentRecord, error) {
+	return renameEnvironmentWithPreparation(target, oldName, newName, expectedIdentity, nil)
+}
+
+func renameEnvironmentWithPreparation(target, oldName, newName, expectedIdentity string, prepare func() error) (EnvironmentRecord, error) {
 	oldHome, oldPath, err := environmentStateRoot(target, oldName)
 	if err != nil {
 		return EnvironmentRecord{}, err
@@ -354,6 +369,14 @@ func RenameEnvironment(target, oldName, newName string) (EnvironmentRecord, erro
 			// (finding 4). If the destination is misbound we fall through to the
 			// strict pre-lock guard below, which refuses rather than inventing.
 			source = destination
+		}
+	}
+	if expectedIdentity != "" {
+		if source.Identity == "" {
+			return EnvironmentRecord{}, fmt.Errorf("read source environment %q: %w", oldName, os.ErrNotExist)
+		}
+		if source.Identity != expectedIdentity {
+			return EnvironmentRecord{}, fmt.Errorf("%w: source environment %q changed since it was read", ErrEnvironmentBindingMismatch, oldName)
 		}
 	}
 	if source.Identity == "" {
@@ -466,7 +489,7 @@ func RenameEnvironment(target, oldName, newName string) (EnvironmentRecord, erro
 			// concurrent creator's UID with ours. Re-read newPath here under the
 			// same lock and fail closed when it now carries a different identity
 			// — a rename must never clobber another (Target, environment)'s UID.
-			record, rErr := installRenamedEnvironmentIdentity(oldPath, newHome, newPath, target, newName, source)
+			record, rErr := installRenamedEnvironmentIdentity(oldPath, newHome, newPath, target, newName, source, prepare)
 			if rErr != nil {
 				return rErr
 			}
@@ -489,7 +512,7 @@ func RenameEnvironment(target, oldName, newName string) (EnvironmentRecord, erro
 	}
 }
 
-func installRenamedEnvironmentIdentity(oldPath, newHome, newPath, target, newName string, source EnvironmentRecord) (EnvironmentRecord, error) {
+func installRenamedEnvironmentIdentity(oldPath, newHome, newPath, target, newName string, source EnvironmentRecord, prepare func() error) (EnvironmentRecord, error) {
 	if existing, statErr := os.Stat(newPath); statErr == nil && !existing.IsDir() {
 		cur, readErr := readEnvironmentRecord(newPath, target, newName)
 		if readErr != nil {
@@ -503,6 +526,11 @@ func installRenamedEnvironmentIdentity(oldPath, newHome, newPath, target, newNam
 				return EnvironmentRecord{}, err
 			}
 			source = merged
+		}
+	}
+	if prepare != nil {
+		if err := prepare(); err != nil {
+			return EnvironmentRecord{}, err
 		}
 	}
 	return persistRenamedEnvironmentIdentity(oldPath, newHome, newPath, newName, source)

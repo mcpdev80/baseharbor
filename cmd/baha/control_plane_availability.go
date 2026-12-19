@@ -212,9 +212,9 @@ func controlPlaneAvailabilitySummary(detail string, satisfied bool) string {
 	}
 	if !satisfied {
 		if requested == "ha" {
-			return "Requested HA topology is not satisfied; run 'baha doctor' for details."
+			return "Requested HA topology is not satisfied; run 'baha platform local doctor' for details."
 		}
-		return "Core availability checks are not satisfied; run 'baha doctor' for details."
+		return "Core availability checks are not satisfied; run 'baha platform local doctor' for details."
 	}
 	if requested == "ha" {
 		return "Requested HA topology is healthy on one runtime host; host failure is not covered."

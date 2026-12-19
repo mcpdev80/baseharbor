@@ -6,8 +6,8 @@ This specification defines the pagination contract for BaseHarbor runtime-facing
 HTTP list responses. It applies to every JSON collection a client can list on the
 Core listeners: the application secret list, the application runtime broker
 capabilities list, the source-transfer pending delta list and the machine
-navigation list results (`app.list`, `target.list`, `workspace.list`,
-`runtime.list`).
+navigation list results (`app.list`, `target.list`, `app.source.inventory`,
+`platform.runtime.list`).
 
 Before v1.0 this is a breaking contract change without a compatibility shim
 (owner decision 2026-11-25). The shared contract types live in
@@ -50,8 +50,8 @@ collection:
 - `total_pages`: `ceil(total / page_size)`, at least 1.
 - `next_page`: the following page number, or `null` on the last page.
 
-Machine navigation results (`app.list`, `target.list`, `workspace.list`,
-`runtime.list`) embed the same envelope on the result record. A result produced
+Machine navigation results (`app.list`, `target.list`, `app.source.inventory`,
+`platform.runtime.list`) embed the same envelope on the result record. A result produced
 without a page request — the CLI JSON path and MCP — reports the complete Core
 observation as one bounded page: `page` 1 with `page_size` equal to the observed
 `total`. An empty collection answers `total` 0 with a single empty page.
@@ -73,4 +73,4 @@ observation as one bounded page: `page` 1 with `page_size` equal to the observed
 | `GET /api/v1/apps/{app}/secrets` | `secrets` | paged, `page`/`page_size` query parameters |
 | `GET /runtime/v1/capabilities` | `capabilities` | paged, `page`/`page_size` query parameters |
 | `GET /api/v1/machine/source-transfers` | `missing` | paged, `page`/`page_size` query parameters |
-| `app.list` / `target.list` / `workspace.list` / `runtime.list` | result collections | envelope always present; windowed when the HTTP execution request carries `page`/`page_size` |
+| `app.list` / `target.list` / `app.source.inventory` / `platform.runtime.list` | result collections | envelope always present; windowed when the HTTP execution request carries `page`/`page_size` |

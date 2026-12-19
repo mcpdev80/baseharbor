@@ -21,12 +21,22 @@ type ProviderSignalRegistration struct {
 	OwnerApplication string
 	Enabled          map[SignalKind]bool
 	Signals          map[string]ProviderSignalRuntime
+	// RuntimeOwner is transient evidence from the verified realization of an
+	// application or shared provider. It is never stored in the signal registry.
+	RuntimeOwner ProviderSignalRuntimeOwner
 	// Legacy, when set, makes the registration migrate the pre-scoping source
 	// of record INSIDE its own single mutation (card 0428-168): the legacy
 	// entry is re-booked onto a derived, project-scoped identity BEFORE the
 	// (ID, provider) replacement runs, so the registration can never silently
 	// drop a source that predates the ID scoping.
 	Legacy *LegacyReconciliation
+}
+
+// ProviderSignalRuntimeOwner binds an application to the runtime project
+// selected by the verified provider realization.
+type ProviderSignalRuntimeOwner struct {
+	Application string
+	Project     string
 }
 
 func RegisterProviderSignals(registration ProviderSignalRegistration) error {
@@ -86,6 +96,9 @@ func RegisterProviderSignals(registration ProviderSignalRegistration) error {
 		if err := source.Validate(); err != nil {
 			return fmt.Errorf("register provider %q signal %q: %w", registration.Descriptor.Provider.Kind, signal.Name, err)
 		}
+		if err := registration.RuntimeOwner.validateTarget(source.Target, source.OwnerApplication); err != nil {
+			return fmt.Errorf("register provider %q signal %q: %w", registration.Descriptor.Provider.Kind, signal.Name, err)
+		}
 		desired = append(desired, source)
 	}
 
@@ -93,28 +106,42 @@ func RegisterProviderSignals(registration ProviderSignalRegistration) error {
 	if err != nil {
 		return err
 	}
-	var registrationErr error
-	err = mutate(path, func(sources []SignalSource) ([]SignalSource, error) {
+	return mutate(path, func(sources []SignalSource) ([]SignalSource, error) {
 		if legacy := registration.Legacy; legacy != nil {
 			sources = RebookLegacySignals(*legacy, sources, registration.ID)
+			// 0428-078: converge the caller's OWN interim "<provider>:<project>"
+			// record of the superseding provider onto the registration identity
+			// in the SAME mutation. The pre-scoping pass above runs first and
+			// never books onto "<provider>:<project>" (its derived grammar
+			// carries a third segment), so the two passes cannot chase each
+			// other's output. The exact (ID, provider) match PLUS the owner
+			// binding (PreTargetReconciliation.OwnerApplication) leaves a
+			// foreign installation's interim record verbatim even when the
+			// lossy project grammar makes the interim ID collide; the owner
+			// guard below still rejects converging onto an ID a DIFFERENT
+			// owner holds.
+			if legacy.PreTarget != nil {
+				sources = RebookPreTargetSignals(*legacy.PreTarget, sources, registration.ID)
+			}
 		}
-		// Normalization-boundary guard (card 0428-166): the Keycloak signal ID
-		// is "keycloak:" + files.Project, which runs the app name through
-		// projectToken (lowercase, "." -> "-"); two DISTINCT names normalizing to
-		// the same project build the SAME registrationID. The (ID, provider)
-		// replacement below would otherwise let the second registration silently
-		// overwrite the first owner's source. Fail closed: a registrationID
-		// already held by a DIFFERENT owner is rejected (no owner vanishes); the
-		// same owner is idempotent.
+		// Normalization-boundary guard (card 0428-166, review 20cb0051 P1):
+		// the Keycloak signal ID carries the installation project, whose
+		// grammar runs the name through projectToken (lowercase, "." -> "-"),
+		// plus the raw validated Target name ("keycloak:<project>@<target>",
+		// identityprovider keycloakRegistrationID). Two DISTINCT names
+		// normalizing to the same project on one Target still build the SAME
+		// registrationID, and the (ID, provider) replacement below would
+		// otherwise let the second registration silently overwrite the first
+		// owner's source. Fail closed: a registrationID already held by a
+		// DIFFERENT owner is rejected (no owner vanishes); the same owner is
+		// idempotent. Distinct Targets no longer collide at all — their
+		// Target-scoped IDs differ.
 		for _, existing := range sources {
 			if existing.ID == registration.ID && existing.Provider == registration.Descriptor.Provider.Kind &&
 				existing.OwnerApplication != "" && existing.OwnerApplication != registration.OwnerApplication {
-				// Keep any successful legacy rebooking from this same locked
-				// mutation, while refusing to replace the scoped owner's source.
-				// Returning an error from the callback would make mutateChanged
-				// discard every callback edit, including that migration.
-				registrationErr = fmt.Errorf("observability registration id %q already owned by %q, not %q: registration rejected (0428-166 normalization collision guard)", registration.ID, existing.OwnerApplication, registration.OwnerApplication)
-				return sources, nil
+				// Abort the locked mutation so a rejected registration cannot
+				// persist any legacy rebooking.
+				return nil, fmt.Errorf("observability registration id %q already owned by %q, not %q: registration rejected (0428-166 normalization collision guard)", registration.ID, existing.OwnerApplication, registration.OwnerApplication)
 			}
 		}
 		out := sources[:0]
@@ -127,8 +154,22 @@ func RegisterProviderSignals(registration ProviderSignalRegistration) error {
 		out = append(out, desired...)
 		return out, nil
 	})
-	if err != nil {
-		return err
+}
+
+func (owner ProviderSignalRuntimeOwner) validateTarget(target, application string) error {
+	target = strings.TrimSpace(target)
+	if !strings.HasPrefix(target, "runtime://") {
+		return nil
 	}
-	return registrationErr
+	project, _, ok := ParseRuntimeTarget(target)
+	if !ok {
+		return errors.New("runtime target is malformed")
+	}
+	if strings.TrimSpace(owner.Application) == "" || strings.TrimSpace(owner.Project) == "" {
+		return errors.New("runtime target requires ownership evidence")
+	}
+	if application != owner.Application || project != owner.Project {
+		return errors.New("runtime target does not match the verified application and project")
+	}
+	return nil
 }

@@ -105,7 +105,7 @@ Jede Veröffentlichung veröffentlicht:
 Verifizieren Sie binäre Metadaten mit:
 
 ```bash
-baha version
+baha system version
 ```
 
 Überprüfen Sie die Prüfsummen mit:

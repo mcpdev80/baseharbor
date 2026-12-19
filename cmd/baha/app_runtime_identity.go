@@ -14,14 +14,14 @@ func appRuntimeIdentityCommand(store application.Store) *cli.Command {
 	command := &cli.Command{
 		Name:    "runtime-identity",
 		Summary: "Manage the app-scoped credential used for dynamic secret references",
-		Usage:   "baha app runtime-identity <rotate|revoke> [NAME] [--yes]",
+		Usage:   "baha app data secrets identity <rotate|revoke> [NAME] [--yes]",
 		Long:    "Rotates or revokes the generated application runtime credential without changing any stored baseharbor:// secret references. The credential is an application identity only and never grants operator API access.",
 	}
 	command.Children = []*cli.Command{
 		{
 			Name:    "rotate",
 			Summary: "Rotate the application runtime credential",
-			Usage:   "baha app runtime-identity rotate [NAME] [--yes]",
+			Usage:   "baha app data secrets identity rotate [NAME] [--yes]",
 			Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 				filtered, format, err := parseReadOutputArgs(args, "app runtime-identity rotate")
 				if err != nil {
@@ -53,7 +53,7 @@ func appRuntimeIdentityCommand(store application.Store) *cli.Command {
 		{
 			Name:    "revoke",
 			Summary: "Immediately revoke the application runtime credential",
-			Usage:   "baha app runtime-identity revoke [NAME] [--yes]",
+			Usage:   "baha app data secrets identity revoke [NAME] [--yes]",
 			Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 				filtered, format, err := parseReadOutputArgs(args, "app runtime-identity revoke")
 				if err != nil {

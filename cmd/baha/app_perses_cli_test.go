@@ -66,7 +66,7 @@ type persesStatusReport struct {
 func runPersesStatusCommand(t *testing.T, ctx context.Context) persesStatusReport {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	err := runWithIOAsTestOperator(ctx, []string{"status", "--json"}, &out, &errOut)
+	err := runWithIOAsTestOperator(ctx, []string{"app", "status", "--json"}, &out, &errOut)
 	if err != nil && !strings.Contains(err.Error(), "container runtime orchestration not found") {
 		t.Fatalf("baha status --json failed: %v\nstdout: %s\nstderr: %s", err, out.String(), errOut.String())
 	}
@@ -139,6 +139,8 @@ func assertPersesConfiguredUnverified(t *testing.T, report persesStatusReport) {
 // applied-state fixture; this form keeps the not-applied face, which is the
 // fail-closed not_configured default).
 func persesProbeAppReport(t *testing.T, ctx context.Context, perses bool) persesStatusReport {
+	t.Setenv("BASEHARBOR_TARGET", "")
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Helper()
 	// Own the target resolution for this probe. Seed a valid target in the same
 	// isolated XDG root the command will read; replacing XDG after configuring

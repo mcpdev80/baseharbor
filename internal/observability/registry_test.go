@@ -1,6 +1,11 @@
 package observability
 
 import (
+	"bytes"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
@@ -219,6 +224,80 @@ func TestRegisterProviderSignalsRemovesDisabledStaleSignal(t *testing.T) {
 	}
 }
 
+// TestConcurrentSignalRegistryWritesPreserveDistinctSources pins the shared
+// writer's guarantee under real overlap: the exclusive lock spans the whole
+// read-modify-write, so concurrent writers of disjoint sources neither lose a
+// registration nor reclaim one another's. The writers start behind one barrier
+// so their read-modify-write windows actually overlap instead of running
+// sequentially.
+func TestConcurrentSignalRegistryWritesPreserveDistinctSources(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+
+	const writers = 16
+	sources := make([]SignalSource, writers)
+	for index := range sources {
+		sources[index] = SignalSource{
+			ID: fmt.Sprintf("race-%02d", index), Kind: SignalTraces,
+			Provider: capability.ProviderTempo, Class: SourcePlatformProvider,
+			Scope: capability.ScopeShared, Target: "tempo:3200", Protocol: "otlp",
+		}
+	}
+
+	start := make(chan struct{})
+	errs := make([]error, writers)
+	var group sync.WaitGroup
+	for index, source := range sources {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			<-start
+			// Alternate the two write paths: UpdateSignal replaces by
+			// (ID, Kind), ReconcileMatching replaces by predicate. Both
+			// predicates name only their own source, so no writer owns
+			// another writer's registration.
+			if index%2 == 0 {
+				errs[index] = UpdateSignal(source)
+				return
+			}
+			errs[index] = ReconcileMatching(func(existing SignalSource) bool {
+				return existing.Kind == source.Kind && existing.ID == source.ID
+			}, []SignalSource{source})
+		}()
+	}
+	close(start)
+	group.Wait()
+
+	for index, err := range errs {
+		if err != nil {
+			t.Fatalf("writer %d failed: %v", index, err)
+		}
+	}
+
+	listed, err := ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != writers {
+		t.Fatalf("registry after concurrent writes holds %d sources, want %d: %#v", len(listed), writers, listed)
+	}
+	counts := map[SignalKind]map[string]int{}
+	for _, source := range listed {
+		if counts[source.Kind] == nil {
+			counts[source.Kind] = map[string]int{}
+		}
+		counts[source.Kind][source.ID]++
+		if source.Provider != capability.ProviderTempo || source.Class != SourcePlatformProvider ||
+			source.Scope != capability.ScopeShared || source.Target != "tempo:3200" || source.Protocol != "otlp" {
+			t.Fatalf("written source %q lost its values under concurrency: %#v", source.ID, source)
+		}
+	}
+	for _, source := range sources {
+		if got := counts[source.Kind][source.ID]; got != 1 {
+			t.Fatalf("source %q appears %d times after concurrent writes, want exactly once", source.ID, got)
+		}
+	}
+}
+
 func TestSignalSourceRejectsUnknownLogAndTraceProtocols(t *testing.T) {
 	for _, source := range []SignalSource{
 		{
@@ -323,6 +402,7 @@ func TestRegisterProviderSignalsRetainsRealizationMetadata(t *testing.T) {
 		Class:            SourceApplicationProvider,
 		Scope:            capability.ScopeApplication,
 		OwnerApplication: "demo",
+		RuntimeOwner:     ProviderSignalRuntimeOwner{Application: "demo", Project: "baseharbor-demo-dev"},
 		Enabled:          map[SignalKind]bool{SignalTraces: true},
 		Signals: map[string]ProviderSignalRuntime{
 			"traces": {Target: RuntimeTarget("baseharbor-demo-dev", "postgres")},
@@ -395,5 +475,51 @@ func TestListApplicationMetricsRequiresExplicitClassAndApplicationScope(t *testi
 	listed, err = ListApplicationMetrics(placement, []string{"demo"}, "dev")
 	if err != nil || len(listed) != 0 {
 		t.Fatalf("pruned application metrics = %#v, err=%v", listed, err)
+	}
+}
+
+func TestRegisterProviderSignalsOwnerConflictRollsBackRebooking(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
+	const registrationID = "keycloak:bh-target-bravo-dev"
+	for _, entry := range []struct{ id, owner string }{
+		{LegacyKeycloakMetricsID, "alpha"},
+		{registrationID, "charlie"},
+	} {
+		if err := Update(MetricsSource{
+			ID: entry.id, Provider: capability.ProviderKeycloak, Class: SourceApplicationProvider,
+			Scope: capability.ScopeApplication, OwnerApplication: entry.owner,
+			Network: "baseharbor-" + entry.owner + "-dev", Target: "keycloak:9000", Path: "/metrics", Scheme: "http",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path, err := registryPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = RegisterProviderSignals(ProviderSignalRegistration{
+		ID: registrationID, Descriptor: capability.KeycloakIntegration,
+		Class: SourceApplicationProvider, Scope: capability.ScopeApplication, OwnerApplication: "bravo",
+		Enabled: map[SignalKind]bool{SignalMetrics: true},
+		Signals: map[string]ProviderSignalRuntime{"keycloak-metrics": {Network: "baseharbor-bravo-dev", Target: "keycloak:9000"}},
+		Legacy: &LegacyReconciliation{
+			Source:  LegacySource{ID: LegacyKeycloakMetricsID, Providers: []capability.ProviderKind{capability.ProviderKeycloak}},
+			Project: "bh-target-bravo-identity-dev", CallerApplication: "bravo",
+			OwnerProjects: []map[string]string{{"alpha": "bh-target-alpha-identity-dev"}},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "already owned") {
+		t.Fatalf("expected the foreign owner conflict, got %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("rejected registration changed persisted legacy source bytes")
 	}
 }

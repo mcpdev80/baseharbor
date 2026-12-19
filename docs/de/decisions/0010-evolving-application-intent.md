@@ -25,7 +25,7 @@ Sichtbare v1 Leser bleiben rückseitig kompatibel mit bestehenden expliziten `en
 
 ### 2. Inspektion ist kontinuierlich und Delta-orientiert
 
-`baha app inspect` ist während der Entwicklung immer wieder sicher zu laufen.
+`baha app setup inspect` ist während der Entwicklung immer wieder sicher zu laufen.
 
 Die Inspektion liefert Belege für das Repository und versöhnt es mit dem ausdrücklichen Vertrag in vier Staaten:
 
@@ -95,7 +95,7 @@ Dadurch kann das System die Code-Evolution verstehen, ohne jedes Detail der erka
 
 Für eine Entwicklungsumgebung ist die nicht gebundene Repository-Quelle gültige Eingabe in die normale Konvergenz. Entwickler müssen keine kleine Änderung des Anwendungscodes vornehmen oder verschieben, um sie nur über die lokale BaseHarbor-Laufzeit laufen zu lassen.
 
-`baha up` unterscheidet den gewünschten Fingerabdruck des gesamten Repositorys von einem schmaleren Fingerabdruck des Control-State, der den portablen Anwendungsvertrag und die geschützten Bereitstellungseinstellungen abdeckt. Wenn nur die Repository-Workload-Quelle/Konfiguration geändert wurde und die vorhandene Bereitstellung READY ist, kann BaseHarbor einen Pfad zur loadload-only-Abgleichung verwenden. Änderungen der Kontrakt- oder Depository-Kontrolle werden durch die vollständige Fähigkeit/Provider-Abgleichung fortgesetzt.
+`baha app up` unterscheidet den gewünschten Fingerabdruck des gesamten Repositorys von einem schmaleren Fingerabdruck des Control-State, der den portablen Anwendungsvertrag und die geschützten Bereitstellungseinstellungen abdeckt. Wenn nur die Repository-Workload-Quelle/Konfiguration geändert wurde und die vorhandene Bereitstellung READY ist, kann BaseHarbor einen Pfad zur loadload-only-Abgleichung verwenden. Änderungen der Kontrakt- oder Depository-Kontrolle werden durch die vollständige Fähigkeit/Provider-Abgleichung fortgesetzt.
 
 Dies schwächt die Sicherheitssemantik von Git nicht.`baha app update` ist die separate Operation, die Git-Quelle von einem stromaufwärts mutiert und daher sauberer Baum, schnell vorwärts-nur und nicht-zerstörerisch bleibt.
 
@@ -104,7 +104,7 @@ Dies schwächt die Sicherheitssemantik von Git nicht.`baha app update` ist die s
 - BaseHarbor kann eine Anwendung vom ersten Bootstrap durch spätere Fähigkeitszusätze begleiten.
 - Bestehende Manifest-V1-Dateien bleiben lesbar.
 - Canonical manifest output wird spärlich und verzichtet auf deaktivierte Fähigkeiten.
-- Zukunft `baha up` Versöhnung kann den gleichen Inspect/Reconcile-Kern wiederverwenden, anstatt einen zweiten Scanner zu erfinden.
+- Zukunft `baha app up` Versöhnung kann den gleichen Inspect/Reconcile-Kern wiederverwenden, anstatt einen zweiten Scanner zu erfinden.
 - Zukünftige Runtime-Ressource-APIs müssen Operationen explizit autorisieren und über die bestehende Capability/Provider-Grenze auflösen.
 - Metrics/Prometheus arbeiten in v0.4.8 kann anwendungsspezifische OpenMetrics getrennt vom ausgewählten Metriken-Backend/Provider modellieren.
 - Fehlende Beweise können niemals zu zerstörerischen Infrastrukturveränderungen führen.

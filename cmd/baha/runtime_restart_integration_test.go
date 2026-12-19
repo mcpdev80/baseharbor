@@ -81,9 +81,9 @@ func runControlPlaneRestartAcceptance(t *testing.T, ha bool) {
 	var targetArgs []string
 	if runtimeCommand == "docker" {
 		dockerMode := activeDockerMode(ctx, runtimeCommand)
-		targetArgs = []string{"target", "create", targetName, "--provider", runtimeCommand, "--access", targetName, "--reference", "local", "--default", "--docker-mode", dockerMode}
+		targetArgs = []string{"target", "new", targetName, "--runtime-provider", runtimeCommand, "--access", targetName, "--reference", "local", "--default", "--docker-mode", dockerMode}
 	} else {
-		targetArgs = []string{"target", "create", targetName, "--provider", runtimeCommand, "--access", targetName, "--reference", "local", "--default"}
+		targetArgs = []string{"target", "new", targetName, "--runtime-provider", runtimeCommand, "--access", targetName, "--reference", "local", "--default"}
 	}
 	var targetOut bytes.Buffer
 	if err := runWithIOAsTestOperator(ctx, targetArgs, &targetOut, &targetOut); err != nil {

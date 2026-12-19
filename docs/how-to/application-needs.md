@@ -10,7 +10,7 @@ Check the effective Target from a parent directory with room for a new project:
 
 ```bash
 baha target show
-baha app new
+baha app setup new
 ```
 
 Enter an application name, project location and development stack. Keep
@@ -68,9 +68,9 @@ it does not prove runtime readiness. Enter the generated project directory and
 start it when ready:
 
 ```bash
-baha up
-baha status
-baha doctor
+baha app up
+baha app status
+baha app doctor
 ```
 
 ## Edit an existing application
@@ -78,7 +78,7 @@ baha doctor
 Run inside its repository, with the intended Target selected:
 
 ```bash
-baha app edit
+baha app setup edit
 ```
 
 Existing named needs and provider preferences are loaded first. Edit currently
@@ -103,7 +103,7 @@ reports partial results rather than an unverified success.
 
 Interactive New and Edit require a terminal. For deterministic creation, use
 explicit New arguments from the [command index](../cli/command-index.md).
-MCP exposes `baseharbor.app.edit` as `propose` followed by `apply` with the matching
+MCP exposes `baseharbor.app.setup.edit` as `propose` followed by `apply` with the matching
 proposal and fresh consent; use the [MCP reference](../reference/mcp.md) for the
 current schema. Existing Console and Connector consumers retain their supported
 operations; these CLI commands do not add a new Console wizard or remote adapter.

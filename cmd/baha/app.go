@@ -26,7 +26,7 @@ func appCommand(store application.Store) *cli.Command {
 		Long:    "Applications are independent consumers of BaseHarbor. Put baseharbor.yaml in the application repository and run app commands without NAME, or pass NAME explicitly for compatibility with stored application state. Manifests contain desired backend services and required secret names, never plaintext credentials.",
 		Children: []*cli.Command{
 			appNewCommand(),
-			appWorkspaceCommand(),
+			appSourceCommand(),
 			appInitCommand(),
 			appCreateCommand(),
 			appListCommand(),
@@ -159,7 +159,7 @@ func appInitCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "init",
 		Summary: "Create a repository-owned baseharbor.yaml",
-		Usage:   "baha app init [NAME] [-e ENV|--environment ENV] [capability options] [--workload-component NAME]... [--workload-source compose|quadlet|kubernetes:PATH]",
+		Usage:   "baha app setup init [NAME] [-e ENV|--environment ENV] [capability options] [--workload-component NAME]... [--workload-source compose|quadlet|kubernetes:PATH]",
 		Long:    "Creates baseharbor.yaml in the current directory for committing with the application source. The interactive capability picker uses detected defaults and lets you confirm them with a terminal checkbox UI; flags provide the deterministic non-interactive path for scripts and CI.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "app init")
@@ -178,7 +178,7 @@ func appInitCommand() *cli.Command {
 			if !hasExplicitInitContract(prepared) {
 				return usageError(
 					"deterministic app init requires an explicit capability or workload selection",
-					"Use 'baha app init --quick' for repository detection, or pass explicit capability flags or --workload-component/--workload-source.",
+					"Use 'baha app setup init --quick' for repository detection, or pass explicit capability flags or --workload-component/--workload-source.",
 				)
 			}
 			sourceSelection, sourceExplicit, err := parseWorkloadSourceArg(prepared)
@@ -227,7 +227,7 @@ func appInitCommand() *cli.Command {
 				if len(inspection.WorkloadSourceCandidates) > 1 && inspection.SelectedWorkloadSource == nil {
 					return usageError(
 						"multiple workload sources were detected but no explicit source was selected",
-						"Pass --workload-source KIND:PATH using one of the sources shown by 'baha app inspect . --verbose'.",
+						"Pass --workload-source KIND:PATH using one of the sources shown by 'baha app setup inspect . --verbose'.",
 					)
 				}
 			}
@@ -243,7 +243,7 @@ func appInitCommand() *cli.Command {
 				if len(detected.WorkloadSourceCandidates) > 0 || len(detected.WorkloadServices) > 0 {
 					return usageError(
 						"deterministic app init found repository workload evidence but no explicit workload selection",
-						"Use 'baha app init --quick' for verified repository detection, or pass --workload-component and optionally --workload-source KIND:PATH explicitly.",
+						"Use 'baha app setup init --quick' for verified repository detection, or pass --workload-component and optionally --workload-source KIND:PATH explicitly.",
 					)
 				}
 			}
@@ -271,7 +271,7 @@ func appInitCommand() *cli.Command {
 			if repositoryMetadataPath != "" {
 				fmt.Fprintf(out, "repository source selection: %s\n", repositoryMetadataPath)
 			}
-			fmt.Fprintln(out, "next: review baseharbor.yaml, commit it, then run 'baha up'")
+			fmt.Fprintln(out, "next: review baseharbor.yaml, commit it, then run 'baha app up'")
 			return nil
 		},
 	}
@@ -584,22 +584,22 @@ func parseCreateArgs(args []string) (createManifestOptions, error) {
 			options.environment = strings.TrimPrefix(arg, "--environment=")
 		case arg == "--workload-component" || arg == "--workload-source":
 			if i+1 >= len(args) {
-				return createManifestOptions{}, usageError(arg+" requires a value", "Run 'baha app init --help' for available options.")
+				return createManifestOptions{}, usageError(arg+" requires a value", "Run 'baha app setup init --help' for available options.")
 			}
 			i++
 		case strings.HasPrefix(arg, "--workload-component=") || strings.HasPrefix(arg, "--workload-source="):
 			// Parsed separately by workload-source/workload-component helpers.
 		case strings.HasPrefix(arg, "-"):
-			return createManifestOptions{}, usageError("unknown option "+arg, "Run 'baha app init --help' for available options.")
+			return createManifestOptions{}, usageError("unknown option "+arg, "Run 'baha app setup init --help' for available options.")
 		default:
 			if options.name != "" {
-				return createManifestOptions{}, usageError("application manifest generation accepts exactly one NAME", "Example: baha app init demo --sql")
+				return createManifestOptions{}, usageError("application manifest generation accepts exactly one NAME", "Example: baha app setup init demo --sql")
 			}
 			options.name = arg
 		}
 	}
 	if options.name == "" {
-		return createManifestOptions{}, usageError("application name is required", "Pass NAME or run 'baha app init' from a directory whose name is a valid application slug.")
+		return createManifestOptions{}, usageError("application name is required", "Pass NAME or run 'baha app setup init' from a directory whose name is a valid application slug.")
 	}
 	return options, nil
 }
@@ -680,7 +680,7 @@ func selectExplicitWorkloadSource(candidates []repositoryinspect.WorkloadSourceC
 	}
 	return repositoryinspect.WorkloadSourceCandidate{}, usageError(
 		fmt.Sprintf("requested workload source %s:%s was not detected", requested.Kind, requested.Path),
-		"Run 'baha app inspect . --verbose' and choose one of the detected workload sources.",
+		"Run 'baha app setup inspect . --verbose' and choose one of the detected workload sources.",
 	)
 }
 

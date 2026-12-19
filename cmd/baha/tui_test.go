@@ -45,7 +45,7 @@ func TestTUISummaryAndDoctorRemainReadableWithoutColor(t *testing.T) {
 		},
 	}
 	summary := renderTUISummary(status, 60, success, failure)
-	for _, wanted := range []string{"DEGRADED", "mailflow", "1 passed", "1 failed", "baha doctor"} {
+	for _, wanted := range []string{"DEGRADED", "mailflow", "1 passed", "1 failed", "baha app doctor"} {
 		if !strings.Contains(summary, wanted) {
 			t.Fatalf("summary missing %q:\n%s", wanted, summary)
 		}
@@ -55,7 +55,7 @@ func TestTUISummaryAndDoctorRemainReadableWithoutColor(t *testing.T) {
 		Healthy: false,
 		Checks:  []preflight.Result{{Name: "workload", OK: false, Detail: "health check timed out"}},
 	}, 60, success, failure)
-	for _, wanted := range []string{"DEGRADED", "FAILED", "workload", "baha doctor --verbose"} {
+	for _, wanted := range []string{"DEGRADED", "FAILED", "workload", "baha app doctor --verbose"} {
 		if !strings.Contains(doctor, wanted) {
 			t.Fatalf("doctor view missing %q:\n%s", wanted, doctor)
 		}

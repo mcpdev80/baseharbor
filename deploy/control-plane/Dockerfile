@@ -19,4 +19,4 @@ RUN apk add --no-cache ca-certificates curl \
 COPY --from=build /out/baha /usr/local/bin/baha
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/baha"]
-CMD ["serve"]
+CMD ["platform", "local", "serve"]

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,6 +84,8 @@ const (
 	applicationRabbitMQStatusTimeout = applicationManagementServiceStatusTimeout
 	applicationMongoDBStatusTimeout  = applicationManagementServiceStatusTimeout
 	applicationLogsStatusTimeout     = applicationFastServiceStatusTimeout
+
+	applicationSharedValkeyStatusTimeout = applicationManagementServiceStatusTimeout
 )
 
 func collectApplicationStatus(ctx context.Context, store application.Store, args []string) (application.StatusResult, error) {
@@ -137,8 +140,8 @@ func renderApplicationStatusWithExtra(ctx context.Context, out, errOut io.Writer
 		term.Result("NOT APPLIED", "application", "no BaseHarbor-managed application runtime state exists")
 		fmt.Fprintln(out, "\nNOT APPLIED")
 		fmt.Fprintln(out, "\nNext:")
-		fmt.Fprintln(out, "  baha up")
-		fmt.Fprintln(out, "  baha app apply")
+		fmt.Fprintln(out, "  baha app up")
+		fmt.Fprintln(out, "  baha app up")
 		return
 	}
 	if result.State == "stopped" {
@@ -152,7 +155,7 @@ func renderApplicationStatusWithExtra(ctx context.Context, out, errOut io.Writer
 	if result.Ready {
 		applicationState = "READY"
 		applicationDetail = "BaseHarbor-managed capabilities, bindings and workload readiness verified"
-	} else if !result.HasFailures() && result.HasUnverified() {
+	} else if !applicationStatusHasFailures(result) && result.HasUnverified() {
 		applicationState = "RUNNING"
 		applicationDetail = "workload is running; readiness remains unverified"
 	}
@@ -185,7 +188,9 @@ func renderApplicationStatusWithExtra(ctx context.Context, out, errOut io.Writer
 			if section == "Observability" {
 				state = "VERIFIED"
 			}
-			if check.State == "unverified" {
+			if isAdvisoryPersesAlertEvaluator(check) && check.State == persesAlertEvaluatorStateNotConfigured {
+				state = "NOT CONFIGURED"
+			} else if check.State == "unverified" || isAdvisoryPersesAlertEvaluator(check) {
 				state = "UNVERIFIED"
 			} else if !check.OK {
 				state = "FAILED"
@@ -199,15 +204,15 @@ func renderApplicationStatusWithExtra(ctx context.Context, out, errOut io.Writer
 
 	if result.Ready {
 		fmt.Fprintln(out, "\nREADY")
-	} else if !result.HasFailures() && result.HasUnverified() {
+	} else if !applicationStatusHasFailures(result) && result.HasUnverified() {
 		fmt.Fprintln(out, "\nRUNNING")
 		fmt.Fprintln(out, "Readiness: UNVERIFIED")
 	} else {
 		fmt.Fprintln(out, "\nDEGRADED")
 		fmt.Fprintln(out, "\nNext:")
-		fmt.Fprintln(out, "  baha up # rebuild the failed/degraded workload (unit is not active)")
-		fmt.Fprintln(out, "  baha app destroy # or remove it if the workload is gone for good")
-		fmt.Fprintln(out, "  baha doctor # see which managed capability or workload check failed")
+		fmt.Fprintln(out, "  baha app up # rebuild the failed/degraded workload (unit is not active)")
+		fmt.Fprintln(out, "  baha app setup destroy # or remove it if the workload is gone for good")
+		fmt.Fprintln(out, "  baha app doctor # see which managed capability or workload check failed")
 	}
 }
 
@@ -315,10 +320,15 @@ func applicationStatusCommandError(result application.StatusResult) error {
 	if result.State == "stopped" || result.State == "not_applied" {
 		return nil
 	}
-	if !result.Ready && result.HasFailures() {
+	if !result.Ready && applicationStatusHasFailures(result) {
 		return cli.Presented(errors.New("application is not ready"))
 	}
 	return nil
+}
+
+func applicationStatusHasFailures(result application.StatusResult) bool {
+	result.Checks = slices.DeleteFunc(slices.Clone(result.Checks), isAdvisoryPersesAlertEvaluator)
+	return result.HasFailures()
 }
 
 // renderStatusVersions emits the unified version section of the human status
@@ -468,8 +478,8 @@ func renderCollectedApplicationDoctor(ctx context.Context, out, errOut io.Writer
 		term.Section("Application")
 		term.Result("NOT APPLIED", "application", "no BaseHarbor-managed application runtime state exists")
 		fmt.Fprintln(out, "\nNext:")
-		fmt.Fprintln(out, "  baha up")
-		fmt.Fprintln(out, "  baha app apply")
+		fmt.Fprintln(out, "  baha app up")
+		fmt.Fprintln(out, "  baha app up")
 		fmt.Fprintln(out, "\nNOT APPLIED")
 		return
 	}
@@ -590,8 +600,8 @@ func renderApplicationDoctor(
 		return
 	}
 	fmt.Fprintln(out, "\nNext:")
-	fmt.Fprintln(out, "  baha status --verbose")
-	fmt.Fprintln(out, "  baha doctor --verbose")
+	fmt.Fprintln(out, "  baha app status --verbose")
+	fmt.Fprintln(out, "  baha app doctor --verbose")
 	fmt.Fprintln(out, "  baha app doctor --fix")
 	fmt.Fprintln(out, "\nDEGRADED · one or more checks require attention")
 }

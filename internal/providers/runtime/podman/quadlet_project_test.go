@@ -257,6 +257,41 @@ func TestRenderComposeProjectQuadletsLeavesRegistryImagePullable(t *testing.T) {
 	}
 }
 
+func TestRenderComposeProjectQuadletsResolvesDockerfileAgainstBuildContext(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	context := filepath.Join(root, "backend")
+	absolute := filepath.Join(root, "custom.Containerfile")
+	if err := os.WriteFile(compose, []byte(`services:
+  default-file:
+    build: ./backend
+  nested-file:
+    build:
+      context: ./backend
+      dockerfile: definitions/Containerfile
+  absolute-file:
+    build:
+      context: ./backend
+      dockerfile: `+absolute+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := RenderComposeProjectQuadlets(compose, "", "build-path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for service, want := range map[string]string{
+		"default-file":  filepath.Join(context, "Dockerfile"),
+		"nested-file":   filepath.Join(context, "definitions", "Containerfile"),
+		"absolute-file": absolute,
+	} {
+		unit := got.Files["build-path-"+service+".build"]
+		if !strings.Contains(unit, "File="+systemdEscapeValue(want)+"\n") {
+			t.Errorf("%s did not use its build context for the Dockerfile:\n%s", service, unit)
+		}
+	}
+}
+
 func TestRenderComposeProjectQuadletsPreservesPodmanStorageEnvironment(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "/tmp/baseharbor-xdg-config")
 	t.Setenv("XDG_DATA_HOME", "/tmp/baseharbor-xdg-data")
@@ -418,8 +453,10 @@ func TestRenderComposeProjectQuadletsKeepsAmbientSecretOutOfEnvFile(t *testing.T
 		t.Fatalf("ambient entry must not be in the env file at all:\n%s", env)
 	}
 	container := got.Files["envleak-guard-api.container"]
-	if !strings.Contains(container, `Environment="AMBIT"`) {
-		t.Fatalf("ambient entry missing the unit Environment projection:\n%s", container)
+	// Card 0428-434: the unit header names the referenced ambient VARIABLE,
+	// not the service environment key.
+	if !strings.Contains(container, `Environment="W396_AMBIENT_SECRET"`) {
+		t.Fatalf("ambient entry missing the unit Environment projection for the ambient variable:\n%s", container)
 	}
 	if err := WriteQuadletProject(root, got); err != nil {
 		t.Fatal(err)
@@ -456,8 +493,113 @@ func TestComposeEnvSequenceFormKeepsAmbientReference(t *testing.T) {
 	if strings.Contains(env, "SEQ=") {
 		t.Fatalf("ambient sequence entry must not be in the env file:\n%s", env)
 	}
-	if !strings.Contains(got.Files["envleak-seq-api.container"], `Environment="SEQ"`) {
-		t.Fatalf("sequence ambient entry missing unit Environment projection:\n%s", got.Files["envleak-seq-api.container"])
+	// Card 0428-434: the unit header names the referenced ambient VARIABLE,
+	// not the service environment key.
+	if !strings.Contains(got.Files["envleak-seq-api.container"], `Environment="W396_SEQ_SECRET"`) {
+		t.Fatalf("sequence ambient entry missing unit Environment projection for the ambient variable:\n%s", got.Files["envleak-seq-api.container"])
+	}
+}
+
+// TestRenderComposeProjectQuadletsAmbientCollisionUsesProvenance is the card
+// 0428-434 regression guard: when two or more ambient operator environment
+// variables share the SAME value, an exact ${NAME} reference in the Compose
+// file is still unambiguous (provenance tracking identifies the exact variable).
+// The shared value must NOT appear in the .env file; the unit header references
+// the exact variable name from the interpolation token.
+func TestRenderComposeProjectQuadletsAmbientCollisionUsesProvenance(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	if err := os.WriteFile(compose, []byte(`services:
+  api:
+    image: docker.io/library/alpine:3.22
+    environment:
+      AMBIT: ${W396_COLLIDE_A}
+      OTHER: ${W396_COLLIDE_B}
+      LITERAL: plain-value
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("W396_COLLIDE_A", "shared-collision-value")
+	t.Setenv("W396_COLLIDE_B", "shared-collision-value")
+	got, err := RenderComposeProjectQuadlets(compose, "", "envcollision-guard")
+	if err != nil {
+		t.Fatalf("exact ambient reference with duplicate values should succeed: %v", err)
+	}
+	env := got.Files["envcollision-guard-api.env"]
+	if strings.Contains(env, "shared-collision-value") {
+		t.Fatalf("ambient collision value must not appear in .env file: %q", env)
+	}
+	if !strings.Contains(env, "LITERAL=plain-value") {
+		t.Fatalf("literal value must be preserved in .env file: %q", env)
+	}
+	container := got.Files["envcollision-guard-api.container"]
+	if !strings.Contains(container, `Environment="W396_COLLIDE_A"`) {
+		t.Fatalf("unit header must reference the exact ambient variable W396_COLLIDE_A: %s", container)
+	}
+	if !strings.Contains(container, `Environment="W396_COLLIDE_B"`) {
+		t.Fatalf("unit header must reference the exact ambient variable W396_COLLIDE_B: %s", container)
+	}
+}
+
+// TestRenderComposeProjectQuadletsAmbientUnitHeaderNamesVariable is the card
+// 0428-434 regression guard: the generated Quadlet unit header for an
+// ambient-resolved service entry must name the referenced ambient VARIABLE
+// (the value's source), not the service environment key.
+func TestRenderComposeProjectQuadletsAmbientUnitHeaderNamesVariable(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	if err := os.WriteFile(compose, []byte(`services:
+  api:
+    image: docker.io/library/alpine:3.22
+    environment:
+      AMBIT: ${W396_HEADER_VAR}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("W396_HEADER_VAR", "ambient-super-secret")
+	got, err := RenderComposeProjectQuadlets(compose, "", "envheader-guard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	container := got.Files["envheader-guard-api.container"]
+	if !strings.Contains(container, `Environment="W396_HEADER_VAR"`) {
+		t.Fatalf("unit header must name the ambient variable, got:\n%s", container)
+	}
+	if strings.Contains(container, `Environment="AMBIT"`) {
+		t.Fatalf("unit header must not use the service key as the ambient reference:\n%s", container)
+	}
+}
+
+// TestRenderComposeProjectQuadletsLiteralWithAmbientCollisionPreservesLiteral is
+// the card 0428-434 regression guard: a LITERAL Compose environment value that
+// happens to match an ambient value shared by multiple variables must retain its
+// existing plaintext rendering behavior (Option B: literals are not affected by
+// ambient collision).
+func TestRenderComposeProjectQuadletsLiteralWithAmbientCollisionPreservesLiteral(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	if err := os.WriteFile(compose, []byte(`services:
+  openbao:
+    image: docker.io/openbao/openbao:2.7.1
+    environment:
+      SKIP_CHOWN: "1"
+      OTHER: "1"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("W396_COLLIDE_X", "1")
+	t.Setenv("W396_COLLIDE_Y", "1")
+	t.Setenv("W396_COLLIDE_Z", "1")
+	got, err := RenderComposeProjectQuadlets(compose, "", "literal-collision")
+	if err != nil {
+		t.Fatalf("literal values matching colliding ambient values must render: %v", err)
+	}
+	env := got.Files["literal-collision-openbao.env"]
+	if !strings.Contains(env, "SKIP_CHOWN=1") {
+		t.Fatalf("literal SKIP_CHOWN=1 must be preserved in .env: %q", env)
+	}
+	if !strings.Contains(env, "OTHER=1") {
+		t.Fatalf("literal OTHER=1 must be preserved in .env: %q", env)
 	}
 }
 
@@ -859,5 +1001,187 @@ func TestRenderQuadletExecHealthPreservesLiteralArguments(t *testing.T) {
 	}
 	if _, err := renderQuadletHealthCommand([]string{"CMD"}); err == nil {
 		t.Fatal("empty exec healthcheck accepted")
+	}
+}
+
+// TestClassifyEnvProvenanceTokenizer covers the card 0428-434 review fix:
+// multiple references, fallback syntax and escaped dollars must be tokenized
+// correctly, escaped dollars masked before reference identification, and any
+// ambient-derived content outside a single exact ${NAME} fails closed.
+func TestClassifyEnvProvenanceTokenizer(t *testing.T) {
+	ambient := map[string]struct{}{"AMBIENT": {}, "MANAGED": {}}
+	cases := []struct {
+		name  string
+		value string
+		want  quadletEnvProvenance
+	}{
+		{"exact ambient", "${AMBIENT}", quadletEnvProvenance{kind: quadletEnvProvenanceKindExactAmbient, ambientVar: "AMBIENT"}},
+		{"two adjacent ambient refs", "${AMBIENT}${MANAGED}", quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}},
+		{"two adjacent mixed refs", "${AMBIENT}${OTHER}", quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}},
+		{"ambient ref with separator", "${AMBIENT}-${OTHER}", quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}},
+		{"surrounding text", "prefix-${AMBIENT}", quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}},
+		{"fallback with ambient name", "${AMBIENT:-fallback}", quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}},
+		{"dash fallback with ambient name", "${AMBIENT-fallback}", quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}},
+		{"required-error with ambient name", "${AMBIENT:?missing}", quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}},
+		{"fallback with non-ambient name", "${OTHER:-fallback}", quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}},
+		{"dash fallback with non-ambient name", "${OTHER-fallback}", quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}},
+		{"non-ambient exact reference", "${OTHER}", quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}},
+		{"escaped dollar literal", "$${LITERAL}", quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}},
+		{"escaped dollar digits", "$$10", quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}},
+		{"escaped digits with non-ambient ref", "$$10 ${OTHER}", quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}},
+		{"escaped digits with ambient ref", "$$10 ${MANAGED}", quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}},
+		{"escaped literal with ambient ref", "$${LITERAL} ${MANAGED}", quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}},
+		{"plain literal", "plain-value", quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}},
+		{"empty value", "", quadletEnvProvenance{kind: quadletEnvProvenanceKindLiteral}},
+		{"unterminated ambient ref fails closed", "${AMBIENT", quadletEnvProvenance{kind: quadletEnvProvenanceKindCompositeAmbient}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := classifyEnvProvenance(testCase.value, ambient); got != testCase.want {
+				t.Fatalf("classifyEnvProvenance(%q) = %+v, want %+v", testCase.value, got, testCase.want)
+			}
+		})
+	}
+}
+
+// TestRenderComposeProjectQuadletsHostPassthroughForms covers the card
+// 0428-434 review fix: an environment entry declared WITHOUT an explicit
+// value ("- KEY", "KEY:", "KEY: null") is a host passthrough and must be
+// classified before any os.Getenv resolution, so the resolved ambient secret
+// never reaches the generated .env file.
+func TestRenderComposeProjectQuadletsHostPassthroughForms(t *testing.T) {
+	// Compose forbids mixing the sequence and mapping environment forms in
+	// one file, so each passthrough shape gets its own Compose file.
+	t.Setenv("SEQ_PASSTHROUGH", "seq-host-secret")
+	t.Setenv("MAPPING_PASSTHROUGH", "mapping-host-secret")
+	t.Setenv("NULL_PASSTHROUGH", "null-host-secret")
+	cases := []struct {
+		name  string
+		yaml  string
+		key   string
+		value string
+	}{
+		{"sequence", "services:\n  api:\n    image: docker.io/library/alpine:3.22\n    environment:\n      - SEQ_PASSTHROUGH\n", "SEQ_PASSTHROUGH", "seq-host-secret"},
+		{"mapping-empty", "services:\n  api:\n    image: docker.io/library/alpine:3.22\n    environment:\n      MAPPING_PASSTHROUGH:\n", "MAPPING_PASSTHROUGH", "mapping-host-secret"},
+		{"mapping-null", "services:\n  api:\n    image: docker.io/library/alpine:3.22\n    environment:\n      NULL_PASSTHROUGH: null\n", "NULL_PASSTHROUGH", "null-host-secret"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			root := t.TempDir()
+			compose := filepath.Join(root, "compose.yaml")
+			if err := os.WriteFile(compose, []byte(testCase.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := RenderComposeProjectQuadlets(compose, "", "envpassthru")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(got.Files["envpassthru-api.env"], testCase.value) {
+				t.Fatalf("resolved host passthrough secret %q leaked into the env file:\n%s", testCase.value, got.Files["envpassthru-api.env"])
+			}
+			if strings.Contains(got.Files["envpassthru-api.env"], testCase.key+"=") {
+				t.Fatalf("host passthrough %s must not be in the env file at all:\n%s", testCase.key, got.Files["envpassthru-api.env"])
+			}
+			if !strings.Contains(got.Files["envpassthru-api.container"], `Environment="`+testCase.key+`"`) {
+				t.Fatalf("host passthrough %s missing the valueless unit Environment projection:\n%s", testCase.key, got.Files["envpassthru-api.container"])
+			}
+		})
+	}
+}
+
+// TestRenderComposeProjectQuadletsOverlayProvenance covers the card 0428-434
+// review fix: provenance is captured per Compose file/overlay, and a later
+// overlay replaces an earlier key's provenance only where it declares that
+// key (literal and !override replacements included), while an ambient
+// reference introduced by an overlay survives later files that do not
+// redeclare it.
+func TestRenderComposeProjectQuadletsOverlayProvenance(t *testing.T) {
+	root := t.TempDir()
+	base := filepath.Join(root, "compose.yaml")
+	literalOverlay := filepath.Join(root, "literal-overlay.yaml")
+	forgeinOverlay := filepath.Join(root, "forgein-overlay.yaml")
+	forceOverlay := filepath.Join(root, "force-overlay.yaml")
+	if err := os.WriteFile(base, []byte(`services:
+  api:
+    image: docker.io/library/alpine:3.22
+    environment:
+      AMBIT: ${W396_OVERLAY_SECRET}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(literalOverlay, []byte(`services:
+  api:
+    environment:
+      AMBIT: replaced-literal
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(forgeinOverlay, []byte(`services:
+  api:
+    environment:
+      EXTRA: ${W396_OVERLAY_SECRET}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(forceOverlay, []byte(`services:
+  api:
+    environment:
+      EXTRA: !override forced-literal
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("W396_OVERLAY_SECRET", "overlay-super-secret")
+
+	// A literal overlay replacement wins over the base ambient reference.
+	got, err := RenderComposeProjectFilesQuadlets([]string{base, literalOverlay}, "", "overlay-literal")
+	if err != nil {
+		t.Fatalf("literal overlay over ambient reference must render: %v", err)
+	}
+	env := got.Files["overlay-literal-api.env"]
+	if !strings.Contains(env, "AMBIT=replaced-literal") {
+		t.Fatalf("literal overlay value missing from .env:\n%s", env)
+	}
+	if strings.Contains(env, "overlay-super-secret") {
+		t.Fatalf("stale ambient provenance leaked the secret into .env:\n%s", env)
+	}
+	if strings.Contains(got.Files["overlay-literal-api.container"], `Environment="W396_OVERLAY_SECRET"`) {
+		t.Fatalf("overridden literal kept the stale ambient unit reference:\n%s", got.Files["overlay-literal-api.container"])
+	}
+
+	// An overlay-introduced ambient reference survives a later file that
+	// neither redeclares nor overrides the key.
+	got, err = RenderComposeProjectFilesQuadlets([]string{base, forgeinOverlay}, "", "overlay-forgein")
+	if err != nil {
+		t.Fatalf("overlay-introduced ambient reference must render: %v", err)
+	}
+	env = got.Files["overlay-forgein-api.env"]
+	if strings.Contains(env, "overlay-super-secret") {
+		t.Fatalf("overlay-introduced ambient reference leaked the secret into .env:\n%s", env)
+	}
+	container := got.Files["overlay-forgein-api.container"]
+	if count := strings.Count(container, `Environment="W396_OVERLAY_SECRET"`); count != 2 {
+		t.Fatalf("base and overlay ambient references must both project valueless, got %d:\n%s", count, container)
+	}
+
+	// A !override replacement in the last file replaces the provenance too.
+	got, err = RenderComposeProjectFilesQuadlets([]string{base, forgeinOverlay, forceOverlay}, "", "overlay-force")
+	if err != nil {
+		t.Fatalf("!override overlay over ambient reference must render: %v", err)
+	}
+	env = got.Files["overlay-force-api.env"]
+	if !strings.Contains(env, "EXTRA=forced-literal") {
+		t.Fatalf("!override replacement value missing from .env:\n%s", env)
+	}
+	if strings.Contains(env, "overlay-super-secret") {
+		t.Fatalf("!override replacement leaked the secret into .env:\n%s", env)
+	}
+	container = got.Files["overlay-force-api.container"]
+	// EXTRA was !override-replaced by a literal; only the un-replaced base
+	// AMBIT reference may keep the ambient unit projection.
+	if count := strings.Count(container, `Environment="W396_OVERLAY_SECRET"`); count != 1 {
+		t.Fatalf("only the un-replaced AMBIT reference may keep the ambient unit projection, got %d:\n%s", count, container)
+	}
+	if strings.Contains(env, "EXTRA=") && !strings.Contains(env, "EXTRA=forced-literal") {
+		t.Fatalf("!override replacement must project the literal value, not an ambient reference:\n%s", env)
 	}
 }

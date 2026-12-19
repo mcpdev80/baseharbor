@@ -85,10 +85,10 @@ func TestMCPReadEntryExpectedPreconditions(t *testing.T) {
 		args map[string]any
 		want machine.ErrorCode
 	}{
-		{"organization.inspect", map[string]any{"environment": "dev"}, machine.ErrorValidationFailed},
-		{"status", map[string]any{"name": "unregistered-core754", "environment": "dev"}, machine.ErrorNotFound},
-		{"policy.explain", map[string]any{"name": "unregistered-core754", "environment": "dev"}, machine.ErrorNotFound},
-		{"workspace.status", map[string]any{}, machine.ErrorSourceMissing},
+		{"platform.organization.inspect", map[string]any{"environment": "dev"}, machine.ErrorValidationFailed},
+		{"app.status", map[string]any{"name": "unregistered-core754", "environment": "dev"}, machine.ErrorNotFound},
+		{"app.policy.explain", map[string]any{"name": "unregistered-core754", "environment": "dev"}, machine.ErrorNotFound},
+		{"app.source.status", map[string]any{}, machine.ErrorSourceMissing},
 	}
 	for _, tc := range cases {
 		t.Run(tc.tool, func(t *testing.T) {

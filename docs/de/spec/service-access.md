@@ -70,14 +70,14 @@ Managed-local PKI kann seine öffentliche CA dem Entwicklerhost aussetzen, ohne 
 
 Regeln:
 
-- `baha up` prüft, ob der Host dem aktiven verwalteten lokalen CA bereits vertraut, wenn der Lebenszyklus des Repositorys einen initialisierten, nicht versiegelten Emittenten erreicht;
-- interaktiv `baha up` kann Host-Trust-Installation anbieten, jedoch nur nach einem ausdrücklichen Ja/Nein-Prompt;
+- `baha platform local up` prüft, ob der Host dem aktiven verwalteten lokalen CA bereits vertraut, wenn der Lebenszyklus des Repositorys einen initialisierten, nicht versiegelten Emittenten erreicht;
+- interaktiv `baha platform local up` kann Host-Trust-Installation anbieten, jedoch nur nach einem ausdrücklichen Ja/Nein-Prompt;
 - `--yes` niemals impliziert die Zustimmung des Gastgeber-Vertrauens;
-- Automatisierung entscheidet sich explizit mit `baha up --trust-host-ca` or ` baha trust install --yes`;
-- `baha trust export --output PATH` Ausfuhr nur das öffentliche CA-Zertifikat/-Bundle; die privaten CA-Schlüssel verbleiben innerhalb des Emittentenanbieters;
+- Automatisierung entscheidet sich explizit mit `baha platform local up --trust-host-ca` or ` baha system trust install --yes`;
+- `baha system trust export --output PATH` Ausfuhr nur das öffentliche CA-Zertifikat/-Bundle; die privaten CA-Schlüssel verbleiben innerhalb des Emittentenanbieters;
 - BaseHarbor erfasst nur Vertrauensanker, die es selbst installiert hat, mit CA-Fingerabdruck und Emittent-Referenz-, Backend- und Ankerpfad;
-- gewöhnlich `baha down` wahrt das Vertrauen der Gastgeber, weil die Umwelt noch vorhanden ist;
-- global `baha destroy --yes` entfernt nur BaseHarbor-eigene Host-Trust-Anker und überprüft den installierten Zertifikat-Fingerabdruck vor der Löschung;
+- gewöhnlich `baha platform local down` wahrt das Vertrauen der Gastgeber, weil die Umwelt noch vorhanden ist;
+- global `baha platform destroy --yes` entfernt nur BaseHarbor-eigene Host-Trust-Anker und überprüft den installierten Zertifikat-Fingerabdruck vor der Löschung;
 - von einem Betreiber oder einem anderen Werkzeug bereits installierte Vertrauenswurzeln werden als vertrauenswürdig erkannt, werden aber nie als BaseHarbor-Eigentümer beansprucht;
 - Externe-pki- und BYOC-Vertrauenswurzeln bleiben Betreiber-Eigentümer und werden niemals als BaseHarbor-Eigenmaterial exportiert oder von BaseHarbor entfernt.
 

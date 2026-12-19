@@ -301,9 +301,38 @@ func LoadActive() (ActiveState, error) {
 		return ActiveState{}, err
 	}
 	if !ok {
-		return ActiveState{}, fmt.Errorf("%w; run 'baha config organization set'", ErrNotConfigured)
+		return ActiveState{}, fmt.Errorf("%w; run 'baha platform organization set'", ErrNotConfigured)
 	}
 	return state, nil
+}
+
+// ReadActiveOptional reads an established selection without adopting legacy state
+// or writing the migration marker. Use it for read-only discovery.
+func ReadActiveOptional() (ActiveState, bool, error) {
+	canonical, err := privateCanonicalPath()
+	if err != nil {
+		return ActiveState{}, false, err
+	}
+	data, err := os.ReadFile(canonical)
+	if err == nil {
+		return decodeActiveForSelectedRoot(data)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return ActiveState{}, false, fmt.Errorf("read active organization configuration: %w", err)
+	}
+	if frozenMarkerComplete(filepath.Join(filepath.Dir(canonical), canonicalFrozenMarker)) {
+		return ActiveState{}, false, nil
+	}
+	legacy, err := legacyActivePath()
+	if err != nil {
+		return ActiveState{}, false, err
+	}
+	if _, err := os.Lstat(legacy); err == nil {
+		return ActiveState{}, false, errors.New("active organization selection requires migration")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return ActiveState{}, false, fmt.Errorf("inspect legacy organization selection: %w", err)
+	}
+	return ActiveState{}, false, nil
 }
 
 func LoadActiveOptional() (ActiveState, bool, error) {
@@ -391,6 +420,10 @@ func LoadActiveOptional() (ActiveState, bool, error) {
 			return ActiveState{}, false, errors.Join(markerErr, decodeErr)
 		}
 	}
+	return decodeActiveForSelectedRoot(data)
+}
+
+func decodeActiveForSelectedRoot(data []byte) (ActiveState, bool, error) {
 	state, ok, err := decodeActive(data)
 	if err != nil || !ok {
 		return state, ok, err

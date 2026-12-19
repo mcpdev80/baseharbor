@@ -45,7 +45,7 @@ func TestErrorSurfaceClassifiesEveryMachineSurfaceSentinel(t *testing.T) {
 			if !declaredRemediationClass(classified.Remediation) {
 				t.Fatalf("%s remediation %q is outside the declared enum", name, classified.Remediation)
 			}
-			if classified.Code == machine.ErrorAuthenticationFailed && !strings.Contains(classified.Next, "baha login -e") {
+			if classified.Code == machine.ErrorAuthenticationFailed && !strings.Contains(classified.Next, "baha access login -e") {
 				t.Fatalf("%s authentication denial lost the canonical command: %#v", name, classified)
 			}
 		})
@@ -119,7 +119,7 @@ func assertMachineSurfaceSentinelClassifications(t *testing.T) {
 			if !declaredRemediationClass(classified.Remediation) {
 				t.Fatalf("%s remediation %q is outside the declared enum", name, classified.Remediation)
 			}
-			if classified.Code == machine.ErrorAuthenticationFailed && !strings.Contains(classified.Next, "baha login -e") {
+			if classified.Code == machine.ErrorAuthenticationFailed && !strings.Contains(classified.Next, "baha access login -e") {
 				t.Fatalf("%s authentication denial lost the canonical command: %#v", name, classified)
 			}
 			// The CLI JSON branch and machinehttp render the error through
@@ -164,14 +164,14 @@ func TestErrorSurfaceMachineSurfaceSentinelMapMatchesRegistry(t *testing.T) {
 func TestErrorSurfaceAuthenticationSitesShareOneCanonicalVocabulary(t *testing.T) {
 	assertCanonicalAuthenticationVocabulary(t)
 	canonical := machine.CanonicalAuthenticationNext()
-	if !strings.Contains(canonical, "baha login -e") {
+	if !strings.Contains(canonical, "baha access login -e") {
 		t.Fatalf("the canonical remediation must name the concrete command with its environment argument: %q", canonical)
 	}
 	for _, obsolete := range []string{
 		"Authenticate and retry.",
 		"Authenticate with the configured OIDC provider.",
 		"Log in to the registered Core Target/environment.",
-		"Run the Core's first-owner onboarding or baha login, then retry.",
+		"Run the Core's first-owner onboarding or baha access login, then retry.",
 		"Authenticate the operator for the selected Target and environment, then retry the same operation.",
 	} {
 		if strings.Contains(canonical, obsolete) {
@@ -192,7 +192,7 @@ func TestErrorSurfaceAuthenticationSitesShareOneCanonicalVocabulary(t *testing.T
 			if typed.Code != machine.ErrorAuthenticationFailed {
 				t.Fatalf("%s code = %q, want authentication_failed", name, typed.Code)
 			}
-			if !strings.Contains(typed.Next, "baha login -e") {
+			if !strings.Contains(typed.Next, "baha access login -e") {
 				t.Fatalf("%s lost the canonical command: %q", name, typed.Next)
 			}
 		})
@@ -201,7 +201,7 @@ func TestErrorSurfaceAuthenticationSitesShareOneCanonicalVocabulary(t *testing.T
 		"Authenticate and retry.",
 		"Authenticate with the configured OIDC provider.",
 		"Log in to the registered Core Target/environment.",
-		"Run the Core's first-owner onboarding or baha login, then retry.",
+		"Run the Core's first-owner onboarding or baha access login, then retry.",
 		"Authenticate the operator for the selected Target and environment, then retry the same operation.",
 	} {
 		for name, site := range machineSurfaceAuthenticationSites() {
@@ -224,7 +224,7 @@ func TestErrorSurfaceCanonicalizesMCPAuthenticationAtBoundary(t *testing.T) {
 		Code:      machine.ErrorAuthenticationFailed,
 		CauseCode: "operator_authentication_required",
 		Message:   "MCP operator authentication is required.",
-		Next:      "Configure operator OIDC if required, run 'baha login' for the selected Target/environment, then retry.",
+		Next:      "Configure operator OIDC if required, run 'baha access login' for the selected Target/environment, then retry.",
 	}
 	classified, ok := classifyMachineCLIError(denial).(*machine.Error)
 	if !ok || classified.Next != machine.CanonicalAuthenticationNext() {
@@ -317,7 +317,7 @@ func TestErrorSurfaceMachineJSONEnvelopeUnchanged(t *testing.T) {
 	if envelope.ContractVersion != machine.ContractVersion || envelope.Error == nil {
 		t.Fatalf("error envelope shape changed: %s", data)
 	}
-	if envelope.Error.Code != machine.ErrorAuthenticationFailed || !strings.Contains(envelope.Error.Next, "baha login -e") {
+	if envelope.Error.Code != machine.ErrorAuthenticationFailed || !strings.Contains(envelope.Error.Next, "baha access login -e") {
 		t.Fatalf("machine JSON surface lost the canonical authentication remediation: %s", data)
 	}
 	var out, errOut bytes.Buffer

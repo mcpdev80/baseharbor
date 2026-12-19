@@ -884,7 +884,7 @@ func ensureRuntimeIntegrationTrustPlane(t *testing.T, ctx context.Context) {
 				runtimeIntegrationTrustPlaneErr = mutatePersistedTarget("", true)
 			}
 		}()
-		if err := runWithIOAsTestOperator(ctx, []string{"up", "--control-plane-only", "--yes"}, &out, &out); err != nil {
+		if err := runWithIOAsTestOperator(ctx, []string{"platform", "local", "up", "--yes"}, &out, &out); err != nil {
 			runtimeIntegrationTrustPlaneErr = err
 			return
 		}
@@ -935,7 +935,7 @@ func ensureRuntimeIntegrationTrustPlane(t *testing.T, ctx context.Context) {
 		}
 		recoveryPath := filepath.Join(dir, "recovery.json")
 		out.Reset()
-		runtimeIntegrationTrustPlaneErr = runWithIOAsTestOperator(ctx, []string{"openbao", "bootstrap", "--recovery-file", recoveryPath}, &out, &out)
+		runtimeIntegrationTrustPlaneErr = runWithIOAsTestOperator(ctx, []string{"platform", "secrets", "bootstrap", "--recovery-file", recoveryPath}, &out, &out)
 	})
 	if runtimeIntegrationTrustPlaneErr != nil {
 		t.Fatalf("prepare BaseHarbor integration trust plane: %v", runtimeIntegrationTrustPlaneErr)
@@ -990,7 +990,7 @@ func createRuntimeIntegrationBootstrapTarget(t *testing.T, ctx context.Context, 
 	if err := os.Unsetenv("BASEHARBOR_TARGET"); err != nil {
 		return err
 	}
-	args := []string{"target", "create", name, "--runtime-provider", runtime, "--access", "local", "--access-provider", "local", "--reference", "local", "--default"}
+	args := []string{"target", "new", name, "--runtime-provider", runtime, "--access", "local", "--access-provider", "local", "--reference", "local", "--default"}
 	if err := runWithIOAsTestOperator(ctx, args, out, out); err != nil {
 		return err
 	}

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +39,7 @@ func TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry(t *testing.
 	// Register this fresh local target as an authenticated operator. The local
 	// runtime authority used by later workload operations does not authorize
 	// target.create, which remains an operator-only management operation.
-	if err := runWithIOAndOperator(ctx, []string{"target", "create", "installation-retry-native", "--runtime-provider", kind, "--access", "local", "--access-provider", "local", "--reference", "local", "--default"}, &out, &out, operator); err != nil {
+	if err := runWithIOAndOperator(ctx, []string{"target", "new", "installation-retry-native", "--runtime-provider", kind, "--access", "local", "--access-provider", "local", "--reference", "local", "--default"}, &out, &out, operator); err != nil {
 		t.Fatal(err)
 	}
 	// A native installation destroy acceptance must first create the real
@@ -66,39 +65,34 @@ func TestInstallationDestroyCurrentChildrenInterruptedVolumeAndRetry(t *testing.
 			t.Fatal(err)
 		}
 	}
-	if err := runWithIOAndOperator(ctx, []string{"app", "init", "--quick", "--json"}, &out, &out, operator); err != nil {
+	if err := runWithIOAndOperator(ctx, []string{"app", "setup", "init", "--quick", "--json"}, &out, &out, operator); err != nil {
 		t.Fatal(err)
 	}
-	// A repository-owned candidate needs explicit, exact-submission consent.
-	// First obtain its published digest without writing deployment state, then
-	// acknowledge that same digest on the second invocation.
-	// Keep provider-impact acknowledgement separate from repository candidate
-	// consent: this first apply must prove that an exact candidate digest is
-	// required before deployment state or runtime is written.
-	resolved, err := resolveApplication(ctx, application.Store{}, nil, "apply")
+	// The canonical entrypoint settles repository inputs before it reports
+	// the current provider plan. Prove it emits an exact source challenge
+	// before performing the separately consented apply.
+	var candidateDigest string
+	err = runBackupFixtureWithConsent(ctx, "apply", func(applyCtx context.Context) error {
+		if digest := candidateConsentOverride(applyCtx); digest != "" {
+			candidateDigest = digest
+			return nil
+		}
+		out.Reset()
+		return runWithIOAndOperator(applyCtx, []string{"app", "up", "--skip-memory-preflight"}, &out, &out, operator)
+	})
+	if err != nil || candidateDigest == "" {
+		t.Fatalf("expected pre-mutation candidate-consent challenge: %v\n%s", err, out.String())
+	}
+	err = runBackupFixtureWithConsent(ctx, "apply", func(applyCtx context.Context) error {
+		args := []string{"app", "up", "--skip-memory-preflight"}
+		if digest := candidateConsentOverride(applyCtx); digest != "" {
+			args = append(args, "--confirm-candidate", digest)
+		}
+		out.Reset()
+		return runWithIOAndOperator(applyCtx, args, &out, &out, operator)
+	})
 	if err != nil {
-		t.Fatal(err)
-	}
-	providerPlan, err := buildResolvedApplicationPlan(ctx, resolved)
-	if err != nil {
-		t.Fatal(err)
-	}
-	applyCtx := ctx
-	if impact := providerPlan.ProviderPlan.Impact; impact != nil {
-		applyCtx = withProviderChangeConsent(ctx, &application.ProviderChangeConsent{PlanID: impact.PlanID, First: true, Second: true})
-	}
-	out.Reset()
-	firstErr := runWithIOAndOperator(applyCtx, []string{"app", "apply", "--skip-memory-preflight"}, &out, &out, operator)
-	if firstErr == nil || !strings.Contains(firstErr.Error(), "candidate submission requires") {
-		t.Fatalf("expected pre-mutation candidate-consent challenge: %v\\n%s", firstErr, out.String())
-	}
-	match := regexp.MustCompile(`confirm-hash\s+([0-9a-f]{64})`).FindStringSubmatch(out.String())
-	if len(match) != 2 {
-		t.Fatalf("candidate challenge did not publish an exact confirmation digest: %s", out.String())
-	}
-	out.Reset()
-	if err := runWithIOAndOperator(applyCtx, []string{"app", "apply", "--skip-memory-preflight", "--confirm-candidate", match[1]}, &out, &out, operator); err != nil {
-		t.Fatalf("consented native fixture apply: %v\\n%s", err, out.String())
+		t.Fatalf("consented native fixture apply: %v\n%s", err, out.String())
 	}
 	r, err := resolveApplication(ctx, application.Store{}, nil, "status")
 	if err != nil {

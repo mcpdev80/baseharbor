@@ -25,7 +25,7 @@ import (
 //   - enable/disable edit the repository manifest services.perses field and then
 //     converge runtime: machine transports (MCP stdio, HTTP/remote) run the
 //     shared apply lifecycle immediately; the direct human CLI defers the
-//     convergence to a later 'baha app apply' and prints the actionable
+//     convergence to a later 'baha app up' and prints the actionable
 //     deferred-apply notice (the repository manifest is the source of truth).
 //   - status reports the Perses surface and the applied alert evaluator's live
 //     rule-health verdict.
@@ -56,7 +56,7 @@ func persesEnableCommand(store application.Store) *cli.Command {
 		Name:    "enable",
 		Summary: "Select the optional Perses management-ui surface",
 		Usage:   "baha app perses enable [NAME] [--json]",
-		Long:    "Selects the optional Perses realization of the observability management-ui surface by setting services.perses in the repository manifest. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app apply' and reports the deferred action. Fail-closed: requires a verified application owner and the observability management-ui surface with managed Prometheus metrics sources.",
+		Long:    "Selects the optional Perses realization of the observability management-ui surface by setting services.perses in the repository manifest. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app up' and reports the deferred action. Fail-closed: requires a verified application owner and the observability management-ui surface with managed Prometheus metrics sources.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return runPersesLifecycleCommand(ctx, store, args, out, errOut, application.PersesLifecycleEnable, true)
 		},
@@ -68,7 +68,7 @@ func persesDisableCommand(store application.Store) *cli.Command {
 		Name:    "disable",
 		Summary: "Deselect the optional Perses management-ui surface",
 		Usage:   "baha app perses disable [NAME] [--json]",
-		Long:    "Deselects the optional Perses realization of the observability management-ui surface by clearing services.perses in the repository manifest. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app apply' and reports the deferred action. The backend observability surface (Prometheus) is preserved. Reports not_configured.",
+		Long:    "Deselects the optional Perses realization of the observability management-ui surface by clearing services.perses in the repository manifest. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app up' and reports the deferred action. The backend observability surface (Prometheus) is preserved. Reports not_configured.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return runPersesLifecycleCommand(ctx, store, args, out, errOut, application.PersesLifecycleDisable, false)
 		},
@@ -111,7 +111,7 @@ func persesRemoveCommand(store application.Store) *cli.Command {
 		Name:    "remove",
 		Summary: "Ownership-safe retirement of the owned Perses surface",
 		Usage:   "baha app perses remove [NAME] [--json]",
-		Long:    "Disables the optional Perses surface and retires only the BaseHarbor-owned Perses runtime resources. Prometheus, Loki, Tempo and foreign data are preserved and never removed. Fail-closed: requires a verified application owner. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app apply' and reports the deferred action. This operation converges the manifest and ownership-safe removal plan.",
+		Long:    "Disables the optional Perses surface and retires only the BaseHarbor-owned Perses runtime resources. Prometheus, Loki, Tempo and foreign data are preserved and never removed. Fail-closed: requires a verified application owner. Machine transports converge runtime through the shared apply lifecycle; the direct human CLI defers it to 'baha app up' and reports the deferred action. This operation converges the manifest and ownership-safe removal plan.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return runPersesLifecycleCommand(ctx, store, args, out, errOut, application.PersesLifecycleRemove, false)
 		},
@@ -132,17 +132,19 @@ type persesLifecycleResult struct {
 	DeferredAction    string `json:"deferred_action,omitempty"`
 }
 
-const persesDeferredApplyNotice = "Converging runtime deferred: run 'baha app apply' to reconcile the changed manifest."
+const persesDeferredApplyNotice = "Converging runtime deferred: run 'baha app up' to reconcile the changed manifest."
 
 type persesStatusResult struct {
 	State   string `json:"state"`
 	Enabled bool   `json:"enabled"`
 	Version string `json:"version"`
-	// BackendWitness names, per observability backend, the manifest-only
-	// three-state witness (configured / not-configured) with its source-id, so
-	// the operator sees which source is declared rather than a blanket
-	// "unavailable". Shared with app_status_result.go (persesBackendSignalWitness
-	// / persesBackendSignalWitnessFromManifest). Never asserts a verified backend.
+	// BackendWitness names, per observability backend, the three-state witness
+	// (not_configured / configured_unverified / verified — the canonical
+	// management-access vocabulary) with its source-id, so the operator sees
+	// which source is declared rather than a blanket "unavailable". Shared with
+	// app_status_result.go (persesBackendSignalWitness
+	// / persesBackendSignalWitnessFromManifest). A "verified" verdict only ever
+	// follows a real, proven backend answer, never a manifest flag.
 	BackendWitness []persesBackendSignalVerdict `json:"backend_witness,omitempty"`
 	// AlertEvaluator carries the Target-scoped live rule-health result,
 	// separately from the backend signal witness.
@@ -150,7 +152,7 @@ type persesStatusResult struct {
 }
 
 // persesDirectCLIApplyDeferred reports whether the shared apply lifecycle after
-// a manifest change is deferred to a later human 'baha app apply'. Only the
+// a manifest change is deferred to a later human 'baha app up'. Only the
 // direct human CLI invocation ("cli") defers; it must print the actionable
 // deferred-apply notice. MCP stdio, HTTP, remote and every other machine
 // transport leave this false and run the shared apply lifecycle immediately,
@@ -230,15 +232,17 @@ func executePersesLifecycle(ctx context.Context, store application.Store, args [
 
 // persesAlertEvaluatorStateNotConfigured is the user-visible state when the
 // Perses alert evaluator is not selected in the manifest, and
-// persesAlertEvaluatorStateUnavailable is the state when it IS selected but
-// the owner-gated real evaluator contract is missing (card 0428-152). These
-// are the only two fail-closed states the consumer may show; a
-// "healthy"/"verified" claim requires the Owner-approved real contract in
-// internal/metrics and can never be produced here.
+// persesAlertEvaluatorStateConfiguredUnverified is the state when it IS
+// selected but the owner-gated real evaluator contract is missing (card
+// 0428-152) or the live probe fails closed. Both are the canonical
+// management-access vocabulary (docs/spec/management-access-v1.md); they are
+// the only two fail-closed states the consumer may show. A "verified" claim
+// requires the Owner-approved real contract in internal/metrics and can never
+// be produced by the fail-closed branches here.
 const (
-	persesAlertEvaluatorStateNotConfigured = "not configured"
-	persesAlertEvaluatorStateUnavailable   = "unavailable"
-	persesAlertEvaluatorObservationName    = "management-ui/perses/alert-evaluator"
+	persesAlertEvaluatorStateNotConfigured        = "not_configured"
+	persesAlertEvaluatorStateConfiguredUnverified = "configured_unverified"
+	persesAlertEvaluatorObservationName           = "management-ui/perses/alert-evaluator"
 )
 
 // persesAlertEvaluatorReachabilityVerified is emitted only when the live
@@ -248,7 +252,7 @@ const persesAlertEvaluatorReachabilityVerified = "verified"
 // persesAlertEvaluatorObservationWithVerifier maps the live evaluator probe to
 // the one status observation shared by CLI and MCP. Missing deployment is not
 // configured; a live healthy rule is verified; every other probe outcome is
-// unavailable with the verifier's concrete fail-closed reason.
+// configured_unverified with the verifier's concrete fail-closed reason.
 func persesAlertEvaluatorObservationWithVerifier(ctx context.Context, m application.Manifest, applied bool, notAppliedReason string, verify func(context.Context, application.Manifest) error) application.StatusCheck {
 	if !applied {
 		if notAppliedReason == "" {
@@ -261,7 +265,7 @@ func persesAlertEvaluatorObservationWithVerifier(ctx context.Context, m applicat
 		}
 	}
 	if err := verify(ctx, m); err != nil {
-		state := persesAlertEvaluatorStateUnavailable
+		state := persesAlertEvaluatorStateConfiguredUnverified
 		if strings.Contains(err.Error(), "Perses is not selected") {
 			state = persesAlertEvaluatorStateNotConfigured
 		}
@@ -322,11 +326,12 @@ func reportPersesSurfaceStatus(ctx context.Context, store application.Store, arg
 		resolved.Manifest.Services.ObservabilityManagementUI, resolved.Manifest.Services.Perses)
 	applied, notAppliedReason := deploymentApplied(resolved)
 	alertEvaluator := persesAlertEvaluatorObservation(ctx, resolved.Manifest, applied, notAppliedReason)
+	witness := metricsprovider.PersesBackendSignalWitnessFromRuntime(ctx, resolved.Manifest)
 	return persesStatusResult{
 		State:          application.PersesLifecycleStatus(resolved.Manifest),
 		Enabled:        application.PersesLifecycleEnabled(resolved.Manifest),
 		Version:        capability.PersesDefaultRelease.Version,
-		BackendWitness: persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, metricsprovider.PersesBackendSignalWitness{}),
+		BackendWitness: persesBackendSignalWitnessFromManifest(resolved.Manifest, resolvedHostSignalStatus, witness),
 		AlertEvaluator: &alertEvaluator,
 	}, nil
 }
@@ -401,11 +406,12 @@ func cliInvocationTransport(ctx context.Context) string {
 }
 
 // renderPersesBackendWitness prints the per-observability-signal three-state
-// backend-witness the card mandates for `perses status` (configured /
-// unreachable / not-configured), each line carrying its source-id. It never
-// asserts a "healthy"/"verified" backend from a manifest flag; a real probe is
-// card 0428-143. The machine `app status` host-containers JSON renders the
-// identical witness through the shared persesBackendSignalWitnessFromManifest
+// backend-witness the card mandates for `perses status` (not_configured /
+// configured_unverified / verified — the canonical management-access
+// vocabulary), each line carrying its source-id. A "verified" verdict only
+// ever follows a real, proven backend answer, never a manifest flag; a real
+// probe is card 0428-143. The machine `app status` host-containers JSON renders
+// the identical witness through the shared persesBackendSignalWitnessFromManifest
 // helper, so the two faces never drift.
 func renderPersesBackendWitness(out io.Writer, witness []persesBackendSignalVerdict) {
 	for _, verdict := range witness {

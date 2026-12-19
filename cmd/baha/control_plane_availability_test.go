@@ -123,7 +123,7 @@ func TestControlPlaneAvailabilitySummaryIsHumanReadable(t *testing.T) {
 			name:      "unsatisfied HA",
 			detail:    "requested=ha resolved=postgresql:3,openbao:3",
 			satisfied: false,
-			want:      "Requested HA topology is not satisfied; run 'baha doctor' for details.",
+			want:      "Requested HA topology is not satisfied; run 'baha platform local doctor' for details.",
 		},
 	}
 	for _, tt := range tests {

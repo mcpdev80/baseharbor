@@ -34,13 +34,36 @@ class RuntimeWorkflowRoutingTests(unittest.TestCase):
                       if not any(label in block for label in (
                           "Download prior gate evidence", "Validate prior gate evidence",
                           "Report previously qualified", "Upload passed gate evidence",
-                          "Upload propagated gate evidence", "Create passed gate evidence"))]
+                          "Upload propagated gate evidence", "Create passed gate evidence",
+                          "Require candidate gate execution"))]
         for index, block in enumerate(executable):
             with self.subTest(step=index):
                 # Multiline conditions still begin with the same safe predicate.
                 self.assertRegex(block, r"(?m)^      if: inputs.reuse_from == ''(?: && .+)?$")
                 self.assertEqual(1, len(re.findall(r"(?m)^      if:", block)),
                                  "duplicate YAML if key in runtime step")
+
+    def test_formal_reuse_does_not_request_a_current_candidate_artifact(self):
+        workflow = (WORKFLOW.parent / "pre-release.yml").read_text()
+        start = workflow.index("  static_gates:\n")
+        end = workflow.index("  runtime_heavy_gates:\n", start)
+        atomic_checks = workflow[start:end]
+        for artifact, count in (("pre-release-source-candidate", 1),
+                                ("pre-release-runtime-candidate", 4)):
+            assignment = (
+                "      candidate_artifact: ${{ (!matrix.evidence_reuse || matrix.reuse_from == '')"
+                f" && '{artifact}' || '' }}}}\n"
+            )
+            self.assertEqual(count, atomic_checks.count(assignment))
+
+    def test_candidate_execution_verifier_rejects_reuse_and_missing_results(self):
+        text = WORKFLOW.read_text()
+        block = text.split('    - name: Require candidate gate execution\n', 1)[1].split('\n    - ', 1)[0]
+        self.assertIn("if: always() && inputs.candidate_artifact != ''", block)
+        self.assertIn('test -z "$REUSED_RUN"', block)
+        for gate_class in ('static', 'runtime', 'integration'):
+            self.assertIn(f'{gate_class}) test "${gate_class.upper()}_GATE_OUTCOME" = success', block)
+        self.assertIn('*) exit 1 ;;', block)
 
 
 if __name__ == "__main__":

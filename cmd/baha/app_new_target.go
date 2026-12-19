@@ -27,7 +27,7 @@ func resolveNewApplicationRoot(name, parent string) (string, error) {
 		}
 		info, err := os.Stat(parent)
 		if errors.Is(err, os.ErrNotExist) {
-			return "", usageError("application parent directory does not exist: "+parent, "Create the parent directory explicitly and re-run 'baha app new --directory PATH'.")
+			return "", usageError("application parent directory does not exist: "+parent, "Create the parent directory explicitly and re-run 'baha app setup new --directory PATH'.")
 		}
 		if err != nil {
 			return "", fmt.Errorf("inspect application parent directory %s: %w", parent, err)

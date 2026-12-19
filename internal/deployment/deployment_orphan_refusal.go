@@ -11,7 +11,7 @@ import "errors"
 // later operation reaches them. The detach is refused instead, naming the
 // records, so the operator can restore the authoritative Core installation owner
 // of the Target (and the source repository/manifest that owns each record) and
-// run `baha app destroy` normally against the still-attached records. If those
+// run `baha app setup destroy` normally against the still-attached records. If those
 // prerequisites cannot be restored, there is no supported cleanup command and
 // the records must remain attached for manual operator recovery. This is a
 // visible, actionable refusal — never a silent removal — and it keeps the

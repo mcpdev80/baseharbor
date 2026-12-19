@@ -103,7 +103,7 @@ workload:
 	}
 
 	var out bytes.Buffer
-	if err := runRepositoryFixtureApply(ctx, []string{"--verbose", "app", "apply"}, &out); err != nil {
+	if err := runRepositoryFixtureApply(ctx, []string{"--verbose", "app", "up"}, &out); err != nil {
 		t.Fatalf("apply repository workload: %v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "workload") {
@@ -244,7 +244,7 @@ networks:
 	}
 
 	var out bytes.Buffer
-	if err := runRepositoryFixtureApply(ctx, []string{"app", "apply"}, &out); err != nil {
+	if err := runRepositoryFixtureApply(ctx, []string{"app", "up"}, &out); err != nil {
 		t.Fatalf("apply workload-only application: %v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "workload") {
@@ -357,7 +357,7 @@ networks:
 	}
 	out.Reset()
 	if err := runWithIOAsTestOperator(journeyCtx, []string{
-		"app", "init", "vectordb-explicit-ci",
+		"app", "setup", "init", "vectordb-explicit-ci",
 		"--workload-source", "compose:compose.yaml",
 		"--workload-component", "vector_db",
 	}, &out, &out); err != nil {
@@ -392,7 +392,7 @@ networks:
 	}
 	out.Reset()
 	if err := runWithIOAsTestOperator(journeyCtx, []string{
-		"app", "init", "vectordb-journey-ci",
+		"app", "setup", "init", "vectordb-journey-ci",
 		"--workload-source", "compose:compose.yaml",
 	}, &out, &out); err != nil {
 		t.Fatalf("init detected vector_db workload application: %v\n%s", err, out.String())
@@ -422,7 +422,7 @@ networks:
 
 	// Real apply/probe/teardown path on exactly the raw-key service.
 	out.Reset()
-	if err := runRepositoryFixtureApply(journeyCtx, []string{"app", "apply"}, &out); err != nil {
+	if err := runRepositoryFixtureApply(journeyCtx, []string{"app", "up"}, &out); err != nil {
 		t.Fatalf("apply vector_db journey application: %v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "workload") {
@@ -553,7 +553,7 @@ networks:
 	}
 
 	var out bytes.Buffer
-	if err := runRepositoryFixtureApply(ctx, []string{"app", "apply"}, &out); err != nil {
+	if err := runRepositoryFixtureApply(ctx, []string{"app", "up"}, &out); err != nil {
 		t.Fatalf("apply pinned-workload application: %v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "workload") {
@@ -608,7 +608,7 @@ networks:
 		t.Fatalf("up pinned-workload application: %v\n%s", err, out.String())
 	}
 
-	// Acceptance 0427-128: the pinned workload must reach baha app backup
+	// Acceptance 0427-128: the pinned workload must reach baha app data backup
 	// READY→written-archive. backup uses a password-file gate, not an interactive
 	// impact confirmation, but the runtime must already be applied and verified.
 	out.Reset()
@@ -618,7 +618,7 @@ networks:
 		t.Fatalf("create isolated native CI backup password: %v", err)
 	}
 	backupFile := filepath.Join(backupDir, "pinned.bhbackup")
-	backupCmd := []string{"app", "backup", "--password-file", passwordFile, "--output", backupFile}
+	backupCmd := []string{"app", "data", "backup", "--password-file", passwordFile, "--output", backupFile}
 	if err := runWithIOAsTestOperator(ctx, backupCmd, &out, &out); err != nil {
 		t.Fatalf("backup pinned-workload application: %v\n%s", err, out.String())
 	}
@@ -746,7 +746,7 @@ workload:
 	}
 
 	var out bytes.Buffer
-	if err := runRepositoryFixtureApply(ctx, []string{"--verbose", "app", "apply"}, &out); err != nil {
+	if err := runRepositoryFixtureApply(ctx, []string{"--verbose", "app", "up"}, &out); err != nil {
 		t.Fatalf("initial build apply: %v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "rebuilt app") {

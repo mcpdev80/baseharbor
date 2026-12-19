@@ -7,12 +7,35 @@ import pathlib
 import re
 
 
+def failure_candidate_lines(log):
+    transcript = []
+    waiting_for_result = False
+    for line in log.splitlines():
+        if not transcript and not re.match(r"^test_\w+ \([^()]+\) \.\.\.", line):
+            yield line
+            continue
+        transcript.append(line)
+        if waiting_for_result and line.strip():
+            if not re.fullmatch(r"OK(?: \([^()]+\))?", line):
+                yield from transcript
+            transcript.clear()
+            waiting_for_result = False
+        elif re.fullmatch(r"Ran \d+ tests? in \d+(?:\.\d+)?s", line):
+            waiting_for_result = True
+    yield from transcript
+
+
 def summarize(log):
     findings = []
-    for line in log.splitlines():
+    for line in failure_candidate_lines(log):
         if "[runtime-reset]" in line or "[acceptance] cleanup:" in line:
             continue
-        if not re.search(r"--- FAIL:|\bFAILED\b|\bFAIL\s|Error:|AssertionError|preflight failed|timed out|panic:|\b[\w./-]+_test\.go:\d+:", line):
+        if not re.search(
+            r"--- FAIL:|\bFAILED\b|\bFAIL\s|Error:|AssertionError|preflight failed|timed out|panic:"
+            r"|\b[\w./-]+_test\.go:\d+:|^demo-[a-z0-9-]+\s+ERROR\b"
+            r"|^Managed Demo operator setup failed during [a-z0-9-]+$",
+            line,
+        ):
             continue
         line = re.sub(r"[a-z][a-z0-9+.-]*://[^\s/@]+@", "<scheme>://<redacted>@", line, flags=re.I)
         line = re.sub(r'''(?i)((?:password|secret|token|authorization|access[_-]?key|private[_-]?key)[\w-]*["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)''', r"\1<redacted>", line)

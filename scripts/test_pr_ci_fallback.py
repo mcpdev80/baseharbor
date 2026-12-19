@@ -25,6 +25,9 @@ final_spec = importlib.util.spec_from_file_location(
     'required_final', ROOT / 'pr-required-final.py')
 required_final = importlib.util.module_from_spec(final_spec)
 final_spec.loader.exec_module(required_final)
+native_spec = importlib.util.spec_from_file_location('native_plan', ROOT / 'pr-native-gate-plan.py')
+native_plan = importlib.util.module_from_spec(native_spec)
+native_spec.loader.exec_module(native_plan)
 
 
 def changes(path):
@@ -153,6 +156,59 @@ class ConservativeFallbackTests(unittest.TestCase):
                                       candidate_coverage=candidate_catalog)
         self.assertEqual('resolved', result['coverage_status'], result)
         self.assertEqual(['atomic/docker/data-capabilities'], result['selected_gates'])
+
+    def test_spilo_cutover_keeps_trusted_area_and_native_obligations(self):
+        source = 'internal/coreupdate/ha_spilo_compose.go'
+        source_id = 'source.internal_coreupdate_ha_spilo_compose_go'
+        other_source = 'cmd/baha/application_provider_authorization.go'
+        product_diff = changes(source)
+        product_diff['changes'].extend(changes(other_source)['changes'])
+        paths = [source, other_source]
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+
+        omitted = copy.deepcopy(trusted)
+        omitted['components'] = [row for row in omitted['components'] if row['path'] != source]
+        for check in omitted['native_checks']:
+            check['source_components'] = [item for item in check['source_components']
+                                          if item != source_id]
+        narrowed = copy.deepcopy(trusted)
+        component = next(row for row in narrowed['components'] if row['path'] == source)
+        component['surfaces'] = ['source.gate.atomic.docker.data.capabilities']
+        component['runtime_specific'] = False
+        for check in narrowed['native_checks']:
+            if check['runtime'] == 'podman':
+                check['source_components'] = [item for item in check['source_components']
+                                              if item != source_id]
+
+        expected_area = [
+            'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+            'integration/docker/coreless-lifecycle', 'integration/podman/coreless-lifecycle',
+        ]
+        expected_native = [
+            f'native/{runtime}/{name}'
+            for runtime in ('docker', 'podman')
+            for name in ('core-ha-cutover-rollback', 'coreless-lifecycle', 'environment-destroy')
+        ]
+        for name, candidate in [('complete', trusted), ('omitted', omitted), ('narrowed', narrowed)]:
+            with self.subTest(candidate=name):
+                result = planner.plan(product_diff, CATALOG, GATE_MAPPING,
+                                      candidate_coverage=candidate)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual(expected_area, result['selected_gates'])
+                matrix = native_plan.plan_native_impact(paths, trusted, CATALOG, candidate)
+                self.assertEqual(expected_native, [row['id'] for row in matrix['include']])
+
+        workflow = yaml.safe_load((ROOT.parent / '.github/workflows/ci.yml').read_text())
+        final = next(step['run'] for step in workflow['jobs']['pr_selected_final']['steps']
+                     if step.get('name') == 'Require selected native acceptance before merge')
+        for selection, jobs, accepted in (
+                ('success', 'success', True), ('success', '', False),
+                ('success', 'skipped', False), ('success', 'failure', False),
+                ('failure', 'success', False)):
+            with self.subTest(selection=selection, jobs=jobs):
+                env = dict(os.environ, NATIVE_SELECTION=selection,
+                           NATIVE_REQUIRED=str(bool(matrix['include'])).lower(), NATIVE_RESULT=jobs)
+                self.assertEqual(accepted, subprocess.run(['bash', '-c', final], env=env).returncode == 0)
 
     def test_unknown_product_is_rejected_not_falled_back(self):
         # Fail-loud guard (card 0428-242): a changed source with no declared
@@ -381,6 +437,68 @@ class ConservativeFallbackTests(unittest.TestCase):
                       str(ci['jobs']['pr_native_selected']['steps']))
         self.assertIn('pr_native_selected', ci['jobs']['pr_selected_final']['needs'])
         self.assertIn('source_format', ci['jobs']['pr_selected_final']['needs'])
+
+
+class ApprovedSamePRAdvisoryContract(unittest.TestCase):
+    def test_exact_native_minima_are_replayed_from_committed_snapshots(self):
+        source = 'internal/application/provider_preferences.go'
+        surfaces = ['source.gate.integration.docker.coreless.lifecycle',
+                    'source.gate.integration.podman.coreless.lifecycle']
+        with tempfile.TemporaryDirectory() as tmp:
+            repository = Path(tmp)
+            scripts = repository / 'scripts'
+            scripts.mkdir()
+            minima = scripts / 'pr-native-source-minima.json'
+            schema = json.loads((ROOT / minima.name).read_text())['schema']
+
+            def git(*args):
+                return subprocess.check_output(
+                    ['git', '-C', tmp, '-c', 'user.name=CI Test',
+                     '-c', 'user.email=ci@example.invalid', *args], text=True).strip()
+
+            def commit_minima(entries):
+                minima.write_text(json.dumps({'schema': schema, 'minima': entries}))
+                git('add', str(minima))
+                git('commit', '-qm', 'Native minima fixture')
+                return git('rev-parse', 'HEAD')
+
+            git('init', '-q')
+            base = commit_minima([])
+            head = commit_minima([{'path': source, 'surfaces': surfaces}])
+            identities = {'target_base_sha': base, 'head_sha': head, 'integration_sha': head}
+            diff = {**identities, 'changes': [{'path': source, 'status': 'modified'}]}
+            plan = {**identities, 'schema': 'baseharbor.pr-gate-plan/v1',
+                    'coverage_status': 'resolved'}
+            path = repository / 'pr-plan.json'
+
+            with patch.dict(os.environ, {'BASE_SHA': base, 'HEAD_SHA': head,
+                                         'INTEGRATION_SHA': head}):
+                path.write_text(json.dumps({**plan, 'approved_native_minima_additions':
+                                            {source: surfaces}}))
+                minima.write_text('The uncommitted file must not affect the result.')
+                self.assertEqual(({}, {source: surfaces}),
+                                 planner.advisory_native_minima(path, diff, {}, repository))
+                path.write_text(json.dumps(plan))
+                with self.assertRaisesRegex(ValueError, 'lacks exact trusted native minima'):
+                    planner.advisory_native_minima(path, diff, {}, repository)
+                path.write_text(json.dumps({**plan, 'approved_native_minima_additions':
+                                            {source: surfaces[:1]}}))
+                with self.assertRaisesRegex(ValueError, 'differ from trusted PR plan'):
+                    planner.advisory_native_minima(path, diff, {}, repository)
+
+    def test_advisory_rejects_divergent_trusted_head_before_reading_sources(self):
+        fields = {'target_base_sha': 'a' * 40, 'head_sha': 'b' * 40,
+                  'integration_sha': 'c' * 40}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'pr-plan.json'
+            path.write_text(json.dumps({**fields, 'head_sha': 'd' * 40,
+                                        'schema': 'baseharbor.pr-gate-plan/v1',
+                                        'coverage_status': 'resolved'}))
+            with self.assertRaisesRegex(ValueError, 'trusted identity mismatch: head_sha'):
+                with patch.dict(os.environ, {'BASE_SHA': fields['target_base_sha'],
+                                             'HEAD_SHA': fields['head_sha'],
+                                             'INTEGRATION_SHA': fields['integration_sha']}):
+                    planner.advisory_native_minima(path, fields, {})
 
 
 if __name__ == '__main__':

@@ -76,6 +76,9 @@ def main(argv=None):
                        if name not in {'GITHUB_OUTPUT', 'GITHUB_ENV', 'GITHUB_PATH',
                                        'GITHUB_STEP_SUMMARY', 'GITHUB_STATE', 'GH_TOKEN', 'GITHUB_TOKEN'}
                        and not name.startswith('ACTIONS_')}
+        environment.pop('BASEHARBOR_ADVISORY_TRUSTED_PLAN', None)
+        if base_plan.get('approved_native_minima_additions'):
+            environment['BASEHARBOR_ADVISORY_TRUSTED_PLAN'] = str(args.base_plan.resolve())
         environment.update({
             'BASE_SHA': base_plan['target_base_sha'],
             'HEAD_SHA': base_plan['head_sha'],
@@ -136,7 +139,8 @@ def main(argv=None):
         selected = dispatch.required_gates(
             base_manifest, candidate_manifest, changed, gates,
             base_sha=base_plan.get("target_base_sha", ""),
-            base_selected=base_gates)
+            base_selected=base_gates, root=root,
+            integration_sha=base_plan.get("integration_sha", ""))
         workflow_jobs = sorted({check['target'] for gate in selected for check in gate['checks']
                                 if check['kind'] == 'workflow_job'})
         args.workflow_jobs.write_text(json.dumps(workflow_jobs))

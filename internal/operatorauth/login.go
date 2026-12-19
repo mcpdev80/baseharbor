@@ -13,7 +13,9 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -29,8 +31,7 @@ type Interactive struct {
 }
 
 // callbackResult carries either a successful authorization code or an error
-// from the OIDC loopback callback. It is package-scoped so the headless
-// --auth-code-file path can reuse the same result channel.
+// from the OIDC loopback callback.
 type callbackResult struct {
 	code string
 	err  error
@@ -52,7 +53,14 @@ func interactiveFromContext(ctx context.Context) (Interactive, bool) {
 }
 
 func Login(ctx context.Context, target, environment string, cfg Config, out io.Writer, opts TrustOptions) (*identity.Principal, error) {
-	dialerClient, err := discoveryClient(ctx, cfg, opts)
+	return LoginWithVerifiedSetup(ctx, target, environment, cfg, out, opts, nil)
+}
+
+// LoginWithVerifiedSetup runs first-owner setup after verifying the initial
+// token and before persisting a session. Setup may request a freshly signed ID
+// token after updating membership claims. The refresh token stays in memory.
+func LoginWithVerifiedSetup(ctx context.Context, target, environment string, cfg Config, out io.Writer, opts TrustOptions, setup func(context.Context, *identity.Principal) (string, error)) (*identity.Principal, error) {
+	dialerClient, err := discoveryClient(ctx, target, cfg, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -96,6 +104,12 @@ func Login(ctx context.Context, target, environment string, cfg Config, out io.W
 	)
 
 	resultCh := make(chan callbackResult, 1)
+	reportCallback := func(result callbackResult) {
+		select {
+		case resultCh <- result:
+		default:
+		}
+	}
 	server := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -105,41 +119,37 @@ func Login(ctx context.Context, target, environment string, cfg Config, out io.W
 			}
 			if r.URL.Query().Get("state") != state {
 				http.Error(w, "Invalid OIDC state.", http.StatusBadRequest)
-				resultCh <- callbackResult{err: errors.New("OIDC callback state mismatch")}
+				reportCallback(callbackResult{err: errors.New("OIDC callback state mismatch")})
 				return
 			}
 			if providerErr := strings.TrimSpace(r.URL.Query().Get("error")); providerErr != "" {
 				http.Error(w, "OIDC login failed.", http.StatusBadRequest)
-				resultCh <- callbackResult{err: fmt.Errorf("OIDC provider returned %s", providerErr)}
+				reportCallback(callbackResult{err: errors.New("OIDC provider rejected the login")})
 				return
 			}
 			code := strings.TrimSpace(r.URL.Query().Get("code"))
 			if code == "" {
 				http.Error(w, "OIDC authorization code missing.", http.StatusBadRequest)
-				resultCh <- callbackResult{err: errors.New("OIDC authorization code missing")}
+				reportCallback(callbackResult{err: errors.New("OIDC authorization code missing")})
 				return
 			}
 			_, _ = io.WriteString(w, "BaseHarbor login successful. You can close this window.")
-			resultCh <- callbackResult{code: code}
+			reportCallback(callbackResult{code: code})
 		}),
 	}
 	go func() {
 		_ = server.Serve(listener)
 	}()
-	defer server.Shutdown(context.Background())
-
-	// A non-browser session supplies the returned authorization code via a
-	// file (see --auth-code-file / BASEHARBOR_OPERATOR_OIDC_AUTH_CODE_FILE).
-	// The loopback server still exists so the state token is reserved, but the
-	// code is read from the file instead of the OS browser.
-	if opts.AuthCodeFile != "" {
-		code, err := readAuthCodeFile(strings.TrimSpace(opts.AuthCodeFile))
-		if err != nil {
-			return nil, err
+	defer func() {
+		shutdown, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			_ = server.Close()
 		}
-		if callback, ok := matchAuthCode(code, state); ok {
-			resultCh <- callback
-		}
+	}()
+	codeFile := strings.TrimSpace(opts.AuthCodeFile)
+	if codeFile == "" {
+		codeFile = strings.TrimSpace(os.Getenv(envAuthCodeFile))
 	}
 
 	if out != nil {
@@ -148,23 +158,23 @@ func Login(ctx context.Context, target, environment string, cfg Config, out io.W
 			fmt.Fprintf(out, "Loopback callback bound to: %s\n", redirectURI)
 		}
 	}
-	if !suppressBrowser(opts.NoBrowser) {
+	if codeFile == "" && !suppressBrowser(opts.NoBrowser) {
 		_ = openBrowser(authURL)
 	}
 
-	var callback callbackResult
-	select {
-	case callback = <-resultCh:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if callback.err != nil {
-		return nil, callback.err
+	callbackCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	code, err := waitForOperatorAuthorization(callbackCtx, resultCh, codeFile, redirectURI, state)
+	if err != nil {
+		return nil, err
 	}
 
-	token, err := oauthCfg.Exchange(ctx, callback.code, oauth2.VerifierOption(verifier))
+	token, err := oauthCfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return nil, fmt.Errorf("exchange operator OIDC authorization code: %w", err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("exchange operator OIDC authorization code failed; start a new operator login and use its authorization URL")
 	}
 	rawIDToken, ok := token.Extra("id_token").(string)
 	if !ok || strings.TrimSpace(rawIDToken) == "" {
@@ -178,6 +188,23 @@ func Login(ctx context.Context, target, environment string, cfg Config, out io.W
 	principal, err := oidcVerifier.Verify(ctx, rawIDToken)
 	if err != nil {
 		return nil, err
+	}
+
+	if setup != nil {
+		requiredClaim, err := setup(ctx, principal)
+		if err != nil {
+			return nil, err
+		}
+		if requiredClaim != "" && !slices.Contains(principal.ClaimSets(), requiredClaim) {
+			nextToken, nextIDToken, nextPrincipal, err := refreshVerifiedLogin(ctx, oauthCfg, oidcVerifier, token, principal)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.Contains(nextPrincipal.ClaimSets(), requiredClaim) {
+				return nil, errors.New("refreshed managed operator token does not carry the required tenant role")
+			}
+			token, rawIDToken, principal = nextToken, nextIDToken, nextPrincipal
+		}
 	}
 
 	expiry := token.Expiry
@@ -197,6 +224,22 @@ func Login(ctx context.Context, target, environment string, cfg Config, out io.W
 		return nil, err
 	}
 	return principal, nil
+}
+
+func refreshVerifiedLogin(ctx context.Context, config oauth2.Config, verifier *auth.OIDCVerifier, token *oauth2.Token, principal *identity.Principal) (*oauth2.Token, string, *identity.Principal, error) {
+	if strings.TrimSpace(token.RefreshToken) == "" {
+		return nil, "", nil, errors.New("managed operator setup did not receive a refresh token")
+	}
+	refreshed, err := config.TokenSource(ctx, &oauth2.Token{RefreshToken: token.RefreshToken}).Token()
+	if err != nil {
+		return nil, "", nil, errors.New("could not refresh the managed operator session after tenant setup")
+	}
+	raw, _ := refreshed.Extra("id_token").(string)
+	verified, err := verifier.Verify(ctx, raw)
+	if err != nil || verified == nil || verified.Issuer != principal.Issuer || verified.Subject != principal.Subject {
+		return nil, "", nil, errors.New("refreshed managed operator token did not verify as the same identity")
+	}
+	return refreshed, raw, verified, nil
 }
 
 func Ensure(ctx context.Context, target, environment string, cfg Config) (context.Context, error) {
@@ -256,31 +299,79 @@ func noBrowserFromEnv() bool {
 	}
 }
 
-func readAuthCodeFile(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read operator OIDC authorization code file %s: %w", path, err)
+func waitForOperatorAuthorization(ctx context.Context, callbacks <-chan callbackResult, codeFile, redirectURI, state string) (string, error) {
+	var ticks <-chan time.Time
+	if codeFile != "" {
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		ticks = ticker.C
 	}
-	code := strings.TrimSpace(string(data))
-	if code == "" {
-		return "", errors.New("operator OIDC authorization code file is empty")
+	for {
+		select {
+		case callback := <-callbacks:
+			return callback.code, callback.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-ticks:
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			value, err := readAuthCodeFile(codeFile)
+			if err != nil {
+				return "", err
+			}
+			if value != "" {
+				return parseAuthCode(value, redirectURI, state)
+			}
+		}
 	}
-	return code, nil
 }
 
-// matchAuthCode validates a supplied authorization code against the expected
-// state and returns a ready callback result. A mismatch fails closed instead
-// of exchanging a foreign code.
-func matchAuthCode(code, state string) (callbackResult, bool) {
-	if code == "" {
-		return callbackResult{}, false
+func readAuthCodeFile(path string) (string, error) {
+	const limit = 16 * 1024
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
 	}
-	if state != "" && code == state {
-		// A code equal to the state value is never a real authorization
-		// code; reject it rather than exchanging it.
-		return callbackResult{err: errors.New("OIDC authorization code is invalid")}, false
+	if err != nil {
+		return "", fmt.Errorf("open operator OIDC authorization code file: %w", err)
 	}
-	return callbackResult{code: code}, true
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", fmt.Errorf("inspect operator OIDC authorization code file: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("operator OIDC authorization code file must be a private regular file (mode 0600)")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return "", fmt.Errorf("read operator OIDC authorization code file: %w", err)
+	}
+	if len(data) > limit {
+		return "", errors.New("operator OIDC authorization code file is too large")
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+func parseAuthCode(value, redirectURI, state string) (string, error) {
+	if strings.Contains(value, "://") {
+		callback, err := url.Parse(value)
+		if err != nil || callback.User != nil || callback.Fragment != "" {
+			return "", errors.New("invalid operator OIDC callback URL")
+		}
+		query, err := url.ParseQuery(callback.RawQuery)
+		callback.RawQuery, callback.ForceQuery = "", false
+		if err != nil || callback.String() != redirectURI || len(query["state"]) != 1 || query.Get("state") != state ||
+			len(query["code"]) != 1 || query.Has("error") {
+			return "", errors.New("operator OIDC callback does not match the live login")
+		}
+		value = query.Get("code")
+	}
+	if value == "" || value == state || strings.ContainsAny(value, " \t\r\n") {
+		return "", errors.New("OIDC authorization code is invalid")
+	}
+	return value, nil
 }
 
 func randomState() (string, error) {

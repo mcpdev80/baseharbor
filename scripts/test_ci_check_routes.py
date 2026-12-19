@@ -138,7 +138,7 @@ class CheckRoutingTests(unittest.TestCase):
 
         native_script = (ROOT / 'scripts/ci-native-pr-gate.sh').read_text()
         self.assertRegex(native_script,
-                         r'native/docker/perses-runtime-smoke\)\s+export BASEHARBOR_PERSES_RUNTIME_SMOKE=1\s+run_exact_test TestPersesRuntimeSmokeDockerIsolated 5m ./internal/application')
+                         r'native/docker/perses-runtime-smoke\)\s+export BASEHARBOR_PERSES_RUNTIME_SMOKE=1\s+run_exact_test TestPersesRuntimeSmokeDockerIsolated 5m ./internal/application\s+run_exact_test TestPersesDashboardImportDockerIsolated 5m ./internal/metrics')
 
     def test_docker_dispatch_uses_selected_ref_and_receipt_check_only_runs_after_tests(self):
         workflow = (ROOT / '.github/workflows/docker-runtime-acceptance.yml').read_text()
@@ -337,14 +337,13 @@ class CheckRoutingTests(unittest.TestCase):
         self.assertIn('=== RUN', script)
         self.assertIn('--- PASS:', script)
 
-    def test_pr_selected_gates_have_native_or_contract_jobs(self):
+    def test_selected_gates_have_pr_executors_or_an_explicit_release_route(self):
         source = ast.parse((ROOT / 'scripts/pr-gate-plan.py').read_text())
         gates = {node.value for node in ast.walk(source)
                  if isinstance(node, ast.Constant) and isinstance(node.value, str)
                  and re.fullmatch(r'(?:atomic|integration)/(?:docker|podman|static)/[\w-]+', node.value)}
         inventory = json.loads((ROOT / 'scripts/release-requirements.json').read_text())
         selection = load('pr-selected-runtime-matrix').select({'selected_gates': sorted(gates)}, inventory)
-        self.assertEqual([], selection['unsupported'])
         runtime = yaml.safe_load((ROOT / '.github/workflows/pre-release-runtime-suite.yml').read_text())
         step = next(step for step in runtime['jobs']['gate']['steps'] if step.get('id') == 'runtime_gate')
         self.assertEqual('${{ github.event.pull_request.head.sha }}', step['env']['PR_HEAD_SHA'])
@@ -353,12 +352,22 @@ class CheckRoutingTests(unittest.TestCase):
                 'unresolved_coverage': [], 'selected_gates': sorted(gates),
                 'required_validation_checks': [{'id': 'documentation-audit'}],
                 'required_consumer_dependencies': ['core', 'demo']}
+        staged = load('pr-stage-boundary').stage(plan)
+        self.assertEqual(set(), set(selection['unsupported']) - set(staged['deferred_integration_gates']))
+        self.assertEqual(gates, set(staged['selected_gates']) | set(staged['deferred_integration_gates']))
         final = load('pr-required-final')
         needs = {name: {'result': 'success'} for name in self.ci['jobs']['pr_selected_final']['needs']}
-        self.assertEqual([], final.verify(plan, needs))
-        for name in ('pr_runtime_selected', 'pr_public_contracts'):
-            with self.subTest(job=name):
-                self.assertTrue(final.verify(plan, {**needs, name: {'result': 'skipped'}}))
+        self.assertEqual([], final.verify(staged, needs))
+        self.assertTrue(final.verify(staged, {**needs, 'pr_runtime_selected': {'result': 'skipped'}}))
+        public_contracts = 'integration/static/public-contracts'
+        self.assertIn(public_contracts, staged['deferred_integration_gates'])
+        public_step = next(step for step in self.ci['jobs']['pr_selected_final']['steps']
+                           if step.get('name') == 'Require selected public contract checks')
+        for result, returncode in (('success', 0), ('skipped', 1)):
+            with self.subTest(public_contracts_result=result):
+                executed = subprocess.run(['bash', '-c', public_step['run']],
+                                          env=dict(os.environ, PUBLIC_REQUIRED='true', PUBLIC_RESULT=result))
+                self.assertEqual(returncode, executed.returncode)
 
     def test_complete_release_catalog_has_executor_and_consumer_classification(self):
         inventory = json.loads((ROOT / 'scripts/release-requirements.json').read_text())

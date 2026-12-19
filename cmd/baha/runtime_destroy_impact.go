@@ -14,6 +14,14 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 )
 
+// destroyPermanentDataLossWarning is the single permanent data-loss warning
+// shared by every destructive destroy preview. Both the installation-wide
+// destroy --all preview and the selected-Core control-plane destroy
+// --delete-data preview surface this exact wording to operators and to JSON/MCP
+// consumers through their effect text. The selected-Core preview without
+// --delete-data selects no volume deletion and therefore omits this warning.
+const destroyPermanentDataLossWarning = "Permanently deleted owned volume contents are permanently lost; retained credentials, keys and recovery owners cannot restore or recreate them."
+
 // Destruction uses the existing impact-scope authority. This projection is
 // deliberately incomplete until actual provider/consumer transitions are wired;
 // it cannot report delivery, authentication or renewal continuity.
@@ -157,7 +165,11 @@ func buildRuntimeDestroyImpact(ctx context.Context, plans []targetDestroyInvento
 			return p, runtimeMutationOwnerError()
 		}
 	}
-	p.Effects = []application.OperationalConsequence{{Aspect: "permanent-destruction", Before: "Existing owned resources, registered consumers and retained protected state.", After: "Permanently delete the displayed owned resources and selected local runtime state; --all also selects application deployments and installation configuration. Displayed OpenBao recovery files, source repositories and external application-owned data are preserved. No working secret delivery, login, leases, certificates, renewal or consumer reconfiguration is guaranteed.", Evidence: "existing native ownership inventory; complete consumer transitions remain unverified"}}
+	effectAfter := "Permanently delete the displayed owned resources and selected local runtime state. Displayed OpenBao recovery files, source repositories and external application-owned data are preserved. No working secret delivery, login, leases, certificates, renewal or consumer reconfiguration is guaranteed."
+	if all {
+		effectAfter += " The installation scope also selects application deployments and installation configuration. " + destroyPermanentDataLossWarning
+	}
+	p.Effects = []application.OperationalConsequence{{Aspect: "permanent-destruction", Before: "Existing owned resources, registered consumers and retained protected state.", After: effectAfter, Evidence: "existing native ownership inventory; complete consumer transitions remain unverified"}}
 	p.Scope, err = application.ComposeProviderImpactScope(application.ProviderScopeOwner{Owner: operation, Reference: config, Subject: operation, Destructive: true, Revision: runtimeDestroyImpactRevision(p, owners, destroyImpactTargets(plans))}, nil, false)
 	return p, err
 }

@@ -138,16 +138,33 @@ class CoverageCatalogTests(unittest.TestCase):
     def test_perses_runtime_smoke_selects_only_its_docker_native_check(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         paths = ("internal/application/perses_runtime.go",
-                 "internal/application/perses_runtime_test.go")
+                 "internal/application/perses_runtime_test.go",
+                 "internal/metrics/perses_dashboard_provision_native_test.go")
         for path in paths:
             with self.subTest(path=path):
                 selected = coverage_module.resolve_native_checks([path], current)
                 self.assertEqual(["native/docker/perses-runtime-smoke"], selected)
                 component = next(row for row in current["components"] if row["path"] == path)
-                self.assertEqual(["TestPersesRuntimeSmokeDockerIsolated"],
+                expected_test = ("TestPersesDashboardImportDockerIsolated" if path.endswith("native_test.go")
+                                 else "TestPersesRuntimeSmokeDockerIsolated")
+                self.assertEqual([expected_test],
                                  component["required_test_names"])
         self.assertEqual([], coverage_module.resolve_native_checks(
             ["internal/application/manifest.go"], current))
+
+    def test_perses_dashboard_producer_selects_runtime_import_gate(self):
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        for path in ("internal/application/runtime_postgres.go",
+                     "internal/metrics/perses_dashboard_provision.go",
+                     "internal/metrics/perses_dashboard_provision_test.go",
+                     "internal/metrics/perses_dashboard_provision_native_test.go"):
+            with self.subTest(path=path):
+                self.assertEqual(["native/docker/perses-runtime-smoke"],
+                                 coverage_module.resolve_native_checks([path], current))
+        component = next(row for row in current["components"]
+                         if row["path"] == "internal/metrics/perses_dashboard_provision_native_test.go")
+        self.assertEqual(["TestPersesDashboardImportDockerIsolated"],
+                         component["required_test_names"])
 
     def test_application_observability_source_and_test_select_both_gates(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
@@ -267,6 +284,77 @@ class CoverageCatalogTests(unittest.TestCase):
         self.assertTrue(component["runtime_specific"])
         self.assertEqual(["TestEnvironmentDestroyNativeLifecycle"],
                          component["required_test_names"])
+
+    def test_environment_destroy_sources_resolve_both_coreless_gates(self):
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        for path in ("cmd/baha/application_provider_authorization.go",
+                     "internal/application/provider_preferences.go",
+                     "cmd/baha/mcp_environment_destroy.go",
+                     "cmd/baha/unified_cli.go"):
+            with self.subTest(path=path):
+                selected, unresolved = coverage_module.resolve_covered_gates([path], current)
+                expected_gates = ["integration/docker/coreless-lifecycle",
+                                  "integration/podman/coreless-lifecycle"]
+                if path == "cmd/baha/mcp_environment_destroy.go":
+                    expected_gates.insert(0, "atomic/static/mcp")
+                self.assertEqual(expected_gates, selected)
+                self.assertEqual([], unresolved)
+                self.assertEqual(
+                    ["native/docker/coreless-lifecycle",
+                     "native/docker/environment-destroy",
+                     "native/podman/coreless-lifecycle",
+                     "native/podman/environment-destroy"],
+                    coverage_module.resolve_native_checks([path], current))
+
+    def test_environment_destroy_bindings_keep_existing_components(self):
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        new_ids = {"source.cmd.bha.application.provider.authorization.go",
+                   "source.internal_application.provider.preferences.go",
+                   "source.cmd.baha.mcp.environment.destroy",
+                   "source.cmd.baha.unified.cli",
+                   "source.canonical-cli.internal.application.runtime.inspect",
+                   "source.canonical-cli.cmd.baha.app.mcp.lifecycle.acceptance.test",
+                   "source.canonical-cli.cmd.baha.app.runtime.retirement.native.test"}
+        expected = {
+            "native/docker/coreless-lifecycle": {
+                "cmd.baha.runtime_integration_test_support_test",
+                "source.cmd.baha.app.backend.selective.runtime.test.go",
+                "source.cmd.baha.app.application.backend.runtime.test.go",
+                "source.cmd.baha.app.capability.runtime.test.go",
+                "source.cmd.baha.app.https.selective.runtime.test.go",
+                "source.cmd.baha.application.otlp.handoff.runtime.test.go",
+                "source.internal_application_external_provider_resolution_go",
+            } | new_ids,
+            "native/podman/coreless-lifecycle": {
+                "cmd.baha.runtime_integration_test_support_test",
+                "source.cmd.baha.app.backend.selective.runtime.test.go",
+                "source.cmd.baha.app.application.backend.runtime.test.go",
+                "source.cmd.baha.app.capability.runtime.test.go",
+                "source.cmd.baha.app.https.selective.runtime.test.go",
+                "source.cmd.baha.application.otlp.handoff.runtime.test.go",
+            } | new_ids,
+            "native/docker/environment-destroy": {
+                "source.cmd.baha.env.destroy.integration.test",
+                "source.internal_application_external_provider_resolution_go",
+            } | new_ids,
+            "native/podman/environment-destroy": {
+                "source.cmd.baha.env.destroy.integration.test",
+            } | new_ids,
+        }
+        for check in current["native_checks"]:
+            if check["id"] in expected:
+                self.assertEqual(expected[check["id"]],
+                                 set(check["source_components"]), check["id"])
+
+    def test_0428_430_catalog_only_and_unrelated_changes_do_not_select_the_pair(self):
+        # A catalog-only or unrelated diff must not newly select the
+        # environment-destroy native pair through these components.
+        current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        for path in ("scripts/pr-gate-coverage.json",
+                     "docs/how-to/example.md",
+                     "internal/application/provider_registry.go"):
+            with self.subTest(path=path):
+                self.assertEqual([], coverage_module.resolve_native_checks([path], current))
 
     def test_shared_backend_helper_maps_to_both_coreless_integration_gates(self):
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
@@ -532,6 +620,10 @@ class CoverageCatalogTests(unittest.TestCase):
         release_planner = importlib.util.module_from_spec(release_spec)
         release_spec.loader.exec_module(release_planner)
         active_release_gates = release_planner.available_gates(requirements, current["release"])
+        release_only_gates = {
+            gate["id"] for gate in current["gates"]
+            if gate.get("selection_scope") == "release-only"
+        }
         for path, expected in legacy["core"].items():
             with self.subTest(path=path):
                 selected, _ = coverage_module.resolve_covered_gates([path], current)
@@ -545,6 +637,16 @@ class CoverageCatalogTests(unittest.TestCase):
                 # release. PR coverage remains pinned to its declared release,
                 # so only require gates active for that coverage version here.
                 expected = set(expected) & active_release_gates
+                expected_release_only = expected & release_only_gates
+                if path == "internal/identityprovider/keycloak_files.go":
+                    # The stock HA identity runners execute during release qualification.
+                    expected_release_only |= expected & {"ha/docker/identity", "ha/podman/identity"}
+                if expected_release_only:
+                    release_selected = release_planner.affected_gates(
+                        [path], [], requirements, current["release"], current, legacy)
+                    self.assertLessEqual(expected_release_only, set(release_selected))
+                    self.assertTrue(expected_release_only.isdisjoint(selected))
+                    expected -= expected_release_only
                 # The full-release impact map names the two coreless integration
                 # jobs, while PR CI executes this changed acceptance test through
                 # the corresponding native lifecycle gates.
@@ -784,10 +886,10 @@ class CoverageCatalogTests(unittest.TestCase):
         # card 0428-278: a coverage row whose declared component path matches a
         # changed path but whose file is ABSENT from the candidate tree must
         # fail loud with the path and source id, never select its gate by
-        # longest-prefix absorption. The perses_dashboard_provision ghost rows
-        # are forward-registration for #1819 and are absent on develop.
+        # longest-prefix absorption. The Perses paths are registered for the
+        # candidate. Keep this check independent of checkout state: an
+        # explicitly empty synthetic tree must still reject them as ghosts.
         current = json.loads((ROOT / "pr-gate-coverage.json").read_text())
-        self.assertFalse((ROOT.parent / "internal/metrics" / "perses_dashboard_provision.go").exists())
         for path in ("internal/metrics/perses_dashboard_provision.go",
                      "internal/metrics/perses_dashboard_provision_test.go"):
             with self.subTest(path=path):
@@ -1254,6 +1356,147 @@ class TrustedNativeMinimumTests(unittest.TestCase):
             missing = directory / "absent.json"
             with self.assertRaisesRegex(ValueError, "unreadable trusted native source minima"):
                 coverage_module.load_native_source_minima(missing)
+
+
+class TrustedNativeQualificationGroupTests(unittest.TestCase):
+    """Card 0428-429: explicit trusted-base native qualification signal.
+
+    The optional ``native_qualification_groups`` signal is verified trusted-
+    base policy only: it replaces the PR-head branch-name exception, requests
+    its groups for every PR planned against that trusted base, and fails
+    closed on any absent, duplicate, malformed or runtime-mismatched member.
+    An absent signal requests nothing and leaves existing routing unchanged.
+    """
+
+    DOCKER_MEMBER = {"id": "native/docker/data-capabilities", "runtime": "docker"}
+    PODMAN_MEMBER = {"id": "native/podman/data-capabilities", "runtime": "podman"}
+    SIGNAL = {"id": "compose-service-ids",
+              "members": [DOCKER_MEMBER, PODMAN_MEMBER]}
+
+    def qualification_catalog(self, signal=...):
+        data = catalog()
+        data["native_checks"] += [
+            {"id": "native/docker/data-capabilities", "runtime": "docker",
+             "covers": ["application.data-capabilities"],
+             "source_components": ["runtime.container-identity"],
+             "selection_scope": "focused"},
+            {"id": "native/podman/data-capabilities", "runtime": "podman",
+             "covers": ["application.data-capabilities"],
+             "source_components": ["runtime.container-identity"],
+             "selection_scope": "focused"},
+        ]
+        if signal is not ...:
+            data[coverage_module.NATIVE_QUALIFICATION_GROUPS_KEY] = signal
+        return data
+
+    def test_absent_signal_requests_nothing(self):
+        data = catalog()
+        self.assertNotIn(coverage_module.NATIVE_QUALIFICATION_GROUPS_KEY, data)
+        self.assertEqual([], coverage_module.validate(data, requirements()))
+        self.assertEqual([], coverage_module.resolve_native_qualification_groups(data))
+
+    def test_empty_signal_list_requests_nothing(self):
+        data = self.qualification_catalog([])
+        self.assertEqual([], coverage_module.validate(data, requirements()))
+        self.assertEqual([], coverage_module.resolve_native_qualification_groups(data))
+
+    def test_explicit_signal_resolves_both_members_with_their_trusted_runtimes(self):
+        data = self.qualification_catalog([self.SIGNAL])
+        self.assertEqual([], coverage_module.validate(data, requirements()))
+        self.assertEqual([self.DOCKER_MEMBER, self.PODMAN_MEMBER],
+                         coverage_module.resolve_native_qualification_groups(data))
+
+    def test_malformed_signals_fail_closed(self):
+        docker = self.DOCKER_MEMBER
+        podman = self.PODMAN_MEMBER
+        cases = [
+            ("non-array signal", "not-a-list", "must be an array"),
+            ("group not an object", ["compose-service-ids"], "must be an object"),
+            ("invalid group id",
+             [{"id": "Compose Service IDs", "members": [docker, podman]}],
+             "has invalid id"),
+            ("duplicate group id",
+             [self.SIGNAL, dict(self.SIGNAL, id="compose-service-ids")],
+             "duplicate native qualification group"),
+            ("members not an array",
+             [{"id": "compose-service-ids", "members": docker}],
+             "members must be a non-empty array"),
+            ("members empty",
+             [{"id": "compose-service-ids", "members": []}],
+             "members must be a non-empty array"),
+            ("member not an object",
+             [{"id": "compose-service-ids",
+               "members": ["native/docker/data-capabilities", podman]}],
+             "must be an object"),
+            ("member id invalid",
+             [{"id": "compose-service-ids", "members": [{"id": "", "runtime": "docker"}]}],
+             "has invalid id"),
+            ("duplicate member id",
+             [{"id": "compose-service-ids", "members": [docker, dict(docker)]}],
+             "duplicate native qualification member"),
+        ]
+        for label, signal, needle in cases:
+            data = self.qualification_catalog(signal)
+            with self.subTest(label):
+                problems = [error for error in coverage_module.validate(data, requirements())
+                            if needle in error]
+                self.assertTrue(problems, needle)
+                with self.assertRaises(ValueError) as raised:
+                    coverage_module.resolve_native_qualification_groups(data)
+                self.assertIn(needle, str(raised.exception))
+
+    def test_unknown_member_gate_fails_closed(self):
+        data = self.qualification_catalog(
+            [{"id": "compose-service-ids",
+              "members": [self.DOCKER_MEMBER, self.PODMAN_MEMBER]}])
+        data["native_checks"] = [
+            row for row in data["native_checks"]
+            if row["id"] != "native/podman/data-capabilities"]
+        errors = coverage_module.validate(data, requirements())
+        self.assertTrue(any("unknown native check" in error for error in errors), errors)
+        with self.assertRaisesRegex(ValueError, "unknown native check"):
+            coverage_module.resolve_native_qualification_groups(data)
+
+    def test_runtime_mismatch_fails_closed(self):
+        # Declared runtime differs from the trusted definition, and an
+        # unsupported runtime value, both fail closed.
+        mismatched = {"id": "compose-service-ids", "members": [
+            self.DOCKER_MEMBER, {"id": "native/podman/data-capabilities",
+                                 "runtime": "docker"}]}
+        data = self.qualification_catalog([mismatched])
+        errors = coverage_module.validate(data, requirements())
+        self.assertTrue(any("does not match its trusted definition" in error
+                            for error in errors), errors)
+        with self.assertRaisesRegex(ValueError, "does not match its trusted definition"):
+            coverage_module.resolve_native_qualification_groups(data)
+        unsupported = {"id": "compose-service-ids", "members": [
+            {"id": "native/docker/data-capabilities", "runtime": "kubernetes"}]}
+        data = self.qualification_catalog([unsupported])
+        self.assertTrue(any("does not match its trusted definition" in error
+                            for error in coverage_module.validate(data, requirements())))
+        with self.assertRaises(ValueError):
+            coverage_module.resolve_native_qualification_groups(data)
+
+    def test_release_only_member_cannot_be_required_for_pr_qualification(self):
+        data = self.qualification_catalog([self.SIGNAL])
+        for row in data["native_checks"]:
+            if row["id"] == "native/podman/data-capabilities":
+                row["selection_scope"] = "release-only"
+        errors = coverage_module.validate(data, requirements())
+        self.assertTrue(any("release-only" in error for error in errors), errors)
+        with self.assertRaisesRegex(ValueError, "release-only"):
+            coverage_module.resolve_native_qualification_groups(data)
+
+    def test_duplicate_trusted_definition_fails_closed(self):
+        data = self.qualification_catalog([self.SIGNAL])
+        duplicate = next(row for row in data["native_checks"]
+                         if row["id"] == "native/docker/data-capabilities")
+        data["native_checks"].append(dict(duplicate))
+        errors = coverage_module.validate(data, requirements())
+        self.assertTrue(any("duplicate trusted native definitions" in error
+                            for error in errors), errors)
+        with self.assertRaisesRegex(ValueError, "duplicate trusted native definitions"):
+            coverage_module.resolve_native_qualification_groups(data)
 
 
 if __name__ == "__main__":

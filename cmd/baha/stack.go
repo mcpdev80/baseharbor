@@ -16,7 +16,7 @@ func stackCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "stack",
 		Summary: "Discover and manage reusable development Stack Profiles",
-		Usage:   "baha stack list|show|create",
+		Usage:   "baha platform stack list|show|create",
 		Children: []*cli.Command{
 			stackListCommand(),
 			stackShowCommand(),
@@ -41,14 +41,14 @@ func stackListCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "list",
 		Summary: "List built-in, user and repository Stack Profiles",
-		Usage:   "baha stack list [-o json|--output json]",
+		Usage:   "baha platform stack list [-o json|--output json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			format, rest, err := parseStackOutput(args)
 			if err != nil {
 				return err
 			}
 			if len(rest) != 0 {
-				return usageError("stack list does not accept positional arguments", "Use 'baha stack list'.")
+				return usageError("stack list does not accept positional arguments", "Use 'baha platform stack list'.")
 			}
 			entries, err := listStackProfiles(ctx)
 			if err != nil {
@@ -78,14 +78,14 @@ func stackShowCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "show",
 		Summary: "Show a resolved Stack Profile",
-		Usage:   "baha stack show NAME [-o json|--output json]",
+		Usage:   "baha platform stack show NAME [-o json|--output json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			format, rest, err := parseStackOutput(args)
 			if err != nil {
 				return err
 			}
 			if len(rest) != 1 {
-				return usageError("stack show requires exactly one NAME", "Use 'baha stack show NAME'.")
+				return usageError("stack show requires exactly one NAME", "Use 'baha platform stack show NAME'.")
 			}
 			result, err := inspectStackProfile(ctx, rest[0])
 			if err != nil {
@@ -113,7 +113,7 @@ func stackCreateCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "create",
 		Summary: "Create a reusable Stack Profile",
-		Usage:   "baha stack create [NAME --component ID:ROLE:STACK ...] [--extends NAME] [--scope user|repository] [-o json|--output json]",
+		Usage:   "baha platform stack new [NAME --component ID:ROLE:STACK ...] [--extends NAME] [--scope user|repository] [-o json|--output json]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			registry, catalog, err := stackCatalog()
 			if err != nil {
@@ -175,7 +175,7 @@ func parseStackCreateOptions(args []string) (stackCreateOptions, error) {
 		switch arg {
 		case "--extends", "--component", "--capability", "--scope", "--output", "-o":
 			if i+1 >= len(args) {
-				return stackCreateOptions{}, usageError(arg+" requires a value", "Run 'baha stack create --help' for usage.")
+				return stackCreateOptions{}, usageError(arg+" requires a value", "Run 'baha platform stack new --help' for usage.")
 			}
 			i++
 			value := strings.TrimSpace(args[i])
@@ -211,19 +211,19 @@ func parseStackCreateOptions(args []string) (stackCreateOptions, error) {
 			}
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return stackCreateOptions{}, usageError("unknown stack create option "+arg, "Run 'baha stack create --help' for usage.")
+				return stackCreateOptions{}, usageError("unknown stack create option "+arg, "Run 'baha platform stack new --help' for usage.")
 			}
 			if options.Profile.Metadata.Name != "" {
-				return stackCreateOptions{}, usageError("stack create accepts exactly one NAME", "Use 'baha stack create NAME ...'.")
+				return stackCreateOptions{}, usageError("stack create accepts exactly one NAME", "Use 'baha platform stack new NAME ...'.")
 			}
 			options.Profile.Metadata.Name = arg
 		}
 	}
 	if strings.TrimSpace(options.Profile.Metadata.Name) == "" {
-		return stackCreateOptions{}, usageError("stack profile NAME is required", "Use 'baha stack create NAME ...'.")
+		return stackCreateOptions{}, usageError("stack profile NAME is required", "Use 'baha platform stack new NAME ...'.")
 	}
 	if len(options.Profile.Components) == 0 && len(options.Profile.Extends) == 0 {
-		return stackCreateOptions{}, usageError("stack profile needs --component or --extends", "Example: baha stack create team-api --component app:application:go")
+		return stackCreateOptions{}, usageError("stack profile needs --component or --extends", "Example: baha platform stack new team-api --component app:application:go")
 	}
 	return options, nil
 }

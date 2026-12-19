@@ -20,7 +20,7 @@ gestartete Pipeline und wartet dort auf den manuellen Jobstart. Pushes und
 Pull-Requests starten nichts.
 
 Wähle eine veröffentlichte semantische Version, zum Beispiel `0.4.28`. Der
-Workflow installiert die passende `baha`-Version; `baha up --control-plane-only`
+Workflow installiert die passende `baha`-Version; `baha platform local up`
 löst das passende Runtime-Image für den lokalen Core auf. Verwende während des
 gesamten Jobs dieselbe Version. Ersetze sie nicht durch `latest` oder einen
 Entwicklungsbuild.
@@ -39,7 +39,7 @@ Das Hilfsskript führt diese Schritte in einem Job aus:
 2. Prüft das ausgecheckte Anwendungsprojekt und parst die JSON-Ausgabe.
 3. Zeigt den Anwendungsplan und führt den Preflight aus.
 4. Schreibt optional `APP_API_KEY` aus einer maskierten CI-Variable über stdin.
-5. Führt `baha up --environment dev --yes` mit einem Timeout von fünf Minuten
+5. Führt `baha app up --environment dev --yes` mit einem Timeout von fünf Minuten
    aus.
 6. Liest Status und Umgebungsvertrag als JSON; der Statusaufruf hat ein
    Zwei-Minuten-Timeout. Optionale PostgreSQL-Verbindungsmetadaten werden in

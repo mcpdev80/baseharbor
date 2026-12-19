@@ -35,7 +35,7 @@ type SharedCoreOwnerConflict struct {
 func (err *SharedCoreOwnerConflict) Error() string {
 	owners := expandSharedProjectOwners(err.RunningProjects)
 	return fmt.Sprintf(
-		"BaseHarbor Core is already running on this engine for target %s; a second same-host Target cannot silently share it. Select the owning target explicitly (e.g. 'baha use %s' or 'baha up --target %s'), or give this Target a separate engine/reference so its Core is isolated.",
+		"BaseHarbor Core is already running on this engine for target %s; a second same-host Target cannot silently share it. Select the owning target explicitly (e.g. 'baha context use %s' or 'baha platform local up --target %s'), or give this Target a separate engine/reference so its Core is isolated.",
 		strings.Join(owners, ", "), strings.Join(owners, ","), strings.Join(owners, ","),
 	)
 }

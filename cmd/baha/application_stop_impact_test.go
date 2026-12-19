@@ -156,7 +156,7 @@ func TestApplicationStopCLIJSONMCPExposeSameRequiredAcknowledgement(t *testing.T
 		t.Fatalf("CLI stop consent semantics or JSON contamination: %v %s", err, out.String())
 	}
 	session := workspaceMutationClient(t)
-	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "baseharbor.app.stop", Arguments: machineApplicationStopInput{}})
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "baseharbor.app.down", Arguments: machineApplicationStopInput{}})
 	if err != nil || !result.IsError {
 		t.Fatalf("MCP stop bypasses required acknowledgement: %+v %v", result, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
@@ -18,7 +19,6 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
-	"github.com/mcpdev80/baseharbor/internal/targetaccess"
 )
 
 func selectInstallationRole(reader *bufio.Reader, out io.Writer) (coreinstallation.MachineRole, error) {
@@ -41,9 +41,6 @@ func selectInstallationRole(reader *bufio.Reader, out io.Writer) (coreinstallati
 }
 
 func installCore(ctx context.Context, in io.Reader, out io.Writer, opts runtimeUpOptions) (coreinstallation.State, error) {
-	if err := authorizeCurrentMCPContext(ctx, "control-plane.up", "", "", ""); err != nil {
-		return coreinstallation.State{}, err
-	}
 	ctx = withAssumeYes(ctx, opts.Yes)
 	interactive := !opts.Yes && !noInput(ctx) && readerIsTerminal(in)
 	if interactive {
@@ -56,7 +53,7 @@ func installCore(ctx context.Context, in io.Reader, out io.Writer, opts runtimeU
 	if err := checkBoundCoreTarget(ctx, target); err != nil {
 		return coreinstallation.State{}, err
 	}
-	if target.AccessProvider != "" && target.AccessProvider != string(targetaccess.ProviderLocal) {
+	if target.AccessProvider != "" && !isLocalRuntimeAccessProvider(target.AccessProvider) {
 		return coreinstallation.State{}, machine.NewError(machine.ErrorCapabilityMissing,
 			"Core bootstrap requires a local installation Target.", "Select the installation's local Core Target.", false)
 	}
@@ -68,11 +65,18 @@ func installCore(ctx context.Context, in io.Reader, out io.Writer, opts runtimeU
 	if err != nil {
 		return coreinstallation.State{}, err
 	}
+	if _, err := authorizeCoreStartup(ctx, target, opts.ControlPlaneOnly); err != nil {
+		return coreinstallation.State{}, err
+	}
 	unlock, err := lockApplicationTargetLifecycle(resolvedApplication{Target: target, TargetStateRoot: dataRoot}, false)
 	if err != nil {
 		return coreinstallation.State{}, err
 	}
 	defer unlock()
+	localBootstrap, err := authorizeCoreStartup(ctx, target, opts.ControlPlaneOnly)
+	if err != nil {
+		return coreinstallation.State{}, err
+	}
 	role := opts.MachineRole
 	if role == "" {
 		role = coreinstallation.MachineRole(os.Getenv("BASEHARBOR_INSTALLATION_MACHINE_ROLE"))
@@ -103,6 +107,7 @@ func installCore(ctx context.Context, in io.Reader, out io.Writer, opts runtimeU
 	var files bhruntime.Files
 	term := cli.NewTerminal(ctx, out, out)
 	steps := coreinstallation.Steps{
+		LocalBootstrap: localBootstrap,
 		Preflight: func(ctx context.Context, state coreinstallation.State) error {
 			// Existing owned resources are reconciled rather than budgeted a second time.
 			estimate, err := hostresource.EstimateCore(opts.HA, state.Capabilities)
@@ -124,7 +129,11 @@ func installCore(ctx context.Context, in io.Reader, out io.Writer, opts runtimeU
 		},
 		SQL: func(ctx context.Context, state coreinstallation.State) error {
 			// Existing provider lifecycle already performs ownership, config and TLS checks.
-			if err := runtimeUpGuidedProviders(ctx, in, out, opts); err != nil {
+			start := runtimeUpGuidedProviders
+			if localBootstrap {
+				start = materializeControlPlaneProviders
+			}
+			if err := start(ctx, in, out, opts); err != nil {
 				return err
 			}
 			var err error
@@ -133,6 +142,9 @@ func installCore(ctx context.Context, in io.Reader, out io.Writer, opts runtimeU
 		},
 		Secrets: func(ctx context.Context, state coreinstallation.State) error {
 			return progress(ctx, term, "Initialize and secure Core Secrets", func(progressOut io.Writer) error {
+				if localBootstrap {
+					return initializeCoreBootstrapSecrets(ctx, in, progressOut, opts, compose, files)
+				}
 				return ensureRepositoryOpenBaoReady(ctx, in, progressOut, io.Discard, opts)
 			})
 		},
@@ -179,16 +191,34 @@ func installCore(ctx context.Context, in io.Reader, out io.Writer, opts runtimeU
 		state, rerr := coreinstallation.Run(ctx, root, spec, steps)
 		if rerr == nil {
 			fmt.Fprintln(out, "BaseHarbor Core READY: SQL + Secrets + Identity.")
-			fmt.Fprintln(out, "Next: run 'baha status' and 'baha doctor'.")
+			fmt.Fprintln(out, "Next: run 'baha platform local status' and 'baha platform local doctor'.")
 		}
 		return state, rerr
 	}
 	state, err := coreinstallation.Run(ctx, root, spec, steps)
 	if err == nil {
 		fmt.Fprintln(out, "BaseHarbor Core READY: SQL + Secrets + Identity.")
-		fmt.Fprintln(out, "Next: run 'baha status' and 'baha doctor'.")
+		if localBootstrap {
+			fmt.Fprintln(out, "Next: run 'baha access tenant init -e dev' and select Managed/shared Keycloak to sign in as the first tenant owner.")
+		} else {
+			fmt.Fprintln(out, "Next: run 'baha platform local status' and 'baha platform local doctor'.")
+		}
 	}
 	return state, err
+}
+
+func initializeCoreBootstrapSecrets(ctx context.Context, in io.Reader, out io.Writer, opts runtimeUpOptions, compose bhruntime.RuntimeProvider, files bhruntime.Files) error {
+	return ensureOpenBaoReady(ctx, in, out, opts,
+		func(path string) error {
+			initCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			return initializeOwnedOpenBao(initCtx, compose, files, path, func(detail string) { cli.ReportActivityDetail(out, detail) })
+		},
+		func(path string) error {
+			unsealCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			return unsealOwnedOpenBao(unsealCtx, compose, files, path)
+		})
 }
 
 func ensureCoreRuntimeImage(ctx context.Context, target deployment.ResolvedTarget, out io.Writer) error {

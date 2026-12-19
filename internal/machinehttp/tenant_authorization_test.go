@@ -24,7 +24,7 @@ func TestViewerCannotAdmitMachineMutation(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := withTestPrincipal(httptest.NewRequest(http.MethodPost, "/api/v1/machine/executions",
-				strings.NewReader(`{"operation_id":"`+operation+`","context":{"environment":"dev","target":"local"}}`)))
+				strings.NewReader(`{"operation_id":"`+machine.PublicOperationID(operation)+`","context":{"environment":"dev","target":"local"}}`)))
 			request = request.WithContext(tenancy.WithContext(request.Context(), &tenancy.Context{
 				TenantID: "tenant-a", ExternalIdentityID: "identity-a", Roles: []string{"viewer"},
 			}))

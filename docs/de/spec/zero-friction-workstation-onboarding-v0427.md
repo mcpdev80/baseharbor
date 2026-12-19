@@ -12,11 +12,11 @@ ausgeführt.
 Führe die aktuelle `baha`-CLI außerhalb eines Anwendungs-Repositories aus:
 
 ```text
-baha up
-baha onboard --invite
+baha platform local up
+baha access user invite
 ```
 
-`baha up` richtet die Core-Provider PostgreSQL, OpenBao und Keycloak ein oder
+`baha platform local up` richtet die Core-Provider PostgreSQL, OpenBao und Keycloak ein oder
 startet sie. Vor Änderungen am Provider-Zustand prüft Baha, ob ORAS vorhanden
 ist. ORAS löst OCI-Referenzen zu unveränderlichen Digests auf und verifiziert
 Runtime-Artefakte; es ersetzt Docker oder Podman nicht. Fehlt ORAS, erklärt
@@ -27,15 +27,15 @@ systemweite Paketinstallation. Bei Ablehnung beginnt die Core-Einrichtung
 nicht. `--yes` ist keine Zustimmung zur Installation; installiere ORAS in
 nicht-interaktiven Abläufen separat und starte den Befehl erneut.
 
-`baha onboard --invite` wartet, bis der lokale Core `READY` ist. Der Dialog
+`baha access user invite` wartet, bis der lokale Core `READY` ist. Der Dialog
 fragt vollständigen Namen, Login, E-Mail, Gerätenamen und Zertifikatslaufzeit
 (Standard: fünf Jahre) ab. Danach legt Keycloak das Benutzerkonto an und sendet
 einen Aktivierungslink, über den die Person selbst ein Passwort festlegt. Baha
 erstellt eine einmal verwendbare, dem Benutzer zugeordnete Einladung und gibt
 den Pfad zur geschützten JSON-Datei aus. Es richtet außerdem den verwalteten
-LAN-HTTPS-Endpunkt ein. Ein separater Befehl `baha serve` und eine
+LAN-HTTPS-Endpunkt ein. Ein separater Befehl `baha platform local serve` und eine
 Browser-Anmeldung gehören nicht zu diesem Ablauf. Für weitere Geräte derselben
-Person dient `baha workstation new`.
+Person dient `baha access workstation new`.
 
 Entwicklungs-Builds mit eingebettetem Commit erstellen aus dem installierten
 Linux-Core-Binary ein gecachtes Runtime-Image mit dem kanonischen Binary-Rezept.
@@ -53,19 +53,19 @@ Verzeichnis ab.
 Verwende die aktuelle Baha-CLI und importiere die übertragene Datei:
 
 ```text
-baha onboard --import /path/to/invitation.json
-baha use dev-docker-1
+baha platform remote connect /path/to/invitation.json
+baha context use dev-docker-1
 ```
 
 Der Import fragt nach einem Target-Namen für die Workstation und schlägt
 `<environment>-<runtime>-<number>` vor, zum Beispiel `dev-docker-1`. Du kannst den
 Vorschlag übernehmen oder einen gültigen, noch freien Namen eingeben. Für
 Automatisierung lässt sich der Name direkt angeben:
-`baha onboard --import FILE --target-name NAME`. Dieser Name ist nur ein lokaler
+`baha platform remote connect FILE --target-name NAME`. Dieser Name ist nur ein lokaler
 Alias; das Core-Target und die Installationsidentität aus der Einladung bleiben
 im geschützten Verbindungsprofil unverändert gebunden. Der Import prüft Core
 und CA, erstellt den privaten Geräteschlüssel lokal, löst die Einmaleinladung
-ein und speichert die Remote-Verbindung. `baha use NAME` wählt den gewünschten
+ein und speichert die Remote-Verbindung. `baha context use NAME` wählt den gewünschten
 Core ausdrücklich aus. Ein eigener lokaler Core-Target kann daneben bestehen
 und weiter verwendet werden. Anwendungsbefehle laufen auf dem
 Entwicklungsrechner über das ausgewählte Target, niemals direkt auf der VM.
@@ -75,22 +75,22 @@ aktualisiere den dort verwalteten BaseHarbor-Vertrag. Starte die Anwendung
 anschließend beim ausgewählten Core:
 
 ```text
-baha app inspect .
-baha app init
-baha up
-baha status
-baha doctor
+baha app setup inspect .
+baha app setup init
+baha app up
+baha app status
+baha app doctor
 ```
 
-`baha app init` schreibt `baseharbor.yaml`, registriert den vollständigen Vertrag
+`baha app setup init` schreibt `baseharbor.yaml`, registriert den vollständigen Vertrag
 beim ausgewählten Core und speichert die Deployment-Einstellungen. Es startet
-keine Container. `baha up` übernimmt App-Namen und Umgebung aus dem Manifest;
+keine Container. `baha app up` übernimmt App-Namen und Umgebung aus dem Manifest;
 ein separates `app create` und ein wiederholtes `--environment dev` entfallen.
 Der Target-Name ist ein frei wählbarer Alias und legt keine Umgebung fest.
 Die Registrierung verwendet nur die bereits von diesem Repository bestätigte
 Core-Identität erneut; eine fremde App mit gleichem Namen wird nicht übernommen. Dabei
 gelten dieselben Plan-, Kandidatenbestätigungs-, Provider-Freigabe- und
-Prüfschranken wie bei `baha app apply`; `--yes` darf diese Zustimmungen nicht
+Prüfschranken wie bei `baha app up`; `--yes` darf diese Zustimmungen nicht
 ersetzen. Interaktive Remote-Aufrufe zeigen den konkreten Provider-Plan,
 unterscheiden verbleibende Installation, Start, Updates und Prüfungen von
 vorhandenen Ressourcen und fragen einmal nach der
@@ -98,16 +98,16 @@ Zustimmung zu diesen Folgen und dem exakten Quellkandidaten. Bei destruktiven
 Plänen benennt diese Frage ausdrücklich die dauerhafte Datenlöschung. Ohne Eingabemöglichkeit wird die strukturierte
 Bestätigungsanforderung zurückgegeben, ohne automatisch erneut auszuführen.
 Führe `status` und `doctor` nach dem Start im selben Repository und
-mit demselben ausgewählten Target aus. Ein manueller Schritt `baha serve` ist
+mit demselben ausgewählten Target aus. Ein manueller Schritt `baha platform local serve` ist
 nicht erforderlich.
 
 ## Verbindliche Sicherheits- und Zuständigkeitsanforderungen
 
-1. `baha up` auf dem Core-Rechner verantwortet den Core-Provider- und
+1. `baha platform local up` auf dem Core-Rechner verantwortet den Core-Provider- und
    Bootstrap-Lebenszyklus. Einladungen dürfen nur vom lokal besitzenden Core
    im Zustand `READY` ausgestellt werden. Remote- oder fremde Installationen
    müssen geschlossen abgelehnt werden.
-2. `baha onboard` bezieht den initialen Mandanten über die geschützte lokale
+2. `baha access user invite` bezieht den initialen Mandanten über die geschützte lokale
    Bootstrap-Berechtigung. Es darf weder
    `identity.Principal{IssuerVerified:true}` künstlich erzeugen noch die
    Authentifizierung der produktiven Operator-API abschwächen.
@@ -133,8 +133,8 @@ nicht erforderlich.
 
 ## Abnahme
 
-- Frische Core-VM: `baha up` schließt Einrichtung und Abhängigkeitsprüfung ab;
-  `baha onboard` erzeugt eine geschützte JSON-Einladung.
+- Frische Core-VM: `baha app up` schließt Einrichtung und Abhängigkeitsprüfung ab;
+  `baha access user invite` erzeugt eine geschützte JSON-Einladung.
 - Frische Workstation: Der Import prüft und registriert das Gerät. Die
   ausdrückliche Target-Auswahl verbindet mit dem vorgesehenen Core.
 - Negativtests decken Replay, Ablauf, parallelen Import, nicht autorisierte

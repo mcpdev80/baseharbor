@@ -278,7 +278,7 @@ func requireKnownComponentSelections(selected []string, components []machineread
 			}
 		}
 		if !found {
-			return usageError("component "+name+" is not declared for this application", "List declared components with 'baha app workspace component list' or drop -c to show all components. Run 'baha app "+command+" --help'.")
+			return usageError("component "+name+" is not declared for this application", "List declared components with 'baha app source component list' or drop -c to show all components. Run 'baha app "+command+" --help'.")
 		}
 	}
 	return nil

@@ -29,31 +29,31 @@ func configOrganizationCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "organization",
 		Summary: "Configure versioned organization/platform defaults and references",
-		Usage:   "baha config organization set|show|check|update [options]",
+		Usage:   "baha platform organization set|show|check|update [options]",
 		Long:    "Organization configuration composes existing BaseHarbor targets, providers, stack profiles, trust and policy references. It never changes portable Application Intent and never stores plaintext credentials or private keys.",
 		Children: []*cli.Command{
 			{
 				Name:    "set",
 				Summary: "Resolve and activate an organization configuration source",
-				Usage:   "baha config organization set --source oci|git|local|system [--location LOCATION] [--requested TAG|REF] [--environment ENV] [-o json]",
+				Usage:   "baha platform organization set --source oci|git|local|system [--location LOCATION] [--requested TAG|REF] [--environment ENV] [-o json]",
 				Run:     runOrganizationSet,
 			},
 			{
 				Name:    "show",
 				Summary: "Show the active organization configuration and effective defaults",
-				Usage:   "baha config organization show [--environment ENV] [--preferences FILE] [-o json]",
+				Usage:   "baha platform organization show [--environment ENV] [--preferences FILE] [-o json]",
 				Run:     runOrganizationShow,
 			},
 			{
 				Name:    "check",
 				Summary: "Resolve the configured source without changing the active organization configuration",
-				Usage:   "baha config organization check [-o json]",
+				Usage:   "baha platform organization check [-o json]",
 				Run:     runOrganizationCheck,
 			},
 			{
 				Name:    "update",
 				Summary: "Explicitly activate the currently configured source at its newly resolved immutable version",
-				Usage:   "baha config organization update --yes [--environment ENV] [-o json]",
+				Usage:   "baha platform organization update --yes [--environment ENV] [-o json]",
 				Run:     runOrganizationUpdate,
 			},
 		},
@@ -105,7 +105,7 @@ func runOrganizationCheck(ctx context.Context, args []string, out, errOut io.Wri
 	fmt.Fprintf(out, "Current:   %s\n", organizationResolutionIdentity(status.Current))
 	fmt.Fprintf(out, "Available: %s\n", organizationResolutionIdentity(status.Available))
 	if status.Changed {
-		fmt.Fprintln(out, "Update available. Active configuration is unchanged; run 'baha config organization update --yes' to activate it.")
+		fmt.Fprintln(out, "Update available. Active configuration is unchanged; run 'baha platform organization update --yes' to activate it.")
 	} else {
 		fmt.Fprintln(out, "Organization configuration is current.")
 	}
@@ -223,7 +223,7 @@ func parseOrganizationSetArgs(args []string) (orgconfig.Source, string, cliOutpu
 		switch args[i] {
 		case "--source", "--location", "--requested", "--environment", "-o", "--output":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return source, "", "", usageError(args[i]+" requires a value", "Run 'baha config organization set --help' for usage.")
+				return source, "", "", usageError(args[i]+" requires a value", "Run 'baha platform organization set --help' for usage.")
 			}
 			key, value := args[i], strings.TrimSpace(args[i+1])
 			i++
@@ -245,7 +245,7 @@ func parseOrganizationSetArgs(args []string) (orgconfig.Source, string, cliOutpu
 		case "--json":
 			format = outputJSON
 		default:
-			return source, "", "", unknownOptionUsage("baha config organization set", args[i], "--source", "--location", "--requested", "--environment", "--json", "-o", "--output")
+			return source, "", "", unknownOptionUsage("baha platform organization set", args[i], "--source", "--location", "--requested", "--environment", "--json", "-o", "--output")
 		}
 	}
 	if source.Kind == "" {
@@ -286,7 +286,7 @@ func parseOrganizationReadArgs(args []string, command string, requireApproval bo
 		}
 	}
 	if requireApproval && !approved {
-		return "", "", usageError("organization update requires explicit approval", "Review 'baha config organization check' and rerun with --yes.")
+		return "", "", usageError("organization update requires explicit approval", "Review 'baha platform organization check' and rerun with --yes.")
 	}
 	return environment, format, nil
 }

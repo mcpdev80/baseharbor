@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"io"
-	"path/filepath"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -369,29 +368,9 @@ func registerMCPDevelopmentTools(server *mcp.Server) {
 		if err := authorizeMCPOperation(ctx, "app.new", "", input.Environment, name, ""); err != nil {
 			return machineMCPFailure(err)
 		}
-		var (
-			root string
-			err  error
-		)
-		if strings.TrimSpace(input.Path) != "" {
-			if strings.TrimSpace(input.Directory) != "" {
-				return machineMCPFailure(usageError("path and directory cannot be combined", "Use directory for new clients; path is retained only for MCP compatibility."))
-			}
-			root, err = expandUserPath(input.Path)
-			if err != nil {
-				return machineMCPFailure(err)
-			}
-			if !filepath.IsAbs(root) {
-				root, err = filepath.Abs(root)
-				if err != nil {
-					return machineMCPFailure(err)
-				}
-			}
-		} else {
-			root, err = resolveNewApplicationRoot(name, input.Directory)
-			if err != nil {
-				return machineMCPFailure(err)
-			}
+		root, err := resolveNewApplicationRoot(name, input.Directory)
+		if err != nil {
+			return machineMCPFailure(err)
 		}
 		capabilities, err := developmentCapabilityKinds(input.Capabilities)
 		if err != nil {
@@ -508,7 +487,7 @@ func registerMCPApplicationMutationTools(server *mcp.Server, store application.S
 				Message:     "Application apply completed but the verified application status is not READY.",
 				Resource:    status.Application,
 				Remediation: "manual/admin action required",
-				Next:        "Run baseharbor.doctor and resolve the reported degraded checks before retrying.",
+				Next:        "Run baseharbor.app.doctor and resolve the reported degraded checks before retrying.",
 			})
 		}
 		result := machineLifecycleStatusResult{
@@ -693,7 +672,7 @@ func registerMCPRecoveryTools(server *mcp.Server, store application.Store) {
 		defer cancelLifecycle()
 		args := machineApplicationArgs(input.Name, input.Environment)
 		args = append(args, "--yes")
-		args = append(args, "--full-reset")
+
 		if err := executeApplicationDestroyLifecycle(ctx, store, args, io.Discard, io.Discard); err != nil {
 			return machineMCPFailure(err)
 		}

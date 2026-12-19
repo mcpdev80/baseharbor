@@ -9,65 +9,34 @@ import (
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/cli"
-	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/onboardingwizard"
 )
 
-// onboardCommand implements the guided flow. The command is public and registered in the CLI tree.
-
-func onboardCommand() *cli.Command {
+func platformRemoteConnectCommand() *cli.Command {
 	return &cli.Command{
-		Name:    "onboard",
-		Summary: "Guided onboarding: attach a workstation to a BaseHarbor installation",
-		Usage:   "baha onboard [--target NAME] [--json] | baha onboard --import PRIVATE_FILE [--target-name NAME] [--trust-host-ca|--skip-host-trust] [--configure-hosts|--skip-hosts] | baha onboard --invite [--name PERSON] [--login LOGIN] [--email EMAIL] [--station DEVICE] [--certificate-ttl 5y] [--output PRIVATE_FILE] | baha onboard --init-tenant [-e ENV] [--tenant-slug SLUG --tenant-name NAME]",
-		Long:    "On the Core host, --invite creates a new Keycloak user and first workstation. It asks for the person's full name, login, email, device name and certificate lifetime, then securely prompts for an initial password. The password is temporary and must be changed at first login. Email is contact information only; SMTP is not required. Use baha workstation new to add another device for an existing person. On a developer workstation, --import redeems the private one-use device invitation.",
-		Run:     runOnboardCommand,
+		Name:    "connect",
+		Summary: "Connect a workstation to a remote Core",
+		Usage:   "baha platform remote connect [PRIVATE_FILE [--target-name NAME] [--trust-host-ca|--skip-host-trust] [--configure-hosts|--skip-hosts]]",
+		Long:    "Redeem a private one-use invitation, or open the guided connection workflow without a file. With --target NAME, verify and attach the selected configured Core.",
+		Run:     runPlatformRemoteConnect,
 	}
 }
 
-func runOnboardCommand(ctx context.Context, args []string, out, errOut io.Writer) error {
-	if len(args) > 0 && args[0] == "--invite" {
-		return runOnboardInvite(ctx, args[1:], out)
+func runPlatformRemoteConnect(ctx context.Context, args []string, out, errOut io.Writer) error {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return runOnboardImport(ctx, args, out)
 	}
-	if len(args) > 0 && args[0] == "--import" {
-		return runOnboardImport(ctx, args[1:], out)
-	}
-	// First-owner setup reuses the exact same owner-bound OIDC + PKCE + tenant
-	// transaction as baha login; the wizard never creates an independent admin.
-	if len(args) > 0 && args[0] == "--init-tenant" {
-		return runOnboardInitialTenant(ctx, args[1:], out, errOut)
-	}
-	// On the owning VM a bare "baha onboard" exports the one-use
-	// workstation invitation. Do not send a READY Core owner back through
-	// the client-side attach wizard or demand a browser login.
-	if len(args) == 0 {
-		if target, err := effectiveTarget(ctx); err == nil &&
-			(target.AccessProvider == "" || target.AccessProvider == "local") {
-			// Existing local onboarding sessions must retain their guided
-			// manage/remove path. Only a fresh owning Core defaults to an
-			// invitation instead of the attach wizard.
-			if _, found, err := loadOnboardingConnection(target.Name); err != nil {
-				return err
-			} else if !found {
-				if root, err := targetRuntimeStateRoot(target); err == nil {
-					if state, err := coreinstallation.Load(root); err == nil && state.Ready {
-						return runOnboardInvite(ctx, nil, out)
-					}
-				}
-			}
-		}
-	}
-	filtered, format, err := parseReadOutputArgs(args, "onboard")
+	filtered, format, err := parseReadOutputArgs(args, "platform remote connect")
 	if err != nil {
 		return err
 	}
-	target := ""
-	forced := false
+	target := targetOverrideFromContext(ctx)
+	forced := target != ""
 	for i := 0; i < len(filtered); i++ {
 		if filtered[i] == "--target" {
 			if i+1 >= len(filtered) {
-				return usageError("--target requires a value", "Run baha onboard --target NAME.")
+				return usageError("--target requires a value", "Run baha platform remote connect --target NAME.")
 			}
 			target = strings.TrimSpace(filtered[i+1])
 			forced = true
@@ -75,13 +44,13 @@ func runOnboardCommand(ctx context.Context, args []string, out, errOut io.Writer
 			continue
 		}
 		if strings.HasPrefix(filtered[i], "-") {
-			return unknownOptionUsage("baha onboard", filtered[i], "--target", "--json")
+			return unknownOptionUsage("baha platform remote connect", filtered[i], "--target", "--json")
 		}
-		return usageError("baha onboard accepts at most one --target", "Run 'baha onboard --help'.")
+		return usageError("baha platform remote connect accepts at most one --target", "Run 'baha platform remote connect --help'.")
 	}
 	if noInput(ctx) {
 		if target == "" {
-			return usageError("onboard requires --target in non-interactive mode", "Run baha onboard --target NAME, or run it in a terminal for the guided path.")
+			return usageError("platform remote connect requires --target or a private invitation in non-interactive mode", "Run baha platform remote connect --target NAME, or run it in a terminal for the guided path.")
 		}
 		if trustedLocalConnection(ctx, target) {
 			// A repeat operation with valid reusable access continues
@@ -139,10 +108,19 @@ func finishOnboardOutput(out io.Writer, format cliOutputFormat, decision onboard
 }
 
 func runOnboardInitialTenant(ctx context.Context, args []string, out, errOut io.Writer) error {
+	args, caFile, authCodeFile, noBrowser, err := parseLoginTrustArgs(args)
+	if err != nil {
+		return err
+	}
 	environment := "dev"
 	slug, name := "baseharbor", "BaseHarbor"
 	advanced := false
+	configureManaged := false
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--configure-managed-keycloak" {
+			configureManaged = true
+			continue
+		}
 		if i+1 >= len(args) {
 			return usageError(args[i]+" requires a value", "Use --environment, --tenant-slug or --tenant-name with a value.")
 		}
@@ -156,7 +134,7 @@ func runOnboardInitialTenant(ctx context.Context, args []string, out, errOut io.
 		case "--tenant-name":
 			name, advanced = value, true
 		default:
-			return unknownOptionUsage("baha onboard --init-tenant", flag, "-e", "--environment", "--tenant-slug", "--tenant-name")
+			return unknownOptionUsage("baha access tenant init", flag, "-e", "--environment", "--tenant-slug", "--tenant-name", "--configure-managed-keycloak")
 		}
 	}
 	if strings.TrimSpace(environment) == "" {
@@ -164,7 +142,7 @@ func runOnboardInitialTenant(ctx context.Context, args []string, out, errOut io.
 	}
 	// A normal interactive installation asks only one decision; advanced
 	// settings remain optional. The user must still complete a real OIDC login.
-	if !advanced && !noInput(ctx) && readerIsTerminal(onboardingInput) {
+	if !advanced && !configureManaged && !noInput(ctx) && readerIsTerminal(onboardingInput) {
 		reader := bufio.NewReader(onboardingInput)
 		fmt.Fprintln(out, "Initial Core operator and tenant setup:")
 		fmt.Fprintln(out, "  1. Recommended: managed Keycloak, tenant baseharbor")
@@ -189,5 +167,14 @@ func runOnboardInitialTenant(ctx context.Context, args []string, out, errOut io.
 		}
 	}
 	loginArgs := []string{"-e", environment, "--init-tenant", "--tenant-slug", slug, "--tenant-name", name}
-	return operatorLoginCommand().Run(ctx, loginArgs, out, errOut)
+	if caFile != "" {
+		loginArgs = append(loginArgs, "--ca", caFile)
+	}
+	if authCodeFile != "" {
+		loginArgs = append(loginArgs, "--auth-code-file", authCodeFile)
+	}
+	if noBrowser {
+		loginArgs = append(loginArgs, "--no-browser")
+	}
+	return operatorLogin(true, configureManaged).Run(ctx, loginArgs, out, errOut)
 }

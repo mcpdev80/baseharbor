@@ -12,6 +12,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/delivery"
+	"github.com/mcpdev80/baseharbor/internal/shared"
 	"github.com/mcpdev80/baseharbor/internal/stableid"
 	"github.com/mcpdev80/baseharbor/internal/targetsession"
 )
@@ -269,6 +270,7 @@ type ObservedDeployment struct {
 type DeploymentRecord struct {
 	DesiredProviderPreferences json.RawMessage    `json:"desired_provider_preferences,omitempty"`
 	Version                    int                `json:"version"`
+	WrittenBy                  string             `json:"written_by,omitempty"`
 	Identity                   DeploymentIdentity `json:"identity"`
 	Source                     DeploymentSource   `json:"source"`
 	Applied                    AppliedDeployment  `json:"applied"`
@@ -421,6 +423,7 @@ func saveDeploymentRecord(record DeploymentRecord) error {
 	if record.Version != DeploymentRecordVersion {
 		return fmt.Errorf("unsupported deployment record version %d", record.Version)
 	}
+	record.WrittenBy = shared.WriterRelease()
 	record.Applied.Delivery = record.Applied.Delivery.Normalize()
 	if err := record.Applied.Delivery.Validate(); err != nil {
 		return fmt.Errorf("invalid delivery selection: %w", err)
@@ -662,10 +665,10 @@ func loadDeploymentRecordFile(target, deploymentID, path string, expected *Deplo
 		return DeploymentRecord{}, &DeploymentRecordStateError{
 			Identity: record.Identity,
 			Kind:     "deployable_version_mismatch",
-			Err: fmt.Errorf(
+			Err: shared.WithStateWriterRelease(fmt.Errorf(
 				"deployment record version %d is not the supported version %d: the state was written by an older shipped BaseHarbor and is not loadable by this version",
 				record.Version, DeploymentRecordVersion,
-			),
+			), record.WrittenBy),
 		}
 	}
 	record.Applied.Delivery = record.Applied.Delivery.Normalize()

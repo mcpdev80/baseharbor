@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"strings"
+
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
-	"strings"
+	"github.com/mcpdev80/baseharbor/internal/tenancy"
 )
 
 type operatorIdentityResult struct {
@@ -44,6 +46,23 @@ func inspectOperatorIdentity(ctx context.Context, environment string) (operatorI
 	principal, err := operatorauth.VerifySession(ctx, target.Name, environment, cfg)
 	if err != nil {
 		return result, machine.Wrap(machine.ErrorAuthenticationFailed, err, machine.CanonicalAuthenticationNext(), false)
+	}
+	// The standalone CLI can report its own OIDC session on the owning
+	// Core or an enrolled workstation. This read grants no operations and
+	// does not substitute a workstation certificate for the human identity.
+	transport, _ := ctx.Value(localInvocationKey{}).(string)
+	_, scoped := tenancy.FromContext(ctx)
+	managed := ctx.Value(coreAuthorityContextKey{}) != nil
+	if transport == "cli" && !scoped && !managed {
+		selfIdentity := remoteCoreTarget(target)
+		if !selfIdentity && cfg.Provider == "managed-keycloak" {
+			_, coreErr := initialOperatorLocalCoreFiles(ctx, target)
+			selfIdentity = coreErr == nil
+		}
+		if selfIdentity {
+			result.Actor = machine.ActorRef{Mode: "authenticated", Issuer: principal.Issuer, Subject: principal.Subject, Assurance: principal.Assurance, Methods: principal.Methods}
+			return result, nil
+		}
 	}
 	ctx = operatorauth.WithVerifiedPrincipal(ctx, principal)
 	if err := authorizeMCPOperation(ctx, "operator.identity", target.Name, environment, "", ""); err != nil {

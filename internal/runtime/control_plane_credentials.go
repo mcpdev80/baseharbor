@@ -33,10 +33,11 @@ const (
 )
 
 type ControlPlaneCredentialRotationState struct {
-	Version  int                                 `json:"version"`
-	Phase    ControlPlaneCredentialRotationPhase `json:"phase"`
-	Previous ControlPlaneCredentials             `json:"previous"`
-	Next     ControlPlaneCredentials             `json:"next"`
+	Version   int                                 `json:"version"`
+	WrittenBy string                              `json:"written_by,omitempty"`
+	Phase     ControlPlaneCredentialRotationPhase `json:"phase"`
+	Previous  ControlPlaneCredentials             `json:"previous"`
+	Next      ControlPlaneCredentials             `json:"next"`
 }
 
 const controlPlaneCredentialRotationStateName = "control-plane-credential-rotation.json"
@@ -132,7 +133,8 @@ func LoadControlPlaneCredentialRotation(files Files) (ControlPlaneCredentialRota
 		return ControlPlaneCredentialRotationState{}, false, fmt.Errorf("decode control-plane credential rotation state: %w", err)
 	}
 	if state.Version != 1 {
-		return ControlPlaneCredentialRotationState{}, false, shared.NewVersionMismatch("control-plane credential rotation state", state.Version, 1)
+		mismatch := shared.NewVersionMismatch("control-plane credential rotation state", state.Version, 1)
+		return ControlPlaneCredentialRotationState{}, false, shared.WithStateWriterRelease(mismatch, state.WrittenBy)
 	}
 	switch state.Phase {
 	case ControlPlaneRotationPrepared, ControlPlaneRotationProjected, ControlPlaneRotationVerified, ControlPlaneRotationRetired:
@@ -153,8 +155,10 @@ func SaveControlPlaneCredentialRotation(files Files, state ControlPlaneCredentia
 		state.Version = 1
 	}
 	if state.Version != 1 {
-		return shared.NewVersionMismatch("control-plane credential rotation state", state.Version, 1)
+		mismatch := shared.NewVersionMismatch("control-plane credential rotation state", state.Version, 1)
+		return shared.WithStateWriterRelease(mismatch, state.WrittenBy)
 	}
+	state.WrittenBy = shared.WriterRelease()
 	switch state.Phase {
 	case ControlPlaneRotationPrepared, ControlPlaneRotationProjected, ControlPlaneRotationVerified, ControlPlaneRotationRetired:
 	default:

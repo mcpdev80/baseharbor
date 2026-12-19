@@ -1,4 +1,6 @@
+import contextlib
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -6,6 +8,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -197,13 +200,13 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         self.assertEqual(set(matrix['stack']), {'go', 'nextjs', 'python', 'quarkus'})
         self.assertEqual(len(matrix['runtime']) * len(matrix['stack']), 8)
         commands = '\n'.join(step.get('run', '') for step in workflow['jobs']['greenfield-native']['steps'])
-        for command in ('app new ', 'ci-greenfield-apply.py', ' app status -o json',
+        for command in ('app setup new ', 'ci-greenfield-apply.py', ' app status -o json',
                         ' app doctor', 'test -s baseharbor.yaml',
                         "status.get('ready') is not True", "check.get('name') == 'workload'"):
             self.assertIn(command, commands)
         apply_script = (self.source / 'scripts/ci-greenfield-apply.py').read_text()
         for guard in ('"impact-confirmation-required"', '"destructive"', '"confirmations_required"',
-                      '"plan_id"', '"--confirm-candidate"', '"up", "--yes"'):
+                      '"plan_id"', '"--confirm-candidate"', '"app", "up", "--yes"'):
             self.assertIn(guard, apply_script)
         self.assertNotIn('greenfield_native', self.jobs['checks']['needs'])
 
@@ -240,8 +243,8 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
                 GREENFIELD_APPLY.apply('/tmp/baha', target)
 
         self.assertEqual([call[0] for call in calls], [
-            ['/tmp/baha', 'up', '--yes', '--verbose'],
-            ['/tmp/baha', 'up', '--yes', '--verbose'],
+            ['/tmp/baha', 'app', 'up', '--yes', '--verbose'],
+            ['/tmp/baha', 'app', 'up', '--yes', '--verbose'],
         ])
         self.assertNotIn('BASEHARBOR_PROVIDER_CHANGE_CONSENT', calls[0][1])
         self.assertEqual(calls[1][1]['BASEHARBOR_PROVIDER_CHANGE_CONSENT'], expected_consent)
@@ -285,6 +288,225 @@ class ReleaseWorkflowPinsTests(unittest.TestCase):
         events = release.get('on', release.get(True))
         self.assertEqual(events['push'], {'tags': ['v*']})
         self.assertNotIn('pre_release_run_id', events['workflow_dispatch']['inputs'])
+
+    def step(self, job, name):
+        found = [step for step in self.jobs[job]['steps'] if step.get('name') == name]
+        self.assertEqual(1, len(found), 'exactly one step named ' + name)
+        return found[0]
+
+    def test_qualification_binds_packaged_source_to_the_qualified_candidate(self):
+        # card 0428-433: the runtime image build must verify that the checked-out
+        # source is exactly the qualified candidate before it is packaged.
+        checkout = self.step('runtime_candidate', 'Checkout exact candidate')
+        self.assertEqual('checkout', checkout['id'])
+        identity = self.step('runtime_candidate', 'Verify the packaged source identity')
+        self.assertEqual('${{ steps.checkout.outputs.commit }}', identity['env']['CHECKOUT_SHA'])
+        self.assertEqual('${{ needs.source.outputs.candidate_sha }}', identity['env']['CANDIDATE_SHA'])
+        run = identity['run']
+        for marker in ('test "$CHECKOUT_SHA" = "$CANDIDATE_SHA"',
+                       'git fetch --no-tags origin "$CANDIDATE_SHA"',
+                       'git merge-base --is-ancestor "$CANDIDATE_SHA" FETCH_HEAD'):
+            self.assertIn(marker, run)
+        build = self.step('runtime_candidate', 'Build the release runtime archive')
+        self.assertEqual('${{ needs.source.outputs.candidate_sha }}',
+                         build['with']['build-args'].split('COMMIT=')[1].split('\n')[0].strip())
+        self.assertIn('org.opencontainers.image.revision=${{ needs.source.outputs.candidate_sha }}',
+                      build['with']['labels'])
+
+    def test_qualification_verifies_archive_platforms_labels_and_embedded_commit(self):
+        # card 0428-433: the qualified OCI archive must resolve exactly
+        # linux/amd64 and linux/arm64 and every platform must carry the
+        # candidate-bound revision label and embedded baha commit.
+        verify = self.step('runtime_candidate', 'Verify the runtime archive source identity')
+        self.assertEqual('oci', verify['id'])
+        run = verify['run']
+        for marker in ('test "$platforms" = "amd64,arm64"',
+                       'org.opencontainers.image.revision',
+                       'test "$revision" = "$CANDIDATE_SHA"',
+                       'test "$version" = "$EXPECTED_VERSION"',
+                       'system version --json',
+                       'test "$commit" = "$CANDIDATE_SHA"',
+                       'is missing from the archive',
+                       'printf \'archive_sha256=%s\\n\' "$index"'):
+            self.assertIn(marker, run)
+        self.assertEqual('${{ steps.oci.outputs.archive_sha256 }}',
+                         self.jobs['runtime_candidate']['outputs']['archive_sha256'])
+
+    def test_qualification_resolves_layers_from_manifest_and_extracts_packaged_binary(self):
+        # card 0428-433 follow-up: the review found that the identity step read
+        # .layers[0].digest from the OCI *config* blob (an image config has
+        # .rootfs.diff_ids, never .layers) and then executed the compressed
+        # layer tarball directly as 'baha'. Both defects must stay fixed.
+        run = self.step('runtime_candidate', 'Verify the runtime archive source identity')['run']
+        # Layers must be enumerated from the platform manifest member, not the
+        # config member that carries the labels.
+        self.assertIn("jq -er '.layers[].digest' \"$stage/blobs/sha256/$member\"", run)
+        self.assertNotIn("'.layers[0].digest' \"$stage/blobs/sha256/$config_member\"", run)
+        # The layer blob is a tarball: it must be inspected and extracted,
+        # never copied and executed as the binary itself.
+        self.assertIn("tar -xf \"$stage/blobs/sha256/$layer_member\" -C \"$outdir\" usr/local/bin/baha", run)
+        self.assertIn("cp \"$outdir/usr/local/bin/baha\" \"$binary\"", run)
+        self.assertNotRegex(run, r'cp "\$stage/blobs/sha256/\$layer_member" "\$binary"')
+        # Fail closed when no layer of a platform carries the packaged binary.
+        self.assertIn('test "$found" = 1', run)
+        self.assertIn('No layer for linux/$arch carries usr/local/bin/baha', run)
+
+    def test_qualification_oci_identity_step_verifies_a_real_archive(self):
+        # Execute the real workflow step against a synthetic two-platform OCI
+        # archive so the manifest-vs-config lookup and the layer extraction are
+        # exercised for behaviour, not just for string markers.
+        self._assert_oci_step('happy')
+
+    def test_qualification_oci_identity_step_fails_closed(self):
+        # Each defect the review reported must fail the step, not pass it.
+        for broken in ('wrong_candidate_sha', 'wrong_version', 'no_binary_layer',
+                       'unpacked_binary_layer', 'mismatched_binary'):
+            with self.subTest(broken=broken):
+                self._assert_oci_step(broken, expect_success=False)
+
+    def _build_oci_archive(self, root, candidate_sha, version='0.4.27', broken='happy'):
+        """Create the OCI archive the step expects at $RUNNER_TEMP."""
+        stage = root / 'runner'
+        stage.mkdir(parents=True, exist_ok=True)
+        blobs = stage / 'blobs' / 'sha256'
+        blobs.mkdir(parents=True, exist_ok=True)
+
+        def write(name, data):
+            path = root / name
+            path.write_bytes(data)
+            digest = 'sha256:' + hashlib.sha256(data).hexdigest()
+            (blobs / digest.split(':', 1)[1]).write_bytes(data)
+            return digest
+
+        # Base image layer: no baha binary at all.
+        base = root / 'base'
+        (base / 'etc').mkdir(parents=True, exist_ok=True)
+        (base / 'etc' / 'alpine-release').write_text('3.24.0\n')
+        base_layer = root / 'base.tar.gz'
+        with contextlib.closing(tarfile.open(base_layer, 'w:gz')) as tar:
+            tar.add(base / 'etc', arcname='etc')
+        base_digest = write('base.tar.gz', base_layer.read_bytes())
+
+        # Binary layer: usr/local/bin/baha, added after the base layers.
+        bin_dir = root / 'binlayer' / 'usr' / 'local' / 'bin'
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        reported = 'cafebabe' * 5 if broken == 'mismatched_binary' else candidate_sha
+        # Stand-in for the packaged CLI: reports its build commit like the
+        # real 'baha system version --json'.
+        (bin_dir / 'baha').write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = system ] && [ "$2" = version ] && [ "$3" = --json ]; then\n'
+            '  echo "{"\n'
+            '  echo "  \\"commit\\": \\"' + reported + '\\""\n'
+            '  echo "}"\n'
+            'fi\n')
+        (bin_dir / 'baha').chmod(0o755)
+        bin_layer = root / 'bin.tar.gz'
+        with contextlib.closing(tarfile.open(bin_layer, 'w:gz')) as tar:
+            tar.add(root / 'binlayer' / 'usr', arcname='usr')
+        bin_digest = write('bin.tar.gz', bin_layer.read_bytes())
+
+        layers = [{'mediaType': 'application/vnd.oci.image.layer.v1.tar+gzip',
+                   'size': base_layer.stat().st_size, 'digest': base_digest}]
+        if broken != 'no_binary_layer':
+            layers.append({'mediaType': 'application/vnd.oci.image.layer.v1.tar+gzip',
+                           'size': bin_layer.stat().st_size, 'digest': bin_digest})
+
+        manifests = []
+        for arch in ('amd64', 'arm64'):
+            revision = 'decafbad' * 5 if broken == 'wrong_candidate_sha' else candidate_sha
+            label_version = '9.9.9' if broken == 'wrong_version' else version
+            # A genuine OCI image config: it has rootfs.diff_ids and NO layers.
+            config = {'architecture': arch, 'os': 'linux',
+                      'rootfs': {'type': 'layers', 'diff_ids': [base_digest]},
+                      'config': {'Labels': {
+                          'org.opencontainers.image.revision': revision,
+                          'org.opencontainers.image.version': label_version}}}
+            config_digest = write(f'config-{arch}.json',
+                                  json.dumps(config, sort_keys=True).encode())
+            manifest = {'schemaVersion': 2,
+                        'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+                        'config': {'mediaType': 'application/vnd.oci.image.config.v1+json',
+                                   'size': 0, 'digest': config_digest},
+                        'layers': layers}
+            manifest_digest = write(f'manifest-{arch}.json',
+                                    json.dumps(manifest, sort_keys=True).encode())
+            manifests.append({'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+                              'size': 0, 'digest': manifest_digest,
+                              'platform': {'os': 'linux', 'architecture': arch}})
+        (stage / 'index.json').write_text(
+            json.dumps({'schemaVersion': 2, 'manifests': manifests}))
+        if broken == 'unpacked_binary_layer':
+            # Manifest still references the binary layer, but its blob is gone.
+            (blobs / bin_digest.split(':', 1)[1]).unlink()
+        # Pack the OCI layout the way buildx 'type=oci' does: index.json and
+        # blobs/ at the archive root.
+        # tar.add() flattens to the basename, so add each blob with its real
+        # blobs/sha256/<digest> path instead of the containing directory.
+        archive = stage / 'release-runtime.oci.tar'
+        with contextlib.closing(tarfile.open(archive, 'w')) as tar:
+            tar.add(stage / 'index.json', arcname='index.json')
+            for blob in sorted(blobs.iterdir()):
+                tar.add(blob, arcname=f'blobs/sha256/{blob.name}')
+        return archive
+
+    def _assert_oci_step(self, broken='happy', expect_success=True):
+        candidate_sha = 'deadbeef' * 5
+        step_run = self.step('runtime_candidate',
+                             'Verify the runtime archive source identity')['run']
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            self._build_oci_archive(root, candidate_sha, broken=broken)
+            runner_temp = root / 'runner'
+            script = root / 'oci-step.sh'
+            script.write_text(step_run)
+            completed = subprocess.run(
+                ['bash', str(script)],
+                env={**os.environ,
+                     'RUNNER_TEMP': str(runner_temp),
+                     'GITHUB_OUTPUT': str(root / 'output.txt'),
+                     'CANDIDATE_SHA': candidate_sha,
+                     'EXPECTED_VERSION': '0.4.27'},
+                capture_output=True, text=True)
+            if expect_success:
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                # Both platforms must have been verified, not just the first.
+                for arch in ('amd64', 'arm64'):
+                    self.assertTrue((runner_temp / f'baha-{arch}').is_file(), arch)
+            else:
+                self.assertNotEqual(completed.returncode, 0, broken)
+
+    def test_publication_preserves_and_verifies_the_qualified_identity(self):
+        # card 0428-433: the regular promotion path must preserve the qualified
+        # index digest and verify the published image per platform, then verify
+        # the signed attestation against the qualified candidate source.
+        release = yaml.safe_load((self.source / '.github/workflows/release.yml').read_text())
+        publish = release['jobs']['release']
+        promote = next(step for step in publish['steps']
+                       if step.get('name') == 'Promote the qualified runtime image')
+        run = promote['run']
+        for marker in ('skopeo copy --all --preserve-digests "$archive" "docker://$image:$version"',
+                       'Published runtime index digest does not preserve the qualified digest.',
+                       'sort == ["amd64", "arm64"]',
+                       'org.opencontainers.image.revision',
+                       'test "$revision" = "$CANDIDATE"',
+                       'Published image must resolve exactly linux/amd64 and linux/arm64.'):
+            self.assertIn(marker, run)
+        attestation = next(step for step in publish['steps']
+                           if step.get('name') == 'Verify the signed runtime attestation identity')
+        self.assertIn('gh attestation verify', attestation['run'])
+        self.assertIn('--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"',
+                      attestation['run'])
+        self.assertIn('--digest "$DIGEST"', attestation['run'])
+        self.assertIn("entry.get('verificationResult') == 'verified'", attestation['run'])
+        self.assertIn('len(matched) != 1', attestation['run'])
+        # The attestation step must run after promotion so it verifies the
+        # actually published digest.
+        names = [step.get('name') for step in publish['steps']]
+        self.assertLess(names.index('Promote the qualified runtime image'),
+                        names.index('Verify the signed runtime attestation identity'))
+        self.assertLess(names.index('Verify the signed runtime attestation identity'),
+                        names.index('Publish the qualified release'))
 
 
 if __name__ == '__main__':

@@ -15,6 +15,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/identity"
 	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/tenancy"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // withCIIntegrationOperator exists only in binaries explicitly built with the
@@ -24,6 +25,19 @@ import (
 func withCIIntegrationOperator(ctx context.Context, args []string) context.Context {
 	if os.Getenv("DEMO_ATOMIC_GATE") != "1" {
 		return ctx
+	}
+	if os.Getenv("BASEHARBOR_TEST_RUNTIME") == "static" {
+		switch os.Getenv("GATE") {
+		case "init":
+			if !deployment.StateRootSelected() {
+				return ctx
+			}
+			return withCIStaticFixtureOperator(ctx, args, "init", "init-source-fixture")
+		case "config-matrix":
+			return withCIStaticFixtureOperator(ctx, args, "config-matrix", "config-matrix-static")
+		case "shell-ux":
+			return withCIStaticFixtureOperator(ctx, args, "shell-ux", "shell-ux-static")
+		}
 	}
 	staticMCP := strings.TrimSpace(os.Getenv("BASEHARBOR_TEST_RUNTIME")) == "static" &&
 		strings.TrimSpace(os.Getenv("GATE")) == "mcp" &&
@@ -57,6 +71,12 @@ func withCIIntegrationOperator(ctx context.Context, args []string) context.Conte
 			return ciIntegrationOperatorContext(ctx)
 		}
 	}
+	matrixStatus := os.Getenv("GATE") == "config-matrix" &&
+		equalArgs(args, []string{"app", "status", "-o", "json"})
+	if os.Getenv("GATE") == "config-matrix" && targetOverrideFromContext(ctx) != "" &&
+		(ciIntegrationConfigMatrixMaskedEnvironment(args) || matrixStatus) {
+		return ctx
+	}
 	target, err := cfg.ResolveTarget(strings.TrimSpace(os.Getenv("BASEHARBOR_TARGET")), "")
 	if err == nil && target.AccessProvider == "baseharbor-core" {
 		ciIntegrationOperatorTrace("remote-core-target", args, target, nil)
@@ -67,7 +87,7 @@ func withCIIntegrationOperator(ctx context.Context, args []string) context.Conte
 		// operator boundary. Once Core is installed, local runtime grants are not
 		// available for this operation; use only the exact gate-scoped test
 		// operator so CI does not try to start an interactive OIDC setup.
-		if ciIntegrationReadOnlyStatus(args) {
+		if ciIntegrationReadOnlyStatus(args) || matrixStatus {
 			if err := ciIntegrationConfigureStatusOperatorBoundary(target.Name); err != nil {
 				ciIntegrationOperatorTrace("managed-local-status-boundary-failed", args, target, err)
 				return ctx
@@ -130,6 +150,11 @@ func ciIntegrationManagedLocalGateReason(args []string, target deployment.Resolv
 	}
 	operation := cliLocalWorkloadOperation(args)
 	managedWorkload := operatorauth.LocalWorkloadOperation(operation)
+	// The native configuration matrix reads the fixture's masked environment.
+	// Credential reveal and all other forms still use ordinary authorization.
+	if !managedWorkload && gate == "config-matrix" && ciIntegrationConfigMatrixMaskedEnvironment(args) {
+		managedWorkload = true
+	}
 	if !managedWorkload && ciIntegrationReadOnlyStatus(args) {
 		managedWorkload = true
 	}
@@ -236,7 +261,7 @@ func ciIntegrationManagedLocalGateReason(args []string, target deployment.Resolv
 	}
 	// On a selected disposable local Target, guided acceptance starts from a
 	// clean installation and drives the root init wizard before workload
-	// operations exist. Keep this bootstrap exception exact to `baha init`.
+	// operations exist. Keep this bootstrap exception exact to `baha app setup init`.
 	if !managedWorkload && ciIntegrationRootInit(args) {
 		managedWorkload = true
 	}
@@ -276,18 +301,77 @@ func ciIntegrationManagedLocalGateReason(args []string, target deployment.Resolv
 	return ""
 }
 
+// These static gates author disposable sources without starting a runtime.
+// Each admits only the commands needed by its explicitly selected fixture.
+func withCIStaticFixtureOperator(ctx context.Context, args []string, gate, name string) context.Context {
+	if os.Getenv("BASEHARBOR_DEMO_OPERATOR_GATE") != gate ||
+		os.Getenv("BASEHARBOR_TARGET") != name || targetOverrideFromContext(ctx) != "" {
+		return ctx
+	}
+	cfg, err := deployment.ReadConfig()
+	if err != nil {
+		return ctx
+	}
+	target, targetErr := cfg.ResolveTarget(name, "")
+	if targetErr != nil {
+		if equalArgs(args, []string{"target", "create", name, "--runtime-provider", "docker",
+			"--access", "local-docker", "--reference", "local", "--scope", "default", "--default"}) {
+			return ciIntegrationOperatorContext(ctx)
+		}
+		return ctx
+	}
+	if target.Name != name || target.RuntimeProvider != "docker" ||
+		target.AccessProvider != "local" || target.TenantID != "" {
+		return ctx
+	}
+	if gate == "config-matrix" &&
+		(equalArgs(args, []string{"app", "init", "--quick", "--json"}) ||
+			equalArgs(args, []string{"app", "plan", "-o", "json"})) {
+		return ciIntegrationOperatorContext(ctx)
+	}
+	if gate == "init" && (equalArgs(args, []string{"app", "init", "--quick"}) ||
+		equalArgs(args, []string{"app", "init", "--quick", "--json"})) {
+		return ciIntegrationOperatorContext(ctx)
+	}
+	if (gate == "shell-ux" || gate == "init") && equalArgs(args, []string{"mcp", "serve"}) {
+		repository, err := os.Getwd()
+		if err == nil {
+			return context.WithValue(ciIntegrationOperatorContext(ctx), ciMCPSourceFixtureKey{}, func(server *mcp.Server) {
+				registerCIStaticSourceAdoption(server, repository)
+			})
+		}
+	}
+	return ctx
+}
+
+func registerCIStaticSourceAdoption(server *mcp.Server, repository string) {
+	mcp.AddTool(server, machineApplicationAuthoringTool[machineApplicationAdoptInput](
+		"app.adopt", "Persist Application Intent for the isolated source fixture."),
+		func(ctx context.Context, _ *mcp.CallToolRequest, input machineApplicationAdoptInput) (*mcp.CallToolResult, any, error) {
+			if input.Repository != repository || input.Target != "" || input.AttachApplicationID != nil ||
+				input.WorkloadSource != nil || input.Intent.Environment != "dev" {
+				return machineMCPFailure(usageError("source fixture adoption is limited to its checkout and environment", "Use the fixture repository from the MCP server's working directory."))
+			}
+			result, err := persistRepositoryApplication(ctx, repository, input.Intent, nil)
+			if err != nil {
+				return machineMCPFailure(err)
+			}
+			return nil, result, nil
+		})
+}
+
 // ciIntegrationStaticMCPCommand admits only the source-only MCP fixture's
 // bootstrap, read-only CLI parity probe, and MCP server. It is available only
 // in the test-only tagged binary and only after the exact static mcp Target and
 // gate have been validated above.
 func ciIntegrationStaticMCPCommand(args []string) bool {
-	return equalArgs(args, []string{"init", "--quick", "--json"}) ||
+	return equalArgs(args, []string{"app", "init", "--quick", "--json"}) ||
 		equalArgs(args, []string{"app", "footprint", "show", "-o", "json"}) ||
 		equalArgs(args, []string{"mcp", "serve"})
 }
 
 func ciIntegrationStaticMCPTargetCreate(args []string) bool {
-	return equalArgs(args, []string{"target", "create", "mcp-static", "--provider", "docker",
+	return equalArgs(args, []string{"target", "create", "mcp-static", "--runtime-provider", "docker",
 		"--access", "local-docker", "--reference", "local", "--scope", "default", "--default"})
 }
 
@@ -311,6 +395,10 @@ func ciIntegrationReadOnlyDoctor(args []string) bool {
 		return args[1] == "--json"
 	}
 	return len(args) == 3 && args[0] == "doctor" && args[1] == "--output" && args[2] == "json"
+}
+
+func ciIntegrationConfigMatrixMaskedEnvironment(args []string) bool {
+	return equalArgs(args, []string{"app", "env", "--format", "json"})
 }
 
 func ciIntegrationReadOnlyStatus(args []string) bool {
@@ -401,7 +489,7 @@ func ciIntegrationAppExecFixtureDemoApp(args []string) bool {
 	return true
 }
 
-// ciIntegrationConfigOrganizationSet admits `baha config organization set` on
+// ciIntegrationConfigOrganizationSet admits `baha platform organization set` on
 // the policy gate ONLY when its --location points at the disposable, per-run
 // artifact config root ($ARTIFACT_DIR/policy-organization). That exact location
 // is provably throwaway (a temp fixture directory that never persists real
@@ -435,7 +523,7 @@ func ciIntegrationConfigOrganizationSet(args []string) bool {
 	return strings.HasSuffix(args[6], filepath.Join(artifacts, locationPrefix))
 }
 
-// ciIntegrationPolicyExplain admits the exact, read-only `baha policy explain`
+// ciIntegrationPolicyExplain admits the exact, read-only `baha app policy explain`
 // form on the policy gate, with or without a single `-e <env>` deployment
 // context selector. It only explains effective policy, defaults and bounded
 // overrides. `policy check` stays outside the synthetic operator.
@@ -450,7 +538,7 @@ func ciIntegrationPolicyExplain(args []string) bool {
 	}
 }
 
-// ciIntegrationAppInspectDot admits the exact read-only `baha app inspect .`
+// ciIntegrationAppInspectDot admits the exact read-only `baha app setup inspect .`
 // repository-inspection form on the connectivity gate, with or without a single
 // `-o json` output flag. Any other PATH, `--verbose`, `-o text`, or extra
 // argument stays fail-closed on the OIDC path.
@@ -478,7 +566,7 @@ func ciIntegrationTargetOutputJSON(args []string) bool {
 	return (args[1] == "-o" && args[2] == "json") || (args[1] == "--output" && args[2] == "json")
 }
 
-// ciIntegrationAppListAllTargets admits the exact read-only `baha list
+// ciIntegrationAppListAllTargets admits the exact read-only `baha app list
 // --all-targets` inventory. Any other list flag or positional argument stays
 // outside the synthetic operator and fails closed.
 func ciIntegrationAppListAllTargets(args []string) bool {
@@ -486,17 +574,18 @@ func ciIntegrationAppListAllTargets(args []string) bool {
 }
 
 func ciIntegrationRootInit(args []string) bool {
-	return len(args) == 1 && args[0] == "init"
+	return equalArgs(args, []string{"app", "init"})
 }
 
 func ciIntegrationRootDestroy(args []string) bool {
-	plain := len(args) == 3 && args[0] == "destroy" && args[1] == "--all" && args[2] == "--yes"
-	json := len(args) == 4 && args[0] == "destroy" && args[1] == "--all" && args[2] == "--yes" && args[3] == "--json"
-	return plain || json
+	return equalArgs(args, []string{"destroy", "--yes"}) ||
+		equalArgs(args, []string{"destroy", "--yes", "--json"}) ||
+		equalArgs(args, []string{"destroy", "--yes", "-o", "json"})
 }
 
 func ciIntegrationRootDestroyPreview(args []string) bool {
-	return len(args) == 3 && args[0] == "destroy" && args[1] == "--all" && args[2] == "--json"
+	return equalArgs(args, []string{"destroy", "--json"}) ||
+		equalArgs(args, []string{"destroy", "-o", "json"})
 }
 
 func ciIntegrationOperatorTrace(reason string, args []string, target deployment.ResolvedTarget, err error) {

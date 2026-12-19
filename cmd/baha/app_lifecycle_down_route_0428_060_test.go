@@ -230,7 +230,7 @@ func runRegisteredRoute(t *testing.T, verb string, ctx context.Context, args []s
 }
 
 func TestDownRouteWithoutConsentMakesNoChange(t *testing.T) {
-	for _, verb := range []string{"down", "stop"} {
+	for _, verb := range []string{"down"} {
 		t.Run(verb, func(t *testing.T) {
 			resolved, recordBefore := downRouteFixture(t)
 			_, stubCount := downRouteNoEngine(t)
@@ -278,7 +278,7 @@ func TestDownRouteWithoutConsentMakesNoChange(t *testing.T) {
 }
 
 func TestDownRouteWithConsentRunsRetirement(t *testing.T) {
-	for _, verb := range []string{"down", "stop"} {
+	for _, verb := range []string{"down"} {
 		t.Run(verb, func(t *testing.T) {
 			resolved, _ := downRouteFixture(t)
 			downRouteEngineReadsOnly(t)

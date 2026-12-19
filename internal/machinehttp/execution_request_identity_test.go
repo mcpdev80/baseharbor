@@ -199,7 +199,7 @@ func waitForEventGated(
 
 func postExecution(handler *Handler, requestID, input string) *httptest.ResponseRecorder {
 	req := withTestPrincipal(httptest.NewRequest(http.MethodPost, "/api/v1/machine/executions", strings.NewReader(
-		`{"operation_id":"status","context":{"environment":"prod"},"input":`+input+`}`,
+		`{"operation_id":"app.status","context":{"environment":"prod"},"input":`+input+`}`,
 	)))
 	req.TLS = &tls.ConnectionState{}
 	req.Header.Set("Idempotency-Key", requestID)

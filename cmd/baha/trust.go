@@ -21,7 +21,7 @@ func trustCommand() *cli.Command {
 	cmd := &cli.Command{
 		Name:    "trust",
 		Summary: "Inspect, export or explicitly install the managed local BaseHarbor CA",
-		Usage:   "baha trust <status|export|install|uninstall> [options]",
+		Usage:   "baha system trust <status|export|install|uninstall> [options]",
 		Long:    "Operates only on public trust material for the managed-local issuer. Private CA keys remain inside the issuer provider. External PKI and BYOC trust roots are never claimed or installed as BaseHarbor-owned host trust.",
 	}
 	cmd.Children = []*cli.Command{
@@ -37,7 +37,7 @@ func trustStatusCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "status",
 		Summary: "Show whether the managed-local CA is trusted by this host",
-		Usage:   "baha trust status",
+		Usage:   "baha system trust status",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "trust status")
 			if err != nil {
@@ -45,7 +45,7 @@ func trustStatusCommand() *cli.Command {
 			}
 			args = filtered
 			if len(args) != 0 {
-				return usageError("baha trust status does not accept arguments", "Run 'baha trust status --help' for usage.")
+				return usageError("baha system trust status does not accept arguments", "Run 'baha system trust status --help' for usage.")
 			}
 			result, err := inspectManagedTrust(ctx)
 			if err != nil {
@@ -89,7 +89,7 @@ func trustExportCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "export",
 		Summary: "Export only the public managed-local CA certificate",
-		Usage:   "baha trust export --output PATH",
+		Usage:   "baha system trust export --output PATH",
 		Long:    "Exports the public CA certificate/bundle for another developer machine or client trust store. Private CA keys and issuer state are never exported.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseTrustJSONOutputArgs(args)
@@ -118,7 +118,7 @@ func trustInstallCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "install",
 		Summary: "Explicitly install the public CA into system and supported browser trust stores",
-		Usage:   "baha trust install --yes",
+		Usage:   "baha system trust install --yes",
 		Long:    "Installs only the public CA from the selected local or verified remote Core into system trust and detected supported browser stores, and records BaseHarbor ownership. Requires --yes; browser certificate tools must already be installed.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "trust install")
@@ -132,11 +132,11 @@ func trustInstallCommand() *cli.Command {
 				case "--yes", "-y":
 					confirmed = true
 				default:
-					return usageError("unknown argument "+arg, "Usage: baha trust install --yes")
+					return usageError("unknown argument "+arg, "Usage: baha system trust install --yes")
 				}
 			}
 			if !confirmed {
-				return usageError("baha trust install requires explicit --yes consent", "Re-run 'baha trust install --yes' to modify the host trust store.")
+				return usageError("baha system trust install requires explicit --yes consent", "Re-run 'baha system trust install --yes' to modify the host trust store.")
 			}
 			result, err := installManagedTrust(ctx, confirmed)
 			if err != nil {
@@ -161,7 +161,7 @@ func trustUninstallCommand() *cli.Command {
 	return &cli.Command{
 		Name:    "uninstall",
 		Summary: "Remove only BaseHarbor-owned host trust anchors",
-		Usage:   "baha trust uninstall [--yes] [--json]",
+		Usage:   "baha system trust uninstall [--yes] [--json]",
 		Long:    "Inspects recorded BaseHarbor host-trust ownership before mutation. Removes only matching owned trust anchors; manually installed and unrelated CA certificates remain untouched. Requires explicit consent to uninstall; non-TTY requires --yes.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "trust uninstall")
@@ -174,7 +174,7 @@ func trustUninstallCommand() *cli.Command {
 				case "--yes", "-y":
 					yes = true
 				default:
-					return usageError("unknown trust uninstall argument "+arg, "Usage: baha trust uninstall [--yes] [--json]")
+					return usageError("unknown trust uninstall argument "+arg, "Usage: baha system trust uninstall [--yes] [--json]")
 				}
 			}
 			if err := authorizeCurrentMCPContext(ctx, "trust.uninstall", "", "", ""); err != nil {
@@ -198,7 +198,7 @@ func trustUninstallCommand() *cli.Command {
 			}
 			if !yes {
 				if format == outputJSON || noInput(ctx) || !readerIsTerminal(guidedTrustInput) {
-					return usageError("trust uninstall requires explicit approval", "Run 'baha trust uninstall --yes' after reviewing the owned anchors with 'baha trust status'.")
+					return usageError("trust uninstall requires explicit approval", "Run 'baha system trust uninstall --yes' after reviewing the owned anchors with 'baha system trust status'.")
 				}
 				fmt.Fprint(errOut, "Remove ONLY these BaseHarbor-owned CA anchors? [y/N]: ")
 				response, err := bufio.NewReader(guidedTrustInput).ReadString('\n')
@@ -240,18 +240,18 @@ func parseTrustOutputArg(args []string) (string, error) {
 		switch {
 		case args[i] == "--output", args[i] == "-o":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return "", usageError("--output requires PATH", "Example: baha trust export --output ./baseharbor-ca.pem")
+				return "", usageError("--output requires PATH", "Example: baha system trust export --output ./baseharbor-ca.pem")
 			}
 			i++
 			path = strings.TrimSpace(args[i])
 		case strings.HasPrefix(args[i], "--output="):
 			path = strings.TrimSpace(strings.TrimPrefix(args[i], "--output="))
 		default:
-			return "", usageError("unknown argument "+args[i], "Usage: baha trust export --output PATH")
+			return "", usageError("unknown argument "+args[i], "Usage: baha system trust export --output PATH")
 		}
 	}
 	if path == "" {
-		return "", usageError("baha trust export requires --output PATH", "Example: baha trust export --output ./baseharbor-ca.pem")
+		return "", usageError("baha system trust export requires --output PATH", "Example: baha system trust export --output ./baseharbor-ca.pem")
 	}
 	return path, nil
 }
@@ -362,7 +362,7 @@ func maybeOfferManagedHostTrust(ctx context.Context, in io.Reader, out io.Writer
 
 	if opts.Yes || noInput(ctx) || !readerIsTerminal(in) {
 		fmt.Fprintln(out, "[INFO] host trust       managed-local CA is not trusted by this host")
-		fmt.Fprintln(out, "       To opt in explicitly: baha trust install --yes")
+		fmt.Fprintln(out, "       To opt in explicitly: baha system trust install --yes")
 		return nil
 	}
 
@@ -377,7 +377,7 @@ func maybeOfferManagedHostTrust(ctx context.Context, in io.Reader, out io.Writer
 	}
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	if answer != "y" && answer != "yes" && answer != "j" && answer != "ja" {
-		fmt.Fprintln(out, "Host trust unchanged. Public CA export remains available with 'baha trust export --output PATH'.")
+		fmt.Fprintln(out, "Host trust unchanged. Public CA export remains available with 'baha system trust export --output PATH'.")
 		return nil
 	}
 	_, err = hosttrust.Install(ctx, dataDir, bundle.PEM, bundle.IssuerReference, nil)

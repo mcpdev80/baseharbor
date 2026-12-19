@@ -20,19 +20,7 @@ const (
 
 var ErrApplicationSecretNotFound = errors.New("application secret does not exist")
 
-func EnsureApplicationSecretNamespace(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath string) error {
-	if err := InspectApplicationScope(ctx, executor, files, identity, credentialsPath); err != nil {
-		return err
-	}
-	credentials, err := loadApplicationCredentials(credentialsPath)
-	if err != nil {
-		return err
-	}
-	token, err := loginApplication(ctx, executor, files, credentials)
-	if err != nil {
-		return err
-	}
-
+func ensureApplicationSecretNamespace(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, token string) error {
 	path := applicationSecretKeyPath(identity, applicationSecretSentinel)
 	out, readErr := execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv get -field=value -mount=baseharbor %s`, path))
 	if readErr == nil {
@@ -45,7 +33,10 @@ func EnsureApplicationSecretNamespace(ctx context.Context, executor Executor, fi
 	if _, err := execWithTokenInput(ctx, executor, files, token, fmt.Sprintf(`exec bao kv put -mount=baseharbor %s value=-`, path), []byte("managed")); err != nil {
 		return errors.New("OpenBao application secret namespace could not be initialized")
 	}
-	out, err = execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv get -field=value -mount=baseharbor %s`, path))
+	out, err := execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv get -field=value -mount=baseharbor %s`, path))
+	if ctx.Err() != nil {
+		return fmt.Errorf("verify OpenBao application secret namespace: %w", ctx.Err())
+	}
 	if err != nil || strings.TrimSpace(out) != "managed" {
 		return errors.New("OpenBao application secret namespace verification failed")
 	}
@@ -53,17 +44,16 @@ func EnsureApplicationSecretNamespace(ctx context.Context, executor Executor, fi
 }
 
 func SetApplicationSecret(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath, key string, value []byte) error {
+	return SetApplicationSecretWithCategory(ctx, executor, files, identity, credentialsPath, key, value, "")
+}
+
+// SetApplicationSecretWithCategory stores the value and optional category in one KV version.
+func SetApplicationSecretWithCategory(ctx context.Context, executor Executor, files bhruntime.Files, identity ApplicationIdentity, credentialsPath, key string, value []byte, category string) error {
 	if err := validateApplicationSecretKey(key); err != nil {
 		return err
 	}
-	if len(value) == 0 {
-		return errors.New("application secret value must not be empty")
-	}
-	if len(value) > maxApplicationSecretBytes {
-		return fmt.Errorf("application secret value exceeds the %d-byte limit", maxApplicationSecretBytes)
-	}
-	if !utf8.Valid(value) {
-		return errors.New("application secret value must be valid UTF-8 text")
+	if err := validateApplicationSecretPayload(value, category); err != nil {
+		return err
 	}
 	if err := InspectApplicationScope(ctx, executor, files, identity, credentialsPath); err != nil {
 		return err
@@ -77,15 +67,44 @@ func SetApplicationSecret(ctx context.Context, executor Executor, files bhruntim
 		return err
 	}
 	path := applicationSecretKeyPath(identity, key)
-	if _, err := execWithTokenInput(ctx, executor, files, token, fmt.Sprintf(`exec bao kv put -mount=baseharbor %s value=-`, path), value); err != nil {
+	command := fmt.Sprintf(`exec bao kv put -mount=baseharbor %s value=-`, path)
+	input := value
+	if category != "" {
+		command = fmt.Sprintf(`exec bao kv put -mount=baseharbor %s -`, path)
+		input, err = json.Marshal(applicationSecretDocument{Value: string(value), Category: category})
+		if err != nil {
+			return errors.New("encode protected application secret document")
+		}
+		defer clear(input)
+	}
+	if _, err := execWithTokenInput(ctx, executor, files, token, command, input); err != nil {
 		return errors.New("write application secret to OpenBao failed")
 	}
-	stored, err := readApplicationSecretValue(ctx, executor, files, token, path)
+	document, err := readApplicationSecretDocument(ctx, executor, files, token, path)
 	if err != nil {
 		return errors.New("verify application secret after write failed")
 	}
-	if !bytes.Equal(stored, value) {
-		return errors.New("verify application secret after write failed: stored value differs from stdin payload")
+	if !bytes.Equal([]byte(document.Value), value) || document.Category != category {
+		return errors.New("verify application secret after write failed: stored document differs from stdin payload")
+	}
+	return nil
+}
+
+func validateApplicationSecretPayload(value []byte, category string) error {
+	if len(value) == 0 {
+		return errors.New("application secret value must not be empty")
+	}
+	if len(value) > maxApplicationSecretBytes {
+		return fmt.Errorf("application secret value exceeds the %d-byte limit", maxApplicationSecretBytes)
+	}
+	if !utf8.Valid(value) {
+		return errors.New("application secret value must be valid UTF-8 text")
+	}
+	if !utf8.ValidString(category) || len(category) > maxApplicationSecretBytes-len(value) {
+		return errors.New("application secret category must be UTF-8 and fit within the secret size limit")
+	}
+	if category != "" && strings.TrimSpace(category) == "" {
+		return errors.New("application secret category must contain a label")
 	}
 	return nil
 }
@@ -139,16 +158,28 @@ func DeleteApplicationSecret(ctx context.Context, executor Executor, files bhrun
 	return nil
 }
 
-func readApplicationSecretValue(ctx context.Context, executor Executor, files bhruntime.Files, token, path string) ([]byte, error) {
+func readApplicationSecretDocument(ctx context.Context, executor Executor, files bhruntime.Files, token, path string) (applicationSecretDocument, error) {
 	out, err := execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv get -format=json -mount=baseharbor %s`, path))
 	if err != nil {
-		return nil, err
+		return applicationSecretDocument{}, err
 	}
-	return decodeApplicationSecretValue(out)
+	return decodeApplicationSecretDocument(out)
 }
 
 func readApplicationSecretValues(ctx context.Context, executor Executor, files bhruntime.Files, token string, identity ApplicationIdentity, keys []string) (map[string][]byte, error) {
-	values := make(map[string][]byte, len(keys))
+	documents, err := readApplicationSecretDocuments(ctx, executor, files, token, identity, keys)
+	if err != nil {
+		return nil, err
+	}
+	values := make(map[string][]byte, len(documents))
+	for key, document := range documents {
+		values[key] = []byte(document.Value)
+	}
+	return values, nil
+}
+
+func readApplicationSecretDocuments(ctx context.Context, executor Executor, files bhruntime.Files, token string, identity ApplicationIdentity, keys []string) (map[string]applicationSecretDocument, error) {
+	values := make(map[string]applicationSecretDocument, len(keys))
 	if len(keys) == 0 {
 		return values, nil
 	}
@@ -169,7 +200,7 @@ func readApplicationSecretValues(ctx context.Context, executor Executor, files b
 		return nil, errors.New("application secret batch read returned an incomplete response")
 	}
 	for i, key := range keys {
-		value, err := decodeApplicationSecretValue(parts[i])
+		value, err := decodeApplicationSecretDocument(parts[i])
 		if err != nil {
 			return nil, err
 		}
@@ -178,24 +209,35 @@ func readApplicationSecretValues(ctx context.Context, executor Executor, files b
 	return values, nil
 }
 
+type applicationSecretDocument struct {
+	Value    string `json:"value"`
+	Category string `json:"category,omitempty"`
+}
+
 func decodeApplicationSecretValue(out string) ([]byte, error) {
+	document, err := decodeApplicationSecretDocument(out)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(document.Value), nil
+}
+
+func decodeApplicationSecretDocument(out string) (applicationSecretDocument, error) {
 	var reply struct {
 		Data struct {
-			Data struct {
-				Value string `json:"value"`
-			} `json:"data"`
+			Data applicationSecretDocument `json:"data"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &reply); err != nil {
-		return nil, errors.New("application secret read returned an invalid response")
+		return applicationSecretDocument{}, errors.New("application secret read returned an invalid response")
 	}
-	return []byte(reply.Data.Data.Value), nil
+	return reply.Data.Data, nil
 }
 
 func listApplicationSecretKeysWithToken(ctx context.Context, executor Executor, files bhruntime.Files, token string, identity ApplicationIdentity) ([]string, error) {
 	out, err := execWithToken(ctx, executor, files, token, fmt.Sprintf(`exec bao kv list -format=json -mount=baseharbor %s`, applicationSecretPath(identity)))
 	if err != nil {
-		return nil, errors.New("list application secrets failed; run 'baha app apply NAME' to reconcile the managed secret namespace")
+		return nil, errors.New("list application secrets failed; run 'baha app up NAME' to reconcile the managed secret namespace")
 	}
 	return parseApplicationSecretKeyList(out)
 }

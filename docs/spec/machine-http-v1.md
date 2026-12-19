@@ -89,7 +89,7 @@ Request:
 
 ```json
 {
-  "operation_id": "status",
+  "operation_id": "app.status",
   "context": {
     "application": "demo",
     "environment": "prod",
@@ -122,7 +122,7 @@ approval; any retry still requires the current plan-bound acknowledgements and
 separate explicit consent for data deletion.
 
 Discovery advertises `execution.terminal.installation-destroy` when the Core
-supports a terminal receipt for `installation.destroy`. A client MAY set
+supports a terminal receipt for `platform.destroy`. A client MAY set
 `wait_for_terminal: true` only for that operation. The Core returns HTTP `200`
 with its terminal `Execution v1` and `Location` on the same authenticated HTTPS
 request. This exception exists because successful installation destruction
@@ -136,6 +136,19 @@ Operation input is not retained in ordinary execution metadata. The semantic
 executor rejects unknown fields, duplicate keys at every depth, non-object input,
 invalid UTF-8, nesting beyond 64 levels and trailing JSON values without
 including submitted field names or values in its validation failure.
+
+### Checkout attachment
+
+`app.attach.inspect` resolves an existing application on the authenticated Core.
+Set `context.application` to the canonical application ID and supply the owning
+`context.target` and `context.environment`. Pass `application_id`, `application`
+and `environment` in the input. The supplied ID and environment must match the
+authorized context. The application name confirms the selected record after
+the identity lookup.
+
+The terminal result contains `application_id`, `application`, `environment`
+and the current applied `revision`. This lookup requires the existing
+attachment authorization and creates no deployment or checkout state.
 
 ## Execution status and events
 
@@ -172,7 +185,7 @@ The semantic machine registry includes structured navigation operations required
 
 `target.list` returns secret-safe Target summaries containing runtime provider, access reference, scope and selector state.
 
-Provider listing/inspection and organization inspection use their existing machine operations. `workspace.list`, `workspace.resolve` and `workspace.status` provide the structured workspace navigation surface.
+Provider listing/inspection and organization inspection use their existing machine operations. `app.source.inventory`, `app.source.resolve` and `app.source.status` provide the structured workspace navigation surface.
 
 These are semantic machine operations and therefore remain available consistently to MCP and HTTP.
 
@@ -329,7 +342,7 @@ installation.
 
 ### Navigation result consumption
 
-`app.list`, `target.list`, `workspace.list` and `runtime.list` use the generated
+`app.list`, `target.list`, `app.source.inventory` and `platform.runtime.list` use the generated
 [read-model schema](https://github.com/mcpdev80/baseharbor/blob/HEAD/contracts/machine/v1/read-models.schema.json) and
 [synthetic examples](https://github.com/mcpdev80/baseharbor/blob/HEAD/contracts/machine/v1/read-models.golden.json). The
 source is Core's semantic Go types, shared across CLI JSON, MCP and HTTP. The
@@ -348,7 +361,7 @@ browser or a real PTY/runtime journey.
 
 ## Managed trust rotation
 
-`openbao.rotate` is advertised only when the HTTP semantic executor implements
+`platform.secrets.rotate` is advertised only when the HTTP semantic executor implements
 it. Select an explicit installation target and environment and send
 `{"approval":true}`. Missing approval, mismatched input target and application
 or workspace selectors are rejected before runtime access. Core selects the

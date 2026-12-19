@@ -19,6 +19,9 @@ func MarshalJSONResult(result Result) ([]byte, error) {
 // short syntax. It is intentionally conservative and returns false on ambiguity.
 func ParsePublishedPort(value string) (int, bool) {
 	value = strings.TrimSpace(strings.Trim(value, "\"'"))
+	if unresolvedComposePort(value) {
+		return 0, false
+	}
 	parts := strings.Split(value, ":")
 	if len(parts) < 2 {
 		return 0, false
@@ -34,10 +37,19 @@ func ParsePublishedPort(value string) (int, bool) {
 	return port, true
 }
 
+func unresolvedComposePort(value string) bool {
+	// A Compose variable or fallback is not the effective runtime value.
+	return strings.Contains(value, "$")
+}
+
 func detectedLogicalInstanceName(serviceName, kind string) string {
 	name := slugify(serviceName)
 	prefixes := []string{kind + "-"}
 	suffixes := []string{"-" + kind}
+	// Provider kinds carry additional name affixes. The bare "pg" token is
+	// intentionally absent: "-db" style service names and pgvector images are
+	// resolved from the Compose image, never inferred from a database-suffix
+	// that would erase the valid application binding name.
 	switch kind {
 	case "postgres":
 		prefixes = append(prefixes, "postgresql-", "pg-")
@@ -111,7 +123,7 @@ func AnalyzeComposeFile(root, rel string) (ComposeAnalysis, error) {
 		}
 		for _, port := range service.Ports {
 			analysis.Ports = append(analysis.Ports, PortEvidence{
-				Path: filepath.ToSlash(cleanRel), Service: service.Name, Value: port,
+				Path: filepath.ToSlash(cleanRel), Service: service.Name, Value: port, Unresolved: unresolvedComposePort(port),
 			})
 		}
 		if service.WorkloadProtocol != "" {

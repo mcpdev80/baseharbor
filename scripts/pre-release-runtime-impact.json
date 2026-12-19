@@ -37,6 +37,7 @@
     "tests/**/README.md"
   ],
   "core": {
+    "cmd/baha/application_artifact_resolution.go": ["atomic/docker/lifecycle", "atomic/podman/lifecycle"],
     "cmd/baha/app_machine_adapters.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/app_machine_adapters_test.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "cmd/baha/ci_integration_operator_enabled.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
@@ -91,7 +92,14 @@
       "atomic/docker/guided", "atomic/podman/guided",
       "atomic/docker/data-capabilities", "atomic/podman/data-capabilities"
     ],
+    "internal/identityprovider/keycloak_files.go": [
+      "atomic/docker/identity", "atomic/podman/identity",
+      "ha/docker/identity", "ha/podman/identity"
+    ],
     "internal/identityprovider/keycloak_ha_runtime_integration_test.go": [],
+    "internal/openbao/application_scope.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/backup-restore"],
+    "internal/openbao/application_scope_ownership.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/backup-restore"],
+    "internal/openbao/application_secret_values.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/backup-restore"],
     "internal/openbao/bootstrap_auth.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],
     "internal/openbao/bootstrap_auth_test.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],
     "internal/openbao/service_issuer.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],
@@ -101,6 +109,8 @@
     "tests/test_fixture_consent.py": ["atomic/docker/policy", "atomic/podman/policy"],
     "tests/fixture-consent.py": ["atomic/docker/guided", "atomic/podman/guided", "atomic/docker/policy", "atomic/podman/policy", "atomic/docker/reconciliation", "atomic/podman/reconciliation"],
     "scripts/report.sh": [],
+    "scripts/failure-runtime-diagnostics.sh": ["atomic/docker/failure", "atomic/podman/failure", "atomic/docker/full-destroy", "atomic/podman/full-destroy"],
+    "scripts/test_owned_runtime_diagnostics.py": ["atomic/docker/failure", "atomic/podman/failure", "atomic/docker/full-destroy", "atomic/podman/full-destroy"],
     "tests/data-capabilities/new_edit_helpers_test.py": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities"],
     "tests/guided/drive.py": [
       "atomic/docker/guided", "atomic/podman/guided",
@@ -115,8 +125,25 @@
     "tests/native_default_topology_test.py": ["*"],
     "tests/gate-resources.json": ["*"],
     "tests/pre-release-suites.json": ["*"],
+    "tests/policy/reference-managed-owner.py": [
+      "atomic/static/config-matrix",
+      "atomic/docker/guided", "atomic/podman/guided",
+      "atomic/docker/lifecycle", "atomic/podman/lifecycle",
+      "atomic/docker/policy", "atomic/podman/policy"
+    ],
     "tests/lib.sh": ["*"],
-    "scripts/acceptance.sh": ["*"]
+    "scripts/acceptance.sh": ["*"],
+    "compose.yaml": ["atomic/docker/guided", "atomic/docker/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/guided", "atomic/podman/data-capabilities", "atomic/podman/backup-restore"],
+    "scripts/install-baseharbor.sh": ["atomic/static/ci-fast-check", "integration/docker/core-bootstrap", "integration/podman/core-bootstrap"],
+    "tests/atomic-bootstrap.sh": ["integration/docker/core-bootstrap", "integration/podman/core-bootstrap", "atomic/docker/guided", "atomic/podman/guided"],
+    "tests/core-bootstrap.sh": ["integration/docker/core-bootstrap", "integration/podman/core-bootstrap", "atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"],
+    "tests/debug-cleanup-provenance-order/run.sh": ["atomic/docker/full-destroy", "atomic/podman/full-destroy"],
+    "tests/debug-keycloak-runtime/run.sh": ["atomic/docker/identity", "atomic/docker/lifecycle", "atomic/podman/identity", "atomic/podman/lifecycle"],
+    "tests/debug-reconciliation-runtime/run.sh": ["atomic/docker/reconciliation", "atomic/podman/reconciliation"],
+    "tests/debug-restore-demo-route/run.sh": ["atomic/docker/backup-restore", "atomic/podman/backup-restore"],
+    "tests/debug-restore-route/run.sh": ["atomic/docker/backup-restore", "atomic/podman/backup-restore"],
+    "tests/recovery-continuity.py": ["atomic/docker/backup-restore", "atomic/docker/control-plane-recovery", "atomic/podman/backup-restore", "atomic/podman/control-plane-recovery"],
+    "tests/static-adopt-fixture.py": ["atomic/static/mcp", "atomic/static/shell-ux", "integration/static/public-contracts"]
   },
   "demo_gate_directories": {
     "atomic/static/": "tests/",
@@ -135,6 +162,38 @@
     "scripts/acceptance.sh"
   ],
   "release_core_routes": [
+    {
+      "paths": ["cmd/baha/openbao_operations.go"],
+      "gates": [
+        "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+        "atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/operator_membership_provider.go",
+        "cmd/baha/operator_tenant_bootstrap.go",
+        "internal/operatorauth/login.go"
+      ],
+      "gates": [
+        "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+        "atomic/docker/lifecycle", "atomic/podman/lifecycle",
+        "atomic/docker/policy", "atomic/podman/policy"
+      ]
+    },
+    {
+      "paths": ["internal/operatorauth/session.go", "internal/operatorauth/trust.go"],
+      "gates": [
+        "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+        "atomic/docker/guided", "atomic/podman/guided",
+        "atomic/docker/lifecycle", "atomic/podman/lifecycle",
+        "atomic/docker/policy", "atomic/podman/policy"
+      ]
+    },
+    {
+      "paths": ["cmd/baha/stack_operations.go"],
+      "gates": ["atomic/docker/guided", "atomic/podman/guided"]
+    },
     {
       "paths": [
         "cmd/baha/app_apply_lifecycle.go",
@@ -311,6 +370,7 @@
         "cmd/baha/target_definition*",
         "cmd/baha/target_mutation.go",
         "cmd/baha/target_selection.go",
+        "cmd/baha/target_selection_mutation.go",
         "cmd/baha/target_state_layout.go",
         "internal/deployment/environment_*",
         "internal/deployment/target_id.go",
@@ -453,6 +513,174 @@
         "integration/docker/coreless-lifecycle",
         "integration/podman/coreless-lifecycle"
       ]
+    },
+    {
+      "paths": [
+        "cmd/baha/agent.go",
+        "cmd/baha/prompt.go",
+        "cmd/baha/target_activate_wizard.go"
+      ],
+      "gates": [
+        "atomic/static/mcp",
+        "integration/static/public-contracts",
+        "atomic/static/shell-ux"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app.go",
+        "cmd/baha/app_agents.go",
+        "cmd/baha/app_inspect.go",
+        "cmd/baha/app_new_target.go",
+        "cmd/baha/app_runtime_init.go",
+        "cmd/baha/application_adoption.go",
+        "cmd/baha/provider.go",
+        "cmd/baha/stack.go",
+        "internal/provider/authoring/scaffold.go"
+      ],
+      "gates": [
+        "atomic/docker/guided",
+        "atomic/podman/guided",
+        "integration/docker/coreless-lifecycle",
+        "integration/podman/coreless-lifecycle"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_backup_restore.go",
+        "cmd/baha/app_backup_restore_discovery.go",
+        "cmd/baha/app_backup_restore_guided.go",
+        "cmd/baha/app_recovery_guided.go",
+        "cmd/baha/secure_profile_export.go"
+      ],
+      "gates": [
+        "atomic/docker/backup-restore",
+        "atomic/podman/backup-restore"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_convergence_result.go",
+        "cmd/baha/app_env.go",
+        "cmd/baha/app_list_reconciliation.go",
+        "cmd/baha/app_runtime_provider_guard.go",
+        "cmd/baha/app_up.go",
+        "cmd/baha/app_workload_integration_test.go",
+        "cmd/baha/app_workload_status.go",
+        "cmd/baha/repository_reconcile.go",
+        "cmd/baha/repository_up.go",
+        "cmd/baha/runtime_lifecycle.go",
+        "cmd/baha/runtime_repository_up.go",
+        "cmd/baha/tui.go",
+        "cmd/baha/tui_runtime_resources.go"
+      ],
+      "gates": [
+        "atomic/docker/lifecycle",
+        "atomic/podman/lifecycle",
+        "integration/docker/coreless-lifecycle",
+        "integration/podman/coreless-lifecycle"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/application_metrics_gateway_retirement.go",
+        "internal/devgateway/gateway_projection.go",
+        "internal/devgateway/render.go"
+      ],
+      "gates": [
+        "atomic/docker/lifecycle",
+        "atomic/docker/observability",
+        "atomic/podman/lifecycle",
+        "atomic/podman/observability"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/app_dev_routing.go",
+        "cmd/baha/connectivity.go",
+        "internal/devgateway/gateway_bind.go",
+        "internal/exposure/lifecycle.go"
+      ],
+      "gates": [
+        "atomic/docker/connectivity",
+        "atomic/podman/connectivity"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/config_org.go",
+        "cmd/baha/provider_external.go"
+      ],
+      "gates": [
+        "atomic/docker/policy",
+        "atomic/podman/policy",
+        "integration/static/configuration-policy"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/control_plane_availability.go",
+        "cmd/baha/core_installation.go",
+        "cmd/baha/doctor.go",
+        "cmd/baha/openbao.go",
+        "cmd/baha/runtime_start.go",
+        "cmd/baha/target_recovery.go",
+        "internal/controlplaneruntime/server.go",
+        "internal/controlplaneruntime/server_run.go"
+      ],
+      "gates": [
+        "integration/docker/core-bootstrap",
+        "integration/podman/core-bootstrap",
+        "atomic/docker/control-plane-recovery",
+        "atomic/podman/control-plane-recovery"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/dev_workstation_cleanup.go",
+        "cmd/baha/machine_http_application_configure.go",
+        "cmd/baha/machine_http_executor_platform.go",
+        "cmd/baha/management_remote_apply_cli.go",
+        "cmd/baha/management_remote_completion.go",
+        "cmd/baha/management_remote_create_intent.go",
+        "cmd/baha/management_remote_destroy_cli.go",
+        "cmd/baha/management_remote_machine.go",
+        "cmd/baha/management_remote_repository.go",
+        "cmd/baha/onboarding.go",
+        "cmd/baha/onboarding_command.go",
+        "cmd/baha/onboarding_invite_command.go",
+        "cmd/baha/tui_remote.go",
+        "cmd/baha/user_command.go",
+        "cmd/baha/workstation_command.go",
+        "internal/machine/execution.go",
+        "internal/machinehttp/handler.go"
+      ],
+      "gates": [
+        "atomic/docker/team-authority",
+        "atomic/podman/team-authority",
+        "integration/docker/remote-target",
+        "integration/podman/remote-target",
+        "integration/static/public-contracts"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/runtime_destroy_all.go",
+        "cmd/baha/runtime_destroy_inventory.go"
+      ],
+      "gates": [
+        "atomic/docker/full-destroy",
+        "atomic/podman/full-destroy"
+      ]
+    },
+    {
+      "paths": [
+        "cmd/baha/update.go"
+      ],
+      "gates": [
+        "atomic/static/mcp",
+        "atomic/static/ci-fast-check"
+      ]
     }
   ],
   "reviewed_demo_changes": {
@@ -461,11 +689,23 @@
       "to_blob": "d94881533bd2b358ceaf6c8d0d0e0c12a309c383",
       "gates": []
     },
-    "tests/lib.sh": {
-      "from_blob": "3baefc0cd1e61401cf20fc909acf53811f3f847a",
-      "to_blob": "a8037bcb5e37a6dcfeff98e39eabd431d8098cbd",
-      "gates": []
-    }
+    "tests/lib.sh": [
+      {
+        "from_blob": "3baefc0cd1e61401cf20fc909acf53811f3f847a",
+        "to_blob": "a8037bcb5e37a6dcfeff98e39eabd431d8098cbd",
+        "gates": []
+      },
+      {
+        "from_blob": "a8037bcb5e37a6dcfeff98e39eabd431d8098cbd",
+        "to_blobs": ["a6314ab61ffc94b72b573a3e912b236d27f34c82", "03af36b8e736f38b08a0fa86172ba20bba363493"],
+        "gates": [
+          "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
+          "atomic/static/config-matrix",
+          "atomic/docker/guided", "atomic/podman/guided",
+          "atomic/docker/lifecycle", "atomic/podman/lifecycle"
+        ]
+      }
+    ]
   },
   "ha_observability_inputs": {
     "prometheus": [

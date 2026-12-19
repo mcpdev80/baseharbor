@@ -38,17 +38,20 @@ type runtimeLocalHTTPS interface {
 }
 
 type Route struct {
-	Owner         string `json:"owner"`
-	Key           string `json:"key"`
-	Host          string `json:"host"`
-	PathPrefix    string `json:"path_prefix,omitempty"`
-	LandingPath   string `json:"landing_path,omitempty"`
-	Upstream      string `json:"upstream"`
-	Network       string `json:"network"`
-	TrustFile     string `json:"trust_file"`
-	ServerName    string `json:"server_name"`
-	ManagementKey string `json:"management_key,omitempty"`
-	DirectIPPort  int    `json:"direct_ip_port,omitempty"`
+	Owner                   string `json:"owner"`
+	Key                     string `json:"key"`
+	Host                    string `json:"host"`
+	PathPrefix              string `json:"path_prefix,omitempty"`
+	LandingPath             string `json:"landing_path,omitempty"`
+	Upstream                string `json:"upstream"`
+	Network                 string `json:"network"`
+	TrustFile               string `json:"trust_file"`
+	ServerName              string `json:"server_name"`
+	ClientCertificate       string `json:"client_certificate,omitempty"`
+	ClientKey               string `json:"client_key,omitempty"`
+	ManagementKey           string `json:"management_key,omitempty"`
+	DirectIPPort            int    `json:"direct_ip_port,omitempty"`
+	projectedClientIdentity string
 }
 
 type OwnerRoutes struct {
@@ -58,6 +61,7 @@ type OwnerRoutes struct {
 
 type state struct {
 	Version         int     `json:"version"`
+	WrittenBy       string  `json:"written_by,omitempty"`
 	HostPort        int     `json:"host_port,omitempty"`
 	IPAccessAddress string  `json:"ip_access_address,omitempty"`
 	BindAddress     string  `json:"bind_address,omitempty"`
@@ -272,7 +276,7 @@ func OwnerRoutesPresent(ctx context.Context, runtime Runtime, target, owner stri
 		return false, err
 	}
 	if len(entries) > 0 {
-		return false, errors.New("development gateway registration is missing but retained state exists; run baha doctor before retrying destroy")
+		return false, errors.New("development gateway registration is missing but retained state exists; run baha platform local doctor before retrying destroy")
 	}
 	inventory, ok := runtime.(interface {
 		ListOwnedProjectResources(context.Context, string) ([]bhruntime.ProjectResource, error)
@@ -353,7 +357,10 @@ func reconcile(ctx context.Context, runtime Runtime, issuer serviceaccess.Issuer
 		}
 	}
 	if len(current.Routes) == 0 {
-		return verifyEmptyGatewayInactive(ctx, runtime, files)
+		if err := verifyEmptyGatewayInactive(ctx, runtime, files); err != nil {
+			return err
+		}
+		return removeUnusedUpstreamClientIdentities(files, nil)
 	}
 	ipAddress := current.IPAccessAddress
 	if requestedIPAccessAddress != nil {
@@ -432,6 +439,9 @@ func reconcile(ctx context.Context, runtime Runtime, issuer serviceaccess.Issuer
 	}
 	trustTargets := map[string]string{}
 	for i, route := range current.Routes {
+		if err := validateRoute(route); err != nil {
+			return err
+		}
 		if !strings.HasPrefix(route.Upstream, "https://") {
 			continue
 		}
@@ -440,13 +450,20 @@ func reconcile(ctx context.Context, runtime Runtime, issuer serviceaccess.Issuer
 			return fmt.Errorf("project trust for %s: %w", route.Key, err)
 		}
 		trustTargets[route.Key] = targetPath
+		if route.ClientCertificate != "" {
+			identity, err := projectUpstreamClientIdentity(files, route, i)
+			if err != nil {
+				return fmt.Errorf("project development gateway client identity for %s: %w", route.Key, err)
+			}
+			current.Routes[i].projectedClientIdentity = identity
+		}
 	}
 	for attempt := 0; attempt < 5; attempt++ {
 		if err := writeGatewayRuntimeConfiguration(ctx, runtime, files, current, trustTargets, hostPort, bindHost, ipAddress); err != nil {
 			return err
 		}
 		if err := runtime.UpProject(ctx, files.Project, files.Compose, files.Env); err == nil {
-			return nil
+			return removeUnusedUpstreamClientIdentities(files, current.Routes)
 		} else if ipAddress == "" || !bhruntime.IsPortBindingConflict(err) || attempt == 4 {
 			return fmt.Errorf("start development gateway on HTTPS port %d: %w", hostPort, err)
 		}
@@ -617,7 +634,8 @@ func loadState(path string) (state, error) {
 		return state{}, errors.New("development gateway route owner contains trailing data")
 	}
 	if value.Version != stateVersion {
-		return state{}, shared.NewVersionMismatch("development gateway route state", value.Version, stateVersion)
+		mismatch := shared.NewVersionMismatch("development gateway route state", value.Version, stateVersion)
+		return state{}, shared.WithStateWriterRelease(mismatch, value.WrittenBy)
 	}
 	value.Routes = normalizedRoutes(value.Routes)
 	return value, nil
@@ -625,6 +643,7 @@ func loadState(path string) (state, error) {
 
 func saveState(path string, value state) error {
 	value.Version = stateVersion
+	value.WrittenBy = shared.WriterRelease()
 	value.Routes = normalizedRoutes(value.Routes)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -697,6 +716,14 @@ func validateRoute(route Route) error {
 			return fmt.Errorf("development gateway HTTPS route %s requires trust file and server name", route.Key)
 		}
 	}
+	hasClientCertificate := strings.TrimSpace(route.ClientCertificate) != ""
+	hasClientKey := strings.TrimSpace(route.ClientKey) != ""
+	if hasClientCertificate != hasClientKey || (hasClientCertificate && !strings.HasPrefix(route.Upstream, "https://")) {
+		return fmt.Errorf("development gateway route %s requires a complete client identity on an HTTPS upstream", route.Key)
+	}
+	if hasClientCertificate && strings.ContainsAny(route.ServerName, " \t\r\n/@") {
+		return fmt.Errorf("development gateway route %s requires a valid TLS host for client authentication", route.Key)
+	}
 	if strings.ContainsAny(route.Host, "/:@ \t\r\n") {
 		return fmt.Errorf("development gateway host %q is invalid", route.Host)
 	}
@@ -728,6 +755,8 @@ func normalizedRoutes(routes []Route) []Route {
 		route.Network = strings.TrimSpace(route.Network)
 		route.TrustFile = strings.TrimSpace(route.TrustFile)
 		route.ServerName = strings.TrimSpace(route.ServerName)
+		route.ClientCertificate = strings.TrimSpace(route.ClientCertificate)
+		route.ClientKey = strings.TrimSpace(route.ClientKey)
 		if route.Key != "" {
 			byKey[route.Key] = route
 		}

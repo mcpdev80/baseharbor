@@ -130,8 +130,8 @@ func TestEvaluatePersesAnonymousDenialNamesNextCommand(t *testing.T) {
 	if decision.ReasonCode != "operator_authentication_required" {
 		t.Fatalf("reason code = %q, want operator_authentication_required", decision.ReasonCode)
 	}
-	if !strings.Contains(decision.Reason, "baha login") {
-		t.Fatalf("the denial must name the next command 'baha login', got %q", decision.Reason)
+	if !strings.Contains(decision.Reason, "baha access login") {
+		t.Fatalf("the denial must name the next command 'baha access login', got %q", decision.Reason)
 	}
 	if !strings.Contains(decision.Reason, "verified operator identity") {
 		t.Fatalf("the denial must name the missing precondition, got %q", decision.Reason)

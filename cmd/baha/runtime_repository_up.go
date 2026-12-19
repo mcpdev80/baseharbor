@@ -35,7 +35,7 @@ func routeRepositoryRuntimeUp(ctx context.Context, in io.Reader, out, errOut io.
 	// These select the independently enabled management installation. Reject
 	// them before source initialization instead of silently changing its scope.
 	if opts.HA || opts.PostgresPort != 0 || opts.OpenBaoPort != 0 || opts.RecoveryFile != "" || opts.TrustHostCA {
-		return true, usageError("management Core options require --control-plane-only in an application repository", "Set up or recover the independent Core explicitly with 'baha up --control-plane-only'; then run ordinary 'baha up' for the selected application intent.")
+		return true, usageError("management Core options require baha platform local up", "Set up or recover the independent Core explicitly with 'baha platform local up'; then run ordinary 'baha app up' for the selected application intent.")
 	}
 	if !found {
 		initialized, err := initializeRepositoryManifestForUp(ctx, in, out, errOut, opts)
@@ -56,9 +56,12 @@ func routeRepositoryRuntimeUp(ctx context.Context, in io.Reader, out, errOut io.
 	if err := ensureRepositoryDeploymentInputsForUp(ctx, in, out, opts); err != nil {
 		return true, err
 	}
-	fmt.Fprintln(out, "Converging selected application capabilities and their genuine dependencies...")
 	if opts.CandidateConsent != "" {
+		// An explicit candidate acknowledgement must always reach the digest
+		// check, even when an existing runtime could otherwise be resumed.
 		ctx = withCandidateConsentDigest(ctx, opts.CandidateConsent)
+		fmt.Fprintln(out, "Converging selected application capabilities and their genuine dependencies...")
+		return true, executeApplicationApplyLifecycle(ctx, application.DefaultStore(), nil, out, errOut)
 	}
-	return true, appApplyCommand(application.DefaultStore()).Run(ctx, nil, out, errOut)
+	return true, repositoryApplicationUp(ctx, in, out, errOut, opts)
 }

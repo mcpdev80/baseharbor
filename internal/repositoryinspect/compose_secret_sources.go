@@ -30,7 +30,7 @@ type composeBaseHarborDocument struct {
 
 // ReadComposeSecretSourcePolicies reads explicit BaseHarbor secret-source
 // declarations from Compose's standard x-* extension field. Compose ignores
-// this metadata; baha app init turns it into the portable app contract.
+// this metadata; baha app setup init turns it into the portable app contract.
 func ReadComposeSecretSourcePolicies(root, composePath string) (map[string]string, error) {
 	if strings.TrimSpace(composePath) == "" {
 		return nil, nil

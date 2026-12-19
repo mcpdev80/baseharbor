@@ -38,8 +38,8 @@ type Config struct {
 	OIDCAudiences                []string
 	// OperatorOIDCTrustFile optionally adds the managed operator CA to the
 	// OIDC discovery trust pool, on top of the system trust pool (additive
-	// only; verification is never weakened). It lets `baha serve` verify a
-	// managed operator issuer the same way `baha login` does, without OS
+	// only; verification is never weakened). It lets `baha platform local serve` verify a
+	// managed operator issuer the same way `baha access login` does, without OS
 	// system-trust surgery.
 	OperatorOIDCTrustFile    string
 	TLSCertFile              string

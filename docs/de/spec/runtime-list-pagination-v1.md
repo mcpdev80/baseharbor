@@ -7,7 +7,7 @@ Der englische Text bleibt die normative Autorität.
 Geltungsbereich: every JSON collection a client can list on the Core listeners:
 the application secret list, the application runtime broker capabilities list,
 the source-transfer pending delta list and the machine navigation list results
-(`app.list`, `target.list`, `workspace.list`, `runtime.list`). Vor v1.0 ist
+(`app.list`, `target.list`, `app.source.inventory`, `platform.runtime.list`). Vor v1.0 ist
 dies eine bewusste Vertragsänderung ohne Kompatibilitäts-Übergang (owner
 decision 2026-11-25). Die geteilten Vertragstypen liegen in `internal/apierror`
 (`Pagination`, `PageParams`); die Navigations-Helfer in
@@ -45,7 +45,7 @@ Endpunkt-Inventar (contract state 2026-11-28):
 | `GET /api/v1/apps/{app}/secrets` | `secrets` | paged, `page`/`page_size` query parameters |
 | `GET /runtime/v1/capabilities` | `capabilities` | paged, `page`/`page_size` query parameters |
 | `GET /api/v1/machine/source-transfers` | `missing` | paged, `page`/`page_size` query parameters |
-| `app.list` / `target.list` / `workspace.list` / `runtime.list` | result collections | envelope always present; windowed when the HTTP execution request carries `page`/`page_size` |
+| `app.list` / `target.list` / `app.source.inventory` / `platform.runtime.list` | result collections | envelope always present; windowed when the HTTP execution request carries `page`/`page_size` |
 
 Die Semantik `Cache-Control: no-store` der zugrunde liegenden Endpunkte bleibt
 unverändert; der Umschlag enthält niemals secret values, tokens oder provider

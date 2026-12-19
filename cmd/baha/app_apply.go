@@ -18,6 +18,7 @@ import (
 	logsprovider "github.com/mcpdev80/baseharbor/internal/logs"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/provideroperation"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
@@ -32,15 +33,16 @@ func requiredSecretInputIsTerminal(input io.Reader) bool {
 }
 
 func requiredSecretInputError(name string) error {
-	return &machine.Error{Code: machine.ErrorRequiredSecretMissing, CauseCode: "required_secret_missing", Message: "Required application secret " + name + " is missing.", Resource: name, Remediation: string(machine.RemediationRequiresDeveloperInput), Next: "Run 'baha app secret set " + name + "' interactively or use --stdin for automation."}
+	return &machine.Error{Code: machine.ErrorRequiredSecretMissing, CauseCode: "required_secret_missing", Message: "Required application secret " + name + " is missing.", Resource: name, Remediation: string(machine.RemediationRequiresDeveloperInput), Next: "Run 'baha app data secrets set " + name + "' interactively or use --stdin for automation."}
 }
 
 func appApplyCommand(store application.Store) *cli.Command {
 	return &cli.Command{
-		Name:    "apply",
-		Summary: "Converge and verify an application's backend runtime",
-		Usage:   "baha app apply [NAME] [--skip-memory-preflight] [--confirm-candidate <digest>] [--workload-port NAME=PORT]",
-		Long:    "Runs plan, preflight, apply and verification. Without NAME it resolves the nearest baseharbor.yaml in the current repository, synchronizes a protected internal copy for runtime services, and treats the repository manifest as the source of truth. When an unambiguous application Compose workload exists, BaseHarbor generates a protected override, attaches it to the application backend network when managed backend services exist and injects container-routable native service URLs. Workload-only applications remain valid without inventing a managed database or cache. Declared secrets.required entries are readiness gates. Explicit secrets.required[].generate entries are created only when missing and are stored directly in OpenBao without printing their values. Managed-secret workloads start only after the per-application mTLS broker has proven app-scoped OpenBao readiness. For remote targets, --workload-port NAME=PORT selects and persists an explicit free host port for this deployment. A repository-owned candidate submission is bound only on explicit operator/automation confirmation: the apply prints the candidate's canonical content hash and requires --confirm-candidate with that exact hash before writing any deployment state; without the flag the apply fails closed.",
+		Name:              "up",
+		CompatibilityPath: "baha app apply",
+		Summary:           "Converge and verify an application's backend runtime",
+		Usage:             "baha app up [NAME] [-e ENV] [--yes] [--skip-memory-preflight] [--confirm-candidate <digest>] [--workload-port NAME=PORT] [-o json]",
+		Long:              "Runs plan, preflight, apply and verification. Without NAME it resolves the nearest baseharbor.yaml in the current repository, synchronizes a protected internal copy for runtime services, and treats the repository manifest as the source of truth. When an unambiguous application Compose workload exists, BaseHarbor generates a protected override, attaches it to the application backend network when managed backend services exist and injects container-routable native service URLs. Workload-only applications remain valid without inventing a managed database or cache. Declared secrets.required entries are readiness gates. Explicit secrets.required[].generate entries are created only when missing and are stored directly in OpenBao without printing their values. Managed-secret workloads start only after the per-application mTLS broker has proven app-scoped OpenBao readiness. For remote targets, --workload-port NAME=PORT selects and persists an explicit free host port for this deployment. A repository-owned candidate submission is bound only on explicit operator/automation confirmation: the apply prints the candidate's canonical content hash and requires --confirm-candidate with that exact hash before writing any deployment state; without the flag the apply fails closed.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			target, err := effectiveTarget(ctx)
 			if err != nil {
@@ -59,21 +61,57 @@ func appApplyCommand(store application.Store) *cli.Command {
 				return err
 			}
 			ctx = withRequestedWorkloadPorts(ctx, workloadPorts)
-			args, format, err := parseReadOutputArgs(args, "app apply")
+			args, format, err := parseReadOutputArgs(args, "app up")
 			if err != nil {
 				return err
 			}
 			if format == outputJSON {
 				ctx = machineNoninteractiveContext(ctx)
 			}
-			filtered, skip := stripMemoryPreflightOverride(args)
-			ctx = withMemoryPreflightOverride(ctx, skip)
-			confirm, rest := stripConfirmCandidateOverride(filtered)
-			ctx = withCandidateConsentDigest(ctx, confirm)
-			if err := executeApplicationApplyLifecycle(ctx, store, rest, out, errOut); err != nil {
+			args, environment, err := extractApplicationEnvironment(args, "app up")
+			if err != nil {
 				return err
 			}
+			restoreEnvironment := pushApplicationEnvironmentOverride(environment)
+			defer restoreEnvironment()
+			confirm, appArgs := stripConfirmCandidateOverride(args)
+			options, err := parseAppUpOptions(appArgs)
+			if err != nil {
+				return err
+			}
+			ctx = withAssumeYes(ctx, options.Yes)
+			interactive, ok := operatorauth.InteractiveFromContext(ctx)
+			if options.Yes || noInput(ctx) || !ok || !readerIsTerminal(interactive.In) {
+				ctx = operatorauth.WithInteractive(ctx, nil, nil, nil)
+			}
+			ctx = withMemoryPreflightOverride(ctx, options.SkipMemoryPreflight)
+			ctx = withCandidateConsentDigest(ctx, confirm)
+			selector := upNameArgs(options.Name)
+			destination := out
+			if format == outputJSON {
+				out = io.Discard
+			}
+			var handled bool
+			if options.Name == "" {
+				opts := runtimeUpOptions{Yes: options.Yes, Environment: environment, SkipMemoryPreflight: options.SkipMemoryPreflight, CandidateConsent: confirm}
+				handled, err = routeRepositoryRuntimeUp(ctx, applicationInput(ctx, runtimeInput), out, errOut, opts)
+				if err != nil {
+					return err
+				}
+			}
+			if !handled {
+				if err := executeApplicationApplyLifecycle(ctx, store, selector, out, errOut); err != nil {
+					return err
+				}
+			}
 			refreshWorkstationHosts(ctx, target, errOut)
+			if format == outputJSON {
+				status, err := collectApplicationStatusResult(ctx, store, selector)
+				if err != nil {
+					return err
+				}
+				return writeJSON(destination, status)
+			}
 			return nil
 		},
 	}
@@ -325,7 +363,7 @@ func promptAndStoreMissingRequiredSecrets(
 			Message:     "Required application secret " + missing[0].Name + " remains unresolved.",
 			Resource:    missing[0].Name,
 			Remediation: string(machine.RemediationRequiresDeveloperInput),
-			Next:        "Run 'baha app secret set " + missing[0].Name + "' and retry.",
+			Next:        "Run 'baha app data secrets set " + missing[0].Name + "' and retry.",
 		}
 	}
 

@@ -92,6 +92,7 @@ type TargetDefinition struct {
 	Scope            string                                   `yaml:"scope,omitempty" json:"scope,omitempty"`
 	OpenBao          OpenBaoTargetConfig                      `yaml:"openbao,omitempty" json:"openbao,omitempty"`
 	OperatorAuth     map[string]OperatorAuthEnvironmentConfig `yaml:"operator-auth,omitempty" json:"operator_auth,omitempty"`
+	EnvironmentAudit *bool                                    `yaml:"environment-audit,omitempty" json:"environment_audit,omitempty"`
 	DeploymentPolicy *TargetDeploymentPolicy                  `yaml:"deployment-policy,omitempty" json:"deployment_policy,omitempty"`
 }
 
@@ -109,6 +110,7 @@ type PromptConfig struct {
 
 type Config struct {
 	Version       int                         `yaml:"version" json:"version"`
+	WrittenBy     string                      `yaml:"written_by,omitempty" json:"written_by,omitempty"`
 	DefaultTarget string                      `yaml:"default-target,omitempty" json:"default_target,omitempty"`
 	Access        map[string]AccessDefinition `yaml:"access,omitempty" json:"access,omitempty"`
 	Targets       map[string]TargetDefinition `yaml:"targets,omitempty" json:"targets,omitempty"`
@@ -218,9 +220,24 @@ func ValidateTargetName(name string) error {
 }
 
 func LoadConfig() (Config, error) {
+	cfg, data, err := readConfig()
+	if err != nil || data == nil {
+		return cfg, err
+	}
+	// Legacy Target UID migration belongs to the protected configuration owner.
+	return migrateAndPersistTargetUIDs(cfg, data)
+}
+
+// ReadConfig reads the current Target configuration without migrating legacy IDs.
+func ReadConfig() (Config, error) {
+	cfg, _, err := readConfig()
+	return cfg, err
+}
+
+func readConfig() (Config, []byte, error) {
 	path, err := ConfigPath()
 	if err != nil {
-		return Config{}, err
+		return Config{}, nil, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -234,23 +251,20 @@ func LoadConfig() (Config, error) {
 			// actionable error rather than a silent fall-through to the
 			// implicit default. An absent directory is still a clean no-config.
 			if dirExistsAndHasBaseharborState(filepath.Dir(path)) {
-				return Config{}, fmt.Errorf("%w: %s", ErrConfigMissing, path)
+				return Config{}, nil, fmt.Errorf("%w: %s", ErrConfigMissing, path)
 			}
-			return Config{Version: ConfigVersion, Access: map[string]AccessDefinition{}, Targets: map[string]TargetDefinition{}}, nil
+			return Config{Version: ConfigVersion, Access: map[string]AccessDefinition{}, Targets: map[string]TargetDefinition{}}, nil, nil
 		}
-		return Config{}, fmt.Errorf("read BaseHarbor config: %w", err)
+		return Config{}, nil, fmt.Errorf("read BaseHarbor config: %w", err)
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
-		return Config{}, fmt.Errorf("%w: %s", ErrConfigEmpty, path)
+		return Config{}, nil, fmt.Errorf("%w: %s", ErrConfigEmpty, path)
 	}
 	cfg, err := decodeConfig(data)
 	if err != nil {
-		return Config{}, err
+		return Config{}, nil, err
 	}
-	// Stable target identity migration: fill the missing TargetUID for any
-	// legacy Target and persist it exactly once using the protected config
-	// owner. The migration is idempotent and preserves target data locations.
-	return migrateAndPersistTargetUIDs(cfg, data)
+	return cfg, data, nil
 }
 
 // migrateAndPersistTargetUIDs fills the missing stable Target UID for any
@@ -330,7 +344,7 @@ func decodeConfig(data []byte) (Config, error) {
 		return Config{}, fmt.Errorf("parse BaseHarbor config: %w", err)
 	}
 	if cfg.Version != ConfigVersion {
-		return Config{}, shared.NewVersionMismatch("BaseHarbor config", cfg.Version, ConfigVersion)
+		return Config{}, cfg.versionMismatch()
 	}
 	if cfg.Access == nil {
 		cfg.Access = map[string]AccessDefinition{}
@@ -344,6 +358,11 @@ func decodeConfig(data []byte) (Config, error) {
 	return cfg, nil
 }
 
+func (c Config) versionMismatch() error {
+	mismatch := shared.NewVersionMismatch("BaseHarbor config", c.Version, ConfigVersion)
+	return shared.WithStateWriterRelease(mismatch, c.WrittenBy)
+}
+
 func (c Config) Save() error {
 	return c.saveWithExpected(nil, false)
 }
@@ -355,6 +374,7 @@ func (c Config) saveAt(path string, revalidate func() error) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
+	c.WrittenBy = shared.WriterRelease()
 	data, err := yaml.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("encode BaseHarbor config: %w", err)
@@ -396,7 +416,7 @@ func (c Config) saveAt(path string, revalidate func() error) error {
 
 func (c Config) Validate() error {
 	if c.Version != ConfigVersion {
-		return shared.NewVersionMismatch("BaseHarbor config", c.Version, ConfigVersion)
+		return c.versionMismatch()
 	}
 	for name, access := range c.Access {
 		if err := ValidateTargetName(name); err != nil {

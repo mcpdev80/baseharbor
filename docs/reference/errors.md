@@ -31,4 +31,4 @@ The current classifier emits one of these declared values for `remediation_class
 | `requires_runtime_provider_work` | The selected runtime provider has not implemented this capability; no operator action makes it succeed. |
 | `operator_review` | The error cannot be safely retried automatically; an operator must review the indicated source, policy, ownership or state evidence and resolve the issue before retrying. This includes partial, ambiguous or damaged state. |
 
-CLI and MCP operator-session denials carry the canonical `next` vocabulary naming `baha login -e ENV` for the selected Target/environment. Provider/runtime credential errors retain their existing `next` guidance.
+CLI and MCP operator-session denials carry the canonical `next` vocabulary naming `baha access login -e ENV` for the selected Target/environment. Provider/runtime credential errors retain their existing `next` guidance.

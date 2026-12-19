@@ -27,7 +27,7 @@ func ExistingRuntimeFiles(store Store, m Manifest) (RuntimeFiles, error) {
 	for _, path := range []string{files.Compose, files.Env} {
 		if _, err := os.Stat(path); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				return RuntimeFiles{}, fmt.Errorf("%w: run 'baha app apply %s' first", ErrRuntimeNotApplied, m.Name)
+				return RuntimeFiles{}, fmt.Errorf("%w: run 'baha app up %s' first", ErrRuntimeNotApplied, m.Name)
 			}
 			return RuntimeFiles{}, fmt.Errorf("inspect application runtime state: %w", err)
 		}

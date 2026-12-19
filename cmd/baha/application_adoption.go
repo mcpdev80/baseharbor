@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/machine"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	"github.com/mcpdev80/baseharbor/internal/repositoryinspect"
-	"os"
-	"path/filepath"
 )
 
 type applicationAdoptionResult struct {
@@ -29,8 +31,25 @@ func persistRepositoryApplication(ctx context.Context, root string, m applicatio
 		return applicationAdoptionResult{}, err
 	}
 	path := filepath.Join(absolute, application.RepositoryManifestName)
-	if err := authorizeMCPOperation(ctx, "app.adopt", "", m.Environment, m.ApplicationID, path); err != nil {
+	target, err := effectiveTarget(ctx)
+	if err != nil {
 		return applicationAdoptionResult{}, err
+	}
+	// An uninitialized local repository has no canonical ID to authorize yet.
+	// Keep the initial operator check for other callers, including remote Core
+	// authoring. Local callers must still pass the runtime grant check before
+	// the first write, using the identity reconciled below.
+	deferLocalAuthorization := false
+	if _, authenticated := operatorauth.PrincipalFromContext(ctx); !authenticated && m.ApplicationID == "" {
+		_, deferLocalAuthorization, err = localRuntimeAuthorityTarget(ctx, target.Name, m.Environment)
+		if err != nil {
+			return applicationAdoptionResult{}, err
+		}
+	}
+	if !deferLocalAuthorization {
+		if err := authorizeMCPOperation(ctx, "app.adopt", target.Name, m.Environment, m.ApplicationID, path); err != nil {
+			return applicationAdoptionResult{}, err
+		}
 	}
 	inspection, err := repositoryinspect.Inspect(ctx, absolute)
 	if err != nil {
@@ -44,20 +63,16 @@ func persistRepositoryApplication(ctx context.Context, root string, m applicatio
 		return applicationAdoptionResult{}, machine.Wrap(machine.ErrorValidationFailed, errors.New("repository workload source is ambiguous"), "Inspect the repository and provide an explicit workload source choice.", false)
 	}
 	owner := application.Store{Root: filepath.Join(absolute, ".baseharbor", "apps")}
-	target, err := effectiveTarget(ctx)
-	if err != nil {
-		return applicationAdoptionResult{}, err
-	}
 	snapshot, err := repositoryIdentityClaims(target, absolute, owner, m)
 	if err != nil {
 		return applicationAdoptionResult{}, err
 	}
 	// A remote Core is the sole authority that may allocate an application ID.
 	// Guided init still writes the authored source locally, but must not create a
-	// competing workstation identity before `baha app create` receives the Core
+	// competing workstation identity before `baha app setup init` receives the Core
 	// receipt. Existing repository identities remain subject to the normal
 	// continuity checks below.
-	if target.AccessProvider != "" && target.AccessProvider != "local" &&
+	if target.AccessProvider != "" && !isLocalRuntimeAccessProvider(target.AccessProvider) &&
 		m.ApplicationID == "" && !snapshot.PreviouslyRegistered && len(snapshot.ApplicationIDs) == 0 {
 		return persistRemoteRepositorySource(absolute, path, m, selected)
 	}
@@ -66,6 +81,12 @@ func persistRepositoryApplication(ctx context.Context, root string, m applicatio
 	m, err = application.ResolveIdentity(m, snapshot)
 	if err != nil {
 		return applicationAdoptionResult{}, err
+	}
+	if deferLocalAuthorization {
+		m, err = authorizeLocalRepositoryAdoption(ctx, target, m, path)
+		if err != nil {
+			return applicationAdoptionResult{}, err
+		}
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
@@ -115,6 +136,20 @@ func persistRepositoryApplication(ctx context.Context, root string, m applicatio
 		}
 	}
 	return result, nil
+}
+
+func authorizeLocalRepositoryAdoption(ctx context.Context, target deployment.ResolvedTarget, m application.Manifest, path string) (application.Manifest, error) {
+	if m.ApplicationID == "" {
+		id, err := application.NewApplicationID()
+		if err != nil {
+			return application.Manifest{}, err
+		}
+		m.ApplicationID = id
+	}
+	if err := authorizeMCPOperation(ctx, "app.adopt", target.Name, m.Environment, m.ApplicationID, path); err != nil {
+		return application.Manifest{}, err
+	}
+	return m, nil
 }
 
 func persistRemoteRepositorySource(root, path string, m application.Manifest, selected *repositoryinspect.WorkloadSourceCandidate) (applicationAdoptionResult, error) {

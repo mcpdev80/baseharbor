@@ -42,7 +42,7 @@ func TestRemoteMutationArgumentsFailClosed(t *testing.T) {
 		{"destroy", []string{"demo"}, false},
 		{"destroy", []string{"demo", "--yes"}, true},
 		{"destroy", []string{"demo", "--yes"}, true},
-		{"destroy", []string{"demo", "--yes", "--full-reset"}, true},
+		{"destroy", []string{"demo", "--yes", "--full-reset"}, false},
 		{"destroy", []string{"demo", "--full-reset"}, false},
 		{"destroy", []string{"demo", "--yes", "--delete-data"}, false},
 		{"app.stop", []string{"demo"}, true},
@@ -69,8 +69,8 @@ func TestRemoteDestroyDeletesDataByDefault(t *testing.T) {
 	var request struct {
 		FullReset bool `json:"full_reset"`
 	}
-	if err := json.Unmarshal(payload, &request); err != nil || !request.FullReset {
-		t.Fatalf("remote destroy must request complete owned-data deletion by default: full_reset=%t err=%v", request.FullReset, err)
+	if err := json.Unmarshal(payload, &request); err != nil || request.FullReset {
+		t.Fatalf("remote destroy must omit the retired full_reset field: full_reset=%t err=%v", request.FullReset, err)
 	}
 }
 
@@ -155,7 +155,6 @@ func TestRemoteApplicationCLIEntrypointsNeverRunLocalRuntime(t *testing.T) {
 		args []string
 	}{
 		{"app-apply", appApplyCommand(store).Run, []string{"demo", "--environment", "dev"}},
-		{"app-up", appUpCommand(store).Run, []string{"demo"}},
 		{"app-update", appUpdateCommand(store).Run, []string{"demo", "--no-backup"}},
 		{"app-destroy", appDestroyCommand(store).Run, []string{"demo", "--yes"}},
 		{"app-down", appDownCommand(store).Run, []string{"demo", "--yes"}},

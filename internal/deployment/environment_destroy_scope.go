@@ -87,12 +87,13 @@ type EnvironmentDestroyDeployment struct {
 // because they are shared across environments. It is the single input the CLI
 // renders to the operator and asks to confirm.
 type EnvironmentDestroyScope struct {
-	Target      string                         `json:"target"`
-	Environment string                         `json:"environment"`
-	DataChoice  string                         `json:"data_choice"`
-	Scoped      []EnvironmentDestroyDeployment `json:"scoped"`
-	Preserved   []EnvironmentDestroyDeployment `json:"preserved"`
-	Members     []EnvironmentDestroyMember     `json:"members"`
+	Target        string                         `json:"target"`
+	EnvironmentID string                         `json:"-"`
+	Environment   string                         `json:"environment"`
+	DataChoice    string                         `json:"data_choice"`
+	Scoped        []EnvironmentDestroyDeployment `json:"scoped"`
+	Preserved     []EnvironmentDestroyDeployment `json:"preserved"`
+	Members       []EnvironmentDestroyMember     `json:"members"`
 	// FailClosed lists reasons the environment cannot be safely destroyed
 	// because ownership or impact is unknown. A non-empty list means the
 	// operation must refuse regardless of the data choice.
@@ -146,11 +147,12 @@ func CollectEnvironmentDestroyScope(target, environmentName string, dataChoice E
 	// The membership list is the authoritative Core-side member set: it is
 	// what the operator sees as "who belongs to this environment" and it is
 	// what must be preserved (global apps) or reported.
-	members, listErr := ListEnvironmentAssociations(target, environmentName)
-	if listErr != nil {
-		return scope, listErr
+	record, readErr := ReadEnvironment(target, environmentName)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return scope, readErr
 	}
-	for _, binding := range members {
+	scope.EnvironmentID = record.Identity
+	for _, binding := range sortAssociations(record.Associations) {
 		scope.Members = append(scope.Members, EnvironmentDestroyMember{
 			Kind:    string(binding.SubjectKind),
 			Subject: binding.SubjectID,
@@ -313,6 +315,29 @@ func EnvironmentStateExists(target, environmentName string) (bool, error) {
 // apply/verify order, the Keep-data/Delete-data consent and the audit write;
 // this seam only guarantees the identity it removes is the one requested.
 func DestroyEnvironmentIdentity(target, environmentName string, dataChoice EnvironmentDestroyDataChoice) error {
+	return destroyEnvironmentIdentity(target, environmentName, "", dataChoice)
+}
+
+// DestroyEnvironmentIdentityForScope removes only the identity observed in
+// the confirmed scope. A concurrent rename or replacement makes it stale.
+func DestroyEnvironmentIdentityForScope(scope EnvironmentDestroyScope) error {
+	if scope.EnvironmentID == "" {
+		return environmentDestroyIdentityNotFound(scope.Target, scope.Environment)
+	}
+	return destroyEnvironmentIdentity(scope.Target, scope.Environment, scope.EnvironmentID, EnvironmentDestroyDataChoice(scope.DataChoice))
+}
+
+func environmentDestroyIdentityNotFound(target, name string) error {
+	return &machine.Error{
+		Code:      machine.ErrorNotFound,
+		CauseCode: "environment_not_found",
+		Message:   fmt.Sprintf("environment %q has no identity on target %q", name, target),
+		Resource:  target + "/" + name,
+		Next:      "Run 'baha env show' to inspect the selected environment.",
+	}
+}
+
+func destroyEnvironmentIdentity(target, environmentName, expectedID string, dataChoice EnvironmentDestroyDataChoice) error {
 	if err := ValidateTargetName(target); err != nil {
 		return err
 	}
@@ -327,38 +352,33 @@ func DestroyEnvironmentIdentity(target, environmentName string, dataChoice Envir
 	if err != nil {
 		return err
 	}
-	// Fail closed: the identity must exist and bind to exactly this path. A
-	// missing record is reported (not a silent no-op) so the CLI can surface a
-	// precise "no such environment" result rather than pretending success.
-	existing, statErr := os.Stat(path)
-	if statErr != nil {
-		if errors.Is(statErr, os.ErrNotExist) {
+	return WithDeploymentRegistryWriteLock(target, func() error {
+		existing, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return environmentDestroyIdentityNotFound(target, name)
+		}
+		if err != nil {
+			return fmt.Errorf("inspect environment identity: %w", err)
+		}
+		if existing.IsDir() {
 			return &machine.Error{
-				Code:      machine.ErrorNotFound,
-				CauseCode: "environment_not_found",
-				Message:   fmt.Sprintf("environment %q has no identity on target %q", name, target),
-				Resource:  target + "/" + name,
-				Next:      "Run 'baha target env show' to list existing environments.",
+				Code:      machine.ErrorInternal,
+				CauseCode: "environment_identity_malformed",
+				Message:   fmt.Sprintf("environment identity at %q is a directory, not a record", path),
+				Resource:  path,
+				Next:      "Restore a valid environment.json under targets/<target>/runtime/.baseharbor/environments/<env>.",
 			}
 		}
-		return fmt.Errorf("inspect environment identity: %w", statErr)
-	}
-	if existing.IsDir() {
-		return &machine.Error{
-			Code:      machine.ErrorInternal,
-			CauseCode: "environment_identity_malformed",
-			Message:   fmt.Sprintf("environment identity at %q is a directory, not a record", path),
-			Resource:  path,
-			Next:      "Restore a valid environment.json under targets/<target>/runtime/.baseharbor/environments/<env>.",
+		record, err := readEnvironmentRecord(path, target, name)
+		if err != nil {
+			return fmt.Errorf("environment identity at %q fails its binding check: %w", path, err)
 		}
-	}
-	// Bind-check the record before deleting it: a record whose stored binding
-	// names a different (target, environment) must never be removed here.
-	if _, rErr := readEnvironmentRecord(path, target, name); rErr != nil {
-		return fmt.Errorf("environment identity at %q fails its binding check: %w", path, rErr)
-	}
-	if err := os.RemoveAll(home); err != nil {
-		return fmt.Errorf("remove environment state dir: %w", err)
-	}
-	return nil
+		if expectedID != "" && record.Identity != expectedID {
+			return fmt.Errorf("%w: environment %q changed since its destroy scope was collected", ErrEnvironmentBindingMismatch, name)
+		}
+		if err := os.RemoveAll(home); err != nil {
+			return fmt.Errorf("remove environment state dir: %w", err)
+		}
+		return nil
+	})
 }

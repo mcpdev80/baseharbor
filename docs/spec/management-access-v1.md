@@ -48,7 +48,7 @@ Perses release actually ships and supports their plugin) already declare.
 - Never false-declare metrics/logs/traces application capabilities and never
   replace the Prometheus management UI silently.
 
-The public status (`baha status --json`, `baha app status --json`) reports the
+The public status (`baha app status --json`, `baha app status --json`) reports the
 Perses management surface through a machine-readable `perses` field holding
 EXACTLY one of three distinguishable states:
 
@@ -62,6 +62,25 @@ EXACTLY one of three distinguishable states:
   valid pin but no real health-path observation is always reported here.
 - `verified`: only when a real Perses health probe observes the surface. Pin
   validation alone MUST NOT emit this state.
+
+### Operator authorization of the `app status` Perses probe
+
+The Perses `verified` verdict, and the live backend reachability it implies, is
+produced by ONE shared per-target health probe (the `metrics.PersesStatusFaces`
+render used by both `perses.status` and `infrastructure_dashboards` on the
+`baha app status --json` machine-JSON face). That probe issues real HTTP against
+the materialized Prometheus backend and therefore MUST only run for an
+authenticated, authorized operator.
+
+**Ruling (allow-anonymous-read: denied).** No anonymous/unauthorized read is
+permitted: an `baha app status --json` call that is not behind the same operator
+authentication seam the `baha app perses status` face (`reportPersesSurfaceStatus`)
+uses MUST fail closed. The status face returns the documented `configured_unverified`
+verdict without issuing the live Perses HTTP probe, so the two surfaces no
+longer diverge. An unauthorized caller can never observe `verified` or any
+live-backend reachability on the machine-JSON face. The authorization seam
+itself is owned by the operator-auth cards; this card only aligns the
+`app status` probe to that seam and documents this ruling here.
 
 ## Management roles
 

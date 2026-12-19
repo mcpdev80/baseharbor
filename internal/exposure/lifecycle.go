@@ -70,7 +70,7 @@ func (d *Lifecycle) Preflight(_ context.Context, resource capability.Resource, b
 		return errors.New("managed exposure realization is required")
 	}
 	if d.hostname == "" {
-		return errors.New("managed HTTP exposure requires repository deployment initialization; run 'baha app init'")
+		return errors.New("managed HTTP exposure requires repository deployment initialization; run 'baha app setup init'")
 	}
 	if binding.HTTPExposure == nil {
 		return fmt.Errorf("HTTP exposure %q binding metadata is required", resource.Name)

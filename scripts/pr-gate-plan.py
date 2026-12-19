@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Conservative v0.4.26 PR area-to-existing-gate selection (#892)."""
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -35,6 +37,12 @@ PRODUCT_REFERENCE_DOCS = frozenset({
     'docs/de/reference/errors.md',
     'docs/reference/runtime-resource-api.md',
     'docs/de/reference/runtime-resource-api.md',
+})
+PRODUCT_GUIDE_DOCS = frozenset({
+    'docs/cli/applications.md',
+    'docs/de/cli/applications.md',
+    'docs/how-to/environments.md',
+    'docs/de/how-to/environments.md',
 })
 RUNTIME_RESOURCE_OPENAPI = 'spec/runtime-api/v1/openapi.yaml'
 
@@ -509,6 +517,33 @@ APPLICATION_EXTERNAL_OTLP_RESOLUTION_FILES = frozenset({
     'internal/application/external_provider_resolution.go',
     'internal/application/external_provider_target_registration_test.go',
 })
+# 0428-423: the exact explicit-attachment implementation and its paired
+# contract regression are qualified by the application package check and the
+# existing Docker/Podman data-capabilities gates. Require the exact pair so a
+# future standalone edit to either path remains fail-closed.
+APPLICATION_IDENTITY_ATTACHMENT_REVIEWED = frozenset({
+    'internal/application/identity_resolution.go',
+    'internal/application/app_binding_contract_test.go',
+})
+APPLICATION_IDENTITY_ATTACHMENT_SOURCE = 'internal/application/identity_resolution.go'
+APPLICATION_IDENTITY_ATTACHMENT_TEST = 'internal/application/app_binding_contract_test.go'
+# The CLI entry point shares files with lifecycle and MCP authoring code.
+# Qualify only the exact attachment patch, including its mandatory tests and
+# Go shard binding, rather than classifying either mixed file by name.
+CLI_ATTACHMENT_PATCH = {
+    'cmd/baha/app_repository_identity.go': (
+        '04dc9272ccbb189c062474b9ef05b5c23832fbd7', 'b91d6e86fff7c63deb96f77f1ff610c8270b96ee'),
+    'cmd/baha/app_repository_identity_test.go': (
+        '86f34140e110da7a5f616722b6887dcc5575ec21', 'a9f459d72c95ba6f3ce52069438144507c547cf8'),
+    'cmd/baha/mcp_adoption_tools.go': (
+        '1b06a1342f6cb08d8885107fbe2fdb0d90861941', '0861798f1d111632a0e3b8c4503a1acecc772b88'),
+    'scripts/pr-go-unit-shard.py': (
+        '2b44142536a65ebc56e72fdb5ff3b9c2891742b1', '015eb7c2b944c5ea080fc23ac66d634d1ef32f15'),
+}
+CLI_ATTACHMENT_SOURCES = frozenset({
+    'cmd/baha/app_repository_identity.go',
+    'cmd/baha/mcp_adoption_tools.go',
+})
 PROJECTION_CHECKS = CODE_CHECKS
 OPENBAO_CHECKS = [
     {'id': 'openbao-package-tests', 'owner': 'internal/openbao',
@@ -521,6 +556,17 @@ LOGS_CHECKS = [
 OPENBAO_RETRY_HEAD = '9f715184af7b89ca3011aa4a0636c45138fe2c6b'
 OPENBAO_RETRY_FILES = {'internal/openbao/bootstrap.go': 'modified',
                        'internal/openbao/bootstrap_test.go': 'modified'}
+HOTFIX_PORT_EVIDENCE_FILES = frozenset({
+    'cmd/baha/app_inspect.go',
+    'docs/cli/applications.md',
+    'docs/de/cli/applications.md',
+    'internal/repositoryinspect/compose_analysis.go',
+    'internal/repositoryinspect/compose_detection.go',
+    'internal/repositoryinspect/compose_resolution_test.go',
+    'internal/repositoryinspect/inspect.go',
+    'internal/repositoryinspect/model.go',
+    'internal/repositoryinspect/workload_source.go',
+})
 # Focused, package-scoped checks for the read-only repository-inspection
 # reconciliation surface. The reconcile command is pure in-memory matching with
 # package unit tests and a thin cmd/baha consumer, so these static checks cover
@@ -874,30 +920,72 @@ DEMO_SOURCE_PIN_VALIDATION = [
 ]
 def openbao_retry_checks(diff, repository='.', context_repository=None,
                          context_target_branch=None):
-    """Bind the frozen retry candidate and clean target merges to strict tests."""
+    branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
+    if branch == 'develop' and exact_frozen_source_scope(
+            diff, OPENBAO_RETRY_HEAD, OPENBAO_RETRY_FILES, repository, context_repository):
+        return CODE_CHECKS + OPENBAO_CHECKS
+    return None
+
+
+def hotfix_scoped_product_checks(diff, repository, context_repository, context_target_branch):
+    branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
+    if branch not in {'develop', 'release/v0.4.28.1'}:
+        return None
+    valid, _ = validated_diff(diff)
+    if not valid or any(row.get('status') != 'modified' for row in diff['changes']):
+        return None
+    changed = {row['path'] for row in diff['changes']}
+    scope = set()
+    checks = []
+    if changed.intersection(HOTFIX_PORT_EVIDENCE_FILES):
+        scope.update(HOTFIX_PORT_EVIDENCE_FILES)
+        checks.extend(INSPECT_CHECKS + CLI_PACKAGE_CHECKS + DOC_CHECKS)
+    if OPENBAO_RETRY_FILES.keys() <= changed:
+        scope.update(OPENBAO_RETRY_FILES)
+        checks.extend(CODE_CHECKS + OPENBAO_CHECKS)
+    if checks and verified_modified_source_scope(diff, scope, repository, context_repository):
+        return checks
+    return None
+
+
+def exact_frozen_source_scope(diff, frozen_head, files, repository, context_repository):
+    return (bool(frozen_head) and verified_modified_source_scope(
+        diff, files, repository, context_repository, require_all=True)
+        and {row['path']: row['status'] for row in diff['changes']} == files
+        and core752_reviewed_merge_chain(diff['target_base_sha'], diff['head_sha'],
+                                         frozen_head, repository))
+
+
+def verified_modified_source_scope(diff, paths, repository, context_repository, *, require_all=False):
+    """Re-resolve the exact candidate before applying a trusted hotfix path scope."""
     valid, _ = validated_diff(diff)
     context_repository = os.environ.get('GITHUB_REPOSITORY', '') if context_repository is None else context_repository
-    context_target_branch = os.environ.get('GITHUB_BASE_REF', '') if context_target_branch is None else context_target_branch
     if (not valid or diff['broad_required'] or not diff.get('integration_sha') or
-            context_repository != 'mcpdev80/baseharbor' or context_target_branch != 'develop' or
-            len(diff['changes']) != len(OPENBAO_RETRY_FILES) or
-            {row.get('path'): row.get('status') for row in diff['changes']} != OPENBAO_RETRY_FILES):
-        return None
-    if not core752_reviewed_merge_chain(diff['target_base_sha'], diff['head_sha'],
-                                        OPENBAO_RETRY_HEAD, repository):
-        return None
+            context_repository != 'mcpdev80/baseharbor'):
+        return False
+    changed = {row.get('path') for row in diff['changes']}
+    if (not changed or not changed <= set(paths) or
+            (require_all and changed != set(paths)) or
+            any(row.get('status') != 'modified' for row in diff['changes'])):
+        return False
     try:
         import importlib.util
-        spec = importlib.util.spec_from_file_location('openbao_diff', ROOT / 'pr-diff-base.py')
+        spec = importlib.util.spec_from_file_location('exact_frozen_diff', ROOT / 'pr-diff-base.py')
         resolver = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(resolver)
         actual = resolver.resolve_pr_diff(repository, diff['target_base_sha'],
                                           diff['head_sha'], diff['integration_sha'])
         if actual != diff or actual['broad_required']:
-            return None
+            return False
+        raw = subprocess.check_output(
+            ['git', '-C', str(repository), 'diff', '--raw', '--no-renames', '-z',
+             diff['target_base_sha'], diff['integration_sha'], '--'],
+            stderr=subprocess.DEVNULL)
+        entries = raw.rstrip(b'\0').split(b'\0')
+        return (len(entries) == 2 * len(changed)
+                and all(entry.startswith(b':100644 100644 ') for entry in entries[::2]))
     except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError):
-        return None
-    return CODE_CHECKS + OPENBAO_CHECKS
+        return False
 
 
 def supported_pr_target_branch(branch):
@@ -1247,9 +1335,12 @@ def targeted_plan(diff, requirements, mapping, repository='.',
     # record from PR head. The verified diff resolver validates integration
     # parents/tree separately; a moved target base is allowed, but PR content
     # and original merge-base remain immutable.
-    binding_checks = (openbao_retry_checks(
-        diff, repository, context_repository, context_target_branch)
-        if not unresolved else None)
+    binding_checks = None
+    if not unresolved:
+        binding_checks = (openbao_retry_checks(
+            diff, repository, context_repository, context_target_branch)
+            or hotfix_scoped_product_checks(
+                diff, repository, context_repository, context_target_branch))
     if binding_checks:
         require(binding_checks)
         return {'schema': 'baseharbor.pr-gate-plan/v1', **identifiers,
@@ -1258,8 +1349,8 @@ def targeted_plan(diff, requirements, mapping, repository='.',
                 'broad_required': False, 'selected_gates': [],
                 'required_validation_checks': [validations[k] for k in sorted(validations)],
                 'validation_contract': 'All authenticated current-integration CI checks must execute and pass.',
-                'reasons': ['Trusted target record: exact repository, branch, head, full '
-                            'inventory, raw SHA-256 blobs and clean integration verified.']}
+                'reasons': ['Trusted target scope: exact repository, branch, modified path '
+                            'inventory and clean integration verified.']}
     # The demo source pin is release-scoped. A changed demo-ref of any active
     # release must select the exact immutable Demo SHA validator rather than the
     # broad Go fallback. The mapping release is the validated target, but a
@@ -1376,11 +1467,14 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             # generic tests cannot qualify changed authorizers/mutators.
             area = 'registration-mixed-unresolved'
             unresolved.append('mixed registration/execution source needs independent diff review: ' + path)
+        elif path in ('.goreleaser.yaml', 'docs/man/baha.1'):
+            area = 'cli-manual-release'
+            require(DOC_CHECKS + CLI_PACKAGE_CHECKS)
         elif (path.startswith('docs/') and path.endswith(('.md', '.rst')) or
                 path.startswith('docs/internal/') and path.endswith('.json') or
                 path.startswith('docs/example/') and path.endswith(('.yml', '.yaml')) or
                 path in ('README.md', 'CONTRIBUTING.md', 'CHANGELOG.md',
-                         'mkdocs.yml', 'mkdocs.de.yml') or
+                         'mkdocs.yml', 'mkdocs.de.yml', 'requirements-docs.txt') or
                 path.startswith('site/')):
             area = 'documentation'
             require(DOC_CHECKS)
@@ -1472,6 +1566,15 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CLI_CHECKS)
             selected.add('atomic/docker/lifecycle')
             selected.add('atomic/podman/lifecycle')
+        elif path == 'cmd/baha/app_status_result.go':
+            # Perses backend status is exposed in local and remote application
+            # status JSON. The exact source is cataloged on both existing
+            # observability gates; keep unrelated CLI runtime sources on the
+            # fail-closed branch below.
+            area = 'cli-perses-status-observability'
+            require(CODE_CHECKS + CLI_CHECKS + CLI_PACKAGE_CHECKS)
+            selected.update(('atomic/docker/observability',
+                             'atomic/podman/observability'))
         elif path in ('cmd/baha/app_repository_integration_test.go',
                       'cmd/baha/app_workload_integration_test.go',
                       'internal/application/runtime_multi_integration_test.go'):
@@ -1541,6 +1644,16 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'capability-implementation-resolved'
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
+            selected.add('integration/static/public-contracts')
+        elif path in ('internal/capability/perses.go',
+                      'internal/capability/perses_test.go'):
+            # The exact Perses public status contract and its regression are
+            # package-level capability definitions. Their existing package
+            # tests and public-contracts gate qualify this surface; native
+            # status behavior is qualified by the cataloged application and
+            # metrics sources, not by a directory-wide capability exemption.
+            area = 'capability-perses-status-contract'
+            require(CODE_CHECKS + CAPABILITY_CHECKS)
             selected.add('integration/static/public-contracts')
         elif path == 'internal/capability/registry.go':
             # 0428-351: the provider registry version loader is qualified by
@@ -1646,6 +1759,22 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'application-perses-runtime-smoke'
             require(CODE_CHECKS)
             selected.add('atomic/docker/observability')
+        elif path == 'internal/application/perses_lifecycle.go':
+            # The lifecycle status source is cataloged on both existing data-
+            # capabilities gates. Keep this exact Perses source separate from
+            # the application/provider-resolution catch-all.
+            area = 'application-perses-status-lifecycle'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/data-capabilities',
+                             'atomic/podman/data-capabilities'))
+        elif path == 'internal/application/perses_lifecycle_test.go':
+            # The Perses lifecycle regression is cataloged on both existing
+            # observability gates, which exercise the real Docker and rootless
+            # Podman surfaces. No broader application path is exempted.
+            area = 'application-perses-lifecycle-regression'
+            require(CODE_CHECKS)
+            selected.update(('atomic/docker/observability',
+                             'atomic/podman/observability'))
         elif path in ('internal/application/runtime_observability.go',
                       'internal/application/runtime_observability_trace_source_test.go'):
             # The reviewed application observability emission and source
@@ -1721,6 +1850,24 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             if path_status.get(path) not in ('added', 'modified'):
                 unresolved.append('external OTLP resolution source/test status needs exact review: ' + path)
             selected.update(CORELESS_LIFECYCLE_GATES)
+        elif path in APPLICATION_IDENTITY_ATTACHMENT_REVIEWED:
+            # 0428-423: the explicit attachment resolver is qualified only
+            # with its exact application contract regression. The package
+            # check executes all focused assertions; the existing data-
+            # capabilities gates cover the native identity-resolution source.
+            # A source or test change without the exact pair stays fail-closed.
+            area = 'application-identity-attachment-reviewed-pair'
+            require(CODE_CHECKS)
+            if not APPLICATION_IDENTITY_ATTACHMENT_REVIEWED <= set(paths):
+                unresolved.append(
+                    'identity attachment source/test need exact paired qualification: ' + path)
+            elif (path_status.get(APPLICATION_IDENTITY_ATTACHMENT_SOURCE) != 'modified' or
+                  path_status.get(APPLICATION_IDENTITY_ATTACHMENT_TEST) not in ('added', 'modified')):
+                unresolved.append(
+                    'identity attachment source/test status needs exact review: ' + path)
+            if path == APPLICATION_IDENTITY_ATTACHMENT_SOURCE:
+                selected.update(('atomic/docker/data-capabilities',
+                                 'atomic/podman/data-capabilities'))
         elif path in {'internal/application/manifest_validation.go',
                       'internal/application/runtime_identity_workload_test.go'}:
             # Runtime permission manifest validation is a pure application
@@ -1917,6 +2064,10 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             area = 'go-module-dependency'
             require(CODE_CHECKS)
             require(CLI_CHECKS)
+        elif path in ('renovate.json', '.github/renovate-global.json'):
+            # Renovate settings use the existing CI policy and planner checks.
+            area = 'dependency-automation-config'
+            require(CI_CHECKS)
         elif path in ('scripts/pr-go-unit-shard.py', 'scripts/pr-unit-database.sh',
                          'scripts/test_pr_go_unit_shard.py', 'scripts/test_pr_unit_database_route.py'):
             # Targeted Python regressions cover the Go selection and shard engine.
@@ -2107,6 +2258,118 @@ def has_generic_planner_route(path, reasons):
     return bool(labels) and all(
         label in ('unresolved', 'cli-unresolved-runtime-impact')
         for label in labels)
+
+
+STATIC_DEMO_FIXTURE_PATCH = {
+    '.github/workflows/pre-release-runtime-suite.yml': (
+        '1951a1270b3109d756a0b86c82e46c6c0c869492', '3c6c36406b4f175b45bf4b0c7c606683b9da1737'),
+    'cmd/baha/ci_integration_operator_enabled.go': (
+        '014468dcb8e139d5066dba918d376cd906450adf', 'b8eabca5dcd5b61843ba2fe2b0bb6b804c80a3c9'),
+    'cmd/baha/ci_integration_operator_enabled_test.go': (
+        'b0eb519b3e6c20529177432480c21c51333946ac', '959da46a0d14dcefe425c591e4a1e66d6b1e5d76'),
+    'cmd/baha/mcp.go': (
+        'b484e3393e01830ad112dbf38e7cd7c2c1fd5321', '7422017a78a19e31b1a1f1a1bff45bb73d9dc1b3'),
+}
+
+
+def exact_cli_attachment_patch(diff, changed_statuses, repository):
+    return exact_modified_blob_patch(diff, changed_statuses, repository, CLI_ATTACHMENT_PATCH)
+
+
+def exact_static_demo_fixture_patch(diff, changed_statuses, repository):
+    return (set(changed_statuses) == set(STATIC_DEMO_FIXTURE_PATCH)
+            and exact_modified_blob_patch(diff, changed_statuses, repository, STATIC_DEMO_FIXTURE_PATCH))
+
+
+
+def local_stdio_startup_only(diff, changed_statuses, repository):
+    """Keep the mixed MCP file fail-closed outside its local stdio startup."""
+    path = 'cmd/baha/mcp.go'
+    revisions = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False or changed_statuses.get(path) != 'modified'
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in revisions)):
+        return False
+    start = b'\nfunc runMCPServer(ctx context.Context, store application.Store) error {\n'
+    end = b'\nfunc newMCPServer(store application.Store) *mcp.Server {\n'
+    outside = []
+    for sha in revisions:
+        try:
+            blob = subprocess.check_output(['git', '-C', str(repository), 'show', f'{sha}:{path}'],
+                                           stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            return False
+        if blob.count(start) != 1 or blob.count(end) != 1:
+            return False
+        prefix, _, remainder = blob.partition(start)
+        startup, separator, suffix = remainder.partition(end)
+        if not separator or not startup.strip():
+            return False
+        # Gofmt puts top-level declarations at column zero. Only the local
+        # server constructor may sit next to the existing stdio entry point.
+        constructor = b'func newLocalMCPServer(ctx context.Context, store application.Store) *mcp.Server {'
+        top_level = [line for line in startup.splitlines() if line and not line.startswith((b' ', b'\t'))]
+        if top_level not in ([b'}'], [b'}', constructor, b'}']):
+            return False
+        outside.append((prefix, suffix))
+    return outside[0] == outside[1]
+
+
+APP_LIST_CLI_SOURCE = 'cmd/baha/app_commands.go'
+APP_LIST_CLI_GATES = {
+    'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+    'integration/static/public-contracts',
+}
+
+
+def app_list_cli_only(diff, changed_statuses, repository):
+    """Match the existing app-list command body in both immutable trees."""
+    revisions = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False
+            or changed_statuses.get(APP_LIST_CLI_SOURCE) != 'modified'
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in revisions)):
+        return False
+    start = b'\nfunc appListCommand() *cli.Command {\n'
+    end = b'\nfunc appManifestShowCommand(store application.Store) *cli.Command {\n'
+    outside = []
+    for sha in revisions:
+        try:
+            blob = subprocess.check_output(
+                ['git', '-C', str(repository), 'show', f'{sha}:{APP_LIST_CLI_SOURCE}'],
+                stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            return False
+        if blob.count(start) != 1 or blob.count(end) != 1:
+            return False
+        prefix, _, remainder = blob.partition(start)
+        body, separator, suffix = remainder.partition(end)
+        if not separator or [line for line in body.splitlines() if line and not line.startswith(
+                (b' ', b'\t'))] != [b'}']:
+            return False
+        outside.append((prefix, suffix))
+    return outside[0] == outside[1]
+
+
+def exact_modified_blob_patch(diff, changed_statuses, repository, patch):
+    """Verify an exact modified-file delta in immutable Git trees."""
+    identifiers = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False or
+            any(changed_statuses.get(path) != 'modified' for path in patch) or
+            any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                for sha in identifiers)):
+        return False
+    expected = {
+        f':100644 100644 {before} {after} M\t{path}'
+        for path, (before, after) in patch.items()
+    }
+    try:
+        actual = subprocess.check_output(
+            ['git', '-C', str(repository), 'diff', '--raw', '--no-abbrev', '--no-renames',
+             *identifiers, '--', *patch], text=True, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return set(actual.splitlines()) == expected
 
 
 # Exact reviewed terminal-only follow-up, PR #1667. This is deliberately
@@ -2303,14 +2566,365 @@ def _pr1927_runtime_specific_coverage(coverage, candidate_coverage,
     return adjusted
 
 
-def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None):
+def candidate_source_additions(coverage, candidate, unowned, requirements, paths=None,
+                               approved_native_additions=None, trusted_native_minima=None):
     """Add exact source and native associations, preserving trusted policy."""
+    kwargs = ({'approved_native_additions': approved_native_additions}
+              if approved_native_additions else {})
     return _coverage_module().additive_candidate_coverage(
-        coverage, candidate, unowned, requirements, paths)
+        coverage, candidate, unowned, requirements, paths,
+        native_minima=trusted_native_minima, **kwargs)
+
+
+# Canonical unresolved reason prefixes and the explicitly approved CLI
+# source exceptions. The planner's application and CLI catch-alls raise these
+# reasons for production sources the trusted catalog does not own. They may be
+# retired only for a source admitted by the protected exact-PR approval and a
+# complete candidate runtime binding.
+APPLICATION_LIFECYCLE_UNRESOLVED = (
+    'application lifecycle/provider resolution impact needs targeted qualification: ')
+CLI_RUNTIME_IMPACT_UNRESOLVED = (
+    'CLI runtime impact needs qualified targeted native coverage: ')
+OPENBAO_UNRESOLVED = (
+    'OpenBao production impact requires source/status binding or independent diff review: ')
+MIXED_REGISTRATION_UNRESOLVED = 'mixed registration/execution source needs independent diff review: '
+UNIFIED_CLI_ADMITTED_SOURCES = {
+    'cmd/baha/mcp_environment_destroy.go',
+    'cmd/baha/unified_cli.go',
+}
+UNIFIED_CLI_PATCH_DIGESTS = frozenset({
+    'cb5bf4e2150578095e493fc1b153f2aae5c5dc5254019789ed0d166686706b4b',
+    # The same CLI change applied to the catalog with the trusted HA gates.
+    '7aaf4b681ee5d8ba1b0c7d7c71e12dd9267153542acf67419313e47c11e4cc6b',
+    # Includes the access-grant hierarchy regression in the CLI patch.
+    '896daa7e689b740cec33cbc3f8bf235a4071b9230c500fa8bcb3d4b3d17ff7a8',
+})
+UNIFIED_CLI_REFERENCE_DOCS = {
+    'docs/de/reference/cli-machine-coverage.md',
+    'docs/de/reference/mcp.md',
+    'docs/reference/mcp.md',
+}
+UNIFIED_CLI_REQUIRED_GATES = {
+    'atomic/static/mcp',
+    'integration/docker/coreless-lifecycle',
+    'integration/podman/coreless-lifecycle',
+}
+# Canonical-only command and machine API migration. The existing protected
+# PR/base/head approval remains mandatory for this exact product delta.
+CANONICAL_ONLY_PATCH_DIGEST = 'd8365d81bd8acdca43c117dfd2b806cd028470ae72b206959187172a266c5749'
+CANONICAL_ONLY_ADMITTED_SOURCES = frozenset({
+    'cmd/baha/access_wizard_command.go',
+    'cmd/baha/app_commands.go',
+    'cmd/baha/app_init_dev_access.go',
+    'cmd/baha/app_runtime_identity.go',
+    'cmd/baha/human_new.go',
+    'cmd/baha/machine_http_dev_credentials.go',
+    'cmd/baha/mcp_tools.go',
+    'cmd/baha/operator_auth.go',
+    'cmd/baha/policy.go',
+    'cmd/baha/serve_operator_trust.go',
+    'cmd/baha/target_deployment_policy_edit.go',
+    'cmd/baha/trust.go',
+    'cmd/baha/trust_operations.go',
+    'internal/application/access.go',
+    'internal/application/perses_management_ui.go',
+    'internal/application/runtime_inspect.go',
+    'internal/repositoryinspect/compose_secret_sources.go',
+    'internal/runtime/shared_core_conflict.go',
+})
+CANONICAL_ONLY_REQUIRED_GATES = UNIFIED_CLI_REQUIRED_GATES | {
+    'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+    'atomic/docker/full-destroy', 'atomic/podman/full-destroy',
+    'atomic/docker/guided', 'atomic/podman/guided',
+    'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+    'integration/static/public-contracts',
+}
+CANONICAL_ONLY_REQUIRED_NATIVE = frozenset({
+    'native/docker/runtime-smoke', 'native/podman/runtime-smoke',
+    'native/docker/data-capabilities', 'native/podman/data-capabilities',
+    'native/docker/coreless-lifecycle', 'native/podman/coreless-lifecycle',
+    'native/docker/onboarding', 'native/podman/workstation-onboarding',
+})
+CANONICAL_ONLY_REQUIRED_VALIDATIONS = frozenset({
+    'ci-actionlint', 'ci-executor-tests', 'ci-integration-operator-seam-tests',
+    'ci-policy', 'cli-build', 'cli-package-tests', 'inspect-consumer-tests',
+    'inspect-package-tests', 'pr-planner-tests', 'source-contracts',
+    'wizard-core754-mcp-tests',
+}) | {row['id'] for row in DOC_CHECKS}
+CANONICAL_ONLY_EXACT_REASONS = {
+    CLI_RUNTIME_IMPACT_UNRESOLVED: {
+        'cmd/baha/access_wizard_command.go', 'cmd/baha/app_init_dev_access.go',
+        'cmd/baha/app_runtime_identity.go', 'cmd/baha/machine_http_dev_credentials.go',
+        'cmd/baha/operator_auth.go', 'cmd/baha/policy.go',
+        'cmd/baha/serve_operator_trust.go', 'cmd/baha/target_deployment_policy_edit.go',
+        'cmd/baha/trust.go', 'cmd/baha/trust_operations.go',
+    },
+    MIXED_REGISTRATION_UNRESOLVED: {
+        'cmd/baha/app_commands.go', 'cmd/baha/commands.go', 'cmd/baha/human_new.go',
+        'cmd/baha/machine_coverage.go', 'cmd/baha/mcp.go',
+        'cmd/baha/mcp_application_authoring_test.go', 'cmd/baha/mcp_json_parity_test.go',
+        'cmd/baha/mcp_operator_seam_test.go', 'cmd/baha/mcp_platform_tools_test.go',
+        'cmd/baha/mcp_secret_tools_test.go',
+        'cmd/baha/mcp_stack_tools_test.go', 'cmd/baha/mcp_target_mutation_test.go',
+        'cmd/baha/mcp_tools.go', 'cmd/baha/mcp_workspace_mutation_test.go',
+    },
+    APPLICATION_LIFECYCLE_UNRESOLVED: {
+        'internal/application/access.go', 'internal/application/perses_management_ui.go',
+        'internal/application/perses_management_ui_test.go', 'internal/application/provider_registry.go',
+    },
+    OPENBAO_UNRESOLVED: {'internal/openbao/application_secret_values.go'},
+    'unreviewed repository inspection file needs targeted qualification: ': {
+        'internal/repositoryinspect/compose_detection.go',
+    },
+    'control-plane image change needs targeted build review: ': {CONTROL_PLANE_DOCKERFILE},
+    'core-754 MCP test content requires independent source qualification: ': {
+        'cmd/baha/mcp_preconditions_test.go',
+    },
+    'unknown impact for ': {
+        '.github/ISSUE_TEMPLATE/bug_report.yml', 'deploy/control-plane/Dockerfile.binary',
+        'scripts/tools/machine-control-fixtures/main.go',
+    },
+}
+CANONICAL_ONLY_CHECKED_NON_RUNTIME_PATHS = frozenset({
+    '.github/ISSUE_TEMPLATE/bug_report.yml',
+    CONTROL_PLANE_DOCKERFILE,
+    'deploy/control-plane/Dockerfile.binary',
+    'scripts/pr-go-unit-shard.py',
+    'scripts/tools/machine-control-fixtures/main.go',
+})
+REMOTE_ATTACHMENT_SOURCE = 'cmd/baha/app_repository_identity.go'
+REMOTE_ATTACHMENT_PATCH_DIGEST = 'd7b4beeb401acafb58223f95ad85131201aed21947d3f18d179cd5c389e2909c'
+REMOTE_ATTACHMENT_NATIVE_GATES = {'native/docker/onboarding', 'native/podman/workstation-onboarding'}
+APPROVED_CLI_RUNTIME_PATHS = frozenset({
+    'cmd/baha/application_provider_authorization.go',
+})
+ENV_WIZARD_CLI_SOURCES = frozenset({
+    'cmd/baha/app_setup_env.go',
+    'cmd/baha/env_registry_authorization.go',
+    'cmd/baha/env_wizard.go',
+})
+ADMITTED_DATA_CAPABILITY_GATES = frozenset({
+    'atomic/docker/data-capabilities',
+    'atomic/podman/data-capabilities',
+})
+ADMITTED_DATA_CAPABILITY_SURFACES = frozenset({
+    'source.gate.atomic.docker.data.capabilities',
+    'source.gate.atomic.podman.data.capabilities',
+})
+ADMITTED_NATIVE_DATA_CAPABILITY_GATES = frozenset({
+    'native/docker/data-capabilities',
+    'native/podman/data-capabilities',
+})
+APP_SECRET_CLI_SOURCES = frozenset({
+    'cmd/baha/app_secret.go',
+    'cmd/baha/app_secret_tls.go',
+    'cmd/baha/machine_http_application_secret.go',
+})
+APP_SECRET_MCP_SOURCE = 'cmd/baha/mcp_secret_tools.go'
+APP_SECRET_OPENBAO_SOURCES = frozenset({
+    'internal/openbao/application_required_secrets.go',
+    'internal/openbao/application_secret_backup.go',
+    'internal/openbao/application_secret_read.go',
+    'internal/openbao/application_secret_values.go',
+})
+APP_SECRET_OPENBAO_TESTS = {
+    'internal/openbao/application_secret_backup_integration_test.go':
+        'internal/openbao/application_secret_backup.go',
+    'internal/openbao/application_secret_values_test.go':
+        'internal/openbao/application_secret_values.go',
+}
+OPENBAO_APPLICATION_SCOPE_SOURCES = frozenset({
+    'internal/openbao/application_scope.go',
+    'internal/openbao/application_scope_ownership.go',
+    'internal/openbao/application_secret_values.go',
+})
+OPENBAO_APPLICATION_SCOPE_TEST = 'internal/openbao/application_scope_test.go'
+OPENBAO_APPLICATION_SCOPE_GATES = ADMITTED_DATA_CAPABILITY_GATES | {
+    'atomic/docker/backup-restore', 'atomic/podman/backup-restore',
+}
+
+
+def trusted_openbao_application_scope_reasons(base_coverage, changed_statuses, present, selected):
+    """Require the protected catalog and all recovery gates for existing scope files."""
+    if not OPENBAO_APPLICATION_SCOPE_GATES <= set(selected):
+        return set()
+    registered = {row.get('path') for row in base_coverage.get('components', [])
+                  if row.get('runtime_specific') is True}
+    sources = set()
+    for path in OPENBAO_APPLICATION_SCOPE_SOURCES & registered & present:
+        if changed_statuses.get(path) == 'modified':
+            gates, unowned = _coverage_module().resolve_covered_gates([path], base_coverage)
+            if not unowned and OPENBAO_APPLICATION_SCOPE_GATES <= set(gates):
+                sources.add(path)
+    if sources and OPENBAO_APPLICATION_SCOPE_TEST in present and changed_statuses.get(
+            OPENBAO_APPLICATION_SCOPE_TEST) == 'modified':
+        sources.add(OPENBAO_APPLICATION_SCOPE_TEST)
+    return {OPENBAO_UNRESOLVED + path for path in sources}
+
+
+def approved_lifecycle_reasons(approved_minima, candidate_coverage, coverage,
+                               merged_coverage, changed_statuses, candidate_present):
+    """Retire an admitted source's unresolved reason only for a fully bound route.
+
+    Card 0428-430. The additive Native-Minima file is data admitted by the
+    protected exact-PR/base/head approval, never a candidate assertion. The
+    canonical reason is retired for an admitted source only when every link
+    below holds, so a partial, mis-scoped or unapproved mapping stays
+    fail-closed and keeps its reason:
+
+    * the approval names an ordinary production source this diff adds or
+      modifies, and no existing trusted catalog row already owns it;
+    * the candidate registers that exact path as one new source component that
+      is present in the exact candidate tree;
+    * the merged catalog resolves that source to a focused runtime gate and to
+      an existing focused native check whose runtime covers every selected gate
+      (a missing runtime binding keeps the source unresolved).
+
+    The application catch-all is eligible only for internal/application paths.
+    The CLI catch-all is eligible only for the exact paths authorized by the
+    card decisions. Every unrelated reason and missing trusted owner is
+    preserved verbatim.
+    """
+    validator = _coverage_module()
+    trusted_paths = {row['path'] for row in coverage.get('components', [])
+                     if isinstance(row, dict) and isinstance(row.get('path'), str)}
+    trusted_ids = {row['id'] for row in coverage.get('components', [])
+                   if isinstance(row, dict) and isinstance(row.get('id'), str)}
+    merged_ids = {row['id'] for row in merged_coverage.get('components', [])
+                  if isinstance(row, dict) and isinstance(row.get('id'), str)}
+    focused_native = {row['id']: row for row in merged_coverage.get('native_checks', [])
+                      if isinstance(row, dict) and isinstance(row.get('id'), str)
+                      and row.get('selection_scope', 'focused') == 'focused'}
+    retired = set()
+    for path, surfaces in sorted(approved_minima.items()):
+        if not validator.native_minimum_production_path(path):
+            continue
+        if path in trusted_paths:
+            continue
+        if changed_statuses.get(path) not in ('added', 'modified'):
+            continue
+        rows = [row for row in candidate_coverage.get('components', [])
+                if isinstance(row, dict) and row.get('path') == path]
+        if len(rows) != 1:
+            continue
+        component_id = rows[0].get('id')
+        if (not isinstance(component_id, str) or component_id in trusted_ids
+                or component_id not in merged_ids):
+            continue
+        if path not in candidate_present:
+            continue
+        declared = [surface for surface in rows[0].get('surfaces', [])
+                    if isinstance(surface, str) and surface]
+        if len(declared) != len(rows[0].get('surfaces', [])):
+            continue
+        if surfaces and not set(declared) & set(surfaces):
+            # The candidate route does not offer the admitted native surface.
+            continue
+        selected, unowned = validator.resolve_covered_gates([path], merged_coverage)
+        if unowned or not selected:
+            continue
+        native = {check_id for check_id in validator.resolve_native_checks([path], merged_coverage)
+                  if check_id in focused_native}
+        if not native:
+            # No existing focused native check binds this source: the runtime
+            # binding is missing, so the route stays unresolved.
+            continue
+        runtimes = {focused_native[check_id].get('runtime') for check_id in native}
+        if any(not isinstance(runtime, str) for runtime in runtimes):
+            continue
+        if any(check_id.split('/')[1] not in runtimes for check_id in selected):
+            continue
+        if path.startswith('internal/application/'):
+            retired.add(APPLICATION_LIFECYCLE_UNRESOLVED + path)
+        if path in APPROVED_CLI_RUNTIME_PATHS:
+            retired.add(CLI_RUNTIME_IMPACT_UNRESOLVED + path)
+        if (set(surfaces) != ADMITTED_DATA_CAPABILITY_SURFACES
+                or not ADMITTED_DATA_CAPABILITY_GATES <= set(selected)
+                or not ADMITTED_NATIVE_DATA_CAPABILITY_GATES <= native):
+            continue
+        if changed_statuses[path] == 'added' and path in ENV_WIZARD_CLI_SOURCES:
+            retired.add(CLI_RUNTIME_IMPACT_UNRESOLVED + path)
+        elif changed_statuses[path] == 'modified':
+            if path in APP_SECRET_CLI_SOURCES:
+                retired.add(CLI_RUNTIME_IMPACT_UNRESOLVED + path)
+            elif path == APP_SECRET_MCP_SOURCE:
+                retired.add(MIXED_REGISTRATION_UNRESOLVED + path)
+            elif path in APP_SECRET_OPENBAO_SOURCES:
+                retired.add(OPENBAO_UNRESOLVED + path)
+    return retired
+
+
+def exact_repository_inspection_reasons(mapped, changed_statuses, approved_minima,
+                                        validated_package_tests):
+    """Only retire known legacy reasons after the corresponding route is verified."""
+    reasons = set()
+    for path in mapped:
+        status = changed_statuses.get(path)
+        if not (path.startswith('internal/repositoryinspect/') and
+                path.endswith('.go') and status in ('added', 'modified')):
+            continue
+        if path.endswith('_test.go'):
+            # Tests must have passed the exact, ordinary package test mapping
+            # and candidate-tree presence checks. Do not waive integration tests.
+            if path not in validated_package_tests:
+                continue
+        elif not approved_minima.get(path):
+            # Production requires the protected, exact candidate approval.
+            # Candidate coverage by itself can never retire the finding.
+            continue
+        if path in INSPECT_IMPORT_CANDIDATE_FILES:
+            if status == INSPECT_IMPORT_CANDIDATE_FILES[path]:
+                reasons.add('import detector requires independent immutable source binding: ' + path)
+        else:
+            reasons.add('unreviewed repository inspection file needs targeted qualification: ' + path)
+    return reasons
+
+
+def exact_unified_cli_patch(diff, approved_additions, repository):
+    """Bind the unified CLI delta to protected native-minima admission."""
+    return exact_admitted_patch(diff, approved_additions, UNIFIED_CLI_ADMITTED_SOURCES,
+                                UNIFIED_CLI_PATCH_DIGESTS, repository)
+
+
+def exact_admitted_patch(diff, approved_additions, admitted_sources, digests, repository):
+    identifiers = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False
+            or set(approved_additions) != admitted_sources
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in identifiers)):
+        return False
+    try:
+        entries = subprocess.check_output(
+            ['git', '-C', str(repository), 'diff', '--raw', '--no-abbrev', '--no-renames',
+             '-O/dev/null', *identifiers, '--'], stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return hashlib.sha256(entries).hexdigest() in digests
+
+
+def exact_canonical_only_cli_patch(diff, approved_additions, repository, gates,
+                                   native, validations, context_repository,
+                                   context_target_branch):
+    return (
+        context_repository == 'mcpdev80/baseharbor'
+        and context_target_branch == 'develop'
+        and CANONICAL_ONLY_REQUIRED_GATES <= set(gates)
+        and CANONICAL_ONLY_REQUIRED_NATIVE <= set(native)
+        and CANONICAL_ONLY_REQUIRED_VALIDATIONS <= set(validations)
+        and exact_admitted_patch(diff, approved_additions, CANONICAL_ONLY_ADMITTED_SOURCES,
+                                 {CANONICAL_ONLY_PATCH_DIGEST}, repository)
+    )
+
+
+def canonical_only_cli_resolves_document(path, status):
+    return (status == 'modified'
+            and (path in {'CHANGELOG.md', 'README.md', 'docs/man/baha.1'}
+                 or (path.startswith('docs/') and path.endswith('.md'))))
 
 
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
-         context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None):
+         context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None,
+         candidate_native_minima=None, trusted_native_minima=None):
     """Select only classified impact; leave unknown impact unresolved."""
     result = targeted_plan(diff, requirements, mapping, repository,
                            context_repository, context_target_branch)
@@ -2319,9 +2933,28 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
     # trusted package fallback below are eligible; catalog-owned and
     # path-specific sources remain in the native planner's normal route.
     result.setdefault('trusted_package_fallback_sources', [])
+    approved_additions = {}
+    approved_native_minima = None
+    # Canonical unresolved reasons retired by an admitted additive minima
+    # entry. Empty unless the protected approval and the complete candidate
+    # runtime binding both hold, so every unrelated route stays fail-closed.
+    admitted_reasons = set()
+    if candidate_native_minima is not None:
+        if candidate_coverage is None:
+            raise ValueError('approved candidate native minima require candidate coverage')
+        validator = _coverage_module()
+        approved_native_minima = candidate_native_minima
+        approved_additions = validator.approved_candidate_minima(
+            (validator.load_native_source_minima() if trusted_native_minima is None
+             else trusted_native_minima), candidate_native_minima,
+            [row['path'] for row in diff['changes'] if isinstance(row.get('path'), str)])
+        result['approved_native_minima_additions'] = approved_additions
     coverage_path = ROOT / 'pr-gate-coverage.json'
     if coverage_path.is_file():
-        coverage = json.loads(coverage_path.read_text())
+        coverage = (_base_catalog_document(diff['target_base_sha'], repository)
+                    if trusted_native_minima is not None else json.loads(coverage_path.read_text()))
+        if trusted_native_minima is not None and coverage.get('release') != result['release']:
+            raise ValueError('candidate advisory cannot load trusted base coverage')
         if coverage.get('release') == result['release']:
             paths = [change[key] for change in diff.get('changes', [])
                      for key in ('path', 'old_path', 'new_path') if key in change]
@@ -2373,6 +3006,12 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     repository=repository) and
                 has_generic_planner_route(path, result['reasons'])
             }
+            attachment_sources = set()
+            if (context_repository == 'mcpdev80/baseharbor' and context_target_branch == 'develop'
+                    and CLI_ATTACHMENT_SOURCES <= set(initial_source_unowned)
+                    and exact_cli_attachment_patch(diff, changed_statuses, repository)):
+                attachment_sources = CLI_ATTACHMENT_SOURCES
+                auto_sources.update(attachment_sources)
             result['trusted_package_fallback_sources'] = sorted(auto_sources)
             catalog_paths = [path for path in paths if path not in auto_sources]
             covered, unowned = _coverage_module().resolve_covered_gates(
@@ -2383,6 +3022,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # here. The catalog owns source code; docs, release pins and other
             # legacy-handled paths stay out of this guard.
             source_unowned = _coverage_module().runtime_unowned(unowned)
+            candidate_test_sources = []
             if candidate_coverage is not None:
                 # Candidate additions may offer routes only for sources that
                 # have no trusted-base owner; they cannot extend or replace
@@ -2394,9 +3034,23 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # Preserve the existing additive validation path for every
                 # source component. The extra eligibility/tree checks below
                 # apply only to newly registered ordinary Go test mappings.
-                coverage = candidate_source_additions(
+                merged_coverage = candidate_source_additions(
                     coverage, candidate_coverage, source_unowned, requirements,
-                    candidate_sources)
+                    candidate_sources, approved_additions,
+                    trusted_native_minima=trusted_native_minima)
+                # Card 0428-430: an additive Native-Minima entry may retire the
+                # Application-Lifecycle-Unresolved reason of exactly the source
+                # the protected approval admitted, but only when the merged
+                # catalog actually binds it to a focused runtime and native
+                # check. Without the approved minima file nothing is admitted,
+                # and every unrelated reason is preserved untouched.
+                if approved_native_minima is not None:
+                    admitted_reasons = approved_lifecycle_reasons(
+                        approved_additions, candidate_coverage, coverage,
+                        merged_coverage, changed_statuses,
+                        _candidate_tree_paths(repository, diff.get('head_sha'),
+                                              sorted(approved_additions)))
+                coverage = merged_coverage
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
@@ -2453,17 +3107,136 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         catalog_paths, coverage, statuses)
                     source_unowned = _coverage_module().runtime_unowned(unowned)
             mapped = set(paths) - set(unowned)
+            unified_cli_patch = (
+                context_repository == 'mcpdev80/baseharbor'
+                and context_target_branch == 'develop'
+                and UNIFIED_CLI_REQUIRED_GATES <= set(covered)
+                and exact_unified_cli_patch(diff, approved_additions, repository)
+            )
+            canonical_only_cli_patch = exact_canonical_only_cli_patch(
+                diff, approved_additions, repository, covered,
+                _coverage_module().resolve_native_checks(catalog_paths, coverage),
+                (row['id'] for row in result['required_validation_checks']),
+                context_repository, context_target_branch,
+            )
+            remote_attachment_patch = (
+                context_repository == 'mcpdev80/baseharbor'
+                and context_target_branch == 'develop'
+                and 'integration/static/public-contracts' in covered
+                and 'cmd/baha/onboarding_managed_service.go' in auto_sources
+                and REMOTE_ATTACHMENT_NATIVE_GATES <= set(_coverage_module().resolve_native_checks(
+                    [REMOTE_ATTACHMENT_SOURCE], coverage))
+                and exact_admitted_patch(diff, approved_additions, {REMOTE_ATTACHMENT_SOURCE},
+                                         {REMOTE_ATTACHMENT_PATCH_DIGEST}, repository)
+            )
+            # A source whose Application-Lifecycle-Unresolved reason the exact
+            # approval retired is resolved by that verified route: it keeps its
+            # catalog-selected gates and its package validation, and no longer
+            # counts as an unowned source.
+            admitted_sources = set()
+            for reason in admitted_reasons:
+                if reason.startswith(APPLICATION_LIFECYCLE_UNRESOLVED):
+                    admitted_sources.add(reason[len(APPLICATION_LIFECYCLE_UNRESOLVED):])
+                elif reason.startswith(CLI_RUNTIME_IMPACT_UNRESOLVED):
+                    admitted_sources.add(reason[len(CLI_RUNTIME_IMPACT_UNRESOLVED):])
+            mapped |= admitted_sources
             package_tests = {p for p in unowned if p.startswith(('cmd/', 'internal/'))
                              and p.endswith('_test.go') and p not in source_unowned}
             # The verified catalog owns runtime routing. The workflow discovers
             # ordinary Go tests by package. Preserve unrelated diff/catalog errors.
             resolved_paths = mapped | package_tests | auto_sources
-            legacy_path_reasons = {
-                prefix + path
-                for path in resolved_paths
-                for prefix in ('unknown impact for ',
-                               'CLI runtime impact needs qualified targeted native coverage: ')
-            }
+            legacy_path_reasons = {'unknown impact for ' + path for path in resolved_paths}
+            # Candidate-added CLI sources are not cleared by the legacy generic
+            # mapped-path rule. They require the exact reason-scoped approval
+            # emitted above; existing trusted CLI mappings retain their prior
+            # resolution behavior.
+            legacy_path_reasons.update(
+                CLI_RUNTIME_IMPACT_UNRESOLVED + path
+                for path in resolved_paths if path not in approved_additions)
+            legacy_path_reasons.update(exact_repository_inspection_reasons(
+                mapped, changed_statuses, approved_additions, candidate_test_sources))
+            legacy_path_reasons.update(admitted_reasons)
+            for test_path, source_path in APP_SECRET_OPENBAO_TESTS.items():
+                if (changed_statuses.get(test_path) == 'modified' and test_path in resolved_paths
+                        and OPENBAO_UNRESOLVED + source_path in admitted_reasons):
+                    legacy_path_reasons.add(OPENBAO_UNRESOLVED + test_path)
+            if attachment_sources:
+                legacy_path_reasons.add(
+                    'mixed registration/execution source needs independent diff review: '
+                    'cmd/baha/mcp_adoption_tools.go')
+                result['reasons'].append(
+                    'Exact CLI attachment patch uses the existing required Go contract tests.')
+            if (context_repository == 'mcpdev80/baseharbor' and context_target_branch == 'develop'
+                    and exact_static_demo_fixture_patch(diff, changed_statuses, repository)):
+                legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp.go')
+                result['reasons'].append(
+                    'The exact static fixture patch keeps the existing test-only and runtime checks.')
+            if (context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)
+                    and local_stdio_startup_only(diff, changed_statuses, repository)):
+                legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp.go')
+                if changed_statuses.get('cmd/baha/mcp_stdio_test.go') == 'modified':
+                    legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp_stdio_test.go')
+                validations = {row['id'] for row in result['required_validation_checks']}
+                for row in CLI_PACKAGE_CHECKS + CLI_CHECKS:
+                    if row['id'] not in validations:
+                        result['required_validation_checks'].append(row)
+                        validations.add(row['id'])
+                result['reasons'].append(
+                    'Local stdio startup changes retain MCP and both native coreless lifecycle checks.')
+            if unified_cli_patch:
+                legacy_path_reasons.update({
+                    MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp_environment_destroy.go',
+                    MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp_environment_destroy_test.go',
+                    MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/mcp_lifecycle_extra.go',
+                    CLI_RUNTIME_IMPACT_UNRESOLVED + 'cmd/baha/unified_cli.go',
+                })
+                result['reasons'].append(
+                    'Exact unified CLI patch requires the existing MCP inventory and both native runtimes.')
+            if canonical_only_cli_patch:
+                legacy_path_reasons.update(
+                    reason + path
+                    for reason, source_paths in CANONICAL_ONLY_EXACT_REASONS.items()
+                    for path in source_paths
+                )
+                legacy_path_reasons.add('core-754 test source differs from exact reviewed candidate')
+                required = {row['id'] for row in result['required_validation_checks']}
+                result['required_validation_checks'].extend(
+                    check for check in OPENBAO_CHECKS if check['id'] not in required
+                )
+                result['reasons'].append(
+                    'Exact canonical-only CLI delta retains contract, workflow, documentation, and native checks.')
+            if remote_attachment_patch:
+                legacy_path_reasons.add(CLI_RUNTIME_IMPACT_UNRESOLVED + REMOTE_ATTACHMENT_SOURCE)
+                result['reasons'].append(
+                    'Exact remote attachment patch requires the public contract and both native onboarding checks.')
+            base_target = diff.get('target_base_sha')
+            base_coverage = _base_catalog_document(base_target, repository) if isinstance(base_target, str) else {}
+            if (context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)
+                    and APP_LIST_CLI_GATES <= set(covered)
+                    and app_list_cli_only(diff, changed_statuses, repository)):
+                base_gates, unowned = _coverage_module().resolve_covered_gates(
+                    [APP_LIST_CLI_SOURCE], base_coverage)
+                if not unowned and APP_LIST_CLI_GATES <= set(base_gates):
+                    legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + APP_LIST_CLI_SOURCE)
+                    checks = {row['id'] for row in result['required_validation_checks']}
+                    result['required_validation_checks'].extend(
+                        check for check in CLI_PACKAGE_CHECKS + CLI_CHECKS if check['id'] not in checks)
+                    result['reasons'].append(
+                        'The app-list CLI body retains both data-capability gates and public contracts.')
+            scope_changes = (OPENBAO_APPLICATION_SCOPE_SOURCES | {OPENBAO_APPLICATION_SCOPE_TEST}) & set(changed_statuses)
+            if (scope_changes & OPENBAO_APPLICATION_SCOPE_SOURCES
+                    and context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)):
+                scope_reasons = trusted_openbao_application_scope_reasons(
+                    base_coverage, changed_statuses,
+                    _candidate_tree_paths(repository, diff.get('head_sha'), scope_changes), covered)
+                if scope_reasons:
+                    legacy_path_reasons.update(scope_reasons)
+                    checks = {row['id'] for row in result['required_validation_checks']}
+                    result['required_validation_checks'].extend(
+                        check for check in OPENBAO_CHECKS if check['id'] not in checks)
             remaining = [reason for reason in result['unresolved_coverage']
                          if reason not in legacy_path_reasons]
             if remaining != result['unresolved_coverage']:
@@ -2473,7 +3246,8 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             if any(p.endswith('.go') for p in resolved_paths):
                 result['package_validation_required'] = True
             unowned = [p for p in unowned
-                       if p not in package_tests and p not in auto_sources]
+                       if p not in package_tests and p not in auto_sources
+                       and p not in admitted_sources]
             if source_unowned:
                 raise ValueError(
                     'invalid trusted PR gate coverage catalog: '
@@ -2488,8 +3262,6 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             # the working-tree catalog: a row already on develop that names a
             # file absent on that same base is the ghost that must fail loud,
             # while a present source keeps selecting its declared gate.
-            base_target = diff.get('target_base_sha')
-            base_coverage = _base_catalog_document(base_target, repository) if isinstance(base_target, str) else {}
             # A real base catalog is the only input that makes the presence
             # check meaningful: it lists which declared source rows were
             # forward-registered for a source the candidate does not contain.
@@ -2543,40 +3315,26 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 # Legacy path heuristics below still choose package validations,
                 # but must not add lifecycle, journey, or other runtime gates.
                 #
-                # The fail-open operatorauth seam is a deliberate exception:
-                # its catalog row maps internal/operatorauth/authorization.go
-                # (and the seam's non-test sources) to data-capabilities only,
-                # yet a real seam mutation affects BOTH runner backends and must
-                # qualify via the native lifecycle gates that targeted_plan
-                # selected for the seam. When the changed source is one of those
-                # seam sources AND the catalog supplies no runtime lifecycle
-                # gate for it, retain the route's own lifecycle gates instead of
-                # dropping them. This stays scoped to the seam: ordinary runtime
-                # sources (e.g. internal/runtime/container_identity.go) keep their
-                # catalog-owned data-capabilities route and are not widened.
-                # Qualified operatorauth seam sources only: internal/operatorauth/**.
-                # A same-basename file outside internal/operatorauth (e.g.
-                # cmd/baha/local_runtime.go) is NOT the seam and must keep its
-                # catalog-owned route. A trusted package fallback source widens
-                # the seam only when it is one of the seam's exact non-test files.
+                # The operator-auth seam requires both lifecycle gates. They
+                # can replace data-capabilities selected solely for that seam.
+                # Other changed sources keep their own catalog requirements.
                 changed_seam = {p for p in paths
                                 if p.split('/')[-1] in _SEAM_SOURCE_BASENAMES
                                 and p.startswith('internal/operatorauth/')}
                 changed_seam |= ({p for p in result['trusted_package_fallback_sources']
                                   if p in _OPERATORAUTH_SEAM_FILES} & set(paths))
-                if changed_seam:
-                    route_selected = set(result.get('selected_gates')) - set(covered)
-                    catalog_runtime = {g for g in covered
-                                       if g.startswith(('atomic/docker/', 'atomic/podman/'))
-                                       and 'data-capabilities' not in g}
-                    if not catalog_runtime and route_selected:
-                        result['selected_gates'] = sorted(route_selected)
-                        result['reasons'] = list(result['reasons']) + [
-                            'Fail-open operatorauth seam retained native runtime '
-                            'lifecycle gates over catalog data-capabilities for: '
-                            + ', '.join(sorted(changed_seam))]
-                else:
-                    result['selected_gates'] = sorted(covered)
+                selected = set(covered)
+                seam_lifecycle = {'atomic/docker/lifecycle', 'atomic/podman/lifecycle'}
+                if changed_seam and seam_lifecycle <= legacy_selected:
+                    independent_gates, _ = _coverage_module().resolve_covered_gates(
+                        [path for path in catalog_paths if path not in changed_seam],
+                        coverage, statuses)
+                    selected -= ADMITTED_DATA_CAPABILITY_GATES - set(independent_gates)
+                    selected.update(seam_lifecycle)
+                    result['reasons'] = list(result['reasons']) + [
+                        'Operator-auth seam requires both lifecycle gates for: '
+                        + ', '.join(sorted(changed_seam))]
+                result['selected_gates'] = sorted(selected)
                 if covered:
                     result['reasons'] = list(result['reasons']) + [
                         'Declared coverage selected gates: ' + ', '.join(covered)]
@@ -2592,14 +3350,34 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         for reason in result['reasons']
                         if reason.endswith((': ci-executor', ': ci-planner'))
                     }
+                    if attachment_sources or unified_cli_patch or remote_attachment_patch:
+                        ci_routed.add('scripts/pr-go-unit-shard.py')
+                    if canonical_only_cli_patch:
+                        ci_routed.update(CANONICAL_ONLY_CHECKED_NON_RUNTIME_PATHS)
+                        ci_routed.update(
+                            reason.rsplit(': ', 1)[0] for reason in result['reasons']
+                            if reason.endswith(': ci-workflow')
+                        )
                     validation_ids = {check['id'] for check in result['required_validation_checks']}
                     doc_check_ids = {check['id'] for check in DOC_CHECKS}
+                    qualified_reference_docs = PRODUCT_REFERENCE_DOCS | PRODUCT_GUIDE_DOCS
+                    if unified_cli_patch:
+                        qualified_reference_docs |= UNIFIED_CLI_REFERENCE_DOCS
+                    if remote_attachment_patch:
+                        qualified_reference_docs |= {
+                            'docs/spec/machine-http-v1.md', 'docs/de/spec/machine-http-v1.md',
+                        }
                     docs_with_existing_checks = {
                         path for path in unowned
-                        if path in PRODUCT_REFERENCE_DOCS
+                        if path in qualified_reference_docs
                         and changed_statuses.get(path) == 'modified'
                         and doc_check_ids <= validation_ids
                     }
+                    if canonical_only_cli_patch:
+                        docs_with_existing_checks.update(
+                            path for path in unowned
+                            if canonical_only_cli_resolves_document(path, changed_statuses.get(path))
+                        )
                     if (RUNTIME_RESOURCE_OPENAPI in unowned
                             and changed_statuses.get(RUNTIME_RESOURCE_OPENAPI) == 'modified'
                             and 'source-contracts' in validation_ids
@@ -2641,6 +3419,54 @@ def ci_only_migration(diff, result):
                 ])
 
 
+def immutable_native_minima(commit, repository='.'):
+    if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit):
+        raise ValueError('invalid native minima commit')
+    content = subprocess.check_output(
+        ['git', '-C', str(repository), 'show', commit + ':scripts/pr-native-source-minima.json'])
+    with tempfile.TemporaryDirectory(prefix='native-minima-snapshot-') as tmp:
+        snapshot = Path(tmp) / 'minima.json'
+        snapshot.write_bytes(content)
+        return _coverage_module().load_native_source_minima(snapshot)
+
+
+def advisory_native_minima(plan_path, diff, candidate_coverage, repository='.'):
+    """Replay only the exact additions already admitted by the trusted PR plan."""
+    plan = json.loads(Path(plan_path).read_text())
+    identities = {'target_base_sha': 'BASE_SHA', 'head_sha': 'HEAD_SHA',
+                  'integration_sha': 'INTEGRATION_SHA'}
+    if plan.get('schema') != 'baseharbor.pr-gate-plan/v1' or plan.get('coverage_status') != 'resolved':
+        raise ValueError('candidate advisory requires a resolved trusted PR plan')
+    for key, env in identities.items():
+        sha = diff.get(key)
+        if (not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                or plan.get(key) != sha or os.environ.get(env) != sha):
+            raise ValueError('candidate advisory trusted identity mismatch: ' + key)
+    path = 'scripts/pr-native-source-minima.json'
+    delta = subprocess.run(['git', '-C', str(repository), 'diff', '--quiet',
+                            diff['target_base_sha'], diff['integration_sha'], '--', path],
+                           check=False, capture_output=True).returncode
+    if delta not in (0, 1):
+        raise ValueError('cannot determine exact native minima change')
+    approved = plan.get('approved_native_minima_additions')
+    if delta == 0:
+        if approved:
+            raise ValueError('trusted native minima approval does not match the candidate diff')
+        return None, None
+    if not isinstance(approved, dict) or not approved or candidate_coverage is None:
+        raise ValueError('candidate advisory lacks exact trusted native minima approval')
+    if subprocess.check_output(['git', '-C', str(repository), 'rev-parse', 'HEAD'],
+                               text=True).strip() != diff['integration_sha']:
+        raise ValueError('candidate advisory checkout is not the verified integration tree')
+    validator = _coverage_module()
+    trusted = immutable_native_minima(diff['target_base_sha'], repository)
+    candidate = immutable_native_minima(diff['integration_sha'], repository)
+    changes = [row['path'] for row in diff['changes'] if isinstance(row.get('path'), str)]
+    if validator.approved_candidate_minima(trusted, candidate, changes) != approved:
+        raise ValueError('candidate native minima differ from trusted PR plan approval')
+    return trusted, candidate
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--diff', type=Path, required=True, help='JSON output from scripts/pr-diff-base.py')
@@ -2648,6 +3474,8 @@ def main():
     parser.add_argument('--mapping', type=Path, default=ROOT / 'pr-gate-map-v1.json')
     parser.add_argument('--candidate-coverage', type=Path, help='Verified integration candidate catalog additions')
     parser.add_argument('--approved-ci-migration', action='store_true')
+    parser.add_argument('--approved-candidate-native-minima', type=Path,
+                        help='candidate snapshot admitted by protected exact-PR approval')
     args = parser.parse_args()
     diff = json.loads(args.diff.read_text())
     requirements = json.loads(args.requirements.read_text())
@@ -2666,10 +3494,24 @@ def main():
             'refusing to qualify without authenticated runner context: '
             'GITHUB_REPOSITORY=%r GITHUB_BASE_REF=%r'
             % (context_repository, context_target_branch))
+    trusted_minima = None
+    native_minima = (_coverage_module().load_native_source_minima(
+        args.approved_candidate_native_minima) if args.approved_candidate_native_minima else None)
+    if native_minima is not None:
+        trusted_minima = immutable_native_minima(diff['target_base_sha'])
+        if native_minima != immutable_native_minima(diff['integration_sha']):
+            raise ValueError('approved input does not match immutable integration native minima')
+    if os.environ.get('BASEHARBOR_ADVISORY_TRUSTED_PLAN'):
+        if native_minima is not None:
+            raise ValueError('candidate advisory cannot supply an independent minima override')
+        trusted_minima, native_minima = advisory_native_minima(
+            os.environ['BASEHARBOR_ADVISORY_TRUSTED_PLAN'], diff, candidate)
     result = plan(diff, requirements, mapping,
                   context_repository=context_repository,
                   context_target_branch=context_target_branch, conservative_fallback=True,
-                  candidate_coverage=candidate)
+                  candidate_coverage=candidate,
+                  candidate_native_minima=native_minima,
+                  trusted_native_minima=trusted_minima)
     if args.approved_ci_migration:
         result = ci_only_migration(diff, result)
     print(json.dumps(result, indent=2, sort_keys=True))

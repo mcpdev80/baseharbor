@@ -50,25 +50,25 @@ func verifiedLocalWorkloadAuthority(ctx context.Context, target, environment str
 	return verifiedLocalWorkloadAuthorityWithRuntime(ctx, target, environment, detectRuntimeForTarget)
 }
 
-func verifiedLocalWorkloadAuthorityWithRuntime(ctx context.Context, target, environment string, resolve func(context.Context, deployment.ResolvedTarget) (bhruntime.RuntimeProvider, error)) (operatorauth.LocalOperationGrant, bool, error) {
-	var authority operatorauth.LocalOperationGrant
+// localRuntimeAuthorityTarget checks invocation and Target policy before the
+// runtime probe. It does not resolve or create an environment identity.
+func localRuntimeAuthorityTarget(ctx context.Context, target, environment string) (deployment.ResolvedTarget, bool, error) {
 	transport, _ := ctx.Value(localInvocationKey{}).(string)
-	operation, _ := ctx.Value(localWorkloadOperationKey{}).(string)
-	if (transport != "cli" && transport != "stdio") || !operatorauth.LocalWorkloadOperation(operation) {
-		return authority, false, nil
+	if transport != "cli" && transport != "stdio" {
+		return deployment.ResolvedTarget{}, false, nil
 	}
 	if _, scoped := tenancy.FromContext(ctx); scoped {
-		return authority, false, nil
+		return deployment.ResolvedTarget{}, false, nil
 	}
 	if _, managed := ctx.Value(coreAuthorityContextKey{}).(deployment.ResolvedTarget); managed {
-		return authority, false, nil
+		return deployment.ResolvedTarget{}, false, nil
 	}
 	selected, err := effectiveTarget(withTargetOverride(ctx, target))
 	if err != nil {
-		return authority, false, err
+		return deployment.ResolvedTarget{}, false, err
 	}
 	if selected.Name != strings.TrimSpace(target) || selected.TenantID != "" {
-		return authority, false, nil
+		return deployment.ResolvedTarget{}, false, nil
 	}
 	// Host-local Target access arrives in two shapes: the bare alias "local"
 	// and the runtime-specific "local-<runtime>" provider name the fixtures and
@@ -79,25 +79,25 @@ func verifiedLocalWorkloadAuthorityWithRuntime(ctx context.Context, target, envi
 	// widens the trust boundary. Remote and connector providers keep failing
 	// closed.
 	if selected.AccessProvider != "" && !isLocalRuntimeAccessProvider(selected.AccessProvider) {
-		return authority, false, nil
+		return deployment.ResolvedTarget{}, false, nil
 	}
 	if _, found, err := deployment.OperatorAuthForTargetEnvironment(target, environment); err != nil {
-		return authority, false, err
+		return deployment.ResolvedTarget{}, false, err
 	} else if found {
-		return authority, false, nil
+		return deployment.ResolvedTarget{}, false, nil
 	}
 	for _, name := range []string{operatorauth.EnvIssuer, operatorauth.EnvClientID, operatorauth.EnvScopes, operatorauth.EnvCallbackPort} {
 		if strings.TrimSpace(os.Getenv(name)) != "" {
-			return authority, false, nil
+			return deployment.ResolvedTarget{}, false, nil
 		}
 	}
 	root, err := targetRuntimeStateRoot(selected)
 	if err != nil {
-		return authority, false, err
+		return deployment.ResolvedTarget{}, false, err
 	}
 	targetRoot, err := deployment.TargetStateRoot(selected.Name)
 	if err != nil {
-		return authority, false, err
+		return deployment.ResolvedTarget{}, false, err
 	}
 	for _, dir := range []string{targetRoot, root} {
 		info, err := os.Lstat(dir)
@@ -105,22 +105,35 @@ func verifiedLocalWorkloadAuthorityWithRuntime(ctx context.Context, target, envi
 			continue
 		}
 		if err != nil {
-			return authority, false, err
+			return deployment.ResolvedTarget{}, false, err
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
-			return authority, false, errors.New("local runtime owner directories are unprotected or redirected; preserve state and recover its authority")
+			return deployment.ResolvedTarget{}, false, errors.New("local runtime owner directories are unprotected or redirected; preserve state and recover its authority")
 		}
 	}
 	if _, err := coreinstallation.Load(root); err == nil {
-		return authority, false, nil
+		return deployment.ResolvedTarget{}, false, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return authority, false, err
+		return deployment.ResolvedTarget{}, false, err
 	}
 	if _, err := os.Lstat(filepath.Join(root, "installation.json")); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
-			return authority, false, err
+			return deployment.ResolvedTarget{}, false, err
 		}
-		return authority, false, errors.New("management installation ownership is incomplete; recover its existing authority before retry")
+		return deployment.ResolvedTarget{}, false, errors.New("management installation ownership is incomplete; recover its existing authority before retry")
+	}
+	return selected, true, nil
+}
+
+func verifiedLocalWorkloadAuthorityWithRuntime(ctx context.Context, target, environment string, resolve func(context.Context, deployment.ResolvedTarget) (bhruntime.RuntimeProvider, error)) (operatorauth.LocalOperationGrant, bool, error) {
+	var authority operatorauth.LocalOperationGrant
+	operation, _ := ctx.Value(localWorkloadOperationKey{}).(string)
+	if !operatorauth.LocalWorkloadOperation(operation) {
+		return authority, false, nil
+	}
+	selected, local, err := localRuntimeAuthorityTarget(ctx, target, environment)
+	if err != nil || !local {
+		return authority, false, err
 	}
 	provider, err := resolve(ctx, selected)
 	if err != nil {
@@ -133,33 +146,35 @@ func verifiedLocalWorkloadAuthorityWithRuntime(ctx context.Context, target, envi
 	if !ok {
 		return nil, false, nil
 	}
-	environmentID, err := deployment.EnvironmentID(target, environment)
-	if err != nil {
-		return nil, false, err
-	}
 	applicationID, _ := ctx.Value(localApplicationIDKey{}).(string)
 	if applicationID == "" {
 		// Observation callers can report the runtime check but cannot issue a
 		// grant without a canonical application UID.
 		return nil, true, nil
 	}
-	grant, err := operatorauth.CheckLocalRuntimeGrant(operationContract, environmentID, applicationID, func() error {
-		if err := validateTargetDockerBinding(ctx, selected, provider, false); err != nil {
-			return err
-		}
-		if provider.Kind() == bhruntime.ProviderPodman {
-			local, ok := provider.(interface{ VerifyLocalRuntimeAuthority(context.Context) error })
-			if !ok {
-				return errors.New("native local runtime observation is unavailable")
-			}
-			return local.VerifyLocalRuntimeAuthority(ctx)
-		}
-		return nil
+	grant, err := operatorauth.CheckLocalRuntimeGrantWithEnvironment(operationContract, applicationID, func() error {
+		return verifyLocalRuntimeBinding(ctx, selected, provider)
+	}, func() (string, error) {
+		return deployment.EnvironmentID(target, environment)
 	})
 	if err != nil {
 		return nil, false, localRuntimeAuthorityUnavailable(err)
 	}
 	return grant, true, nil
+}
+
+func verifyLocalRuntimeBinding(ctx context.Context, selected deployment.ResolvedTarget, provider bhruntime.RuntimeProvider) error {
+	if err := validateTargetDockerBinding(ctx, selected, provider, false); err != nil {
+		return err
+	}
+	if provider.Kind() == bhruntime.ProviderPodman {
+		local, ok := provider.(interface{ VerifyLocalRuntimeAuthority(context.Context) error })
+		if !ok {
+			return errors.New("native local runtime observation is unavailable")
+		}
+		return local.VerifyLocalRuntimeAuthority(ctx)
+	}
+	return nil
 }
 
 func localRuntimeEngine(provider bhruntime.RuntimeProvider) bool {
@@ -189,6 +204,8 @@ func applicationBoundaryOperation(command string) string {
 		return "app.stop"
 	case "show":
 		return "app.show"
+	case "footprint show":
+		return "app.footprint.show"
 	case "preflight":
 		return "app.preflight"
 	default:

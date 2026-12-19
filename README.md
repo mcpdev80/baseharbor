@@ -61,18 +61,27 @@ BaseHarbor works deterministically without AI. Use it directly, or let an agent
 use the same structured operations through JSON and MCP.
 
 ```bash
-baha init
-baha up
-baha status
+baha app setup init
+baha app up
+baha app status
 ```
 
 
 ## Install
 
+The installer verifies the binary it just placed. If your first shell does not
+know the install directory yet, it prints the one line that adds it:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mcpdev80/baseharbor/main/scripts/install.sh | bash
-baha version
+export PATH="$HOME/.local/bin:$PATH"
+baha system version
 ```
+
+`baha system version` answers from `~/.local/bin/baha`, the binary the installer
+verified. Use that exact path instead whenever an older `baha` appears earlier in
+your `PATH`. A custom install directory works the same way: set
+`BASEHARBOR_INSTALL_DIR` before the installer and export that directory.
 
 ## Learn more
 

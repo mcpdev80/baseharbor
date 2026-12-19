@@ -34,7 +34,7 @@ func TestOpenBaoRecoveryArgumentRequired(t *testing.T) {
 }
 
 func TestOpenBaoHelpIsDiscoverable(t *testing.T) {
-	for _, args := range [][]string{{"openbao", "--help"}, {"openbao", "bootstrap", "--help"}, {"openbao", "unseal", "--help"}} {
+	for _, args := range [][]string{{"platform", "secrets", "--help"}, {"platform", "secrets", "bootstrap", "--help"}, {"platform", "secrets", "unseal", "--help"}} {
 		var out bytes.Buffer
 		if err := runWithIOAsTestOperator(context.Background(), args, &out, &out); err != nil {
 			t.Fatalf("help %v failed: %v", args, err)

@@ -7,11 +7,11 @@ Use `database.document/v1` for records with nested or varying fields, such as a 
 With `baha` installed, run from a parent directory:
 
 ```bash
-baha app new catalog-documents --stack go --http --document-db
+baha app setup new catalog-documents --stack go --http --document-db
 cd catalog-documents
-baha plan
-baha up -e dev
-baha app env --format json
+baha app plan
+baha app up -e dev
+baha app data env --format json
 ```
 
 A configured runtime Target is required for `up`. The generated Go application includes the MongoDB driver and a TLS-configured `mongoClient`. `.env.example` declares `MONGODB_URL` and `MONGODB_CA_FILE`; normal environment output masks credential-bearing URLs.
@@ -29,4 +29,4 @@ _, err := products.InsertOne(ctx, bson.M{
 })
 ```
 
-This is business logic to add to the scaffold, not a generated catalog endpoint. Run `baha doctor` to check document-database readiness; include these durable records in your [recovery plan](backup-restore.md).
+This is business logic to add to the scaffold, not a generated catalog endpoint. Run `baha app doctor` to check document-database readiness; include these durable records in your [recovery plan](backup-restore.md).

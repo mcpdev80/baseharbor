@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
@@ -30,6 +31,11 @@ const (
 	keycloakPublicHost = "identity.localhost"
 	keycloakHTTPSPort  = 8443
 )
+
+// KeycloakMetricsNetworkName isolates management traffic from identity consumers.
+func KeycloakMetricsNetworkName(consumerNetwork string) string {
+	return consumerNetwork + "-metrics"
+}
 
 // KeycloakRuntime is the legacy local-runtime realization used by the current
 // Docker/Podman reference implementation.
@@ -274,6 +280,7 @@ func ensureKeycloakAccessAndCompose(ctx context.Context, app application.Manifes
 	publicPolicy.ServerName = keycloakPublicHost
 	providerAlias := devaccess.ProviderAlias(files.Project, "identity")
 	providerAdminAlias := devaccess.ProviderAlias(files.Project, "identity-admin")
+	metricsAlias := devaccess.ProviderAlias(files.Project, "identity-metrics")
 	nativeMaterial, err := serviceaccess.EnsureTLSMaterial(
 		ctx,
 		issuer,
@@ -282,6 +289,7 @@ func ensureKeycloakAccessAndCompose(ctx context.Context, app application.Manifes
 		keycloakPublicHost,
 		providerAlias,
 		providerAdminAlias,
+		metricsAlias,
 		"keycloak",
 		"127.0.0.1",
 	)
@@ -506,6 +514,7 @@ func keycloakCompose(app application.Manifest, files KeycloakFiles) string {
 			result = strings.Replace(result, "jdbc:postgresql://keycloak-db:5432/", "jdbc:postgresql://postgres:5432/", 1)
 			result = strings.Replace(result, "      identity-internal: {}\n", "      identity-internal: {}\n      core-sql: {}\n", 1)
 		}
+		result += fmt.Sprintf("      identity-metrics:\n        aliases: [%q]\n", devaccess.ProviderAlias(files.Project, "identity-metrics"))
 		return result
 	}
 
@@ -556,6 +565,7 @@ func keycloakCompose(app application.Manifest, files KeycloakFiles) string {
 	b.WriteString("\nnetworks:\n")
 	fmt.Fprintf(&b, "  identity-consumer:\n    name: %s\n", files.ConsumerNetwork)
 	fmt.Fprintf(&b, "  identity-internal:\n    name: %s\n", files.InternalNetwork)
+	fmt.Fprintf(&b, "  identity-metrics:\n    name: %s\n    internal: true\n", KeycloakMetricsNetworkName(files.ConsumerNetwork))
 	if files.SharedSQL != nil {
 		fmt.Fprintf(&b, "  core-sql:\n    external: true\n    name: %s\n", bhruntime.ControlPlaneNetworkName(files.SharedSQL.ResourceProject))
 	}
@@ -578,7 +588,7 @@ func projectKeycloakTLSMaterial(dir string, material serviceaccess.TLSMaterial) 
 			return "", fmt.Errorf("Keycloak TLS material %s is empty", name)
 		}
 		target := filepath.Join(dir, name)
-		if err := os.WriteFile(target, data, 0o644); err != nil {
+		if err := writeKeycloakRuntimeTrustFile(target, data); err != nil {
 			return "", err
 		}
 		return target, nil
@@ -597,6 +607,33 @@ func projectKeycloakTLSMaterial(dir string, material serviceaccess.TLSMaterial) 
 		return serviceaccess.TLSMaterial{}, err
 	}
 	return material, nil
+}
+
+// These derived files are mounted read-only into a fixed UID. Write existing
+// inodes in place so single-file mounts see reconciled data and permissions.
+func writeKeycloakRuntimeTrustFile(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("Keycloak runtime TLS projection must be a regular file")
+	}
+	if err := file.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		return err
+	}
+	if err := file.Chmod(0o644); err != nil {
+		return err
+	}
+	return file.Close()
 }
 
 func randomIdentitySecret(bytes int) (string, error) {

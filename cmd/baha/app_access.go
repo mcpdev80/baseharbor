@@ -21,7 +21,7 @@ func appPSQLCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "sql",
 		Summary: "Open the managed SQL console for the current application",
-		Usage:   "baha app sql [INSTANCE] [--app NAME]",
+		Usage:   "baha app data sql [INSTANCE] [--app NAME]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			appName, instance, err := parseAccessTarget(args, "sql")
 			if err != nil {
@@ -61,7 +61,7 @@ func appRedisCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "cache",
 		Summary: "Open the managed cache console for the current application",
-		Usage:   "baha app cache [INSTANCE] [--app NAME]",
+		Usage:   "baha app data cache [INSTANCE] [--app NAME]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			appName, instance, err := parseAccessTarget(args, "cache")
 			if err != nil {
@@ -100,7 +100,7 @@ func appCredsCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "creds",
 		Summary: "Show connection metadata without revealing credentials by default",
-		Usage:   "baha app creds postgres|valkey [INSTANCE] [--app NAME] [--reveal]",
+		Usage:   "baha app data services postgres|valkey [INSTANCE] [--app NAME] [--reveal]",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			filtered, format, err := parseReadOutputArgs(args, "app creds")
 			if err != nil {
@@ -363,7 +363,7 @@ func reportManagedLogGuidance(format cliOutputFormat, out io.Writer, resolved re
 }
 
 // recordConnectionRevealAudit appends a per-reveal audit event for the human
-// `baha app creds --reveal` path. It records who revealed what, on which
+// `baha app data services --reveal` path. It records who revealed what, on which
 // target/app/environment/capability, without writing the secret into the event.
 func recordConnectionRevealAudit(ctx context.Context, resolved resolvedApplication, kind, instance string) error {
 	event := evidence.NewAuditEvent(
@@ -531,20 +531,20 @@ func parseCredsArgs(args []string) (kind, appName, instance string, reveal bool,
 			reveal = true
 		case arg == "--app":
 			if i+1 >= len(args) {
-				return "", "", "", false, usageError("--app requires a name", "Run 'baha app creds --help' for usage.")
+				return "", "", "", false, usageError("--app requires a name", "Run 'baha app data services --help' for usage.")
 			}
 			i++
 			appName = args[i]
 		case strings.HasPrefix(arg, "--app="):
 			appName = strings.TrimPrefix(arg, "--app=")
 		case strings.HasPrefix(arg, "-"):
-			return "", "", "", false, usageError("unknown option "+arg, "Run 'baha app creds --help' for usage.")
+			return "", "", "", false, usageError("unknown option "+arg, "Run 'baha app data services --help' for usage.")
 		default:
 			positional = append(positional, arg)
 		}
 	}
 	if len(positional) < 1 || len(positional) > 2 {
-		return "", "", "", false, usageError("baha app creds requires postgres|valkey and optional INSTANCE", "Example: baha app creds postgres primary")
+		return "", "", "", false, usageError("baha app data services requires postgres|valkey and optional INSTANCE", "Example: baha app data services postgres primary")
 	}
 	kind = positional[0]
 	if kind == "redis" {

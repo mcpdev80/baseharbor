@@ -194,6 +194,34 @@ class WorkflowWiring(unittest.TestCase):
         cls.targeted = yaml.safe_load((cls.workflows / 'targeted-demo-acceptance.yml').read_text())
         cls.suite = yaml.safe_load((cls.workflows / 'pre-release-runtime-suite.yml').read_text())
 
+
+    def test_reference_summary_renders_real_demo_groups(self):
+        steps = self.targeted['jobs']['reference_journey']['steps']
+        run = next(step['run'] for step in steps
+                   if step.get('name') == 'Summarize journey groups and duration')
+        run = run.replace("${{ needs.resolve.outputs.runtime }}", "docker")
+        run = run.replace("${{ steps.journey.outputs.duration_seconds }}", "121")
+        run = run.replace("${{ steps.cleanup.outcome }}", "success")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            groups = root / 'baseharbor-reference-artifacts/groups.tsv'
+            groups.parent.mkdir()
+            groups.write_text(
+                'guided\tPASS\texercised\n'
+                'full-destroy\tBLOCKED\tprerequisite failed\n'
+                'invalid|row\tPASS\tignored\n'
+                'policy\tUNKNOWN\tignored\n',
+                encoding='utf-8')
+            output = root / 'summary.md'
+            env = {**os.environ, 'RUNNER_TEMP': tmp, 'GITHUB_STEP_SUMMARY': str(output)}
+            script = '\n'.join(run.splitlines()[1:-1])
+            subprocess.run([sys.executable, '-c', script], env=env, check=True)
+            summary = output.read_text(encoding='utf-8')
+            self.assertIn('| demo-guided | PASS |', summary)
+            self.assertIn('| demo-full-destroy | BLOCKED |', summary)
+            self.assertNotIn('invalid', summary)
+            self.assertNotIn('UNKNOWN', summary)
+
     def test_resolve_job_normalizes_dispatch_ref_and_has_tooling_on_all_events(self):
         steps = self.targeted['jobs']['resolve']['steps']
         checkout = next(s for s in steps if s.get('name', '').startswith('Checkout'))
@@ -220,6 +248,59 @@ class WorkflowWiring(unittest.TestCase):
         self.assertEqual(2, len(evidence_uploads))
         for upload in evidence_uploads:
             self.assertIn('inputs.evidence_reuse', upload.get('if', ''))
+
+    def test_targeted_full_destroy_passes_one_exact_candidate_to_the_runtime_suite(self):
+        candidate = self.targeted['jobs']['runtime_candidate']
+        selected = self.targeted['jobs']['selected_gate']
+        self.assertIn("needs.resolve.outputs.gate == 'full-destroy'", candidate['if'])
+        self.assertIn('runtime_candidate', selected['needs'])
+        self.assertIn("needs.runtime_candidate.result == 'success'", selected['if'])
+        self.assertEqual('${{ needs.resolve.outputs.ref }}', candidate['steps'][0]['with']['ref'])
+        build = next(step for step in candidate['steps'] if step.get('id') == 'build')['run']
+        self.assertIn('sha=$(git rev-parse HEAD)', build)
+        self.assertIn('-X main.commit=$sha', build)
+        self.assertIn('"$out/baha-ci-operator-testonly" system version | grep -F "commit $sha"', build)
+        self.assertIn('docker save -o "$out/baseharbor-runtime-pre-release.tar"', build)
+        self.assertEqual('${{ steps.build.outputs.artifact }}', candidate['steps'][-1]['with']['name'])
+        self.assertEqual('${{ needs.runtime_candidate.outputs.sha || needs.resolve.outputs.ref }}',
+                         selected['with']['ref'])
+        self.assertEqual("${{ needs.runtime_candidate.outputs.artifact || '' }}",
+                         selected['with']['candidate_artifact'])
+
+    def test_team_authority_dispatch_binds_two_native_jobs_to_exact_sources(self):
+        jobs = self.targeted['jobs']
+        resolve = next(s['run'] for s in jobs['resolve']['steps'] if s.get('id') == 'resolve')
+        env = dict(os.environ, GITHUB_REPOSITORY='mcpdev80/baseharbor',
+                   EVENT_NAME='workflow_dispatch', DISPATCH_REF=FULL_A,
+                   DISPATCH_DEMO_REF=FULL_B, DISPATCH_RUNTIME='both',
+                   DISPATCH_GATE='team-authority', DISPATCH_CONSOLE_REF='',
+                   DISPATCH_CONNECTOR_REF='')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            fake = root / 'gh'
+            fake.write_text('#!/bin/sh\n'
+                            f'test "$2" = repos/mcpdev80/baseharbor/git/commits/{FULL_A} || exit 1\n'
+                            f'printf \'%s\\n\' \'{{"sha":"{FULL_A}"}}\'\n')
+            fake.chmod(0o755)
+            env['PATH'] = f'{root}{os.pathsep}{env["PATH"]}'
+            output = root / 'outputs'
+            env['GITHUB_OUTPUT'] = str(output)
+            subprocess.run(['bash', '-c', resolve], cwd=ROOT.parent, env=env, check=True)
+            values = dict(line.split('=', 1) for line in output.read_text().splitlines())
+            self.assertEqual(values['ref'], FULL_A)
+            self.assertEqual(values['demo_ref'], FULL_B)
+            self.assertEqual(json.loads(values['gates']), [
+                {'runtime': 'docker', 'gate': 'team-authority'},
+                {'runtime': 'podman', 'gate': 'team-authority'},
+            ])
+            for name, value in (('DISPATCH_RUNTIME', 'docker'), ('DISPATCH_DEMO_REF', 'develop'),
+                                ('DISPATCH_CONSOLE_REF', FULL_B), ('DISPATCH_CONNECTOR_REF', FULL_B)):
+                with self.subTest(name=name):
+                    result = subprocess.run(['bash', '-c', resolve], cwd=ROOT.parent,
+                                            env=dict(env, **{name: value}), capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs.resolve.outputs.gate == 'lifecycle'", jobs['ecosystem_source']['if'])
+        self.assertEqual(jobs['team_authority_result']['needs'], ['resolve', 'runtime_candidate', 'selected_gate'])
 
     def test_observability_gate_executes_fullstack_and_rejects_skip_or_failure(self):
         steps = self.suite['jobs']['gate']['steps']
@@ -373,23 +454,26 @@ class WorkflowWiring(unittest.TestCase):
             baha.write_text('''#!/bin/sh
 set -eu
 case "$1" in
-  version)
+  system)
+    test "$2" = version
     echo "$CANDIDATE_SHA"
     ;;
-  target|doctor)
+  target|platform)
     test "$DEMO_ATOMIC_GATE" = 1
     test "$BASEHARBOR_TEST_RUNTIME" = podman
     test "$BASEHARBOR_DEMO_OPERATOR_GATE" = lifecycle
     test "$BASEHARBOR_TARGET" = atomic-podman-lifecycle
     if [ "$1" = target ]; then
-      test "$2" = create
+      test "$2" = new
       test "$3" = "$BASEHARBOR_TARGET"
     else
       test ! -e baseharbor.yaml
-      test "$#" -eq 3
-      test "$2" = --output
-      test "$3" = json
-      printf '%s\\n' "$DOCTOR_JSON"
+      test "$#" -eq 5
+      test "$2" = local
+      test "$3" = doctor
+      test "$4" = --output
+      test "$5" = json
+      printf '%s\n' "$DOCTOR_JSON"
     fi
     ;;
   *) exit 1 ;;

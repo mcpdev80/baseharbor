@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mcpdev80/baseharbor/internal/serviceaccess"
+	"github.com/mcpdev80/baseharbor/internal/testsupport/serviceissuer"
 )
 
 func TestRenderCaddyfileUsesCanonicalHostVerifiedTLSAndPathRouting(t *testing.T) {
@@ -64,6 +67,57 @@ func TestNormalizedRoutesOrdersSpecificPathBeforeHostFallback(t *testing.T) {
 	}
 	if routes[0].Key != "swagger" || routes[0].PathPrefix != "/swagger" {
 		t.Fatalf("specific path route was not ordered first: %#v", routes)
+	}
+}
+
+func TestGatewayProjectsClientIdentityOnlyOnItsOwnHTTPSRoute(t *testing.T) {
+	dir := t.TempDir()
+	policy, err := serviceaccess.Resolve("dev", "prometheus", serviceaccess.AuthenticationMTLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	material, err := serviceaccess.EnsureTLSMaterial(t.Context(), serviceissuer.New(t), policy, filepath.Join(dir, "pki"), "prometheus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := Files{Caddyfile: filepath.Join(dir, "runtime", "Caddyfile")}
+	route := Route{
+		Key: "shared/prometheus", Host: "metrics.baha.localhost", Network: "metrics",
+		ManagementKey: "metrics", DirectIPPort: 54433,
+		Upstream: "https://prometheus-access:9090", ServerName: "prometheus", TrustFile: material.CA,
+		ClientCertificate: material.ClientCertificate, ClientKey: material.ClientKey,
+	}
+	if err := validateRoute(route); err != nil {
+		t.Fatal(err)
+	}
+	missingKey := route
+	missingKey.ClientKey = ""
+	if err := validateRoute(missingKey); err == nil {
+		t.Fatal("partial upstream identity was accepted")
+	}
+	plainHTTP := route
+	plainHTTP.Upstream = "http://prometheus-access:9090"
+	if err := validateRoute(plainHTTP); err == nil {
+		t.Fatal("client identity was accepted for a plaintext upstream")
+	}
+	route.projectedClientIdentity, err = projectUpstreamClientIdentity(files, route, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := Route{Key: "workload", Host: "demo.baha.localhost", Upstream: "https://demo:8443", ServerName: "demo"}
+	config := renderCaddyfile([]Route{route, other}, 18443, "192.0.2.10")
+	name := route.projectedClientIdentity
+	clientAuth := "tls_client_auth /gateway/upstream-clients/" + name + "-cert.pem /gateway/upstream-clients/" + name + "-key.pem"
+	if strings.Count(config, clientAuth) != 2 || strings.Count(config, "tls_client_auth") != 2 ||
+		strings.Count(config, `header_up Host "prometheus"`) != 2 || strings.Count(config, "header_up Host") != 2 ||
+		strings.Contains(config, "header_up Authorization") || strings.Contains(config, "tls_insecure_skip_verify") {
+		t.Fatalf("client TLS must be limited to the canonical and direct-IP metrics proxies:\n%s", config)
+	}
+	if err := removeUnusedUpstreamClientIdentities(files, []Route{other}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "runtime", "upstream-clients", name+"-key.pem")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a retired route retained its projected key")
 	}
 }
 

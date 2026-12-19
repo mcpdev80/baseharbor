@@ -69,7 +69,7 @@ func (e *DamagedDeploymentError) NextAction() string {
 	if e == nil {
 		return ""
 	}
-	return "Recover it explicitly: re-up from the source repository so BaseHarbor re-establishes the record, or destroy-and-recreate with 'baha destroy --yes' then 'baha app up'. Do not delete the deploy directory to force a generic repository inspection."
+	return "Recover it explicitly: re-up from the source repository so BaseHarbor re-establishes the record, or destroy-and-recreate with 'baha platform destroy --yes' then 'baha app up'. Do not delete the deploy directory to force a generic repository inspection."
 }
 
 // (DamagedDeploymentError).Unwrap keeps damaged-state detection compatible with

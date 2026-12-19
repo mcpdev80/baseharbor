@@ -3,7 +3,7 @@
 Im deployten Application-Repository erzeugt Backup eine verschlüsselte Recovery-Einheit für eigene Daten.
 
 ```bash
-baha app backup --output ../orders-api.baha-backup
+baha app data backup --output ../orders-api.baha-backup
 ```
 
 Der Terminal-Flow fragt verdeckt nach einem Passwort und zeigt den Recovery-Scope. Passwort getrennt vom Archiv bewahren. Eine vorhandene Archivdatei allein beweist keine erfolgreiche oder wiederherstellbare Sicherung.
@@ -13,7 +13,7 @@ Der Terminal-Flow fragt verdeckt nach einem Passwort und zeigt den Recovery-Scop
 Eine owner-only Passwortdatei außerhalb von Git durch deinen Secret Manager vorbereiten:
 
 ```bash
-baha --no-input app backup   --password-file "$HOME/.config/orders/backup-password"   --output ../orders-api.baha-backup
+baha --no-input app data backup   --password-file "$HOME/.config/orders/backup-password"   --output ../orders-api.baha-backup
 ```
 
 Archiv und erforderliches Recovery-Material in geschützten Off-Host-Speicher kopieren. Der Application-Name ersetzt kein verlorenes Passwort.
@@ -25,9 +25,9 @@ Restore verändert den ausgewählten eigenen Recovery-Zustand. Erst Ziel und App
 ```bash
 baha target show
 baha app show
-baha app restore ../orders-api.baha-backup   --password-file "$HOME/.config/orders/backup-password"
-baha status
-baha doctor
+baha app data restore ../orders-api.baha-backup   --password-file "$HOME/.config/orders/backup-password"
+baha app status
+baha app doctor
 ```
 
 Nach Prüfung:

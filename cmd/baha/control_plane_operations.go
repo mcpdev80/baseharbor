@@ -33,11 +33,14 @@ type controlPlaneReport struct {
 }
 
 func inspectControlPlane(ctx context.Context) (controlPlaneReport, error) {
-	if err := authorizeCurrentMCPContext(ctx, "control-plane.status", "", "", ""); err != nil {
-		return controlPlaneReport{}, err
-	}
 	target, err := effectiveTarget(ctx)
 	if err != nil {
+		return controlPlaneReport{}, err
+	}
+	if result, limited, err := inspectCoreBeforeOperatorSetup(ctx, target); err != nil || limited {
+		return result, err
+	}
+	if err := authorizeCurrentMCPContext(ctx, "control-plane.status", "", "", ""); err != nil {
 		return controlPlaneReport{}, err
 	}
 	result := controlPlaneReport{Target: target.Name, State: "not_deployed", DevelopmentHosts: observedDevelopmentHosts(target)}
@@ -213,10 +216,10 @@ func collectControlPlaneDoctorChecks(ctx context.Context) []health.Check {
 			}
 		}
 		if state == "not_installed" {
-			return append(checks, health.Check{Name: "core-deployment", OK: true, Message: "NOT DEPLOYED: this Target has no materialized Core; use baha up when ready to install it"})
+			return append(checks, health.Check{Name: "core-deployment", OK: true, Message: "NOT DEPLOYED: this Target has no materialized Core; use baha platform local up when ready to install it"})
 		}
 		if state == "incomplete" {
-			return append(checks, health.Check{Name: "runtime-config", OK: false, Message: "Core installation is incomplete; inspect retained installation state before retrying baha up"})
+			return append(checks, health.Check{Name: "runtime-config", OK: false, Message: "Core installation is incomplete; inspect retained installation state before retrying baha platform local up"})
 		}
 	}
 	if target.AccessProvider == "" || target.AccessProvider == "local" {

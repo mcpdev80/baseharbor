@@ -100,7 +100,7 @@ func MachineDiscovery() Discovery {
 	return Discovery{
 		ContractVersion:  ContractVersion,
 		ExecutionVersion: ExecutionContractVersion,
-		Operations:       Operations(),
+		Operations:       PublicOperations(),
 		Capabilities: []string{
 			"operations.discovery",
 			"operations.execute",

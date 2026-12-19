@@ -39,19 +39,6 @@ func memoryPreflightOverride(ctx context.Context) bool {
 	return value
 }
 
-func stripMemoryPreflightOverride(args []string) ([]string, bool) {
-	filtered := make([]string, 0, len(args))
-	skip := false
-	for _, arg := range args {
-		if arg == "--skip-memory-preflight" {
-			skip = true
-			continue
-		}
-		filtered = append(filtered, arg)
-	}
-	return filtered, skip
-}
-
 // stripConfirmCandidateOverride extracts the --confirm-candidate flag from the
 // argument list. It accepts either "--confirm-candidate <digest>" or the
 // "--confirm-candidate=<digest>" form and returns the raw digest (empty when
