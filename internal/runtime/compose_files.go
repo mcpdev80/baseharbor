@@ -111,18 +111,26 @@ func composeUpArgsNoBuild(services []string) []string {
 }
 
 func (c Compose) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
-
 	args := composeBuildArgs(services)
-	output, err := c.outputProjectFilesEnvProgress(ctx, project, workdir, environment, composeFiles, onProgress, args...)
-	if err != nil && strings.TrimSpace(output) != "" {
-		output = scrubRuntimeStderr(output, credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...)
-		// Compose may write BuildKit's concrete step failure to stdout while
-		// stderr contains only the Dockerfile location and exit status.
-		return fmt.Errorf("%w\n%s", err, strings.TrimSpace(output))
+
+	// Use build-specific environment that filters credential-named keys
+	buildEnv, err := c.composeBuildChildEnvironment(environment)
+	if err != nil {
+		return err
+	}
+
+	// Call the underlying function with the filtered environment
+	output, err := c.outputProjectFilesEnvProgressWithEnv(ctx, project, workdir, buildEnv, environment, composeFiles, onProgress, args...)
+	if err != nil {
+		// Scrub the output using the full credential vocabulary
+		if strings.TrimSpace(output) != "" {
+			output = scrubRuntimeStderr(output, credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...)
+			return fmt.Errorf("%w\n%s", err, strings.TrimSpace(output))
+		}
+		return err
 	}
 	return err
 }
-
 func composeBuildArgs(services []string) []string {
 	// Force deterministic non-interactive BuildKit progress. The default
 	// renderer can switch behavior when BaseHarbor itself is attached to a TTY,
@@ -329,7 +337,7 @@ func (c Compose) outputProjectFilesEnvProgress(ctx context.Context, project, wor
 		cmd.Dir = workdir
 	}
 	var err error
-	cmd.Env, err = c.composeBuildChildEnvironment(environment)
+	cmd.Env, err = c.composeChildEnvironment(environment)
 	if err != nil {
 		return "", err
 	}
@@ -377,7 +385,7 @@ func (c Compose) outputProjectFilesInputEnv(ctx context.Context, project, workdi
 		cmd.Dir = workdir
 	}
 	var err error
-	cmd.Env, err = c.composeBuildChildEnvironment(environment)
+	cmd.Env, err = c.composeChildEnvironment(environment)
 	if err != nil {
 		return "", err
 	}
@@ -403,4 +411,51 @@ func (c Compose) LogsProjectFilesEnv(ctx context.Context, project, workdir strin
 	args := []string{"logs", "--no-color", "--tail", "120"}
 	args = append(args, services...)
 	return c.outputProjectFilesEnv(ctx, project, workdir, environment, composeFiles, args...)
+}
+
+// outputProjectFilesEnvProgressWithEnv is like outputProjectFilesEnvProgress but takes
+// a pre-built environment slice instead of a map. Used by the build path to pass
+// the filtered build environment.
+func (c Compose) outputProjectFilesEnvProgressWithEnv(ctx context.Context, project, workdir string, env []string, environment map[string]string, composeFiles []string, onProgress func(string), args ...string) (string, error) {
+	if c.command == "" {
+		return "", ErrRuntimeNotFound
+	}
+	if strings.TrimSpace(project) == "" {
+		return "", errors.New("compose project name is required")
+	}
+	if len(composeFiles) == 0 {
+		return "", errors.New("at least one compose file is required")
+	}
+
+	fullArgs := append([]string{}, c.prefix...)
+	fullArgs = append(fullArgs, "--project-name", project)
+	for _, file := range composeFiles {
+		if strings.TrimSpace(file) == "" {
+			return "", errors.New("compose file path is empty")
+		}
+		fullArgs = append(fullArgs, "--file", file)
+	}
+	fullArgs = append(fullArgs, args...)
+
+	cmd := exec.CommandContext(ctx, c.command, fullArgs...)
+	if strings.TrimSpace(workdir) != "" {
+		cmd.Dir = workdir
+	}
+
+	cmd.Env = env
+
+	var stdout bytes.Buffer
+	progress := newComposeProgressCapture(onProgress)
+	cmd.Stdout = &stdout
+	cmd.Stderr = progress
+	err := cmd.Run()
+	progress.Flush()
+	if err != nil {
+		message := scrubRuntimeStderr(strings.TrimSpace(progress.String()), append(credentialValuesFromEnv(cmd.Env), credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...)...)
+		if message == "" {
+			message = err.Error()
+		}
+		return stdout.String(), fmt.Errorf("compose %s: %s", strings.Join(args, " "), message)
+	}
+	return stdout.String(), nil
 }
