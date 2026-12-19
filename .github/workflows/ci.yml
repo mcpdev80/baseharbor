@@ -741,7 +741,10 @@ jobs:
           INTEGRATION_SHA: ${{ github.sha }}
           BASE_REF: ${{ github.base_ref }}
           APPROVED_CI_PR_TREE: ${{ vars.BASEHARBOR_CI_MIGRATION }}
-          APPROVED_SAME_PR_MINIMA: ${{ vars.BASEHARBOR_SAME_PR_MINIMA }}
+          # BASEHARBOR_SAME_PR_MINIMA retired: the variable-based native minima
+          # gate is gone (card 0429-038). Trusted-baseline catalog entries are
+          # anchored once in develop; the additive invariant is enforced by the
+          # validator reading the base checkout minima, never by this line.
           PR_NUMBER: ${{ github.event.pull_request.number }}
           SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
           OWNER_AUTHORED: ${{ github.event.pull_request.user.id == github.event.repository.owner.id }}
@@ -844,19 +847,13 @@ jobs:
             git show "$INTEGRATION_SHA:scripts/pr-gate-coverage.json" > "$RUNNER_TEMP/pr-candidate-coverage.json"
             candidate_args=(--candidate-coverage "$RUNNER_TEMP/pr-candidate-coverage.json")
           fi
-          # A trusted reviewer admits data only, not a candidate controller.
-          # Each line names one protected PR/effective-base/head triple.
-          if [[ "$controller" == "$effective_base" ]] &&
-             python3 "$RUNNER_TEMP/pr-gate-plan.py" --help | grep -q -- --approved-candidate-native-minima &&
-             ! git diff --quiet "$effective_base" "$INTEGRATION_SHA" -- scripts/pr-native-source-minima.json; then
-            if [[ "$BASE_REF" != develop || "$SAME_REPOSITORY" != true ]] ||
-               ! grep -Fxq -- "$PR_NUMBER:$effective_base:$HEAD_SHA" <<< "$APPROVED_SAME_PR_MINIMA"; then
-              echo 'Native minima changes require an independent, exact PR/base/head approval.' >&2
-              exit 1
-            fi
-            git show "$INTEGRATION_SHA:scripts/pr-native-source-minima.json" > "$RUNNER_TEMP/pr-approved-candidate-minima.json"
-            candidate_args+=(--approved-candidate-native-minima "$RUNNER_TEMP/pr-approved-candidate-minima.json")
-          fi
+          # The variable-based native minima gate is retired. Trusted-baseline
+          # catalog entries for already-mapped sources are anchored once in
+          # develop; a candidate touching only additive paths passes without a
+          # per-PR approval line. The additive invariant is still enforced by
+          # the validator: the trusted per-source native minimum always loads
+          # from the checked-out base checkout (never from candidate content),
+          # so a candidate can neither remove, redirect, nor inject minima.
           python3 "$RUNNER_TEMP/pr-gate-plan.py" --diff "$RUNNER_TEMP/pr-diff.json" --requirements scripts/release-requirements.json --mapping scripts/pr-gate-map-v1.json "${candidate_args[@]}" "${migration_args[@]}" > pr-plan.json
           echo "trusted_base_sha=$(python3 -c 'import json; print(json.load(open("pr-plan.json"))["target_base_sha"])')" >> "$GITHUB_OUTPUT"
           # Run the check-runner from the same trusted base checkout as the
