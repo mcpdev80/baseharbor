@@ -316,7 +316,9 @@ func (p PodmanProvider) UpProjectFilesSelectedProgress(ctx context.Context, proj
 	if onProgress != nil {
 		onProgress("rendered Podman Quadlet workload")
 	}
-	if err := quadletStartProject(ctx, q, services); err != nil {
+	// Card 0429-032: extract credential values for defense-in-depth scrubbing.
+	credentialValues := credentialBuildEnvironmentValuesFromEnvironment(environment)
+	if err := quadletStartProject(ctx, q, services, credentialValues...); err != nil {
 		return err
 	}
 	cacheProjectEnvironment(project, environment)

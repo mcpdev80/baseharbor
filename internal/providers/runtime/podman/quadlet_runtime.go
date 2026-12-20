@@ -275,11 +275,11 @@ func quadletBuildProject(ctx context.Context, project QuadletProject, selected [
 	return nil
 }
 
-func quadletStartProject(ctx context.Context, project QuadletProject, selected []string) error {
-	return quadletStartProjectMode(ctx, project, selected, true)
+func quadletStartProject(ctx context.Context, project QuadletProject, selected []string, credentialValues ...string) error {
+	return quadletStartProjectMode(ctx, project, selected, true, credentialValues...)
 }
 
-func quadletStartProjectMode(ctx context.Context, project QuadletProject, selected []string, build bool) error {
+func quadletStartProjectMode(ctx context.Context, project QuadletProject, selected []string, build bool, credentialValues ...string) error {
 	changedUnits, err := quadletChangedServiceUnits(project)
 	if err != nil {
 		return err
@@ -296,7 +296,10 @@ func quadletStartProjectMode(ctx context.Context, project QuadletProject, select
 		return err
 	}
 	if build && len(builds) > 0 {
-		if _, err := quadletSystemctl(ctx, nil, append([]string{"start"}, builds...)...); err != nil {
+		// Card 0429-032: the start path that launches .build units must scrub
+		// workload-only credential values from captured systemctl output,
+		// exactly like quadletBuildProject does on the rebuild path.
+		if _, err := quadletSystemctlMode(ctx, nil, false, credentialValues, append([]string{"start"}, builds...)...); err != nil {
 			return err
 		}
 	}
