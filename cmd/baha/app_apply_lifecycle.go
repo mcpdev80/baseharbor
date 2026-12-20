@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/devaccess"
 	"github.com/mcpdev80/baseharbor/internal/hostresource"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	metricsprovider "github.com/mcpdev80/baseharbor/internal/metrics"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	"github.com/mcpdev80/baseharbor/internal/preflight"
@@ -339,8 +341,14 @@ func (e *applicationApplyExecution) prepareApplicationSecrets(ctx context.Contex
 	return nil
 }
 
+// managedRuntimeVerificationTimeout bounds one backend-readiness verification
+// of the application lifecycle (card 0429-036). The budget is unchanged; the
+// timeout now reports the bounded window and the last observed service states
+// instead of surfacing as an unexplained wait.
+const managedRuntimeVerificationTimeout = 60 * time.Second
+
 func (e *applicationApplyExecution) verifyManagedRuntime(ctx context.Context) error {
-	verifyCtx, verifyCancel := context.WithTimeout(ctx, 60*time.Second)
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, managedRuntimeVerificationTimeout)
 	defer verifyCancel()
 
 	var verifyErr error
@@ -378,9 +386,68 @@ func (e *applicationApplyExecution) verifyManagedRuntime(ctx context.Context) er
 		}
 		return nil
 	}); err != nil {
-		return err
+		return e.classifyManagedRuntimeVerificationFailure(err)
 	}
 	return nil
+}
+
+// classifyManagedRuntimeVerificationFailure keeps the backend-readiness failure
+// concrete instead of an unexplained wait (card 0429-036): a genuine deadline
+// reports the bounded budget, the last observed runtime service states and the
+// concrete next step, while every other failure keeps its existing message and
+// classification. The diagnostic inspection is bounded and never modifies the
+// runtime; it only observes service state already available to 'baha app ps'.
+func (e *applicationApplyExecution) classifyManagedRuntimeVerificationFailure(err error) error {
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	typed := &machine.Error{
+		Code:        machine.ErrorTimeout,
+		CauseCode:   "backend_readiness_timeout",
+		Message:     fmt.Sprintf("Managed backend readiness was not verified within %s.", managedRuntimeVerificationTimeout),
+		Remediation: string(machine.RemediationOperatorReview),
+		Next:        "Run 'baha app doctor' to inspect the failed checks, then retry 'baha app up'.",
+		Retryable:   true,
+		Cause:       err,
+	}
+	if states, stateErr := managedRuntimeVerificationStates(e.compose, e.manifest, e.files); stateErr == nil && len(states) > 0 {
+		typed.Message += " Last observed runtime state: " + strings.Join(states, ", ") + "."
+	}
+	return typed
+}
+
+// managedRuntimeVerificationStates renders a bounded, secret-safe snapshot of
+// the last observed managed runtime service states for a timed-out readiness
+// verification. It never returns runtime error text that could carry values;
+// an unavailable inspection stays absent instead of failing the diagnostic.
+func managedRuntimeVerificationStates(compose bhruntime.RuntimeProvider, m application.Manifest, files application.RuntimeFiles) ([]string, error) {
+	if compose == nil || !application.HasApplicationScopedRuntimeServices(m) {
+		return nil, nil
+	}
+	environment, err := application.RuntimeEnvironment(files)
+	if err != nil {
+		return nil, err
+	}
+	states, err := compose.ServiceStatesProjectFilesEnv(context.WithoutCancel(context.Background()), files.Project, files.Dir, environment, files.Compose)
+	if err != nil {
+		return nil, err
+	}
+	if len(states) == 0 {
+		return nil, nil
+	}
+	details := make([]string, 0, len(states))
+	for _, state := range states {
+		detail := state.Service + "=" + strings.ToLower(strings.TrimSpace(state.State))
+		if health := strings.TrimSpace(state.Health); health != "" {
+			detail += " health=" + strings.ToLower(health)
+		}
+		if state.ExitCode != 0 {
+			detail += fmt.Sprintf(" exit_code=%d", state.ExitCode)
+		}
+		details = append(details, detail)
+	}
+	sort.Strings(details)
+	return details, nil
 }
 
 // reloadPersesDatasource runs the datasource reload for the Perses surface.
