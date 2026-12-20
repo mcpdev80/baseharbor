@@ -513,21 +513,11 @@ func readHiddenTerminalLine(file *os.File, out io.Writer, prompt string) ([]byte
 }
 
 func readHiddenTerminalLineBuffered(file *os.File, reader *bufio.Reader, out io.Writer, prompt string) ([]byte, error) {
-	fd := int(file.Fd())
-	termios, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	restore, err := hideTerminalInput(int(file.Fd()))
 	if err != nil {
 		return nil, fmt.Errorf("inspect terminal settings for secure password entry: %w", err)
 	}
-	original := *termios
-	hidden := *termios
-	hidden.Lflag &^= unix.ECHO | unix.ICANON | unix.ISIG
-	hidden.Iflag &^= unix.ICRNL | unix.IXON
-	hidden.Cc[unix.VMIN] = 1
-	hidden.Cc[unix.VTIME] = 0
-	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &hidden); err != nil {
-		return nil, fmt.Errorf("disable terminal echo for secure password entry: %w", err)
-	}
-	defer func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, &original) }()
+	defer restore()
 
 	fmt.Fprint(out, prompt)
 	line := make([]byte, 0, 64)
