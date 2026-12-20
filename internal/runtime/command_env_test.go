@@ -327,15 +327,20 @@ func TestComposeBuildChildEnvironmentDropsNamedInstanceURLs(t *testing.T) {
 // TestScrubRuntimeStderrRedactsNamedInstanceAndNamedSecretValues pins that the
 // error scrubber redacts the concrete values of named-instance connection URLs
 // and arbitrary secrets.required/secrets.optional names, even though their keys
-// carry no single predictable credential marker.
+// carry no single predictable credential marker. The credential values are the
+// same values the image-build path collects from the declared secret names
+// (buildIsolatedWorkloadEnvironment in cmd/baha) and passes through
+// credentialValues, so the scrub covers keys with no detectable marker.
 func TestScrubRuntimeStderrRedactsNamedInstanceAndNamedSecretValues(t *testing.T) {
+	// The credential values the image-build path collects and forwards for
+	// defense-in-depth scrubbing; the scrub must redact both.
+	credentialValues := []string{
+		"postgres://u:s3cret-orders@db:5432/orders", // DATABASE_ORDERS_URL value
+		"s3cret-app-key", // APP_KEY value
+	}
 	scrubbed := scrubRuntimeStderr(
 		"error connecting postgres://u:s3cret-orders@db:5432/orders and APP_KEY=s3cret-app-key",
-		allEnvironmentValues(map[string]string{
-			"DATABASE_ORDERS_URL": "postgres://u:s3cret-orders@db:5432/orders",
-			"APP_KEY":             "s3cret-app-key",
-			"WORKLOAD_APP_MODE":   "workload-value",
-		})...,
+		credentialValues...,
 	)
 	for _, leaked := range []string{"s3cret-orders", "s3cret-app-key"} {
 		if strings.Contains(scrubbed, leaked) {

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 // requireMapEqual fails the test when got differs from want, reporting the
@@ -288,4 +290,110 @@ func TestBuildIsolatedWorkloadEnvironmentMixedSecrets(t *testing.T) {
 	requireContainsValue(t, credentialValues, "api-token-abc")
 	requireContainsValue(t, credentialValues, "signing-key-xyz")
 	requireContainsValue(t, credentialValues, "config-value-123")
+}
+
+// credentialValuesRecordingRuntime records the arguments of both build entry
+// points. Implementing BuildProjectFilesSelectedProgressWithCredentialValues
+// makes it satisfy the buildProviderWithCredentialValues interface, exactly
+// like the Podman and Compose providers do in production.
+type credentialValuesRecordingRuntime struct {
+	bhruntime.RuntimeProvider
+	extendedEnvironment map[string]string
+	extendedValues      []string
+	fallbackEnvironment map[string]string
+	fallbackValues      []string
+}
+
+func (r *credentialValuesRecordingRuntime) Kind() bhruntime.ProviderKind {
+	return bhruntime.ProviderDocker
+}
+
+func (r *credentialValuesRecordingRuntime) BuildProjectFilesSelectedProgressWithCredentialValues(
+	_ context.Context, _, _ string, environment map[string]string, _ []string, _ func(string),
+	credentialValues []string, _ ...string,
+) error {
+	r.extendedEnvironment = environment
+	r.extendedValues = credentialValues
+	return nil
+}
+
+func (r *credentialValuesRecordingRuntime) BuildProjectFilesSelectedProgress(
+	_ context.Context, _, _ string, environment map[string]string, _ []string, _ func(string), _ ...string,
+) error {
+	r.fallbackEnvironment = environment
+	r.fallbackValues = nil
+	return nil
+}
+
+// TestRebuildChangedServicesWiresBuildIsolation is the card 0429-032 wiring
+// regression: rebuildChangedServices must hand the provider the isolated
+// build environment (secrets.required/secrets.optional names removed) and the
+// collected credential values for defense-in-depth scrubbing, through the
+// extended provider interface. Only key names are asserted; no credential
+// value is echoed into test output.
+func TestRebuildChangedServicesWiresBuildIsolation(t *testing.T) {
+	files := application.RuntimeFiles{Dir: t.TempDir()}
+	if err := persistRepositoryWorkloadBuildState(files, map[string]string{"api": "old"}); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &credentialValuesRecordingRuntime{}
+	execution := &repositoryWorkloadExecution{
+		compose:           runtime,
+		files:             files,
+		workload:          application.WorkloadFiles{Project: "isolation", RepositoryRoot: t.TempDir()},
+		buildFingerprints: map[string]string{"api": "new"},
+		beforeServices:    map[string]struct{}{},
+		buildChanged:      map[string]struct{}{},
+		// Isolated build environment as prepareRepositoryWorkloadExecution
+		// computed it: declared secret names removed, non-credential
+		// configuration kept.
+		buildEnvironment: map[string]string{
+			"WORKLOAD_MODE": "production",
+			"LOG_LEVEL":     "info",
+		},
+		buildEnvironmentCredentialValues: []string{"synthetic-wiring-secret-value"},
+	}
+	if err := execution.rebuildChangedServices(context.Background(), &discardWriter{}); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.fallbackEnvironment != nil {
+		t.Fatal("apply path used the standard build interface although the provider supports credential values")
+	}
+	if runtime.extendedEnvironment == nil {
+		t.Fatal("apply path did not use the extended credential-value build interface")
+	}
+	requireAbsentKey(t, runtime.extendedEnvironment, "DATABASE_PASSWORD")
+	requireAbsentKey(t, runtime.extendedEnvironment, "APP_KEY")
+	if runtime.extendedEnvironment["WORKLOAD_MODE"] != "production" {
+		t.Fatal("non-credential workload configuration missing from the build environment")
+	}
+	if len(runtime.extendedValues) != 1 || runtime.extendedValues[0] != "synthetic-wiring-secret-value" {
+		t.Fatalf("credential values forwarded for scrubbing = %d, want 1", len(runtime.extendedValues))
+	}
+}
+
+// TestBuildProjectFilesWithCredentialValuesPrefersExtendedInterface pins the
+// helper's selection logic: a provider that implements the extended interface
+// receives the credential values; a provider that does not falls back to the
+// standard interface without them.
+func TestBuildProjectFilesWithCredentialValuesPrefersExtendedInterface(t *testing.T) {
+	runtime := &credentialValuesRecordingRuntime{}
+	err := buildProjectFilesWithCredentialValues(
+		context.Background(), runtime, "isolation", t.TempDir(),
+		map[string]string{"WORKLOAD_MODE": "production"},
+		[]string{"api"}, nil,
+		[]string{"synthetic-fallback-check"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.extendedEnvironment == nil {
+		t.Fatal("extended interface was not preferred")
+	}
+	if len(runtime.extendedValues) != 1 || runtime.extendedValues[0] != "synthetic-fallback-check" {
+		t.Fatal("credential values not forwarded through the extended interface")
+	}
+	if runtime.fallbackEnvironment != nil {
+		t.Fatal("standard interface called although the extended interface exists")
+	}
 }

@@ -211,3 +211,112 @@ func TestQuadletBuildFailureStderrRedactsNamedInstanceAndNamedSecretValues(t *te
 		t.Fatal("defense-in-depth scrubbing did not redact the named-instance and named-secret values")
 	}
 }
+
+// TestQuadletBuildFailureRemovesRenderedCredentialFiles is the card 0429-032
+// defensive error-correction regression: when the image build fails, the
+// rendered project files (including the .env file carrying workload-only
+// credential values) must not remain installed in the systemd user unit
+// directory. The fake systemctl fails the build restart; only pass/fail is
+// reported for the runtime marker, and its value is never echoed into test
+// output or public evidence.
+func TestQuadletBuildFailureRemovesRenderedCredentialFiles(t *testing.T) {
+	compose, environment := writeBuildIsolationCompose(t)
+	resolved, err := quadletResolveComposeFiles(filepath.Dir(compose), []string{compose})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := RenderComposeProjectFilesQuadletsEnv(resolved, "", environment, "buildsecret", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// The install path (validation + daemon-reload) must succeed; only the
+	// build restart fails, echoing the control marker like a failing build
+	// unit would.
+	script := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = \"restart\" ]; then\n" +
+		"    echo quadlet-build-failure-cleanup-control-marker >&2\n" +
+		"    exit 1\n" +
+		"  fi\n" +
+		"done\n" +
+		"exit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	generator := "#!/bin/sh\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "podman-system-generator"), []byte(generator), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	unitDir, err := quadletUserUnitDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(unitDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	err = quadletBuildProject(context.Background(), project, []string{"app"})
+	if err == nil {
+		t.Fatal("expected synthetic build failure")
+	}
+	if !strings.Contains(err.Error(), "quadlet-build-failure-cleanup-control-marker") {
+		t.Fatal("build failure output did not see the harmless control marker")
+	}
+	if strings.Contains(err.Error(), syntheticWorkloadCredential) {
+		t.Fatal("workload-only credential value present in captured build output")
+	}
+	// Defensive cleanup: no rendered file of the failed build may remain.
+	entries, err := os.ReadDir(unitDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "buildsecret-") {
+			t.Fatalf("failed build left rendered project file %s in the unit directory", entry.Name())
+		}
+	}
+}
+
+// TestQuadletValidateProjectRedactsCredentialValuesFromGeneratorStderr is the
+// card 0429-032 acceptance regression for the generator validation path: a
+// fake podman-system-generator fails and echoes a rendered workload-only
+// credential value on stderr; the returned validation error must carry the
+// harmless control marker and redact the credential value. Only pass/fail is
+// reported for the runtime marker, and its value is never echoed into test
+// output or public evidence.
+func TestQuadletValidateProjectRedactsCredentialValuesFromGeneratorStderr(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := "#!/bin/sh\n" +
+		"echo quadlet-generator-capture-control-marker >&2\n" +
+		"echo 'EnvironmentFile=' + '" + syntheticWorkloadCredential + "' >&2\n" +
+		"exit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "podman-system-generator"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	project := QuadletProject{
+		Project: "buildsecret",
+		Files: map[string]string{
+			"buildsecret-app.env": "WORKLOAD_ONLY_SECRET=" + syntheticWorkloadCredential + "\n",
+		},
+	}
+	err := quadletValidateProjectMode(context.Background(), project, []string{syntheticWorkloadCredential})
+	if err == nil {
+		t.Fatal("expected synthetic generator failure")
+	}
+	if !strings.Contains(err.Error(), "quadlet-generator-capture-control-marker") {
+		t.Fatal("generator stderr capture did not see the harmless control marker")
+	}
+	if strings.Contains(err.Error(), syntheticWorkloadCredential) {
+		t.Fatal("workload-only credential value present in captured generator stderr")
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Fatal("defense-in-depth scrubbing did not redact the generator stderr credential value")
+	}
+}

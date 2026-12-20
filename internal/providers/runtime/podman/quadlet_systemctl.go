@@ -3,12 +3,28 @@ package podman
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/apierror"
 )
+
+// Build-isolation error paths (card 0429-032, runtime secret isolation).
+//
+// The primary control keeps workload-only credentials out of the image-build
+// child environment; these helpers are the defense-in-depth layer for the
+// error paths around the Quadlet install and build: the podman system
+// generator and systemd may echo rendered unit content — including rendered
+// credential values from [EnvironmentFile] or [Environment] entries — back on
+// stderr, and a failed build must not leave rendered credential files behind
+// in the systemd user unit directory. The intended runtime delivery is
+// unchanged: control paths that do not run a build pass no credential values
+// and behave exactly as before.
 
 func quadletSystemctl(ctx context.Context, input []byte, args ...string) (string, error) {
 	return quadletSystemctlMode(ctx, input, true, nil, args...)
@@ -98,4 +114,125 @@ func credentialsReferenceValue(key string) bool {
 		}
 	}
 	return false
+}
+
+// quadletValidateProjectMode extends quadletValidateProject with additional
+// credential values for defense-in-depth scrubbing of the generator's stderr.
+// Passing the credential values ensures they are redacted from the error
+// message, even though the primary control keeps them out of the build child
+// environment.
+func quadletValidateProjectMode(ctx context.Context, project QuadletProject, credentialValues []string) error {
+	dir, err := os.MkdirTemp("", "baseharbor-quadlet-validate-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := WriteQuadletProject(dir, project); err != nil {
+		return err
+	}
+	generator, err := quadletGeneratorPath()
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, generator, "--user", "--dryrun")
+	cmd.Env = append(os.Environ(), "QUADLET_UNIT_DIRS="+dir)
+	var stderr bytes.Buffer
+	cmd.Stdout = io.Discard
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("validate Quadlet project %s: %s", project.Project, scrubQuadletStderr(strings.TrimSpace(stderr.String()), credentialValues...))
+	}
+	return nil
+}
+
+// quadletInstallProjectMode extends quadletInstallProject with additional
+// credential values for defense-in-depth scrubbing of the generator and
+// daemon-reload error paths.
+func quadletInstallProjectMode(ctx context.Context, project QuadletProject, credentialValues []string) error {
+	dir, err := quadletUserUnitDir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+
+	unchanged, err := quadletProjectInstalledUnchanged(dir, project)
+	if err != nil {
+		return err
+	}
+	if unchanged {
+		return nil
+	}
+
+	if err := quadletValidateProjectMode(ctx, project, credentialValues); err != nil {
+		return err
+	}
+
+	existing, err := quadletInstalledProjectFiles(dir, project.Project)
+	if err != nil {
+		return err
+	}
+	desired := make(map[string]struct{}, len(project.Files))
+	for name := range project.Files {
+		desired[name] = struct{}{}
+	}
+	// Consolidated bh-* projects contain independently rendered modules.
+	// A module install must never prune sibling runtime/provider/workload units
+	// merely because they are absent from the current Compose fragment.
+	if !consolidatedProject(project.Project) {
+		for _, name := range existing {
+			if _, keep := desired[name]; keep {
+				continue
+			}
+			if unit := quadletUnitForFile(name); unit != "" && strings.HasSuffix(name, ".container") {
+				_, _ = quadletSystemctl(ctx, nil, "stop", unit)
+			}
+			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	if err := WriteQuadletProject(dir, project); err != nil {
+		return err
+	}
+	_, err = quadletSystemctlScrubbed(ctx, nil, credentialValues, "daemon-reload")
+	return err
+}
+
+// quadletSystemctlScrubbed runs systemctl with the given credential values
+// scrubbed from any captured stderr. Control paths that do not run a build
+// pass no credential values and behave exactly like quadletSystemctl.
+func quadletSystemctlScrubbed(ctx context.Context, input []byte, credentialValues []string, args ...string) (string, error) {
+	if len(credentialValues) == 0 {
+		return quadletSystemctl(ctx, input, args...)
+	}
+	return quadletSystemctlMode(ctx, input, true, credentialValues, args...)
+}
+
+// quadletRemoveInstalledProjectFiles removes the rendered project files from
+// the systemd user unit directory and reloads systemd so a failed build leaves
+// no stale unit definitions behind. It is best-effort and returns no error:
+// callers keep their original outcome.
+func quadletRemoveInstalledProjectFiles(ctx context.Context, project QuadletProject, credentialValues []string) {
+	dir, err := quadletUserUnitDir()
+	if err != nil {
+		return
+	}
+	units := make([]string, 0, len(project.Files))
+	for name := range project.Files {
+		if unit := quadletUnitForFile(name); unit != "" {
+			units = append(units, unit)
+		}
+	}
+	if len(units) > 0 {
+		stop := append([]string{"stop"}, units...)
+		_, _ = quadletSystemctlScrubbed(ctx, nil, credentialValues, stop...)
+	}
+	for name := range project.Files {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+	}
+	_, _ = quadletSystemctlScrubbed(ctx, nil, credentialValues, "daemon-reload")
 }
