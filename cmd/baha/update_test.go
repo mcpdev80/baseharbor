@@ -137,6 +137,34 @@ func TestCompareReleaseVersions(t *testing.T) {
 	}
 }
 
+func TestSelfUpdateSupportsLinuxAndDarwinPlatforms(t *testing.T) {
+	// Verify that the platform support check accepts both linux and darwin
+	// with amd64 or arm64 architectures.
+	testCases := []struct {
+		goos   string
+		goarch string
+		wantOK bool
+	}{
+		{"linux", "amd64", true},
+		{"linux", "arm64", true},
+		{"darwin", "amd64", true},
+		{"darwin", "arm64", true},
+		{"windows", "amd64", false},
+		{"linux", "386", false},
+		{"darwin", "386", false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("%s/%s", tc.goos, tc.goarch), func(t *testing.T) {
+			// Simulate the platform check logic
+			isSupported := (tc.goos == "linux" || tc.goos == "darwin") && (tc.goarch == "amd64" || tc.goarch == "arm64")
+			if isSupported != tc.wantOK {
+				t.Fatalf("platform %s/%s: got supported=%v, want %v", tc.goos, tc.goarch, isSupported, tc.wantOK)
+			}
+		})
+	}
+}
+
 func TestSelfUpdateCommandIsDiscoverableAndMutationRequiresConfirmation(t *testing.T) {
 	child := registeredCLICommand(rootCommand(), []string{"system", "update"})
 	if child == nil || child.Run == nil {

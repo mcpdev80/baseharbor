@@ -176,7 +176,7 @@ func inspectSelfUpdate(ctx context.Context, installed string, opts selfUpdateOpt
 			checksumsURL = asset.BrowserDownloadURL
 		}
 	}
-	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+	if (runtime.GOOS != "linux" && runtime.GOOS != "darwin") || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
 		return selfUpdateCheck{}, fmt.Errorf("BaseHarbor self-update is not packaged for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	if assetURL == "" {
