@@ -183,14 +183,28 @@ func TestDumpSharedPostgresInstancesUsesOnlyRegisteredApplicationResources(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	backupDefaultRef, err := ensureSharedPostgresCredential(shared.Dir, sharedBackendApplicationKey(m)+"-backup", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupAnalyticsRef, err := ensureSharedPostgresCredential(shared.Dir, sharedBackendApplicationKey(m)+"-backup", "analytics")
+	if err != nil {
+		t.Fatal(err)
+	}
 	state := sharedBackendState{
 		Version: sharedBackendStateVersion, Environment: m.Environment, PostgresAdminCredential: adminRef, PostgresMembers: 1,
 		Applications: map[string]sharedBackendAppState{
 			sharedBackendApplicationKey(m): {
 				Application: m.Name, Environment: m.Environment,
 				SQL: map[string]sharedPostgresResource{
-					"default":   {Database: "app_a_dev", Username: "baha_app_a_dev", CredentialReference: defaultRef},
-					"analytics": {Database: "app_a_dev_analytics", Username: "baha_app_a_dev_analytics", CredentialReference: analyticsRef},
+					"default": {
+						Database: "app_a_dev", Username: "baha_app_a_dev", CredentialReference: defaultRef,
+						BackupUsername: sharedPostgresBackupRoleName(m, "default"), BackupCredentialReference: backupDefaultRef,
+					},
+					"analytics": {
+						Database: "app_a_dev_analytics", Username: "baha_app_a_dev_analytics", CredentialReference: analyticsRef,
+						BackupUsername: sharedPostgresBackupRoleName(m, "analytics"), BackupCredentialReference: backupAnalyticsRef,
+					},
 				},
 			},
 			"app-b/dev": {
@@ -224,6 +238,14 @@ func TestDumpSharedPostgresInstancesUsesOnlyRegisteredApplicationResources(t *te
 	if len(runtime.calls) != 2 {
 		t.Fatalf("calls = %d, want 2", len(runtime.calls))
 	}
+	backupDefaultSecret, err := readSharedBackendCredential(shared.Dir, backupDefaultRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupAnalyticsSecret, err := readSharedBackendCredential(shared.Dir, backupAnalyticsRef)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, call := range runtime.calls {
 		joined := strings.Join(call.args, " ")
 		if strings.Contains(joined, "app_b_dev") || strings.Contains(joined, "baha_app_b_dev") {
@@ -245,6 +267,26 @@ func TestDumpSharedPostgresInstancesUsesOnlyRegisteredApplicationResources(t *te
 		}
 		if len(call.input) == 0 {
 			t.Fatalf("shared dump credential was not supplied over stdin")
+		}
+		// The dump must authenticate as the scoped backup authority, never as
+		// the ordinary runtime role or the provider administrator.
+		var wantBackupRole, wantBackupSecret string
+		switch {
+		case strings.Contains(joined, "-d 'app_a_dev_analytics'"):
+			wantBackupRole, wantBackupSecret = sharedPostgresBackupRoleName(m, "analytics"), backupAnalyticsSecret
+		case strings.Contains(joined, "-d 'app_a_dev'"):
+			wantBackupRole, wantBackupSecret = sharedPostgresBackupRoleName(m, "default"), backupDefaultSecret
+		default:
+			t.Fatalf("shared dump selected an unexpected database: %q", joined)
+		}
+		if !strings.Contains(joined, "-U '"+wantBackupRole+"'") {
+			t.Fatalf("shared dump did not use the scoped backup authority for its database: %q", joined)
+		}
+		if strings.Contains(joined, "-U 'baha_app_a_dev'") || strings.Contains(joined, "baseharbor_admin") {
+			t.Fatalf("shared dump used the runtime or provider role instead of the backup authority: %q", joined)
+		}
+		if string(call.input) != wantBackupSecret+"\n" {
+			t.Fatal("shared dump did not authenticate with its scoped backup credential")
 		}
 	}
 	joined := strings.Join(runtime.calls[0].args, " ") + "\n" + strings.Join(runtime.calls[1].args, " ")
@@ -422,4 +464,60 @@ esac
 		})
 	}
 
+}
+
+func TestDumpSharedPostgresInstancesRequiresScopedBackupAuthority(t *testing.T) {
+	t.Setenv(ProviderScopeEnv(capability.ProviderPostgreSQL), "shared")
+	m := New("app-a", "dev", true, false, false)
+	root := t.TempDir()
+	shared := SharedBackendFilesAt(root, "baha", m.Environment)
+	if err := os.MkdirAll(shared.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	adminRef, err := ensureSharedPostgresCredential(shared.Dir, "provider-admin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	appRef, err := ensureSharedPostgresCredential(shared.Dir, sharedBackendApplicationKey(m), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// State written before the scoped backup authority existed carries no
+	// backup registration. The backup must fail closed instead of silently
+	// downgrading to the ordinary runtime role.
+	state := sharedBackendState{
+		Version: sharedBackendStateVersion, Environment: m.Environment, PostgresAdminCredential: adminRef, PostgresMembers: 1,
+		Applications: map[string]sharedBackendAppState{
+			sharedBackendApplicationKey(m): {
+				Application: m.Name, Environment: m.Environment,
+				SQL: map[string]sharedPostgresResource{"default": {
+					Database: "app_a_dev", Username: "baha_app_a_dev", CredentialReference: appRef,
+				}},
+			},
+		},
+	}
+	if err := writeSharedBackendState(shared.State, state); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &fakePostgresBackupRuntime{
+		dumps:        map[string]string{sharedPostgresService(m.Environment): "SELECT 1;\n"},
+		verifyResult: map[string]string{sharedPostgresService(m.Environment): "baha_app_a_dev\n"},
+	}
+	_, err = DumpPostgresInstancesAt(context.Background(), runtime, m, RuntimeFiles{}, root, "baha")
+	if err == nil || !strings.Contains(err.Error(), "backup authority") || !strings.Contains(err.Error(), "reconcile") {
+		t.Fatalf("DumpPostgresInstancesAt() error = %v, want an actionable fail-closed backup authority error", err)
+	}
+	if len(runtime.calls) != 0 {
+		t.Fatalf("backup executed without its scoped authority: %d calls", len(runtime.calls))
+	}
+	// Restore imports through the owning runtime role and must not depend on
+	// the backup authority registration.
+	backups := []PostgresBackup{{Instance: "default", SQL: []byte("CREATE TABLE sentinel(value text);\n")}}
+	if err := RestorePostgresInstancesAt(context.Background(), runtime, m, RuntimeFiles{}, root, "baha", backups); err != nil {
+		t.Fatalf("RestorePostgresInstancesAt() must not require the backup authority: %v", err)
+	}
+	restore := strings.Join(runtime.calls[0].args, " ")
+	if !strings.Contains(restore, "-U 'baha_app_a_dev' -d 'app_a_dev'") {
+		t.Fatalf("restore escaped the owning runtime role: %q", restore)
+	}
 }

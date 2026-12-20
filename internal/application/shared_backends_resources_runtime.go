@@ -109,6 +109,32 @@ func VerifySharedPostgreSQL(ctx context.Context, compose bhruntime.RuntimeProvid
 				}
 			}
 		}
+		// The server-side backup authority is read-only and database-scoped:
+		// it must never reach the provider administration database or a sibling
+		// application database.
+		backupUsername := strings.TrimSpace(resource.BackupUsername)
+		backupReference := strings.TrimSpace(resource.BackupCredentialReference)
+		if backupUsername != "" && backupReference != "" {
+			backupPassword, err := readSharedBackendCredential(shared.Dir, backupReference)
+			if err != nil {
+				return fmt.Errorf("load shared PostgreSQL backup credential %s: %w", instance, err)
+			}
+			backupAdminDeny := fmt.Sprintf("PGPASSWORD=%s psql -h postgres-access -U %s -d postgres -tAc 'SELECT 1'", shellQuote(backupPassword), shellQuote(backupUsername))
+			if _, err := compose.ExecProject(ctx, shared.Project, shared.Compose, shared.Env, sharedPostgresService(state.Environment), "sh", "-ec", backupAdminDeny); err == nil {
+				return fmt.Errorf("shared PostgreSQL isolation failed: backup authority %s can connect to provider administration database postgres", backupUsername)
+			}
+			for otherKey, otherApp := range state.Applications {
+				if otherKey == appKey {
+					continue
+				}
+				for otherInstance, other := range otherApp.SQL {
+					backupDeny := fmt.Sprintf("PGPASSWORD=%s psql -h postgres-access -U %s -d %s -tAc 'SELECT 1'", shellQuote(backupPassword), shellQuote(backupUsername), shellQuote(other.Database))
+					if _, err := compose.ExecProject(ctx, shared.Project, shared.Compose, shared.Env, sharedPostgresService(state.Environment), "sh", "-ec", backupDeny); err == nil {
+						return fmt.Errorf("shared PostgreSQL isolation failed: backup authority %s can connect to %s/%s database %s", backupUsername, otherApp.Application, otherInstance, other.Database)
+					}
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -124,6 +150,8 @@ func verifySharedPostgresStateOwnership(state sharedBackendState, ownerKey strin
 	}
 	seenDB := map[string]string{}
 	seenRole := map[string]string{}
+	seenBackupRole := map[string]string{}
+	seenBackupCredential := map[string]string{}
 	for key, registered := range state.Applications {
 		for instance, resource := range registered.SQL {
 			resourceKey := key + "/" + instance
@@ -162,6 +190,50 @@ func verifySharedPostgresStateOwnership(state sharedBackendState, ownerKey strin
 				return fmt.Errorf("shared PostgreSQL role %q has ambiguous owners %s and %s", username, previous, resourceKey)
 			}
 			seenRole[username] = resourceKey
+			// The backup authority must be a distinct, server-side principal:
+			// never the provider administrator, never the ordinary runtime role,
+			// and never sharing the application or administrator credential.
+			// States written before the authority existed carry neither field
+			// and remain valid here; consumers fail closed at use time.
+			backupUsername := strings.TrimSpace(resource.BackupUsername)
+			backupCredential := ""
+			if strings.TrimSpace(resource.BackupCredentialReference) != "" {
+				backupCredential = filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.TrimSpace(resource.BackupCredentialReference))))
+			}
+			if (backupUsername == "") != (backupCredential == "") {
+				return fmt.Errorf("shared PostgreSQL resource %s has an incomplete backup authority registration", resourceKey)
+			}
+			if backupUsername != "" {
+				if backupUsername == "baseharbor_admin" {
+					return fmt.Errorf("shared PostgreSQL resource %s illegally references provider administrator role as backup authority", resourceKey)
+				}
+				if backupUsername == username {
+					return fmt.Errorf("shared PostgreSQL resource %s illegally uses the application runtime role as backup authority", resourceKey)
+				}
+				if state.CoreSQL != nil {
+					manifest := Manifest{Name: registered.Application, Environment: registered.Environment}
+					if backupUsername != sharedPostgresBackupRoleName(manifest, instance) {
+						return errors.New("shared SQL backup authority does not match its canonical identity")
+					}
+				}
+				if len(backupUsername) > 63 {
+					return fmt.Errorf("shared PostgreSQL resource %s backup authority exceeds PostgreSQL identifier limit", resourceKey)
+				}
+				if backupCredential == "." || !strings.HasPrefix(backupCredential, "credentials/postgres/") || strings.HasPrefix(backupCredential, "../") || filepath.IsAbs(filepath.FromSlash(backupCredential)) {
+					return fmt.Errorf("shared PostgreSQL resource %s has invalid backup credential reference %q", resourceKey, resource.BackupCredentialReference)
+				}
+				if backupCredential == credential || backupCredential == filepath.ToSlash(filepath.Clean(filepath.FromSlash(adminCredential))) {
+					return fmt.Errorf("shared PostgreSQL resource %s backup authority illegally shares the application or administrator credential", resourceKey)
+				}
+				if previous, exists := seenBackupRole[backupUsername]; exists && previous != resourceKey {
+					return fmt.Errorf("shared PostgreSQL backup authority %q has ambiguous owners %s and %s", backupUsername, previous, resourceKey)
+				}
+				seenBackupRole[backupUsername] = resourceKey
+				if previous, exists := seenBackupCredential[backupCredential]; exists && previous != resourceKey {
+					return fmt.Errorf("shared PostgreSQL backup credential has ambiguous owners %s and %s", previous, resourceKey)
+				}
+				seenBackupCredential[backupCredential] = resourceKey
+			}
 		}
 	}
 	if len(app.SQL) == 0 {
@@ -203,6 +275,19 @@ func verifySharedPostgresDatabaseOwnership(ctx context.Context, compose sharedPo
 		return fmt.Errorf("application role %q is missing or has elevated privileges", resource.Username)
 	}
 	return nil
+}
+
+// dropSharedPostgresBackupRoleStatement removes the server-side backup
+// authority if it still exists. The auxiliary authority is dropped
+// tolerantly so a partial destroy retry converges even when the role was
+// already removed; the registered runtime role stays strict.
+func dropSharedPostgresBackupRoleStatement(backupUsername string) string {
+	backupUsername = strings.TrimSpace(backupUsername)
+	if backupUsername == "" {
+		return ""
+	}
+	literal := quotePostgresLiteral(backupUsername)
+	return fmt.Sprintf("DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s) THEN EXECUTE format('DROP ROLE %%I', %s); END IF; END $$;", literal, literal)
 }
 
 func VerifySharedValkey(ctx context.Context, compose bhruntime.RuntimeProvider, dataDir, namespace string, m Manifest) error {
@@ -512,12 +597,17 @@ func releaseSharedBackendApplication(ctx context.Context, compose bhruntime.Runt
 		for _, instance := range instances {
 			resource := app.SQL[instance]
 			if state.CoreSQL != nil {
-				query := fmt.Sprintf("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=%s AND pid <> pg_backend_pid();\nDROP DATABASE %s;\nDROP ROLE %s;\n", quotePostgresLiteral(resource.Database), quotePostgresIdent(resource.Database), quotePostgresIdent(resource.Username))
+				query := fmt.Sprintf("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=%s AND pid <> pg_backend_pid();\nDROP DATABASE %s;\nDROP ROLE %s;\n%s", quotePostgresLiteral(resource.Database), quotePostgresIdent(resource.Database), quotePostgresIdent(resource.Username), dropSharedPostgresBackupRoleStatement(resource.BackupUsername))
 				if _, err := sharedCoreSQLQuery(ctx, compose, *state.CoreSQL, "", "", "postgres", query); err != nil {
 					return err
 				}
 				if err := removeSharedBackendCredential(shared.Dir, resource.CredentialReference); err != nil {
 					return err
+				}
+				if strings.TrimSpace(resource.BackupCredentialReference) != "" {
+					if err := removeSharedBackendCredential(shared.Dir, resource.BackupCredentialReference); err != nil {
+						return fmt.Errorf("remove shared SQL backup credential for %s: %w", instance, err)
+					}
 				}
 				continue
 			}
@@ -533,8 +623,18 @@ func releaseSharedBackendApplication(ctx context.Context, compose bhruntime.Runt
 			if _, err := compose.ExecProject(ctx, shared.Project, shared.Compose, shared.Env, sharedPostgresService(state.Environment), "psql", "-h", sharedPostgresAlias(), "-U", "baseharbor_admin", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", dropRole); err != nil {
 				return fmt.Errorf("drop shared PostgreSQL role for %s: %w", instance, err)
 			}
+			if dropBackup := dropSharedPostgresBackupRoleStatement(resource.BackupUsername); dropBackup != "" {
+				if _, err := compose.ExecProject(ctx, shared.Project, shared.Compose, shared.Env, sharedPostgresService(state.Environment), "psql", "-h", sharedPostgresAlias(), "-U", "baseharbor_admin", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", dropBackup); err != nil {
+					return fmt.Errorf("drop shared PostgreSQL backup authority for %s: %w", instance, err)
+				}
+			}
 			if err := removeSharedBackendCredential(shared.Dir, resource.CredentialReference); err != nil {
 				return fmt.Errorf("remove shared PostgreSQL credential for %s: %w", instance, err)
+			}
+			if strings.TrimSpace(resource.BackupCredentialReference) != "" {
+				if err := removeSharedBackendCredential(shared.Dir, resource.BackupCredentialReference); err != nil {
+					return fmt.Errorf("remove shared PostgreSQL backup credential for %s: %w", instance, err)
+				}
 			}
 		}
 	}

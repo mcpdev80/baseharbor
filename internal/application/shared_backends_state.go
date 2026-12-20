@@ -141,6 +141,20 @@ func sharedPostgresRoleName(m Manifest, instance string) string {
 	return postgresIdentifierWithHash(base, m.Name+"|"+m.Environment+"|"+instance+"|role")
 }
 
+// sharedPostgresBackupRoleName is the server-side, database-scoped backup
+// authority for one registered application database. It is never an ordinary
+// application runtime role: the role only reads its bound database, while the
+// application's own runtime role keeps its restricted login. The distinct
+// identity suffix keeps the name separate from the runtime role even for
+// identical application, environment and instance tokens.
+func sharedPostgresBackupRoleName(m Manifest, instance string) string {
+	base := "baha_" + sharedBackendToken(m.Name) + "_" + sharedBackendToken(m.Environment)
+	if instance != defaultServiceInstance {
+		base += "_" + sharedBackendToken(instance)
+	}
+	return postgresIdentifierWithHash(base, m.Name+"|"+m.Environment+"|"+instance+"|backup-role")
+}
+
 func postgresIdentifierWithHash(base, identity string) string {
 	sum := sha256.Sum256([]byte(identity))
 	suffix := fmt.Sprintf("_%x", sum[:4])

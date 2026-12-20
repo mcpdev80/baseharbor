@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/capability"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
@@ -45,6 +46,9 @@ func (r *physicalPostgresOwnerRuntime) ExecProjectInput(_ context.Context, _, _,
 }
 
 func TestStandaloneSharedPostgresUsesPhysicalOwnerAcrossAppAndRecoveryLifecycle(t *testing.T) {
+	// Pin the shared placement explicitly: the lifecycle must not depend on
+	// ambient operator policy (environment or organization selection).
+	t.Setenv(ProviderScopeEnv(capability.ProviderPostgreSQL), "shared")
 	root := t.TempDir()
 	m := New("owned-app", "dev", true, false, false)
 	shared := SharedBackendFilesAt(root, "isolated", m.Environment)
@@ -56,7 +60,17 @@ func TestStandaloneSharedPostgresUsesPhysicalOwnerAcrossAppAndRecoveryLifecycle(
 	if err != nil {
 		t.Fatal(err)
 	}
-	resource := sharedPostgresResource{Database: sharedPostgresDatabaseName(m, "default"), Username: sharedPostgresRoleName(m, "default"), CredentialReference: credential}
+	backupCredential, err := ensureSharedPostgresCredential(shared.Dir, sharedBackendApplicationKey(m)+"-backup", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource := sharedPostgresResource{
+		Database:                  sharedPostgresDatabaseName(m, "default"),
+		Username:                  sharedPostgresRoleName(m, "default"),
+		CredentialReference:       credential,
+		BackupUsername:            sharedPostgresBackupRoleName(m, "default"),
+		BackupCredentialReference: backupCredential,
+	}
 	app := sharedBackendAppState{Application: m.Name, Environment: m.Environment, SQL: map[string]sharedPostgresResource{"default": resource}}
 	state := sharedBackendState{Version: sharedBackendStateVersion, Environment: "core", PostgresMembers: 1, PostgresAdminCredential: adminRef, Applications: map[string]sharedBackendAppState{sharedBackendApplicationKey(m): app}}
 	if err := writeSharedBackendState(shared.State, state); err != nil {
