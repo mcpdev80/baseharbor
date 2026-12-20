@@ -37,44 +37,6 @@ func quadletLoadComposeModel(composePaths []string, envFile string, environment 
 		// Managed environment override removes ambient provenance for this key.
 		delete(ambientKeys, key)
 	}
-	return quadletLoadComposeModelWithEnv(composePaths, envFile, env, ambientKeys)
-}
-
-// quadletLoadComposeModelIsolated loads a Compose model WITHOUT merging os.Environ().
-// This is the isolated build path for card 0429-032: removed workload-only credentials must not leak back in.
-func quadletLoadComposeModelIsolated(composePaths []string, envFile string, environment map[string]string) (quadletComposeProject, string, error) {
-	// Isolated: no os.Environ() merge, only envFile + provided environment.
-	env := make(map[string]string)
-	ambientKeys := make(map[string]struct{})
-	if strings.TrimSpace(envFile) != "" {
-		data, err := os.ReadFile(envFile)
-		if err != nil {
-			return quadletComposeProject{}, "", err
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			key, value, ok := strings.Cut(line, "=")
-			if !ok || strings.TrimSpace(key) == "" {
-				return quadletComposeProject{}, "", fmt.Errorf("invalid environment line in %s", envFile)
-			}
-			trimmedKey := strings.TrimSpace(key)
-			env[trimmedKey] = value
-		}
-	}
-	for key, value := range environment {
-		if strings.TrimSpace(key) == "" || strings.ContainsRune(key, '=') || strings.ContainsRune(value, 0) {
-			return quadletComposeProject{}, "", errors.New("invalid Compose process environment")
-		}
-		env[key] = value
-		delete(ambientKeys, key)
-	}
-	return quadletLoadComposeModelWithEnv(composePaths, envFile, env, ambientKeys)
-}
-
-func quadletLoadComposeModelWithEnv(composePaths []string, envFile string, env map[string]string, ambientKeys map[string]struct{}) (quadletComposeProject, string, error) {
 
 	var document yaml.Node
 	var provenance map[string]map[string]quadletEnvProvenance

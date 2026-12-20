@@ -313,50 +313,6 @@ func RenderComposeProjectFilesQuadlets(composePaths []string, envFile, project s
 	return RenderComposeProjectFilesQuadletsEnv(composePaths, envFile, nil, project, selectedServices...)
 }
 
-// RenderComposeProjectFilesQuadletsEnvIsolated renders a Quadlet project without loading the ambient process environment (os.Environ()).
-// This is the isolated build path for card 0429-032: workload-only credentials that were removed from the build environment must not leak back in through os.Environ().
-func RenderComposeProjectFilesQuadletsEnvIsolated(composePaths []string, envFile string, environment map[string]string, project string, selectedServices ...string) (QuadletProject, error) {
-	project = sanitizeQuadletName(project)
-	if project == "" {
-		return QuadletProject{}, errors.New("Quadlet project name is empty")
-	}
-	if len(composePaths) == 0 {
-		return QuadletProject{}, errors.New("at least one Compose file is required")
-	}
-
-	// Isolated load: do not merge os.Environ(), use only the provided environment.
-	model, composePath, err := quadletLoadComposeModelIsolated(composePaths, envFile, environment)
-	if err != nil {
-		return QuadletProject{}, err
-	}
-	if len(model.Services) == 0 {
-		return emptyQuadletProject(project), nil
-	}
-
-	selected, err := quadletSelectComposeServices(model, selectedServices)
-	if err != nil {
-		return QuadletProject{}, err
-	}
-	quadletEnsureDefaultNetwork(&model, selected)
-
-	result := emptyQuadletProject(project)
-	quadletRenderProjectResources(&result, model, project)
-
-	for _, serviceName := range quadletEnabledServiceNames(model, selected) {
-		if err := quadletRenderProjectService(&result, composePath, project, model, serviceName, selected); err != nil {
-			return QuadletProject{}, err
-		}
-	}
-	for service := range result.CompletedServices {
-		file := strings.TrimSuffix(result.ServiceUnits[service], ".service") + ".container"
-		if content, ok := result.Files[file]; ok {
-			result.Files[file] = content + "\n[Service]\nRemainAfterExit=yes\n"
-		}
-	}
-
-	return result, nil
-}
-
 func RenderComposeProjectFilesQuadletsEnv(composePaths []string, envFile string, environment map[string]string, project string, selectedServices ...string) (QuadletProject, error) {
 	project = sanitizeQuadletName(project)
 	if project == "" {
