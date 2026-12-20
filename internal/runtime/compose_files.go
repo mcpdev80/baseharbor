@@ -459,3 +459,40 @@ func (c Compose) outputProjectFilesEnvProgressWithEnv(ctx context.Context, proje
 	}
 	return stdout.String(), nil
 }
+
+// BuildProjectFilesSelectedProgressWithCredentialValues extends
+// BuildProjectFilesSelectedProgress to accept additional credential values for
+// build-error scrubbing (card 0429-032, runtime secret isolation). These values
+// are redacted from build failure output as defense-in-depth, covering
+// secrets.required/secrets.optional names that carry no detectable credential
+// marker.
+func (c Compose) BuildProjectFilesSelectedProgressWithCredentialValues(
+	ctx context.Context,
+	project, workdir string,
+	environment map[string]string,
+	services []string,
+	onProgress func(string),
+	credentialValues []string,
+	composeFiles ...string,
+) error {
+	args := composeBuildArgs(services)
+
+	// Use build-specific environment that filters credential-named keys
+	buildEnv, err := c.composeBuildChildEnvironment(environment)
+	if err != nil {
+		return err
+	}
+
+	// Call the underlying function with the filtered environment
+	output, err := c.outputProjectFilesEnvProgressWithEnv(ctx, project, workdir, buildEnv, environment, composeFiles, onProgress, args...)
+	if err != nil {
+		// Scrub the output using both the credential vocabulary and additional values
+		if strings.TrimSpace(output) != "" {
+			scrubValues := append(credentialValues, credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...)
+			output = scrubRuntimeStderr(output, scrubValues...)
+			return fmt.Errorf("%w\n%s", err, strings.TrimSpace(output))
+		}
+		return err
+	}
+	return err
+}

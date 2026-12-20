@@ -177,9 +177,20 @@ func (e *repositoryWorkloadExecution) rebuildChangedServices(ctx context.Context
 	// values are collected for defense-in-depth scrubbing of build failure
 	// output, covering secrets.required/secrets.optional names with no
 	// detectable keyword marker.
-	if err := e.compose.BuildProjectFilesSelectedProgress(ctx, e.workload.Project, e.workload.RepositoryRoot, e.buildEnvironment, changed, func(detail string) {
-		cli.ReportActivityDetail(out, detail)
-	}, e.composeFiles...); err != nil {
+	// Pass the credential values to providers that support extended scrubbing.
+	if err := buildProjectFilesWithCredentialValues(
+		ctx,
+		e.compose,
+		e.workload.Project,
+		e.workload.RepositoryRoot,
+		e.buildEnvironment,
+		changed,
+		func(detail string) {
+			cli.ReportActivityDetail(out, detail)
+		},
+		e.buildEnvironmentCredentialValues,
+		e.composeFiles...,
+	); err != nil {
 		return fmt.Errorf("rebuild changed application workload: %w", err)
 	}
 
