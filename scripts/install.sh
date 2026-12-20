@@ -26,7 +26,8 @@ need uname
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 case "$os" in
   linux) ;;
-  *) fail "unsupported operating system: $os (BaseHarbor releases currently support Linux only)" ;;
+  darwin) ;;
+  *) fail "unsupported operating system: $os (BaseHarbor releases currently support Linux and Darwin only)" ;;
 esac
 
 arch="$(uname -m)"
