@@ -56,7 +56,7 @@ func executeApplicationBackupLifecycle(ctx context.Context, store application.St
 	if err != nil {
 		return err
 	}
-	name, outputPath, passwordPath, err := parseAppBackupArgs(filtered)
+	name, outputPath, passwordPath, err := parseAppBackupArgs(ctx, filtered)
 	if err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func executeApplicationBackupLifecycle(ctx context.Context, store application.St
 	if err != nil {
 		return err
 	}
-	password, err := readBackupPasswordFile(passwordPath)
+	password, err := readGuidedBackupPassword(ctx, passwordPath)
 	if err != nil {
 		return err
 	}
@@ -185,11 +185,11 @@ func executeApplicationRestoreLifecycle(ctx context.Context, store application.S
 	if err != nil {
 		return err
 	}
-	backupPath, name, passwordPath, err := parseAppRestoreArgs(filtered)
+	backupPath, name, passwordPath, err := parseAppRestoreArgs(ctx, filtered)
 	if err != nil {
 		return err
 	}
-	password, err := readBackupPasswordFile(passwordPath)
+	password, err := readGuidedBackupPassword(ctx, passwordPath)
 	if err != nil {
 		return err
 	}
@@ -589,7 +589,7 @@ func waitForManagedRuntime(ctx context.Context, compose bhruntime.RuntimeProvide
 	return fmt.Errorf("restored managed runtime did not become ready: %w", last)
 }
 
-func parseAppBackupArgs(args []string) (name, outputPath, passwordPath string, err error) {
+func parseAppBackupArgs(ctx context.Context, args []string) (name, outputPath, passwordPath string, err error) {
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--output":
@@ -623,13 +623,13 @@ func parseAppBackupArgs(args []string) (name, outputPath, passwordPath string, e
 			name = args[i]
 		}
 	}
-	if passwordPath == "" {
+	if passwordPath == "" && !guidedPasswordOperationBound(ctx) {
 		return "", "", "", usageError("--password-file is required", "Store the backup password in an owner-only file; it is never accepted through argv.")
 	}
 	return name, outputPath, passwordPath, nil
 }
 
-func parseAppRestoreArgs(args []string) (backupPath, name, passwordPath string, err error) {
+func parseAppRestoreArgs(ctx context.Context, args []string) (backupPath, name, passwordPath string, err error) {
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--password-file" {
 			i++
@@ -652,10 +652,36 @@ func parseAppRestoreArgs(args []string) (backupPath, name, passwordPath string, 
 		}
 		return "", "", "", usageError("baha app data restore accepts BACKUP and optional NAME", "Run 'baha app data restore --help' for usage.")
 	}
-	if backupPath == "" || passwordPath == "" {
+	if backupPath == "" || (passwordPath == "" && !guidedPasswordOperationBound(ctx)) {
 		return "", "", "", usageError("BACKUP and --password-file are required", "Run 'baha app data restore --help' for usage.")
 	}
 	return backupPath, name, passwordPath, nil
+}
+
+// guidedPasswordOperationBound reports whether this command invocation runs
+// inside an in-process guided operation that carries its own private,
+// operation-scoped password authority (card 0429-007). Only the guided flow
+// creates that binding; external invocations never see it.
+func guidedPasswordOperationBound(ctx context.Context) bool {
+	_, ok := guidedPasswordOperationFromContext(ctx)
+	return ok
+}
+
+// readGuidedBackupPassword resolves the password of one backup/restore
+// invocation. An in-process guided operation may carry its private,
+// operation-scoped in-memory source instead of a path; the public
+// user-supplied password file keeps its unchanged regular-file, permission,
+// size and validation checks. Combining an operation source with a password
+// file fails closed.
+func readGuidedBackupPassword(ctx context.Context, passwordPath string) ([]byte, error) {
+	op, ok := guidedPasswordOperationFromContext(ctx)
+	if !ok {
+		return readBackupPasswordFile(passwordPath)
+	}
+	if passwordPath != "" {
+		return nil, errors.New("operation-scoped backup password cannot be combined with a password file")
+	}
+	return op.read()
 }
 
 func readBackupPasswordFile(path string) ([]byte, error) {

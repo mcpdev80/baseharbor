@@ -618,7 +618,9 @@ jobs:
     name: PR · Source format
     if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The exact Darwin cross build/vet below needs a cold module download on
+    # top of the format and readability checks; keep a safe margin.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -653,6 +655,24 @@ jobs:
             test -z "$files" || { echo "$files"; exit 1; }
           fi
           bash scripts/source-readability-audit.sh
+      - name: Darwin build and vet (arm64, amd64)
+        run: |
+          set -euo pipefail
+          # Card 0429-007: Darwin must keep compiling on both architectures.
+          # This is the lightweight exact selection (cross build + vet, no
+          # runtime tests) that detects Darwin breakage such as the former
+          # Linux-only memfd guided password source. It runs only when the PR
+          # changes Go source, reusing the verified changed-file list.
+          if [ ! -s "$RUNNER_TEMP/format-paths" ]; then
+            echo "No Go source changes; exact Darwin build/vet selection not required."
+            exit 0
+          fi
+          for arch in arm64 amd64; do
+            echo "::group::Darwin $arch build and vet"
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build ./...
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go vet ./...
+            echo "::endgroup::"
+          done
 
   main_release_prerelease:
     name: PR · Pre-Release qualification
