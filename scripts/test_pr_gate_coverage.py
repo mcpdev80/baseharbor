@@ -1247,6 +1247,33 @@ class TrustedNativeMinimumTests(unittest.TestCase):
         row = next(row for row in merged["components"] if row["path"] == self.SOURCE)
         self.assertIn(self.NATIVE_SURFACE, row["surfaces"])
 
+    def test_baseline_removal_fails_closed(self):
+        # 0429-038 negative (invariant: strictly additive): a candidate snapshot
+        # that drops an existing trusted-native-minima entry is rejected, so the
+        # trusted baseline can never be shrunk by a candidate PR.
+        trusted = {self.SOURCE: [self.NATIVE_SURFACE],
+                   "cmd/baha/other_trusted_source.go": [self.NATIVE_SURFACE]}
+        stripped = {path: surfaces for path, surfaces in trusted.items()
+                    if path != "cmd/baha/other_trusted_source.go"}
+        with self.assertRaisesRegex(
+                ValueError, "candidate cannot remove or change trusted native minima"):
+            coverage_module.approved_candidate_minima(
+                trusted, stripped, [self.SOURCE, "cmd/baha/other_trusted_source.go"])
+
+    def test_minimum_surface_redirect_fails_closed(self):
+        # 0429-038 negative (invariant: strictly additive): a candidate snapshot
+        # that redirects the surfaces of an existing trusted minima entry from
+        # native surface A to native surface B is rejected. Additions may add
+        # surfaces for new sources, never reword the trusted baseline.
+        trusted = {self.SOURCE: [self.NATIVE_SURFACE],
+                   "cmd/baha/other_trusted_source.go": [self.NATIVE_SURFACE]}
+        redirect = {self.SOURCE: [self.OTHER_NATIVE_SURFACE],
+                    "cmd/baha/other_trusted_source.go": [self.NATIVE_SURFACE]}
+        with self.assertRaisesRegex(
+                ValueError, "candidate cannot remove or change trusted native minima"):
+            coverage_module.approved_candidate_minima(
+                trusted, redirect, [self.SOURCE, "cmd/baha/other_trusted_source.go"])
+
     def test_runtime_specific_minimum_requires_both_native_bindings(self):
         minima = {self.SOURCE: [self.NATIVE_SURFACE, self.OTHER_NATIVE_SURFACE]}
         one_side = self.candidate(
