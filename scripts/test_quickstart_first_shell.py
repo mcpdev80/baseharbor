@@ -352,6 +352,80 @@ class DarwinInstaller(unittest.TestCase):
         self.assertNotEqual(0, result.returncode, result.stdout)
         self.assertIn('checksum verification failed', result.stdout)
 
+    def _run_installer_without_sha256sum(self, arch, hide=('sha256sum',)):
+        # Run the installer on a macOS-like shell that hides the named checksum
+        # tools while keeping the other tools the installer needs reachable.
+        bin_dir = self.root / 'bin'
+        (bin_dir / 'uname').write_text(_UNAME_SCRIPT)
+        (bin_dir / 'uname').chmod(0o755)
+        home = self.root / f'home-darwin-{"-".join(hide)}-{arch}'
+        environment = {'HOME': str(home),
+                       'PATH': self._minimal_path(bin_dir, hide=hide),
+                       'LANG': 'C.UTF-8',
+                       'BASEHARBOR_TEST_ARCH': arch}
+        result = subprocess.run(['bash', str(INSTALLER), 'v0.0.0-test'],
+                                cwd=self.root, env=environment, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return result.returncode, result.stdout
+
+    def test_falls_back_to_shasum_when_sha256sum_is_absent(self):
+        # A macOS-like shell has no sha256sum on PATH, only shasum. The
+        # installer must verify the Darwin archive via shasum -a 256.
+        code, output = self._run_installer_without_sha256sum('amd64',
+                                                             hide=('sha256sum',))
+        self.assertEqual(0, code, output)
+        self.assertIn('Downloading BaseHarbor v0.0.0-test for darwin/amd64...',
+                     output)
+        self.assertIn('Installed BaseHarbor to', output)
+        self.assertIn('baha stub from', output)
+
+    def _minimal_path(self, bin_dir, hide=('sha256sum', 'shasum')):
+        # A PATH that keeps the stub bin and symlinks a complete tool set the
+        # installer needs, minus any hidden checksum binary. The installer sees a
+        # macOS-like shell with exactly the checksum tool(s) left unhidden, so
+        # hiding only sha256sum proves the shasum fallback and hiding both proves
+        # the no-tool failure without pulling in the host's /usr/bin tools.
+        link_root = self.root / 'lib'
+        link_root.mkdir()
+        # The installer runs a small POSIX tool set (bash, tar, gzip, awk, sed,
+        # dirname, mktemp, install, cp, basename, rm, mkdir, tr) plus the
+        # checksum tools. Link the whole standard set, minus any hidden binary,
+        # so the installer sees a macOS-like shell with exactly the checksum
+        # tool(s) left unhidden. Hiding only sha256sum proves the shasum
+        # fallback; hiding both proves the no-tool failure.
+        need = ('bash', 'tar', 'gzip', 'uname', 'dirname', 'awk', 'mktemp',
+                'install', 'cp', 'basename', 'rm', 'mkdir', 'sed', 'cat',
+                'tr', 'shasum')
+        for name in need:
+            if name in hide:
+                continue
+            real = shutil.which(name)
+            if real is None:
+                continue
+            link = link_root / name
+            link.symlink_to(real)
+        return f'{bin_dir}:{link_root}'
+
+    def test_fails_only_when_neither_checksum_tool_exists(self):
+        # When both sha256sum and shasum are missing, the installer must fail
+        # before installing any bytes, even though curl, tar and uname exist.
+        bin_dir = self.root / 'bin'
+        (bin_dir / 'uname').write_text(_UNAME_SCRIPT)
+        (bin_dir / 'uname').chmod(0o755)
+        home = self.root / 'home-darwin-no-tool'
+        environment = {'HOME': str(home),
+                       'PATH': self._minimal_path(bin_dir,
+                                                  hide=('sha256sum', 'shasum')),
+                       'LANG': 'C.UTF-8',
+                       'BASEHARBOR_TEST_ARCH': 'amd64'}
+        result = subprocess.run(['bash', str(INSTALLER), 'v0.0.0-test'],
+                                cwd=self.root, env=environment, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # Both tools are missing, so the installer refuses before installing.
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertNotIn('Installed BaseHarbor to', result.stdout)
+        self.assertIn('checksum tool', result.stdout)
+
     def test_older_baha_in_path_is_not_used_for_darwin_verification(self):
         older = self.root / 'darwin-older'
         older.mkdir()
