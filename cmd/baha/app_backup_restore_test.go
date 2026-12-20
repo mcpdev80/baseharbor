@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,14 +11,14 @@ import (
 )
 
 func TestParseAppBackupArgsRequiresPasswordFile(t *testing.T) {
-	_, _, _, err := parseAppBackupArgs([]string{"mailflow"})
+	_, _, _, err := parseAppBackupArgs(context.Background(), []string{"mailflow"})
 	if err == nil || !strings.Contains(err.Error(), "--password-file") {
 		t.Fatalf("expected password-file error, got %v", err)
 	}
 }
 
 func TestParseAppRestoreArgsRejectsPasswordInArgv(t *testing.T) {
-	_, _, _, err := parseAppRestoreArgs([]string{"backup.bhbackup", "--password", "secret"})
+	_, _, _, err := parseAppRestoreArgs(context.Background(), []string{"backup.bhbackup", "--password", "secret"})
 	if err == nil || !strings.Contains(err.Error(), "unknown option") {
 		t.Fatalf("expected argv password rejection, got %v", err)
 	}
