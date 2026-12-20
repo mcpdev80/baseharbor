@@ -256,7 +256,11 @@ jobs:
     - name: Attest the release archives
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
-        subject-path: dist/baseharbor_linux_*.tar.gz
+        subject-path: |
+          dist/baseharbor_linux_amd64.tar.gz
+          dist/baseharbor_linux_arm64.tar.gz
+          dist/baseharbor_darwin_amd64.tar.gz
+          dist/baseharbor_darwin_arm64.tar.gz
     - name: Attest the checksum manifest
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
@@ -279,11 +283,16 @@ jobs:
         fi
         if gh release view "$TAG" >/dev/null 2>&1; then
           target="$RUNNER_TEMP/published-release"
-          gh release download "$TAG" --pattern 'baseharbor_linux_*.tar.gz' --pattern checksums.txt --dir "$target"
+          gh release download "$TAG" --pattern 'baseharbor_*.tar.gz' --pattern checksums.txt --dir "$target"
           cmp dist/checksums.txt "$target/checksums.txt"
           (cd "$target" && sha256sum --strict -c checksums.txt)
         else
-          gh release create "$TAG" dist/baseharbor_linux_amd64.tar.gz dist/baseharbor_linux_arm64.tar.gz dist/checksums.txt \
+          gh release create "$TAG" \
+            dist/baseharbor_linux_amd64.tar.gz \
+            dist/baseharbor_linux_arm64.tar.gz \
+            dist/baseharbor_darwin_amd64.tar.gz \
+            dist/baseharbor_darwin_arm64.tar.gz \
+            dist/checksums.txt \
             --verify-tag --title "BaseHarbor $TAG" --notes-file "docs/releases/$TAG.md" "${flags[@]}"
         fi
     - name: Advance stable runtime image aliases

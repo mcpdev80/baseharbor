@@ -464,6 +464,8 @@ jobs:
         path: |
           dist/baseharbor_linux_amd64.tar.gz
           dist/baseharbor_linux_arm64.tar.gz
+          dist/baseharbor_darwin_amd64.tar.gz
+          dist/baseharbor_darwin_arm64.tar.gz
           dist/checksums.txt
         if-no-files-found: error
         overwrite: true
