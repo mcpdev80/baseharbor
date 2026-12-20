@@ -247,7 +247,10 @@ func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, p
 	if err != nil {
 		return err
 	}
-	q, err := RenderComposeProjectFilesQuadletsEnv(resolved, "", environment, project, services...)
+	// Card 0429-032: isolated render keeps workload-only credentials out of
+	// the build environment by not merging the ambient process environment
+	// (os.Environ()) into the rendered project files.
+	q, err := RenderComposeProjectFilesQuadletsEnvIsolated(resolved, "", environment, project, services...)
 	if err != nil {
 		return err
 	}
@@ -852,7 +855,10 @@ func (p PodmanProvider) BuildProjectFilesSelectedProgressWithCredentialValues(
 	if err != nil {
 		return err
 	}
-	q, err := RenderComposeProjectFilesQuadletsEnv(resolved, "", environment, project, services...)
+	// Card 0429-032: isolated render keeps workload-only credentials out of
+	// the build environment by not merging the ambient process environment
+	// (os.Environ()) into the rendered project files.
+	q, err := RenderComposeProjectFilesQuadletsEnvIsolated(resolved, "", environment, project, services...)
 	if err != nil {
 		return err
 	}

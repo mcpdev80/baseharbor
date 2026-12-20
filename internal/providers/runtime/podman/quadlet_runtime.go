@@ -284,7 +284,9 @@ func quadletStartProjectMode(ctx context.Context, project QuadletProject, select
 	if err != nil {
 		return err
 	}
-	if err := quadletInstallProject(ctx, project); err != nil {
+	// Card 0429-032: pass credential values through to the install path so
+	// generator validation errors are scrubbed of workload-only credentials.
+	if err := quadletInstallProjectMode(ctx, project, credentialValues); err != nil {
 		return err
 	}
 
