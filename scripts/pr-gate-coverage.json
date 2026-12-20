@@ -766,60 +766,6 @@
       ]
     },
     {
-      "id": "source.cmd_baha_guided_terminal_darwin_go",
-      "path": "cmd/baha/guided_terminal_darwin.go",
-      "surfaces": [
-        "gate.docker-runtime-smoke",
-        "gate.podman-runtime-smoke"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_guided_terminal_linux_go",
-      "path": "cmd/baha/guided_terminal_linux.go",
-      "surfaces": [
-        "gate.docker-runtime-smoke",
-        "gate.podman-runtime-smoke"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_guided_terminal_unix_go",
-      "path": "cmd/baha/guided_terminal_unix.go",
-      "surfaces": [
-        "gate.docker-runtime-smoke",
-        "gate.podman-runtime-smoke"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_guided_password_file_linux_go",
-      "path": "cmd/baha/guided_password_file_linux.go",
-      "surfaces": [
-        "gate.docker-runtime-smoke",
-        "gate.podman-runtime-smoke"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_guided_password_file_darwin_go",
-      "path": "cmd/baha/guided_password_file_darwin.go",
-      "surfaces": [
-        "gate.docker-runtime-smoke",
-        "gate.podman-runtime-smoke"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd_baha_app_backup_restore_guided_go",
-      "path": "cmd/baha/app_backup_restore_guided.go",
-      "surfaces": [
-        "gate.docker-runtime-smoke",
-        "gate.podman-runtime-smoke"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "podman.installation-destroy-tests",
       "path": "cmd/baha/installation_destroy_native_test.go",
       "surfaces": [
@@ -5930,13 +5876,7 @@
       ],
       "source_components": [
         "source.scripts.ci.fast.check",
-        "source.canonical-cli.cmd.baha.core.network.binding.native.test",
-        "source.cmd_baha_guided_terminal_darwin_go",
-        "source.cmd_baha_guided_terminal_linux_go",
-        "source.cmd_baha_guided_terminal_unix_go",
-        "source.cmd_baha_guided_password_file_linux_go",
-        "source.cmd_baha_guided_password_file_darwin_go",
-        "source.cmd_baha_app_backup_restore_guided_go"
+        "source.canonical-cli.cmd.baha.core.network.binding.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -5948,13 +5888,7 @@
       ],
       "source_components": [
         "source.scripts.ci.fast.check",
-        "source.canonical-cli.cmd.baha.core.network.binding.native.test",
-        "source.cmd_baha_guided_terminal_darwin_go",
-        "source.cmd_baha_guided_terminal_linux_go",
-        "source.cmd_baha_guided_terminal_unix_go",
-        "source.cmd_baha_guided_password_file_linux_go",
-        "source.cmd_baha_guided_password_file_darwin_go",
-        "source.cmd_baha_app_backup_restore_guided_go"
+        "source.canonical-cli.cmd.baha.core.network.binding.native.test"
       ],
       "selection_scope": "focused"
     },

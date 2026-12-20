@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/applicationbackup"
 	"github.com/mcpdev80/baseharbor/internal/cli"
@@ -511,11 +513,21 @@ func readHiddenTerminalLine(file *os.File, out io.Writer, prompt string) ([]byte
 }
 
 func readHiddenTerminalLineBuffered(file *os.File, reader *bufio.Reader, out io.Writer, prompt string) ([]byte, error) {
-	restore, err := hideTerminalInput(int(file.Fd()))
+	fd := int(file.Fd())
+	termios, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inspect terminal settings for secure password entry: %w", err)
 	}
-	defer restore()
+	original := *termios
+	hidden := *termios
+	hidden.Lflag &^= unix.ECHO | unix.ICANON | unix.ISIG
+	hidden.Iflag &^= unix.ICRNL | unix.IXON
+	hidden.Cc[unix.VMIN] = 1
+	hidden.Cc[unix.VTIME] = 0
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &hidden); err != nil {
+		return nil, fmt.Errorf("disable terminal echo for secure password entry: %w", err)
+	}
+	defer func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, &original) }()
 
 	fmt.Fprint(out, prompt)
 	line := make([]byte, 0, 64)
@@ -554,6 +566,30 @@ func readHiddenTerminalLineBuffered(file *os.File, reader *bufio.Reader, out io.
 			}
 		}
 	}
+}
+
+func withInMemoryPasswordFile(password []byte, fn func(string) error) error {
+	fd, err := unix.MemfdCreate("baseharbor-backup-password", unix.MFD_CLOEXEC)
+	if err != nil {
+		return fmt.Errorf("create in-memory backup password file: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), "baseharbor-backup-password")
+	if file == nil {
+		_ = unix.Close(fd)
+		return errors.New("create in-memory backup password file handle")
+	}
+	defer file.Close()
+	if err := file.Chmod(0o600); err != nil {
+		return fmt.Errorf("protect in-memory backup password file: %w", err)
+	}
+	if _, err := file.Write(password); err != nil {
+		return fmt.Errorf("write in-memory backup password file: %w", err)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewind in-memory backup password file: %w", err)
+	}
+	path := fmt.Sprintf("/proc/self/fd/%d", fd)
+	return fn(path)
 }
 
 func defaultGuidedBackupPath(app, environment string, now time.Time) (string, error) {
