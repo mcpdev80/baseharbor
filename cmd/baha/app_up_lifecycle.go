@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/applicationsecret"
 	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/hostresource"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	"github.com/mcpdev80/baseharbor/internal/openbao"
 	"github.com/mcpdev80/baseharbor/internal/preflight"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -289,10 +291,10 @@ func (e *applicationUpExecution) startManagedRuntime(ctx context.Context) error 
 }
 
 func (e *applicationUpExecution) verifyManagedRuntime(ctx context.Context) error {
-	verifyCtx, verifyCancel := context.WithTimeout(ctx, 60*time.Second)
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, managedRuntimeVerificationTimeout)
 	defer verifyCancel()
 
-	return activity(ctx, e.term, "Waiting for backend readiness", func(progress io.Writer) error {
+	err := activity(ctx, e.term, "Waiting for backend readiness", func(progress io.Writer) error {
 		cli.ReportActivityDetail(progress, "checking managed service readiness")
 		var verifyErr error
 		for verifyCtx.Err() == nil {
@@ -310,12 +312,45 @@ func (e *applicationUpExecution) verifyManagedRuntime(ctx context.Context) error
 			}
 			select {
 			case <-verifyCtx.Done():
+				// Ensure context.DeadlineExceeded is properly wrapped for classification
+				if ctxErr := verifyCtx.Err(); ctxErr != nil {
+					return errors.Join(verifyErr, ctxErr)
+				}
 				return fmt.Errorf("application verification failed: %w", verifyErr)
 			case <-time.After(time.Second):
 			}
 		}
 		return fmt.Errorf("application verification timed out: %w", verifyCtx.Err())
 	})
+	if err != nil {
+		return e.classifyUpManagedRuntimeVerificationFailure(err)
+	}
+	return nil
+}
+
+// classifyUpManagedRuntimeVerificationFailure keeps the 'baha app up'
+// backend-readiness failure concrete instead of an unexplained wait
+// (card 0429-036). A genuine deadline reports the bounded budget, the last
+// observed runtime service states and the concrete next step, while every
+// other failure keeps its existing message and classification. The diagnostic
+// inspection is bounded and never modifies the runtime.
+func (e *applicationUpExecution) classifyUpManagedRuntimeVerificationFailure(err error) error {
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	typed := &machine.Error{
+		Code:        machine.ErrorTimeout,
+		CauseCode:   "backend_readiness_timeout",
+		Message:     fmt.Sprintf("Managed backend readiness was not verified within %s.", managedRuntimeVerificationTimeout),
+		Remediation: string(machine.RemediationOperatorReview),
+		Next:        "Run 'baha app doctor' to inspect the failed checks, then retry 'baha app up'.",
+		Retryable:   true,
+		Cause:       err,
+	}
+	if states, stateErr := managedRuntimeVerificationStates(e.compose, e.manifest, e.files); stateErr == nil && len(states) > 0 {
+		typed.Message += " Last observed runtime state: " + strings.Join(states, ", ") + "."
+	}
+	return typed
 }
 
 func (e *applicationUpExecution) convergeApplicationRuntime(ctx context.Context) error {
