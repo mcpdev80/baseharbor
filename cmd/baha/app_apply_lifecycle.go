@@ -382,6 +382,10 @@ func (e *applicationApplyExecution) verifyManagedRuntime(ctx context.Context) er
 			}
 		}
 		if verifyErr != nil {
+			// Ensure context.DeadlineExceeded is properly wrapped for classification
+			if ctxErr := verifyCtx.Err(); ctxErr != nil {
+				return errors.Join(verifyErr, ctxErr)
+			}
 			return fmt.Errorf("application verification failed: %w", verifyErr)
 		}
 		return nil
@@ -416,6 +420,11 @@ func (e *applicationApplyExecution) classifyManagedRuntimeVerificationFailure(er
 	return typed
 }
 
+// managedRuntimeVerificationTimeoutDiagnostic bounds the diagnostic state inspection
+// after a verification timeout. This is intentionally short: the diagnostic must never
+// become the bottleneck when the runtime is already struggling.
+const managedRuntimeVerificationTimeoutDiagnostic = 5 * time.Second
+
 // managedRuntimeVerificationStates renders a bounded, secret-safe snapshot of
 // the last observed managed runtime service states for a timed-out readiness
 // verification. It never returns runtime error text that could carry values;
@@ -428,7 +437,9 @@ func managedRuntimeVerificationStates(compose bhruntime.RuntimeProvider, m appli
 	if err != nil {
 		return nil, err
 	}
-	states, err := compose.ServiceStatesProjectFilesEnv(context.WithoutCancel(context.Background()), files.Project, files.Dir, environment, files.Compose)
+	diagnosticCtx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), managedRuntimeVerificationTimeoutDiagnostic)
+	defer cancel()
+	states, err := compose.ServiceStatesProjectFilesEnv(diagnosticCtx, files.Project, files.Dir, environment, files.Compose)
 	if err != nil {
 		return nil, err
 	}

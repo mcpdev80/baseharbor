@@ -312,6 +312,10 @@ func (e *applicationUpExecution) verifyManagedRuntime(ctx context.Context) error
 			}
 			select {
 			case <-verifyCtx.Done():
+				// Ensure context.DeadlineExceeded is properly wrapped for classification
+				if ctxErr := verifyCtx.Err(); ctxErr != nil {
+					return errors.Join(verifyErr, ctxErr)
+				}
 				return fmt.Errorf("application verification failed: %w", verifyErr)
 			case <-time.After(time.Second):
 			}
