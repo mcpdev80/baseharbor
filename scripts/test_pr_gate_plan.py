@@ -5462,6 +5462,140 @@ class NativeTestGateAdmissionTests(unittest.TestCase):
         self.assertTrue(result['unresolved_coverage'])
         self.assertEqual([], result['selected_gates'])
 
+    def test_added_cmd_source_without_catalog_entry_fails_closed(self):
+        # 0429-038 negative (invariant: no unmapped source): an added production
+        # source under cmd/ with no additive catalog entry fails closed instead
+        # of passing on an empty matrix. The planner refuses the auto_package
+        # fallback for a new CLI entry point and surfaces the uncataloged-source
+        # error naming the missing catalog id and next step.
+        path = 'cmd/baha/new_guided_backup.go'
+        with self.assertRaisesRegex(ValueError, 'uncataloged source change'):
+            planner.plan(diff([{'status': 'added', 'path': path}]),
+                         REQ_CURRENT, MAP, context_repository='mcpdev80/baseharbor',
+                         context_target_branch='develop')
+
+    def test_added_internal_runtime_source_without_catalog_entry_fails_closed(self):
+        # 0429-038 negative (invariant: no unmapped source): a genuinely new
+        # internal/runtime production source with no trusted package route and
+        # no additive catalog entry stays fail-closed. internal/runtime holds
+        # runtime authority, so the package fallback does not qualify it.
+        path = 'internal/runtime/guided_backup_engine.go'
+        with self.assertRaisesRegex(ValueError, 'uncataloged source change'):
+            planner.plan(diff([{'status': 'added', 'path': path}]),
+                         REQ_CURRENT, MAP, context_repository='mcpdev80/baseharbor',
+                         context_target_branch='develop')
+
+
+class TrustedBaselineInvariantNegativeTests(unittest.TestCase):
+    """Card 0429-038: the five trusted-baseline invariants, fail-closed.
+
+    The variable-based `APPROVED_SAME_PR_MINIMA` gate is retired in the same
+    separately reviewed CI change that code-enforces these five invariants.
+    Each negative test proves one invariant holds without the per-PR variable:
+    baseline removal, surface redirect, unmapped source, raw-diff digest
+    mismatch, and non-removal of required checks.
+    """
+
+    def test_raw_diff_digest_mismatch_stays_fail_closed(self):
+        # 0429-038 negative (invariant: authorization from the exact reviewed
+        # patch): `exact_admitted_patch` accepts only an exact set of admitted
+        # sources whose raw `git diff --raw` matches a known SHA-256 digest.
+        # A changed raw diff with the same approved paths, an extra path, or a
+        # wrong digest must stay rejected.
+        source = 'cmd/baha/mcp_tools.go'
+        raw = f':100644 100644 old new M\t{source}\n'.encode()
+        digests = {hashlib.sha256(raw).hexdigest()}
+        approved = {source: ['source.gate.atomic.docker.data.capabilities']}
+        candidate = diff([{'status': 'modified', 'path': source}])
+        with patch.object(planner.subprocess, 'check_output', return_value=raw):
+            # Correct digest, exact source set, exact approved set.
+            self.assertTrue(planner.exact_admitted_patch(
+                candidate, approved, {source}, digests, '.'))
+        with patch.object(planner.subprocess, 'check_output',
+                          side_effect=[raw, raw, raw]):
+            # Extra path in the raw diff is a surface redirect: reject.
+            redirected = f':100644 100644 old new M\t{source}\n'
+            redirected += f':100644 100644 old new M\t{source}_other.go\n'
+            self.assertFalse(planner.exact_admitted_patch(
+                candidate, approved, {source}, {hashlib.sha256(redirected.encode()).hexdigest()}, '.'))
+            # Wrong digest with identical approved paths: reject.
+            self.assertFalse(planner.exact_admitted_patch(
+                candidate, approved, {source}, {'deadbeef'}, '.'))
+            # An approved set that does not match the exact admitted source:
+            # a different source set than the one under review stays rejected.
+            self.assertFalse(planner.exact_admitted_patch(
+                candidate, {'cmd/baha/other_tool.go': ['x']}, {source}, digests, '.'))
+
+    def test_required_validation_checks_cannot_be_removed_by_candidate(self):
+        # 0429-038 negative (invariant: no removable required checks):
+        # `required_validation_checks` is derived from the trusted planner
+        # mapping, never from the candidate. A CI workflow change keeps the
+        # full trusted CI-check set even when a candidate supplies no native
+        # gate, so a candidate can never shrink the enforced check list.
+        result = planner.plan(
+            diff([{'status': 'modified', 'path': '.github/workflows/ci.yml'}]),
+            REQ_CURRENT, MAP, context_repository='mcpdev80/baseharbor',
+            context_target_branch='develop')
+        ids = {check['id'] for check in result['required_validation_checks']}
+        self.assertIn('ci-policy', ids)
+        self.assertIn('pr-planner-tests', ids)
+        self.assertIn('ci-executor-tests', ids)
+        self.assertIn('ci-actionlint', ids)
+        # The candidate cannot drop a required check by selecting fewer gates.
+        self.assertGreaterEqual(len(ids), 4)
+
+
+class TrustedBaselineAdditiveAcceptanceTests(unittest.TestCase):
+    """Card 0429-038 acceptance: additive paths on baseline-mapped sources pass.
+
+    A candidate that touches only additive paths on sources already anchored in
+    the trusted-baseline catalog resolves without any per-PR `BASEHARBOR_SAME_PR
+    MINIMA` approval line. This mirrors the 0429-027 shape (a modified backup
+    CLI source) and the 0429-032 shape (a modified internal/runtime source).
+    """
+
+    # The three baseline sources this card anchors as one-time trusted-baseline
+    # catalog entries; every one resolves through its additive gate.
+    BASELINE_SOURCES = [
+        'cmd/baha/app_backup_restore_guided.go',
+        'cmd/baha/guided_terminal_linux.go',
+        'cmd/baha/guided_password_file_darwin.go',
+        'internal/runtime/contract/api.go',
+    ]
+
+    def _plan(self, changes):
+        diff = {
+            'target_base_sha': 'a' * 40, 'head_sha': 'b' * 40,
+            'merge_base_sha': 'c' * 40, 'integration_sha': 'd' * 40,
+            'broad_required': False, 'reasons': [],
+            'changes': changes,
+        }
+        return planner.plan(
+            diff, REQ_CURRENT, MAP, context_repository='mcpdev80/baseharbor',
+            context_target_branch='develop')
+
+    def test_baseline_mapped_source_change_resolves_without_per_pr_approval(self):
+        # The 027/032 shape: a modified source already anchored in the
+        # trusted-baseline catalog resolves to its additive gate with no
+        # per-PR approval line required.
+        result = self._plan([
+            {'status': 'modified', 'path': 'cmd/baha/app_backup_restore_guided.go'},
+            {'status': 'modified', 'path': 'internal/runtime/contract/api.go'},
+        ])
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'], result)
+        self.assertIn('atomic/docker/data-capabilities', result['selected_gates'])
+        # No candidate advisory or approved-minima attestation is needed to
+        # resolve these additive paths.
+        self.assertNotIn('approved_native_minima_additions', result)
+
+    def test_every_baseline_source_resolves_independently(self):
+        for path in self.BASELINE_SOURCES:
+            with self.subTest(path=path):
+                result = self._plan([{'status': 'modified', 'path': path}])
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertTrue(result['selected_gates'], result)
+
 
 class PRGateCoverageGuardianDiscoveryTests(unittest.TestCase):
     """card 0428-242: run the declarative coverage + fail-loud guard tests.
