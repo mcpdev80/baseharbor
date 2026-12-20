@@ -17,6 +17,11 @@ import (
 //
 // This is an allowlist-ratchet: existing occurrences are grandfathered in,
 // but new occurrences outside the allowlist will fail the test.
+//
+// Per card 0429-002 (issue #819), this guard MUST also cover cmd/baha for:
+// - Direct /proc reads in presentation code (tui_host_resources.go, etc.)
+// - Duplicate browser-open switches (human_open.go vs operatorauth/login.go)
+// - GOOS branching that should use hostplatform interfaces
 func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 	// Get repository root (two levels up from this test file)
 	_, currentFile, _, ok := runtime.Caller(0)
@@ -108,6 +113,27 @@ func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 		"internal/testsupport/containersecurity/security_test.go":       true,
 	}
 
+	// Allowlist for cmd/baha files that currently contain platform-specific code
+	// These are grandfathered in; new files must use hostplatform interfaces
+	cmdBahaAllowlist := map[string]bool{
+		// Existing GOOS checks and /proc access in cmd/baha (grandfathered per #819)
+		"cmd/baha/application_registry_source_test.go":  true, // test file with GOOS check
+		"cmd/baha/control_plane_operations.go":          true, // reports OS status
+		"cmd/baha/development_runtime_image.go":         true, // Linux-only dev runtime
+		"cmd/baha/dev_hosts.go":                         true, // Linux-only dev hosts
+		"cmd/baha/human_open.go":                        true, // browser open (consolidation target)
+		"cmd/baha/onboarding_managed_service.go":        true, // Linux-only onboarding
+		"cmd/baha/oras_setup.go":                        true, // platform-specific ORAS
+		"cmd/baha/rootless_bootstrap.go":                true, // Linux rootless setup
+		"cmd/baha/update.go":                            true, // Linux-only self-update
+		"cmd/baha/guided_password_file_linux.go":        true, // Linux-specific (build tag)
+		"cmd/baha/guided_password_source_linux_test.go": true, // test for Linux file
+		"cmd/baha/tui_host_resources.go":                true, // /proc reads (presentation)
+		"cmd/baha/app_observability_probe_test.go":      true, // test with /proc fixture
+		"cmd/baha/operator_tenant_bootstrap_test.go":    true, // test with xdg-open marker
+		"cmd/baha/app_memory_preflight.go":              true, // mentions /proc in error message (not actual access)
+	}
+
 	// Find all Go files in internal/ (excluding hostplatform itself)
 	err := filepath.Walk(filepath.Join(root, "internal"), func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -181,6 +207,92 @@ func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 
 	if err != nil {
 		t.Fatalf("failed to walk internal directory: %v", err)
+	}
+
+	// Now check cmd/baha directory
+	err = filepath.Walk(filepath.Join(root, "cmd", "baha"), func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+
+		// Only check .go files
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+
+		// Make path relative to root for allowlist check
+		relPath, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+
+		// Check if file is in cmd/baha allowlist
+		if cmdBahaAllowlist[relPath] {
+			return nil
+		}
+
+		// Parse the file and check for platform-specific patterns
+		fset := token.NewFileSet()
+		node, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		if err != nil {
+			// If we can't parse it, skip it (might be generated or invalid)
+			return nil
+		}
+
+		// Check for runtime.GOOS usage in non-test files (test files are allowed)
+		if !strings.HasSuffix(path, "_test.go") {
+			ast.Inspect(node, func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok {
+					if ident, ok := sel.X.(*ast.Ident); ok {
+						if (ident.Name == "runtime" || ident.Name == "goruntime") && sel.Sel.Name == "GOOS" {
+							t.Errorf("new GOOS check found in %s: use hostplatform interfaces instead", relPath)
+						}
+					}
+				}
+				return true
+			})
+		}
+
+		// Check for /proc/ access in non-test files using AST to avoid false positives in comments
+		if !strings.HasSuffix(path, "_test.go") {
+			// Use AST to find actual string literals containing /proc/
+			ast.Inspect(node, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					val := lit.Value
+					if strings.Contains(val, "/proc/") {
+						t.Errorf("new /proc access found in %s: use hostplatform interfaces instead", relPath)
+					}
+				}
+				return true
+			})
+
+			// Check for browser opening commands in non-test files
+			// Only check for exec.Command calls with browser names, not any string occurrence
+			ast.Inspect(node, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok {
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+						if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == "exec" && sel.Sel.Name == "Command" {
+							// Check first argument for browser commands
+							if len(call.Args) > 0 {
+								if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+									cmd := strings.Trim(lit.Value, `"`)
+									if cmd == "xdg-open" || strings.HasPrefix(cmd, "open -a") || cmd == "start" {
+										t.Errorf("new browser opening found in %s: use hostplatform.BrowserOpen interface instead", relPath)
+									}
+								}
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+
+		return nil
+	})
+
+	if err != nil {
+		t.Fatalf("failed to walk cmd/baha directory: %v", err)
 	}
 }
 

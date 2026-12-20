@@ -2,7 +2,7 @@
 
 **Status:** Draft  
 **Version:** 0.1.0  
-**Last Updated:** 2024-12-20
+**Last Updated:** 2026-12-20
 
 ## Overview
 
@@ -242,9 +242,53 @@ across all adapters.
 
 ---
 
+## Call-Site Classification (from core-819)
+
+Per [baseharbor-plan core-819](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-819-architecture-host-interface-guard.md),
+host-specific call sites are classified by ownership:
+
+- **Generic host-platform semantic**: Shared interfaces in `internal/hostplatform/` (this spec)
+- **Runtime Provider implementation detail**: Provider-specific code (e.g., Podman Quadlet `systemctl --user`)
+- **Target Access concern**: Target enrollment/node management (e.g., `cmd/baha/node.go`)
+- **Local presentation/client concern**: CLI/UI code (e.g., `cmd/baha/tui_host_resources.go`)
+- **Safe portable stdlib behavior**: No abstraction needed
+
+### D1 Classification: VM/Endpoint Provenance without Rootful Fallback
+
+D1 applies to engine/VM provenance validation. Per [v0.4.29 release notes](https://github.com/mcpdev80/baseharbor-plan/blob/main/releases/v0.4.29.md):
+
+> D1 — observed engine isolation. `vm-isolated` is a separately reviewed engine classification, not proof of security equivalence to rootless. Keep observed privilege and execution location as separate facts. Require positive evidence that the selected endpoint belongs to the selected running VM/machine, its owner and access boundary; a context name, executable, socket path, Darwin host or reported rootful status alone is insufficient. Mismatch or unknown provenance yields a typed diagnosis, never a fallback to a privileged host daemon.
+
+**Implementation ownership**: `internal/hostplatform/PlatformIdentity` interface provides the contract;
+individual runtime adapters (Docker, Podman, Kubernetes) implement validation logic.
+
+**Negative tests required** (per card 0429-002 acceptance):
+- Unknown VM ownership (empty PlatformID) → fail closed
+- Endpoint mismatch (wrong PlatformID) → typed `Unsupported` error
+- Rootful fallback denial when provenance unknown → explicit typed diagnosis
+
+### D2 Classification: Engine/VM Capacity with Source/Timestamp/Limits/Quality
+
+D2 applies to effective runtime capacity observations. Per [v0.4.29 release notes](https://github.com/mcpdev80/baseharbor-plan/blob/main/releases/v0.4.29.md):
+
+> D2 — effective runtime capacity. Capacity evidence identifies the selected engine/VM, source, timestamp, applicable limits and quality (measured/estimated/unknown). Physical-host RAM is not effective runtime capacity. `MemTotal` is capacity, not available memory; `MemFree` alone is not `MemAvailable`. `VM MemTotal − sum(docker stats)` is a partial estimate and must not by itself establish SAFE. Prefer non-mutating observations of runtime-visible available memory/pressure and limits; report uncertainty; never turn missing evidence into safe admission.
+
+**Implementation ownership**: `internal/hostplatform/HostResourceObservations` interface provides
+the generic host property (without VM budget coupling); runtime/engine observers supply
+selected runtime/VM evidence with source, timestamp and quality metadata.
+
+**Negative tests required** (per card 0429-002 acceptance):
+- Stale capacity (zero values) → treated as "unknown", not "zero capacity"
+- Negative capacity values → fail closed with typed error
+- Partial observations → callers must check each metric independently
+
+---
+
 ## References
 
-- [Host Platform Interfaces](../internal/hostplatform/host.go)
-- [Capability Result Types](../internal/hostplatform/capability.go)
-- [Architecture Guard Test](../internal/hostplatform/architecture_guard_test.go)
-- [Contract Tests](../internal/hostplatform/contract_test.go)
+- [Host Platform Interfaces](../../internal/hostplatform/host.go)
+- [Capability Result Types](../../internal/hostplatform/capability.go)
+- [Architecture Guard Test](../../internal/hostplatform/architecture_guard_test.go)
+- [Contract Tests](../../internal/hostplatform/contract_test.go)
+- [core-819 Task](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-819-architecture-host-interface-guard.md)
+- [v0.4.29 Release Scope](https://github.com/mcpdev80/baseharbor-plan/blob/main/releases/v0.4.29.md)
