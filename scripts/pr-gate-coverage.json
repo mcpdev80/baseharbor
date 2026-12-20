@@ -4569,24 +4569,21 @@
       "id": "source.internal_hostplatform_capability_go",
       "path": "internal/hostplatform/capability.go",
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.integration.static.public.contracts"
       ]
     },
     {
       "id": "source.internal_hostplatform_fake_go",
       "path": "internal/hostplatform/fake.go",
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.integration.static.public.contracts"
       ]
     },
     {
       "id": "source.internal_hostplatform_host_go",
       "path": "internal/hostplatform/host.go",
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.integration.static.public.contracts"
       ]
     }
   ],
