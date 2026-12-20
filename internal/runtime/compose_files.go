@@ -120,7 +120,7 @@ func (c Compose) BuildProjectFilesSelectedProgress(ctx context.Context, project,
 	}
 
 	// Call the underlying function with the filtered environment
-	output, err := c.outputProjectFilesEnvProgressWithEnv(ctx, project, workdir, buildEnv, environment, composeFiles, onProgress, args...)
+	output, err := c.outputProjectFilesEnvProgressWithEnv(ctx, project, workdir, buildEnv, environment, nil, composeFiles, onProgress, args...)
 	if err != nil {
 		// Scrub the output using the full credential vocabulary
 		if strings.TrimSpace(output) != "" {
@@ -413,10 +413,14 @@ func (c Compose) LogsProjectFilesEnv(ctx context.Context, project, workdir strin
 	return c.outputProjectFilesEnv(ctx, project, workdir, environment, composeFiles, args...)
 }
 
-// outputProjectFilesEnvProgressWithEnv is like outputProjectFilesEnvProgress but takes
-// a pre-built environment slice instead of a map. Used by the build path to pass
-// the filtered build environment.
-func (c Compose) outputProjectFilesEnvProgressWithEnv(ctx context.Context, project, workdir string, env []string, environment map[string]string, composeFiles []string, onProgress func(string), args ...string) (string, error) {
+// outputProjectFilesEnvProgressWithEnv is like outputProjectFilesEnvProgress but
+// takes a pre-built environment slice instead of a map. Used by the build path
+// to pass the filtered build environment. credentialValues carries the
+// workload-only credential values the caller wants redacted from the captured
+// output as defense in depth (card 0429-032, runtime secret isolation); the
+// error scrub redacts them alongside the ambient and workload credential
+// values so echoed values never reach the reported error.
+func (c Compose) outputProjectFilesEnvProgressWithEnv(ctx context.Context, project, workdir string, env []string, environment map[string]string, credentialValues []string, composeFiles []string, onProgress func(string), args ...string) (string, error) {
 	if c.command == "" {
 		return "", ErrRuntimeNotFound
 	}
@@ -451,7 +455,8 @@ func (c Compose) outputProjectFilesEnvProgressWithEnv(ctx context.Context, proje
 	err := cmd.Run()
 	progress.Flush()
 	if err != nil {
-		message := scrubRuntimeStderr(strings.TrimSpace(progress.String()), append(credentialValuesFromEnv(cmd.Env), credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...)...)
+		scrubValues := append(append(credentialValuesFromEnv(cmd.Env), credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...), credentialValues...)
+		message := scrubRuntimeStderr(strings.TrimSpace(progress.String()), scrubValues...)
 		if message == "" {
 			message = err.Error()
 		}
@@ -483,12 +488,15 @@ func (c Compose) BuildProjectFilesSelectedProgressWithCredentialValues(
 		return err
 	}
 
-	// Call the underlying function with the filtered environment
-	output, err := c.outputProjectFilesEnvProgressWithEnv(ctx, project, workdir, buildEnv, environment, composeFiles, onProgress, args...)
+	// Call the underlying function with the filtered environment. The caller's
+	// additional credential values are passed through so the Stderr/error
+	// scrub inside the capture redacts them as defense in depth too (card
+	// 0429-032, runtime secret isolation).
+	output, err := c.outputProjectFilesEnvProgressWithEnv(ctx, project, workdir, buildEnv, environment, credentialValues, composeFiles, onProgress, args...)
 	if err != nil {
 		// Scrub the output using both the credential vocabulary and additional values
 		if strings.TrimSpace(output) != "" {
-			scrubValues := append(credentialValues, credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...)
+			scrubValues := append(append([]string{}, credentialValues...), credentialValuesFromEnv(mustComposeChildEnvironment(c, environment))...)
 			output = scrubRuntimeStderr(output, scrubValues...)
 			return fmt.Errorf("%w\n%s", err, strings.TrimSpace(output))
 		}

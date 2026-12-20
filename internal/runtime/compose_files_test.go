@@ -287,6 +287,61 @@ func TestUpProjectFilesSelectedProgressNeverRebuilds(t *testing.T) {
 	}
 }
 
+// TestBuildProjectFilesSelectedProgressWithCredentialValuesScubsUnmarkedEcho is
+// the card 0429-032 acceptance regression for the extended credential-value
+// path: a synthetic workload-only credential whose key carries no detectable
+// credential marker is kept out of the build child environment, and its value
+// is redacted from the captured failure output as defense in depth. The
+// extended scrub covers values the ambient and workload credential vocabularies
+// cannot see on their own.
+func TestBuildProjectFilesSelectedProgressWithCredentialValuesScubsUnmarkedEcho(t *testing.T) {
+	root := t.TempDir()
+	compose := filepath.Join(root, "compose.yaml")
+	if err := os.WriteFile(compose, []byte("services:\n  app:\n    image: example/app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := filepath.Join(root, "build-env-report")
+	const unmarkedCredential = "synthetic-unmarked-credential-value"
+	command := filepath.Join(root, "docker")
+	script := "#!/bin/sh\n" +
+		"echo ran >> \"" + report + "\"\n" +
+		"if [ -n \"${WORKLOAD_ONLY_SECRET-}\" ]; then echo \"leak:WORKLOAD_ONLY_SECRET\" >> \"" + report + "\"; fi\n" +
+		"if [ -n \"${WORKLOAD_APP_MODE-}\" ]; then echo \"keep:WORKLOAD_APP_MODE=$WORKLOAD_APP_MODE\" >> \"" + report + "\"; fi\n" +
+		"echo build-capture-control-marker >&2\n" +
+		"printf 'leaked %s\n' \"" + unmarkedCredential + "\" >&2\n" +
+		"exit 1\n"
+	if err := os.WriteFile(command, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backend := NewCLIBackend(command)
+	err := backend.BuildProjectFilesSelectedProgressWithCredentialValues(context.Background(), "demo", root, map[string]string{
+		"WORKLOAD_ONLY_SECRET": unmarkedCredential,
+		"WORKLOAD_APP_MODE":    "workload-value",
+	}, []string{"app"}, nil, []string{unmarkedCredential}, compose)
+	if err == nil {
+		t.Fatal("expected synthetic build failure")
+	}
+	data, readErr := os.ReadFile(report)
+	if readErr != nil {
+		t.Fatal("build child did not run; environment report missing")
+	}
+	if strings.Contains(string(data), "leak:") {
+		t.Fatal("workload-only credential reached the image-build child environment")
+	}
+	if !strings.Contains(string(data), "keep:WORKLOAD_APP_MODE=workload-value") {
+		t.Fatal("non-credential workload configuration missing from the image-build child environment")
+	}
+	if !strings.Contains(err.Error(), "build-capture-control-marker") {
+		t.Fatal("build output capture did not see the harmless control marker")
+	}
+	if strings.Contains(err.Error(), unmarkedCredential) {
+		t.Fatal("workload-only credential value present in captured build output")
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Fatal("defense-in-depth scrubbing did not redact the unmarked credential value")
+	}
+}
+
 // TestUpProjectFilesRuntimeDeliveryKeepsIntendedWorkloadCredential is the
 // card 0429-032 acceptance regression for the Docker adapter's intended
 // runtime delivery: the start and recreate children keep the full workload
