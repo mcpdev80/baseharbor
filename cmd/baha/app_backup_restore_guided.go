@@ -11,9 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/applicationbackup"
@@ -116,7 +115,7 @@ func appGuidedBackupCommand(store application.Store) *cli.Command {
 			return err
 		}
 		defer zeroBytes(password)
-		backupErr := withInMemoryPasswordFile(password, func(passwordPath string) error {
+		backupErr := withGuidedBackupPassword(ctx, password, func(opCtx context.Context, passwordPath string) error {
 			forwarded := append([]string(nil), selectionFiltered...)
 			for _, class := range requestedSelection.Include {
 				forwarded = append(forwarded, "--include-state", string(class))
@@ -130,9 +129,11 @@ func appGuidedBackupCommand(store application.Store) *cli.Command {
 			if !hasOption(forwarded, "--output") {
 				forwarded = append(forwarded, "--output", outputPath)
 			}
-			forwarded = append(forwarded, "--password-file", passwordPath)
-			return runGuidedActivity(ctx, out, "Creating encrypted backup", func(buffer io.Writer) error {
-				return baseRun(ctx, forwarded, buffer, errOut)
+			if passwordPath != "" {
+				forwarded = append(forwarded, "--password-file", passwordPath)
+			}
+			return runGuidedActivity(opCtx, out, "Creating encrypted backup", func(buffer io.Writer) error {
+				return baseRun(opCtx, forwarded, buffer, errOut)
 			})
 		})
 		if backupErr != nil {
@@ -220,13 +221,16 @@ func appGuidedRestoreCommand(store application.Store) *cli.Command {
 			return nil
 		}
 
-		return withInMemoryPasswordFile(password, func(passwordPath string) error {
-			forwarded := append(append([]string(nil), args...), "--password-file", passwordPath)
+		return withGuidedBackupPassword(ctx, password, func(opCtx context.Context, passwordPath string) error {
+			forwarded := append([]string(nil), args...)
+			if passwordPath != "" {
+				forwarded = append(forwarded, "--password-file", passwordPath)
+			}
 			// Plan acknowledgements must remain visible while the activity
 			// renderer buffers ordinary restore progress.
-			ctx = context.WithValue(ctx, restorePromptOutputKey{}, out)
-			return runGuidedActivity(ctx, out, "Restoring encrypted backup", func(buffer io.Writer) error {
-				return baseRun(ctx, forwarded, buffer, errOut)
+			opCtx = context.WithValue(opCtx, restorePromptOutputKey{}, out)
+			return runGuidedActivity(opCtx, out, "Restoring encrypted backup", func(buffer io.Writer) error {
+				return baseRun(opCtx, forwarded, buffer, errOut)
 			})
 		})
 	}
@@ -558,28 +562,71 @@ func readHiddenTerminalLineBuffered(file *os.File, reader *bufio.Reader, out io.
 	}
 }
 
-func withInMemoryPasswordFile(password []byte, fn func(string) error) error {
-	fd, err := unix.MemfdCreate("baseharbor-backup-password", unix.MFD_CLOEXEC)
-	if err != nil {
-		return fmt.Errorf("create in-memory backup password file: %w", err)
+// guidedPasswordOperation is the private, operation-scoped in-memory password
+// authority of one guided backup/restore operation (card 0429-007). The
+// guided wrapper invokes the backup/restore command in the same process, so
+// the password never becomes a generated file, an argv value, an environment
+// entry or a log line: the operation binds this handle to its own context,
+// repeated authorized reads return the same validated bytes, and revocation
+// after success, failure or cancellation zeroes the owned buffer. Handles are
+// per operation and never registered globally: a stale, replayed or
+// cross-operation context can no longer activate a revoked source, and an
+// external caller cannot supply or forge the binding.
+type guidedPasswordOperation struct {
+	mu       sync.Mutex
+	password []byte
+	revoked  bool
+}
+
+func newGuidedPasswordOperation(password []byte) *guidedPasswordOperation {
+	return &guidedPasswordOperation{password: append([]byte(nil), password...)}
+}
+
+// read returns a validated copy of the operation password. Repeated reads
+// within one live operation return the same bytes; every read after
+// revocation fails closed. The validation mirrors the public password-file
+// path so both channels enforce the same password rules.
+func (op *guidedPasswordOperation) read() ([]byte, error) {
+	op.mu.Lock()
+	defer op.mu.Unlock()
+	if op.revoked {
+		return nil, errors.New("guided backup password source is revoked for this operation")
 	}
-	file := os.NewFile(uintptr(fd), "baseharbor-backup-password")
-	if file == nil {
-		_ = unix.Close(fd)
-		return errors.New("create in-memory backup password file handle")
+	data := []byte(strings.TrimRight(string(op.password), "\r\n"))
+	if len(data) < 12 {
+		zeroBytes(data)
+		return nil, errors.New("backup password must contain at least 12 bytes")
 	}
-	defer file.Close()
-	if err := file.Chmod(0o600); err != nil {
-		return fmt.Errorf("protect in-memory backup password file: %w", err)
+	if len(data) > maxBackupPasswordFileBytes {
+		zeroBytes(data)
+		return nil, errors.New("backup password is too large")
 	}
-	if _, err := file.Write(password); err != nil {
-		return fmt.Errorf("write in-memory backup password file: %w", err)
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewind in-memory backup password file: %w", err)
-	}
-	path := fmt.Sprintf("/proc/self/fd/%d", fd)
-	return fn(path)
+	return data, nil
+}
+
+// revoke zeroes the owned buffer and revokes the handle. It is idempotent and
+// never replaces the operation result. The zeroed buffer stays attached so
+// the zeroing property remains observable for the lifetime of the operation.
+func (op *guidedPasswordOperation) revoke() {
+	op.mu.Lock()
+	defer op.mu.Unlock()
+	zeroBytes(op.password)
+	op.revoked = true
+}
+
+type guidedPasswordOperationKey struct{}
+
+// withGuidedPasswordOperation binds the private password authority to this
+// operation's context. Only the in-process guided flow creates the binding;
+// it is not a public token protocol and no external identifier can activate
+// it.
+func withGuidedPasswordOperation(ctx context.Context, op *guidedPasswordOperation) context.Context {
+	return context.WithValue(ctx, guidedPasswordOperationKey{}, op)
+}
+
+func guidedPasswordOperationFromContext(ctx context.Context) (*guidedPasswordOperation, bool) {
+	op, ok := ctx.Value(guidedPasswordOperationKey{}).(*guidedPasswordOperation)
+	return op, ok && op != nil
 }
 
 func defaultGuidedBackupPath(app, environment string, now time.Time) (string, error) {
