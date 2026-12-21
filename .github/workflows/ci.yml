@@ -1104,7 +1104,7 @@ jobs:
               'reasons': sorted(reasons),
           }
           print(json.dumps(selection, separators=(',', ':')))
-          PYTHON "$RUNNER_TEMP/pr-diff.json"
+PYTHON "$RUNNER_TEMP/pr-diff.json"
           if [ ! -s "$RUNNER_TEMP/platform-conformance.json" ]; then
             echo "platform_conformance_changed=true" >> "$GITHUB_OUTPUT"
             exit 0
