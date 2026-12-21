@@ -155,7 +155,7 @@ func quadletInstallProject(ctx context.Context, project QuadletProject) error {
 }
 
 func quadletChangedServiceUnits(project QuadletProject) ([]string, error) {
-	dir, err := quadletUserUnitDir()
+	dir, err := packageExecutor.UnitDir()
 	if err != nil {
 		return nil, err
 	}
@@ -558,11 +558,11 @@ func quadletRuntimeResourceExists(ctx context.Context, kind, name string) (bool,
 	if err == nil {
 		return true, nil
 	}
-	// Exit code 1 means resource does not exist; other errors are real failures.
-	// The Executor.RunCommand returns CommandError for non-zero exits.
-	if _, ok := err.(*CommandError); ok {
-		// For now, treat all errors as "resource doesn't exist" to match the old behavior.
-		// A more precise implementation would check exit codes.
+	// Only exit code 1 means the resource does not exist; every other command
+	// failure is a real error and must not be masked as "missing" (the pre-seam
+	// code checked exec.ExitError.ExitCode() == 1 exactly).
+	var cmdErr *CommandError
+	if errors.As(err, &cmdErr) && cmdErr.ExitCode == 1 {
 		return false, nil
 	}
 	return false, fmt.Errorf("check Podman %s resource %s: %w", kind, name, err)
@@ -614,7 +614,7 @@ func quadletRemoveProject(ctx context.Context, project QuadletProject, destroyVo
 		return err
 	}
 
-	dir, err := quadletUserUnitDir()
+	dir, err := packageExecutor.UnitDir()
 	if err != nil {
 		return err
 	}

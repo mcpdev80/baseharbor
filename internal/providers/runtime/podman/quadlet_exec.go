@@ -271,9 +271,15 @@ func (e *localExecutor) RunCommand(ctx context.Context, name string, args []stri
 		return "", err
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
-	if len(env) > 0 {
-		cmd.Env = env
+	// Podman commands resolve the default host storage that the user systemd
+	// Quadlet units use: the application-scoped XDG_CONFIG_HOME/XDG_DATA_HOME
+	// overrides are filtered exactly like runtimeCommandEnv. Without an
+	// explicit environment the process environment is filtered the same way
+	// instead of being inherited implicitly.
+	if len(env) == 0 {
+		env = os.Environ()
 	}
+	cmd.Env = filterPodmanStorageEnv(name, env)
 	if input != nil {
 		cmd.Stdin = strings.NewReader(string(input))
 	}
@@ -281,10 +287,11 @@ func (e *localExecutor) RunCommand(ctx context.Context, name string, args []stri
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			return string(output), &CommandError{
-				Name:   name,
-				Args:   args,
-				Stderr: string(exitErr.Stderr),
-				Err:    err,
+				Name:     name,
+				Args:     args,
+				ExitCode: exitErr.ExitCode(),
+				Stderr:   string(exitErr.Stderr),
+				Err:      err,
 			}
 		}
 		return "", err
@@ -312,12 +319,17 @@ func (e *localExecutor) RuntimeEnv() ([]string, error) {
 	return quadletUserRuntimeEnv(), nil
 }
 
-// CommandError captures failed command execution with context.
+// CommandError captures failed command execution with context. ExitCode is
+// the process exit status; it is -1 when the command was terminated by a
+// signal. Callers that must distinguish "resource does not exist" (podman
+// exists exits 1) from real failures inspect ExitCode instead of treating
+// every command failure as missing.
 type CommandError struct {
-	Name   string
-	Args   []string
-	Stderr string
-	Err    error
+	Name     string
+	Args     []string
+	ExitCode int
+	Stderr   string
+	Err      error
 }
 
 func (e *CommandError) Error() string {

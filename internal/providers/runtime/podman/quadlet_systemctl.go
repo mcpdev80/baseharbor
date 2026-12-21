@@ -136,7 +136,7 @@ func quadletValidateProjectMode(ctx context.Context, project QuadletProject, cre
 // credential values for defense-in-depth scrubbing of the generator and
 // daemon-reload error paths.
 func quadletInstallProjectMode(ctx context.Context, project QuadletProject, credentialValues []string) error {
-	dir, err := quadletUserUnitDir()
+	dir, err := packageExecutor.UnitDir()
 	if err != nil {
 		return err
 	}
@@ -202,7 +202,7 @@ func quadletSystemctlScrubbed(ctx context.Context, input []byte, credentialValue
 // no stale unit definitions behind. It is best-effort and returns no error:
 // callers keep their original outcome.
 func quadletRemoveInstalledProjectFiles(ctx context.Context, project QuadletProject, credentialValues []string) {
-	dir, err := quadletUserUnitDir()
+	dir, err := packageExecutor.UnitDir()
 	if err != nil {
 		return
 	}

@@ -2,11 +2,26 @@ package podman
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// writeFakeCommand installs an executable named name in a fresh directory
+// prepended to PATH and returns the directory. The fake lets tests observe
+// the exact environment the Executor hands to a command.
+func writeFakeCommand(t *testing.T, name, body string) string {
+	t.Helper()
+	binDir := t.TempDir()
+	path := filepath.Join(binDir, name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatalf("failed to write fake %s: %v", name, err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return binDir
+}
 
 func TestLocalExecutorUnitDir(t *testing.T) {
 	home := t.TempDir()
@@ -244,5 +259,171 @@ func TestLocalExecutorRunCommandNotFound(t *testing.T) {
 
 	if !strings.Contains(err.Error(), "definitely-not-a-real-command-12345") {
 		t.Errorf("error should mention command name, got: %v", err)
+	}
+}
+
+func TestLocalExecutorRunCommandPodmanFiltersXDGStorageEnv(t *testing.T) {
+	// Card 0429-018 runtime gate (Executed podman · lifecycle): Podman
+	// commands through the Executor must resolve the default host storage the
+	// user systemd Quadlet units use. The application-scoped
+	// XDG_CONFIG_HOME/XDG_DATA_HOME overrides are filtered exactly like
+	// runtimeCommandEnv, while the rest of the runtime environment
+	// (XDG_RUNTIME_DIR, explicit markers) is preserved. Without the filter a
+	// probe such as podman volume exists would query an empty isolated
+	// application storage and report resources systemd --user created as
+	// missing.
+	body := "printf 'XDG_CONFIG_HOME=[%s]\\n' \"${XDG_CONFIG_HOME-}\"\n" +
+		"printf 'XDG_DATA_HOME=[%s]\\n' \"${XDG_DATA_HOME-}\"\n" +
+		"printf 'XDG_RUNTIME_DIR=[%s]\\n' \"${XDG_RUNTIME_DIR-}\"\n" +
+		"printf 'MARKER=[%s]\\n' \"${BASEHARBOR_ENV_MARKER-}\"\n"
+	writeFakeCommand(t, "podman", body)
+	runtimeDir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	isolatedConfig := filepath.Join(t.TempDir(), "isolated-config")
+	isolatedData := filepath.Join(t.TempDir(), "isolated-data")
+	t.Setenv("XDG_CONFIG_HOME", isolatedConfig)
+	t.Setenv("XDG_DATA_HOME", isolatedData)
+	t.Setenv("BASEHARBOR_ENV_MARKER", "marker-value")
+
+	executor := newLocalExecutor()
+	env, err := executor.RuntimeEnv()
+	if err != nil {
+		t.Fatalf("RuntimeEnv() error = %v", err)
+	}
+	output, err := executor.RunCommand(context.Background(), "podman",
+		[]string{"container", "exists", "demo"}, env, nil)
+	if err != nil {
+		t.Fatalf("RunCommand() error = %v", err)
+	}
+	for _, line := range []string{
+		"XDG_CONFIG_HOME=[]",
+		"XDG_DATA_HOME=[]",
+		"XDG_RUNTIME_DIR=[" + runtimeDir + "]",
+		"MARKER=[marker-value]",
+	} {
+		if !strings.Contains(output, line) {
+			t.Errorf("podman environment output missing %q; got:\n%s", line, output)
+		}
+	}
+}
+
+func TestLocalExecutorRunCommandNonPodmanKeepsXDGStorageEnv(t *testing.T) {
+	// The storage-env filter applies to podman commands only. Non-podman
+	// commands (for example systemctl --user) keep the full runtime
+	// environment including the application-scoped XDG directories.
+	writeFakeCommand(t, "systemctl", "printf 'XDG_DATA_HOME=[%s]\\n' \"${XDG_DATA_HOME-}\"\n")
+	isolatedData := filepath.Join(t.TempDir(), "isolated-data")
+	t.Setenv("XDG_DATA_HOME", isolatedData)
+
+	executor := newLocalExecutor()
+	env, err := executor.RuntimeEnv()
+	if err != nil {
+		t.Fatalf("RuntimeEnv() error = %v", err)
+	}
+	output, err := executor.RunCommand(context.Background(), "systemctl",
+		[]string{"--user", "status"}, env, nil)
+	if err != nil {
+		t.Fatalf("RunCommand() error = %v", err)
+	}
+	want := "XDG_DATA_HOME=[" + isolatedData + "]"
+	if !strings.Contains(output, want) {
+		t.Errorf("non-podman command lost its XDG_DATA_HOME; want %q; got:\n%s", want, output)
+	}
+}
+
+func TestLocalExecutorRunCommandFailureReportsExitCode(t *testing.T) {
+	// CommandError.ExitCode carries the process exit status so callers can
+	// distinguish "resource does not exist" (podman exists exits 1) from real
+	// failures. A signal-terminated command reports -1.
+	ctx := context.Background()
+	executor := newLocalExecutor()
+
+	_, err := executor.RunCommand(ctx, "sh", []string{"-c", "exit 7"}, nil, nil)
+	if err == nil {
+		t.Fatal("RunCommand() expected error for failing command")
+	}
+	cmdErr, ok := err.(*CommandError)
+	if !ok {
+		t.Fatalf("RunCommand() error type = %T, want *CommandError", err)
+	}
+	if cmdErr.ExitCode != 7 {
+		t.Errorf("CommandError.ExitCode = %d, want 7", cmdErr.ExitCode)
+	}
+}
+
+// stubExecutor is a programmable Executor used to verify how the runtime
+// resource probe interprets command failures.
+type stubExecutor struct {
+	runErr error
+}
+
+func (s *stubExecutor) RunCommand(ctx context.Context, name string, args []string, env []string, input []byte) (string, error) {
+	return "", s.runErr
+}
+
+func (s *stubExecutor) UnitDir() (string, error) { return "", nil }
+
+func (s *stubExecutor) ReadUnitFile(unitDir, name string) ([]byte, error) {
+	return nil, os.ErrNotExist
+}
+
+func (s *stubExecutor) WriteUnitFile(unitDir, name string, content []byte, perm os.FileMode) error {
+	return nil
+}
+
+func (s *stubExecutor) RemoveUnitFile(unitDir, name string) error { return nil }
+
+func (s *stubExecutor) RuntimeEnv() ([]string, error) { return nil, nil }
+
+func TestQuadletRuntimeResourceExistsOnlyTreatsExitCodeOneAsMissing(t *testing.T) {
+	// Card 0429-018 runtime gate: podman <kind> exists exits 1 when the
+	// resource does not exist. Any other command failure is a real error and
+	// must not be masked as "missing", otherwise a broken probe silently
+	// degrades into restarting units for resources that do exist.
+	original := packageExecutor
+	t.Cleanup(func() { packageExecutor = original })
+
+	tests := []struct {
+		name      string
+		runErr    error
+		wantExist bool
+		wantErr   bool
+	}{
+		{name: "resource exists", runErr: nil, wantExist: true},
+		{
+			name:      "exit code one means missing",
+			runErr:    &CommandError{Name: "podman", Args: []string{"volume", "exists", "demo"}, ExitCode: 1},
+			wantExist: false,
+		},
+		{
+			name:    "exit code 125 is a real failure",
+			runErr:  &CommandError{Name: "podman", Args: []string{"volume", "exists", "demo"}, ExitCode: 125},
+			wantErr: true,
+		},
+		{
+			name:    "signal termination is a real failure",
+			runErr:  &CommandError{Name: "podman", Args: []string{"volume", "exists", "demo"}, ExitCode: -1},
+			wantErr: true,
+		},
+		{
+			name:    "non-command failure is a real failure",
+			runErr:  errors.New("podman binary unavailable"),
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			packageExecutor = &stubExecutor{runErr: tt.runErr}
+			exists, err := quadletRuntimeResourceExists(context.Background(), "volume", "demo")
+			if exists != tt.wantExist {
+				t.Errorf("quadletRuntimeResourceExists() exists = %v, want %v", exists, tt.wantExist)
+			}
+			if tt.wantErr && err == nil {
+				t.Error("quadletRuntimeResourceExists() expected an error, got nil")
+			}
+			if !tt.wantErr && err != nil {
+				t.Errorf("quadletRuntimeResourceExists() unexpected error = %v", err)
+			}
+		})
 	}
 }
