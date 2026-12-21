@@ -760,6 +760,31 @@ jobs:
           set -euo pipefail
           go test ./internal/hostdarwin/... -v -count=1
 
+  # Card 0429-029: Darwin Podman machine ownership conformance runs on macOS
+  # when podman runtime sources or this workflow changed; otherwise scoped-skipped.
+  # The conformance exercises real endpoint validation without live VMs.
+  darwin_podman_tests:
+    name: PR · Darwin Podman conformance
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.darwin_podman_changed == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run Darwin Podman conformance on macOS
+        run: |
+          set -euo pipefail
+          go test ./internal/providers/runtime/podman/... -v -count=1
+
   main_release_prerelease:
     name: PR · Pre-Release qualification
     if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
@@ -817,6 +842,7 @@ jobs:
       ci_changed: ${{ steps.plan.outputs.ci_changed }}
       darwin_updater_changed: ${{ steps.plan.outputs.darwin_updater_changed }}
       darwin_host_changed: ${{ steps.plan.outputs.darwin_host_changed }}
+      darwin_podman_changed: ${{ steps.plan.outputs.darwin_podman_changed }}
       darwin_install_changed: ${{ steps.darwin_install.outputs.changed }}
       source_pin_validation: ${{ steps.source_pin.outputs.source_pin_validation }}
       source_pin_release: ${{ steps.source_pin.outputs.source_pin_release }}
@@ -959,6 +985,15 @@ jobs:
               )
           print('darwin_host_changed='
                 + str(any(darwin_host_related(p) for p in paths)).lower())
+          
+          # Card 0429-029: Darwin Podman fixtures run on macOS when podman runtime sources changed
+          def darwin_podman_related(p):
+              return (
+                  p.startswith('internal/providers/runtime/podman/')
+                  or p == '.github/workflows/ci.yml'
+              )
+          print('darwin_podman_changed='
+                + str(any(darwin_podman_related(p) for p in paths)).lower())
           PYTHON
           # The immutable controller supports historical stacked targets.
           # Once merged, ordinary trusted-target policy is used automatically.
