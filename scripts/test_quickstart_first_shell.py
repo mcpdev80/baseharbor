@@ -192,7 +192,17 @@ class InstallerFirstShell(unittest.TestCase):
         home = self.root / 'home-fixture'
         output = self._run_installer(home=home, path=self.stub_bin,
                                      install_dir=home / '.local' / 'bin')
-        self.assertIn('Downloading BaseHarbor v0.0.0-test for linux/amd64...', output)
+        # Detect the expected platform dynamically for cross-platform CI.
+        import platform
+        system = platform.system().lower()
+        machine = platform.machine().lower()
+        if system == 'darwin':
+            arch = 'arm64' if machine in ('arm64', 'aarch64') else 'amd64'
+            expected = f'Downloading BaseHarbor v0.0.0-test for darwin/{arch}...'
+        else:
+            arch = 'amd64' if machine in ('amd64', 'x86_64') else 'arm64'
+            expected = f'Downloading BaseHarbor v0.0.0-test for linux/{arch}...'
+        self.assertIn(expected, output)
 
     def test_directory_already_on_path_gets_no_gap_report(self):
         home = self.root / 'home-ready'
