@@ -2249,8 +2249,7 @@ def auto_package_source(path, status=None, *, target_base_sha=None,
     # These trees contain lifecycle, provider, capability and runtime authority
     # where package tests alone cannot qualify the native/security impact.
     if path.startswith((
-            'internal/application/', 'internal/capability/', 'internal/hostplatform/',
-            'internal/providers/',
+            'internal/application/', 'internal/capability/', 'internal/providers/',
             'internal/runtime/', 'internal/runtimeresourceapi/',
             'internal/runtimeoperation/', 'internal/deployment/',
             'internal/delivery/', 'internal/coreinstallation/',

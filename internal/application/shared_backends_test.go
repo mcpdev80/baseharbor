@@ -1,6 +1,7 @@
 package application
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 func TestSharedPostgresIdentityIsDeterministicAndCollisionSafe(t *testing.T) {
@@ -372,5 +374,152 @@ func TestSharedBackendStateCorrectVersionStillLoads(t *testing.T) {
 	}
 	if state.Version != sharedBackendStateVersion {
 		t.Fatalf("version = %d, want %d", state.Version, sharedBackendStateVersion)
+	}
+}
+
+func TestVerifySharedPostgresStateOwnershipRejectsInvalidBackupAuthority(t *testing.T) {
+	newState := func(resource sharedPostgresResource) sharedBackendState {
+		return sharedBackendState{
+			Version:                 sharedBackendStateVersion,
+			PostgresAdminCredential: "credentials/postgres/provider-admin.password",
+			Applications: map[string]sharedBackendAppState{
+				"app-a/dev": {
+					Application: "app-a", Environment: "dev",
+					SQL: map[string]sharedPostgresResource{"default": resource},
+				},
+			},
+		}
+	}
+	base := sharedPostgresResource{
+		Database: "app_a_dev", Username: "baha_app_a_dev", CredentialReference: "credentials/postgres/app-a-dev-default.password",
+		BackupUsername: "baha_app_a_dev_backup", BackupCredentialReference: "credentials/postgres/app-a-dev-backup-default.password",
+	}
+	// Control: a distinct, server-side backup authority passes.
+	if err := verifySharedPostgresStateOwnership(newState(base), "app-a/dev"); err != nil {
+		t.Fatalf("valid backup authority rejected: %v", err)
+	}
+	tests := []struct {
+		name   string
+		mutate func(*sharedPostgresResource)
+		want   string
+	}{
+		{"runtime role as backup principal", func(r *sharedPostgresResource) { r.BackupUsername = r.Username }, "application runtime role as backup authority"},
+		{"provider administrator as backup principal", func(r *sharedPostgresResource) { r.BackupUsername = "baseharbor_admin" }, "provider administrator role as backup authority"},
+		{"missing backup credential", func(r *sharedPostgresResource) { r.BackupCredentialReference = "" }, "incomplete backup authority registration"},
+		{"missing backup role", func(r *sharedPostgresResource) { r.BackupUsername = "" }, "incomplete backup authority registration"},
+		{"backup shares application credential", func(r *sharedPostgresResource) { r.BackupCredentialReference = r.CredentialReference }, "illegally shares the application or administrator credential"},
+		{"backup shares administrator credential", func(r *sharedPostgresResource) {
+			r.BackupCredentialReference = "credentials/postgres/provider-admin.password"
+		}, "illegally shares the application or administrator credential"},
+		{"backup credential outside protected directory", func(r *sharedPostgresResource) { r.BackupCredentialReference = "../secrets/backup.password" }, "invalid backup credential reference"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resource := base
+			tt.mutate(&resource)
+			err := verifySharedPostgresStateOwnership(newState(resource), "app-a/dev")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("verifySharedPostgresStateOwnership() error = %v, want containing %q", err, tt.want)
+			}
+		})
+	}
+	// An ambiguous backup authority across registrations is rejected.
+	state := newState(base)
+	state.Applications["app-b/dev"] = sharedBackendAppState{
+		Application: "app-b", Environment: "dev",
+		SQL: map[string]sharedPostgresResource{"default": {
+			Database: "app_b_dev", Username: "baha_app_b_dev", CredentialReference: "credentials/postgres/app-b-dev-default.password",
+			BackupUsername: base.BackupUsername, BackupCredentialReference: "credentials/postgres/app-b-dev-backup-default.password",
+		}},
+	}
+	if err := verifySharedPostgresStateOwnership(state, "app-a/dev"); err == nil || !strings.Contains(err.Error(), "ambiguous owners") {
+		t.Fatalf("ambiguous backup authority error = %v", err)
+	}
+}
+
+func TestVerifySharedPostgresStateOwnershipRejectsNonCanonicalCoreSQLBackupAuthority(t *testing.T) {
+	m := New("app-a", "dev", true, false, false)
+	core := bhruntime.Files{Project: "core"}
+	resource := sharedPostgresResource{
+		Database:                  sharedPostgresDatabaseName(m, "default"),
+		Username:                  sharedPostgresRoleName(m, "default"),
+		CredentialReference:       "credentials/postgres/app-a-dev-default.password",
+		BackupUsername:            "foreign_backup_role",
+		BackupCredentialReference: "credentials/postgres/app-a-dev-backup-default.password",
+	}
+	state := sharedBackendState{
+		Version: sharedBackendStateVersion, CoreSQL: &core, Environment: "core",
+		Applications: map[string]sharedBackendAppState{sharedBackendApplicationKey(m): {Application: m.Name, Environment: m.Environment, SQL: map[string]sharedPostgresResource{"default": resource}}},
+	}
+	if err := verifySharedPostgresStateOwnership(state, sharedBackendApplicationKey(m)); err == nil || !strings.Contains(err.Error(), "canonical identity") {
+		t.Fatalf("non-canonical CoreSQL backup authority error = %v", err)
+	}
+	resource.BackupUsername = sharedPostgresBackupRoleName(m, "default")
+	state.Applications[sharedBackendApplicationKey(m)].SQL["default"] = resource
+	if err := verifySharedPostgresStateOwnership(state, sharedBackendApplicationKey(m)); err != nil {
+		t.Fatalf("canonical CoreSQL backup authority rejected: %v", err)
+	}
+}
+
+func TestSharedPostgresBackupRoleNameIsScopedAndDistinct(t *testing.T) {
+	m := WithSQLInstances(New("app-a", "dev", true, false, false), "default", "analytics")
+	defaultBackup := sharedPostgresBackupRoleName(m, "default")
+	analyticsBackup := sharedPostgresBackupRoleName(m, "analytics")
+	if defaultBackup == analyticsBackup {
+		t.Fatal("backup authorities for different instances must be distinct")
+	}
+	if defaultBackup == sharedPostgresRoleName(m, "default") || analyticsBackup == sharedPostgresRoleName(m, "analytics") {
+		t.Fatal("backup authority must not collide with the ordinary runtime role")
+	}
+	for _, name := range []string{defaultBackup, analyticsBackup} {
+		if len(name) > 63 || name == "" {
+			t.Fatalf("backup authority name %q violates the PostgreSQL identifier limit", name)
+		}
+	}
+	// The name is deterministic for equal manifest identity, independent of
+	// the instance ordering used to build the manifest.
+	reordered := WithSQLInstances(New("app-a", "dev", true, false, false), "analytics", "default")
+	if sharedPostgresBackupRoleName(reordered, "default") != defaultBackup {
+		t.Fatal("backup authority naming is not deterministic")
+	}
+}
+
+func TestReconcileSharedPostgresConfigProvisionsScopedBackupAuthority(t *testing.T) {
+	t.Setenv(ProviderScopeEnv(capability.ProviderPostgreSQL), "shared")
+	m := WithSQLInstances(New("app-a", "dev", true, false, false), "default", "analytics")
+	root := t.TempDir()
+	state := sharedBackendState{Version: sharedBackendStateVersion, Environment: "core"}
+	app := sharedBackendAppState{Application: m.Name, Environment: m.Environment, SQL: map[string]sharedPostgresResource{}}
+	values := map[string]string{}
+	if err := reconcileSharedPostgresConfig(context.Background(), nil, bhruntime.Files{}, m, root, &state, &app, values); err != nil {
+		t.Fatalf("reconcileSharedPostgresConfig() error = %v", err)
+	}
+	for _, instance := range []string{"default", "analytics"} {
+		resource, ok := app.SQL[instance]
+		if !ok {
+			t.Fatalf("instance %s missing from registration", instance)
+		}
+		if resource.BackupUsername != sharedPostgresBackupRoleName(m, instance) {
+			t.Fatalf("instance %s backup authority = %q, want %q", instance, resource.BackupUsername, sharedPostgresBackupRoleName(m, instance))
+		}
+		if resource.BackupCredentialReference == "" || resource.BackupCredentialReference == resource.CredentialReference {
+			t.Fatalf("instance %s backup credential reference is missing or shared: %q", instance, resource.BackupCredentialReference)
+		}
+		if !strings.HasPrefix(resource.BackupCredentialReference, "credentials/postgres/") {
+			t.Fatalf("instance %s backup credential reference escaped the protected directory: %q", instance, resource.BackupCredentialReference)
+		}
+		backupSecret, err := readSharedBackendCredential(root, resource.BackupCredentialReference)
+		if err != nil || strings.TrimSpace(backupSecret) == "" {
+			t.Fatalf("instance %s backup credential unreadable: %v", instance, err)
+		}
+		appSecret, err := readSharedBackendCredential(root, resource.CredentialReference)
+		if err != nil || backupSecret == appSecret {
+			t.Fatalf("instance %s backup credential is not distinct from the runtime credential: %v", instance, err)
+		}
+		for key, value := range values {
+			if value == backupSecret {
+				t.Fatalf("instance %s backup credential leaked into application runtime value %s", instance, key)
+			}
+		}
 	}
 }

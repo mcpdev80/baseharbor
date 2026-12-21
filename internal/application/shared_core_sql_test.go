@@ -96,7 +96,10 @@ func TestTwoSharedSQLApplicationsAcrossEnvironmentsReuseCore(t *testing.T) {
 		}
 		resources = append(resources, state.Applications[sharedBackendApplicationKey(m)].SQL[defaultServiceInstance])
 	}
-	if runtime.started != 0 || len(runtime.services) != 2 {
+	// Each application provisions exactly three protected Core SQL bindings:
+	// the runtime consumer, the server-side backup authority role and its
+	// schema access. No application may start a physical provider.
+	if runtime.started != 0 || len(runtime.services) != 6 {
 		t.Fatal("shared SQL consumer started a provider instead of creating database bindings")
 	}
 	for i, service := range runtime.services {
@@ -106,5 +109,18 @@ func TestTwoSharedSQLApplicationsAcrossEnvironmentsReuseCore(t *testing.T) {
 	}
 	if resources[0].Database == resources[1].Database || resources[0].Username == resources[1].Username || resources[0].CredentialReference == resources[1].CredentialReference {
 		t.Fatal("shared consumers lost isolated databases, users or credentials")
+	}
+	// The scoped backup authority is provisioned per consumer and stays
+	// distinct from the ordinary runtime role and from sibling consumers.
+	for i, resource := range resources {
+		if resource.BackupUsername == "" || resource.BackupCredentialReference == "" {
+			t.Fatalf("shared consumer %d lost its scoped backup authority", i)
+		}
+		if resource.BackupUsername == resource.Username || resource.BackupCredentialReference == resource.CredentialReference {
+			t.Fatalf("shared consumer %d backup authority collides with its runtime principal", i)
+		}
+	}
+	if resources[0].BackupUsername == resources[1].BackupUsername || resources[0].BackupCredentialReference == resources[1].BackupCredentialReference {
+		t.Fatal("shared consumers lost isolated scoped backup authorities")
 	}
 }

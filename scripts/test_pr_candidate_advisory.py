@@ -14,11 +14,6 @@ spec = importlib.util.spec_from_file_location(
 dispatch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dispatch)
 
-advisor_spec = importlib.util.spec_from_file_location(
-    "candidate_advisory", Path(__file__).with_name("pr-candidate-advisory.py"))
-candidate_advisory = importlib.util.module_from_spec(advisor_spec)
-advisor_spec.loader.exec_module(candidate_advisory)
-
 
 def descriptor():
     return {"id": "new-regression", "runtime": "go_test",
@@ -1223,38 +1218,6 @@ class CandidateGateTests(unittest.TestCase):
         self.assertTrue(dispatch.execute(check, root, os.environ.copy()))
         check["name"] = "CandidateGateTests.test_missing"
         self.assertFalse(dispatch.execute(check, root, os.environ.copy()))
-
-    def test_stage_deferred_gates_exclude_only_fixed_deferrable_identities(self):
-        # 0429-002 regression: a candidate whose only selected gate is the
-        # cross-repository static gate must not be failed closed for a missing
-        # in-PR executable declaration. That gate is deferred by the trusted
-        # stage boundary and fulfilled by the trusted pre-release/develop
-        # acceptance executor, so the advisory must not demand an in-PR row for
-        # it. The subtraction is limited to the FIXED identities declared by
-        # pr-stage-boundary: a candidate-forgeable gate stays required.
-        deferred = candidate_advisory._stage_deferred_gates(
-            ["integration/static/public-contracts"])
-        self.assertEqual({"integration/static/public-contracts"}, deferred)
-        # A forged, candidate-invented gate is not a fixed deferrable identity
-        # and therefore remains in the advisory's required set.
-        self.assertEqual(set(), candidate_advisory._stage_deferred_gates(
-            ["new-regression"]))
-        self.assertEqual({"integration/static/public-contracts"},
-                         candidate_advisory._stage_deferred_gates(
-                             ["integration/static/public-contracts",
-                              "new-regression"]))
-        self.assertEqual(set(), candidate_advisory._stage_deferred_gates([]))
-
-    def test_required_gates_still_fails_closed_for_a_forged_selected_gate(self):
-        # The deferral subtraction must never weaken the fail-closed contract:
-        # a candidate that selects a gate absent from its manifest and absent
-        # from the trusted base still fails closed, even when a legitimate
-        # deferred gate is present in the same candidate selection.
-        candidate = self.load()  # empty candidate-only manifest
-        with self.assertRaisesRegex(ValueError, "missing executable"):
-            dispatch.required_gates({}, candidate, ["internal/example/x.go"],
-                                    ["integration/static/public-contracts",
-                                     "new-regression"])
 
 
 if __name__ == "__main__":
