@@ -82,6 +82,7 @@ def plan_native_impact(changed_paths: list[str], coverage: dict,
     qualification_members = validator.resolve_native_qualification_groups(coverage)
     trusted_package_sources = trusted_package_sources or set()
     native_paths = [path for path in changed_paths if path not in trusted_package_sources]
+    coverage, _ = validator.inherit_native_source_families(native_paths, coverage)
     _, unowned = validator.resolve_covered_gates(native_paths, coverage)
     new_sources = validator.runtime_unowned(unowned)
     if candidate is not None:

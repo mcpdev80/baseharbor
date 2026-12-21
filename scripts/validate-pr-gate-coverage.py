@@ -87,6 +87,52 @@ def resolve_covered_gates(changed_paths: list[str], coverage: dict,
     return selected_gates, unresolved
 
 
+# Trusted policy, evaluated independently of PR catalog content. Keep sources
+# that already have exact or package ownership on their existing routes.
+_TRUSTED_NATIVE_FAMILIES = (
+    (re.compile(r'internal/application/(?:postgres_backup|shared_postgres|shared_core_sql)'
+                r'(?:_[a-z0-9_]+)?\.go'),
+     ('native/docker/data-capabilities', 'native/podman/data-capabilities')),
+)
+
+
+def trusted_native_family(path: str) -> tuple[str, ...]:
+    return next((ids for pattern, ids in _TRUSTED_NATIVE_FAMILIES
+                 if isinstance(path, str) and pattern.fullmatch(path)), ())
+
+
+def inherit_native_source_families(paths: list[str], coverage: dict) -> tuple[dict, set[str]]:
+    """Bind previously uncatalogued sources to both trusted engines by family."""
+    _, unowned = resolve_covered_gates(paths, coverage)
+    native = {row['id']: row for row in coverage.get('native_checks', [])
+              if row.get('selection_scope', 'focused') == 'focused'}
+    bindings = {}
+    for path in sorted(set(unowned)):
+        ids = trusted_native_family(path)
+        if ids:
+            bindings[path] = ids
+    if not bindings:
+        return coverage, set()
+    rows = list(coverage['components'])
+    used_ids = {row['id'] for row in rows}
+    links = {}
+    for path, ids in bindings.items():
+        if any(check not in native or not native[check].get('covers') for check in ids):
+            raise ValueError('trusted native source family is missing a required check: ' + path)
+        component_id = 'source.inherited.' + path.removesuffix('.go').replace('/', '.')
+        if component_id in used_ids:
+            raise ValueError('trusted native source family component ID collides: ' + path)
+        used_ids.add(component_id)
+        rows.append({'id': component_id, 'path': path, 'runtime_specific': True,
+                     'surfaces': sorted({surface for check in ids
+                                         for surface in native[check]['covers']})})
+        for check in ids:
+            links.setdefault(check, []).append(component_id)
+    matrix = [{**row, 'source_components': row.get('source_components', []) + links[row['id']]}
+              if row['id'] in links else row for row in coverage['native_checks']]
+    return {**coverage, 'components': rows, 'native_checks': matrix}, set(bindings)
+
+
 def candidate_source_missing(
     changed_paths: list[str],
     coverage: dict,
