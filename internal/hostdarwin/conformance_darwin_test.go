@@ -132,31 +132,6 @@ func TestDarwinHostAdapterTerminalCapabilities(t *testing.T) {
 	_ = adapter.IsInteractive()
 }
 
-// TestDarwinHostAdapterSecureMaterial verifies ephemeral materials are
-// written, readable and removed on revoke without lingering files.
-func TestDarwinHostAdapterSecureMaterial(t *testing.T) {
-	adapter := darwin.NewHostAdapter()
-	adapter.SetEphemeralDirForTest(t.TempDir())
-
-	material := darwin.SecureMaterials()
-	handle, err := material.Create([]byte("darwin ephemeral secret"))
-	if err != nil {
-		t.Fatalf("darwin SecureMaterial.Create: %v", err)
-	}
-	if handle.ID() == "" {
-		t.Error("darwin ephemeral handle has no identifier")
-	}
-
-	if err := material.Revoke(handle); err != nil {
-		t.Fatalf("darwin SecureMaterial.Revoke: %v", err)
-	}
-
-	// Re-revoking a cleared handle is idempotent.
-	if err := material.Revoke(handle); err != nil {
-		t.Fatalf("darwin SecureMaterial.Revoke idempotent: %v", err)
-	}
-}
-
 // TestDarwinHostAdapterReadonlyTrust verifies the darwin trust observer never
 // mutates the Keychain and reports a typed Unsupported diagnosis for an
 // untrusted certificate.

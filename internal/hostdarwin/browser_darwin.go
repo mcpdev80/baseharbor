@@ -51,6 +51,13 @@ func NewSecureMaterial() *SecureMaterial {
 	return &SecureMaterial{adapter: NewHostAdapter()}
 }
 
+// NewSecureMaterialForAdapter returns a darwin secure-material holder bound to
+// the given adapter, so its materials are written to the adapter's ephemeral
+// directory. It is used by tests that isolate the working directory.
+func NewSecureMaterialForAdapter(adapter *HostAdapter) *SecureMaterial {
+	return &SecureMaterial{adapter: adapter}
+}
+
 // Create writes content to a fresh owned file and returns a handle for it.
 func (m *SecureMaterial) Create(content []byte) (hostplatform.EphemeralHandle, error) {
 	path, err := writeFileAtomically(m.adapter.ephemeralRoot(), content, 0o600)

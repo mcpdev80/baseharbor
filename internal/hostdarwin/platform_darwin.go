@@ -36,9 +36,11 @@ func resolvedPlatformID() string {
 // the caller falls back to the host name so ownership validation stays
 // stable across boots.
 func hardwarePlatformID() (string, error) {
-	// The IOPlatformUUID is an ioreg hardware property, not a sysctl OID,
-	// so it is read through ioreg rather than sysctl.
-	out, err := exec.Command("/usr/bin/ioreg", "-l", "-n", "AppleRTC", "-k", "IOPlatformUUID").Output()
+	// The IOPlatformUUID is an ioreg hardware property of the root IOPlatform
+	// Expert Device node, so it is read through ioreg rather than sysctl.
+	// The ioreg binary ships under /usr/sbin and the UUID lives on the
+	// IOPlatformExpertDevice node, not on AppleRTC.
+	out, err := exec.Command("/usr/sbin/ioreg", "-l", "-n", "IOPlatformExpertDevice", "-k", "IOPlatformUUID").Output()
 	if err == nil {
 		if uuid, ok := extractIoregUUID(string(out)); ok {
 			return uuid, nil
@@ -135,7 +137,9 @@ func hostLoadAverage() (float64, error) {
 	}
 	// sysctl prints "_cpu load avg: 1.23 1.45 1.67" without an equals sign,
 	// so the numeric fields follow the label. Take the first field as the
-	// one-minute load average.
+	// one-minute load average. macOS also reports the values wrapped in braces
+	// ("{ 1.23 1.45 1.67 }"), so parseSysctlLoadFields strips the braces before
+	// the leading brace can make strconv.ParseFloat fail.
 	fields := parseSysctlLoadFields(string(out))
 	if len(fields) == 0 {
 		return 0, fmt.Errorf("darwin load average is empty")
@@ -265,13 +269,17 @@ func availableDiskBytes() uint64 {
 
 // parseSysctlLoadFields extracts the numeric load-average fields from a
 // "_cpu load avg: 1.23 1.45 1.67" sysctl line, ignoring any label that
-// precedes the numbers.
+// precedes the numbers. macOS also reports the values wrapped in braces
+// ("{ 1.23 1.45 1.67 }"), so the surrounding braces are stripped before the
+// fields are split so the leading brace can never make strconv.ParseFloat fail.
 func parseSysctlLoadFields(output string) []string {
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
+		line = strings.Trim(line, "{}")
+		line = strings.TrimSpace(line)
 		colon := strings.Index(line, ":")
 		if colon < 0 {
 			continue

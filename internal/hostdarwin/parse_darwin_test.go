@@ -47,15 +47,35 @@ func TestHostFreeMemoryBytesUsesFreePages(t *testing.T) {
 
 // TestParseSysctlLoadFieldsExtractsNumericFields verifies the load-average
 // parser extracts the numeric fields from a "sysctl vm.loadavg" line without
-// relying on an equals sign or a "vm.loadavg" key.
+// relying on an equals sign or a "vm.loadavg" key. macOS prints the values
+// wrapped in braces ("{ 1.23 1.45 1.67 }"), so the braces must be stripped so
+// the leading brace can never make strconv.ParseFloat fail.
 func TestParseSysctlLoadFieldsExtractsNumericFields(t *testing.T) {
-	const sample = `_cpu load avg:  1.23 4.56 7.89`
+	for _, sample := range []string{
+		`_cpu load avg:  1.23 4.56 7.89`,
+		`{ 1.23 1.45 1.67 }`,
+	} {
+		fields := parseSysctlLoadFields(sample)
+		if len(fields) == 0 {
+			t.Fatalf("parseSysctlLoadFields(%q) returned no fields", sample)
+		}
+		if got, err := strconv.ParseFloat(fields[0], 64); err != nil || got != 1.23 {
+			t.Errorf("parseSysctlLoadFields(%q) first field = %v (err=%v), want 1.23", sample, got, err)
+		}
+	}
+}
+
+// TestHostLoadAverageStripsBraces verifies the load reader parses the brace
+// wrapped sysctl output that macOS actually emits, so AvailableCPUMillis gets
+// a real number instead of silently reporting no observation.
+func TestHostLoadAverageStripsBraces(t *testing.T) {
+	const sample = `{ 1.23 1.45 1.67 }`
 	fields := parseSysctlLoadFields(sample)
 	if len(fields) == 0 {
-		t.Fatal("parseSysctlLoadFields returned no fields")
+		t.Fatal("parseSysctlLoadFields returned no fields for brace format")
 	}
 	if got, err := strconv.ParseFloat(fields[0], 64); err != nil || got != 1.23 {
-		t.Errorf("parseSysctlLoadFields first field = %v (err=%v), want 1.23", got, err)
+		t.Errorf("brace format first field = %v (err=%v), want 1.23", got, err)
 	}
 }
 

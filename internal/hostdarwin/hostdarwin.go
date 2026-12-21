@@ -85,14 +85,15 @@ func (h *HostAdapter) AvailableCPUMillis() hostplatform.ResourceObservation {
 	if load <= 0 || cores <= 0 {
 		return hostplatform.ResourceObservation{}
 	}
-	// Clamp the load to a non-negative value so a load below the core count
-	// cannot yield a negative used CPU and an inflated available capacity.
+	// Available capacity is the core count minus the current load, in
+	// millicores. Clamp the load at the core count so a load below the core
+	// count cannot report negative used CPU, and clamp the result at zero so a
+	// saturated host never reports available capacity.
 	load = clampPositive(load)
-	usedMillis := int64((load - float64(cores)) * 1000)
-	if usedMillis < 0 {
-		usedMillis = 0
+	available := int64((float64(cores) - load) * 1000)
+	if available < 0 {
+		available = 0
 	}
-	available := int64(cores)*1000 - usedMillis
 	if available <= 0 {
 		return hostplatform.ResourceObservation{}
 	}
