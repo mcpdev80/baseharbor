@@ -6343,21 +6343,24 @@
       "id": "source.internal_hostplatform_wsl2_go",
       "path": "internal/hostplatform/wsl2.go",
       "surfaces": [
-        "source.gate.integration.static.public.contracts"
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
       ]
     },
     {
       "id": "source.internal_hostplatform_wsl2_test_go",
       "path": "internal/hostplatform/wsl2_test.go",
       "surfaces": [
-        "source.gate.integration.static.public.contracts"
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
       ]
     },
     {
       "id": "source.internal_hostplatform_wsl2_conformance_test_go",
       "path": "internal/hostplatform/wsl2_conformance_test.go",
       "surfaces": [
-        "source.gate.integration.static.public.contracts"
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
       ]
     }
   ]
