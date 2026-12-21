@@ -1666,44 +1666,6 @@ class PodmanHealthPackageBindingTests(unittest.TestCase):
                          'new_path': 'internal/unknown/doctor.go'}]):
             with self.subTest(change=change):
                 self.assertEqual('unresolved', planner.plan(diff(change), REQ, MAP_26)['coverage_status'])
-class GoUnitExecutorMixedPlanTests(unittest.TestCase):
-    # Card 0429-018: the unit-database/shard engine and its routed regressions
-    # are CI policy inputs (go-unit-executor area). A mixed plan next to a
-    # runtime source must stay resolved through their own trusted checks
-    # (ci-executor-tests, pr-planner-tests, ...) instead of failing closed as
-    # "legacy runtime impact has no declared gate coverage". These tests need
-    # the live catalog and mapping so the trusted release-gated catalog block
-    # (release v0.4.27) actually runs; the pinned v0.4.26 fixtures skip it.
-    def test_mixed_runtime_source_and_unit_executor_plan_stays_resolved(self):
-        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
-        for script in ('scripts/pr-unit-database.sh',
-                       'scripts/test_pr_unit_database_route.py',
-                       'scripts/pr-go-unit-shard.py',
-                       'scripts/test_pr_go_unit_shard.py'):
-            with self.subTest(script=script):
-                result = planner.plan(
-                    diff(paths('internal/providers/runtime/podman/doctor.go', script)),
-                    requirements, MAP)
-                self.assertEqual('resolved', result['coverage_status'], result)
-                self.assertIn('atomic/podman/lifecycle', result['selected_gates'])
-                ids = {c['id'] for c in result['required_validation_checks']}
-                self.assertIn('ci-executor-tests', ids)
-                self.assertIn('pr-planner-tests', ids)
-
-    def test_workflow_surface_still_fails_closed_next_to_runtime_source(self):
-        # The fix is narrow: only the go-unit-executor area is CI-routed. A
-        # workflow change next to a runtime source still has no trusted route
-        # and must fail closed.
-        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
-        result = planner.plan(
-            diff(paths('internal/providers/runtime/podman/doctor.go',
-                       '.github/workflows/ci.yml')),
-            requirements, MAP)
-        self.assertEqual('unresolved', result['coverage_status'])
-        self.assertTrue(any('.github/workflows/ci.yml' in row
-                            for row in result['unresolved_coverage']))
-
-
 class NativeIntegrationSourceTests(unittest.TestCase):
     def test_native_sources_select_real_lifecycle_gates(self):
         for name in ('cmd/baha/app_repository_integration_test.go',

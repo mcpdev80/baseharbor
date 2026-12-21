@@ -27,17 +27,9 @@ if [[ "$mode" == affected || "$mode" == changed-paths ]]; then
   [[ "$base" =~ ^[0-9a-f]{40}$ ]]
   selected="$(python3 scripts/pr-draft-go-packages.py --base "$base" "${changed[@]}")"
   packages=()
-  cli_affected=false
-  cli_package=""
   while IFS= read -r item; do
     [[ -n "$item" ]] || continue
-    if [[ "$item" == ./cmd/baha || "$item" == */cmd/baha ]]; then
-      # The CLI package carries the whole regression inventory; one unsharded
-      # go test process exceeds Go's default 10m test timeout (observed:
-      # 600.029s panic in the PR Affected Go packages job). Route it through
-      # the proven fail-closed CLI shards instead of a single go test run.
-      cli_affected=true
-      cli_package="$item"
+    if [[ "$scope" == cli && ( "$item" == ./cmd/baha || "$item" == */cmd/baha ) ]]; then
       continue
     fi
     packages+=("$item")
@@ -47,14 +39,11 @@ if [[ "$mode" == affected || "$mode" == changed-paths ]]; then
       echo "No Go packages depend on the changed dependency inputs."
       exit 0
     fi
-    if [[ "$cli_affected" == true && "$scope" == cli ]]; then
-      # Canonical PR Go unit shards already cover ./cmd/baha in this scope.
+    if [[ "$scope" == cli && ( "$selected" == ./cmd/baha || "$selected" == */cmd/baha ) ]]; then
       exit 0
     fi
-    if [[ "$cli_affected" != true ]]; then
-      echo "Affected Go package selection is empty." >&2
-      exit 1
-    fi
+    echo "Affected Go package selection is empty." >&2
+    exit 1
   fi
 fi
 
@@ -88,21 +77,8 @@ fi
 export BASEHARBOR_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/baseharbor_test?sslmode=disable"
 case "$mode" in
   affected|changed-paths)
-    if [[ "$cli_affected" == true && "$scope" != cli ]]; then
-      # Run the complete CLI inventory through the fail-closed shards one
-      # after another. scope=cli excludes this because the canonical PR Go
-      # unit shard jobs already execute ./cmd/baha there.
-      for shard in cli-0 cli-1 cli-2 cli-3; do
-        python3 scripts/pr-go-unit-shard.py --mode "$shard"
-      done
-    fi
-    if (( ${#packages[@]} > 0 )); then
-      go test -p 1 "${packages[@]}" -count=1
-    fi
-    if [[ "$mode" == changed-paths ]]; then
-      if (( ${#packages[@]} > 0 )); then go vet "${packages[@]}"; fi
-      if [[ "$cli_affected" == true ]]; then go vet "$cli_package"; fi
-    fi
+    go test -p 1 "${packages[@]}" -count=1
+    if [[ "$mode" == changed-paths ]]; then go vet "${packages[@]}"; fi
     exit 0
     ;;
   all)
