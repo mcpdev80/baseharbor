@@ -149,6 +149,17 @@ class WorkflowRoutingTests(unittest.TestCase):
         self.assertIn('pr-diff.json', body)
         self.assertIn('platform_conformance_changed=', body)
 
+    def test_every_referenced_pr_plan_output_is_declared(self):
+        # actionlint rejects undeclared job outputs; the lane selection output
+        # must stay declared in pr_plan's outputs block.
+        outputs = re.search(r'^  pr_plan:.*?\n    outputs:\n(.*?)\n    steps:', self.workflow, re.M | re.S)
+        self.assertIsNotNone(outputs)
+        declared = set(re.findall(r'^      ([a-z_]+):', outputs.group(1), re.M))
+        referenced = set(re.findall(r'needs\.pr_plan\.outputs\.([a-z_]+)', self.workflow))
+        self.assertIn('platform_conformance_changed', declared)
+        self.assertEqual(set(), referenced - declared,
+                         'undeclared pr_plan outputs referenced in ci.yml')
+
     def test_finalizer_requires_lane_evidence_fail_closed(self):
         final = re.search(r'^  pr_selected_final:.*?(?=^  [a-z_]+:|\Z)', self.workflow, re.M | re.S)
         self.assertIsNotNone(final)

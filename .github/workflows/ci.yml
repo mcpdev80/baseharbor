@@ -831,6 +831,7 @@ jobs:
       ci_changed: ${{ steps.plan.outputs.ci_changed }}
       darwin_updater_changed: ${{ steps.plan.outputs.darwin_updater_changed }}
       darwin_install_changed: ${{ steps.darwin_install.outputs.changed }}
+      platform_conformance_changed: ${{ steps.platform_conformance.outputs.platform_conformance_changed }}
       source_pin_validation: ${{ steps.source_pin.outputs.source_pin_validation }}
       source_pin_release: ${{ steps.source_pin.outputs.source_pin_release }}
     steps:
