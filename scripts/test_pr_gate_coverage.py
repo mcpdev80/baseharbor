@@ -1385,6 +1385,117 @@ class TrustedNativeMinimumTests(unittest.TestCase):
                 coverage_module.load_native_source_minima(missing)
 
 
+class ScopedPostgresBackupAdditiveRegistrationTests(unittest.TestCase):
+    """Card 0429-033: the scoped PostgreSQL backup sources register through
+    the trusted additive flow on their exact required surfaces.
+
+    The repository catalog owns the two production sources and the shared
+    PostgreSQL integration test as data-capabilities components; the trusted
+    per-source minima file declares exactly those sources with exactly the
+    atomic Docker/Podman data-capabilities surfaces; and the focused native
+    data-capabilities check binds the production sources. The ordinary package
+    regressions stay out of the catalog so the affected-package check owns
+    them.
+    """
+
+    PRODUCTION_SOURCES = [
+        "internal/application/postgres_backup.go",
+        "internal/application/shared_core_sql.go",
+    ]
+    INTEGRATION_TEST = "internal/application/shared_postgres_integration_test.go"
+    ORDINARY_TESTS = [
+        "internal/application/postgres_backup_test.go",
+        "internal/application/shared_core_sql_test.go",
+        "internal/application/shared_postgres_runtime_owner_test.go",
+    ]
+    REQUIRED_SURFACES = ["source.gate.atomic.docker.data.capabilities",
+                         "source.gate.atomic.podman.data.capabilities"]
+
+    def _candidate(self):
+        return json.loads((ROOT / "pr-gate-coverage.json").read_text())
+
+    def _pre_anchor_catalog(self):
+        # The trusted develop state before this card: none of the card sources
+        # is a catalog component and the focused native data-capabilities
+        # check binds neither production source.
+        current = self._candidate()
+        removed = set(self.PRODUCTION_SOURCES) | {self.INTEGRATION_TEST}
+        trimmed = dict(current)
+        trimmed["components"] = [row for row in current["components"]
+                                 if not (isinstance(row, dict)
+                                         and row.get("path") in removed)]
+        native = []
+        for check in current["native_checks"]:
+            row = dict(check)
+            if row.get("id") == "native/docker/data-capabilities":
+                row["source_components"] = [
+                    item for item in row.get("source_components", [])
+                    if item not in ("source.internal.application.postgres_backup_go",
+                                    "source.internal.application.shared_core_sql_go")]
+            native.append(row)
+        trimmed["native_checks"] = native
+        return trimmed
+
+    def test_repository_minima_declare_the_scoped_postgres_backup_sources(self):
+        minima = coverage_module.load_native_source_minima()
+        for path in self.PRODUCTION_SOURCES:
+            with self.subTest(path=path):
+                self.assertEqual(self.REQUIRED_SURFACES, minima[path])
+
+    def test_scoped_postgres_backup_sources_resolve_to_data_capabilities(self):
+        current = self._candidate()
+        for path in self.PRODUCTION_SOURCES + [self.INTEGRATION_TEST]:
+            with self.subTest(path=path):
+                selected, unresolved = coverage_module.resolve_covered_gates(
+                    [path], current)
+                self.assertEqual([], unresolved)
+                self.assertIn("atomic/docker/data-capabilities", selected)
+
+    def test_ordinary_package_regressions_stay_out_of_the_catalog(self):
+        current = self._candidate()
+        paths = {row.get("path") for row in current["components"]
+                 if isinstance(row, dict)}
+        for path in self.ORDINARY_TESTS:
+            with self.subTest(path=path):
+                self.assertNotIn(path, paths)
+        # runtime_unowned keeps the integration test but never claims an
+        # ordinary package regression; those qualify through the affected
+        # package check instead.
+        self.assertEqual([], coverage_module.runtime_unowned(self.ORDINARY_TESTS))
+        self.assertEqual([self.INTEGRATION_TEST],
+                         coverage_module.runtime_unowned([self.INTEGRATION_TEST]))
+
+    def test_additive_registration_resolves_on_the_required_surfaces(self):
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        unowned = self.PRODUCTION_SOURCES + [self.INTEGRATION_TEST]
+        merged = coverage_module.additive_candidate_coverage(
+            self._pre_anchor_catalog(), self._candidate(), unowned,
+            requirements, unowned,
+            native_minima=coverage_module.load_native_source_minima())
+        for path in unowned:
+            with self.subTest(path=path):
+                selected, unresolved = coverage_module.resolve_covered_gates(
+                    [path], merged)
+                self.assertEqual([], unresolved)
+                self.assertIn("atomic/docker/data-capabilities", selected)
+        self.assertEqual(
+            ["native/docker/data-capabilities"],
+            coverage_module.resolve_native_checks(self.PRODUCTION_SOURCES, merged))
+
+    def test_additive_registration_fails_closed_without_the_minima_entry(self):
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        unowned = self.PRODUCTION_SOURCES + [self.INTEGRATION_TEST]
+        minima = {path: surfaces for path, surfaces
+                  in coverage_module.load_native_source_minima().items()
+                  if path not in self.PRODUCTION_SOURCES}
+        with self.assertRaisesRegex(
+                ValueError,
+                "missing trusted native minimum mapping for new production source"):
+            coverage_module.additive_candidate_coverage(
+                self._pre_anchor_catalog(), self._candidate(), unowned,
+                requirements, unowned, native_minima=minima)
+
+
 class TrustedNativeQualificationGroupTests(unittest.TestCase):
     """Card 0428-429: explicit trusted-base native qualification signal.
 

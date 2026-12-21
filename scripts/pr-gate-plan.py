@@ -43,6 +43,11 @@ PRODUCT_GUIDE_DOCS = frozenset({
     'docs/de/cli/applications.md',
     'docs/how-to/environments.md',
     'docs/de/how-to/environments.md',
+    # 0429-033: the scoped PostgreSQL backup journey is a product how-to
+    # guide; its change qualifies through the existing documentation checks
+    # whenever a runtime gate is already selected by the catalog.
+    'docs/how-to/backup-restore.md',
+    'docs/de/how-to/backup-restore.md',
 })
 RUNTIME_RESOURCE_OPENAPI = 'spec/runtime-api/v1/openapi.yaml'
 
@@ -527,6 +532,27 @@ APPLICATION_IDENTITY_ATTACHMENT_REVIEWED = frozenset({
 })
 APPLICATION_IDENTITY_ATTACHMENT_SOURCE = 'internal/application/identity_resolution.go'
 APPLICATION_IDENTITY_ATTACHMENT_TEST = 'internal/application/app_binding_contract_test.go'
+# 0429-033: the scoped backup authority for a bound shared PostgreSQL database
+# and its exact package regressions. The application package check executes
+# all focused assertions; the existing Docker/Podman data-capabilities gates
+# cover the native backup journey, including the shared-PostgreSQL integration
+# recovery test the runtime suite executes on that exact gate. Any other
+# application path remains fail-closed below.
+SCOPED_POSTGRES_BACKUP_REVIEWED = frozenset({
+    'internal/application/postgres_backup.go',
+    'internal/application/postgres_backup_test.go',
+    'internal/application/shared_core_sql.go',
+    'internal/application/shared_core_sql_test.go',
+    'internal/application/shared_postgres_integration_test.go',
+    'internal/application/shared_postgres_runtime_owner_test.go',
+})
+# Only the production sources select the runtime gates; the package
+# regressions execute under the affected-package check and the catalog-owned
+# integration test rides the gate of its sources.
+SCOPED_POSTGRES_BACKUP_SOURCES = frozenset({
+    'internal/application/postgres_backup.go',
+    'internal/application/shared_core_sql.go',
+})
 # The CLI entry point shares files with lifecycle and MCP authoring code.
 # Qualify only the exact attachment patch, including its mandatory tests and
 # Go shard binding, rather than classifying either mixed file by name.
@@ -1878,6 +1904,15 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             # fail-closed in the branch below.
             area = 'application-runtime-permission-manifest-validation'
             require(CODE_CHECKS)
+        elif path in SCOPED_POSTGRES_BACKUP_REVIEWED:
+            area = 'application-scoped-postgres-backup-reviewed'
+            require(CODE_CHECKS)
+            if path_status.get(path) not in ('added', 'modified'):
+                unresolved.append(
+                    'scoped PostgreSQL backup source/test status needs exact review: ' + path)
+            if path in SCOPED_POSTGRES_BACKUP_SOURCES:
+                selected.update(('atomic/docker/data-capabilities',
+                                 'atomic/podman/data-capabilities'))
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
