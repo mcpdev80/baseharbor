@@ -1,0 +1,117 @@
+package hostplatform_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
+)
+
+// TestStatePathPrecedence verifies the shared XDG/home precedence that the host
+// platform boundary owns for native Linux state paths. The outcomes match the
+// historical defaults and user overrides the CLI relied on before the boundary.
+func TestStatePathPrecedence(t *testing.T) {
+	t.Run("isolated state root wins over everything", func(t *testing.T) {
+		t.Setenv("BASEHARBOR_STATE_DIR", "/opt/isolated/state")
+		t.Setenv("XDG_DATA_HOME", "/tmp/xdg/data")
+
+		got := hostplatform.NewStatePath("XDG_DATA_HOME", "baseharbor", ".local/share/baseharbor", hostplatform.HomeFallback).Root()
+		want := filepath.Clean("/opt/isolated/state")
+		if got != want {
+			t.Fatalf("isolated root = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("XDG override without isolated root", func(t *testing.T) {
+		os.Unsetenv("BASEHARBOR_STATE_DIR")
+		t.Setenv("XDG_DATA_HOME", "/tmp/xdg/data")
+
+		got := hostplatform.NewStatePath("XDG_DATA_HOME", "baseharbor", ".local/share/baseharbor", hostplatform.HomeFallback).Root()
+		want := filepath.Join("/tmp/xdg/data", "baseharbor")
+		if got != want {
+			t.Fatalf("xdg override root = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("home fallback uses the real home directory", func(t *testing.T) {
+		os.Unsetenv("BASEHARBOR_STATE_DIR")
+		os.Unsetenv("XDG_DATA_HOME")
+
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			t.Skip("no usable home directory in this environment")
+		}
+		got := hostplatform.NewStatePath("XDG_DATA_HOME", "baseharbor", ".local/share/baseharbor", hostplatform.HomeFallback).Root()
+		want := filepath.Join(home, ".local/share/baseharbor")
+		if got != want {
+			t.Fatalf("home fallback root = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("cache fallback uses os.UserCacheDir", func(t *testing.T) {
+		os.Unsetenv("BASEHARBOR_STATE_DIR")
+		os.Unsetenv("XDG_RUNTIME_DIR")
+		t.Setenv("XDG_CACHE_HOME", "/tmp/xdg/cache")
+
+		got := hostplatform.NewStatePath("XDG_RUNTIME_DIR", "baseharbor", "sessions", hostplatform.CacheFallback).Root()
+		if got != "/tmp/xdg/cache" {
+			t.Fatalf("cache fallback = %q, want %q", got, "/tmp/xdg/cache")
+		}
+	})
+}
+
+// TestStatePathIsolated confirms the isolated-root predicate matches the
+// production BASEHARBOR_STATE_DIR override.
+func TestStatePathIsolated(t *testing.T) {
+	os.Unsetenv("BASEHARBOR_STATE_DIR")
+	if hostplatform.Isolated() {
+		t.Fatal("expected non-isolated without BASEHARBOR_STATE_DIR")
+	}
+	t.Setenv("BASEHARBOR_STATE_DIR", "/opt/isolated/state")
+	if !hostplatform.Isolated() {
+		t.Fatal("expected isolated when BASEHARBOR_STATE_DIR is set")
+	}
+}
+
+// TestDefaultBrowserOpenSelection verifies that the host platform boundary
+// centralises the per-platform launcher command without duplicating the GOOS
+// switch at each call site.
+func TestDefaultBrowserOpenSelection(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("unsupported launch platform for this test")
+	}
+
+	launched := make(chan string, 1)
+	open := hostplatform.NewDefaultBrowserOpen(func(_ context.Context, command string, args []string) error {
+		launched <- command
+		return nil
+	})
+
+	if err := open.OpenURL("https://operator.example/authorize"); err != nil {
+		t.Fatalf("OpenURL error: %v", err)
+	}
+
+	select {
+	case command := <-launched:
+		if command == "" {
+			t.Fatal("launcher received an empty command")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("browser launcher was not invoked")
+	}
+}
+
+// TestBrowserOpenRejectsMissingLauncher ensures a failing launcher surfaces an
+// error instead of being swallowed by the boundary.
+func TestBrowserOpenRejectsMissingLauncher(t *testing.T) {
+	open := hostplatform.NewDefaultBrowserOpen(func(_ context.Context, _ string, _ []string) error {
+		return context.Canceled
+	})
+	if err := open.OpenURL("https://operator.example/authorize"); err == nil {
+		t.Fatal("expected error from failing launcher")
+	}
+}

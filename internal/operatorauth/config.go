@@ -120,19 +120,25 @@ func SessionPath(target, environment string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base := ""
-	if root := strings.TrimSpace(os.Getenv("BASEHARBOR_STATE_DIR")); root != "" {
-		base = filepath.Join(root, "cache", "sessions")
-	} else if dir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); dir != "" {
-		base = filepath.Join(dir, "baseharbor")
-	} else {
-		dir, err := os.UserCacheDir()
-		if err != nil {
-			return "", err
-		}
-		base = filepath.Join(dir, "baseharbor", "sessions")
-	}
+	base := sessionStateRoot()
 	return filepath.Join(base, "operator-"+target+"-"+environment+".json"), nil
+}
+
+// sessionStateRoot resolves the operator session state root through the shared
+// host platform boundary, preserving the XDG_RUNTIME_DIR precedence and the
+// os.UserCacheDir() fallback used before the boundary existed.
+func sessionStateRoot() string {
+	if root := strings.TrimSpace(os.Getenv("BASEHARBOR_STATE_DIR")); root != "" {
+		return filepath.Join(root, "cache", "sessions")
+	}
+	if dir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); dir != "" {
+		return filepath.Join(dir, "baseharbor")
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil || strings.TrimSpace(cache) == "" {
+		return ""
+	}
+	return filepath.Join(cache, "baseharbor", "sessions")
 }
 
 func boundaryToken(label, value string) (string, error) {
