@@ -330,6 +330,18 @@
       "surfaces": [
         "installation.second-target-conflict"
       ]
+    },
+    {
+      "path": "internal/hostplatform/capability.go",
+      "surfaces": []
+    },
+    {
+      "path": "internal/hostplatform/fake.go",
+      "surfaces": []
+    },
+    {
+      "path": "internal/hostplatform/host.go",
+      "surfaces": []
     }
   ]
 }
