@@ -155,6 +155,14 @@
         "source.gate.atomic.docker.observability",
         "source.gate.atomic.podman.observability"
       ]
+    },
+    {
+      "path": "testdata/postgres-upgrade-restore",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ],
   "components": [
@@ -414,6 +422,7 @@
     {
       "id": "source.cmd.baha.app.postgres.upgrade.restore.integration.test.go",
       "path": "cmd/baha/app_postgres_upgrade_restore_integration_test.go",
+      "runtime_specific": true,
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
