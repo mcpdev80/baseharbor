@@ -155,13 +155,6 @@
         "source.gate.atomic.docker.observability",
         "source.gate.atomic.podman.observability"
       ]
-    },
-    {
-      "path": "internal/hostplatform",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
     }
   ],
   "components": [
@@ -4571,33 +4564,6 @@
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
       ]
-    },
-    {
-      "id": "source.internal_hostplatform_wsl2_go",
-      "path": "internal/hostplatform/wsl2.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal_hostplatform_wsl2_test_go",
-      "path": "internal/hostplatform/wsl2_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal_hostplatform_wsl2_conformance_test_go",
-      "path": "internal/hostplatform/wsl2_conformance_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
     }
   ],
   "gates": [
@@ -6370,32 +6336,6 @@
         "runtime.podman-service-stop",
         "runtime.podman-service-stop-tests",
         "source.canonical-cli.cmd.baha.control.plane.stop.native.test"
-      ],
-      "selection_scope": "focused"
-    },
-    {
-      "id": "native/docker/hostplatform-wsl2",
-      "runtime": "docker",
-      "covers": [
-        "source.gate.atomic.docker.data.capabilities"
-      ],
-      "source_components": [
-        "source.internal_hostplatform_wsl2_go",
-        "source.internal_hostplatform_wsl2_test_go",
-        "source.internal_hostplatform_wsl2_conformance_test_go"
-      ],
-      "selection_scope": "focused"
-    },
-    {
-      "id": "native/podman/hostplatform-wsl2",
-      "runtime": "podman",
-      "covers": [
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "source_components": [
-        "source.internal_hostplatform_wsl2_go",
-        "source.internal_hostplatform_wsl2_test_go",
-        "source.internal_hostplatform_wsl2_conformance_test_go"
       ],
       "selection_scope": "focused"
     }

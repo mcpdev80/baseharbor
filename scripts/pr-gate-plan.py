@@ -468,17 +468,6 @@ CAPABILITY_CHECKS = [
     {'id': 'capability-package-tests', 'owner': 'internal/capability',
      'command': 'go test ./internal/capability/... -count=1'},
 ]
-# Package-local conformance tests for hostplatform interfaces and WSL2 detection.
-# These tests verify WSL2 environment detection, capacity monitoring, and conformance
-# to hostplatform interfaces without requiring privileged access or host resource overrides.
-SAFE_HOSTPLATFORM_TESTS = {
-    'internal/hostplatform/wsl2_test.go',
-    'internal/hostplatform/wsl2_conformance_test.go',
-}
-HOSTPLATFORM_CHECKS = [
-    {'id': 'hostplatform-package-tests', 'owner': 'internal/hostplatform',
-     'command': 'go test ./internal/hostplatform/... -count=1'},
-]
 # Exact reviewed runtime native-binding projection of PR #1096 (b7b21dad): the
 # credential-material + host-port projection source of the switch-back retention
 # change. Its paired package regression runs under the existing source-contracts
@@ -1643,11 +1632,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
             selected.add('integration/static/public-contracts')
-        elif path in SAFE_HOSTPLATFORM_TESTS:
-            area = 'hostplatform-conformance-test'
-            require(CODE_CHECKS)
-            require(HOSTPLATFORM_CHECKS)
-            selected.add('integration/static/public-contracts')
         elif path in ('internal/capability/lifecycle.go',
                       'internal/capability/service_binding.go',
                       'internal/capability/service_binding_test.go'):
@@ -1696,11 +1680,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             require(CODE_CHECKS)
             require(CAPABILITY_CHECKS)
             unresolved.append('provider/capability registry or lifecycle impact needs targeted qualification: ' + path)
-        elif path.startswith('internal/hostplatform/'):
-            area = 'hostplatform-implementation'
-            require(CODE_CHECKS)
-            require(HOSTPLATFORM_CHECKS)
-            selected.add('integration/static/public-contracts')
         elif path.startswith('testdata/adoption-parity/'):
             # #1222 static adoption fixtures (README/compose/k8s/quadlet). Bind to
             # the same focused inspect checks that already run the
