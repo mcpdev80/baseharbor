@@ -732,6 +732,34 @@ jobs:
           set -euo pipefail
           go test ./cmd/baha -run 'TestInspectSelfUpdateReportsAssetAndRelation|TestPerformSelfUpdate|TestChecksumForReleaseAsset|TestSelfUpdateSupportsLinuxAndDarwinPlatforms|TestSelfUpdateAssetNameForPlatform|TestResolveSelfUpdateAssetForPlatform' -v -count=1
 
+  # Card 0429-021: the Darwin host adapter conformance job. It runs the
+  # build-tagged darwin conformance tests on a real macOS runner only when
+  # the darwin host sources or this workflow changed, proving the native
+  # paths, browser, terminal and read-only trust status work on macOS. The
+  # conformance never claims a published release artifact and stays under the
+  # ten-minute job cap.
+  darwin_host_tests:
+    name: PR · Darwin host adapter conformance
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.darwin_host_changed == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run Darwin host adapter conformance on macOS
+        run: |
+          set -euo pipefail
+          go test ./internal/hostdarwin/... -v -count=1
+
   main_release_prerelease:
     name: PR · Pre-Release qualification
     if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
@@ -788,6 +816,7 @@ jobs:
       go_changed: ${{ steps.plan.outputs.go_changed }}
       ci_changed: ${{ steps.plan.outputs.ci_changed }}
       darwin_updater_changed: ${{ steps.plan.outputs.darwin_updater_changed }}
+      darwin_host_changed: ${{ steps.plan.outputs.darwin_host_changed }}
       darwin_install_changed: ${{ steps.darwin_install.outputs.changed }}
       source_pin_validation: ${{ steps.source_pin.outputs.source_pin_validation }}
       source_pin_release: ${{ steps.source_pin.outputs.source_pin_release }}
@@ -918,6 +947,18 @@ jobs:
               )
           print('darwin_updater_changed='
                 + str(any(darwin_related(p) for p in paths)).lower())
+          # Card 0429-021: the Darwin host adapter conformance job runs on a
+          # real macOS runner only when the darwin host sources or this
+          # workflow changed; otherwise it is scoped-skipped. The native
+          # conformance exercises real paths, browser, terminal and read-only
+          # trust status and never claims a published artifact.
+          def darwin_host_related(p):
+              return (
+                  p.startswith('internal/hostdarwin/')
+                  or p == '.github/workflows/ci.yml'
+              )
+          print('darwin_host_changed='
+                + str(any(darwin_host_related(p) for p in paths)).lower())
           PYTHON
           # The immutable controller supports historical stacked targets.
           # Once merged, ordinary trusted-target policy is used automatically.
@@ -2103,7 +2144,7 @@ jobs:
   # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, pr_darwin_install]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, darwin_host_tests, pr_darwin_install]
     if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2136,6 +2177,8 @@ jobs:
           GO_RESULT: ${{ needs.pr_affected_go.result }}
           DARWIN_UPDATER_REQUIRED: ${{ needs.pr_plan.outputs.darwin_updater_changed }}
           DARWIN_UPDATER_RESULT: ${{ needs.darwin_updater_tests.result }}
+          DARWIN_HOST_REQUIRED: ${{ needs.pr_plan.outputs.darwin_host_changed }}
+          DARWIN_HOST_RESULT: ${{ needs.darwin_host_tests.result }}
         run: |
           set -euo pipefail
           case "$CANDIDATE_REQUIRED" in
@@ -2190,6 +2233,15 @@ jobs:
           case "$DARWIN_UPDATER_REQUIRED" in
             true) test "$DARWIN_UPDATER_RESULT" = success ;;
             false) test "$DARWIN_UPDATER_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+          # Card 0429-021: the scoped Darwin host adapter conformance job is
+          # required exactly when the darwin host sources or this workflow
+          # changed; otherwise it must have been scoped-skipped. Fail closed on
+          # a missing selection.
+          case "$DARWIN_HOST_REQUIRED" in
+            true) test "$DARWIN_HOST_RESULT" = success ;;
+            false) test "$DARWIN_HOST_RESULT" = skipped ;;
             *) exit 1 ;;
           esac
       - name: Require selected public contract checks
