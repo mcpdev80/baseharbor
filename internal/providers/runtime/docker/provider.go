@@ -5,6 +5,7 @@ import (
 	"os/exec"
 
 	"github.com/mcpdev80/baseharbor/internal/availability"
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	runtimecontract "github.com/mcpdev80/baseharbor/internal/runtime/contract"
@@ -31,6 +32,17 @@ func New(ctx context.Context) (*Provider, error) {
 	engine, err := bhruntime.ResolveDockerEngine(ctx, path)
 	if err != nil {
 		return nil, err
+	}
+	// A verified Desktop VM endpoint must carry a passing vm-isolation proof
+	// before the runtime provider adopts it as an isolated runtime (D1/D2).
+	// resolveDockerEngine already fails closed for a Desktop VM without a
+	// passing proof; a nil proof on a verified endpoint means the endpoint
+	// is not a vm-isolated Desktop VM and cannot be adopted here.
+	if engine.VMIsolation == nil {
+		return nil, hostplatform.NewUnsupported("docker.desktop.vm.isolation",
+			"the selected Docker endpoint is not a vm-isolated Desktop VM",
+			"verify Docker Desktop is running and its VM owns the selected endpoint",
+			"activate the Docker Desktop VM and select its verified endpoint")
 	}
 	return &Provider{Compose: bhruntime.NewDockerCLIBackend(path, engine)}, nil
 }

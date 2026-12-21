@@ -40,20 +40,31 @@ func TestVerifyDockerDesktopVMIsolationVerifiedPasses(t *testing.T) {
 	}
 }
 
+// provenanceState binds an observed platform identity to a Desktop VM proof
+// through the adapter's provenance fixture. It never copies the observed
+// identity blindly: it carries the observed PlatformID as the endpoint
+// daemon identity only, and always attaches the verified VM owner, isolation
+// and fresh capacity a genuine endpoint probe would supply. This mirrors how
+// production observation feeds a verified docker-info probe plus the VM's own
+// bind-mount, socket protection and capacity evidence into the proof.
+func provenanceState(observed hostplatform.PlatformIdentity) DockerDesktopVMState {
+	return DockerDesktopVMState{
+		EndpointID:         observed.PlatformID(),
+		VMOwner:            "docker-desktop-vm",
+		IsDesktopVM:        true,
+		BindMountProtected: true,
+		SocketProtected:    true,
+	}
+}
+
 // TestVerifyDockerDesktopVMIsolationEndpointOwnership exercises the shared
-// ownership contract with the adapter as the observed PlatformIdentity.
+// ownership contract with the adapter as the observed PlatformIdentity. The
+// provenance fixture feeds the observed identity into the proof, and the
+// privileged-fallback instrument is wired so the contract asserts the proof
+// never falls back to a host daemon at either execution boundary.
 func TestVerifyDockerDesktopVMIsolationEndpointOwnership(t *testing.T) {
-	hostplatformtest.CheckEndpointOwnership(t, func(observed hostplatform.PlatformIdentity, expectedID string, useEndpoint, _ func()) error {
-		proof := NewDockerDesktopVMIsolation(
-			DockerDesktopVMState{
-				EndpointID:         observed.PlatformID(),
-				VMOwner:            "docker-desktop-vm",
-				IsDesktopVM:        true,
-				BindMountProtected: true,
-				SocketProtected:    true,
-			},
-			freshCapacity(),
-		)
+	hostplatformtest.CheckEndpointOwnership(t, func(observed hostplatform.PlatformIdentity, expectedID string, useEndpoint, usePrivilegedFallback func()) error {
+		proof := NewDockerDesktopVMIsolation(provenanceState(observed), freshCapacity())
 		if err := proof.VerifyDockerDesktopVMIsolation(expectedID, DockerDesktopVMCapacityRequirement{}); err != nil {
 			return err
 		}
