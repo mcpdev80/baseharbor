@@ -1219,42 +1219,6 @@ class MappingTests(unittest.TestCase):
         self.assertEqual('unresolved', result['coverage_status'])
         self.assertTrue(result['unresolved_coverage'])
 
-    def test_postgres_upgrade_restore_fixture_resolves(self):
-        # 0429-037: the fixed PostgreSQL upgrade-and-restore journey fixture
-        # (workload module, compose/Dockerfile and app manifests) binds to the
-        # same focused code and CLI checks - no new gate, no widening. Its
-        # runtime qualification comes from the catalog component row of the
-        # journey test (pr-gate-coverage.json), never from this planner
-        # branch. Only this exact prefix resolves.
-        for name in ['testdata/postgres-upgrade-restore/.gitignore',
-                     'testdata/postgres-upgrade-restore/Dockerfile',
-                     'testdata/postgres-upgrade-restore/README.md',
-                     'testdata/postgres-upgrade-restore/baseharbor.yaml',
-                     'testdata/postgres-upgrade-restore/compose.yaml',
-                     'testdata/postgres-upgrade-restore/go.mod',
-                     'testdata/postgres-upgrade-restore/main.go']:
-            with self.subTest(path=name):
-                result = planner.plan(diff(paths(name)), REQ, MAP_26)
-                self.assertEqual('resolved', result['coverage_status'])
-                self.assertFalse(result['unresolved_coverage'])
-                self.assertFalse(result['broad_required'])
-                self.assertEqual([], result['selected_gates'])
-                ids = {c['id'] for c in result['required_validation_checks']}
-                self.assertEqual({'source-contracts', 'cli-guided-tests',
-                                  'cli-vet', 'cli-build'}, ids)
-
-    def test_postgres_upgrade_restore_neighbor_prefix_stays_unresolved(self):
-        # Fail-closed regression: a sibling path that merely starts with the
-        # fixture name (without the exact directory separator) stays in the
-        # unresolved catch-all.
-        for name in ['testdata/postgres-upgrade-restore-extra/main.go',
-                     'testdata/postgres-upgrade-restoreX/main.go',
-                     'testdata/postgres-upgrade-restore.go']:
-            with self.subTest(path=name):
-                result = planner.plan(diff(paths(name)), REQ, MAP_26)
-                self.assertEqual('unresolved', result['coverage_status'])
-                self.assertTrue(result['unresolved_coverage'])
-
     def test_reconcile_source_runs_focused_inspect_checks_resolved(self):
         # core-752 permanent lane: only the exact reviewed reconciliation files
         # resolve to the focused package checks, with zero native gates.

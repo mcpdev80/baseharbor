@@ -1688,18 +1688,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             # unmatched file still falls to the fail-closed catch-all below.
             area = 'inspect-testdata-fixed'
             require(INSPECT_CHECKS)
-        elif path.startswith('testdata/postgres-upgrade-restore/'):
-            # 0429-037 fixed PostgreSQL upgrade-and-restore journey fixture
-            # (workload repository plus compose/Dockerfile and app manifests).
-            # The data-capabilities acceptance journey builds and exercises this
-            # exact tree at runtime on both runners; its runtime gates come from
-            # the catalog component row for the journey test, not this branch.
-            # Bind the fixture to the same focused journey validations - no new
-            # gate, no widening. Only this prefix resolves; any other unmatched
-            # file still falls to the fail-closed catch-all below.
-            area = 'postgres-upgrade-restore-fixture'
-            require(CODE_CHECKS)
-            require(CLI_CHECKS)
         elif path in PROJECTION_REVIEWED_FILES:
             area = 'application-projection-reviewed-path'
             require(PROJECTION_CHECKS)

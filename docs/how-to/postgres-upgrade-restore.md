@@ -6,7 +6,7 @@ The supported contract states share one PostgreSQL provider realization and the 
 
 ## Adopt the existing repository without code changes
 
-The fixture repository under `testdata/postgres-upgrade-restore` is adopted as it is. BaseHarbor never replaces the application code; the workload consumes the managed SQL instance through the injected `DATABASE_URL` binding.
+The CI acceptance journey materializes a small synthetic existing-application repository — a Go HTTP service built from stdlib `net/http` and the repository-pinned `pgx`, with its workload stack and app manifest — in an isolated temporary directory and adopts it as it is. BaseHarbor never replaces the application code; the workload consumes the managed SQL instance through the injected `DATABASE_URL` binding.
 
 Inspect the non-mutating plan before the first apply:
 
@@ -98,6 +98,6 @@ baha app status
 
 ## Reproducible evidence
 
-The journey is `TestPostgresUpgradeRestoreContractChangeRecoveryInCI` in `cmd/baha/app_postgres_upgrade_restore_integration_test.go`. It runs on the existing native `data-capabilities` acceptance route — one runtime per job, no parallel CI — with `BASEHARBOR_POSTGRES_UPGRADE_RESTORE_ACCEPTANCE=1`, and asserts the plan, the records, the HTTP behavior, the refusal and the recovery described above. The fixture and its manual reproduction commands are documented in `testdata/postgres-upgrade-restore/README.md`.
+The journey is `TestPostgresUpgradeRestoreContractChangeRecoveryInCI` in `cmd/baha/app_postgres_upgrade_restore_integration_test.go`. It runs on the existing native `data-capabilities` acceptance route — one runtime per job, no parallel CI — with `BASEHARBOR_POSTGRES_UPGRADE_RESTORE_ACCEPTANCE=1`, and asserts the plan, the records, the HTTP behavior, the refusal and the recovery described above. The test materializes the synthetic fixture itself in an isolated temporary directory; the repository carries no fixture tree, and the journey stores only synthetic entries — no real data and no credentials.
 
 See [Backup and restore](backup-restore.md) for the general backup boundary and the [Backup and restore reference](../reference/backup-and-restore.md) for exact recovery behavior.

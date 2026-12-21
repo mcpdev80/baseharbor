@@ -6,7 +6,7 @@ Die unterstützten Contract-Zustände teilen eine PostgreSQL-Provider-Realisieru
 
 ## Das existierende Repository ohne Code-Änderungen übernehmen
 
-Das Fixture-Repository unter `testdata/postgres-upgrade-restore` wird unverändert übernommen. BaseHarbor ersetzt den Applikationscode nie; die Workload verwendet die verwaltete SQL-Instanz über die injizierte `DATABASE_URL`-Bindung.
+Die CI-Acceptance-Journey materialisiert ein kleines synthetisches existierendes Application-Repository — einen Go-HTTP-Service aus Stdlib `net/http` und dem im Repository gepinnten `pgx` samt Workload-Stack und App-Manifest — in einem isolierten temporären Verzeichnis und übernimmt es unverändert. BaseHarbor ersetzt den Applikationscode nie; die Workload verwendet die verwaltete SQL-Instanz über die injizierte `DATABASE_URL`-Bindung.
 
 Prüfe vor dem ersten Apply den nicht mutierenden Plan:
 
@@ -98,6 +98,6 @@ baha app status
 
 ## Reproduzierbare Evidenz
 
-Die Journey ist `TestPostgresUpgradeRestoreContractChangeRecoveryInCI` in `cmd/baha/app_postgres_upgrade_restore_integration_test.go`. Sie läuft auf der bestehenden nativen `data-capabilities`-Acceptance-Route — ein Runtime pro Job, keine parallele CI — mit `BASEHARBOR_POSTGRES_UPGRADE_RESTORE_ACCEPTANCE=1` und prüft Plan, Datensätze, HTTP-Verhalten, Ablehnung und Recovery wie oben beschrieben. Das Fixture und seine manuellen Reproduktionsbefehle sind in `testdata/postgres-upgrade-restore/README.md` dokumentiert.
+Die Journey ist `TestPostgresUpgradeRestoreContractChangeRecoveryInCI` in `cmd/baha/app_postgres_upgrade_restore_integration_test.go`. Sie läuft auf der bestehenden nativen `data-capabilities`-Acceptance-Route — ein Runtime pro Job, keine parallele CI — mit `BASEHARBOR_POSTGRES_UPGRADE_RESTORE_ACCEPTANCE=1` und prüft Plan, Datensätze, HTTP-Verhalten, Ablehnung und Recovery wie oben beschrieben. Die Testdatei materialisiert das synthetische Fixture selbst in einem isolierten temporären Verzeichnis; das Repository enthält keinen Fixture-Baum, und die Journey speichert nur synthetische Datensätze — keine echten Daten und keine Zugangsdaten.
 
 Siehe [Backup und Restore](backup-restore.md) für die allgemeine Backup-Grenze und die [Backup-und-Restore-Referenz](../reference/backup-and-restore.md) für das genaue Recovery-Verhalten.

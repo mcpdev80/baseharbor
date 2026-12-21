@@ -535,16 +535,16 @@ jobs:
           fi
           changed="$RUNNER_TEMP/postgres-upgrade-restore-changed.txt"
           git diff --no-renames --name-only "$follow_up_base" "$CANDIDATE_SHA" -- \
-            cmd/baha/app_postgres_upgrade_restore_integration_test.go \
-            testdata/postgres-upgrade-restore > "$changed"
+            cmd/baha/app_postgres_upgrade_restore_integration_test.go > "$changed"
           if [ -s "$changed" ]; then
             # The PostgreSQL upgrade-and-restore contract-change journey runs
-            # on the exact atomic data-capabilities gate whenever its sources
-            # or the existing-repository fixture change (0429-037). The
-            # preceding journeys already loaded and published the candidate
-            # runtime image, so only the isolated test fixture environment is
-            # prepared here. The journey re-runs its own supported contract
-            # change, refusal and recovery; it never grants provider consent.
+            # on the exact atomic data-capabilities gate whenever its journey
+            # test source changes (0429-037); the synthetic existing-repository
+            # fixture is materialized inside the test itself. The preceding
+            # journeys already loaded and published the candidate runtime
+            # image, so only the isolated test fixture environment is prepared
+            # here. The journey re-runs its own supported contract change,
+            # refusal and recovery; it never grants provider consent.
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
             unset BASEHARBOR_TARGET
             export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-pg-upgrade-restore-xdg/config"
