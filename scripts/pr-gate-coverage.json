@@ -1489,6 +1489,13 @@
       ]
     },
     {
+      "id": "source.internal.providers.runtime.podman.executor.go",
+      "path": "internal/providers/runtime/podman/executor.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle"
+      ]
+    },
+    {
       "id": "source.internal.providers.runtime.podman.explorer.units.go",
       "path": "internal/providers/runtime/podman/explorer_units.go",
       "surfaces": [
