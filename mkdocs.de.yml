@@ -146,6 +146,7 @@ nav:
   - Architekturentscheidungen: decisions/index.md
   - Spezifikationen:
     - Überblick: spec/README.md
+    - Host-Plattform und Kapazität: spec/host-platform-ownership-capacity.md
     - Application Contract v1: spec/application-contract-v1.md
     - Provider Contract v1: spec/provider-contract-v1.md
     - Development Extension v1: spec/development-extension-v1.md
