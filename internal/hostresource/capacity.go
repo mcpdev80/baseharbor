@@ -91,10 +91,18 @@ func ReadCgroupMemory(dir string) (CgroupMemory, error) {
 		}
 		result.LimitBytes = value
 	}
-	if high, ok, readErr := readCgroupUint(filepath.Join(dir, "memory.high")); readErr == nil && ok {
+	high, highOK, highErr := readCgroupUint(filepath.Join(dir, "memory.high"))
+	if highErr != nil {
+		return CgroupMemory{}, fmt.Errorf("read cgroup memory.high: %w", highErr)
+	}
+	if highOK {
 		result.HighBytes = high
 	}
-	if current, ok, readErr := readCgroupUint(filepath.Join(dir, "memory.current")); readErr == nil && ok {
+	current, currentOK, currentErr := readCgroupUint(filepath.Join(dir, "memory.current"))
+	if currentErr != nil {
+		return CgroupMemory{}, fmt.Errorf("read cgroup memory.current: %w", currentErr)
+	}
+	if currentOK {
 		result.CurrentBytes = current
 		result.CurrentValid = true
 	}
@@ -157,16 +165,28 @@ func ReadEngineCapacity(meminfoPath, pressurePath, cgroupDir string) (EngineCapa
 
 // effectiveCapBytes returns the hard memory cap of the observed cgroup
 // constraint and whether any cap applies. memory.high throttles reclaim and
-// constrains admission when it is lower than the hard limit.
+// constrains admission when it is lower than the hard limit; a memory.max of
+// zero (no numeric limit and not "max") also carries no cap.
 func (c CgroupMemory) effectiveCapBytes() (capBytes uint64, limited bool) {
 	if !c.Observed {
 		return 0, false
 	}
+	// Determine the hard limit: "max" means unlimited (LimitBytes=0,
+	// Unlimited=true); a numeric value gives LimitBytes>0; an explicit
+	// memory.max=0 without HighBytes means no cap.
+	var hardCap uint64
 	if !c.Unlimited && c.LimitBytes > 0 {
-		return c.LimitBytes, true
+		hardCap = c.LimitBytes
 	}
+	// memory.high throttles reclaim and constrains admission when it is
+	// lower than the hard limit. Both being zero means unlimited.
 	if c.HighBytes > 0 {
-		return c.HighBytes, true
+		if hardCap == 0 || c.HighBytes < hardCap {
+			return c.HighBytes, true
+		}
+	}
+	if hardCap > 0 {
+		return hardCap, true
 	}
 	return 0, false
 }

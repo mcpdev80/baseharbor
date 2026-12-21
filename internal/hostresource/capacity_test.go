@@ -65,6 +65,62 @@ func TestReadCgroupMemoryRejectsMissingAndMalformed(t *testing.T) {
 	}
 }
 
+func TestReadCgroupMemoryRejectsCorruptedHigh(t *testing.T) {
+	// memory.max is valid, but memory.high is corrupted. The read must fail
+	// rather than silently ignoring the corruption and reporting a
+	// potentially unlimited constraint.
+	dir := t.TempDir()
+	writeFixture(t, dir, "memory.max", "max\n")
+	writeFixture(t, dir, "memory.high", "not-a-number\n")
+	if _, err := ReadCgroupMemory(dir); err == nil {
+		t.Fatal("corrupted memory.high must fail the constraint read")
+	}
+}
+
+func TestReadCgroupMemoryRejectsCorruptedCurrent(t *testing.T) {
+	// memory.max and memory.high are valid, but memory.current is corrupted.
+	// The read must fail rather than reporting an incomplete constraint.
+	dir := t.TempDir()
+	writeFixture(t, dir, "memory.max", "max\n")
+	writeFixture(t, dir, "memory.high", "805306368\n")
+	writeFixture(t, dir, "memory.current", "bad\n")
+	if _, err := ReadCgroupMemory(dir); err == nil {
+		t.Fatal("corrupted memory.current must fail the constraint read")
+	}
+}
+
+func TestReadCgroupMemoryNumericLimitWithLowerHigh(t *testing.T) {
+	// The existing fixture already covers memory.max + lower memory.high.
+	// This test additionally verifies the effective cap through
+	// CgroupMemory.effectiveCapBytes() for a numeric max with a lower high.
+	dir := t.TempDir()
+	writeFixture(t, dir, "memory.max", "1073741824\n") // 1 GiB
+	writeFixture(t, dir, "memory.high", "805306368\n") // 768 MiB
+	writeFixture(t, dir, "memory.current", "939524096\n")
+	got, err := ReadCgroupMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capBytes, limited := got.effectiveCapBytes()
+	if !limited || capBytes != 768<<20 {
+		t.Fatalf("effectiveCapBytes = (%d, %t), want (768 MiB, true): %#v", capBytes, limited, got)
+	}
+}
+
+func TestReadCgroupMemoryMaxZeroWithoutHigh(t *testing.T) {
+	// memory.max=0 with no memory.high: no cap applies.
+	dir := t.TempDir()
+	writeFixture(t, dir, "memory.max", "0\n")
+	got, err := ReadCgroupMemory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capBytes, limited := got.effectiveCapBytes()
+	if limited || capBytes != 0 {
+		t.Fatalf("effectiveCapBytes = (%d, %t), want (0, false) for memory.max=0 without high", capBytes, limited)
+	}
+}
+
 func TestReadEngineCapacityDistinguishesTotalFreeAvailable(t *testing.T) {
 	root := t.TempDir()
 	meminfo := writeFixture(t, root, "meminfo",

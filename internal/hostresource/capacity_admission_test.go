@@ -72,18 +72,55 @@ func TestAdmitCapacityUsesConstrainedCgroupBudget(t *testing.T) {
 }
 
 func TestAdmitCapacityMemoryHighConstrainsBudget(t *testing.T) {
+	// memory.max sets a numeric hard limit and memory.high is lower; the
+	// tighter memory.high must constrain the budget (D2).
 	capacity := freshCapacity()
 	capacity.Cgroup = CgroupMemory{
 		Observed:     true,
-		HighBytes:    768 << 20,
+		LimitBytes:   1 << 30,   // memory.max = 1 GiB
+		HighBytes:    768 << 20, // memory.high = 768 MiB, tighter
 		CurrentBytes: 256 << 20,
 		CurrentValid: true,
 	}
 	decision := admit(capacity)
 	if decision.Budget != 512<<20 {
-		t.Fatalf("budget = %d, want the remaining memory.high allowance", decision.Budget)
+		t.Fatalf("budget = %d, want the remaining memory.high allowance (768-256=512 MiB)", decision.Budget)
 	}
 	requireNotSafe(t, decision, "memory.high constrained budget")
+}
+
+func TestAdmitCapacityMemoryMaxZeroWithoutHighIsUnlimited(t *testing.T) {
+	// memory.max=0 with no HighBytes: no numeric limit and not "max",
+	// so no cap applies and host available memory is the budget.
+	capacity := freshCapacity()
+	capacity.Cgroup = CgroupMemory{
+		Observed: true,
+		// LimitBytes=0, Unlimited=false, HighBytes=0: no cap.
+	}
+	decision := admit(capacity)
+	if decision.Budget != 4<<30 {
+		t.Fatalf("budget = %d, want host available memory when no cap applies", decision.Budget)
+	}
+	if decision.Decision != DecisionSafe {
+		t.Fatalf("decision = %s, want SAFE for unlimited cgroup", decision.Decision)
+	}
+}
+
+func TestAdmitCapacityMemoryHighHigherThanMaxUsesMax(t *testing.T) {
+	// memory.high higher than memory.max: the hard limit constrains.
+	capacity := freshCapacity()
+	capacity.Cgroup = CgroupMemory{
+		Observed:     true,
+		LimitBytes:   512 << 20, // memory.max = 512 MiB
+		HighBytes:    768 << 20, // memory.high = 768 MiB, higher than max
+		CurrentBytes: 256 << 20,
+		CurrentValid: true,
+	}
+	decision := admit(capacity)
+	if decision.Budget != 256<<20 {
+		t.Fatalf("budget = %d, want the remaining memory.max allowance (512-256=256 MiB)", decision.Budget)
+	}
+	requireNotSafe(t, decision, "memory.max constrains over higher memory.high")
 }
 
 func TestAdmitCapacityRejectsStaleEvidence(t *testing.T) {
