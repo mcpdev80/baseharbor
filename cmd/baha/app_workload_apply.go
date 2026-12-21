@@ -28,6 +28,14 @@ type repositoryWorkloadExecution struct {
 	configFingerprints map[string]string
 	buildChanged       map[string]struct{}
 	artifactPlan       map[string]ArtifactResolution
+	// buildEnvironment holds the workload environment with arbitrary
+	// secrets.required/secrets.optional names removed (card 0429-032).
+	// It is used exclusively for image builds to keep arbitrary workload
+	// credentials out of the build child environment as the primary control.
+	buildEnvironment map[string]string
+	// buildEnvironmentCredentialValues holds the workload-only credential
+	// values that the image-build scrub redacts as defense in depth.
+	buildEnvironmentCredentialValues []string
 }
 
 func prepareRepositoryWorkloadExecution(ctx context.Context, out io.Writer, compose bhruntime.RuntimeProvider, resolved resolvedApplication, files application.RuntimeFiles) (*repositoryWorkloadExecution, bool, error) {
@@ -105,21 +113,31 @@ func prepareRepositoryWorkloadExecution(ctx context.Context, out io.Writer, comp
 		return nil, false, fmt.Errorf("resolve application workload artifacts: %w", err)
 	}
 
+	// Separate workload-only credentials from non-credential workload
+	// configuration for the image-build path (card 0429-032, runtime secret
+	// isolation). Arbitrary secrets.required/secrets.optional names and the
+	// documented credential keys are isolated from the build child
+	// environment as the primary control; their values are collected for
+	// defense-in-depth scrubbing of build failure output.
+	buildEnvironment, buildEnvironmentCredentialValues := buildIsolatedWorkloadEnvironment(resolved, environment)
+
 	return &repositoryWorkloadExecution{
-		compose:            compose,
-		resolved:           resolved,
-		files:              files,
-		workload:           workload,
-		environment:        environment,
-		composeFiles:       composeFiles,
-		expectedServices:   expectedServices,
-		workloadProtocols:  workloadProtocols,
-		beforeServices:     beforeServices,
-		freshStart:         len(beforeStates) == 0,
-		buildFingerprints:  buildFingerprints,
-		configFingerprints: configFingerprints,
-		buildChanged:       map[string]struct{}{},
-		artifactPlan:       artifactPlan,
+		compose:                          compose,
+		resolved:                         resolved,
+		files:                            files,
+		workload:                         workload,
+		environment:                      environment,
+		composeFiles:                     composeFiles,
+		expectedServices:                 expectedServices,
+		workloadProtocols:                workloadProtocols,
+		beforeServices:                   beforeServices,
+		freshStart:                       len(beforeStates) == 0,
+		buildFingerprints:                buildFingerprints,
+		configFingerprints:               configFingerprints,
+		buildChanged:                     map[string]struct{}{},
+		artifactPlan:                     artifactPlan,
+		buildEnvironment:                 buildEnvironment,
+		buildEnvironmentCredentialValues: buildEnvironmentCredentialValues,
 	}, true, nil
 }
 
@@ -154,9 +172,25 @@ func (e *repositoryWorkloadExecution) rebuildChangedServices(ctx context.Context
 	}
 
 	cli.ReportActivityDetail(out, "source changes detected: "+strings.Join(changed, ", "))
-	if err := e.compose.BuildProjectFilesSelectedProgress(ctx, e.workload.Project, e.workload.RepositoryRoot, e.environment, changed, func(detail string) {
-		cli.ReportActivityDetail(out, detail)
-	}, e.composeFiles...); err != nil {
+	// Use the isolated build environment that excludes arbitrary workload
+	// credentials (card 0429-032, runtime secret isolation). The credential
+	// values are collected for defense-in-depth scrubbing of build failure
+	// output, covering secrets.required/secrets.optional names with no
+	// detectable keyword marker.
+	// Pass the credential values to providers that support extended scrubbing.
+	if err := buildProjectFilesWithCredentialValues(
+		ctx,
+		e.compose,
+		e.workload.Project,
+		e.workload.RepositoryRoot,
+		e.buildEnvironment,
+		changed,
+		func(detail string) {
+			cli.ReportActivityDetail(out, detail)
+		},
+		e.buildEnvironmentCredentialValues,
+		e.composeFiles...,
+	); err != nil {
 		return fmt.Errorf("rebuild changed application workload: %w", err)
 	}
 
@@ -396,4 +430,101 @@ func (e *repositoryWorkloadExecution) recordReady(out io.Writer, status reposito
 	}
 	fmt.Fprintf(out, "Workload Compose: %s\n", e.workload.Compose)
 	return nil
+}
+
+// buildIsolatedWorkloadEnvironment separates workload-only credentials from
+// non-credential workload configuration for the image-build path (card
+// 0429-032, runtime secret isolation). It returns:
+//   - a build environment with arbitrary secrets.required/secrets.optional
+//     names removed (the primary control that keeps them out of the build
+//     child environment), and
+//   - the workload-only credential values collected from the declared secret
+//     names (for defense-in-depth scrubbing of build failure output).
+//
+// The documented credential keys (connection URLs, telemetry headers, any key
+// carrying a credential marker) are already filtered by the runtime layer's
+// credentialEnvironmentKey vocabulary; this helper adds the arbitrary
+// secrets.required/secrets.optional names that carry no detectable marker.
+func buildIsolatedWorkloadEnvironment(resolved resolvedApplication, environment map[string]string) (map[string]string, []string) {
+	// Collect all secret names the manifest declares (required and optional).
+	var secretNames []string
+	secretNames = append(secretNames, application.RequiredSecretNames(resolved.Manifest)...)
+	secretNames = append(secretNames, application.OptionalSecretNames(resolved.Manifest)...)
+
+	if len(secretNames) == 0 {
+		// No secrets declared; the build environment is the full workload
+		// environment unchanged.
+		return environment, nil
+	}
+
+	// Build a set of secret names for O(1) lookup.
+	secretNameSet := make(map[string]struct{}, len(secretNames))
+	for _, name := range secretNames {
+		secretNameSet[name] = struct{}{}
+	}
+
+	// Create the isolated build environment by excluding all declared secret
+	// names. The runtime layer's credentialEnvironmentKey filter already drops
+	// keys with credential markers; this removes the arbitrary names that
+	// carry no marker (APP_KEY, JWT_KEY, SIGNING_KEY, DB_DSN, etc.).
+	buildEnv := make(map[string]string, len(environment))
+	credentialValues := make([]string, 0, len(secretNames))
+	for key, value := range environment {
+		if _, isSecret := secretNameSet[key]; isSecret {
+			// This is a declared secret; collect its value for scrubbing and
+			// exclude it from the build environment.
+			if value != "" {
+				credentialValues = append(credentialValues, value)
+			}
+			continue
+		}
+		// Non-secret workload configuration; keep it in the build environment.
+		buildEnv[key] = value
+	}
+
+	return buildEnv, credentialValues
+}
+
+// buildProviderWithCredentialValues is an optional interface that providers
+// can implement to receive additional credential values for build-error
+// scrubbing (card 0429-032, runtime secret isolation). This allows providers
+// to redact workload-only credential values that were collected from
+// secrets.required/secrets.optional names carrying no detectable marker.
+type buildProviderWithCredentialValues interface {
+	BuildProjectFilesSelectedProgressWithCredentialValues(
+		ctx context.Context,
+		project, workdir string,
+		environment map[string]string,
+		services []string,
+		onProgress func(string),
+		credentialValues []string,
+		composeFiles ...string,
+	) error
+}
+
+// buildProjectFilesWithCredentialValues calls BuildProjectFilesSelectedProgress
+// on the provider, passing additional credential values if the provider supports
+// it. If the provider does not implement the extended interface, it falls back
+// to the standard BuildProjectFilesSelectedProgress method.
+func buildProjectFilesWithCredentialValues(
+	ctx context.Context,
+	provider bhruntime.RuntimeProvider,
+	project, workdir string,
+	environment map[string]string,
+	services []string,
+	onProgress func(string),
+	credentialValues []string,
+	composeFiles ...string,
+) error {
+	// Try the extended interface first
+	if extended, ok := provider.(buildProviderWithCredentialValues); ok {
+		return extended.BuildProjectFilesSelectedProgressWithCredentialValues(
+			ctx, project, workdir, environment, services, onProgress, credentialValues, composeFiles...,
+		)
+	}
+
+	// Fall back to standard interface
+	return provider.BuildProjectFilesSelectedProgress(
+		ctx, project, workdir, environment, services, onProgress, composeFiles...,
+	)
 }

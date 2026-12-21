@@ -247,14 +247,22 @@ func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, p
 	if err != nil {
 		return err
 	}
-	q, err := RenderComposeProjectFilesQuadletsEnv(resolved, "", environment, project, services...)
+	// Card 0429-032: isolated render keeps workload-only credentials out of
+	// the build environment by not merging the ambient process environment
+	// (os.Environ()) into the rendered project files.
+	q, err := RenderComposeProjectFilesQuadletsEnvIsolated(resolved, "", environment, project, services...)
 	if err != nil {
 		return err
 	}
 	if onProgress != nil {
 		onProgress("rebuilding changed Podman Quadlet workload image")
 	}
-	if err := quadletBuildProject(ctx, q, services); err != nil {
+	// Extract credential values from the workload environment for defense-in-depth
+	// scrubbing of build failure output (card 0429-032, runtime secret isolation).
+	// This covers credential keys with no detectable marker (APP_KEY, JWT_KEY, etc.)
+	// and named-instance connection URLs (DATABASE_<INSTANCE>_URL, etc.).
+	credentialValues := credentialBuildEnvironmentValuesFromEnvironment(environment)
+	if err := quadletBuildProject(ctx, q, services, credentialValues...); err != nil {
 		return err
 	}
 	cacheProjectEnvironment(project, environment)
@@ -311,7 +319,9 @@ func (p PodmanProvider) UpProjectFilesSelectedProgress(ctx context.Context, proj
 	if onProgress != nil {
 		onProgress("rendered Podman Quadlet workload")
 	}
-	if err := quadletStartProject(ctx, q, services); err != nil {
+	// Card 0429-032: extract credential values for defense-in-depth scrubbing.
+	credentialValues := credentialBuildEnvironmentValuesFromEnvironment(environment)
+	if err := quadletStartProject(ctx, q, services, credentialValues...); err != nil {
 		return err
 	}
 	cacheProjectEnvironment(project, environment)
@@ -823,5 +833,48 @@ func (p PodmanProvider) StopOwnedProjectContainers(ctx context.Context, project 
 			return fmt.Errorf("verify owned project stop: container %s/%s (%s) is still running", project, container.Service, container.Name)
 		}
 	}
+	return nil
+}
+
+// BuildProjectFilesSelectedProgressWithCredentialValues extends
+// BuildProjectFilesSelectedProgress to accept additional credential values for
+// build-error scrubbing (card 0429-032, runtime secret isolation). These values
+// are redacted from build failure output as defense-in-depth, covering
+// secrets.required/secrets.optional names that carry no detectable credential
+// marker.
+func (p PodmanProvider) BuildProjectFilesSelectedProgressWithCredentialValues(
+	ctx context.Context,
+	project, workdir string,
+	environment map[string]string,
+	services []string,
+	onProgress func(string),
+	credentialValues []string,
+	composeFiles ...string,
+) error {
+	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
+	if err != nil {
+		return err
+	}
+	// Card 0429-032: isolated render keeps workload-only credentials out of
+	// the build environment by not merging the ambient process environment
+	// (os.Environ()) into the rendered project files.
+	q, err := RenderComposeProjectFilesQuadletsEnvIsolated(resolved, "", environment, project, services...)
+	if err != nil {
+		return err
+	}
+	if onProgress != nil {
+		onProgress("rebuilding changed Podman Quadlet workload image")
+	}
+	// Extract credential values from the workload environment for defense-in-depth
+	// scrubbing of build failure output (card 0429-032, runtime secret isolation).
+	// This covers credential keys with no detectable marker (APP_KEY, JWT_KEY, etc.)
+	// and named-instance connection URLs (DATABASE_<INSTANCE>_URL, etc.).
+	envCredentialValues := credentialBuildEnvironmentValuesFromEnvironment(environment)
+	// Combine environment-derived values with additional values passed by caller
+	allCredentialValues := append(envCredentialValues, credentialValues...)
+	if err := quadletBuildProject(ctx, q, services, allCredentialValues...); err != nil {
+		return err
+	}
+	cacheProjectEnvironment(project, environment)
 	return nil
 }
