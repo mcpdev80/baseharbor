@@ -4218,6 +4218,39 @@ class NormalCISelectionTests(unittest.TestCase):
 
 
 class SamePrPackageOwnershipTests(unittest.TestCase):
+    def test_hostplatform_interfaces_use_trusted_package_checks(self):
+        production = {f"internal/hostplatform/{name}.go"
+                      for name in ("capability", "fake", "host", "observation", "ownership",
+                                   "hostplatformtest/contract")}
+        tests = {f"internal/hostplatform/{name}_test.go"
+                 for name in ("architecture_guard", "capability", "host",
+                              "hostplatformtest/contract")}
+        changes = [{"status": "added", "path": path} for path in sorted(production | tests)]
+        coverage = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            git_init(repo)
+            base = git_rev_parse(repo, "HEAD")
+            (repo / "internal/hostplatform/hostplatformtest").mkdir(parents=True)
+            for path in production | tests:
+                (repo / path).write_text("package hostplatform\n")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-qm", "add hostplatform"],
+                           check=True)
+            head = git_rev_parse(repo, "HEAD")
+            plan_diff = diff(changes)
+            plan_diff.update(target_base_sha=base, head_sha=head,
+                             merge_base_sha=base, integration_sha=head)
+            result = planner.plan(plan_diff, REQ_CURRENT, MAP, repository=str(repo),
+                                  candidate_coverage=coverage)
+
+        self.assertEqual("resolved", result["coverage_status"], result)
+        self.assertEqual(sorted(production), result["trusted_package_fallback_sources"])
+        self.assertTrue(result["package_validation_required"])
+        self.assertEqual([], result["selected_gates"])
+        self.assertTrue({"go-build", "go-vet"}.issubset(
+            {row["id"] for row in result["required_validation_checks"]}))
+
     def test_exact_new_package_routes_only_with_candidate_unit_test(self):
         with tempfile.TemporaryDirectory() as repo:
             def git(*args):

@@ -41,6 +41,7 @@ Die zugehörigen Vertragstexte liegen unter denselben relativen Pfaden wie die e
 
 ## Runtime- und Zugriffsverträge
 
+- [Host-Plattform, Endpunkteigentum und Kapazität](host-platform-ownership-capacity.md)
 - Control-Plane-Runtime
 - Application Runtime Broker
 - Application-Runtime-Identität
