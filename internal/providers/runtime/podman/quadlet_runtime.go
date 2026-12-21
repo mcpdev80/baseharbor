@@ -1,11 +1,9 @@
 package podman
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,27 +64,7 @@ func quadletUserRuntimeEnv() []string {
 }
 
 func quadletValidateProject(ctx context.Context, project QuadletProject) error {
-	dir, err := os.MkdirTemp("", "baseharbor-quadlet-validate-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	if err := WriteQuadletProject(dir, project); err != nil {
-		return err
-	}
-	generator, err := quadletGeneratorPath()
-	if err != nil {
-		return err
-	}
-	cmd := exec.CommandContext(ctx, generator, "--user", "--dryrun")
-	cmd.Env = append(os.Environ(), "QUADLET_UNIT_DIRS="+dir)
-	var stderr bytes.Buffer
-	cmd.Stdout = io.Discard
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("validate Quadlet project %s: %s", project.Project, strings.TrimSpace(stderr.String()))
-	}
-	return nil
+	return quadletValidateProjectMode(ctx, project, nil)
 }
 
 func quadletInstalledProjectFiles(dir, project string) ([]string, error) {
@@ -173,55 +151,7 @@ func quadletRenderProjectFiles(composeFiles []string, environment map[string]str
 }
 
 func quadletInstallProject(ctx context.Context, project QuadletProject) error {
-	dir, err := quadletUserUnitDir()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-
-	unchanged, err := quadletProjectInstalledUnchanged(dir, project)
-	if err != nil {
-		return err
-	}
-	if unchanged {
-		return nil
-	}
-
-	if err := quadletValidateProject(ctx, project); err != nil {
-		return err
-	}
-
-	existing, err := quadletInstalledProjectFiles(dir, project.Project)
-	if err != nil {
-		return err
-	}
-	desired := make(map[string]struct{}, len(project.Files))
-	for name := range project.Files {
-		desired[name] = struct{}{}
-	}
-	// Consolidated bh-* projects contain independently rendered modules.
-	// A module install must never prune sibling runtime/provider/workload units
-	// merely because they are absent from the current Compose fragment.
-	if !consolidatedProject(project.Project) {
-		for _, name := range existing {
-			if _, keep := desired[name]; keep {
-				continue
-			}
-			if unit := quadletUnitForFile(name); unit != "" && strings.HasSuffix(name, ".container") {
-				_, _ = quadletSystemctl(ctx, nil, "stop", unit)
-			}
-			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-		}
-	}
-	if err := WriteQuadletProject(dir, project); err != nil {
-		return err
-	}
-	_, err = quadletSystemctl(ctx, nil, "daemon-reload")
-	return err
+	return quadletInstallProjectMode(ctx, project, nil)
 }
 
 func quadletChangedServiceUnits(project QuadletProject) ([]string, error) {
@@ -322,28 +252,41 @@ func quadletProjectBuildUnits(project QuadletProject, selected []string) []strin
 	return units
 }
 
-func quadletBuildProject(ctx context.Context, project QuadletProject, selected []string) error {
-	if err := quadletInstallProject(ctx, project); err != nil {
+func quadletBuildProject(ctx context.Context, project QuadletProject, selected []string, credentialValues ...string) error {
+	if err := quadletInstallProjectMode(ctx, project, credentialValues); err != nil {
 		return err
 	}
 	units := quadletProjectBuildUnits(project, selected)
 	if len(units) == 0 {
 		return nil
 	}
-	_, err := quadletSystemctlBlocking(ctx, nil, append([]string{"restart"}, units...)...)
-	return err
+	restart := append([]string{"restart"}, units...)
+	if _, err := quadletSystemctlMode(ctx, nil, false, credentialValues, restart...); err != nil {
+		// Defensive error correction (card 0429-032, runtime secret isolation):
+		// a failed image build must not leave the rendered workload-only
+		// credential files behind in the systemd user unit directory. Remove
+		// exactly the project files this build installed, then reload systemd
+		// so no stale unit definition of a failed build remains loadable. The
+		// removal is best-effort: the scrubbed build error stays the primary
+		// outcome and is never masked by a cleanup problem.
+		quadletRemoveInstalledProjectFiles(ctx, project, credentialValues)
+		return err
+	}
+	return nil
 }
 
-func quadletStartProject(ctx context.Context, project QuadletProject, selected []string) error {
-	return quadletStartProjectMode(ctx, project, selected, true)
+func quadletStartProject(ctx context.Context, project QuadletProject, selected []string, credentialValues ...string) error {
+	return quadletStartProjectMode(ctx, project, selected, true, credentialValues...)
 }
 
-func quadletStartProjectMode(ctx context.Context, project QuadletProject, selected []string, build bool) error {
+func quadletStartProjectMode(ctx context.Context, project QuadletProject, selected []string, build bool, credentialValues ...string) error {
 	changedUnits, err := quadletChangedServiceUnits(project)
 	if err != nil {
 		return err
 	}
-	if err := quadletInstallProject(ctx, project); err != nil {
+	// Card 0429-032: pass credential values through to the install path so
+	// generator validation errors are scrubbed of workload-only credentials.
+	if err := quadletInstallProjectMode(ctx, project, credentialValues); err != nil {
 		return err
 	}
 
@@ -355,7 +298,10 @@ func quadletStartProjectMode(ctx context.Context, project QuadletProject, select
 		return err
 	}
 	if build && len(builds) > 0 {
-		if _, err := quadletSystemctl(ctx, nil, append([]string{"start"}, builds...)...); err != nil {
+		// Card 0429-032: the start path that launches .build units must scrub
+		// workload-only credential values from captured systemctl output,
+		// exactly like quadletBuildProject does on the rebuild path.
+		if _, err := quadletSystemctlMode(ctx, nil, false, credentialValues, append([]string{"start"}, builds...)...); err != nil {
 			return err
 		}
 	}
@@ -766,4 +712,26 @@ func quadletResolveComposeFiles(workdir string, composeFiles []string) ([]string
 		result = append(result, absolute)
 	}
 	return result, nil
+}
+
+// credentialBuildEnvironmentValuesFromEnvironment extracts workload-only credential
+// values from the given environment map using the same credential vocabulary the
+// Podman scrubber applies (card 0429-032, runtime secret isolation). It covers
+// credential keys with no detectable marker (APP_KEY, JWT_KEY, SIGNING_KEY, DB_DSN)
+// and named-instance connection URLs (DATABASE_<INSTANCE>_URL, REDIS_<INSTANCE>_URL,
+// VALKEY_<INSTANCE>_URL). These values are passed to the build-error scrub as defense
+// in depth, redacting any value echoed from a failed build. Scrubbing strictly the
+// declared credential values avoids mangling benign values such as port numbers in
+// failure text.
+func credentialBuildEnvironmentValuesFromEnvironment(environment map[string]string) []string {
+	values := make([]string, 0, len(environment))
+	for key, value := range environment {
+		if value == "" {
+			continue
+		}
+		if credentialsReferenceValue(key) {
+			values = append(values, value)
+		}
+	}
+	return values
 }
