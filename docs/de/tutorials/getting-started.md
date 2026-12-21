@@ -16,6 +16,31 @@ Installer geprüften Binärdatei. Behalte diesen genauen Pfad bei, wenn ein ält
 `baha` früher in deiner `PATH` steht. Jeder `baha`-Befehl in dieser Anleitung ist in
 dieser ersten Shell ausführbar.
 
+Der Installer prüft das heruntergeladene Archiv mit `sha256sum` gegen die
+Release-Checksumme. Auf macOS ist `sha256sum` nicht standardmäßig auf dem
+Shell-`PATH`, daher weicht der Installer auf `shasum -a 256` aus und schlägt nur
+fehl, wenn beide Werkzeuge fehlen.
+
+### Auf macOS installieren
+
+Der Installer installiert das Darwin-Artefakt für die aktuelle Architektur. Auf
+einem Apple-Silicon-Mac wählt er `darwin/arm64`, auf einem Intel-Mac wählt er
+`darwin/amd64`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mcpdev80/baseharbor/main/scripts/install.sh | bash
+export PATH="$HOME/.local/bin:$PATH"
+baha system version
+```
+
+macOS kann den heruntergeladenen Installer und die installierte `baha` mit einem
+Quarantäne-Attribut markieren. Gatekeeper blockiert danach den ersten Start, bis
+du ihn freigibst. Zeige ein heruntergeladenes File im Finder über „Informationen"
+auf, oder prüfe sie mit `xattr`; bei einem Befehl wirst du möglicherweise
+aufgefordert, den Zugang in den Systemeinstellungen zu bestätigen. Gib
+BaseHarbor dort frei, um es zu verwenden. Das behält die Gatekeeper-Schützung
+aktiv und fordert nicht, sie zu deaktivieren.
+
 ## Vorhandene Anwendung übernehmen
 
 Öffne das Repository deiner Anwendung und führe aus:
