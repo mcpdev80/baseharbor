@@ -14,33 +14,12 @@ import (
 func TestDarwinMachineOwnership(t *testing.T) {
 	// Create a validator that simulates Darwin machine ownership checks
 	validator := func(observed hostplatform.PlatformIdentity, expectedID string, useEndpoint, usePrivilegedFallback func()) error {
-		if observed == nil {
-			return hostplatform.NewUnsupported(
-				"machine.validate",
-				"platform ownership is unknown",
-				"verify the target binding and endpoint ownership",
-				"reselect the intended endpoint and verify its provenance before retrying",
-			)
+		// Use the shared validation logic from hostplatform
+		if err := hostplatform.ValidatePlatformIdentity(observed, expectedID); err != nil {
+			return err
 		}
 
-		if observed.PlatformID() == "" {
-			return hostplatform.NewUnsupported(
-				"machine.validate",
-				"platform ownership is unknown",
-				"verify the target binding and endpoint ownership",
-				"reselect the intended endpoint and verify its provenance before retrying",
-			)
-		}
-
-		if expectedID != "" && observed.PlatformID() != expectedID {
-			return hostplatform.NewUnsupported(
-				"machine.validate",
-				"platform identity mismatch",
-				"verify the target binding and endpoint ownership",
-				"reselect the intended endpoint and verify its provenance before retrying",
-			)
-		}
-
+		// If validation succeeds, we can use the endpoint
 		useEndpoint()
 		return nil
 	}
