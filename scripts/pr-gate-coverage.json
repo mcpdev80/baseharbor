@@ -1105,14 +1105,6 @@
       ]
     },
     {
-      "id": "source.internal.application.postgres_backup_test_go",
-      "path": "internal/application/postgres_backup_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "id": "source.internal.application.shared_core_sql_go",
       "path": "internal/application/shared_core_sql.go",
       "surfaces": [
@@ -1121,24 +1113,8 @@
       ]
     },
     {
-      "id": "source.internal.application.shared_core_sql_test_go",
-      "path": "internal/application/shared_core_sql_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "id": "source.internal.application.shared_postgres_integration_test_go",
       "path": "internal/application/shared_postgres_integration_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal.application.shared_postgres_runtime_owner_test_go",
-      "path": "internal/application/shared_postgres_runtime_owner_test.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
@@ -6131,7 +6107,9 @@
         "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
         "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
-        "source.canonical-cli.cmd.baha.target.definition.native.test"
+        "source.canonical-cli.cmd.baha.target.definition.native.test",
+        "source.internal.application.postgres_backup_go",
+        "source.internal.application.shared_core_sql_go"
       ],
       "selection_scope": "focused"
     },

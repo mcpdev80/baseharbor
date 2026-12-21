@@ -5498,6 +5498,72 @@ class TrustedBaselineAdditiveAcceptanceTests(unittest.TestCase):
                 self.assertTrue(result['selected_gates'], result)
 
 
+class SharedPostgresBackupBaselineAcceptanceTests(unittest.TestCase):
+    """Card 0429-033: the scoped PostgreSQL backup sources and their exact
+    package regressions are reviewed application paths of the atomic
+    data-capabilities gate.
+
+    The production sources resolve through the reviewed planner route, and the
+    shared PostgreSQL integration test resolves through its own catalog entry,
+    so the runtime suite executor can run it on the exact data-capabilities
+    gate. No source may fall back to the unresolved application catch-all.
+    """
+
+    GATED_SOURCES = [
+        'internal/application/postgres_backup.go',
+        'internal/application/shared_core_sql.go',
+        'internal/application/shared_postgres_integration_test.go',
+    ]
+    ORDINARY_TESTS = [
+        'internal/application/postgres_backup_test.go',
+        'internal/application/shared_core_sql_test.go',
+        'internal/application/shared_postgres_runtime_owner_test.go',
+    ]
+
+    def _plan(self, changes):
+        diff = {
+            'target_base_sha': 'a' * 40, 'head_sha': 'b' * 40,
+            'merge_base_sha': 'c' * 40, 'integration_sha': 'd' * 40,
+            'broad_required': False, 'reasons': [],
+            'changes': changes,
+        }
+        return planner.plan(
+            diff, REQ_CURRENT, MAP, context_repository='mcpdev80/baseharbor',
+            context_target_branch='develop')
+
+    def test_production_sources_and_integration_test_select_the_gate(self):
+        for path in self.GATED_SOURCES:
+            with self.subTest(path=path):
+                result = self._plan([{'status': 'modified', 'path': path}])
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual([], result['unresolved_coverage'], result)
+                self.assertIn('atomic/docker/data-capabilities',
+                              result['selected_gates'])
+
+    def test_ordinary_package_regressions_resolve_without_a_runtime_gate(self):
+        # The ordinary regressions qualify through the affected-package
+        # check; they must not raise the application catch-all and they do
+        # not select a runtime gate on their own.
+        for path in self.ORDINARY_TESTS:
+            with self.subTest(path=path):
+                result = self._plan([{'status': 'modified', 'path': path}])
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual([], result['unresolved_coverage'], result)
+
+    def test_scoped_postgres_backup_docs_resolve_with_selected_runtime_gate(self):
+        # 0429-033: the backup-restore how-to is a qualified product guide
+        # document; it must not raise the legacy runtime-impact reason while
+        # the catalog-selected data-capabilities gate is active.
+        result = self._plan([
+            {'status': 'modified', 'path': 'docs/how-to/backup-restore.md'},
+            {'status': 'modified', 'path': 'docs/de/how-to/backup-restore.md'},
+            {'status': 'modified',
+             'path': 'internal/application/postgres_backup.go'},
+        ])
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual([], result['unresolved_coverage'], result)
+
+
 class PRGateCoverageGuardianDiscoveryTests(unittest.TestCase):
     """card 0428-242: run the declarative coverage + fail-loud guard tests.
 
