@@ -1946,6 +1946,14 @@
       ]
     },
     {
+      "id": "source.internal_operatorauth_login_go",
+      "path": "internal/operatorauth/login.go",
+      "surfaces": [
+        "source.package.integration.static.public.contracts"
+      ],
+      "runtime_specific": false
+    },
+    {
       "id": "source.cmd.baha.local.workload.authority.go",
       "path": "cmd/baha/local_workload_authority.go",
       "surfaces": [
