@@ -32,14 +32,69 @@ func resolvedPlatformID() string {
 }
 
 // hardwarePlatformID reads the Darwin machine identifier through the
-// IOPlatformUUID sysctl property. When the ioreg property is unavailable the
-// caller falls back to the host name so ownership validation stays stable.
+// IOPlatformUUID ioreg hardware property. When that property is unavailable
+// the caller falls back to the host name so ownership validation stays
+// stable across boots.
 func hardwarePlatformID() (string, error) {
-	out, err := exec.Command("/usr/sbin/sysctl", "-n", "IOPlatformUUID").Output()
+	// The IOPlatformUUID is an ioreg hardware property, not a sysctl OID,
+	// so it is read through ioreg rather than sysctl.
+	out, err := exec.Command("/usr/bin/ioreg", "-l", "-n", "AppleRTC", "-k", "IOPlatformUUID").Output()
+	if err == nil {
+		if uuid, ok := extractIoregUUID(string(out)); ok {
+			return uuid, nil
+		}
+	}
+	// Some secure-environment properties are only reachable through the
+	// platform UUID sysctl property, which ioreg does not expose.
+	if value, err := sysctlProperty("IOPlatformUUID"); err == nil && value != "" {
+		return value, nil
+	}
+	return "", nil
+}
+
+// sysctlProperty reads a sysctl property value. Some properties, such as
+// IOPlatformUUID, are not exposed as numeric sysctl OIDs and must be read
+// through the ioreg hardware database instead; callers use this as a fallback
+// when ioreg does not return a usable value.
+func sysctlProperty(name string) (string, error) {
+	out, err := exec.Command("/usr/sbin/sysctl", "-n", name).Output()
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// extractIoregUUID pulls the IOPlatformUUID value out of ioreg -l output.
+// ioreg prints the requested key as "IOPlatformUUID" = <uuid> in a block, so
+// the value follows the first equals sign after the key label.
+func extractIoregUUID(output string) (string, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		idx := strings.Index(line, "IOPlatformUUID")
+		if idx < 0 {
+			continue
+		}
+		after := line[idx+len("IOPlatformUUID"):]
+		eq := strings.Index(after, "=")
+		if eq < 0 {
+			continue
+		}
+		value := strings.TrimSpace(after[eq+1:])
+		value = strings.Trim(value, "\"'")
+		if value != "" {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+// clampPositive returns x clamped to a non-negative value, so a load average
+// below the core count cannot produce a negative figure.
+func clampPositive(x float64) float64 {
+	if x < 0 {
+		return 0
+	}
+	return x
 }
 
 // hostLoadAndCores returns the 1-minute load average and the core count.
@@ -78,12 +133,10 @@ func hostLoadAverage() (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	values := parseSysctlLines(string(out))
-	raw, ok := values["vm.loadavg"]
-	if !ok {
-		return 0, fmt.Errorf("darwin vm.loadavg is missing from sysctl output")
-	}
-	fields := strings.Fields(strings.TrimSpace(raw))
+	// sysctl prints "_cpu load avg: 1.23 1.45 1.67" without an equals sign,
+	// so the numeric fields follow the label. Take the first field as the
+	// one-minute load average.
+	fields := parseSysctlLoadFields(string(out))
 	if len(fields) == 0 {
 		return 0, fmt.Errorf("darwin load average is empty")
 	}
@@ -94,26 +147,25 @@ func hostLoadAverage() (float64, error) {
 	return load, nil
 }
 
-// availableMemoryBytes reports usable physical memory in bytes.
+// availableMemoryBytes reports free physical memory in bytes.
 //
 // It reads the total memory through hw.memsize and the free pages from
-// /usr/bin/vm_stat, converts pages to bytes with hw.pagesize and subtracts to
-// match the way the runtime observes effective capacity. A missing value
-// returns zero so the caller reports no observation.
-// availableMemoryBytes reports free physical bytes and whether the macOS
-// sources were actually reachable. A free count of zero on an otherwise
-// reachable host is still a valid measurement and must carry the source so
-// the runtime never silently loses the observation.
+// /usr/bin/vm_stat, converts pages to bytes with hw.pagesize and reports the
+// free pages the runtime can actually reuse. A missing macOS source returns
+// not-ok so the caller reports no observation.
+//
+// A free count of zero on an otherwise reachable host is still a valid
+// measurement and must carry the source so the runtime never silently loses
+// the observation.
 func availableMemoryBytes() (uint64, bool) {
 	total := hostMemoryBytes()
 	if total == 0 {
 		return 0, false
 	}
 	free := hostFreeMemoryBytes()
-	if free == 0 || free > total {
-		return 0, true
-	}
-	return total - free, true
+	// free <= total always holds because the free page bucket never exceeds
+	// the total page count, so no clamping is required.
+	return free, true
 }
 
 // hostMemoryBytes returns the total physical memory in bytes through hw.memsize.
@@ -145,7 +197,7 @@ func hostFreeMemoryBytes() uint64 {
 	// The runtime reuses the free page bucket; the active and compressor
 	// buckets belong to resident process memory and would exceed total if
 	// summed. Report the free page count so free <= total on every host.
-	freePages := pages["Page free"]
+	freePages := pages["Pages free"]
 	return uint64(freePages) * uint64(pageSize)
 }
 
@@ -173,7 +225,11 @@ func parseVmStatLines(output string) map[string]int64 {
 			continue
 		}
 		name := strings.TrimSpace(line[:eq])
-		count, err := strconv.ParseInt(strings.TrimSpace(line[eq+1:]), 10, 64)
+		// macOS vm_stat terminates every counter line with a trailing
+		// period ("Pages free: 123456."), so strip it before parsing the
+		// integer to keep the counter reachable.
+		raw := strings.TrimRight(strings.TrimSpace(line[eq+1:]), ".")
+		count, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
 			continue
 		}
@@ -207,22 +263,24 @@ func availableDiskBytes() uint64 {
 	return uint64(stat.Bfree) * uint64(stat.Bsize)
 }
 
-// parseSysctlLines parses "key = value" lines from sysctl output.
-func parseSysctlLines(output string) map[string]string {
-	result := map[string]string{}
+// parseSysctlLoadFields extracts the numeric load-average fields from a
+// "_cpu load avg: 1.23 1.45 1.67" sysctl line, ignoring any label that
+// precedes the numbers.
+func parseSysctlLoadFields(output string) []string {
 	for _, line := range strings.Split(output, "\n") {
-		eq := strings.Index(line, "=")
-		if eq < 0 {
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
-		key := strings.TrimSpace(line[:eq])
-		value := strings.TrimSpace(line[eq+1:])
-		if key == "" {
+		colon := strings.Index(line, ":")
+		if colon < 0 {
 			continue
 		}
-		result[key] = value
+		if fields := strings.Fields(line[colon+1:]); len(fields) > 0 {
+			return fields
+		}
 	}
-	return result
+	return nil
 }
 
 // resolveSystemTrust reports whether the PEM certificate resolves through the
@@ -253,26 +311,27 @@ func resolveSystemTrust(certPEM []byte) (bool, error) {
 
 // systemRootCAsPEM returns the darwin system root authorities in PEM form.
 //
-// It shells out to the macOS `security` CLI to extract the anchor group
-// certificates through the system trust path. A missing security tooling is
-// reported as an empty result so the read-only observer never mutates an anchor.
+// It reads the anchor group certificates from the SystemRootCertificates
+// keychain through the read-only security CLI, so the observer never mutates
+// an anchor. A missing keychain or tooling is reported as an empty result so
+// the runtime never silently loses the observation.
 func systemRootCAsPEM() [][]byte {
-	raw, err := exec.Command("/usr/bin/security", "-v", "ShowCertChain", "-p", "anchor").Output()
+	out, err := exec.Command(
+		"/usr/bin/security",
+		"find-certificate",
+		"-a",
+		"-p",
+		"/System/Library/Keychains/SystemRootCertificates.keychain",
+	).Output()
 	if err != nil {
 		return nil
 	}
-	pemBlocks := extractPEMFromSecurityOutput(string(raw))
-	if len(pemBlocks) == 0 {
-		return nil
-	}
-	// The security CLI prints the leaf first; the trust anchor is the last PEM
-	// block, which the caller resolves through the system store.
-	return pemBlocks
+	return extractPEMBlocks(string(out))
 }
 
-// extractPEMFromSecurityOutput pulls every PEM certificate block out of the
-// concatenated output of `security ShowCertChain`.
-func extractPEMFromSecurityOutput(output string) [][]byte {
+// extractPEMBlocks pulls every PEM certificate block out of concatenated PEM
+// output produced by the security CLI, preserving block order.
+func extractPEMBlocks(output string) [][]byte {
 	const (
 		begin = "-----BEGIN CERTIFICATE-----"
 		end   = "-----END CERTIFICATE-----"

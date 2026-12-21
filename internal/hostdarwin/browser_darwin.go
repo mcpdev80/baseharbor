@@ -23,7 +23,7 @@ func (h *HostAdapter) OpenURL(url string) error {
 	if err != nil {
 		return hostplatform.NewUnsupported(
 			"browser.open",
-			"the macOS browser launcher 'open' was not found",
+			err.Error(),
 			"install a macOS desktop session or provide the URL directly",
 			"copy "+url+" into the default browser manually",
 		)

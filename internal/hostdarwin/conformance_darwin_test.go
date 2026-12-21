@@ -3,7 +3,10 @@
 package darwin_test
 
 import (
+	pemcert "encoding/pem"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/hostdarwin"
@@ -84,6 +87,24 @@ func TestDarwinHostAdapterFilesystemRoundtrip(t *testing.T) {
 	if info.Size != int64(len(data)) {
 		t.Errorf("darwin Stat size = %d, want %d", info.Size, len(data))
 	}
+	// The written permission must survive the round trip so a caller that
+	// requests a private file receives a private file.
+	gotMode := os.FileMode(info.Mode & 0o777)
+	if gotMode != 0o600 {
+		t.Errorf("darwin WriteFile mode = %o, want %o", gotMode, 0o600)
+	}
+	// A zero permission request must not default to a group-readable file.
+	hidden := filepath.Join(dir, "hidden", "secret.txt")
+	if err := adapter.WriteFile(hidden, data, 0); err != nil {
+		t.Fatalf("darwin WriteFile zero perm: %v", err)
+	}
+	hiddenInfo, err := adapter.Stat(hidden)
+	if err != nil {
+		t.Fatalf("darwin Stat hidden: %v", err)
+	}
+	if hiddenMode := os.FileMode(hiddenInfo.Mode & 0o777); hiddenMode != 0o600 {
+		t.Errorf("darwin WriteFile zero perm mode = %o, want %o", hiddenMode, 0o600)
+	}
 
 	if err := adapter.MkdirAll(filepath.Join(dir, "nested", "deep"), 0o750); err != nil {
 		t.Fatalf("darwin MkdirAll: %v", err)
@@ -159,7 +180,29 @@ func TestDarwinHostAdapterReadonlyTrust(t *testing.T) {
 	hostplatformtest.CheckUnsupported(t, err)
 
 	// GetRootCAs must return the system roots without mutating trust.
-	_ = trust.GetRootCAs()
+	cas := trust.GetRootCAs()
+	if len(cas) == 0 {
+		t.Error("darwin GetRootCAs returned no system roots")
+	}
+	for _, block := range cas {
+		if block_, _ := pemcert.Decode(block); block_ == nil {
+			t.Error("darwin GetRootCAs returned a non-PEM block")
+		}
+	}
+
+	// The browser must expose itself through the shared BrowserOpen contract
+	// without panicking when launched.
+	if darwin.Browser() == nil {
+		t.Error("darwin Browser() returned nil")
+	}
+	// A missing launcher is diagnosed with the typed Unsupported capability
+	// prefix rather than a bare OS failure, so any returned error must carry
+	// that prefix on a properly installed macOS host.
+	if err := darwin.Browser().OpenURL("https://baseharbor.local/"); err != nil {
+		if !strings.Contains(err.Error(), "capability browser.open unsupported") {
+			t.Errorf("darwin OpenURL returned an unexpected error: %v", err)
+		}
+	}
 }
 
 // TestDarwinHostAdapterResourceObservations exercises the darwin host

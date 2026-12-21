@@ -75,7 +75,9 @@ func (h *HostAdapter) MkdirAll(path string, perm uint32) error {
 
 func permToOS(perm uint32) os.FileMode {
 	if perm == 0 {
-		return 0o755
+		// A caller that omits an explicit permission still receives a
+		// private file rather than a group-readable one.
+		return 0o600
 	}
 	return os.FileMode(perm & 0o777)
 }
