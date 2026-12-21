@@ -1531,6 +1531,20 @@
       ]
     },
     {
+      "id": "source.internal.providers.runtime.podman.machine.go",
+      "path": "internal/providers/runtime/podman/machine.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle"
+      ]
+    },
+    {
+      "id": "source.internal.providers.runtime.podman.machine.test.go",
+      "path": "internal/providers/runtime/podman/machine_test.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle"
+      ]
+    },
+    {
       "id": "source.internal.providers.runtime.podman.local.authority.go",
       "path": "internal/providers/runtime/podman/local_authority.go",
       "surfaces": [
