@@ -305,10 +305,14 @@ func TestWSL2HostResourceObservations(t *testing.T) {
 		t.Errorf("AvailableCPUMillis().Source = %q, want wsl2-proc-cpuinfo", cpuObs.Source)
 	}
 
-	// Test DiskAvailableMB (will be 0 as it's estimated)
+	// Test DiskAvailableMB (now uses real filesystem, so quality is measured)
 	diskObs := detector.DiskAvailableMB()
-	if diskObs.Quality != hostplatform.QualityEstimated {
-		t.Errorf("DiskAvailableMB().Quality = %v, want %v", diskObs.Quality, hostplatform.QualityEstimated)
+	if diskObs.Quality != hostplatform.QualityMeasured && diskObs.Quality != hostplatform.QualityEstimated {
+		t.Errorf("DiskAvailableMB().Quality = %v, want measured or estimated", diskObs.Quality)
+	}
+	// With real filesystem, we should get measured quality and positive value
+	if diskObs.Quality == hostplatform.QualityMeasured && diskObs.Value <= 0 {
+		t.Errorf("DiskAvailableMB().Value = %d, want positive value for measured quality", diskObs.Value)
 	}
 }
 

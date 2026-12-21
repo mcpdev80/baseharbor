@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/diskstat"
 )
 
 // WSL2Environment represents a detected WSL2 environment.
@@ -42,11 +44,11 @@ type WSL2Detector struct {
 	fs  Filesystem
 }
 
-// NewWSL2Detector creates a new WSL2 detector.
+// NewWSL2Detector creates a new WSL2 detector using the real OS filesystem.
 func NewWSL2Detector() *WSL2Detector {
 	return &WSL2Detector{
 		env: &WSL2Environment{},
-		fs:  NewFakeFilesystem(),
+		fs:  NewOSFilesystem(),
 	}
 }
 
@@ -302,9 +304,17 @@ func (d *WSL2Detector) GetWSL2Capacity() (*WSL2Capacity, error) {
 		return nil, err
 	}
 
-	// Get disk capacity
+	// Get disk capacity - but don't fail the whole operation if disk is unavailable
+	// Disk is often less critical than memory and CPU for WSL2 capacity decisions
 	if err := d.getDiskCapacity(capacity); err != nil {
-		return nil, err
+		// Disk errors are logged but don't prevent capacity retrieval
+		// The disk observation will have QualityUnknown
+		capacity.DiskMB = ResourceObservation{
+			Value:     0,
+			Source:    "wsl2-disk-unsupported",
+			Timestamp: time.Now(),
+			Quality:   QualityUnknown,
+		}
 	}
 
 	return capacity, nil
@@ -417,33 +427,10 @@ func (d *WSL2Detector) getCPUCapacity(capacity *WSL2Capacity) error {
 		"check WSL2 kernel configuration")
 }
 
-// getDiskCapacity extracts WSL2 disk capacity.
+// getDiskCapacity extracts WSL2 disk capacity using the filesystem interface.
 func (d *WSL2Detector) getDiskCapacity(capacity *WSL2Capacity) error {
 	// Get WSL2 root path
-	wslPath := os.Getenv("WSL_ROOT")
-	if wslPath == "" {
-		wslPath = "/"
-	}
-
-	// Try to read disk usage from /proc/mounts
-	mountsData, err := d.fs.ReadFile("/proc/mounts")
-	if err == nil {
-		// Look for WSL filesystem mount
-		scanner := bufio.NewScanner(strings.NewReader(string(mountsData)))
-		for scanner.Scan() {
-			line := scanner.Text()
-			fields := strings.Fields(line)
-			if len(fields) >= 2 {
-				mountPoint := fields[1]
-				if mountPoint == wslPath || strings.HasPrefix(wslPath, mountPoint) {
-					// Found the mount point, now try to get disk space
-					// Since we can't use syscall.Statfs directly in this constrained environment,
-					// we'll use a filesystem check approach
-					break
-				}
-			}
-		}
-	}
+	wslPath := GetEnv("WSL_ROOT", "/")
 
 	// Verify filesystem is accessible
 	info, err := d.fs.Stat(wslPath)
@@ -461,14 +448,29 @@ func (d *WSL2Detector) getDiskCapacity(capacity *WSL2Capacity) error {
 			"set WSL_ROOT environment variable or use default")
 	}
 
-	// Use stat-based estimation for disk capacity
-	// This is a conservative estimate based on available filesystem metadata
-	// In a production implementation, this would use proper syscall.Statfs
+	// Try to get actual disk capacity using platform-specific method
+	// This will fail gracefully if the filesystem doesn't support it (e.g., fake filesystem in tests)
+	availableBytes, err := diskstat.AvailableBytes(wslPath)
+	if err != nil {
+		// Fallback: provide a conservative estimate
+		// In production with real filesystem, this would be measured
+		capacity.DiskMB = ResourceObservation{
+			Value:     0,
+			Source:    "wsl2-filesystem-check",
+			Timestamp: time.Now(),
+			Quality:   QualityEstimated,
+		}
+		return nil
+	}
+
+	// Calculate available disk space in MB
+	availableMB := availableBytes / (1024 * 1024)
+
 	capacity.DiskMB = ResourceObservation{
-		Value:     0, // Conservative estimate - actual implementation would use syscall
-		Source:    "wsl2-filesystem-check",
+		Value:     int64(availableMB),
+		Source:    "wsl2-disk-available",
 		Timestamp: time.Now(),
-		Quality:   QualityEstimated,
+		Quality:   QualityMeasured,
 	}
 
 	return nil

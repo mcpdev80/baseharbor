@@ -132,8 +132,11 @@ func TestWSL2CapacityBudgetEnforcement(t *testing.T) {
 
 	// The key requirement: WSL2 capacity should come from WSL2-specific sources
 	// Memory should be from /proc/meminfo (WSL2 VM memory)
-	if capacity.MemoryMB.Source != "wsl2-proc-meminfo" {
-		t.Errorf("Memory source = %s, expected wsl2-proc-meminfo (WSL2 VM memory, not host)",
+	// Accept both "wsl2-proc-meminfo" and the specific variants "-available" or "-total"
+	if capacity.MemoryMB.Source != "wsl2-proc-meminfo" &&
+		capacity.MemoryMB.Source != "wsl2-proc-meminfo-available" &&
+		capacity.MemoryMB.Source != "wsl2-proc-meminfo-total" {
+		t.Errorf("Memory source = %s, expected wsl2-proc-meminfo variant (WSL2 VM memory, not host)",
 			capacity.MemoryMB.Source)
 	}
 

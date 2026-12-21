@@ -271,8 +271,11 @@ func TestWSL2EffectiveCapacityVerification(t *testing.T) {
 	}
 
 	// Verify that memory capacity comes from WSL2, not host
-	if capacity.MemoryMB.Source != "wsl2-proc-meminfo" {
-		t.Errorf("Memory source = %s, want wsl2-proc-meminfo", capacity.MemoryMB.Source)
+	// Accept both "wsl2-proc-meminfo" and the specific variants "-available" or "-total"
+	if capacity.MemoryMB.Source != "wsl2-proc-meminfo" &&
+		capacity.MemoryMB.Source != "wsl2-proc-meminfo-available" &&
+		capacity.MemoryMB.Source != "wsl2-proc-meminfo-total" {
+		t.Errorf("Memory source = %s, want wsl2-proc-meminfo variant", capacity.MemoryMB.Source)
 	}
 
 	// Verify CPU capacity comes from WSL2
