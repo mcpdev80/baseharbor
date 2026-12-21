@@ -1105,6 +1105,10 @@ jobs:
           }
           print(json.dumps(selection, separators=(',', ':')))
           PYTHON "$RUNNER_TEMP/pr-diff.json"
+          if [ ! -s "$RUNNER_TEMP/platform-conformance.json" ]; then
+            echo "platform_conformance_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           required="$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1]))["required"] else "false")' "$RUNNER_TEMP/platform-conformance.json")"
           echo "platform_conformance_changed=$required" >> "$GITHUB_OUTPUT"
       - name: Preserve exact verified diff for advisory candidate checks
