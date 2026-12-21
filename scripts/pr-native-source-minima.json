@@ -330,6 +330,12 @@
       "surfaces": [
         "installation.second-target-conflict"
       ]
+    },
+    {
+      "path": "internal/providers/runtime/podman/executor.go",
+      "surfaces": [
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ]
 }
