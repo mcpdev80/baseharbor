@@ -1,4 +1,4 @@
-package dockerdesktopvm_test
+package runtime
 
 import (
 	"testing"
@@ -6,14 +6,13 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 	"github.com/mcpdev80/baseharbor/internal/hostplatform/hostplatformtest"
-	dockerdesktopvm "github.com/mcpdev80/baseharbor/internal/runtime/dockerdesktopvm"
 )
 
 // TestDockerDesktopVMImplementsPlatformIdentity verifies the adapter is a
 // genuine PlatformIdentity: a verified endpoint passes the ownership contract
 // and a mismatched endpoint is rejected with a typed Unsupported diagnosis.
 func TestDockerDesktopVMImplementsPlatformIdentity(t *testing.T) {
-	verified := dockerdesktopvm.NewVMIsolation(verifiedState(), freshCapacity())
+	verified := NewDockerDesktopVMIsolation(verifiedState(), freshCapacity())
 	if err := hostplatform.ValidatePlatformIdentity(verified, verifiedState().EndpointID); err != nil {
 		t.Fatalf("verified endpoint identity rejected: %v", err)
 	}
@@ -34,9 +33,9 @@ func TestDockerDesktopVMResourceObservationsConformance(t *testing.T) {
 	estimated := hostplatform.ResourceObservation{Value: 2000, Source: "docker-desktop-vm/cpuinfo", Timestamp: now, Quality: hostplatform.QualityEstimated}
 	missing := hostplatform.ResourceObservation{} // no source, zero timestamp, unknown quality
 
-	proof := dockerdesktopvm.NewVMIsolationWithClock(
+	proof := NewDockerDesktopVMIsolationWithClock(
 		verifiedState(),
-		dockerdesktopvm.VMCapacity{
+		DockerDesktopVMCapacity{
 			MemoryMB:  fresh,
 			CPUMillis: estimated,
 			DiskMB:    missing,
@@ -70,7 +69,7 @@ func TestDockerDesktopVMResourceObservationsConformance(t *testing.T) {
 
 	// The full VM proof rejects the partially missing capacity with a typed
 	// diagnosis rather than accepting the missing disk metric.
-	if err := proof.VerifyVMIsolation(verifiedState().EndpointID, dockerdesktopvm.CapacityRequirement{}); err == nil {
+	if err := proof.VerifyDockerDesktopVMIsolation(verifiedState().EndpointID, DockerDesktopVMCapacityRequirement{}); err == nil {
 		t.Fatal("expected missing-disk rejection from the full D2 proof")
 	} else {
 		hostplatformtest.CheckUnsupported(t, err)
