@@ -1949,7 +1949,6 @@
       "id": "source.internal_operatorauth_login_go",
       "path": "internal/operatorauth/login.go",
       "surfaces": [
-        "source.package.integration.static.public.contracts",
         "workstation.onboarding"
       ],
       "runtime_specific": false
