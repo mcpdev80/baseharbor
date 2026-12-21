@@ -270,21 +270,27 @@ func availableDiskBytes() uint64 {
 // parseSysctlLoadFields extracts the numeric load-average fields from a
 // "_cpu load avg: 1.23 1.45 1.67" sysctl line, ignoring any label that
 // precedes the numbers. macOS also reports the values wrapped in braces
-// ("{ 1.23 1.45 1.67 }"), so the surrounding braces are stripped before the
-// fields are split so the leading brace can never make strconv.ParseFloat fail.
+// ("{ 1.23 1.45 1.67 }"), so the surrounding braces are stripped first; when
+// no label precedes the numbers the fields are taken from the whole line so
+// the leading brace can never make strconv.ParseFloat fail.
 func parseSysctlLoadFields(output string) []string {
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
+		// Strip the surrounding braces macOS emits ("{ 1.23 1.45 1.67 }") so
+		// the leading brace never lands on the first field.
 		line = strings.Trim(line, "{}")
 		line = strings.TrimSpace(line)
 		colon := strings.Index(line, ":")
-		if colon < 0 {
-			continue
+		var rest string
+		if colon >= 0 {
+			rest = line[colon+1:]
+		} else {
+			rest = line
 		}
-		if fields := strings.Fields(line[colon+1:]); len(fields) > 0 {
+		if fields := strings.Fields(rest); len(fields) > 0 {
 			return fields
 		}
 	}
