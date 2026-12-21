@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -42,22 +43,51 @@ type WSL2Environment struct {
 type WSL2Detector struct {
 	env *WSL2Environment
 	fs  Filesystem
+	// getenv resolves environment variables. It is injected so tests never
+	// depend on the process environment; nil falls back to os.Getenv.
+	getenv func(key string) string
+	// diskStat observes available disk bytes for a path. It is injected so
+	// fixture tests observe the fixture instead of the real host disk;
+	// nil falls back to diskstat.AvailableBytes.
+	diskStat func(path string) (uint64, error)
 }
 
 // NewWSL2Detector creates a new WSL2 detector using the real OS filesystem.
 func NewWSL2Detector() *WSL2Detector {
-	return &WSL2Detector{
-		env: &WSL2Environment{},
-		fs:  NewOSFilesystem(),
-	}
+	return NewWSL2DetectorWithDependencies(NewOSFilesystem(), nil, nil)
 }
 
 // NewWSL2DetectorWithFilesystem creates a new WSL2 detector with a custom filesystem.
 func NewWSL2DetectorWithFilesystem(fs Filesystem) *WSL2Detector {
-	return &WSL2Detector{
-		env: &WSL2Environment{},
-		fs:  fs,
+	return NewWSL2DetectorWithDependencies(fs, nil, nil)
+}
+
+// NewWSL2DetectorWithDependencies creates a new WSL2 detector with injected
+// environment and disk observation sources so detection stays deterministic
+// and fixture tests observe the injected filesystem. A nil getenv falls back
+// to os.Getenv; a nil diskStat falls back to diskstat.AvailableBytes.
+func NewWSL2DetectorWithDependencies(fs Filesystem, getenv func(key string) string, diskStat func(path string) (uint64, error)) *WSL2Detector {
+	if getenv == nil {
+		getenv = os.Getenv
 	}
+	if diskStat == nil {
+		diskStat = diskstat.AvailableBytes
+	}
+	return &WSL2Detector{
+		env:      &WSL2Environment{},
+		fs:       fs,
+		getenv:   getenv,
+		diskStat: diskStat,
+	}
+}
+
+// envOrDefault resolves an environment variable through the injected lookup
+// and falls back to the default when the variable is unset or empty.
+func (d *WSL2Detector) envOrDefault(key, defaultValue string) string {
+	if value := d.getenv(key); value != "" {
+		return value
+	}
+	return defaultValue
 }
 
 // Detect performs WSL2 detection and returns the environment information.
@@ -140,11 +170,14 @@ func (d *WSL2Detector) GetEnvironment() *WSL2Environment {
 }
 
 // PlatformID returns a unique identifier for this WSL2 environment.
+// Outside WSL2, or without a registered distribution, there is no stable
+// platform identity, so the detector reports an empty ID. ValidatePlatformIdentity
+// rejects empty IDs as unknown ownership instead of accepting a fabricated one.
 func (d *WSL2Detector) PlatformID() string {
-	if d.env.IsWSL2 && d.env.DistroName != "" {
+	if d.env.IsWSL2 && strings.TrimSpace(d.env.DistroName) != "" {
 		return "wsl2-" + d.env.DistroName
 	}
-	return "wsl2-unknown"
+	return ""
 }
 
 // PlatformType returns the platform kind.
@@ -227,8 +260,8 @@ func (d *WSL2Detector) checkDockerDesktop() bool {
 		}
 	}
 
-	// Check DOCKER_HOST environment variable
-	if dockerHost := os.Getenv("DOCKER_HOST"); dockerHost != "" {
+	// Check DOCKER_HOST environment variable through the injected lookup
+	if dockerHost := d.getenv("DOCKER_HOST"); dockerHost != "" {
 		return strings.Contains(dockerHost, "desktop") ||
 			strings.Contains(dockerHost, "docker-desktop")
 	}
@@ -236,25 +269,73 @@ func (d *WSL2Detector) checkDockerDesktop() bool {
 	return false
 }
 
-// detectWindowsMounts detects Windows mount points in WSL2.
+// detectWindowsMounts detects Windows mount points in WSL2. It prefers
+// /proc/mounts evidence and verifies each mount point as an existing
+// directory. When /proc/mounts is unavailable it falls back to the
+// conventional /mnt/<drive> directory layout.
 func (d *WSL2Detector) detectWindowsMounts() []string {
-	mounts := []string{}
-
-	// Common Windows drive mount points in WSL2
-	windowsMounts := []string{
-		"/mnt/c",
-		"/mnt/d",
-		"/mnt/e",
-		"/mnt/f",
+	if data, err := d.fs.ReadFile("/proc/mounts"); err == nil {
+		return d.windowsMountsFromProcMounts(data)
 	}
 
-	for _, mount := range windowsMounts {
+	// Fallback: conventional WSL2 drive layout.
+	mounts := []string{}
+	for _, letter := range []string{"c", "d", "e", "f"} {
+		mount := "/mnt/" + letter
 		if info, err := d.fs.Stat(mount); err == nil && info.IsDir {
 			mounts = append(mounts, mount)
 		}
 	}
 
 	return mounts
+}
+
+// windowsMountsFromProcMounts parses /proc/mounts content for Windows drive
+// mounts and verifies each mount point exists as a directory.
+func (d *WSL2Detector) windowsMountsFromProcMounts(data []byte) []string {
+	seen := map[string]bool{}
+	mounts := []string{}
+
+	scanner := bufio.NewScanner(strings.NewReader(string(data)))
+	for scanner.Scan() {
+		// /proc/mounts lines: device mountpoint fstype options dump pass.
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 3 {
+			continue
+		}
+		device, mountPoint, fsType := fields[0], fields[1], fields[2]
+		if !strings.HasPrefix(mountPoint, "/mnt/") || !isWindowsDriveMount(device, fsType) {
+			continue
+		}
+		if seen[mountPoint] {
+			continue
+		}
+		// Path check: only report mount points that exist as directories.
+		info, err := d.fs.Stat(mountPoint)
+		if err != nil || !info.IsDir {
+			continue
+		}
+		seen[mountPoint] = true
+		mounts = append(mounts, mountPoint)
+	}
+
+	sort.Strings(mounts)
+	return mounts
+}
+
+// isWindowsDriveMount reports whether a /proc/mounts entry describes a
+// Windows drive mount: a 9p/drvfs/plan9 filesystem or a drive-letter source
+// such as "C:\" or "C:/".
+func isWindowsDriveMount(device, fsType string) bool {
+	switch strings.ToLower(fsType) {
+	case "9p", "drvfs", "plan9":
+		return true
+	}
+	if len(device) >= 3 && device[1] == ':' && (device[2] == '\\' || device[2] == '/') {
+		c := device[0]
+		return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+	}
+	return false
 }
 
 // detectRuntimeType detects the container runtime type in WSL2.
@@ -274,9 +355,11 @@ func (d *WSL2Detector) detectRuntimeType() string {
 		return "podman"
 	}
 
-	// Check for local Docker in user space
-	if _, err := d.fs.Stat(os.Getenv("HOME") + "/.docker/run/docker.sock"); err == nil {
-		return "docker-engine"
+	// Check for local Docker in user space through the injected lookup
+	if home := d.getenv("HOME"); home != "" {
+		if _, err := d.fs.Stat(home + "/.docker/run/docker.sock"); err == nil {
+			return "docker-engine"
+		}
 	}
 
 	return "none"
@@ -307,8 +390,10 @@ func (d *WSL2Detector) GetWSL2Capacity() (*WSL2Capacity, error) {
 	// Get disk capacity - but don't fail the whole operation if disk is unavailable
 	// Disk is often less critical than memory and CPU for WSL2 capacity decisions
 	if err := d.getDiskCapacity(capacity); err != nil {
-		// Disk errors are logged but don't prevent capacity retrieval
-		// The disk observation will have QualityUnknown
+		// Disk failures carry a typed Unsupported diagnosis (returned by
+		// getDiskCapacity). The capacity result keeps the memory and CPU
+		// evidence and marks disk as unknown, so ValidateFresh rejects the
+		// disk observation instead of accepting a fabricated zero estimate.
 		capacity.DiskMB = ResourceObservation{
 			Value:     0,
 			Source:    "wsl2-disk-unsupported",
@@ -318,6 +403,89 @@ func (d *WSL2Detector) GetWSL2Capacity() (*WSL2Capacity, error) {
 	}
 
 	return capacity, nil
+}
+
+// WSL2CapacityRequirement describes the minimum effective WSL2 capacity a
+// workload needs. Zero fields are not required.
+type WSL2CapacityRequirement struct {
+	// MemoryMB is the required available memory in megabytes.
+	MemoryMB int64
+	// CPUMillis is the required available CPU in millicores.
+	CPUMillis int64
+	// DiskMB is the required available disk space in megabytes.
+	DiskMB int64
+}
+
+// ValidateEnvironment reports typed Unsupported diagnoses for gaps between
+// the detected WSL2 environment and the BaseHarbor expectations: a registered
+// distribution, running systemd and a usable container runtime. Each diagnosis
+// names a safe next action instead of degrading silently.
+func (d *WSL2Detector) ValidateEnvironment() error {
+	if !d.env.IsWSL2 {
+		return NewUnsupported("wsl2.environment",
+			"not running in a WSL2 environment",
+			"verify WSL2 is installed and configured",
+			"install WSL2 or use a native Linux environment")
+	}
+	if strings.TrimSpace(d.env.DistroName) == "" {
+		return NewUnsupported("wsl2.distro",
+			"WSL2 distribution is not registered or /etc/os-release is unreadable",
+			"register a distribution with 'wsl --install <Distro>'",
+			"install or register a WSL2 distribution and retry detection")
+	}
+	if !d.env.HasSystemd {
+		return NewUnsupported("wsl2.systemd",
+			"systemd is not running inside WSL2",
+			"enable systemd in /etc/wsl.conf with '[boot] systemd=true'",
+			"enable systemd in /etc/wsl.conf and restart WSL2 with 'wsl --shutdown'")
+	}
+	if d.env.RuntimeType == "" || d.env.RuntimeType == "none" {
+		return NewUnsupported("wsl2.runtime",
+			"no container runtime detected inside WSL2",
+			"install Docker or Podman inside WSL2 or enable Docker Desktop integration",
+			"install a supported container runtime and retry detection")
+	}
+	return nil
+}
+
+// CheckCapacity verifies the observed WSL2 capacity against a required budget.
+// Only WSL2-observed evidence counts; host resources never substitute for the
+// WSL2 budget. Unavailable observations (QualityUnknown) and insufficient
+// capacity both return typed Unsupported diagnoses with safe next actions.
+func (d *WSL2Detector) CheckCapacity(required WSL2CapacityRequirement) error {
+	capacity, err := d.GetWSL2Capacity()
+	if err != nil {
+		return err
+	}
+
+	checks := []struct {
+		metric     string
+		unit       string
+		observed   ResourceObservation
+		requiredMB int64
+	}{
+		{"memory", "MB", capacity.MemoryMB, required.MemoryMB},
+		{"CPU", "millicores", capacity.CPUMillis, required.CPUMillis},
+		{"disk", "MB", capacity.DiskMB, required.DiskMB},
+	}
+	for _, check := range checks {
+		metric := strings.ToLower(check.metric)
+		if check.observed.Quality == QualityUnknown {
+			return NewUnsupported("wsl2.capacity."+metric,
+				fmt.Sprintf("%s capacity evidence is unavailable", check.metric),
+				"verify the WSL2 resource source for "+check.metric+" is readable",
+				"restart WSL2 (wsl --shutdown) and retry capacity detection")
+		}
+		if check.requiredMB > 0 && check.observed.Value < check.requiredMB {
+			return NewUnsupported("wsl2.capacity."+metric+".insufficient",
+				fmt.Sprintf("available %s capacity is %d %s, below the required %d %s",
+					check.metric, check.observed.Value, check.unit, check.requiredMB, check.unit),
+				"free "+check.metric+" resources inside WSL2 or raise the WSL2 budget",
+				"adjust the WSL2 resource limits or reduce the workload and retry")
+		}
+	}
+
+	return nil
 }
 
 // WSL2Capacity represents the effective WSL2 resource capacity.
@@ -427,10 +595,13 @@ func (d *WSL2Detector) getCPUCapacity(capacity *WSL2Capacity) error {
 		"check WSL2 kernel configuration")
 }
 
-// getDiskCapacity extracts WSL2 disk capacity using the filesystem interface.
+// getDiskCapacity extracts WSL2 disk capacity through the injected disk
+// observation source. Failures return a typed Unsupported error so the
+// caller can mark the disk observation unknown instead of fabricating an
+// estimate.
 func (d *WSL2Detector) getDiskCapacity(capacity *WSL2Capacity) error {
 	// Get WSL2 root path
-	wslPath := GetEnv("WSL_ROOT", "/")
+	wslPath := d.envOrDefault("WSL_ROOT", "/")
 
 	// Verify filesystem is accessible
 	info, err := d.fs.Stat(wslPath)
@@ -448,26 +619,21 @@ func (d *WSL2Detector) getDiskCapacity(capacity *WSL2Capacity) error {
 			"set WSL_ROOT environment variable or use default")
 	}
 
-	// Try to get actual disk capacity using platform-specific method
-	// This will fail gracefully if the filesystem doesn't support it (e.g., fake filesystem in tests)
-	availableBytes, err := diskstat.AvailableBytes(wslPath)
+	// Observe available disk space through the injected disk source so
+	// fixture tests never touch the real host disk.
+	availableBytes, err := d.diskStat(wslPath)
 	if err != nil {
-		// Fallback: provide a conservative estimate
-		// In production with real filesystem, this would be measured
-		capacity.DiskMB = ResourceObservation{
-			Value:     0,
-			Source:    "wsl2-filesystem-check",
-			Timestamp: time.Now(),
-			Quality:   QualityEstimated,
-		}
-		return nil
+		return NewUnsupported("wsl2.disk",
+			"cannot observe available disk space: "+err.Error(),
+			"verify the WSL2 filesystem supports capacity observation",
+			"restart WSL2 (wsl --shutdown) and retry capacity detection")
 	}
 
 	// Calculate available disk space in MB
-	availableMB := availableBytes / (1024 * 1024)
+	availableMB := int64(availableBytes / (1024 * 1024))
 
 	capacity.DiskMB = ResourceObservation{
-		Value:     int64(availableMB),
+		Value:     availableMB,
 		Source:    "wsl2-disk-available",
 		Timestamp: time.Now(),
 		Quality:   QualityMeasured,

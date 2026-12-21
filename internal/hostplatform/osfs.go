@@ -2,7 +2,6 @@ package hostplatform
 
 import (
 	"os"
-	"strings"
 )
 
 // osFilesystem implements Filesystem using the real OS.
@@ -40,18 +39,4 @@ func (fs *osFilesystem) Stat(path string) (FileInfo, error) {
 // MkdirAll creates a directory and all parent directories on the real filesystem.
 func (fs *osFilesystem) MkdirAll(path string, perm uint32) error {
 	return os.MkdirAll(path, os.FileMode(perm))
-}
-
-// GetEnv retrieves an environment variable, falling back to default if not set.
-// This is a helper for WSL2 detection that needs to read environment variables.
-func GetEnv(key, defaultValue string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return defaultValue
-}
-
-// ContainsString checks if a string contains a substring (case-insensitive).
-func ContainsString(s, substr string) bool {
-	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
 }

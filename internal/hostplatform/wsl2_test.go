@@ -1,6 +1,7 @@
 package hostplatform_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -165,41 +166,74 @@ func TestWSL2NoPrivilegedFallback(t *testing.T) {
 	}
 }
 
-// TestWSL2WindowsPathHandling verifies handling of Windows-mounted paths in WSL2.
+// TestWSL2WindowsPathHandling verifies handling of Windows-mounted paths in WSL2
+// using a fixture filesystem, including the /proc/mounts evidence path and the
+// directory-layout fallback.
 func TestWSL2WindowsPathHandling(t *testing.T) {
-	detector := hostplatform.NewWSL2Detector()
+	t.Run("mounts verified through /proc/mounts", func(t *testing.T) {
+		fs := hostplatform.NewFakeFilesystem()
+		fs.Storage["/proc/version"] = []byte("Linux localhost 5.10.16.3-microsoft-standard-WSL2 #1 SMP")
+		fs.Storage["/etc/os-release"] = []byte("NAME=\"Ubuntu\"")
+		fs.Storage["/proc/mounts"] = []byte(`C:\ /mnt/c 9p rw,noatime 0 0
+D:\ /mnt/d 9p rw,noatime 0 0
+overlay / overlay rw,relatime 0 0
+`)
+		fs.IsDir["/mnt/c"] = true
+		fs.IsDir["/mnt/d"] = true
 
-	env, err := detector.Detect()
-	if err != nil {
-		t.Fatalf("Detect() failed: %v", err)
-	}
-
-	if !env.IsWSL2 {
-		t.Skip("Not running in WSL2, skipping Windows path tests")
-	}
-
-	// In WSL2, Windows paths are typically mounted under /mnt/
-	// This test verifies we can detect such paths if they exist
-
-	// Check for common Windows mount points
-	windowsMounts := []string{
-		"/mnt/c",
-		"/mnt/d",
-		"/mnt/e",
-	}
-
-	foundMount := false
-	for _, mount := range windowsMounts {
-		if _, err := hostplatform.NewFakeFilesystem().Stat(mount); err == nil {
-			foundMount = true
-			break
+		detector := hostplatform.NewWSL2DetectorWithFilesystem(fs)
+		env, err := detector.Detect()
+		if err != nil {
+			t.Fatalf("Detect() failed: %v", err)
 		}
-	}
+		if !env.IsWSL2 {
+			t.Fatal("Expected WSL2 environment")
+		}
 
-	// It's okay if no Windows mounts are found, but we should handle it gracefully
-	if foundMount {
-		t.Log("Windows mount points detected in WSL2 environment")
-	}
+		got := strings.Join(env.WindowsMounts, ",")
+		if want := "/mnt/c,/mnt/d"; got != want {
+			t.Errorf("WindowsMounts = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("mounts without directory evidence are rejected", func(t *testing.T) {
+		fs := hostplatform.NewFakeFilesystem()
+		fs.Storage["/proc/version"] = []byte("Linux localhost 5.10.16.3-microsoft-standard-WSL2 #1 SMP")
+		fs.Storage["/etc/os-release"] = []byte("NAME=\"Ubuntu\"")
+		// /proc/mounts claims /mnt/c and /mnt/e, but neither exists as a directory.
+		fs.Storage["/proc/mounts"] = []byte(`C:\ /mnt/c 9p rw,noatime 0 0
+E:\ /mnt/e 9p rw,noatime 0 0
+`)
+
+		detector := hostplatform.NewWSL2DetectorWithFilesystem(fs)
+		env, err := detector.Detect()
+		if err != nil {
+			t.Fatalf("Detect() failed: %v", err)
+		}
+
+		if len(env.WindowsMounts) != 0 {
+			t.Errorf("WindowsMounts = %v, want none without directory evidence", env.WindowsMounts)
+		}
+	})
+
+	t.Run("fallback to conventional drive layout", func(t *testing.T) {
+		fs := hostplatform.NewFakeFilesystem()
+		fs.Storage["/proc/version"] = []byte("Linux localhost 5.10.16.3-microsoft-standard-WSL2 #1 SMP")
+		fs.Storage["/etc/os-release"] = []byte("NAME=\"Ubuntu\"")
+		// No /proc/mounts: the detector must fall back to /mnt/<letter> checks.
+		fs.IsDir["/mnt/c"] = true
+
+		detector := hostplatform.NewWSL2DetectorWithFilesystem(fs)
+		env, err := detector.Detect()
+		if err != nil {
+			t.Fatalf("Detect() failed: %v", err)
+		}
+
+		got := strings.Join(env.WindowsMounts, ",")
+		if want := "/mnt/c"; got != want {
+			t.Errorf("WindowsMounts = %q, want %q", got, want)
+		}
+	})
 }
 
 // TestWSL2SystemdAvailability verifies systemd detection in WSL2.
