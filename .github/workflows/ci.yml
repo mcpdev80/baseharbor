@@ -681,6 +681,25 @@ jobs:
             echo "::endgroup::"
           done
 
+  darwin_updater_tests:
+    name: PR · Darwin updater tests
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run self-update tests on Darwin
+        run: |
+          set -euo pipefail
+          go test ./cmd/baha -run 'TestInspectSelfUpdateReportsAssetAndRelation|TestPerformSelfUpdate|TestChecksumForReleaseAsset|TestSelfUpdateAssetNameForPlatform|TestResolveSelfUpdateAssetForPlatform' -v -count=1
+
   main_release_prerelease:
     name: PR · Pre-Release qualification
     if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false

@@ -8,11 +8,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -213,7 +215,8 @@ func TestPerformSelfUpdateRestoresBinaryWhenRuntimeVerificationFails(t *testing.
 
 func selfUpdateFixture(t *testing.T, archive []byte) (selfUpdateCheck, *httptest.Server) {
 	t.Helper()
-	assetName := "baseharbor_linux_amd64.tar.gz"
+	// Use runtime.GOOS and runtime.GOARCH to ensure tests run correctly on any platform (including Darwin)
+	assetName := fmt.Sprintf("baseharbor_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
 	sum := sha256.Sum256(archive)
 	digest := hex.EncodeToString(sum[:])
 	manifest := []byte(digest + "  " + assetName + "\n")
