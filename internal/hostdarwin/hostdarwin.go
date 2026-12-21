@@ -64,8 +64,8 @@ func (h *HostAdapter) HostID() string {
 
 // availableMemoryMB observes usable host memory the way the runtime sees it.
 func (h *HostAdapter) AvailableMemoryMB() hostplatform.ResourceObservation {
-	available := availableMemoryBytes()
-	if available == 0 {
+	available, ok := availableMemoryBytes()
+	if !ok {
 		return hostplatform.ResourceObservation{}
 	}
 	return hostplatform.ResourceObservation{

@@ -100,16 +100,20 @@ func hostLoadAverage() (float64, error) {
 // /usr/bin/vm_stat, converts pages to bytes with hw.pagesize and subtracts to
 // match the way the runtime observes effective capacity. A missing value
 // returns zero so the caller reports no observation.
-func availableMemoryBytes() uint64 {
+// availableMemoryBytes reports free physical bytes and whether the macOS
+// sources were actually reachable. A free count of zero on an otherwise
+// reachable host is still a valid measurement and must carry the source so
+// the runtime never silently loses the observation.
+func availableMemoryBytes() (uint64, bool) {
 	total := hostMemoryBytes()
 	if total == 0 {
-		return 0
+		return 0, false
 	}
 	free := hostFreeMemoryBytes()
 	if free == 0 || free > total {
-		return 0
+		return 0, true
 	}
-	return total - free
+	return total - free, true
 }
 
 // hostMemoryBytes returns the total physical memory in bytes through hw.memsize.
