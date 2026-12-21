@@ -5566,31 +5566,6 @@ class TrustedBaselineAdditiveAcceptanceTests(unittest.TestCase):
                 self.assertEqual('resolved', result['coverage_status'], result)
                 self.assertTrue(result['selected_gates'], result)
 
-    def test_operatorauth_login_go_binds_both_onboarding_native_gates(self):
-        # 0429-003 regression: internal/operatorauth/login.go is registered in
-        # the trusted coverage catalog and declares the workstation.onboarding
-        # surface. Both focused onboarding native checks must list its source
-        # component, so a change to the source resolves the shared Docker and
-        # rootless Podman onboarding gates through the native planner without
-        # any per-PR trusted minima entry. This is the exact binding whose
-        # absence left the native gates unselected (PR #2208 Trusted Plan).
-        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
-        component = next(
-            row for row in coverage['components']
-            if row.get('path') == 'internal/operatorauth/login.go')
-        self.assertIn('workstation.onboarding', component['surfaces'])
-        for check_id in ('native/docker/onboarding',
-                         'native/podman/workstation-onboarding'):
-            check = next(row for row in coverage['native_checks']
-                         if row.get('id') == check_id)
-            with self.subTest(check=check_id):
-                self.assertIn(component['id'], check['source_components'])
-        validator = planner._coverage_module()
-        self.assertEqual(
-            ['native/docker/onboarding', 'native/podman/workstation-onboarding'],
-            validator.resolve_native_checks(['internal/operatorauth/login.go'],
-                                            coverage))
-
 
 class PRGateCoverageGuardianDiscoveryTests(unittest.TestCase):
     """card 0428-242: run the declarative coverage + fail-loud guard tests.

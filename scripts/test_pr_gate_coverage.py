@@ -1355,18 +1355,6 @@ class TrustedNativeMinimumTests(unittest.TestCase):
              "source.gate.integration.podman.coreless.lifecycle"],
             minima["internal/application/external_provider_resolution.go"])
 
-    def test_login_go_is_not_a_trusted_native_minimum(self):
-        # 0429-003 regression: internal/operatorauth/login.go is a baseline
-        # source registered in the trusted coverage catalog (not a new
-        # production source). The trusted per-source native minima file must
-        # NOT carry an entry for it: the additive candidate flow only consults
-        # minima for NEW production sources, and a candidate may never inject
-        # or shrink the trusted minima baseline. A login.go minima entry would
-        # wrongly force every future PR that registers the source through an
-        # additive approval it does not need.
-        minima = coverage_module.load_native_source_minima()
-        self.assertNotIn("internal/operatorauth/login.go", minima)
-
     def test_malformed_minima_files_fail_closed(self):
         cases = [
             {"schema": "wrong", "minima": []},

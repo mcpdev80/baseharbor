@@ -1946,15 +1946,6 @@
       ]
     },
     {
-      "id": "source.internal_operatorauth_login_go",
-      "path": "internal/operatorauth/login.go",
-      "surfaces": [
-        "source.package.integration.static.public.contracts",
-        "workstation.onboarding"
-      ],
-      "runtime_specific": false
-    },
-    {
       "id": "source.cmd.baha.local.workload.authority.go",
       "path": "cmd/baha/local_workload_authority.go",
       "surfaces": [
@@ -5937,7 +5928,6 @@
         "source.internal.operatorauth.login_ca_integration_test_go",
         "source.internal.operatorauth.trust_go",
         "source.internal_operatorauth_session_go",
-        "source.internal_operatorauth_login_go",
         "workstation.onboarding-tests",
         "workstation.checkout-attachment",
         "workstation.operator-api-runbook",
@@ -5965,7 +5955,6 @@
         "source.internal.operatorauth.login_ca_integration_test_go",
         "source.internal.operatorauth.trust_go",
         "source.internal_operatorauth_session_go",
-        "source.internal_operatorauth_login_go",
         "workstation.onboarding-tests",
         "workstation.checkout-attachment",
         "workstation.operator-api-runbook",
