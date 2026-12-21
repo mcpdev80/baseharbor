@@ -77,6 +77,7 @@ nav:
       - Core workflow: cli/core.md
       - Environments: how-to/environments.md
       - Backup & restore: how-to/backup-restore.md
+      - PostgreSQL upgrade and restore: how-to/postgres-upgrade-restore.md
       - Dynamic application secrets: how-to/dynamic-application-secrets.md
 
   - Targets:

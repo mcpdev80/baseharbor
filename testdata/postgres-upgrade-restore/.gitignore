@@ -1,0 +1,3 @@
+# Local build artifacts from the documented reproduction commands.
+workload-bin
+go.sum

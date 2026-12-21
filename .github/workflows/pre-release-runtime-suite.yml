@@ -326,7 +326,7 @@ jobs:
       if: inputs.reuse_from == '' && (inputs.runtime != 'static' && steps.resource_profile.outputs.class == 'runtime')
       timeout-minutes: ${{ inputs.gate == 'backup-restore' && 55 || inputs.gate == 'observability' && 25 || inputs.gate
         == 'lifecycle' && 35 || steps.resource_profile.outputs.profile == 'recovery' && 20 || inputs.gate == 'data-capabilities'
-        && 50 || steps.resource_profile.outputs.profile == 'data' && 20 || inputs.gate == 'security' && 12
+        && 70 || steps.resource_profile.outputs.profile == 'data' && 20 || inputs.gate == 'security' && 12
         || inputs.runtime == 'podman' && inputs.gate == 'reconciliation' && 12 || inputs.runtime == 'podman'
         && inputs.gate == 'guided' && 30 || inputs.gate == 'guided' && 12 || 8
         }}
@@ -532,6 +532,29 @@ jobs:
             go test -p 1 ./internal/application -run '^TestSharedPostgresScopedBackupAuthorityWorkloadRecovery$' -count=1 -timeout 12m -v | tee "$RUNNER_TEMP/shared-postgres-scoped-backup.log"
             grep -Fq '=== RUN   TestSharedPostgresScopedBackupAuthorityWorkloadRecovery' "$RUNNER_TEMP/shared-postgres-scoped-backup.log"
             grep -Eq '^--- PASS: TestSharedPostgresScopedBackupAuthorityWorkloadRecovery([[:space:]]|$)' "$RUNNER_TEMP/shared-postgres-scoped-backup.log"
+          fi
+          changed="$RUNNER_TEMP/postgres-upgrade-restore-changed.txt"
+          git diff --no-renames --name-only "$follow_up_base" "$CANDIDATE_SHA" -- \
+            cmd/baha/app_postgres_upgrade_restore_integration_test.go \
+            testdata/postgres-upgrade-restore > "$changed"
+          if [ -s "$changed" ]; then
+            # The PostgreSQL upgrade-and-restore contract-change journey runs
+            # on the exact atomic data-capabilities gate whenever its sources
+            # or the existing-repository fixture change (0429-037). The
+            # preceding journeys already loaded and published the candidate
+            # runtime image, so only the isolated test fixture environment is
+            # prepared here. The journey re-runs its own supported contract
+            # change, refusal and recovery; it never grants provider consent.
+            bash scripts/ci-runtime-reset.sh "$RUNTIME"
+            unset BASEHARBOR_TARGET
+            export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-pg-upgrade-restore-xdg/config"
+            export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-pg-upgrade-restore-xdg/data"
+            export XDG_CACHE_HOME="$RUNNER_TEMP/baseharbor-pg-upgrade-restore-xdg/cache"
+            export BASEHARBOR_TEST_RUNTIME="$RUNTIME"
+            export BASEHARBOR_POSTGRES_UPGRADE_RESTORE_ACCEPTANCE=1
+            go test -p 1 ./cmd/baha -run '^TestPostgresUpgradeRestoreContractChangeRecoveryInCI$' -count=1 -timeout 28m -v | tee "$RUNNER_TEMP/postgres-upgrade-restore.log"
+            grep -Fq '=== RUN   TestPostgresUpgradeRestoreContractChangeRecoveryInCI' "$RUNNER_TEMP/postgres-upgrade-restore.log"
+            grep -Eq '^--- PASS: TestPostgresUpgradeRestoreContractChangeRecoveryInCI([[:space:]]|$)' "$RUNNER_TEMP/postgres-upgrade-restore.log"
           fi
         fi
         if [ "$GATE" = observability ] && [ -n "$follow_up_base" ]; then

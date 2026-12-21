@@ -412,6 +412,17 @@
       ]
     },
     {
+      "id": "source.cmd.baha.app.postgres.upgrade.restore.integration.test.go",
+      "path": "cmd/baha/app_postgres_upgrade_restore_integration_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestPostgresUpgradeRestoreContractChangeRecoveryInCI"
+      ]
+    },
+    {
       "id": "source.cmd.baha.app.broker.go",
       "path": "cmd/baha/app_broker.go",
       "surfaces": [
