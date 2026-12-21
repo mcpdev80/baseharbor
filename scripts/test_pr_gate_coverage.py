@@ -1301,6 +1301,50 @@ class TrustedNativeMinimumTests(unittest.TestCase):
         row = next(row for row in merged["components"] if row["path"] == self.SOURCE)
         self.assertEqual([self.FOCUSED_SURFACE], row["surfaces"])
 
+    def test_hostplatform_interface_baseline_resolves_without_native_binding(self):
+        # 0429-002 regression: the trusted baseline anchors pure interface and
+        # fake sources with explicit empty minima. They still need a trusted
+        # focused gate, but never a native surface or native check binding.
+        paths = ['internal/hostplatform/capability.go',
+                 'internal/hostplatform/fake.go',
+                 'internal/hostplatform/host.go']
+        candidate = {
+            'schema': coverage_module.SCHEMA,
+            'release': 'v0.4.27',
+            'components': [
+                {'id': 'source.internal_hostplatform_' + Path(path).stem + '_go',
+                 'path': path, 'surfaces': [self.FOCUSED_SURFACE]}
+                for path in paths
+            ],
+            'native_checks': [],
+        }
+        merged = coverage_module.additive_candidate_coverage(
+            catalog(), candidate, paths, requirements(), paths,
+            native_minima={path: [] for path in paths})
+        for path in paths:
+            row = next(row for row in merged['components'] if row['path'] == path)
+            self.assertEqual([self.FOCUSED_SURFACE], row['surfaces'])
+        self.assertEqual([], coverage_module.resolve_native_checks(paths, merged))
+        # Dropping one anchored baseline entry fails closed for that exact
+        # source; the remaining declarations never paper over the gap.
+        with self.assertRaisesRegex(
+                ValueError,
+                'missing trusted native minimum mapping for new production source '
+                'internal/hostplatform/host\\.go'):
+            coverage_module.additive_candidate_coverage(
+                catalog(), candidate, paths, requirements(), paths,
+                native_minima={paths[0]: [], paths[1]: []})
+
+    def test_repository_declares_hostplatform_empty_surface_baseline(self):
+        # 0429-002: the trusted minima file anchors the pure interface/fake
+        # package with explicit empty Owner declarations (no native minimum).
+        minima = coverage_module.load_native_source_minima()
+        for path in ('internal/hostplatform/capability.go',
+                     'internal/hostplatform/fake.go',
+                     'internal/hostplatform/host.go'):
+            self.assertIn(path, minima)
+            self.assertEqual([], minima[path])
+
     def test_minimum_surface_without_native_owner_fails_closed(self):
         # An Owner minimum may only name surfaces a trusted native check
         # covers; an unbacked entry is invalid trusted data, not a free pass.

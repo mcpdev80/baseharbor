@@ -272,9 +272,9 @@ ausgewählte Runtime-/VM-Evidence mit Quelle, Zeitstempel und Qualitäts-Metadat
 
 ## Referenzen
 
-- [Host Platform Interfaces](../../internal/hostplatform/host.go)
-- [Capability Result Types](../../internal/hostplatform/capability.go)
-- [Architecture Guard Test](../../internal/hostplatform/architecture_guard_test.go)
-- [Contract Tests](../../internal/hostplatform/contract_test.go)
+- [Host Platform Interfaces](https://github.com/mcpdev80/baseharbor/blob/HEAD/internal/hostplatform/host.go)
+- [Capability Result Types](https://github.com/mcpdev80/baseharbor/blob/HEAD/internal/hostplatform/capability.go)
+- [Architecture Guard Test](https://github.com/mcpdev80/baseharbor/blob/HEAD/internal/hostplatform/architecture_guard_test.go)
+- [Contract Tests](https://github.com/mcpdev80/baseharbor/blob/HEAD/internal/hostplatform/contract_test.go)
 - [core-819 Aufgabe](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-819-architecture-host-interface-guard.md)
 - [v0.4.29 Release Scope](https://github.com/mcpdev80/baseharbor-plan/blob/main/releases/v0.4.29.md)

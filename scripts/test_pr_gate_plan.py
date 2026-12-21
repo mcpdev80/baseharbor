@@ -3670,6 +3670,99 @@ class ReceiptControlPlaneExecutionTests(unittest.TestCase):
                              candidate_coverage=bound_candidate,
                              candidate_native_minima={**trusted_minima, new_path: []})
 
+    def test_hostplatform_interface_package_resolves_on_anchored_empty_baseline(self):
+        # 0429-002 regression: a new internal package of pure interfaces and
+        # fakes is not eligible for the trusted-base package fallback (the
+        # package does not exist in the target base), so its additive candidate
+        # coverage resolves only when the trusted baseline declares exact
+        # empty-surface minima for every new production source. With that
+        # anchored baseline the declared public-contracts gate is selected and
+        # no native runtime gate is required.
+        active_requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        trusted = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        hostplatform_rows = [row for row in trusted['components']
+                             if isinstance(row.get('path'), str)
+                             and row['path'].startswith('internal/hostplatform/')]
+        self.assertEqual(
+            {'internal/hostplatform/capability.go',
+             'internal/hostplatform/fake.go',
+             'internal/hostplatform/host.go'},
+            {row['path'] for row in hostplatform_rows})
+        # The trusted base catalog never contains the new package rows; they
+        # arrive only through the verified candidate coverage.
+        trusted_catalog = {**trusted,
+                           'components': [row for row in trusted['components']
+                                          if not (isinstance(row.get('path'), str)
+                                                  and row['path'].startswith('internal/hostplatform/'))]}
+        candidate = {
+            'schema': trusted['schema'],
+            'release': trusted['release'],
+            'components': copy.deepcopy(hostplatform_rows),
+            'native_checks': [],
+        }
+        changes = [{'status': 'added', 'path': row['path']} for row in hostplatform_rows]
+        changes += [{'status': 'added', 'path': 'internal/hostplatform/' + name}
+                    for name in ('architecture_guard_test.go', 'capability_test.go',
+                                 'contract_test.go', 'host_test.go')]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git_init(root)
+            base = git_rev_parse(root, 'HEAD')
+            package = root / 'internal' / 'hostplatform'
+            package.mkdir(parents=True)
+            for name in ('capability.go', 'fake.go', 'host.go',
+                         'architecture_guard_test.go', 'capability_test.go',
+                         'contract_test.go', 'host_test.go'):
+                (package / name).write_text('package hostplatform\n')
+            subprocess.run(['git', '-C', str(root), 'add', '-A'], check=True,
+                           capture_output=True)
+            subprocess.run(['git', '-C', str(root), 'commit', '-q', '-m', 'add hostplatform'],
+                           check=True, capture_output=True)
+            head = git_rev_parse(root, 'HEAD')
+            plan_diff = diff(changes)
+            plan_diff.update(target_base_sha=base, head_sha=head,
+                             merge_base_sha=base, integration_sha=head)
+
+            fixture_root = Path(temporary) / 'trusted-planner'
+            fixture_root.mkdir()
+            (fixture_root / 'pr-gate-coverage.json').write_text(
+                json.dumps(trusted_catalog, indent=2) + '\n')
+            (fixture_root / 'validate-pr-gate-coverage.py').write_bytes(
+                (ROOT / 'validate-pr-gate-coverage.py').read_bytes())
+
+            # Without the anchored baseline entries the plan fails closed with
+            # the exact trusted-minima error (the 0429-002 CI repro).
+            (fixture_root / 'pr-native-source-minima.json').write_text(json.dumps({
+                'schema': 'baseharbor.pr-native-source-minima/v1',
+                'minima': [],
+            }) + '\n')
+            with patch.object(planner, 'ROOT', fixture_root):
+                with self.assertRaisesRegex(
+                        ValueError,
+                        'missing trusted native minimum mapping for new production '
+                        'source internal/hostplatform/capability\\.go'):
+                    planner.plan(plan_diff, active_requirements, MAP,
+                                 repository=str(root), candidate_coverage=candidate)
+
+            # With the exact empty-surface Owner declarations anchored in the
+            # trusted baseline, the additive route resolves without native
+            # gates and keeps the declared public-contracts gate mandatory.
+            (fixture_root / 'pr-native-source-minima.json').write_text(json.dumps({
+                'schema': 'baseharbor.pr-native-source-minima/v1',
+                'minima': [{'path': row['path'], 'surfaces': []}
+                           for row in hostplatform_rows],
+            }) + '\n')
+            with patch.object(planner, 'ROOT', fixture_root):
+                result = planner.plan(plan_diff, active_requirements, MAP,
+                                      repository=str(root),
+                                      candidate_coverage=candidate)
+            self.assertEqual('resolved', result['coverage_status'], result)
+            self.assertTrue(result['package_validation_required'])
+            self.assertEqual(['integration/static/public-contracts'],
+                             result['selected_gates'])
+            self.assertEqual([], result['unresolved_coverage'])
+            self.assertEqual([], result['trusted_package_fallback_sources'])
+
     def test_1860_forward_registered_workload_recovery_test_keeps_trusted_routes(self):
         requirements = json.loads((ROOT / 'release-requirements.json').read_text())
         mapping = json.loads((ROOT / 'pr-gate-map-v1.json').read_text())
