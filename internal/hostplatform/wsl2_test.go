@@ -170,6 +170,7 @@ func TestWSL2NoPrivilegedFallback(t *testing.T) {
 // using a fixture filesystem, including the /proc/mounts evidence path and the
 // directory-layout fallback.
 func TestWSL2WindowsPathHandling(t *testing.T) {
+	skipNativeWindows(t)
 	t.Run("mounts verified through /proc/mounts", func(t *testing.T) {
 		fs := hostplatform.NewFakeFilesystem()
 		fs.Storage["/proc/version"] = []byte("Linux localhost 5.10.16.3-microsoft-standard-WSL2 #1 SMP")
