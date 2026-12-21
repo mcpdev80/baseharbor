@@ -3410,11 +3410,18 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     # CI policy inputs already carry their own trusted
                     # planner/executor validations. They do not need a
                     # product runtime owner merely because another changed
-                    # source selected a runtime gate.
+                    # source selected a runtime gate. The go-unit-executor
+                    # area (the unit-database/shard engine and its routed
+                    # regressions) is such a CI policy input: its checks run
+                    # independently (ci-executor-tests, ci-policy,
+                    # pr-planner-tests, receipt-execution-tests and the
+                    # focused Python route), so a mixed plan must not fail
+                    # closed on them (card 0429-018).
                     ci_routed = {
                         reason.rsplit(': ', 1)[0]
                         for reason in result['reasons']
-                        if reason.endswith((': ci-executor', ': ci-planner'))
+                        if reason.endswith(
+                            (': ci-executor', ': ci-planner', ': go-unit-executor'))
                     }
                     if attachment_sources or unified_cli_patch or remote_attachment_patch:
                         ci_routed.add('scripts/pr-go-unit-shard.py')

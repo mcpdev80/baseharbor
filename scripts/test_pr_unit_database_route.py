@@ -31,6 +31,26 @@ class PRUnitDatabaseRouteTests(unittest.TestCase):
         ):
             self.assertIn(required, fixture)
 
+    def test_affected_cli_package_routes_through_fail_closed_shards(self):
+        # card 0429-018: the CLI package carries the whole regression
+        # inventory; one unsharded go test process exceeded Go's default 10m
+        # test timeout (600.029s panic in the PR Affected Go packages job).
+        # The affected/changed-paths scope must detect ./cmd/baha, exclude it
+        # from the plain go test list, and run it through the proven
+        # fail-closed CLI shards instead.
+        fixture = (ROOT / 'scripts/pr-unit-database.sh').read_text()
+        self.assertIn("""      cli_affected=true
+      cli_package="$item"
+      continue""", fixture)
+        self.assertIn("for shard in cli-0 cli-1 cli-2 cli-3; do", fixture)
+        self.assertIn('python3 scripts/pr-go-unit-shard.py --mode "$shard"', fixture)
+        # The shard loop runs only outside scope=cli, where the canonical PR
+        # Go unit shard jobs already execute ./cmd/baha.
+        self.assertIn('[[ "$cli_affected" == true && "$scope" != cli ]]', fixture)
+        self.assertIn('[[ "$cli_affected" == true && "$scope" == cli ]]', fixture)
+        # changed-paths keeps static analysis coverage for the CLI package.
+        self.assertIn('go vet "$cli_package"', fixture)
+
     def test_owner_shard_does_not_repeat_cli_shard_tests(self):
         fixture = (ROOT / 'scripts/pr-unit-database.sh').read_text()
         for duplicate in (
