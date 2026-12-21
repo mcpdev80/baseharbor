@@ -112,11 +112,19 @@ fi
 validator_dir="$RUNNER_TEMP/pr-conformance-validate"
 mkdir -p "$validator_dir"
 cp "$GITHUB_WORKSPACE/scripts/pr-conformance-validate/main.go" "$validator_dir/"
-if ! go build -o "$validator_dir/validator" "$validator_dir/main.go"; then
+# Name the executable explicitly per lane platform. Go writes the -o target
+# verbatim (no .exe appended), and executing an extension-less Windows binary
+# depends on shell loader quirks; validator.exe removes that ambiguity on the
+# Windows lane (card 0429-026).
+validator_name="validator"
+if [[ "$actual_goos" == "windows" ]]; then
+  validator_name="validator.exe"
+fi
+if ! go build -o "$validator_dir/$validator_name" "$validator_dir/main.go"; then
   echo "REJECT: failed to compile the conformance evidence validator" >&2
   exit 1
 fi
-if ! "$validator_dir/validator" "$evidence" "$expected_goos"; then
+if ! "$validator_dir/$validator_name" "$evidence" "$expected_goos"; then
   echo "REJECT: conformance evidence validation failed" >&2
   exit 1
 fi
