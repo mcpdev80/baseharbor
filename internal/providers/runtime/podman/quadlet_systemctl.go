@@ -1,14 +1,10 @@
 package podman
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/apierror"
@@ -36,30 +32,23 @@ func quadletSystemctlBlocking(ctx context.Context, input []byte, args ...string)
 }
 
 func quadletSystemctlMode(ctx context.Context, input []byte, noBlock bool, credentialValues []string, args ...string) (string, error) {
-	path, err := exec.LookPath("systemctl")
-	if err != nil {
-		return "", err
-	}
 	full := append([]string{"--user"}, args...)
 	if noBlock && len(args) > 0 && (args[0] == "start" || args[0] == "restart") {
 		full = append([]string{"--user", "--no-block"}, args...)
 	}
-	cmd := exec.CommandContext(ctx, path, full...)
-	cmd.Env = quadletUserRuntimeEnv()
-	if input != nil {
-		cmd.Stdin = bytes.NewReader(input)
+	env, err := packageExecutor.RuntimeEnv()
+	if err != nil {
+		return "", err
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		message := strings.TrimSpace(scrubQuadletStderr(stderr.String(), credentialValues...))
+	output, err := packageExecutor.RunCommand(ctx, "systemctl", full, env, input)
+	if err != nil {
+		message := strings.TrimSpace(scrubQuadletStderr(err.Error(), credentialValues...))
 		if message == "" {
 			message = err.Error()
 		}
-		return stdout.String(), fmt.Errorf("systemctl --user %s: %s", strings.Join(args, " "), message)
+		return output, fmt.Errorf("systemctl --user %s: %s", strings.Join(args, " "), message)
 	}
-	return stdout.String(), nil
+	return output, nil
 }
 
 // scrubQuadletStderr redacts rendered workload-only credential values that a
@@ -135,13 +124,10 @@ func quadletValidateProjectMode(ctx context.Context, project QuadletProject, cre
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, generator, "--user", "--dryrun")
-	cmd.Env = append(os.Environ(), "QUADLET_UNIT_DIRS="+dir)
-	var stderr bytes.Buffer
-	cmd.Stdout = io.Discard
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("validate Quadlet project %s: %s", project.Project, scrubQuadletStderr(strings.TrimSpace(stderr.String()), credentialValues...))
+	env := append(os.Environ(), "QUADLET_UNIT_DIRS="+dir)
+	_, err = packageExecutor.RunCommand(ctx, generator, []string{"--user", "--dryrun"}, env, nil)
+	if err != nil {
+		return fmt.Errorf("validate Quadlet project %s: %s", project.Project, scrubQuadletStderr(strings.TrimSpace(err.Error()), credentialValues...))
 	}
 	return nil
 }
@@ -150,7 +136,7 @@ func quadletValidateProjectMode(ctx context.Context, project QuadletProject, cre
 // credential values for defense-in-depth scrubbing of the generator and
 // daemon-reload error paths.
 func quadletInstallProjectMode(ctx context.Context, project QuadletProject, credentialValues []string) error {
-	dir, err := quadletUserUnitDir()
+	dir, err := packageExecutor.UnitDir()
 	if err != nil {
 		return err
 	}
@@ -189,7 +175,7 @@ func quadletInstallProjectMode(ctx context.Context, project QuadletProject, cred
 			if unit := quadletUnitForFile(name); unit != "" && strings.HasSuffix(name, ".container") {
 				_, _ = quadletSystemctl(ctx, nil, "stop", unit)
 			}
-			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := packageExecutor.RemoveUnitFile(dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 		}
@@ -216,7 +202,7 @@ func quadletSystemctlScrubbed(ctx context.Context, input []byte, credentialValue
 // no stale unit definitions behind. It is best-effort and returns no error:
 // callers keep their original outcome.
 func quadletRemoveInstalledProjectFiles(ctx context.Context, project QuadletProject, credentialValues []string) {
-	dir, err := quadletUserUnitDir()
+	dir, err := packageExecutor.UnitDir()
 	if err != nil {
 		return
 	}
@@ -231,7 +217,7 @@ func quadletRemoveInstalledProjectFiles(ctx context.Context, project QuadletProj
 		_, _ = quadletSystemctlScrubbed(ctx, nil, credentialValues, stop...)
 	}
 	for name := range project.Files {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := packageExecutor.RemoveUnitFile(dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 	}
