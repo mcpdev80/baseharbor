@@ -1077,12 +1077,14 @@ jobs:
               with open(sys.argv[1]) as f:
                   document = json.load(f)
           except (OSError, ValueError) as exc:
-              print(json.dumps({'required': False, 'lanes': [], 'reasons': ['diff_error: %s' % exc]}))
+              # Fail-closed: a broken diff cannot prove the lane is unnecessary.
+              print(json.dumps({'required': True, 'lanes': ['darwin', 'windows'], 'reasons': ['diff_error: %s' % exc]}))
               sys.exit(0)
 
           changes = document.get('changes')
           if not isinstance(changes, list):
-              print(json.dumps({'required': False, 'lanes': [], 'reasons': ['invalid_changes_list']}))
+              # Fail-closed: an invalid changes list cannot prove the lane is unnecessary.
+              print(json.dumps({'required': True, 'lanes': ['darwin', 'windows'], 'reasons': ['invalid_changes_list']}))
               sys.exit(0)
 
           reasons = set()

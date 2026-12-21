@@ -106,37 +106,19 @@ if [[ ! -s "$evidence" ]]; then
   exit 1
 fi
 
-# Validate JSON structure and bindings using python3 instead of fragile grep.
-python3 - "$evidence" "$expected_goos" <<'PYTHON'
-import json
-import sys
-
-try:
-    path, expected_goos = sys.argv[1], sys.argv[2]
-    with open(path) as f:
-        data = json.load(f)
-except Exception as e:
-    print(f"REJECT: evidence file is not valid JSON: {e}", file=sys.stderr)
-    sys.exit(1)
-
-if data.get('class') != 'host-platform-conformance':
-    print("REJECT: evidence has no conformance class", file=sys.stderr)
-    sys.exit(1)
-
-if data.get('platform') != expected_goos:
-    print(f"REJECT: evidence platform does not bind to the {expected_goos} lane", file=sys.stderr)
-    sys.exit(1)
-
-if data.get('lane') != expected_goos:
-    print("REJECT: evidence lane binding is missing", file=sys.stderr)
-    sys.exit(1)
-
-# Verify other fields exist and are strings.
-for field in ['architecture', 'goVersion', 'sourceSha']:
-    if not isinstance(data.get(field), str):
-        print(f"REJECT: evidence field {field} is missing or invalid", file=sys.stderr)
-        sys.exit(1)
-
-PYTHON
+# Validate JSON structure and bindings using Go (no python3 dependency on
+# Windows runners where setup-python is not available). The validator is
+# compiled from the same repository to avoid trusting unreviewed code.
+validator_dir="$RUNNER_TEMP/pr-conformance-validate"
+mkdir -p "$validator_dir"
+cp "$GITHUB_WORKSPACE/scripts/pr-conformance-validate/main.go" "$validator_dir/"
+if ! go build -o "$validator_dir/validator" "$validator_dir/main.go"; then
+  echo "REJECT: failed to compile the conformance evidence validator" >&2
+  exit 1
+fi
+if ! "$validator_dir/validator" "$evidence" "$expected_goos"; then
+  echo "REJECT: conformance evidence validation failed" >&2
+  exit 1
+fi
 
 echo "platform conformance evidence PASS: native $expected_goos ($runner_arch) on $runner_os at $source_sha"
