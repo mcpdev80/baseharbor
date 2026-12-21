@@ -110,3 +110,7 @@ func (e *CommandError) Error() string {
 func (e *CommandError) Unwrap() error {
 	return e.Err
 }
+
+// packageExecutor is the default executor for Quadlet operations.
+// It can be replaced in tests to capture or mock command execution.
+var packageExecutor Executor = newLocalExecutor()
