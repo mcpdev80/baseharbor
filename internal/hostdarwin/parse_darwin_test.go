@@ -79,6 +79,25 @@ func TestHostLoadAverageStripsBraces(t *testing.T) {
 	}
 }
 
+// TestParseSysctlLoadFieldsRealFormat verifies the load-average parser handles
+// the exact line macOS actually emits through "sysctl vm.loadavg": the label
+// followed by the brace-wrapped values ("vm.loadavg: { 1.23 1.45 1.67 }").
+// The braces must be stripped from the numeric fields so the leading brace can
+// never land on the first field and make strconv.ParseFloat fail.
+func TestParseSysctlLoadFieldsRealFormat(t *testing.T) {
+	const sample = `vm.loadavg: { 1.23 1.45 1.67 }`
+	fields := parseSysctlLoadFields(sample)
+	if len(fields) == 0 {
+		t.Fatal("parseSysctlLoadFields returned no fields for the real vm.loadavg line")
+	}
+	if fields[0] == "{" {
+		t.Fatalf("parseSysctlLoadFields left the leading brace on the first field: %v", fields)
+	}
+	if got, err := strconv.ParseFloat(fields[0], 64); err != nil || got != 1.23 {
+		t.Errorf("real vm.loadavg line first field = %v (err=%v), want 1.23", got, err)
+	}
+}
+
 // TestClampPositiveEnsuresNonNegative verifies load values below the core count
 // cannot produce a negative used-CPU figure.
 func TestClampPositiveEnsuresNonNegative(t *testing.T) {

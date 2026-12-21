@@ -131,15 +131,15 @@ func hostCores() int {
 // hostLoadAverage reads the 1-minute load average from the vm.loadavg sysctl
 // property, matching the way the runtime observes effective capacity.
 func hostLoadAverage() (float64, error) {
+	// sysctl prints "_cpu load avg: 1.23 1.45 1.67" without an equals sign,
+	// so the numeric fields follow the label. Take the first field as the
+	// one-minute load average. macOS also reports the values wrapped in braces
+	// ("{ 1.23 1.45 1.67 }"), so parseSysctlLoadFields strips the braces from
+	// the fields before the leading brace can make strconv.ParseFloat fail.
 	out, err := exec.Command("/usr/sbin/sysctl", "vm.loadavg").Output()
 	if err != nil {
 		return 0, err
 	}
-	// sysctl prints "_cpu load avg: 1.23 1.45 1.67" without an equals sign,
-	// so the numeric fields follow the label. Take the first field as the
-	// one-minute load average. macOS also reports the values wrapped in braces
-	// ("{ 1.23 1.45 1.67 }"), so parseSysctlLoadFields strips the braces before
-	// the leading brace can make strconv.ParseFloat fail.
 	fields := parseSysctlLoadFields(string(out))
 	if len(fields) == 0 {
 		return 0, fmt.Errorf("darwin load average is empty")
@@ -166,7 +166,10 @@ func availableMemoryBytes() (uint64, bool) {
 	if total == 0 {
 		return 0, false
 	}
-	free := hostFreeMemoryBytes()
+	free, ok := hostFreeMemoryBytes()
+	if !ok {
+		return 0, false
+	}
 	// free <= total always holds because the free page bucket never exceeds
 	// the total page count, so no clamping is required.
 	return free, true
@@ -185,24 +188,32 @@ func hostMemoryBytes() uint64 {
 	return bytes
 }
 
-// hostFreeMemoryBytes returns the free physical memory in bytes. It asks
-// /usr/bin/vm_stat for the page-free, page-active, file-compressed and
-// compressor-page counts, converts them with hw.pagesize and reports the free
-// pages the runtime can actually reuse.
-func hostFreeMemoryBytes() uint64 {
+// hostFreeMemoryBytes returns the free physical memory in bytes and reports
+// whether it has a usable value. It asks /usr/bin/vm_stat for the page-free,
+// page-active, file-compressed and compressor-page counts, converts them with
+// hw.pagesize and reports the free pages the runtime can actually reuse. A
+// missing macOS source, an unreadable page size or a missing or negative free
+// page count returns not-ok so the caller reports no observation instead of a
+// spurious zero or a page underflow.
+func hostFreeMemoryBytes() (uint64, bool) {
 	pages, err := vmStatPageCounts()
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	pageSize := hostPageSize()
 	if pageSize <= 0 {
-		return 0
+		return 0, false
 	}
 	// The runtime reuses the free page bucket; the active and compressor
 	// buckets belong to resident process memory and would exceed total if
 	// summed. Report the free page count so free <= total on every host.
 	freePages := pages["Pages free"]
-	return uint64(freePages) * uint64(pageSize)
+	if freePages <= 0 {
+		return 0, false
+	}
+	// freePages > 0 here, so the multiplication cannot underflow the
+	// unsigned page size.
+	return uint64(freePages) * uint64(pageSize), true
 }
 
 // vmStatPageCounts parses the human-readable output of /usr/bin/vm_stat into a

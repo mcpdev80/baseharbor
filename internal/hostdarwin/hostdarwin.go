@@ -82,7 +82,7 @@ func (h *HostAdapter) AvailableMemoryMB() hostplatform.ResourceObservation {
 // derives a measured estimate from the 1-minute load and the core count.
 func (h *HostAdapter) AvailableCPUMillis() hostplatform.ResourceObservation {
 	load, cores := hostLoadAndCores()
-	if load <= 0 || cores <= 0 {
+	if cores <= 0 {
 		return hostplatform.ResourceObservation{}
 	}
 	// Available capacity is the core count minus the current load, in
