@@ -712,6 +712,26 @@ jobs:
             echo "::endgroup::"
           done
 
+  darwin_updater_tests:
+    name: PR · Darwin updater tests
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.darwin_updater_changed == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run self-update tests on Darwin
+        run: |
+          set -euo pipefail
+          go test ./cmd/baha -run 'TestInspectSelfUpdateReportsAssetAndRelation|TestPerformSelfUpdate|TestChecksumForReleaseAsset|TestSelfUpdateSupportsLinuxAndDarwinPlatforms|TestSelfUpdateAssetNameForPlatform|TestResolveSelfUpdateAssetForPlatform' -v -count=1
+
   main_release_prerelease:
     name: PR · Pre-Release qualification
     if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
@@ -767,6 +787,7 @@ jobs:
       candidate_advisory_required: ${{ steps.plan.outputs.candidate_advisory_required }}
       go_changed: ${{ steps.plan.outputs.go_changed }}
       ci_changed: ${{ steps.plan.outputs.ci_changed }}
+      darwin_updater_changed: ${{ steps.plan.outputs.darwin_updater_changed }}
       darwin_install_changed: ${{ steps.darwin_install.outputs.changed }}
       source_pin_validation: ${{ steps.source_pin.outputs.source_pin_validation }}
       source_pin_release: ${{ steps.source_pin.outputs.source_pin_release }}
@@ -886,6 +907,17 @@ jobs:
                                         for path in paths)).lower())
           print('ci_changed=' + str(any(p.startswith(('.github/workflows/', 'scripts/'))
                                         for p in paths)).lower())
+          # Darwin self-update tests only need to run when the updater source
+          # (cmd/baha/update*.go) or the darwin_updater_tests job itself (ci.yml)
+          # changed; otherwise the job is scoped-skipped and never burns the
+          # macOS runner for unrelated PRs.
+          def darwin_related(p):
+              return (
+                  p.startswith('cmd/baha/update') and p.endswith('.go')
+                  or p == '.github/workflows/ci.yml'
+              )
+          print('darwin_updater_changed='
+                + str(any(darwin_related(p) for p in paths)).lower())
           PYTHON
           # The immutable controller supports historical stacked targets.
           # Once merged, ordinary trusted-target policy is used automatically.
@@ -2071,7 +2103,7 @@ jobs:
   # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, pr_darwin_install]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, pr_darwin_install]
     if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2102,6 +2134,8 @@ jobs:
           SAME_PR_GATE_CONTRACT_RESULT: ${{ needs.candidate_same_pr_gate_contract.result }}
           GO_REQUIRED: ${{ needs.pr_plan.outputs.go_changed }}
           GO_RESULT: ${{ needs.pr_affected_go.result }}
+          DARWIN_UPDATER_REQUIRED: ${{ needs.pr_plan.outputs.darwin_updater_changed }}
+          DARWIN_UPDATER_RESULT: ${{ needs.darwin_updater_tests.result }}
         run: |
           set -euo pipefail
           case "$CANDIDATE_REQUIRED" in
@@ -2148,6 +2182,14 @@ jobs:
           case "$GO_REQUIRED" in
             true) test "$GO_RESULT" = success ;;
             false) test "$GO_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+          # Card 0429-024: the scoped Darwin updater tests are required exactly
+          # when the updater source or this workflow changed; otherwise the job
+          # must have been scoped-skipped. Fail closed on a missing selection.
+          case "$DARWIN_UPDATER_REQUIRED" in
+            true) test "$DARWIN_UPDATER_RESULT" = success ;;
+            false) test "$DARWIN_UPDATER_RESULT" = skipped ;;
             *) exit 1 ;;
           esac
       - name: Require selected public contract checks
