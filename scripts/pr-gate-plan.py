@@ -43,9 +43,6 @@ PRODUCT_GUIDE_DOCS = frozenset({
     'docs/de/cli/applications.md',
     'docs/how-to/environments.md',
     'docs/de/how-to/environments.md',
-    # 0429-033: the scoped PostgreSQL backup journey is a product how-to
-    # guide; its change qualifies through the existing documentation checks
-    # whenever a runtime gate is already selected by the catalog.
     'docs/how-to/backup-restore.md',
     'docs/de/how-to/backup-restore.md',
 })
@@ -532,27 +529,6 @@ APPLICATION_IDENTITY_ATTACHMENT_REVIEWED = frozenset({
 })
 APPLICATION_IDENTITY_ATTACHMENT_SOURCE = 'internal/application/identity_resolution.go'
 APPLICATION_IDENTITY_ATTACHMENT_TEST = 'internal/application/app_binding_contract_test.go'
-# 0429-033: the scoped backup authority for a bound shared PostgreSQL database
-# and its exact package regressions. The application package check executes
-# all focused assertions; the existing Docker/Podman data-capabilities gates
-# cover the native backup journey, including the shared-PostgreSQL integration
-# recovery test the runtime suite executes on that exact gate. Any other
-# application path remains fail-closed below.
-SCOPED_POSTGRES_BACKUP_REVIEWED = frozenset({
-    'internal/application/postgres_backup.go',
-    'internal/application/postgres_backup_test.go',
-    'internal/application/shared_core_sql.go',
-    'internal/application/shared_core_sql_test.go',
-    'internal/application/shared_postgres_integration_test.go',
-    'internal/application/shared_postgres_runtime_owner_test.go',
-})
-# Only the production sources select the runtime gates; the package
-# regressions execute under the affected-package check and the catalog-owned
-# integration test rides the gate of its sources.
-SCOPED_POSTGRES_BACKUP_SOURCES = frozenset({
-    'internal/application/postgres_backup.go',
-    'internal/application/shared_core_sql.go',
-})
 # The CLI entry point shares files with lifecycle and MCP authoring code.
 # Qualify only the exact attachment patch, including its mandatory tests and
 # Go shard binding, rather than classifying either mixed file by name.
@@ -1904,15 +1880,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
             # fail-closed in the branch below.
             area = 'application-runtime-permission-manifest-validation'
             require(CODE_CHECKS)
-        elif path in SCOPED_POSTGRES_BACKUP_REVIEWED:
-            area = 'application-scoped-postgres-backup-reviewed'
-            require(CODE_CHECKS)
-            if path_status.get(path) not in ('added', 'modified'):
-                unresolved.append(
-                    'scoped PostgreSQL backup source/test status needs exact review: ' + path)
-            if path in SCOPED_POSTGRES_BACKUP_SOURCES:
-                selected.update(('atomic/docker/data-capabilities',
-                                 'atomic/podman/data-capabilities'))
         elif path.startswith('internal/application/'):
             area = 'application-implementation-unresolved'
             require(CODE_CHECKS)
@@ -2204,14 +2171,52 @@ def trusted_base_has_package_tests(path, target_base_sha, repository):
     return has_production and has_unit_tests
 
 
-def auto_package_source(path, status=None, *, target_base_sha=None, repository='.'):
+def verified_new_go_package(path, target_base_sha, candidate_sha, repository):
+    """Require a new directory and real unit-test sources in the candidate tree."""
+    package = path.rsplit('/', 1)[0]
+    if (not re.fullmatch(r'internal(?:/[a-zA-Z0-9_][a-zA-Z0-9_-]*)+', package)
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in (target_base_sha, candidate_sha))):
+        return False
+
+    def tree(sha):
+        return subprocess.run(
+            ['git', '-C', str(repository), 'ls-tree', '-z', sha + ':' + package],
+            capture_output=True, check=False)
+
+    try:
+        # Distinguish an absent package from an unavailable base object.
+        base = subprocess.run(
+            ['git', '-C', str(repository), 'cat-file', '-e', target_base_sha + '^{tree}'],
+            capture_output=True, check=False)
+        if base.returncode or tree(target_base_sha).returncode == 0:
+            return False
+        candidate = tree(candidate_sha)
+    except OSError:
+        return False
+    if candidate.returncode:
+        return False
+    names = set()
+    for entry in candidate.stdout.split(b'\0'):
+        metadata, separator, name = entry.partition(b'\t')
+        fields = metadata.split()
+        if separator and len(fields) == 3 and fields[0] in (b'100644', b'100755'):
+            names.add(name)
+    return (path.rsplit('/', 1)[-1].encode() in names
+            and any(name.endswith(b'_test.go') and not name.endswith(
+                (b'_native_test.go', b'_integration_test.go', b'_acceptance_test.go'))
+                    for name in names))
+
+
+def auto_package_source(path, status=None, *, target_base_sha=None,
+                        candidate_sha=None, repository='.'):
     """Allow ordinary Go product sources to use trusted affected-package CI.
 
     This classifier runs from the target-base planner. Keep policy and known
     authority/runtime/security packages on their explicit, fail-closed routes;
-    only an otherwise ordinary production Go file under cmd/ or an already
-    tested internal package is eligible. A new internal package needs explicit
-    additive candidate coverage. Native/integration tests have their own route.
+    ordinary Go sources may use an existing tested package or a verified new
+    package with unit tests in the same commit. Native/integration tests and
+    authority paths retain their dedicated routes.
     """
     if (not isinstance(path, str) or not path.endswith('.go') or
             path.endswith(('_test.go', '_native_test.go', '_integration_test.go',
@@ -2224,7 +2229,9 @@ def auto_package_source(path, status=None, *, target_base_sha=None, repository='
             return False
     elif path.startswith('internal/'):
         if (status not in ('added', 'modified') or
-                not trusted_base_has_package_tests(path, target_base_sha, repository)):
+                not (trusted_base_has_package_tests(path, target_base_sha, repository)
+                     or (status == 'added' and verified_new_go_package(
+                         path, target_base_sha, candidate_sha, repository)))):
             return False
     else:
         return False
@@ -2246,6 +2253,7 @@ def auto_package_source(path, status=None, *, target_base_sha=None, repository='
             'internal/runtime/', 'internal/runtimeresourceapi/',
             'internal/runtimeoperation/', 'internal/deployment/',
             'internal/delivery/', 'internal/coreinstallation/',
+            'internal/openbao/', 'internal/operatorauth/', 'internal/runtimebroker/',
             'internal/installauthority/', 'internal/serviceaccess/',
             'internal/targetaccess/', 'internal/targetenrollment/',
             'internal/targetsession/', 'internal/identityprovider/')):
@@ -3026,6 +3034,17 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 coverage, changed_statuses)
             coverage = _pr1927_runtime_specific_coverage(
                 coverage, candidate_coverage, changed_statuses, requirements)
+            # Older trusted validator snapshots retain their existing policy.
+            validator = _coverage_module()
+            inherited_sources = set()
+            if hasattr(validator, 'inherit_native_source_families'):
+                family_candidates = [
+                    path for path in set(paths) if changed_statuses.get(path) in ('added', 'modified')
+                    and validator.trusted_native_family(path)
+                ]
+                coverage, inherited_sources = validator.inherit_native_source_families(
+                    sorted(_candidate_tree_paths(
+                        repository, diff.get('head_sha'), family_candidates)), coverage)
             # Start with exact trusted ownership. The package fallback applies
             # only to otherwise-unowned product sources that reached one of
             # the planner's generic catch-alls; it never overrides a catalog
@@ -3038,6 +3057,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 if auto_package_source(
                     path, status=changed_statuses.get(path),
                     target_base_sha=diff.get('target_base_sha'),
+                    candidate_sha=diff.get('head_sha'),
                     repository=repository) and
                 has_generic_planner_route(path, result['reasons'])
             }
@@ -3048,6 +3068,14 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 attachment_sources = CLI_ATTACHMENT_SOURCES
                 auto_sources.update(attachment_sources)
             result['trusted_package_fallback_sources'] = sorted(auto_sources)
+            if any(verified_new_go_package(path, diff.get('target_base_sha'),
+                                           diff.get('head_sha'), repository)
+                   for path in auto_sources):
+                validation_ids = {row['id'] for row in result['required_validation_checks']}
+                result['required_validation_checks'].extend(
+                    check for check in CONSERVATIVE_CHECKS
+                    if check['id'] in {'go-build', 'go-vet'} - validation_ids)
+
             catalog_paths = [path for path in paths if path not in auto_sources]
             covered, unowned = _coverage_module().resolve_covered_gates(
                 catalog_paths, coverage, statuses)
@@ -3089,7 +3117,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 covered, unowned = _coverage_module().resolve_covered_gates(
                     catalog_paths, coverage, statuses)
                 source_unowned = _coverage_module().runtime_unowned(unowned)
-                trusted_component_paths = {
+                trusted_component_paths = inherited_sources | {
                     row['path'] for row in coverage.get('components', [])
                     if isinstance(row, dict) and isinstance(row.get('path'), str)
                 }
@@ -3191,6 +3219,9 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
             legacy_path_reasons.update(exact_repository_inspection_reasons(
                 mapped, changed_statuses, approved_additions, candidate_test_sources))
             legacy_path_reasons.update(admitted_reasons)
+            legacy_path_reasons.update(
+                APPLICATION_LIFECYCLE_UNRESOLVED + path for path in inherited_sources)
+
             for test_path, source_path in APP_SECRET_OPENBAO_TESTS.items():
                 if (changed_statuses.get(test_path) == 'modified' and test_path in resolved_paths
                         and OPENBAO_UNRESOLVED + source_path in admitted_reasons):

@@ -49,20 +49,6 @@
       ]
     },
     {
-      "path": "internal/application/postgres_backup.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "path": "internal/application/shared_core_sql.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "path": "internal/deployment/target_id.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",

@@ -137,6 +137,110 @@ func TestCompareReleaseVersions(t *testing.T) {
 	}
 }
 
+func TestSelfUpdateSupportsLinuxAndDarwinPlatforms(t *testing.T) {
+	// Test the extracted production code that validates platform support.
+	// This exercises the actual isSelfUpdatePlatformSupported function used
+	// by inspectSelfUpdate, not a simulated inline condition.
+	testCases := []struct {
+		goos   string
+		goarch string
+		wantOK bool
+	}{
+		{"linux", "amd64", true},
+		{"linux", "arm64", true},
+		{"darwin", "amd64", true},
+		{"darwin", "arm64", true},
+		{"windows", "amd64", false},
+		{"linux", "386", false},
+		{"darwin", "386", false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("%s/%s", tc.goos, tc.goarch), func(t *testing.T) {
+			// Call the actual production function, not a simulated condition.
+			isSupported := isSelfUpdatePlatformSupported(tc.goos, tc.goarch)
+			if isSupported != tc.wantOK {
+				t.Fatalf("platform %s/%s: got supported=%v, want %v", tc.goos, tc.goarch, isSupported, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestSelfUpdateAssetNameForPlatform(t *testing.T) {
+	// Verify asset name construction for all supported platforms.
+	testCases := []struct {
+		goos   string
+		goarch string
+		want   string
+	}{
+		{"linux", "amd64", "baseharbor_linux_amd64.tar.gz"},
+		{"linux", "arm64", "baseharbor_linux_arm64.tar.gz"},
+		{"darwin", "amd64", "baseharbor_darwin_amd64.tar.gz"},
+		{"darwin", "arm64", "baseharbor_darwin_arm64.tar.gz"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("%s/%s", tc.goos, tc.goarch), func(t *testing.T) {
+			got := selfUpdateAssetName(tc.goos, tc.goarch)
+			if got != tc.want {
+				t.Fatalf("selfUpdateAssetName(%q, %q) = %q, want %q", tc.goos, tc.goarch, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveSelfUpdateAssetForPlatform(t *testing.T) {
+	// Test asset resolution against a release containing multiple platform assets.
+	release := baseHarborRelease{
+		TagName: "v0.3.0",
+		Assets: []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+			Digest             string `json:"digest"`
+		}{
+			{Name: "baseharbor_linux_amd64.tar.gz", BrowserDownloadURL: "https://example.invalid/linux-amd64.tar.gz", Digest: "sha256:linux-amd64"},
+			{Name: "baseharbor_linux_arm64.tar.gz", BrowserDownloadURL: "https://example.invalid/linux-arm64.tar.gz", Digest: "sha256:linux-arm64"},
+			{Name: "baseharbor_darwin_amd64.tar.gz", BrowserDownloadURL: "https://example.invalid/darwin-amd64.tar.gz", Digest: "sha256:darwin-amd64"},
+			{Name: "baseharbor_darwin_arm64.tar.gz", BrowserDownloadURL: "https://example.invalid/darwin-arm64.tar.gz", Digest: "sha256:darwin-arm64"},
+			{Name: "checksums.txt", BrowserDownloadURL: "https://example.invalid/checksums.txt", Digest: "sha256:checksums"},
+		},
+	}
+
+	testCases := []struct {
+		goos, goarch        string
+		wantURL, wantDigest string
+	}{
+		{"linux", "amd64", "https://example.invalid/linux-amd64.tar.gz", "sha256:linux-amd64"},
+		{"linux", "arm64", "https://example.invalid/linux-arm64.tar.gz", "sha256:linux-arm64"},
+		{"darwin", "amd64", "https://example.invalid/darwin-amd64.tar.gz", "sha256:darwin-amd64"},
+		{"darwin", "arm64", "https://example.invalid/darwin-arm64.tar.gz", "sha256:darwin-arm64"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("%s/%s", tc.goos, tc.goarch), func(t *testing.T) {
+			assetURL, assetDigest, checksumsURL := resolveSelfUpdateAssetForPlatform(release, tc.goos, tc.goarch)
+			if assetURL != tc.wantURL {
+				t.Fatalf("assetURL = %q, want %q", assetURL, tc.wantURL)
+			}
+			if assetDigest != tc.wantDigest {
+				t.Fatalf("assetDigest = %q, want %q", assetDigest, tc.wantDigest)
+			}
+			if checksumsURL != "https://example.invalid/checksums.txt" {
+				t.Fatalf("checksumsURL = %q, want checksums.txt URL", checksumsURL)
+			}
+		})
+	}
+
+	// Test missing asset returns empty strings.
+	assetURL, assetDigest, checksumsURL := resolveSelfUpdateAssetForPlatform(release, "windows", "amd64")
+	if assetURL != "" || assetDigest != "" {
+		t.Fatalf("unsupported platform should return empty asset info, got url=%q digest=%q", assetURL, assetDigest)
+	}
+	if checksumsURL == "" {
+		t.Fatal("checksums.txt should still be resolved even for unsupported platform")
+	}
+}
+
 func TestSelfUpdateCommandIsDiscoverableAndMutationRequiresConfirmation(t *testing.T) {
 	child := registeredCLICommand(rootCommand(), []string{"system", "update"})
 	if child == nil || child.Run == nil {
