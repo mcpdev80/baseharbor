@@ -83,7 +83,6 @@ func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 		"internal/metrics/realization.go":                               true,
 		"internal/objectstorage/seaweedfs.go":                           true,
 		"internal/openbao/bootstrap.go":                                 true,
-		"internal/operatorauth/login.go":                                true,
 		"internal/providers/runtime/podman/quadlet_project.go":          true,
 		"internal/providers/runtime/podman/quadlet_render.go":           true,
 		"internal/providers/runtime/podman/quadlet_runtime.go":          true,
@@ -121,7 +120,6 @@ func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 		"cmd/baha/control_plane_operations.go":          true, // reports OS status
 		"cmd/baha/development_runtime_image.go":         true, // Linux-only dev runtime
 		"cmd/baha/dev_hosts.go":                         true, // Linux-only dev hosts
-		"cmd/baha/human_open.go":                        true, // browser open (consolidation target)
 		"cmd/baha/onboarding_managed_service.go":        true, // Linux-only onboarding
 		"cmd/baha/oras_setup.go":                        true, // platform-specific ORAS
 		"cmd/baha/rootless_bootstrap.go":                true, // Linux rootless setup

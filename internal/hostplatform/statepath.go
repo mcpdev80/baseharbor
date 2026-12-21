@@ -36,6 +36,13 @@ type StatePath struct {
 	// homeSubdir is joined under the user home directory for a home fallback.
 	// It is empty when the bare home directory is the namespace root.
 	homeSubdir string
+	// isolatedSubdir is joined under the BASEHARBOR_STATE_DIR root when the
+	// isolated installation root is selected. It is empty when the isolated
+	// root itself is the namespace root.
+	isolatedSubdir string
+	// cacheSubdir is joined under the cache directory for a cache fallback.
+	// It is empty when the cache directory itself is the namespace root.
+	cacheSubdir string
 }
 
 // fallbackKind selects which platform directory a StatePath resolves when no
@@ -57,11 +64,31 @@ func NewStatePath(xdgEnv, xdgSubdir, homeSubdir string, fallback fallbackKind) *
 	return &StatePath{xdgEnv: xdgEnv, xdgSubdir: xdgSubdir, homeSubdir: homeSubdir, fallbackKind: fallback}
 }
 
+// NewStatePathWithSubdirs builds a StatePath resolver with explicit isolated
+// and cache subdirectory support. isolatedSubdir is joined under
+// BASEHARBOR_STATE_DIR when the isolated installation root is selected.
+// cacheSubdir is joined under the cache directory for a cache fallback.
+// Both subdirs are optional (empty means no subdirectory).
+func NewStatePathWithSubdirs(xdgEnv, xdgSubdir, homeSubdir, isolatedSubdir, cacheSubdir string, fallback fallbackKind) *StatePath {
+	return &StatePath{
+		xdgEnv:         xdgEnv,
+		xdgSubdir:      xdgSubdir,
+		fallbackKind:   fallback,
+		homeSubdir:     homeSubdir,
+		isolatedSubdir: isolatedSubdir,
+		cacheSubdir:    cacheSubdir,
+	}
+}
+
 // Root returns the resolved state directory. It returns an empty string only
 // when neither an override nor a resolvable fallback is available.
 func (s *StatePath) Root() string {
 	if root := strings.TrimSpace(os.Getenv(stateRootOverride)); root != "" {
-		return filepath.Clean(root)
+		base := filepath.Clean(root)
+		if subdir := strings.TrimSpace(s.isolatedSubdir); subdir != "" {
+			base = filepath.Join(base, filepath.FromSlash(subdir))
+		}
+		return base
 	}
 	if dir := strings.TrimSpace(os.Getenv(s.xdgEnv)); dir != "" {
 		subdir := strings.TrimSpace(s.xdgSubdir)
@@ -77,6 +104,8 @@ func (s *StatePath) Root() string {
 		base, err = os.UserCacheDir()
 		if err != nil || strings.TrimSpace(base) == "" {
 			base = ""
+		} else if subdir := strings.TrimSpace(s.cacheSubdir); subdir != "" {
+			base = filepath.Join(base, filepath.FromSlash(subdir))
 		}
 	default:
 		var home string

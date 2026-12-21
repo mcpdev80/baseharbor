@@ -174,7 +174,7 @@ func LoginWithVerifiedSetup(ctx context.Context, target, environment string, cfg
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("exchange operator OIDC authorization code failed; start a new operator login and use its authorization URL")
+		return nil, errors.New("exchange operator OIDC authorization code failed; begin a new operator login and use its authorization URL")
 	}
 	rawIDToken, ok := token.Extra("id_token").(string)
 	if !ok || strings.TrimSpace(rawIDToken) == "" {

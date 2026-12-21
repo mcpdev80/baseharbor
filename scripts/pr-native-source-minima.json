@@ -330,6 +330,12 @@
       "surfaces": [
         "installation.second-target-conflict"
       ]
+    },
+    {
+      "path": "internal/operatorauth/login.go",
+      "surfaces": [
+        "workstation.onboarding"
+      ]
     }
   ]
 }

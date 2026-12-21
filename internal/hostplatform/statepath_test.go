@@ -115,3 +115,54 @@ func TestBrowserOpenRejectsMissingLauncher(t *testing.T) {
 		t.Fatal("expected error from failing launcher")
 	}
 }
+
+// TestStatePathWithSubdirs verifies the extended StatePath resolver that
+// supports optional isolated and cache subdirectories for namespaces that need
+// nested state roots (e.g. operator sessions under cache/sessions).
+func TestStatePathWithSubdirs(t *testing.T) {
+	t.Run("isolated root with isolated subdir", func(t *testing.T) {
+		t.Setenv("BASEHARBOR_STATE_DIR", "/opt/isolated")
+		os.Unsetenv("XDG_RUNTIME_DIR")
+
+		got := hostplatform.NewStatePathWithSubdirs(
+			"XDG_RUNTIME_DIR", "baseharbor", "",
+			"cache/sessions", "baseharbor/sessions",
+			hostplatform.CacheFallback,
+		).Root()
+		want := filepath.Join("/opt/isolated", "cache", "sessions")
+		if got != want {
+			t.Fatalf("isolated with subdir = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("XDG override with xdg subdir", func(t *testing.T) {
+		os.Unsetenv("BASEHARBOR_STATE_DIR")
+		t.Setenv("XDG_RUNTIME_DIR", "/tmp/xdg/runtime")
+
+		got := hostplatform.NewStatePathWithSubdirs(
+			"XDG_RUNTIME_DIR", "baseharbor", "",
+			"cache/sessions", "baseharbor/sessions",
+			hostplatform.CacheFallback,
+		).Root()
+		want := filepath.Join("/tmp/xdg/runtime", "baseharbor")
+		if got != want {
+			t.Fatalf("xdg override with subdir = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("cache fallback with cache subdir", func(t *testing.T) {
+		os.Unsetenv("BASEHARBOR_STATE_DIR")
+		os.Unsetenv("XDG_RUNTIME_DIR")
+		t.Setenv("XDG_CACHE_HOME", "/tmp/xdg/cache")
+
+		got := hostplatform.NewStatePathWithSubdirs(
+			"XDG_RUNTIME_DIR", "baseharbor", "",
+			"cache/sessions", "baseharbor/sessions",
+			hostplatform.CacheFallback,
+		).Root()
+		want := filepath.Join("/tmp/xdg/cache", "baseharbor", "sessions")
+		if got != want {
+			t.Fatalf("cache fallback with subdir = %q, want %q", got, want)
+		}
+	})
+}
