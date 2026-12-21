@@ -40,6 +40,8 @@ BaseHarbor validiert und entschlüsselt vor Mutation, stellt eigene Zustände wi
 
 SQL-Instanzen `default` und `analytics` der ausgewählten Application gehören in ihren Scope, Geschwister-Datenbanken und provider-globaler Zustand nicht. Es wird kein `pg_dumpall` verwendet. Restore löscht keine Geschwister-Datenbanken und verändert deren Rollen/Zugangsdaten nicht. Besitz wird vor und nach Mutation geprüft.
 
+Jede registrierte Datenbank wird von einer serverseitigen, auf genau diese Datenbank begrenzten Backup-Autorität gesichert, die der Reconcile bereitstellt. Die Autorität ist von der Runtime-Rolle der Application getrennt und kann weder Geschwister-Datenbanken noch provider-administrativen Zustand exportieren. Provider-Admin-Credentials führen das Backup nie aus und erreichen die Application nicht.
+
 [Exakte Recovery-Referenz (EN)](https://mcpdev80.github.io/baseharbor/reference/backup-and-restore/).
 
 
