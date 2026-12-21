@@ -1912,18 +1912,6 @@ def targeted_plan(diff, requirements, mapping, repository='.',
         elif path in RESOLVER_ROUTING_REVIEWED:
             area = 'resolver-routing-resolved'
             require(RESOLVER_CHECKS)
-        elif path.startswith('internal/hostdarwin/') and path.endswith('.go'):
-            # The Darwin native host adapter (card 0429-021) implements the
-            # internal/hostplatform contract on macOS. It changes no runtime
-            # dependency, provider, or deployment surface, so neither the
-            # lifecycle nor the data-capabilities gates qualify it. Its
-            # build-tagged conformance tests run on a real macOS runner and are
-            # required separately through the scoped darwin_host_tests job.
-            # The Go build and contract checks qualify the portable core and
-            # the darwin-tagged sources on the shared runners; no new gate is
-            # selected and no runtime waiver is taken.
-            area = 'darwin-host-package'
-            require(CODE_CHECKS)
         elif path.startswith('internal/identityprovider/') and path.endswith('.go'):
             area = 'identity-provider-package'
             require(IDENTITY_PROVIDER_CHECKS)

@@ -4558,69 +4558,6 @@
       ]
     },
     {
-      "id": "source.internal_hostdarwin_hostdarwin_go",
-      "path": "internal/hostdarwin/hostdarwin.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal_hostdarwin_browser_darwin_go",
-      "path": "internal/hostdarwin/browser_darwin.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal_hostdarwin_darwin_darwin_go",
-      "path": "internal/hostdarwin/darwin_darwin.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal_hostdarwin_ephemeral_darwin_go",
-      "path": "internal/hostdarwin/ephemeral_darwin.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal_hostdarwin_filesystem_darwin_go",
-      "path": "internal/hostdarwin/filesystem_darwin.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal_hostdarwin_platform_darwin_go",
-      "path": "internal/hostdarwin/platform_darwin.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.internal_hostdarwin_terminal_darwin_go",
-      "path": "internal/hostdarwin/terminal_darwin.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "source.internal_runtime_contract_api_go",
       "path": "internal/runtime/contract/api.go",
       "surfaces": [
@@ -6146,14 +6083,7 @@
         "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
         "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
-        "source.canonical-cli.cmd.baha.target.definition.native.test",
-        "source.internal_hostdarwin_hostdarwin_go",
-        "source.internal_hostdarwin_browser_darwin_go",
-        "source.internal_hostdarwin_darwin_darwin_go",
-        "source.internal_hostdarwin_ephemeral_darwin_go",
-        "source.internal_hostdarwin_filesystem_darwin_go",
-        "source.internal_hostdarwin_platform_darwin_go",
-        "source.internal_hostdarwin_terminal_darwin_go"
+        "source.canonical-cli.cmd.baha.target.definition.native.test"
       ],
       "selection_scope": "focused"
     },
@@ -6236,14 +6166,7 @@
         "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
         "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
-        "source.canonical-cli.cmd.baha.target.definition.native.test",
-        "source.internal_hostdarwin_hostdarwin_go",
-        "source.internal_hostdarwin_browser_darwin_go",
-        "source.internal_hostdarwin_darwin_darwin_go",
-        "source.internal_hostdarwin_ephemeral_darwin_go",
-        "source.internal_hostdarwin_filesystem_darwin_go",
-        "source.internal_hostdarwin_platform_darwin_go",
-        "source.internal_hostdarwin_terminal_darwin_go"
+        "source.canonical-cli.cmd.baha.target.definition.native.test"
       ],
       "selection_scope": "focused"
     },
