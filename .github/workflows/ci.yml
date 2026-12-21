@@ -652,6 +652,48 @@ jobs:
           command -v sha256sum || command -v shasum
           echo "macOS checksum tool available for published-install runs."
 
+  # Card 0429-026: targeted native platform conformance. The shared
+  # host-platform conformance suite runs natively on exactly two GitHub-hosted
+  # lanes - Darwin on macos-15 and a native Windows runner - and only when the
+  # verified PR diff touches the conformance sources, the lane machinery or
+  # this workflow; scope selection never launches a full runner matrix.
+  # Evidence is platform-bound and fail-closed: the lane script rejects a
+  # foreign GOOS before any test runs, skipped or missing evidence is never a
+  # PASS, and the PR finalizer requires a matching lane result. Real runtime
+  # lanes (Linux containers, genuine WSL2, Mac runtime lifecycle) keep their
+  # separate trusted execution and are not claimed by this conformance class.
+  pr_platform_conformance:
+    name: PR · Platform conformance
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.platform_conformance_changed == 'true'
+    runs-on: ${{ matrix.os }}
+    # Explicit ten-minute maximum for this costly platform job (card 0429-026).
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: darwin
+            os: macos-15
+            goos: darwin
+          - id: windows
+            os: windows-2025
+            goos: windows
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Produce native ${{ matrix.goos }} conformance evidence
+        shell: bash
+        run: bash scripts/pr-platform-conformance-lane.sh --expected-goos "${{ matrix.goos }}"
+
   source_format:
     name: PR · Source format
     if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
@@ -1001,6 +1043,24 @@ jobs:
           names = p['selected_gates'] + p.get('deferred_integration_gates', [])
           print('public_contracts_required=' + str('integration/static/public-contracts' in names).lower())
           PYTHON
+      - name: Select the targeted platform conformance lane
+        id: platform_conformance
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Card 0429-026: the Mac/Windows conformance lane launches only from
+          # the verified PR diff through the candidate's own selection planner.
+          # Candidates without the planner keep the legacy scoped-skip result;
+          # the PR finalizer fails closed on a missing selection.
+          if git cat-file -e "$HEAD_SHA:scripts/pr-platform-conformance-plan.py" 2>/dev/null; then
+            git show "$HEAD_SHA:scripts/pr-platform-conformance-plan.py" > "$RUNNER_TEMP/pr-platform-conformance-plan.py"
+            python3 "$RUNNER_TEMP/pr-platform-conformance-plan.py" --diff "$RUNNER_TEMP/pr-diff.json" > "$RUNNER_TEMP/platform-conformance.json"
+          else
+            echo '{"required":false,"lanes":[],"reasons":[]}' > "$RUNNER_TEMP/platform-conformance.json"
+          fi
+          required="$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1]))["required"] else "false")' "$RUNNER_TEMP/platform-conformance.json")"
+          echo "platform_conformance_changed=$required" >> "$GITHUB_OUTPUT"
       - name: Preserve exact verified diff for advisory candidate checks
         run: cp "$RUNNER_TEMP/pr-diff.json" pr-diff.json
       - name: Detect a changed active-release Demo source pin (source route)
@@ -2103,7 +2163,7 @@ jobs:
   # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, pr_darwin_install]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, pr_darwin_install, pr_platform_conformance]
     if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2201,6 +2261,20 @@ jobs:
             true) test "$PUBLIC_RESULT" = success ;;
             false) test "$PUBLIC_RESULT" = skipped ;;
             *) exit 1 ;;
+          esac
+      - name: Require targeted platform conformance evidence
+        env:
+          CONFORMANCE_REQUIRED: ${{ needs.pr_plan.outputs.platform_conformance_changed }}
+          CONFORMANCE_RESULT: ${{ needs.pr_platform_conformance.result }}
+        run: |
+          set -euo pipefail
+          # Card 0429-026: the native Mac/Windows conformance lane is required
+          # exactly when its sources or lane definition changed. A skipped lane
+          # is not evidence, and a missing selection fails closed.
+          case "$CONFORMANCE_REQUIRED" in
+            true) test "$CONFORMANCE_RESULT" = success ;;
+            false) test "$CONFORMANCE_RESULT" = skipped ;;
+            *) echo "REJECT: platform conformance selection missing or invalid" >&2; exit 1 ;;
           esac
       - name: Require selected native acceptance before merge
         shell: bash
