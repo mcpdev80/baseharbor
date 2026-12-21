@@ -165,20 +165,11 @@ func inspectSelfUpdate(ctx context.Context, installed string, opts selfUpdateOpt
 	if target == "" {
 		return selfUpdateCheck{}, errors.New("selected release has no valid tag")
 	}
-	assetName := fmt.Sprintf("baseharbor_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
-	var assetURL, assetDigest, checksumsURL string
-	for _, asset := range release.Assets {
-		switch asset.Name {
-		case assetName:
-			assetURL = asset.BrowserDownloadURL
-			assetDigest = asset.Digest
-		case "checksums.txt":
-			checksumsURL = asset.BrowserDownloadURL
-		}
-	}
-	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+	if !isSelfUpdatePlatformSupported(runtime.GOOS, runtime.GOARCH) {
 		return selfUpdateCheck{}, fmt.Errorf("BaseHarbor self-update is not packaged for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
+	assetName := selfUpdateAssetName(runtime.GOOS, runtime.GOARCH)
+	assetURL, assetDigest, checksumsURL := resolveSelfUpdateAssetForPlatform(release, runtime.GOOS, runtime.GOARCH)
 	if assetURL == "" {
 		return selfUpdateCheck{}, fmt.Errorf("release %s does not contain required asset %s", release.TagName, assetName)
 	}
@@ -428,6 +419,35 @@ func parseReleaseVersion(value string) (parsedReleaseVersion, bool) {
 	}
 	parsed.prerelease = prerelease
 	return parsed, true
+}
+
+// isSelfUpdatePlatformSupported reports whether the given GOOS/GOARCH pair
+// has a published BaseHarbor archive asset. This function is extracted from
+// inspectSelfUpdate to enable direct unit testing of platform selection logic
+// without requiring runtime.GOOS/GOARCH to match the test environment.
+func isSelfUpdatePlatformSupported(goos, goarch string) bool {
+	return (goos == "linux" || goos == "darwin") && (goarch == "amd64" || goarch == "arm64")
+}
+
+// selfUpdateAssetName returns the release archive asset name for a platform pair.
+func selfUpdateAssetName(goos, goarch string) string {
+	return fmt.Sprintf("baseharbor_%s_%s.tar.gz", goos, goarch)
+}
+
+// resolveSelfUpdateAssetForPlatform returns the asset URL, digest and checksums URL
+// for a given platform from a release. Returns empty strings if the asset is not found.
+func resolveSelfUpdateAssetForPlatform(release baseHarborRelease, goos, goarch string) (assetURL, assetDigest, checksumsURL string) {
+	assetName := selfUpdateAssetName(goos, goarch)
+	for _, asset := range release.Assets {
+		switch asset.Name {
+		case assetName:
+			assetURL = asset.BrowserDownloadURL
+			assetDigest = asset.Digest
+		case "checksums.txt":
+			checksumsURL = asset.BrowserDownloadURL
+		}
+	}
+	return assetURL, assetDigest, checksumsURL
 }
 
 func comparePrerelease(left, right string) int {
