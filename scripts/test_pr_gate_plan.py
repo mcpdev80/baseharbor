@@ -4309,6 +4309,42 @@ class NormalCISelectionTests(unittest.TestCase):
         self.assertIn('authority-package-tests', {row['id'] for row in result['required_validation_checks']})
         self.assertEqual([], result['selected_gates'])
 
+
+class SamePrPackageOwnershipTests(unittest.TestCase):
+    def test_exact_new_package_routes_only_with_candidate_unit_test(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                return subprocess.check_output(
+                    ['git', '-C', repo, '-c', 'user.name=CI',
+                     '-c', 'user.email=ci@example.invalid', *args], text=True).strip()
+
+            git('init', '-q')
+            git('commit', '-qm', 'base', '--allow-empty')
+            base = git('rev-parse', 'HEAD')
+            ordinary = 'internal/newcomponent/host.go'
+            sensitive = 'internal/application/newcomponent.go'
+            for path in (ordinary, sensitive):
+                source = Path(repo, path)
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('package component\n')
+            git('add', '.')
+            git('commit', '-qm', 'production only')
+            no_test = git('rev-parse', 'HEAD')
+            for path in (ordinary, sensitive):
+                Path(repo, path.removesuffix('.go') + '_test.go').write_text(
+                    'package component\nimport "testing"\nfunc TestComponent(t *testing.T) {}\n')
+            git('add', '.')
+            git('commit', '-qm', 'add tests')
+            candidate = git('rev-parse', 'HEAD')
+            def eligible(path, head):
+                return planner.auto_package_source(path, 'added', target_base_sha=base,
+                                                   candidate_sha=head, repository=repo)
+            self.assertTrue(eligible(ordinary, candidate))
+            self.assertFalse(eligible(ordinary, no_test))
+            self.assertFalse(eligible(ordinary, '0' * 40))
+            self.assertFalse(eligible(sensitive, candidate))
+
+
 if __name__ == '__main__':
     unittest.main()
 

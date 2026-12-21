@@ -1570,5 +1570,30 @@ class TrustedNativeQualificationGroupTests(unittest.TestCase):
             coverage_module.resolve_native_qualification_groups(data)
 
 
+
+class TrustedNativeFamilyTests(unittest.TestCase):
+    def test_new_backup_source_inherits_both_runtimes_without_catalog_changes(self):
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        backup = "internal/application/postgres_backup_recover.go"
+        existing = "internal/application/backup_metadata.go"
+        unrelated = "internal/application/unclassified.go"
+        result, admitted = coverage_module.inherit_native_source_families(
+            [backup, existing, unrelated], trusted)
+        self.assertEqual({backup}, admitted)
+        self.assertEqual(["native/docker/data-capabilities", "native/podman/data-capabilities"],
+                         coverage_module.resolve_native_checks([backup], result))
+        self.assertEqual(([DOCKER, PODMAN], [unrelated]),
+                         coverage_module.resolve_covered_gates([backup, unrelated], result))
+        self.assertEqual(coverage_module.resolve_covered_gates([existing], trusted),
+                         coverage_module.resolve_covered_gates([existing], result))
+        self.assertNotIn(backup, {row["path"] for row in trusted["components"]})
+        # A family cannot resolve if one of its trusted runtime checks is absent.
+        broken = {**trusted, "native_checks": [
+            row for row in trusted["native_checks"]
+            if row["id"] != "native/podman/data-capabilities"]}
+        with self.assertRaisesRegex(ValueError, "missing a required check"):
+            coverage_module.inherit_native_source_families([backup], broken)
+
+
 if __name__ == "__main__":
     unittest.main()
