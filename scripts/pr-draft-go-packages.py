@@ -37,6 +37,30 @@ def select(changed_files, listing, module, modules=(), all_go=False):
                    for package in affected})
 
 
+def root_module_paths(files):
+    """Keep only files whose package belongs to the root Go module.
+
+    A directory below the repository root that declares its own go.mod is a
+    separate Go module (for example testdata/postgres-upgrade-restore/).
+    The root ``go list ./...`` never discovers packages inside such a
+    module, so those files are excluded from root package selection instead
+    of failing the selection as unknown. Root-module files stay fail-closed:
+    anything the root listing cannot discover still raises inside select().
+    """
+    kept = []
+    for file in files:
+        directory = Path(file).parent
+        nested = False
+        while str(directory) not in ('', '.'):
+            if (directory / 'go.mod').is_file():
+                nested = True
+                break
+            directory = directory.parent
+        if not nested:
+            kept.append(file)
+    return kept
+
+
 def go_mod_json(path):
     return json.loads(subprocess.check_output(["go", "mod", "edit", "-json", str(path)]))
 
@@ -80,9 +104,13 @@ def main():
         ["go", "list", "-test", "-f",
          '{{.ImportPath}}|{{.ForTest}}|{{join .Deps " "}}', "./..."],
         capture_output=True, text=True, check=True)
-    paths = [path for path in args if path.endswith(".go")]
+    go_paths = [path for path in args if path.endswith(".go")]
+    # Separate submodules (their own go.mod below the root) are not part of
+    # the root listing; exclude them from root selection. Root-module files
+    # stay fail-closed inside select().
+    paths = root_module_paths(go_paths)
     modules, all_go = ((), False)
-    if len(paths) != len(args):
+    if len(go_paths) != len(args):
         if not base:
             raise ValueError("dependency selection requires the verified comparison commit")
         modules, all_go = dependency_changes(base)
