@@ -6338,6 +6338,27 @@
         "source.canonical-cli.cmd.baha.control.plane.stop.native.test"
       ],
       "selection_scope": "focused"
+    },
+    {
+      "id": "source.internal_hostplatform_wsl2_go",
+      "path": "internal/hostplatform/wsl2.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_wsl2_test_go",
+      "path": "internal/hostplatform/wsl2_test.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_wsl2_conformance_test_go",
+      "path": "internal/hostplatform/wsl2_conformance_test.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
     }
   ]
 }
