@@ -23,20 +23,20 @@ func TestFakePlatformIdentity(t *testing.T) {
 
 func TestFakeHostResourceObservations(t *testing.T) {
 	fake := &hostplatform.FakeHostResourceObservations{
-		AvailableMemoryMBValue:  8192,
-		AvailableCPUMillisValue: 4000,
-		DiskAvailableMBValue:    50000,
+		AvailableMemoryMBValue:  hostplatform.ResourceObservation{Value: 8192},
+		AvailableCPUMillisValue: hostplatform.ResourceObservation{Value: 4000},
+		DiskAvailableMBValue:    hostplatform.ResourceObservation{Value: 50000},
 	}
 
-	if got := fake.AvailableMemoryMB(); got != 8192 {
+	if got := fake.AvailableMemoryMB().Value; got != 8192 {
 		t.Errorf("AvailableMemoryMB() = %v, want %v", got, int64(8192))
 	}
 
-	if got := fake.AvailableCPUMillis(); got != 4000 {
+	if got := fake.AvailableCPUMillis().Value; got != 4000 {
 		t.Errorf("AvailableCPUMillis() = %v, want %v", got, int64(4000))
 	}
 
-	if got := fake.DiskAvailableMB(); got != 50000 {
+	if got := fake.DiskAvailableMB().Value; got != 50000 {
 		t.Errorf("DiskAvailableMB() = %v, want %v", got, int64(50000))
 	}
 }

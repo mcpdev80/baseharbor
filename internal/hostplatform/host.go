@@ -20,19 +20,16 @@ type PlatformIdentity interface {
 	PlatformType() string
 }
 
-// HostResourceObservations contains host-level resource evidence without VM budget constraints.
-//
-// This is a generic host property that adapters can use to report available resources
-// independent of virtual machine or container budget limits.
+// HostResourceObservations provides host evidence independently of runtime or VM limits.
 type HostResourceObservations interface {
-	// AvailableMemoryMB returns available memory in megabytes for the host.
-	AvailableMemoryMB() int64
+	// AvailableMemoryMB observes available host memory in megabytes.
+	AvailableMemoryMB() ResourceObservation
 
-	// AvailableCPUMillis returns available CPU capacity in millicores.
-	AvailableCPUMillis() int64
+	// AvailableCPUMillis observes available host CPU capacity in millicores.
+	AvailableCPUMillis() ResourceObservation
 
-	// DiskAvailableMB returns available disk space in megabytes.
-	DiskAvailableMB() int64
+	// DiskAvailableMB observes available host disk space in megabytes.
+	DiskAvailableMB() ResourceObservation
 }
 
 // TrustStore provides access to trust anchors and certificate validation.

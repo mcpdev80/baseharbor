@@ -22,23 +22,23 @@ func (f *FakePlatformIdentity) PlatformType() string {
 
 // FakeHostResourceObservations is a deterministic fake implementation of HostResourceObservations.
 type FakeHostResourceObservations struct {
-	AvailableMemoryMBValue  int64
-	AvailableCPUMillisValue int64
-	DiskAvailableMBValue    int64
+	AvailableMemoryMBValue  ResourceObservation
+	AvailableCPUMillisValue ResourceObservation
+	DiskAvailableMBValue    ResourceObservation
 }
 
 // AvailableMemoryMB returns the configured available memory.
-func (f *FakeHostResourceObservations) AvailableMemoryMB() int64 {
+func (f *FakeHostResourceObservations) AvailableMemoryMB() ResourceObservation {
 	return f.AvailableMemoryMBValue
 }
 
 // AvailableCPUMillis returns the configured available CPU.
-func (f *FakeHostResourceObservations) AvailableCPUMillis() int64 {
+func (f *FakeHostResourceObservations) AvailableCPUMillis() ResourceObservation {
 	return f.AvailableCPUMillisValue
 }
 
 // DiskAvailableMB returns the configured available disk space.
-func (f *FakeHostResourceObservations) DiskAvailableMB() int64 {
+func (f *FakeHostResourceObservations) DiskAvailableMB() ResourceObservation {
 	return f.DiskAvailableMBValue
 }
 

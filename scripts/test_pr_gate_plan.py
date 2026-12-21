@@ -4220,16 +4220,18 @@ class NormalCISelectionTests(unittest.TestCase):
 class SamePrPackageOwnershipTests(unittest.TestCase):
     def test_hostplatform_interfaces_use_trusted_package_checks(self):
         production = {f"internal/hostplatform/{name}.go"
-                      for name in ("capability", "fake", "host")}
+                      for name in ("capability", "fake", "host", "observation", "ownership",
+                                   "hostplatformtest/contract")}
         tests = {f"internal/hostplatform/{name}_test.go"
-                 for name in ("architecture_guard", "capability", "contract", "host")}
+                 for name in ("architecture_guard", "capability", "host",
+                              "hostplatformtest/contract")}
         changes = [{"status": "added", "path": path} for path in sorted(production | tests)]
         coverage = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
             git_init(repo)
             base = git_rev_parse(repo, "HEAD")
-            (repo / "internal/hostplatform").mkdir(parents=True)
+            (repo / "internal/hostplatform/hostplatformtest").mkdir(parents=True)
             for path in production | tests:
                 (repo / path).write_text("package hostplatform\n")
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)

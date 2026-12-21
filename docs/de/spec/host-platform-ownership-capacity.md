@@ -1,280 +1,86 @@
-# Host-Plattform: Endpunkt-/VM-Eigentum und Laufzeitkapazität
-
-**Status:** Entwurf  
-**Version:** 0.1.0  
-**Zuletzt aktualisiert:** 2024-12-20
-
-## Übersicht
-
-Dieses Dokument spezifiziert zwei kritische Invarianten für Host-Plattform-Adapter:
-
-1. **D1: Endpunkt-/VM-Eigentum** - Plattformidentitätsvalidierung verhindert Endpunktverwechslung
-2. **D2: Effektive Laufzeitkapazität** - Ressourbenbeobachtungen müssen aktuell und validiert sein
-
-Diese Spezifikationen definieren den Vertrag, den Adapter implementieren müssen, um Sicherheitsprobleme und falsche Ressourcenallokationsentscheidungen zu verhindern.
-
----
-
-## D1: Endpunkt-/VM-Eigentum
-
-### Problemstellung
-
-In Multi-Tenant- oder Multi-Instanz-Umgebungen müssen Adapter überprüfen, dass sie mit dem erwarteten Plattformendpunkt kommunizieren. Ohne Eigentumsvalidierung könnte ein Adapter:
-
-- Daten an die falsche VM oder Container-Instanz senden
-- Vertrauliche Informationen über Mandantengrenzen hinweg leaken
-- Operationen auf unbeabsichtigten Zielen ausführen
-
-### Spezifikation
-
-Jeder Plattform-Adapter **MUSS** `PlatformIdentity` implementieren und Eigentum validieren, bevor Operationen ausgeführt werden:
-
-```go
-type PlatformIdentity interface {
-    // PlatformID returns a unique, stable identifier for this platform instance.
-    PlatformID() string
-    
-    // PlatformType returns the platform kind (e.g., "docker", "podman", "kubernetes").
-    PlatformType() string
-}
-```
-
-#### Eigentumsvalidierungsregeln
-
-1. **Eindeutige Identifikation**: Jede Plattform-Instanz muss eine eindeutige `PlatformID()` haben, die über Neustarts stabil bleibt.
-
-2. **Endpunktbindung**: Adapter müssen an eine bestimmte `PlatformID` binden und Operationen ablehnen, wenn die tatsächliche Plattform-ID abweicht.
-
-3. **Handling bei Abweichung**: Bei erkannter Abweichung muss der Adapter:
-   - Ein typisiertes `Unsupported`-Ergebnis mit Ursache "platform identity mismatch" zurückgeben
-   - Behebungshinweise bereitstellen (Zielkonfiguration überprüfen)
-   - Nächste Aktion vorschlagen (überprüfen, dass der richtige Host ausgewählt ist)
-   - **Fail closed**: Niemals mit Operationen auf abweichenden Endpunkten fortfahren
-
-#### Beispielimplementierung
-
-```go
-func (a *Adapter) ValidateOwnership(expectedPlatformID string) error {
-    actualID := a.platform.PlatformID()
-    if actualID != expectedPlatformID {
-        return hostplatform.NewUnsupported(
-            "endpoint.validate",
-            fmt.Sprintf("platform identity mismatch: expected %s but got %s", 
-                expectedPlatformID, actualID),
-            "verify the target configuration and retry",
-            "check that the correct host is selected",
-        )
-    }
-    return nil
-}
-```
-
-#### Testabdeckung
-
-Adapter müssen Tests einschließen für:
-- Identische Plattform-ID akzeptiert Operationen
-- Unterschiedliche Plattform-ID lehnt Operationen mit typisiertem Fehler ab
-- Leere Plattform-ID lehnt Operationen ab (fail closed)
-
----
-
-## D2: Effektive Laufzeitkapazität
-
-### Problemstellung
-
-Ressourcenbeobachtungen (Speicher, CPU, Festplatte) werden für Kapazitätsplanung und Scheduling-Entscheidungen verwendet. Veraltete, teilstandige oder ungültige Beobachtungen können zu Folgendem führen:
-
-- Überbelegung von Ressourcen (OOM-Kills oder Throttling verursachend)
-- Unterausnutzung verfügbarer Kapazität
-- Falsche Scaling-Entscheidungen
-- Fehlgeschlagene Deployments wegen angenommenen Kapazitätsmangels
-
-### Spezifikation
-
-Adapter **MÜSSEN** `HostResourceObservations` mit Validierung implementieren:
-
-```go
-type HostResourceObservations interface {
-    // AvailableMemoryMB returns available memory in megabytes for the host.
-    AvailableMemoryMB() int64
-    
-    // AvailableCPUMillis returns available CPU capacity in millicores.
-    AvailableCPUMillis() int64
-    
-    // DiskAvailableMB returns available disk space in megabytes.
-    DiskAvailableMB() int64
-}
-```
-
-#### Kapazitätsvalidierungsregeln
-
-1. **Aktualität**: Beobachtungen müssen aktuell sein (innerhalb eines definierten Alterungsfensters). Adapter sollten Beobachtungen zeitstempeln und solche ablehnen, die älter als das Fenster sind.
-
-2. **Null versus Nicht verfügbar**: Ein Wert von `0` bedeutet "nicht verfügbar" oder "unbekannt", **nicht** "keine Kapazität verfügbar". Adapter müssen unterscheiden:
-   - `> 0`: Gültige Kapazitätsmessung
-   - `= 0`: Kapazität unbekannt (frische Beobachtung anfordern)
-   - `< 0`: Ungültige Messung (ablehnen und Fehler loggen)
-
-3. **Teilbeobachtungen**: Adapter dürfen teilstandige Beobachtungen zurückgeben (einige Metriken verfügbar, andere nicht). Aufrufer müssen mit teilhaften Daten graceful umgehen:
-   - Nicht annehmen, dass fehlende Metriken Null sind
-   - Frische Beobachtungen anfordern oder explizit fehlschlagen
-   - Dokumentieren, welche Metriken erforderlich versus optional sind
-
-4. **Negative Werte**: Negative Kapazitätswerte sind ungültig und müssen abgelehnt werden:
-   ```go
-   if obs.AvailableMemoryMB() < 0 {
-       return errors.New("invalid negative capacity observation")
-   }
-   ```
-
-#### Alterungserkennung
-
-Adapter sollten Alterungserkennung implementieren:
-
-```go
-type ResourceObservation struct {
-    MemoryMB          int64
-    CPUMillis         int64
-    DiskMB            int64
-    Timestamp         time.Time
-}
-
-func (o *ResourceObservation) IsStale(maxAge time.Duration) bool {
-    return time.Since(o.Timestamp) > maxAge
-}
-
-func (o *ResourceObservation) Validate() error {
-    if o.MemoryMB < 0 || o.CPUMillis < 0 || o.DiskMB < 0 {
-        return errors.New("negative capacity values are invalid")
-    }
-    return nil
-}
-```
-
-#### Beispiel: Sicherer Kapazitätscheck
-
-```go
-func (a *Adapter) CheckCapacity(required Memory, requiredCPU int64) error {
-    obs := a.platform.ObserveResources()
-    
-    // Check for invalid observations
-    if obs.AvailableMemoryMB() < 0 || obs.AvailableCPUMillis() < 0 {
-        return hostplatform.NewUnsupported(
-            "capacity.validate",
-            "invalid negative capacity observation",
-            "restart the platform agent or check system health",
-            "run diagnostics on the target host",
-        )
-    }
-    
-    // Check for unavailable (zero) observations
-    if obs.AvailableMemoryMB() == 0 {
-        return hostplatform.NewUnsupported(
-            "capacity.validate",
-            "memory capacity unavailable",
-            "wait for fresh observation or check agent status",
-            "retry in a few seconds",
-        )
-    }
-    
-    // Validate sufficient capacity
-    if obs.AvailableMemoryMB() < required.MB {
-        return hostplatform.NewUnsupported(
-            "capacity.insufficient",
-            fmt.Sprintf("insufficient memory: need %d MB, have %d MB",
-                required.MB, obs.AvailableMemoryMB()),
-            "free up memory or select a larger host",
-            "review current resource usage",
-        )
-    }
-    
-    return nil
-}
-```
-
-#### Testabdeckung
-
-Adapter müssen Tests einschließen für:
-- Frische, gültige Beobachtungen werden akzeptiert
-- Veraltete Beobachtungen werden abgelehnt oder aufgefrischt
-- Nullwerte werden als "nicht verfügbar" behandelt, nicht als "keine Kapazität"
-- Negative Werte werden mit Fehler abgelehnt
-- Teilbeobachtungen werden graceful behandelt
-
----
-
-## Integration mit dem Host-Plattform-Paket
-
-Beide D1 und D2 integrieren sich mit dem `hostplatform`-Paket:
-
-- **PlatformIdentity**-Schnittstelle liefert Eigentumsvalidierung (D1)
-- **HostResourceObservations**-Schnittstelle liefert Kapazitätsvalidierung (D2)
-- **Unsupported**-typisiertes Ergebnis liefert strukturierte Fehlerinformationen
-- **Capability**-Struktur erlaubt Adaptern, Unterstützungsstatus anzugeben
-
-Adapter sollten diese Schnittstellen verwenden, anstatt plattformspezifische Eigentums- oder Kapazitätslogik direkt zu implementieren.
-
----
-
-## Architekturwächter
-
-Der Architekturwächter-Test (`internal/hostplatform/architecture_guard_test.go`) erzwingt, dass:
-
-1. Neuer plattformspezifischer Code (GOOS-Checks, `/proc`-Zugriff, Browser-Öffnen) im `hostplatform`-Paket zentralisiert ist
-2. Adapter die gemeinsamen Schnittstellen verwenden, anstatt Plattformlogik zu duplizieren
-3. Vorhandener Code über eine Allowlist-Ratchet grandfathered ist
-
-Dies verhindert Fragmentierung und sorgt für konsistente Eigentums-/Kapazitätsvalidierung über alle Adapter hinweg.
-
----
-
-## Call-Site-Klassifikation (aus core-819)
-
-Gemäß [baseharbor-plan core-819](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-819-architecture-host-interface-guard.md)
-werden host-spezifische Call-Sites nach Eigentum klassifiziert:
-
-- **Generic host-platform semantic**: Gemeinsame Schnittstellen in `internal/hostplatform/` (diese Spezifikation)
-- **Runtime Provider implementation detail**: Provider-spezifischer Code (z.B. Podman Quadlet `systemctl --user`)
-- **Target Access concern**: Target-Enrollment/Node-Management (z.B. `cmd/baha/node.go`)
-- **Local presentation/client concern**: CLI/UI-Code (z.B. `cmd/baha/tui_host_resources.go`)
-- **Safe portable stdlib behavior**: Keine Abstraktion erforderlich
-
-### D1-Klassifikation: VM-/Endpunkt-Provenienz ohne Rootful-Fallback
-
-D1 gilt für Engine-/VM-Provenienz-Validierung. Gemäß [v0.4.29 Release Notes](https://github.com/mcpdev80/baseharbor-plan/blob/main/releases/v0.4.29.md):
-
-> D1 — beobachtete Engine-Isolation. `vm-isolated` ist eine separat geprüfte Engine-Klassifikation, kein Beweis für Sicherheitsäquivalenz zu Rootless. Beobachtetes Privileg und Ausführungsstandort als getrennte Fakten beibehalten. Positives Evidence verlangen, dass der ausgewählte Endpunkt zur ausgewählten laufenden VM/Maschine, ihrem Eigentümer und ihrer Zugrenz gehört; ein Kontextname, Executable, Socket-Pfad, Darwin-Host oder gemeldeter Rootful-Status allein ist unzureichend. Abweichung oder unbekannte Provenienz ergibt eine typisierte Diagnose, nie einen Rückfall auf einen priviligierten Host-Daemon.
-
-**Implementierungs-Eigentum**: `internal/hostplatform/PlatformIdentity`-Schnittstelle liefert den Vertrag;
-einzelne Runtime-Adapter (Docker, Podman, Kubernetes) implementieren die Validierungslogik.
-
-**Negative Tests erforderlich** (gemäß Karte 0429-002 Abnahme):
-- Unbekanntes VM-Eigentum (leere PlatformID) → fail closed
-- Endpunkt-Abweichung (falsche PlatformID) → typisierter `Unsupported`-Fehler
-- Rootful-Fallback-Ablehnung bei unbekannter Provenienz → explizite typisierte Diagnose
-
-### D2-Klassifikation: Engine-/VM-Kapazität mit Quelle/Zeitstempel/Limits/Qualität
-
-D2 gilt für effektive Laufzeitkapazitäts-Beobachtungen. Gemäß [v0.4.29 Release Notes](https://github.com/mcpdev80/baseharbor-plan/blob/main/releases/v0.4.29.md):
-
-> D2 — effektive Laufzeitkapazität. Kapazitäts-Evidence identifiziert die ausgewählte Engine/VM, Quelle, Zeitstempel, anwendbare Limits und Qualität (gemessen/geschätzt/unbekannt). Physischer-Host-RAM ist nicht effektive Laufzeitkapazität. `MemTotal` ist Kapazität, nicht verfügbarer Speicher; `MemFree` allein ist nicht `MemAvailable`. `VM MemTotal − sum(docker stats)` ist eine Teilschätzung und darf allein nicht SAFE etablieren. Nicht-mutierende Beobachtungen von runtime-sichtbarem verfügbarem Speicher/Duck und Limits bevorzugen; Unsicherheit melden; fehlende Evidence nie in sichere Zulassung verwandeln.
-
-**Implementierungs-Eigentum**: `internal/hostplatform/HostResourceObservations`-Schnittstelle liefert
-die generische Host-Eigenschaft (ohne VM-Budget-Kopplung); Runtime-/Engine-Beobachter liefern
-ausgewählte Runtime-/VM-Evidence mit Quelle, Zeitstempel und Qualitäts-Metadaten.
-
-**Negative Tests erforderlich** (gemäß Karte 0429-002 Abnahme):
-- Veraltete Kapazität (Nullwerte) → als "unbekannt" behandelt, nicht als "keine Kapazität"
-- Negative Kapazitätswerte → fail closed mit typisiertem Fehler
-- Teilbeobachtungen → Aufrufer müssen jede Metrik unabhängig prüfen
-
----
-
-## Referenzen
-
-- [Host Platform Interfaces](https://github.com/mcpdev80/baseharbor/blob/HEAD/internal/hostplatform/host.go)
-- [Capability Result Types](https://github.com/mcpdev80/baseharbor/blob/HEAD/internal/hostplatform/capability.go)
-- [Architecture Guard Test](https://github.com/mcpdev80/baseharbor/blob/HEAD/internal/hostplatform/architecture_guard_test.go)
-- [Contract Tests](https://github.com/mcpdev80/baseharbor/blob/HEAD/internal/hostplatform/contract_test.go)
-- [core-819 Aufgabe](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-819-architecture-host-interface-guard.md)
-- [v0.4.29 Release Scope](https://github.com/mcpdev80/baseharbor-plan/blob/main/releases/v0.4.29.md)
+# Host-Plattform, Endpunkteigentum und Kapazität
+
+Diese Spezifikation definiert D1 und D2 für die
+[Host-Plattform-Grenze](capability-first-v0425.md). Maßgeblich sind die
+[Entscheidungen für v0.4.29](https://github.com/mcpdev80/baseharbor-plan/blob/main/releases/v0.4.29.md#reviewed-decisions)
+und die [englische Spezifikation](https://mcpdev80.github.io/baseharbor/spec/host-platform-ownership-capacity/).
+
+## D1 — Eigentum an Endpunkt und VM
+
+Vor einer Operation MUSS der Runtime-Adapter nachweisen, dass der Endpunkt zur
+ausgewählten laufenden Engine oder VM, ihrem Eigentümer und ihrer Zugriffsgrenze
+gehört. `PlatformIdentity` liefert die vom Adapter ermittelte stabile Identität.
+`ValidatePlatformIdentity` vergleicht diese mit der erwarteten Bindung.
+Kontextname, Programmname, Socket-Pfad, Host-Betriebssystem und gemeldeter
+Rootful-Modus sind für sich genommen lediglich Hinweise bei der Suche.
+
+Bei unbekanntem Eigentum oder einer Abweichung MUSS die Operation mit einem
+typisierten `Unsupported`-Ergebnis enden. Es enthält Ursache, Hinweise zur
+Behebung und den nächsten Schritt. Ein Rückfall auf einen privilegierten
+Host-Daemon ist in beiden Fällen unzulässig.
+
+Beobachtete Privilegien und Ausführungsort bleiben getrennte Fakten.
+`vm-isolated` erfordert einen eigenen Nachweis und ist Rootless hinsichtlich
+der Sicherheit nicht gleichgestellt. Eigentum an VM-Ressourcen und Rechte für
+Host-Bind-Mounts und Dateifreigaben müssen geprüft werden. Workload-Regeln,
+Benutzerauswahl und die ausdrückliche Zustimmung zu einem privilegierten
+Host-Daemon bleiben maßgeblich.
+
+## D2 — Effektive Laufzeitkapazität
+
+`HostResourceObservations` liefert für jede Metrik eine `ResourceObservation`
+mit Wert, Quelle, Zeitstempel und Qualität (`measured` für gemessen,
+`estimated` für geschätzt und `unknown` für unbekannt). Die leere Struktur
+steht für einen fehlenden Nachweis. Ein gemessener Nullwert mit gültiger Quelle
+und gültigem Zeitstempel ist ein tatsächlicher Nullwert.
+
+Aufrufer MÜSSEN jede benötigte Metrik einzeln prüfen. `ValidateFresh` lehnt
+negative Werte, unbekannte oder ungültige Qualität, fehlende Quellen und
+Zeitstempel außerhalb des Aktualitätsfensters ab. Der Aufrufer gibt den
+Prüfzeitpunkt und ein positives Höchstalter an. Ein Zeitstempel exakt an der
+Altersgrenze ist aktuell. Ein fehlender oder zukünftiger Zeitstempel gilt als
+veraltet. Eine validierte Schätzung bleibt eine Schätzung. Bei unvollständigen
+Beobachtungen sind nur die tatsächlich nachgewiesenen Metriken verwertbar.
+
+Der Runtime-Beobachter ermittelt die Identität und die anwendbaren Limits der
+ausgewählten Engine oder VM. Für die Zulassung gilt das begrenzende Budget.
+Veraltete oder fehlende Pflichtnachweise schließen SAFE aus. Physischer
+Host-RAM reicht als Nachweis effektiver Laufzeitkapazität nicht aus.
+`MemTotal` ist die Gesamtkapazität. `MemFree` allein bestimmt `MemAvailable`
+nicht. VM-Gesamtspeicher abzüglich Container-Statistiken ist eine Teilschätzung.
+Sie reicht allein nicht für SAFE. Verfügbaren Speicher, Speicherdruck und
+Limits möglichst ohne Zustandsänderung so erfassen, wie die Runtime sie sieht.
+Unsicherheit über das typisierte Zulassungs- und Behebungsmodell melden.
+
+## Konformitätstests für Adapter
+
+Adaptertests können `internal/hostplatform/hostplatformtest` importieren.
+`CheckEndpointOwnership` prüft die Adapteroperation mit Testdaten für die
+Herkunft des Endpunkts. Die Test-Callbacks erfassen Aufrufe des ausgewählten
+Endpunkts und des privilegierten Fallbacks unmittelbar an deren Eintrittspunkten.
+`CheckResourceObservations` vergleicht die Adapterausgabe für kontrollierte
+Testdaten, darunter veraltete, geschätzte und teilweise fehlende Metriken.
+`CheckUnsupported` prüft die Diagnose aus einer Adapteroperation.
+
+## Zuständigkeiten der Aufrufstellen
+
+Die Liste umfasst das ursprüngliche Inventar und den macOS-Nachtrag aus
+[#819](https://github.com/mcpdev80/baseharbor/issues/819).
+
+| Aufrufstelle | Zuständigkeit | Aufgabe |
+| --- | --- | --- |
+| `internal/hostresource/memory.go` | Host-Plattform | Linux-Speicher- und Druckmessung über `/proc/meminfo` und PSI. |
+| `cmd/baha/app_memory_preflight.go` | Lokaler Client | Zeigt Kapazitätsfehler und Linux-spezifische Behebungshinweise. |
+| `cmd/baha/app_backup_restore_guided.go`, `cmd/baha/guided_password_file_{linux,darwin}.go` | Host-Plattform | Temporäre Übergabe geheimer Daten und Terminalzugriff. Der geführte Ablauf nutzt die plattformspezifischen Implementierungen aus #882. |
+| `internal/hosttrust/hosttrust.go` | Host-Plattform | Installation von System-Vertrauensankern und Erkennung der verfügbaren Funktionen. |
+| `internal/operatorauth/login.go`, `cmd/baha/human_open.go` | Host-Plattform | Gemeinsamer Browserstart für Anmeldung und CLI-Übergabe. |
+| `internal/health/doctor.go`, `cmd/baha/control_plane_operations.go` | Lokaler Client | Meldet Betriebssystem, gefundene Programme und nachgewiesene Unterstützung. Das Auffinden allein reicht als Nachweis nicht aus. |
+| `cmd/baha/update.go`, `.goreleaser.yaml`, `scripts/install.sh`, `.github/workflows/release.yml` | Lokaler Client und Distribution | Artefakt- und Plattformauswahl, Installation, Aktualisierung und Attestierung. |
+| `internal/runtime/`, `internal/deployment/`, `internal/orgconfig/`, `internal/operatorauth/config.go` | Host-Plattform und portable Standardbibliothek | XDG-Defaults, Zustandsverzeichnisse und eigene Home-Fallbacks sind Pfadregeln. `os.UserCacheDir`, Pfadverknüpfungen und gewöhnliche Dateizugriffe nutzen direkt die portable Standardbibliothek. |
+| `cmd/baha/tui_host_resources.go` | Lokaler Client | Die Darstellung nutzt Kapazitätsnachweise. Direkte `/proc`-Zugriffe gehören zur Erfassung auf dem Host. |
+| `internal/runtime/terminal/process_other.go`, `internal/runtimeexplorer/terminal.go` | Host-Plattform | PTY-Verfügbarkeit und Terminalzugriff. Der Runtime Explorer nutzt die Terminalfunktion. |
+| `internal/runtime/docker_engine.go` | Runtime Provider | Ausgewählte Engine sowie beobachtete Privilegien und Isolation (D1). |
+| `internal/providers/runtime/podman/provider.go`, `quadlet_runtime.go` (same package) | Runtime Provider | Quadlet-Verfügbarkeit und Workload-Realisierung über `systemctl --user`. |
+| `internal/application/workload_security.go` | Runtime Provider | Der Engine-Beobachter liefert Fakten zum ausgewählten Socket. Die Workload-Sicherheitslogik bleibt für Mount-Regeln zuständig. |
+| `cmd/baha/node.go` | Target Access | Node-Installation und zugehöriger Benutzerdienst. Target Access meldet fehlende Unterstützung. |
+| `internal/devgateway/gateway.go`, `internal/devgateway/render.go` | Host-Plattform und Runtime Provider | Loopback-Verhalten und Adressfamilien sind Host-Fakten. Der Runtime Provider veröffentlicht Ports. Erreichbarkeit über die vorgesehenen IPv4- und IPv6-Pfade prüfen. |
