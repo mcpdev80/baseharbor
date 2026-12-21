@@ -138,7 +138,10 @@ func hostFreeMemoryBytes() uint64 {
 	if pageSize <= 0 {
 		return 0
 	}
-	freePages := pages["Page free"] + pages["Page active"] + pages["File compressed"] + pages["Compressor pages"]
+	// The runtime reuses the free page bucket; the active and compressor
+	// buckets belong to resident process memory and would exceed total if
+	// summed. Report the free page count so free <= total on every host.
+	freePages := pages["Page free"]
 	return uint64(freePages) * uint64(pageSize)
 }
 
