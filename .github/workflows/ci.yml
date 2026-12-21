@@ -1046,20 +1046,63 @@ jobs:
           PYTHON
       - name: Select the targeted platform conformance lane
         id: platform_conformance
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           # Card 0429-026: the Mac/Windows conformance lane launches only from
-          # the verified PR diff through the candidate's own selection planner.
-          # Candidates without the planner keep the legacy scoped-skip result;
-          # the PR finalizer fails closed on a missing selection.
-          if git cat-file -e "$HEAD_SHA:scripts/pr-platform-conformance-plan.py" 2>/dev/null; then
-            git show "$HEAD_SHA:scripts/pr-platform-conformance-plan.py" > "$RUNNER_TEMP/pr-platform-conformance-plan.py"
-            python3 "$RUNNER_TEMP/pr-platform-conformance-plan.py" --diff "$RUNNER_TEMP/pr-diff.json" > "$RUNNER_TEMP/platform-conformance.json"
-          else
-            echo '{"required":false,"lanes":[],"reasons":[]}' > "$RUNNER_TEMP/platform-conformance.json"
-          fi
+          # the verified PR diff. Selection logic is inlined here to prevent
+          # execution of unreviewed candidate code in this trusted planner job.
+          python3 - <<'PYTHON' > "$RUNNER_TEMP/platform-conformance.json"
+          import json
+          import sys
+
+          CONFORMANCE_SOURCE_PREFIX = 'internal/hostplatform/'
+          LANE_MACHINERY_PATHS = frozenset({
+              'scripts/pr-platform-conformance-lane.sh',
+              'scripts/pr-platform-conformance-plan.py',
+          })
+          LANE_TEST_PREFIX = 'scripts/test_pr_platform_conformance'
+          LANE_DEFINITION_PATH = '.github/workflows/ci.yml'
+          LANES = ('darwin', 'windows')
+
+          def _changed_path(change):
+              if not isinstance(change, dict):
+                  return None
+              for key in ('path', 'new_path', 'old_path'):
+                  value = change.get(key)
+                  if isinstance(value, str) and value:
+                      return value
+              return None
+
+          try:
+              with open(sys.argv[1]) as f:
+                  document = json.load(f)
+          except (OSError, ValueError) as exc:
+              print(json.dumps({'required': False, 'lanes': [], 'reasons': ['diff_error: %s' % exc]}))
+              sys.exit(0)
+
+          changes = document.get('changes')
+          if not isinstance(changes, list):
+              print(json.dumps({'required': False, 'lanes': [], 'reasons': ['invalid_changes_list']}))
+              sys.exit(0)
+
+          reasons = set()
+          for change in changes:
+              path = _changed_path(change)
+              if path is None:
+                  continue
+              if (path.startswith(CONFORMANCE_SOURCE_PREFIX)
+                      or path in LANE_MACHINERY_PATHS
+                      or path.startswith(LANE_TEST_PREFIX)
+                      or path == LANE_DEFINITION_PATH):
+                  reasons.add(path)
+
+          selection = {
+              'required': bool(reasons),
+              'lanes': list(LANES) if reasons else [],
+              'reasons': sorted(reasons),
+          }
+          print(json.dumps(selection, separators=(',', ':')))
+          PYTHON "$RUNNER_TEMP/pr-diff.json"
           required="$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1]))["required"] else "false")' "$RUNNER_TEMP/platform-conformance.json")"
           echo "platform_conformance_changed=$required" >> "$GITHUB_OUTPUT"
       - name: Preserve exact verified diff for advisory candidate checks

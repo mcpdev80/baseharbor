@@ -105,8 +105,38 @@ if [[ ! -s "$evidence" ]]; then
   echo "REJECT: conformance evidence file is missing or empty" >&2
   exit 1
 fi
-grep -Fq -- '"class":"host-platform-conformance"' "$evidence" || { echo "REJECT: evidence has no conformance class" >&2; exit 1; }
-grep -Fq -- "\"platform\":\"$expected_goos\"" "$evidence" || { echo "REJECT: evidence platform does not bind to the $expected_goos lane" >&2; exit 1; }
-grep -Fq -- "\"lane\":\"$expected_goos\"" "$evidence" || { echo "REJECT: evidence lane binding is missing" >&2; exit 1; }
+
+# Validate JSON structure and bindings using python3 instead of fragile grep.
+python3 - "$evidence" "$expected_goos" <<'PYTHON'
+import json
+import sys
+
+try:
+    path, expected_goos = sys.argv[1], sys.argv[2]
+    with open(path) as f:
+        data = json.load(f)
+except Exception as e:
+    print(f"REJECT: evidence file is not valid JSON: {e}", file=sys.stderr)
+    sys.exit(1)
+
+if data.get('class') != 'host-platform-conformance':
+    print("REJECT: evidence has no conformance class", file=sys.stderr)
+    sys.exit(1)
+
+if data.get('platform') != expected_goos:
+    print(f"REJECT: evidence platform does not bind to the {expected_goos} lane", file=sys.stderr)
+    sys.exit(1)
+
+if data.get('lane') != expected_goos:
+    print("REJECT: evidence lane binding is missing", file=sys.stderr)
+    sys.exit(1)
+
+# Verify other fields exist and are strings.
+for field in ['architecture', 'goVersion', 'sourceSha']:
+    if not isinstance(data.get(field), str):
+        print(f"REJECT: evidence field {field} is missing or invalid", file=sys.stderr)
+        sys.exit(1)
+
+PYTHON
 
 echo "platform conformance evidence PASS: native $expected_goos ($runner_arch) on $runner_os at $source_sha"
