@@ -14,6 +14,7 @@ selects the arm64 and amd64 Darwin archives and rejects a tampered checksum,
 covering card 0429-023. The documentation assertions keep the published EN/DE
 sequence on the corrected commands.
 """
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -76,8 +77,7 @@ class InstallerFirstShell(unittest.TestCase):
         archive = self.release / 'baseharbor_linux_amd64.tar.gz'
         subprocess.run(['tar', '-czf', str(archive), '-C', str(payload), 'baha'],
                        check=True)
-        digest = subprocess.run(['sha256sum', str(archive)], check=True,
-                                text=True, stdout=subprocess.PIPE).stdout.split()[0]
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         (self.release / 'checksums.txt').write_text(f'{digest}  baseharbor_linux_amd64.tar.gz\n')
 
     def _stub_curl(self):
@@ -252,8 +252,9 @@ class DarwinInstaller(unittest.TestCase):
     """Cover Darwin archive selection and checksum verification for 0429-023."""
 
     def setUp(self):
-        if shutil.which('tar') is None or shutil.which('sha256sum') is None:
-            self.skipTest('installer prerequisites unavailable')
+        if (shutil.which('tar') is None
+                or (shutil.which('sha256sum') is None and shutil.which('shasum') is None)):
+            self.skipTest('installer prerequisites unavailable: tar and a checksum tool are required')
         self._temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self._temporary.cleanup)
         self.root = Path(self._temporary.name)
@@ -280,8 +281,7 @@ class DarwinInstaller(unittest.TestCase):
         archive = self.release / f'baseharbor_darwin_{arch}.tar.gz'
         subprocess.run(['tar', '-czf', str(archive), '-C', str(payload), 'baha'],
                        check=True)
-        digest = subprocess.run(['sha256sum', str(archive)], check=True,
-                                text=True, stdout=subprocess.PIPE).stdout.split()[0]
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         with (self.release / 'checksums.txt').open('a') as handle:
             handle.write(f'{digest}  baseharbor_darwin_{arch}.tar.gz\n')
         self.arch = arch

@@ -631,24 +631,11 @@ jobs:
     name: PR · Darwin installer
     needs: pr_plan
     if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.darwin_install_changed == 'true'
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      - name: Confirm the installer changed on this exact PR
-        env:
-          BASE_SHA: ${{ needs.pr_plan.outputs.trusted_base_sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
-          changed="$(git diff --name-only --diff-filter=ACDMRT "$BASE_SHA" "$HEAD_SHA" -- scripts/install.sh scripts/test_quickstart_first_shell.py)"
-          if [[ -z "$changed" ]]; then
-            echo "No installer or first-shell suite changes; exact Darwin install check not required."
-            exit 0
-          fi
-          echo "$changed" >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout the Darwin install candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
