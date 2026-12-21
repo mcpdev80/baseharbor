@@ -498,7 +498,13 @@ func TestSharedPostgresScopedBackupAuthorityWorkloadRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse restored audit identity maximum: %v", err)
 	}
-	newID, err := strconv.Atoi(execAsAppMustSucceed(recovered, "INSERT INTO audit_events (actor, action) VALUES ('app', 'append-post') RETURNING id"))
+	// psql 18+ appends the command tag ("INSERT 0 1") after a RETURNING row
+	// even in -tAc script mode, so append without RETURNING and read the
+	// assigned identity back with a plain SELECT instead of parsing tags.
+	if _, err := execAsApp(recovered, "INSERT INTO audit_events (actor, action) VALUES ('app', 'append-post')"); err != nil {
+		t.Fatalf("post-recovery audit append must succeed as the workload role: %v", err)
+	}
+	newID, err := strconv.Atoi(execAsAppMustSucceed(recovered, "SELECT id FROM audit_events WHERE action = 'append-post'"))
 	if err != nil {
 		t.Fatalf("post-recovery audit append must continue the identity sequence: %v", err)
 	}
