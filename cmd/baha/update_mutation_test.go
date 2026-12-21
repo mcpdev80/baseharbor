@@ -247,7 +247,15 @@ func withSelfUpdateMutationFixture(t *testing.T, executable string, server *http
 	oldClient := releaseHTTPClient
 	selfUpdateExecutable = func() (string, error) { return executable, nil }
 	releaseHTTPClient = server.Client()
-	t.Setenv("BASEHARBOR_STATE_DIR", filepath.Join(t.TempDir(), "runtime-not-created"))
+	// The protected state-owner read rejects symlinked ancestor directories of
+	// the selected state root. macOS system temp locations resolve through
+	// symlinked paths (for example /tmp -> private/tmp), so canonicalize the
+	// fixture root before handing it to the isolated state selection.
+	stateRoot, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve isolated state root: %v", err)
+	}
+	t.Setenv("BASEHARBOR_STATE_DIR", filepath.Join(stateRoot, "runtime-not-created"))
 	t.Cleanup(func() {
 		selfUpdateExecutable = oldExecutable
 		releaseHTTPClient = oldClient
