@@ -74,11 +74,22 @@ class InstallerFirstShell(unittest.TestCase):
                           '  printf \'baha stub from %s\\n\' "$(dirname "$0")"\n'
                           'fi\n')
         binary.chmod(0o755)
-        archive = self.release / 'baseharbor_linux_amd64.tar.gz'
+        # Build archive for the current platform so tests work on Linux and macOS.
+        import platform
+        system = platform.system().lower()
+        machine = platform.machine().lower()
+        if system == 'darwin':
+            arch = 'arm64' if machine in ('arm64', 'aarch64') else 'amd64'
+            archive = self.release / f'baseharbor_darwin_{arch}.tar.gz'
+            archive_name = f'baseharbor_darwin_{arch}.tar.gz'
+        else:
+            arch = 'amd64' if machine in ('amd64', 'x86_64') else 'arm64'
+            archive = self.release / f'baseharbor_linux_{arch}.tar.gz'
+            archive_name = f'baseharbor_linux_{arch}.tar.gz'
         subprocess.run(['tar', '-czf', str(archive), '-C', str(payload), 'baha'],
                        check=True)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        (self.release / 'checksums.txt').write_text(f'{digest}  baseharbor_linux_amd64.tar.gz\n')
+        (self.release / 'checksums.txt').write_text(f'{digest}  {archive_name}\n')
 
     def _stub_curl(self):
         # Serve the local stub release for the installer download flags only.
