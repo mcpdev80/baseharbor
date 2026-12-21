@@ -6139,7 +6139,14 @@
         "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
         "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
-        "source.canonical-cli.cmd.baha.target.definition.native.test"
+        "source.canonical-cli.cmd.baha.target.definition.native.test",
+        "source.internal_hostdarwin_hostdarwin_go",
+        "source.internal_hostdarwin_browser_darwin_go",
+        "source.internal_hostdarwin_darwin_darwin_go",
+        "source.internal_hostdarwin_ephemeral_darwin_go",
+        "source.internal_hostdarwin_filesystem_darwin_go",
+        "source.internal_hostdarwin_platform_darwin_go",
+        "source.internal_hostdarwin_terminal_darwin_go"
       ],
       "selection_scope": "focused"
     },
@@ -6222,7 +6229,14 @@
         "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
         "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
-        "source.canonical-cli.cmd.baha.target.definition.native.test"
+        "source.canonical-cli.cmd.baha.target.definition.native.test",
+        "source.internal_hostdarwin_hostdarwin_go",
+        "source.internal_hostdarwin_browser_darwin_go",
+        "source.internal_hostdarwin_darwin_darwin_go",
+        "source.internal_hostdarwin_ephemeral_darwin_go",
+        "source.internal_hostdarwin_filesystem_darwin_go",
+        "source.internal_hostdarwin_platform_darwin_go",
+        "source.internal_hostdarwin_terminal_darwin_go"
       ],
       "selection_scope": "focused"
     },
