@@ -783,7 +783,13 @@ jobs:
       - name: Run Darwin Podman conformance on macOS
         run: |
           set -euo pipefail
-          go test ./internal/providers/runtime/podman/... -v -count=1
+          # Card 0429-029: macOS only runs the focused machine discovery and
+          # ownership conformance. The full podman package exercises the
+          # Linux Quadlet/systemd executor seam (for example the explorer
+          # unit-ownership fixtures), whose Lstat ancestor walk rejects the
+          # macOS /var -> /private/var symlink; that seam is qualified by the
+          # Linux runtime-provider and affected-Go-package checks instead.
+          go test ./internal/providers/runtime/podman -run '^(TestDarwinMachineOwnership|TestDarwinMachineEndpointValidation|TestDarwinUnsupportedError|TestValidateMachineEndpoint|TestParseMachineStates|TestLocalAuthorityRequiresActualCompleteNativeInfo|TestVerifyLocalAuthority.*)$' -v -count=1
 
   main_release_prerelease:
     name: PR · Pre-Release qualification
@@ -2179,7 +2185,7 @@ jobs:
   # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, darwin_host_tests, pr_darwin_install]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, darwin_host_tests, darwin_podman_tests, pr_darwin_install]
     if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2214,6 +2220,8 @@ jobs:
           DARWIN_UPDATER_RESULT: ${{ needs.darwin_updater_tests.result }}
           DARWIN_HOST_REQUIRED: ${{ needs.pr_plan.outputs.darwin_host_changed }}
           DARWIN_HOST_RESULT: ${{ needs.darwin_host_tests.result }}
+          DARWIN_PODMAN_REQUIRED: ${{ needs.pr_plan.outputs.darwin_podman_changed }}
+          DARWIN_PODMAN_RESULT: ${{ needs.darwin_podman_tests.result }}
         run: |
           set -euo pipefail
           case "$CANDIDATE_REQUIRED" in
@@ -2277,6 +2285,15 @@ jobs:
           case "$DARWIN_HOST_REQUIRED" in
             true) test "$DARWIN_HOST_RESULT" = success ;;
             false) test "$DARWIN_HOST_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+          # Card 0429-029: the scoped Darwin Podman machine discovery and
+          # ownership conformance job is required exactly when the podman
+          # runtime sources or this workflow changed; otherwise it must have
+          # been scoped-skipped. Fail closed on a missing selection.
+          case "$DARWIN_PODMAN_REQUIRED" in
+            true) test "$DARWIN_PODMAN_RESULT" = success ;;
+            false) test "$DARWIN_PODMAN_RESULT" = skipped ;;
             *) exit 1 ;;
           esac
       - name: Require selected public contract checks
