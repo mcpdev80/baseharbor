@@ -9,6 +9,32 @@ import subprocess
 import sys
 
 
+def _stage_deferred_gates(candidate_gates):
+    """Return candidate-selected gates that the trusted stage boundary defers.
+
+    A cross-repository static gate and the release-only gates are deferred by
+    pr-stage-boundary in real PR execution: they keep their plan membership but
+    are never reported as passed PR checks and are fulfilled by the trusted
+    pre-release/develop acceptance executors instead. The candidate advisory
+    must not demand an in-PR executable declaration for a gate that the trusted
+    stage boundary records as deferred; doing so would fail a legitimate
+    additive candidate whose only selected gate is such a deferred gate.
+
+    This only ever removes the FIXED, non-forgeable deferrable gate identities
+    declared by pr-stage-boundary. A candidate cannot invent a new deferrable
+    gate, and the native minimum enforcement is independent of this set, so a
+    candidate still cannot hide a required native obligation here.
+    """
+    if not isinstance(candidate_gates, list):
+        return set()
+    stage_helper = Path(__file__).with_name('pr-stage-boundary.py')
+    spec = importlib.util.spec_from_file_location('pr_stage_boundary', stage_helper)
+    stage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stage)
+    deferrable = {stage.CROSS_REPO_STATIC} | set(stage.RELEASE_ONLY_GATES)
+    return {gate for gate in candidate_gates if gate in deferrable}
+
+
 def added_checks(base_plan, candidate_plan):
     """Return candidate validation rows absent or changed in the base plan."""
     if (not isinstance(base_plan, dict) or
@@ -119,7 +145,8 @@ def main(argv=None):
                 not all(isinstance(gate, str) for gate in base_gates)):
             raise ValueError('plan selected gates must be string lists')
         gates = sorted(set(candidate_gates) - set(base_gates)
-                       - set(base_plan.get('deferred_integration_gates', [])))
+                       - set(base_plan.get('deferred_integration_gates', []))
+                       - _stage_deferred_gates(candidate_gates))
         helper = Path(__file__).with_name('pr-candidate-gate-dispatch.py')
         spec = importlib.util.spec_from_file_location('candidate_gate_dispatch', helper)
         dispatch = importlib.util.module_from_spec(spec)
