@@ -15,6 +15,29 @@ baha system version
 installer verified. Keep that exact path whenever an older `baha` appears earlier
 in your `PATH`. Every `baha` command in this guide is runnable in that first shell.
 
+The installer verifies the downloaded archive against the release checksum with
+`sha256sum` on Linux. On macOS, `sha256sum` is not on the default shell `PATH`, so
+the installer falls back to `shasum -a 256` and fails only if neither tool is
+available.
+
+### Install on macOS
+
+The installer installs the Darwin archive for the current architecture. On an
+Apple Silicon Mac it selects `darwin/arm64`; on an Intel Mac it selects
+`darwin/amd64`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mcpdev80/baseharbor/main/scripts/install.sh | bash
+export PATH="$HOME/.local/bin:$PATH"
+baha system version
+```
+
+macOS may mark the downloaded installer and the installed `baha` with a quarantine
+attribute. Gatekeeper then blocks the first run until you allow it. On a
+downloaded file, reveal this in Finder with "Get" (or `xattr`); on a command,
+you may be asked to confirm access in system settings. Allow BaseHarbor there to
+run it. This keeps Gatekeeper protection enabled and does not require disabling it.
+
 ## Adopt an existing application
 
 Open a supported application repository and run:

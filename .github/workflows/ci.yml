@@ -621,6 +621,37 @@ jobs:
         if: always()
         run: bash scripts/ci-runtime-reset.sh "${{ matrix.runtime }}"
 
+  # Card 0429-023: a path-scoped Darwin install check. It runs the first-shell
+  # installer suite on a real macOS runner only when the installer or that suite
+  # changed, proving the darwin arm64/amd64 archive selection and the
+  # sha256sum/shasum checksum path work on macOS. The suite serves a local
+  # candidate archive through a curl stub, so no published release artifact is
+  # claimed here, and it stays well under the ten-minute job cap.
+  pr_darwin_install:
+    name: PR · Darwin installer
+    needs: pr_plan
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.darwin_install_changed == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the Darwin install candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the Darwin installer on a real macOS runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The stub suite serves a local candidate archive and never touches a
+          # published release, and it exercises the darwin archive selection and
+          # the sha256sum/shasum checksum path on the actual runner.
+          python3 scripts/test_quickstart_first_shell.py
+          command -v sha256sum || command -v shasum
+          echo "macOS checksum tool available for published-install runs."
+
   source_format:
     name: PR · Source format
     if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
@@ -757,6 +788,7 @@ jobs:
       go_changed: ${{ steps.plan.outputs.go_changed }}
       ci_changed: ${{ steps.plan.outputs.ci_changed }}
       darwin_updater_changed: ${{ steps.plan.outputs.darwin_updater_changed }}
+      darwin_install_changed: ${{ steps.darwin_install.outputs.changed }}
       source_pin_validation: ${{ steps.source_pin.outputs.source_pin_validation }}
       source_pin_release: ${{ steps.source_pin.outputs.source_pin_release }}
     steps:
@@ -779,6 +811,22 @@ jobs:
             echo 'required=true' >> "$GITHUB_OUTPUT"
           else
             echo 'required=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Detect a scoped Darwin installer change
+        id: darwin_install
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
+          changed="$(git diff --name-only --diff-filter=ACDMRT "$BASE_SHA" "$HEAD_SHA" -- scripts/install.sh scripts/test_quickstart_first_shell.py)"
+          if [[ -n "$changed" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Resolve exact immutable PR inputs using trusted base policy
@@ -2055,7 +2103,7 @@ jobs:
   # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, pr_darwin_install]
     if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2086,6 +2134,8 @@ jobs:
           SAME_PR_GATE_CONTRACT_RESULT: ${{ needs.candidate_same_pr_gate_contract.result }}
           GO_REQUIRED: ${{ needs.pr_plan.outputs.go_changed }}
           GO_RESULT: ${{ needs.pr_affected_go.result }}
+          DARWIN_UPDATER_REQUIRED: ${{ needs.pr_plan.outputs.darwin_updater_changed }}
+          DARWIN_UPDATER_RESULT: ${{ needs.darwin_updater_tests.result }}
         run: |
           set -euo pipefail
           case "$CANDIDATE_REQUIRED" in
@@ -2132,6 +2182,14 @@ jobs:
           case "$GO_REQUIRED" in
             true) test "$GO_RESULT" = success ;;
             false) test "$GO_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+          # Card 0429-024: the scoped Darwin updater tests are required exactly
+          # when the updater source or this workflow changed; otherwise the job
+          # must have been scoped-skipped. Fail closed on a missing selection.
+          case "$DARWIN_UPDATER_REQUIRED" in
+            true) test "$DARWIN_UPDATER_RESULT" = success ;;
+            false) test "$DARWIN_UPDATER_RESULT" = skipped ;;
             *) exit 1 ;;
           esac
       - name: Require selected public contract checks

@@ -18,15 +18,24 @@ need() {
 
 need curl
 need tar
-need sha256sum
 need uname
+# sha256sum is the standard checksum tool on Linux; macOS ships only shasum.
+# Fall back to it and only fail when neither is available.
+if command -v sha256sum >/dev/null 2>&1; then
+  checksum_tool="sha256sum"
+elif command -v shasum >/dev/null 2>&1; then
+  checksum_tool="shasum"
+else
+  fail "a sha256 checksum tool is required (install sha256sum, or use shasum -a 256 on macOS)"
+fi
 
 [ -n "${HOME:-}" ] || fail "HOME is required unless BASEHARBOR_INSTALL_DIR is set"
 
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 case "$os" in
   linux) ;;
-  *) fail "unsupported operating system: $os (BaseHarbor releases currently support Linux only)" ;;
+  darwin) ;;
+  *) fail "unsupported operating system: $os (BaseHarbor releases currently support Linux and Darwin only)" ;;
 esac
 
 arch="$(uname -m)"
@@ -56,7 +65,11 @@ curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -o "$tmp/checksums.txt" "$base_u
 
 expected="$(awk -v name="$archive" '$2 == name {print $1}' "$tmp/checksums.txt")"
 [ -n "$expected" ] || fail "release checksum for $archive was not found"
-actual="$(sha256sum "$tmp/$archive" | awk '{print $1}')"
+if [ "$checksum_tool" = "shasum" ]; then
+  actual="$(shasum -a 256 "$tmp/$archive" | awk '{print $1}')"
+else
+  actual="$(sha256sum "$tmp/$archive" | awk '{print $1}')"
+fi
 [ "$actual" = "$expected" ] || fail "checksum verification failed for $archive"
 
 mkdir -p "$tmp/extract"
