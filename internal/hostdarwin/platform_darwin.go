@@ -290,10 +290,6 @@ func parseSysctlLoadFields(output string) []string {
 		if line == "" {
 			continue
 		}
-		// Strip the surrounding braces macOS emits ("{ 1.23 1.45 1.67 }") so
-		// the leading brace never lands on the first field.
-		line = strings.Trim(line, "{}")
-		line = strings.TrimSpace(line)
 		colon := strings.Index(line, ":")
 		var rest string
 		if colon >= 0 {
@@ -301,6 +297,13 @@ func parseSysctlLoadFields(output string) []string {
 		} else {
 			rest = line
 		}
+		// macOS wraps the load-average values in braces ("{ 1.23 1.45 1.67 }")
+		// around the label, so the leading brace would otherwise land on the
+		// first field and make strconv.ParseFloat fail. Strip the braces from
+		// the numeric fields before splitting them. When no label precedes the
+		// numbers the fields are taken from the whole line and the braces are
+		// stripped there as well.
+		rest = strings.Trim(strings.TrimSpace(rest), "{}")
 		if fields := strings.Fields(rest); len(fields) > 0 {
 			return fields
 		}
