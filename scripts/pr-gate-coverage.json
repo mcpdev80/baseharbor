@@ -2,7 +2,6 @@
   "schema": "baseharbor.pr-gate-coverage/v1",
   "release": "v0.4.27",
   "surfaces": [
-    "source.gate.atomic.static.ci.fast.check",
     "adoption.conformance",
     "adoption.realworld-compose",
     "adoption.realworld-kubernetes",
@@ -67,6 +66,7 @@
     "gate.connectivity",
     "gate.control-plane-recovery",
     "gate.data-capabilities",
+    "gate.docker-runtime-smoke",
     "gate.durable-key-value",
     "gate.failure",
     "gate.full-destroy",
@@ -78,9 +78,8 @@
     "gate.mcp",
     "gate.mongodb-runtime",
     "gate.observability",
-    "gate.docker-runtime-smoke",
-    "gate.podman-runtime-smoke",
     "gate.perses-runtime-smoke",
+    "gate.podman-runtime-smoke",
     "gate.policy",
     "gate.rabbitmq-runtime",
     "gate.reconciliation",
@@ -97,17 +96,28 @@
     "release.journey",
     "runtime.coreless-lifecycle",
     "source.gate.atomic.docker.backup.restore",
+    "source.gate.atomic.docker.connectivity",
     "source.gate.atomic.docker.control.plane.recovery",
     "source.gate.atomic.docker.data.capabilities",
+    "source.gate.atomic.docker.failure",
+    "source.gate.atomic.docker.full.destroy",
     "source.gate.atomic.docker.guided",
     "source.gate.atomic.docker.lifecycle",
     "source.gate.atomic.docker.observability",
+    "source.gate.atomic.docker.policy",
+    "source.gate.atomic.docker.reconciliation",
     "source.gate.atomic.podman.backup.restore",
+    "source.gate.atomic.podman.connectivity",
     "source.gate.atomic.podman.control.plane.recovery",
     "source.gate.atomic.podman.data.capabilities",
+    "source.gate.atomic.podman.failure",
+    "source.gate.atomic.podman.full.destroy",
     "source.gate.atomic.podman.guided",
     "source.gate.atomic.podman.lifecycle",
     "source.gate.atomic.podman.observability",
+    "source.gate.atomic.podman.policy",
+    "source.gate.atomic.podman.reconciliation",
+    "source.gate.atomic.static.ci.fast.check",
     "source.gate.integration.docker.coreless.lifecycle",
     "source.gate.integration.podman.coreless.lifecycle",
     "source.gate.integration.static.public.contracts",
@@ -116,17 +126,7 @@
     "source.package.atomic.podman.identity",
     "source.package.atomic.podman.lifecycle",
     "source.package.integration.static.public.contracts",
-    "workstation.onboarding",
-    "source.gate.atomic.docker.connectivity",
-    "source.gate.atomic.docker.failure",
-    "source.gate.atomic.docker.full.destroy",
-    "source.gate.atomic.docker.policy",
-    "source.gate.atomic.docker.reconciliation",
-    "source.gate.atomic.podman.connectivity",
-    "source.gate.atomic.podman.failure",
-    "source.gate.atomic.podman.full.destroy",
-    "source.gate.atomic.podman.policy",
-    "source.gate.atomic.podman.reconciliation"
+    "workstation.onboarding"
   ],
   "packages": [
     {
@@ -4563,6 +4563,27 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_capability_go",
+      "path": "internal/hostplatform/capability.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_fake_go",
+      "path": "internal/hostplatform/fake.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_host_go",
+      "path": "internal/hostplatform/host.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
       ]
     }
   ],
