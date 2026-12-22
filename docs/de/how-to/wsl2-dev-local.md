@@ -49,47 +49,61 @@ wsl --shutdown
 
 ### 3. Eine Container-Runtime installieren
 
-Installieren Sie Docker oder Podman innerhalb von WSL2:
+**Option A: Docker innerhalb von WSL2**
 
 ```bash
-# Docker (empfohlen für Dev Local)
 curl -fsSL https://get.docker.com -o get-docker.sh
 sudo sh get-docker.sh
 sudo usermod -aG docker $USER
-
-# Oder Podman (rootless)
-sudo apt update
-sudo apt install -y podman
 ```
 
-Melden Sie sich nach der Docker-Installation ab und wieder an, oder führen Sie aus:
+Melden Sie sich ab und wieder an, damit die Gruppenänderungen wirksam werden.
+
+**Option B: Docker Desktop-Integration**
+
+Wenn Sie Docker Desktop für Windows mit WSL2-Backend installiert haben, ist Docker innerhalb von WSL2 automatisch verfügbar. Überprüfen Sie:
 
 ```bash
-newgrp docker
+docker --version
+```
+
+**Option C: Podman innerhalb von WSL2**
+
+```bash
+sudo apt-get update
+sudo apt-get install -y podman
 ```
 
 ### 4. BaseHarbor CLI installieren
 
-Installieren Sie die Linux-Binary in WSL2:
+In Ihrem WSL2-Terminal:
 
 ```bash
-# Binary von der Release-Seite herunterladen
-wget https://github.com/mcpdev80/baseharbor/releases/download/v0.4.22/baha-linux-amd64
-chmod +x baha-linux-amd64
-sudo mv baha-linux-amd64 /usr/local/bin/baha
+curl -fsSL https://raw.githubusercontent.com/mcpdev80/baseharbor/main/scripts/install.sh | bash
+export PATH="$HOME/.local/bin:$PATH"
+baha system version
 ```
 
-Oder aus dem Quellcode bauen:
+## WSL2-Umgebung überprüfen
+
+BaseHarbor erkennt WSL2-Umgebungen automatisch. Um die Erkennung zu überprüfen:
 
 ```bash
-git clone https://github.com/mcpdev80/baseharbor.git
-cd baseharbor
-go build -o /usr/local/bin/baha ./cmd/baha
+# Überprüfen, ob WSL2 erkannt wird
+cat /proc/version | grep -i wsl
+
+# Systemd überprüfen (falls aktiviert)
+ls /run/systemd/system
+
+# Docker-Verfügbarkeit überprüfen
+docker info
 ```
 
 ## Anwendung ausführen
 
 ### 1. Ein Dev-Local-Verzeichnis erstellen
+
+Erstellen Sie ein Verzeichnis für Ihre Anwendung:
 
 ```bash
 mkdir -p ~/dev/my-app
@@ -181,27 +195,42 @@ sudo usermod -aG docker $USER
 newgrp docker
 ```
 
-### "Systemd ist nicht aktiviert"
+### WSL2-Speichergrenzen anpassen
 
-BaseHarbor funktioniert auch ohne Systemd, aber某些 Funktionen (wie automatische Neustarts) stehen dann nicht zur Verfügung. Aktivieren Sie Systemd wie oben beschrieben.
+WSL2 gibt standardmäßig nur 50% des Systemspeichers frei. Sie können dies in der `.wslconfig` anpassen, die Sie unter `%USERPROFILE%\.wslconfig` erstellen:
 
-### WSL2-Erkennung funktioniert nicht
-
-Stellen Sie sicher, dass Sie in einer echten WSL2-Umgebung laufen:
-
-```bash
-# In WSL2 ausführen
-cat /proc/version | grep -i microsoft
+```ini
+[wsl2]
+memory=8GB
+processors=4
 ```
 
-Wenn dies keinen Output liefert, laufen Sie möglicherweise in einer normalen Linux-Umgebung oder in einem Container.
+Danach führen Sie in PowerShell aus:
+
+```powershell
+wsl --shutdown
+```
+
+### Datei-Zugriff von Windows-Laufwerken
+
+Wenn Sie auf Dateien auf Windows-Laufwerken zugreifen müssen, sind diese in WSL2 unter `/mnt/` verfügbar:
+
+- Windows-Laufwerk C: ist unter `/mnt/c/` gemountet
+- Windows-Laufwerk D: ist unter `/mnt/d/` gemountet
+
+Beispiel:
+
+```bash
+# Von Windows-Projekten in WSL2 darauf zugreifen
+cd /mnt/c/Users/$USER/projects/
+```
 
 ## Einschränkungen
 
 - **Kein Windows-Interop**: BaseHarbor führt nur Linux-Anwendungen in WSL2 aus, nicht Windows-Anwendungen direkt
 - **Netzwerk-Limits**: WSL2 hat andere Netzwerk-Eigenschaften als natives Linux;某些 Netzwerkfunktionen können eingeschränkt sein
-- **Performance**: Datei-I/O über Windows-Dateisysteme kann langsamer sein als auf nativem Linux
-- **Speicher-Limits**: WSL2 gibt standardmäßig nur 50% des Systemspeichers frei; dies kann in `.wslconfig` angepasst werden
+- **Performance**: Datei-I/O über Windows-Dateisysteme (`/mnt/c/`, `/mnt/d/`) kann langsamer sein als auf nativem Linux
+- **Speicher-Limits**: WSL2 gibt standardmäßig nur 50% des Systemspeichers frei; dies kann in `%USERPROFILE%\.wslconfig` angepasst werden
 
 ## Weitere Informationen
 
