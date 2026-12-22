@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"strings"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,42 +13,64 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/hostplatform/hostplatformtest"
 )
 
-// discoveryFixtureProbes builds an injected probe surface for a fixture host:
-// the metadata store, the run-socket stat, the endpoint CLI and the VM
-// capacity collector are each independently controllable, so every fact class
-// the proof needs can be driven deterministically.
-func discoveryFixtureProbes(store *string, storeErr error, socketExists bool, capacity DockerDesktopVMCapacity, capacityErr error) dockerDesktopVMProbes {
-	return dockerDesktopVMProbes{
-		vmStores: func() ([]string, error) { return []string{"/fixture/store.json", "/fixture/missing.json"}, nil },
+// discoveryFixture controls the injected probe surface of one discovery
+// observation: the settings store content, the Desktop socket stat, the
+// endpoint CLI answer and the host user are each independently drivable, so
+// every fact class the proof needs can be driven deterministically.
+type discoveryFixture struct {
+	store        *string // settings store content; nil means no store file
+	storeErr     error
+	socketExists bool
+	info         string // docker info JSON answer; empty means the CLI fails
+	infoErr      error
+	hostUser     string // host user probe answer; empty means unknown ownership
+	hostUserErr  error
+}
+
+// discoveryProbeTest builds the adapter over a fixture and resolves the real
+// Docker Desktop socket candidate the fixture host carries.
+func discoveryProbeTest(t *testing.T, fixture discoveryFixture) *DockerDesktopVMDiscovery {
+	t.Helper()
+	return &DockerDesktopVMDiscovery{probes: dockerDesktopVMProbes{
+		desktopVMHostPaths: func() (settings, sockets []string, err error) {
+			return []string{"/fixture/store.json"}, []string{"/fixture/docker-desktop.sock"}, nil
+		},
 		readFile: func(path string) ([]byte, error) {
 			if path != "/fixture/store.json" {
 				return nil, fs.ErrNotExist
 			}
-			if storeErr != nil {
-				return nil, storeErr
+			if fixture.storeErr != nil {
+				return nil, fixture.storeErr
 			}
-			if store == nil {
+			if fixture.store == nil {
 				return nil, fs.ErrNotExist
 			}
-			return []byte(*store), nil
+			return []byte(*fixture.store), nil
 		},
 		stat: func(path string) (hostplatform.FileInfo, error) {
-			if socketExists && path == "/fixture/docker-desktop.sock" {
+			if fixture.socketExists && path == "/fixture/docker-desktop.sock" {
 				return hostplatform.FileInfo{Name: "docker.sock", Mode: uint32(os.ModeSocket)}, nil
 			}
 			return hostplatform.FileInfo{}, fs.ErrNotExist
 		},
+		evalSymlinks: func(path string) (string, error) { return path, nil },
 		runCLI: func(context.Context, string, []string) ([]byte, error) {
-			return []byte(`{"MemTotal":6291456,"NCPU":2}`), nil
-		},
-		observeVMCapacity: func(context.Context, string) (DockerDesktopVMCapacity, error) {
-			if capacityErr != nil {
-				return capacity, capacityErr
+			if fixture.infoErr != nil {
+				return nil, fixture.infoErr
 			}
-			return capacity, nil
+			if fixture.info == "" {
+				return nil, errors.New("docker info unavailable")
+			}
+			return []byte(fixture.info), nil
+		},
+		hostUser: func() (string, error) {
+			if fixture.hostUserErr != nil {
+				return "", fixture.hostUserErr
+			}
+			return fixture.hostUser, nil
 		},
 		now: time.Now,
-	}
+	}}
 }
 
 // verifiedDiscoveryEngine is the verified engine endpoint the discovery
@@ -63,29 +85,65 @@ func verifiedDiscoveryEngine() DockerEngineObservation {
 	}
 }
 
-// fullStoreJSON is a Desktop VM metadata store that records the owner, the
-// run socket and the bind-mount protection a genuine VM evidence set needs.
-const fullStoreJSON = `{"vmOwner":"docker-desktop-vm","runSocket":"/fixture/docker-desktop.sock","bindMountProtected":true}`
+// desktopInfoJSON is the docker info answer of a genuine Desktop VM daemon:
+// the verified daemon identity, the Docker Desktop classification and usable
+// memory and CPU evidence.
+const desktopInfoJSON = `{"ID":"verified-daemon","OperatingSystem":"Docker Desktop","MemTotal":8589934592,"NCPU":4}`
 
-func discoveryProbeTest(t *testing.T, probes dockerDesktopVMProbes) *DockerDesktopVMDiscovery {
-	t.Helper()
-	return &DockerDesktopVMDiscovery{probes: probes}
+// fullStoreJSON is a Desktop VM settings store in the real schema: the disk
+// allocation and the confined file-sharing directories a genuine VM evidence
+// set needs.
+const fullStoreJSON = `{"DiskSizeMiB":61440,"FilesharingDirectories":["/Users","/private"]}`
+
+// healthyFixture is the genuine Desktop VM host: Desktop socket, real-schema
+// store, Desktop daemon answer and a known host user.
+func healthyFixture() discoveryFixture {
+	return discoveryFixture{store: strPtr(fullStoreJSON), socketExists: true, info: desktopInfoJSON, hostUser: "fixture-host-user"}
 }
 
 // strPtr is a small fixture helper for pointer-valued store strings.
 func strPtr(s string) *string { return &s }
 
-// TestDockerDesktopVMDiscoveryNotDiscoveredWithoutMetadata verifies an endpoint
-// on a host without Docker Desktop VM metadata carries no vm-isolated claim
-// and no failure: the caller operates the engine it verified.
-func TestDockerDesktopVMDiscoveryNotDiscoveredWithoutMetadata(t *testing.T) {
-	discovery := discoveryProbeTest(t, discoveryFixtureProbes(nil, nil, false, DockerDesktopVMCapacity{}, nil))
+// TestDockerDesktopVMDiscoveryNotDiscoveredWithoutDesktopEvidence verifies an
+// endpoint on a host without Desktop socket match and without the daemon's
+// Docker Desktop answer carries no vm-isolated claim and no failure: the
+// caller operates the engine it verified.
+func TestDockerDesktopVMDiscoveryNotDiscoveredWithoutDesktopEvidence(t *testing.T) {
+	discovery := discoveryProbeTest(t, discoveryFixture{store: strPtr(fullStoreJSON), socketExists: false, info: `{"ID":"native-daemon","MemTotal":8589934592,"NCPU":4}`, hostUser: "fixture-host-user"})
 	observation, err := discovery.Observe(t.Context(), verifiedDiscoveryEngine())
 	if err != nil {
-		t.Fatalf("a host without Desktop VM metadata must not fail: %v", err)
+		t.Fatalf("a native endpoint must not fail: %v", err)
 	}
 	if observation.Discovered || observation.Proof != nil {
 		t.Fatalf("unexpected Desktop VM discovery: %+v", observation)
+	}
+}
+
+// TestDockerDesktopVMDiscoveryNativeSocketWithStoreStaysUnclassified verifies
+// the endpoint match: a native Rootless or System socket stays the engine it
+// verified even when a Docker Desktop settings store sits on the host, because
+// the endpoint is neither a resolved Desktop socket nor a Docker Desktop
+// daemon answer.
+func TestDockerDesktopVMDiscoveryNativeSocketWithStoreStaysUnclassified(t *testing.T) {
+	for name, endpoint := range map[string]string{
+		"rootless": "unix:///run/user/1000/docker.sock",
+		"system":   "unix:///var/run/docker.sock",
+	} {
+		t.Run(name, func(t *testing.T) {
+			engine := verifiedDiscoveryEngine()
+			engine.Endpoint = endpoint
+			engine.DaemonID = "native-daemon"
+			// The daemon answers natively: no Docker Desktop classification, so the
+			// settings store on the host cannot turn the native socket into a VM claim.
+			discovery := discoveryProbeTest(t, discoveryFixture{store: strPtr(fullStoreJSON), socketExists: false, info: `{"ID":"native-daemon","MemTotal":8589934592,"NCPU":4}`, hostUser: "fixture-host-user"})
+			observation, err := discovery.Observe(t.Context(), engine)
+			if err != nil {
+				t.Fatalf("a native engine with a settings store must not fail: %v", err)
+			}
+			if observation.Discovered || observation.Proof != nil {
+				t.Fatal("a native engine must not carry a Desktop VM claim")
+			}
+		})
 	}
 }
 
@@ -99,8 +157,7 @@ func TestDockerDesktopVMDiscoveryRequiresVerifiedEndpoint(t *testing.T) {
 		"no-endpoint": {DaemonID: "verified-daemon", Verified: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			store := fullStoreJSON
-			discovery := discoveryProbeTest(t, discoveryFixtureProbes(&store, nil, true, freshCapacity(), nil))
+			discovery := discoveryProbeTest(t, healthyFixture())
 			_, err := discovery.Observe(t.Context(), engine)
 			if err == nil {
 				t.Fatal("expected a typed diagnosis for an unverified endpoint")
@@ -111,8 +168,8 @@ func TestDockerDesktopVMDiscoveryRequiresVerifiedEndpoint(t *testing.T) {
 }
 
 // TestDockerDesktopVMDiscoveryStoreGapFailsClosed verifies an existing but
-// unreadable or unparseable Desktop VM metadata store is an evidence gap on a
-// Desktop host and fails closed with a typed diagnosis.
+// unreadable or unparseable Docker Desktop settings store is an evidence gap on
+// a Desktop host and fails closed with a typed diagnosis.
 func TestDockerDesktopVMDiscoveryStoreGapFailsClosed(t *testing.T) {
 	for name, tc := range map[string]struct {
 		store    *string
@@ -122,11 +179,12 @@ func TestDockerDesktopVMDiscoveryStoreGapFailsClosed(t *testing.T) {
 		"unparseable": {store: strPtr("not-json")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			probes := discoveryFixtureProbes(tc.store, tc.storeErr, true, freshCapacity(), nil)
-			discovery := discoveryProbeTest(t, probes)
+			fixture := healthyFixture()
+			fixture.store, fixture.storeErr = tc.store, tc.storeErr
+			discovery := discoveryProbeTest(t, fixture)
 			_, err := discovery.Observe(t.Context(), verifiedDiscoveryEngine())
 			if err == nil {
-				t.Fatal("expected a typed diagnosis for an unreadable metadata store")
+				t.Fatal("expected a typed diagnosis for an unreadable settings store")
 			}
 			hostplatformtest.CheckUnsupported(t, err)
 		})
@@ -134,12 +192,12 @@ func TestDockerDesktopVMDiscoveryStoreGapFailsClosed(t *testing.T) {
 }
 
 // TestDockerDesktopVMDiscoveryVerifiedHostObservesProof verifies a genuine
-// Desktop VM host: the discovery observes owner, protection and fresh capacity
-// through the injected probes and yields the verified proof for the endpoint's
-// own daemon identity.
+// Desktop VM host: the discovery observes the real-schema settings, the Desktop
+// socket match, the endpoint probe identity and fresh capacity through the
+// injected probes and yields the verified proof for the endpoint's own daemon
+// identity.
 func TestDockerDesktopVMDiscoveryVerifiedHostObservesProof(t *testing.T) {
-	store := fullStoreJSON
-	discovery := discoveryProbeTest(t, discoveryFixtureProbes(&store, nil, true, freshCapacity(), nil))
+	discovery := discoveryProbeTest(t, healthyFixture())
 	observation, err := discovery.Observe(t.Context(), verifiedDiscoveryEngine())
 	if err != nil {
 		t.Fatalf("verified Desktop VM rejected: %v", err)
@@ -153,29 +211,70 @@ func TestDockerDesktopVMDiscoveryVerifiedHostObservesProof(t *testing.T) {
 	if got := observation.Proof.PlatformType(); got != "docker-desktop-vm" {
 		t.Errorf("proof platform type = %q, want docker-desktop-vm", got)
 	}
+	// The single endpoint probe answer converts to the effective capacity:
+	// docker reports MemTotal in bytes and the CPU count, and the one settings
+	// store read supplies the disk allocation in MiB.
+	if got := observation.Proof.AvailableMemoryMB().Value; got != 8192 {
+		t.Errorf("memory = %d MB, want 8192 MB converted from 8589934592 bytes", got)
+	}
+	if got := observation.Proof.AvailableCPUMillis().Value; got != 4000 {
+		t.Errorf("CPU = %d millicores, want 4000 from 4 CPUs", got)
+	}
+	if got := observation.Proof.DiskAvailableMB().Value; got != 61440 {
+		t.Errorf("disk = %d MB, want the recorded 61440 MiB", got)
+	}
+	if observation.Proof.AvailableMemoryMB().Quality != hostplatform.QualityMeasured || observation.Proof.DiskAvailableMB().Quality != hostplatform.QualityMeasured {
+		t.Error("capacity quality must be measured evidence")
+	}
 }
 
 // TestDockerDesktopVMDiscoveryEvidenceGapFailsClosed verifies every evidence
 // gap on a discovered Desktop VM host fails closed with a typed diagnosis:
-// unknown owner, unprotected bind-mount, mismatched or missing run socket and
-// unusable capacity. The adapter never adopts a partial Desktop VM.
+// missing store, unknown owner, unprotected or root-wide bind-mounts, an
+// unmatched socket behind the Desktop answer, a missing or conflicting daemon
+// identity and unusable capacity evidence. The adapter never adopts a partial
+// Desktop VM.
 func TestDockerDesktopVMDiscoveryEvidenceGapFailsClosed(t *testing.T) {
-	staleCapacity := freshCapacity()
-	staleCapacity.MemoryMB.Timestamp = time.Now().Add(-2 * capacityFreshness)
-	for name, tc := range map[string]struct {
-		store        *string
-		socketExists bool
-		capacity     DockerDesktopVMCapacity
-	}{
-		"unknown-owner":     {store: strPtr(`{"runSocket":"/fixture/docker-desktop.sock","bindMountProtected":true}`), socketExists: true, capacity: freshCapacity()},
-		"no-bindmount":      {store: strPtr(`{"vmOwner":"docker-desktop-vm","runSocket":"/fixture/docker-desktop.sock"}`), socketExists: true, capacity: freshCapacity()},
-		"foreign-socket":    {store: strPtr(`{"vmOwner":"docker-desktop-vm","runSocket":"/fixture/other.sock","bindMountProtected":true}`), socketExists: true, capacity: freshCapacity()},
-		"missing-socket":    {store: strPtr(fullStoreJSON), socketExists: false, capacity: freshCapacity()},
-		"stale-capacity":    {store: strPtr(fullStoreJSON), socketExists: true, capacity: staleCapacity},
-		"capacity-unusable": {store: strPtr(fullStoreJSON), socketExists: true, capacity: DockerDesktopVMCapacity{}},
+	for name, mutate := range map[string]func(discoveryFixture) discoveryFixture{
+		"no-store": func(f discoveryFixture) discoveryFixture {
+			f.store = nil
+			return f
+		},
+		"unknown-owner": func(f discoveryFixture) discoveryFixture {
+			f.hostUser = ""
+			return f
+		},
+		"no-bindmount": func(f discoveryFixture) discoveryFixture {
+			f.store = strPtr(`{"DiskSizeMiB":61440}`)
+			return f
+		},
+		"root-filesharing": func(f discoveryFixture) discoveryFixture {
+			f.store = strPtr(`{"DiskSizeMiB":61440,"FilesharingDirectories":["/"]}`)
+			return f
+		},
+		"desktop-answer-unmatched-socket": func(f discoveryFixture) discoveryFixture {
+			f.socketExists = false
+			return f
+		},
+		"missing-identity": func(f discoveryFixture) discoveryFixture {
+			f.info = `{"OperatingSystem":"Docker Desktop","MemTotal":8589934592,"NCPU":4}`
+			return f
+		},
+		"conflicting-identity": func(f discoveryFixture) discoveryFixture {
+			f.info = `{"ID":"other-daemon","OperatingSystem":"Docker Desktop","MemTotal":8589934592,"NCPU":4}`
+			return f
+		},
+		"unusable-memory": func(f discoveryFixture) discoveryFixture {
+			f.info = `{"ID":"verified-daemon","OperatingSystem":"Docker Desktop","MemTotal":524288,"NCPU":4}`
+			return f
+		},
+		"no-disk": func(f discoveryFixture) discoveryFixture {
+			f.store = strPtr(`{"FilesharingDirectories":["/Users"]}`)
+			return f
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			discovery := discoveryProbeTest(t, discoveryFixtureProbes(tc.store, nil, tc.socketExists, tc.capacity, nil))
+			discovery := discoveryProbeTest(t, mutate(healthyFixture()))
 			_, err := discovery.Observe(t.Context(), verifiedDiscoveryEngine())
 			if err == nil {
 				t.Fatal("expected a typed diagnosis for the evidence gap")
@@ -185,15 +284,16 @@ func TestDockerDesktopVMDiscoveryEvidenceGapFailsClosed(t *testing.T) {
 	}
 }
 
-// TestDockerDesktopVMDiscoveryCapacityProbeErrorFailsClosed verifies a capacity
-// collector failure on a discovered Desktop VM fails closed with the typed
+// TestDockerDesktopVMDiscoveryEndpointProbeErrorFailsClosed verifies an
+// endpoint probe failure on a Desktop host fails closed with the typed
 // diagnosis instead of adopting the endpoint.
-func TestDockerDesktopVMDiscoveryCapacityProbeErrorFailsClosed(t *testing.T) {
-	store := fullStoreJSON
-	discovery := discoveryProbeTest(t, discoveryFixtureProbes(&store, nil, true, DockerDesktopVMCapacity{}, errors.New("collector unavailable")))
+func TestDockerDesktopVMDiscoveryEndpointProbeErrorFailsClosed(t *testing.T) {
+	fixture := healthyFixture()
+	fixture.infoErr = errors.New("endpoint unreachable")
+	discovery := discoveryProbeTest(t, fixture)
 	_, err := discovery.Observe(t.Context(), verifiedDiscoveryEngine())
 	if err == nil {
-		t.Fatal("expected a typed diagnosis for a capacity collector failure")
+		t.Fatal("expected a typed diagnosis for an endpoint probe failure")
 	}
 	hostplatformtest.CheckUnsupported(t, err)
 }
@@ -203,142 +303,27 @@ func TestDockerDesktopVMDiscoveryCapacityProbeErrorFailsClosed(t *testing.T) {
 // metadata discovers nothing, and the production probes are all wired.
 func TestNewDockerDesktopVMDiscoveryProbesRealHost(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	discovery := NewDockerDesktopVMDiscovery("docker")
-	if discovery.probes.vmStores == nil || discovery.probes.readFile == nil || discovery.probes.stat == nil ||
-		discovery.probes.runCLI == nil || discovery.probes.observeVMCapacity == nil || discovery.probes.now == nil {
+	// A stand-in CLI answers the endpoint probe like a native daemon: no
+	// OperatingSystem field, so the endpoint stays the engine it verified.
+	cli := filepath.Join(t.TempDir(), "docker")
+	script := "#!/bin/sh\nprintf '%s' '{\"ID\":\"native-daemon\",\"MemTotal\":8589934592,\"NCPU\":4}'\n"
+	if err := os.WriteFile(cli, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	discovery := NewDockerDesktopVMDiscovery(cli)
+	if discovery.probes.desktopVMHostPaths == nil || discovery.probes.readFile == nil || discovery.probes.stat == nil ||
+		discovery.probes.evalSymlinks == nil || discovery.probes.runCLI == nil || discovery.probes.hostUser == nil ||
+		discovery.probes.now == nil {
 		t.Fatal("production discovery left a probe unwired")
 	}
-	observation, err := discovery.Observe(t.Context(), verifiedDiscoveryEngine())
+	engine := verifiedDiscoveryEngine()
+	engine.Endpoint = "unix:///run/user/1000/docker.sock"
+	engine.DaemonID = "native-daemon"
+	observation, err := discovery.Observe(t.Context(), engine)
 	if err != nil {
-		t.Fatalf("a host without Desktop VM metadata must not fail: %v", err)
+		t.Fatalf("a native endpoint on a host without Desktop VM metadata must not fail: %v", err)
 	}
 	if observation.Discovered {
 		t.Fatal("a host without Desktop VM metadata must not discover a Desktop VM")
-	}
-}
-
-// TestResolveDockerEngineWiresDesktopVMDiscovery verifies the production
-// wiring: the verified engine resolution runs the Desktop VM discovery and
-// either carries the passing proof as a runtime-only fact or fails closed. A
-// second engine is never probed at either outcome.
-func TestResolveDockerEngineWiresDesktopVMDiscovery(t *testing.T) {
-	engineRun := func(t *testing.T, probes *[]string) func(context.Context, string, []string, []string) ([]byte, error) {
-		return func(_ context.Context, _ string, args []string, _ []string) ([]byte, error) {
-			if args[0] == "context" {
-				t.Fatalf("unexpected context probe: %v", args)
-			}
-			*probes = append(*probes, strings.Join(args, " "))
-			return []byte(`{"ID":"verified-daemon","SecurityOptions":[]}`), nil
-		}
-	}
-	t.Run("verified-desktop-vm-carries-proof", func(t *testing.T) {
-		var probes []string
-		store := fullStoreJSON
-		discovery := discoveryProbeTest(t, discoveryFixtureProbes(&store, nil, true, freshCapacity(), nil))
-		got, err := resolveDockerEngine(t.Context(), "docker",
-			DockerEngineSelection{Endpoint: "unix:///fixture/docker-desktop.sock", Mode: "rootful"},
-			engineRun(t, &probes), func(string) string { return "" }, os.Getuid(), discovery)
-		if err != nil {
-			t.Fatalf("verified Desktop VM endpoint rejected: %v", err)
-		}
-		if !got.Verified || got.DesktopVM == nil {
-			t.Fatalf("verified Desktop VM endpoint carries no proof: %+v", got)
-		}
-		if got.DesktopVM.PlatformID() != got.DaemonID {
-			t.Fatalf("proof identity %q does not match the verified daemon %q", got.DesktopVM.PlatformID(), got.DaemonID)
-		}
-		if len(probes) != 1 {
-			t.Fatalf("engine fallback: %v", probes)
-		}
-	})
-	t.Run("desktop-vm-evidence-gap-fails-closed", func(t *testing.T) {
-		var probes []string
-		// The metadata store records no owner: the proof fails closed.
-		store := `{"runSocket":"/fixture/docker-desktop.sock","bindMountProtected":true}`
-		discovery := discoveryProbeTest(t, discoveryFixtureProbes(&store, nil, true, freshCapacity(), nil))
-		_, err := resolveDockerEngine(t.Context(), "docker",
-			DockerEngineSelection{Endpoint: "unix:///fixture/docker-desktop.sock", Mode: "rootful"},
-			engineRun(t, &probes), func(string) string { return "" }, os.Getuid(), discovery)
-		if err == nil {
-			t.Fatal("expected a typed diagnosis for a Desktop VM evidence gap")
-		}
-		hostplatformtest.CheckUnsupported(t, err)
-		if len(probes) != 1 {
-			t.Fatalf("a failed Desktop VM proof must not probe another engine: %v", probes)
-		}
-	})
-	t.Run("non-desktop-engine-stays-unclassified", func(t *testing.T) {
-		var probes []string
-		discovery := discoveryProbeTest(t, discoveryFixtureProbes(nil, nil, false, DockerDesktopVMCapacity{}, nil))
-		got, err := resolveDockerEngine(t.Context(), "docker",
-			DockerEngineSelection{Endpoint: "unix:///fixture/engine.sock", Mode: "rootful"},
-			engineRun(t, &probes), func(string) string { return "" }, os.Getuid(), discovery)
-		if err != nil {
-			t.Fatalf("non-Desktop engine rejected: %v", err)
-		}
-		if got.DesktopVM != nil {
-			t.Fatal("a non-Desktop engine must not carry a vm-isolated proof")
-		}
-	})
-}
-
-// capacityFixtureProbes builds the injected probe surface of the production
-// capacity collector: the endpoint CLI answers with docker info JSON (MemTotal
-// in bytes, as docker reports it) and the VM metadata store records the disk
-// allocation in MiB.
-func capacityFixtureProbes(info, store string) dockerDesktopVMProbes {
-	return dockerDesktopVMProbes{
-		vmStores: func() ([]string, error) { return []string{"/fixture/store.json"}, nil },
-		readFile: func(string) ([]byte, error) { return []byte(store), nil },
-		runCLI: func(context.Context, string, []string) ([]byte, error) {
-			return []byte(info), nil
-		},
-		now: time.Now,
-	}
-}
-
-// TestObserveDesktopVMCapacityConvertsByteEvidence verifies the production
-// capacity collector against genuine evidence shapes: docker info reports
-// MemTotal in bytes, so the collector converts it to MB, keeps the CPU count
-// as millicores and reads the disk allocation from the VM metadata store.
-func TestObserveDesktopVMCapacityConvertsByteEvidence(t *testing.T) {
-	probes := capacityFixtureProbes(`{"MemTotal":8589934592,"NCPU":4}`, `{"diskSizeMiB":61440}`)
-	capacity, err := observeDesktopVMCapacity(&probes)(t.Context(), "unix:///fixture/docker-desktop.sock")
-	if err != nil {
-		t.Fatalf("capacity collector rejected genuine byte evidence: %v", err)
-	}
-	if got := capacity.MemoryMB.Value; got != 8192 {
-		t.Errorf("memory = %d MB, want 8192 MB converted from 8589934592 bytes", got)
-	}
-	if got := capacity.CPUMillis.Value; got != 4000 {
-		t.Errorf("CPU = %d millicores, want 4000 from 4 CPUs", got)
-	}
-	if got := capacity.DiskMB.Value; got != 61440 {
-		t.Errorf("disk = %d MB, want the recorded 61440 MiB", got)
-	}
-	if capacity.MemoryMB.Quality != hostplatform.QualityMeasured || capacity.DiskMB.Quality != hostplatform.QualityMeasured {
-		t.Errorf("capacity quality = %v/%v, want measured evidence", capacity.MemoryMB.Quality, capacity.DiskMB.Quality)
-	}
-}
-
-// TestObserveDesktopVMCapacityFailsClosedWithoutUsableEvidence verifies the
-// collector fails closed with a typed diagnosis when the endpoint reports no
-// usable memory or the VM metadata records no disk allocation.
-func TestObserveDesktopVMCapacityFailsClosedWithoutUsableEvidence(t *testing.T) {
-	for name, tc := range map[string]struct {
-		info  string
-		store string
-	}{
-		"zero-memory": {info: `{"MemTotal":0,"NCPU":4}`, store: `{"diskSizeMiB":61440}`},
-		"no-disk":     {info: `{"MemTotal":8589934592,"NCPU":4}`, store: `{}`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			probes := capacityFixtureProbes(tc.info, tc.store)
-			_, err := observeDesktopVMCapacity(&probes)(t.Context(), "unix:///fixture/docker-desktop.sock")
-			if err == nil {
-				t.Fatal("expected a typed diagnosis for unusable capacity evidence")
-			}
-			hostplatformtest.CheckUnsupported(t, err)
-		})
 	}
 }

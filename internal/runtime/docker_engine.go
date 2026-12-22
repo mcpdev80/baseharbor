@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -394,10 +395,8 @@ func (v *DockerDesktopVMIsolation) DiskAvailableMB() hostplatform.ResourceObserv
 // VerifyDockerDesktopVMIsolation proves the endpoint runs inside a verified Desktop VM: ownership, isolation and effective capacity all hold, or it fails closed.
 func (v *DockerDesktopVMIsolation) VerifyDockerDesktopVMIsolation(expectedID string, required DockerDesktopVMCapacityRequirement) error {
 	if v == nil {
-		return hostplatform.NewUnsupported("endpoint.validate",
-			"the selected endpoint carries no verified VM proof",
-			"verify the Desktop VM that owns the endpoint is running and bound",
-			"activate the Docker Desktop VM and select its verified endpoint")
+		return desktopVMFailure("endpoint.validate",
+			"the selected endpoint carries no verified VM proof", "verify the Desktop VM that owns the endpoint is running and bound", "activate the Docker Desktop VM and select its verified endpoint")
 	}
 	if err := hostplatform.ValidatePlatformIdentity(v, expectedID); err != nil {
 		return err
@@ -414,10 +413,8 @@ func (v *DockerDesktopVMIsolation) VerifyDockerDesktopVMIsolation(expectedID str
 // checkDockerDesktopVMOwner rejects an endpoint that carries no verified Desktop VM owner claim.
 func (v *DockerDesktopVMIsolation) checkDockerDesktopVMOwner() error {
 	if strings.TrimSpace(v.state.VMOwner) == "" || v.state.EndpointID == "" {
-		return hostplatform.NewUnsupported("docker.desktop.vm.owner",
-			"the selected endpoint carries no verified Desktop VM owner",
-			"verify the Desktop VM that owns the endpoint is running and bound",
-			"activate the Docker Desktop VM and select its verified endpoint")
+		return desktopVMFailure("docker.desktop.vm.owner",
+			"the selected endpoint carries no verified Desktop VM owner", "verify the Desktop VM that owns the endpoint is running and bound", "activate the Docker Desktop VM and select its verified endpoint")
 	}
 	return nil
 }
@@ -426,20 +423,14 @@ func (v *DockerDesktopVMIsolation) checkDockerDesktopVMOwner() error {
 func (v *DockerDesktopVMIsolation) checkIsolation() error {
 	switch {
 	case !v.state.IsDesktopVM:
-		return hostplatform.NewUnsupported("docker.desktop.vm.isolated",
-			"the selected endpoint is not a verified Docker Desktop VM",
-			"verify Docker Desktop is running and its VM is active",
-			"activate Docker Desktop and select its VM endpoint")
+		return desktopVMFailure("docker.desktop.vm.isolated",
+			"the selected endpoint is not a verified Docker Desktop VM", "verify Docker Desktop is running and its VM is active", "activate Docker Desktop and select its VM endpoint")
 	case !v.state.BindMountProtected:
-		return hostplatform.NewUnsupported("docker.desktop.vm.bindmount",
-			"the Desktop VM bind-mount protection is not intact",
-			"verify bind-mounts are confined to the VM storage",
-			"reconfigure the Desktop VM bind-mount scope and retry")
+		return desktopVMFailure("docker.desktop.vm.bindmount",
+			"the Desktop VM bind-mount protection is not intact", "verify bind-mounts are confined to the VM storage", "reconfigure the Desktop VM bind-mount scope and retry")
 	case !v.state.SocketProtected:
-		return hostplatform.NewUnsupported("docker.desktop.vm.socket",
-			"the Desktop daemon socket is not confined to the VM",
-			"verify the daemon socket is unreachable as a host socket",
-			"select the VM-bound socket or relaunch the Desktop VM")
+		return desktopVMFailure("docker.desktop.vm.socket",
+			"the Desktop daemon socket is not confined to the VM", "verify the daemon socket is unreachable as a host socket", "select the VM-bound socket or relaunch the Desktop VM")
 	default:
 		return nil
 	}
@@ -452,57 +443,43 @@ func (v *DockerDesktopVMIsolation) checkEffectiveCapacity(required DockerDesktop
 		now = v.now()
 	}
 	if err := v.capacity.MemoryMB.ValidateFresh(now, capacityFreshness); err != nil {
-		return capacityUnavailable("memory", err)
+		return desktopVMFailure("docker.desktop.vm.capacity.validate", "effective VM memory capacity evidence is unusable: "+err.Error(), "verify the Desktop VM resource collector can observe the selected VM", "collect fresh Desktop VM capacity evidence before retrying")
 	}
 	if err := v.capacity.CPUMillis.ValidateFresh(now, capacityFreshness); err != nil {
-		return capacityUnavailable("CPU", err)
+		return desktopVMFailure("docker.desktop.vm.capacity.validate", "effective VM CPU capacity evidence is unusable: "+err.Error(), "verify the Desktop VM resource collector can observe the selected VM", "collect fresh Desktop VM capacity evidence before retrying")
 	}
 	if err := v.capacity.DiskMB.ValidateFresh(now, capacityFreshness); err != nil {
-		return capacityUnavailable("disk", err)
+		return desktopVMFailure("docker.desktop.vm.capacity.validate", "effective VM disk capacity evidence is unusable: "+err.Error(), "verify the Desktop VM resource collector can observe the selected VM", "collect fresh Desktop VM capacity evidence before retrying")
 	}
 	if required.MemoryMB > 0 && v.capacity.MemoryMB.Value < required.MemoryMB {
-		return hostplatform.NewUnsupported("docker.desktop.vm.capacity.memory.insufficient",
-			"effective VM memory is "+strconv.FormatInt(v.capacity.MemoryMB.Value, 10)+
-				" MB, below the required "+strconv.FormatInt(required.MemoryMB, 10)+" MB",
-			"free memory inside the Desktop VM or raise its limit",
-			"adjust the Desktop VM memory limit or reduce the workload and retry")
+		return desktopVMFailure("docker.desktop.vm.capacity.memory.insufficient",
+			"effective VM memory is "+strconv.FormatInt(v.capacity.MemoryMB.Value, 10)+" MB, below the required "+strconv.FormatInt(required.MemoryMB, 10)+" MB", "free memory inside the Desktop VM or raise its limit", "adjust the Desktop VM memory limit or reduce the workload and retry")
 	}
 	if required.CPUMillis > 0 && v.capacity.CPUMillis.Value < required.CPUMillis {
-		return hostplatform.NewUnsupported("docker.desktop.vm.capacity.cpu.insufficient",
-			"effective VM CPU is "+strconv.FormatInt(v.capacity.CPUMillis.Value, 10)+
-				" millicores, below the required "+strconv.FormatInt(required.CPUMillis, 10)+" millicores",
-			"free CPU inside the Desktop VM or raise its limit",
-			"adjust the Desktop VM CPU limit or reduce the workload and retry")
+		return desktopVMFailure("docker.desktop.vm.capacity.cpu.insufficient",
+			"effective VM CPU is "+strconv.FormatInt(v.capacity.CPUMillis.Value, 10)+" millicores, below the required "+strconv.FormatInt(required.CPUMillis, 10)+" millicores", "free CPU inside the Desktop VM or raise its limit", "adjust the Desktop VM CPU limit or reduce the workload and retry")
 	}
 	if required.DiskMB > 0 && v.capacity.DiskMB.Value < required.DiskMB {
-		return hostplatform.NewUnsupported("docker.desktop.vm.capacity.disk.insufficient",
-			"effective VM disk is "+strconv.FormatInt(v.capacity.DiskMB.Value, 10)+
-				" MB, below the required "+strconv.FormatInt(required.DiskMB, 10)+" MB",
-			"free disk inside the Desktop VM or raise its limit",
-			"adjust the Desktop VM disk limit or reduce the workload and retry")
+		return desktopVMFailure("docker.desktop.vm.capacity.disk.insufficient",
+			"effective VM disk is "+strconv.FormatInt(v.capacity.DiskMB.Value, 10)+" MB, below the required "+strconv.FormatInt(required.DiskMB, 10)+" MB", "free disk inside the Desktop VM or raise its limit", "adjust the Desktop VM disk limit or reduce the workload and retry")
 	}
 	return nil
 }
 
-func capacityUnavailable(metric string, err error) error {
-	return hostplatform.NewUnsupported("docker.desktop.vm.capacity.validate",
-		"effective VM "+metric+" capacity evidence is unusable: "+err.Error(),
-		"verify the Desktop VM resource collector can observe the selected VM",
-		"collect fresh Desktop VM capacity evidence before retrying")
-}
-
 // dockerDesktopVMProbes is the injectable Docker Desktop discovery/observation probe surface behind the host-platform boundary.
 type dockerDesktopVMProbes struct {
-	// vmStores resolves the Docker Desktop VM metadata locations, in probe order.
-	vmStores func() ([]string, error)
-	// readFile reads a Docker Desktop VM metadata file.
+	// desktopVMHostPaths resolves the Docker Desktop settings locations and the Desktop VM socket candidates, each in probe order.
+	desktopVMHostPaths func() (settings, sockets []string, err error)
+	// readFile reads a Docker Desktop settings file.
 	readFile func(path string) ([]byte, error)
 	// stat probes a host filesystem path, e.g. the Desktop VM's run socket.
 	stat func(path string) (hostplatform.FileInfo, error)
+	// evalSymlinks resolves the symlinks of a host filesystem path.
+	evalSymlinks func(path string) (string, error)
 	// runCLI probes the Docker CLI bound to the verified endpoint.
 	runCLI func(ctx context.Context, endpoint string, args []string) ([]byte, error)
-	// observeVMCapacity collects the VM's own effective capacity.
-	observeVMCapacity func(ctx context.Context, endpoint string) (DockerDesktopVMCapacity, error)
+	// hostUser reports the host user whose Docker Desktop installation owns the Desktop sockets.
+	hostUser func() (string, error)
 	// now is the capacity freshness clock.
 	now func() time.Time
 }
@@ -512,13 +489,15 @@ type DockerDesktopVMDiscovery struct {
 	probes dockerDesktopVMProbes
 }
 
-// NewDockerDesktopVMDiscovery wires the production probes: real filesystem access, the endpoint-bound CLI and the VM capacity collector.
+// NewDockerDesktopVMDiscovery wires the production probes: real filesystem access, the endpoint-bound CLI and the host user.
 func NewDockerDesktopVMDiscovery(command string) *DockerDesktopVMDiscovery {
 	probes := dockerDesktopVMProbes{
-		vmStores: desktopVMStorePaths,
-		readFile: os.ReadFile,
-		stat:     hostplatform.NewOSFilesystem().Stat,
-		now:      time.Now,
+		desktopVMHostPaths: desktopVMHostPaths,
+		readFile:           os.ReadFile,
+		stat:               hostplatform.NewOSFilesystem().Stat,
+		evalSymlinks:       filepath.EvalSymlinks,
+		hostUser:           hostDesktopVMUser,
+		now:                time.Now,
 	}
 	probes.runCLI = func(ctx context.Context, endpoint string, args []string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, command, args...)
@@ -526,92 +505,217 @@ func NewDockerDesktopVMDiscovery(command string) *DockerDesktopVMDiscovery {
 		cmd.Env = dockerBoundEnvironment(os.Environ(), endpoint)
 		return cmd.Output()
 	}
-	probes.observeVMCapacity = observeDesktopVMCapacity(&probes)
 	return &DockerDesktopVMDiscovery{probes: probes}
 }
 
-// desktopVMStorePaths resolves the Docker Desktop VM metadata locations the discovery probes, in order.
-func desktopVMStorePaths() ([]string, error) {
+// hostDesktopVMUser reports the host user whose Docker Desktop installation owns the Desktop VM sockets.
+func hostDesktopVMUser() (string, error) {
+	account, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(account.Username), nil
+}
+
+// desktopVMHostPaths resolves the Docker Desktop settings locations and the Desktop VM socket candidates the discovery probes, each in probe order; socket symlinks are resolved on both sides at match time.
+func desktopVMHostPaths() (settings, sockets []string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return []string{
+	settings = []string{
 		filepath.Join(home, ".docker", "desktop", "settings-store.json"),
 		filepath.Join(home, "Library", "Group Containers", "group.com.docker", "settings.json"),
-	}, nil
+	}
+	sockets = []string{
+		filepath.Join(home, ".docker", "desktop", "docker.sock"),
+		filepath.Join(home, ".docker", "run", "docker.sock"),
+		filepath.Join(home, "Library", "Containers", "com.docker.docker", "Data", "docker.sock"),
+	}
+	return settings, sockets, nil
 }
 
-// dockerDesktopVMStore is the Docker Desktop VM metadata record the store files carry: owner, run socket and bind-mount policy.
+// dockerDesktopVMInfo is the single docker info answer the adapter's endpoint probe collects: the daemon identity and Desktop classification the D1 state verifies, plus the memory and CPU evidence the capacity verifies.
+type dockerDesktopVMInfo struct {
+	ID              string
+	OperatingSystem string
+	MemTotalBytes   int64
+	NCPU            int64
+}
+
+// dockerDesktopVMStore is the Docker Desktop settings record the store files carry: the VM disk allocation and the host file-sharing directories.
 type dockerDesktopVMStore struct {
-	// VMOwner identifies the Desktop VM that owns the endpoint. Empty means unknown ownership.
-	VMOwner string `json:"vmOwner"`
-	// RunSocket is the Desktop VM's own daemon socket. The selected endpoint must be exactly this socket for socket protection.
-	RunSocket string `json:"runSocket"`
-	// BindMountProtected reports the VM's file-sharing policy: host bind-mounts confined to the VM storage. Nil means unrecorded.
-	BindMountProtected *bool `json:"bindMountProtected"`
+	// DiskSizeMiB is the Desktop VM disk allocation in MiB; zero means unrecorded.
+	DiskSizeMiB int64
+	// FilesharingDirectories are the host directories the Desktop VM shares; nil means unrecorded.
+	FilesharingDirectories []string
 }
 
-// parseDesktopVMStore parses a Docker Desktop VM metadata store. A store that cannot be parsed returns an error and the discovery fails closed on it.
+// parseDesktopVMStore parses a Docker Desktop settings store in its real shape: settings-store.json records DiskSizeMiB and FilesharingDirectories, settings.json records diskSizeMiB and filesharingDirectories; Go's case-insensitive JSON key matching accepts both real shapes. A store that cannot be parsed returns an error and the discovery fails closed on it.
 func parseDesktopVMStore(data []byte) (*dockerDesktopVMStore, error) {
-	var store dockerDesktopVMStore
-	if err := json.Unmarshal(data, &store); err != nil {
+	var record struct {
+		DiskSizeMiB            *int64    `json:"DiskSizeMiB"`
+		FilesharingDirectories *[]string `json:"FilesharingDirectories"`
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
 		return nil, err
 	}
-	return &store, nil
+	store := &dockerDesktopVMStore{}
+	if record.DiskSizeMiB != nil {
+		store.DiskSizeMiB = *record.DiskSizeMiB
+	}
+	if record.FilesharingDirectories != nil {
+		store.FilesharingDirectories = *record.FilesharingDirectories
+	}
+	return store, nil
+}
+
+// filesharingConfined reports whether the recorded file-sharing directories confine bind-mounts to the VM storage: the list must be recorded and must not share the whole host root "/".
+func filesharingConfined(dirs []string) bool {
+	if dirs == nil {
+		return false
+	}
+	for _, dir := range dirs {
+		if strings.TrimSpace(dir) == "/" {
+			return false
+		}
+	}
+	return true
 }
 
 // DockerDesktopVMObservation is the outcome of one Desktop VM discovery for a verified endpoint.
 type DockerDesktopVMObservation struct {
-	// Discovered reports whether the endpoint runs inside a Docker Desktop VM, established by the Desktop VM metadata probe.
+	// Discovered reports whether the endpoint runs inside a Docker Desktop VM, established by the Desktop socket match or the daemon's own Docker Desktop answer.
 	Discovered bool
 	// Proof is the verified vm-isolation proof for the discovered Desktop VM, non-nil exactly when Discovered is true: a genuine Desktop VM with any evidence gap fails closed and never yields an observation.
 	Proof *DockerDesktopVMIsolation
 }
 
-// Observe discovers whether the verified engine endpoint runs inside a Docker Desktop VM and returns the passing proof, or fails closed on any evidence gap.
+// Observe discovers whether the verified engine endpoint runs inside a Docker Desktop VM and returns the passing proof, or fails closed on any evidence gap. One endpoint probe collects the identity, Desktop classification and capacity evidence; the settings store is read once for the disk allocation and the file-sharing policy.
 func (d *DockerDesktopVMDiscovery) Observe(ctx context.Context, engine DockerEngineObservation) (DockerDesktopVMObservation, error) {
 	if !engine.Verified || strings.TrimSpace(engine.Endpoint) == "" || strings.TrimSpace(engine.DaemonID) == "" {
-		return DockerDesktopVMObservation{}, hostplatform.NewUnsupported("docker.desktop.vm.discovery",
-			"the Desktop VM observation requires a verified engine endpoint with a daemon identity",
-			"resolve and verify the Target's Docker endpoint first",
-			"re-resolve the Docker engine and retry the Desktop VM observation")
+		return DockerDesktopVMObservation{}, desktopVMFailure("docker.desktop.vm.discovery",
+			"the Desktop VM observation requires a verified engine endpoint with a daemon identity", "resolve and verify the Target's Docker endpoint first", "re-resolve the Docker engine and retry the Desktop VM observation")
+	}
+	info, err := d.probeEndpointInfo(ctx, engine.Endpoint)
+	if err != nil {
+		return DockerDesktopVMObservation{}, err
+	}
+	socketMatched, err := d.desktopSocketMatched(engine.Endpoint)
+	if err != nil {
+		return DockerDesktopVMObservation{}, err
+	}
+	// A Desktop VM is discovered only behind a resolved Desktop socket or the daemon's own Docker Desktop answer. A native Rootless or System socket stays the engine it verified, even when a settings store sits on the host.
+	if !socketMatched && info.OperatingSystem != "Docker Desktop" {
+		return DockerDesktopVMObservation{}, nil
+	}
+	if strings.TrimSpace(info.ID) == "" {
+		return DockerDesktopVMObservation{}, desktopVMFailure("docker.desktop.vm.identity",
+			"the Desktop VM endpoint probe reported no daemon identity", "verify the Desktop VM is running and its endpoint answers its daemon identity", "relaunch the Desktop VM and retry the observation")
 	}
 	store, err := d.discoverVMStore()
 	if err != nil {
 		return DockerDesktopVMObservation{}, err
 	}
 	if store == nil {
-		// No Docker Desktop VM metadata on this host: the endpoint is not a Desktop VM and carries no vm-isolated claim.
-		return DockerDesktopVMObservation{}, nil
+		return DockerDesktopVMObservation{}, desktopVMFailure("docker.desktop.vm.discovery",
+			"the Desktop VM host carries no readable Docker Desktop settings store", "verify the Desktop VM settings store exists and is readable by the host user", "repair the Docker Desktop installation state and retry the observation")
 	}
-	state, err := d.observeState(engine, store)
-	if err != nil {
-		return DockerDesktopVMObservation{}, err
+	owner, err := d.probes.hostUser()
+	if err != nil || strings.TrimSpace(owner) == "" {
+		return DockerDesktopVMObservation{}, desktopVMFailure("docker.desktop.vm.owner",
+			"the Desktop VM owner could not be established from the host user and socket ownership", "verify the Desktop VM is owned by the host user running it", "reconnect the Desktop VM session and retry the observation")
 	}
-	capacity, err := d.probes.observeVMCapacity(ctx, engine.Endpoint)
+	state := DockerDesktopVMState{
+		// The D1 identity is the adapter's own endpoint probe answer, never a copy of the resolution probe's daemon identity.
+		EndpointID:         strings.TrimSpace(info.ID),
+		VMOwner:            strings.TrimSpace(owner),
+		IsDesktopVM:        true,
+		BindMountProtected: filesharingConfined(store.FilesharingDirectories),
+		SocketProtected:    socketMatched,
+	}
+	capacity, err := desktopVMCapacity(info, store, d.probes.now())
 	if err != nil {
-		// A capacity probe failure fails closed as a typed diagnosis; an untyped collector error is wrapped into one.
-		var unsupported *hostplatform.Unsupported
-		if !errors.As(err, &unsupported) {
-			err = hostplatform.NewUnsupported("docker.desktop.vm.capacity",
-				"the Desktop VM capacity collector could not observe the selected VM: "+err.Error(),
-				"verify the Desktop VM resource collector can observe the selected VM",
-				"collect fresh Desktop VM capacity evidence before retrying")
-		}
 		return DockerDesktopVMObservation{}, err
 	}
 	proof := NewDockerDesktopVMIsolationWithClock(state, capacity, d.probes.now)
-	// Verified against the endpoint's own verified daemon identity, so the observed VM evidence and the verified probe must name the same daemon; any gap fails closed with a typed diagnosis.
+	// Verified against the endpoint's verified daemon identity, so the independently observed VM evidence and the verified probe must name the same daemon; any gap fails closed with a typed diagnosis.
 	if err := proof.VerifyDockerDesktopVMIsolation(engine.DaemonID, DockerDesktopVMCapacityRequirement{}); err != nil {
 		return DockerDesktopVMObservation{}, err
 	}
 	return DockerDesktopVMObservation{Discovered: true, Proof: proof}, nil
 }
 
-// discoverVMStore probes the VM metadata locations and returns the first store it finds, or nil when the host carries no Desktop VM metadata.
+// probeEndpointInfo runs the single docker info probe the Desktop VM evidence needs, bound to exactly the verified endpoint.
+func (d *DockerDesktopVMDiscovery) probeEndpointInfo(ctx context.Context, endpoint string) (dockerDesktopVMInfo, error) {
+	var info dockerDesktopVMInfo
+	output, err := d.probes.runCLI(ctx, endpoint, []string{"--host", endpoint, "info", "--format", "{{json .}}"})
+	if err != nil {
+		return info, desktopVMFailure("docker.desktop.vm.observation",
+			"the selected Desktop VM endpoint could not answer its observation probe: "+err.Error(), "verify the Desktop VM is running and its endpoint is reachable", "relaunch the Desktop VM and retry the observation")
+	}
+	var answer struct {
+		ID              string `json:"ID"`
+		OperatingSystem string `json:"OperatingSystem"`
+		MemTotal        int64  `json:"MemTotal"`
+		NCPU            int64  `json:"NCPU"`
+	}
+	if err := json.Unmarshal(output, &answer); err != nil {
+		return info, desktopVMFailure("docker.desktop.vm.observation",
+			"the Desktop VM endpoint returned unreadable observation evidence: "+err.Error(), "verify the Desktop VM endpoint reports its daemon resource info", "relaunch the Desktop VM and retry the observation")
+	}
+	info.ID = strings.TrimSpace(answer.ID)
+	info.OperatingSystem = strings.TrimSpace(answer.OperatingSystem)
+	info.MemTotalBytes = answer.MemTotal
+	info.NCPU = answer.NCPU
+	return info, nil
+}
+
+// desktopVMFailure builds the typed fail-closed diagnosis every Desktop VM evidence gap returns.
+func desktopVMFailure(code, cause, remediation, nextAction string) error {
+	return hostplatform.NewUnsupported(code, cause, remediation, nextAction)
+}
+
+// desktopVMHostLocations resolves the settings locations and socket candidates with the typed diagnosis their probe gap deserves.
+func (d *DockerDesktopVMDiscovery) desktopVMHostLocations() (settings, sockets []string, err error) {
+	settings, sockets, err = d.probes.desktopVMHostPaths()
+	if err != nil {
+		return nil, nil, desktopVMFailure("docker.desktop.vm.discovery", "the Docker Desktop settings and socket locations could not be resolved: "+err.Error(), "verify the host user's Docker Desktop state directory is readable", "check the Desktop VM installation and retry the observation")
+	}
+	return settings, sockets, nil
+}
+
+// desktopSocketMatched reports whether the verified endpoint resolves to a live Docker Desktop VM socket: the endpoint path and each Desktop socket candidate are symlink-resolved and compared, and the matched path must stat as a socket.
+func (d *DockerDesktopVMDiscovery) desktopSocketMatched(endpoint string) (bool, error) {
+	socketPath := dockerEndpointSocketPath(endpoint)
+	if socketPath == "" {
+		return false, nil
+	}
+	resolvedEndpoint, err := d.probes.evalSymlinks(socketPath)
+	if err != nil {
+		return false, nil
+	}
+	_, candidates, err := d.desktopVMHostLocations()
+	if err != nil {
+		return false, err
+	}
+	for _, candidate := range candidates {
+		resolvedCandidate, err := d.probes.evalSymlinks(candidate)
+		if err != nil {
+			resolvedCandidate = candidate
+		}
+		if resolvedCandidate != resolvedEndpoint {
+			continue
+		}
+		info, err := d.probes.stat(socketPath)
+		return err == nil && os.FileMode(info.Mode)&os.ModeSocket != 0, nil
+	}
+	return false, nil
+}
+
+// discoverVMStore reads the first Docker Desktop settings store it finds and returns nil when the host carries none.
 func (d *DockerDesktopVMDiscovery) discoverVMStore() (*dockerDesktopVMStore, error) {
-	paths, err := sharedVMStorePaths(&d.probes)
+	paths, _, err := d.desktopVMHostLocations()
 	if err != nil {
 		return nil, err
 	}
@@ -621,48 +725,17 @@ func (d *DockerDesktopVMDiscovery) discoverVMStore() (*dockerDesktopVMStore, err
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return nil, hostplatform.NewUnsupported("docker.desktop.vm.discovery",
-				"the Docker Desktop VM metadata store at "+path+" could not be read: "+err.Error(),
-				"verify the Desktop VM state store is readable by the host user",
-				"repair the Desktop VM state store and retry the observation")
+			return nil, desktopVMFailure("docker.desktop.vm.discovery",
+				"the Docker Desktop settings store at "+path+" could not be read: "+err.Error(), "verify the Desktop VM settings store is readable by the host user", "repair the Desktop VM settings store and retry the observation")
 		}
 		store, err := parseDesktopVMStore(data)
 		if err != nil {
-			return nil, hostplatform.NewUnsupported("docker.desktop.vm.discovery",
-				"the Docker Desktop VM metadata store at "+path+" could not be parsed: "+err.Error(),
-				"verify the Desktop VM state store records a valid VM metadata object",
-				"repair the Desktop VM state store and retry the observation")
+			return nil, desktopVMFailure("docker.desktop.vm.discovery",
+				"the Docker Desktop settings store at "+path+" could not be parsed: "+err.Error(), "verify the Desktop VM settings store records a valid settings object", "repair the Desktop VM settings store and retry the observation")
 		}
 		return store, nil
 	}
 	return nil, nil
-}
-
-// observeState maps the Desktop VM metadata and endpoint socket probe into the state evidence the proof verifies.
-func (d *DockerDesktopVMDiscovery) observeState(engine DockerEngineObservation, store *dockerDesktopVMStore) (DockerDesktopVMState, error) {
-	state := DockerDesktopVMState{
-		EndpointID:         engine.DaemonID,
-		VMOwner:            strings.TrimSpace(store.VMOwner),
-		IsDesktopVM:        true,
-		BindMountProtected: store.BindMountProtected != nil && *store.BindMountProtected,
-	}
-	// Socket protection: the selected endpoint must be the Desktop VM's own recorded run socket, and that socket must exist as a socket on the host. The path match alone is a discovery hint;
-	// the metadata record plus the filesystem probe together establish the confinement.
-	runSocket := strings.TrimSpace(store.RunSocket)
-	if runSocket == "" {
-		return state, nil // unrecorded run socket: the proof rejects it as unprotected
-	}
-	info, err := d.probes.stat(runSocket)
-	if err != nil || !isDesktopVMSocket(info) || runSocket != dockerEndpointSocketPath(engine.Endpoint) {
-		return state, nil
-	}
-	state.SocketProtected = true
-	return state, nil
-}
-
-// isDesktopVMSocket reports whether a filesystem stat describes a socket.
-func isDesktopVMSocket(info hostplatform.FileInfo) bool {
-	return os.FileMode(info.Mode)&os.ModeSocket != 0
 }
 
 // dockerEndpointSocketPath extracts the filesystem path of a unix socket endpoint; any other endpoint yields the empty string.
@@ -674,110 +747,36 @@ func dockerEndpointSocketPath(endpoint string) string {
 	return strings.TrimPrefix(endpoint, prefix)
 }
 
-// observeDesktopVMCapacity wires the production effective-capacity collector: the endpoint CLI reports memory in bytes and CPU count, and the VM metadata store records the disk allocation.
-func observeDesktopVMCapacity(probes *dockerDesktopVMProbes) func(ctx context.Context, endpoint string) (DockerDesktopVMCapacity, error) {
-	return func(ctx context.Context, endpoint string) (DockerDesktopVMCapacity, error) {
-		now := probes.now()
-		var capacity DockerDesktopVMCapacity
-		output, err := probes.runCLI(ctx, endpoint, []string{"--host", endpoint, "info", "--format", "{{json .}}"})
-		if err != nil {
-			return capacity, hostplatform.NewUnsupported("docker.desktop.vm.capacity",
-				"the selected Desktop VM endpoint could not answer its capacity probe: "+err.Error(),
-				"verify the Desktop VM is running and its endpoint is reachable",
-				"relaunch the Desktop VM and retry the capacity observation")
-		}
-		var info struct {
-			MemTotalBytes int64 `json:"MemTotal"`
-			NCPU          int64 `json:"NCPU"`
-		}
-		if err := json.Unmarshal(output, &info); err != nil {
-			return capacity, hostplatform.NewUnsupported("docker.desktop.vm.capacity",
-				"the Desktop VM endpoint returned unreadable capacity evidence: "+err.Error(),
-				"verify the Desktop VM endpoint reports its daemon resource info",
-				"relaunch the Desktop VM and retry the capacity observation")
-		}
-		if info.MemTotalBytes <= 0 || info.NCPU <= 0 {
-			return capacity, hostplatform.NewUnsupported("docker.desktop.vm.capacity",
-				"the Desktop VM endpoint reports no usable memory or CPU evidence",
-				"verify the Desktop VM resource collector can observe the selected VM",
-				"collect fresh Desktop VM capacity evidence before retrying")
-		}
-		capacity.MemoryMB = hostplatform.ResourceObservation{
-			Value:     info.MemTotalBytes / (1024 * 1024),
-			Source:    "docker-desktop-vm/daemon-info-memtotal",
-			Timestamp: now,
-			Quality:   hostplatform.QualityMeasured,
-		}
-		capacity.CPUMillis = hostplatform.ResourceObservation{
-			Value:     info.NCPU * 1000,
-			Source:    "docker-desktop-vm/daemon-info-ncpu",
-			Timestamp: now,
-			Quality:   hostplatform.QualityMeasured,
-		}
-		// Disk: the Desktop VM's own disk allocation from its metadata store; a store without a disk record leaves disk unknown and the proof fails closed on the missing metric.
-		diskMB, ok, err := desktopVMDiskAllocation(probes)
-		if err != nil {
-			return capacity, err
-		}
-		if !ok {
-			return capacity, hostplatform.NewUnsupported("docker.desktop.vm.capacity.disk",
-				"the Desktop VM metadata records no disk allocation for the selected VM",
-				"verify the Desktop VM disk allocation is recorded in its state store",
-				"configure the Desktop VM disk allocation and retry the observation")
-		}
-		capacity.DiskMB = hostplatform.ResourceObservation{
-			Value:     diskMB,
-			Source:    "docker-desktop-vm/state-store-disk",
-			Timestamp: now,
-			Quality:   hostplatform.QualityMeasured,
-		}
-		return capacity, nil
+// desktopVMCapacity turns the single endpoint probe answer and the one settings store read into the effective VM capacity: memory in bytes becomes MB, CPU count becomes millicores, and the disk comes from the same store record. A memory total below one MiB is not usable evidence and fails closed instead of being recorded as 0 MB.
+func desktopVMCapacity(info dockerDesktopVMInfo, store *dockerDesktopVMStore, now time.Time) (DockerDesktopVMCapacity, error) {
+	var capacity DockerDesktopVMCapacity
+	if info.MemTotalBytes < 1024*1024 || info.NCPU <= 0 {
+		return capacity, desktopVMFailure("docker.desktop.vm.capacity",
+			"the Desktop VM endpoint reports no usable memory or CPU evidence", "verify the Desktop VM resource collector can observe the selected VM", "collect fresh Desktop VM capacity evidence before retrying")
 	}
-}
-
-// desktopVMDiskAllocation reads the first VM metadata store that records a positive disk allocation, in probe order.
-func desktopVMDiskAllocation(probes *dockerDesktopVMProbes) (int64, bool, error) {
-	paths, err := sharedVMStorePaths(probes)
-	if err != nil {
-		return 0, false, err
+	capacity.MemoryMB = hostplatform.ResourceObservation{
+		Value:     info.MemTotalBytes / (1024 * 1024),
+		Source:    "docker-desktop-vm/daemon-info-memtotal",
+		Timestamp: now,
+		Quality:   hostplatform.QualityMeasured,
 	}
-	for _, path := range paths {
-		data, err := probes.readFile(path)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			return 0, false, hostplatform.NewUnsupported("docker.desktop.vm.capacity.disk",
-				"the Docker Desktop VM metadata store at "+path+" could not be read: "+err.Error(),
-				"verify the Desktop VM state store is readable by the host user",
-				"repair the Desktop VM state store and retry the observation")
-		}
-		var record struct {
-			DiskMB *int64 `json:"diskSizeMiB"`
-		}
-		if err := json.Unmarshal(data, &record); err != nil {
-			return 0, false, hostplatform.NewUnsupported("docker.desktop.vm.capacity.disk",
-				"the Docker Desktop VM metadata store at "+path+" could not be parsed: "+err.Error(),
-				"verify the Desktop VM state store records a valid VM metadata object",
-				"repair the Desktop VM state store and retry the observation")
-		}
-		if record.DiskMB != nil && *record.DiskMB > 0 {
-			return *record.DiskMB, true, nil
-		}
+	capacity.CPUMillis = hostplatform.ResourceObservation{
+		Value:     info.NCPU * 1000,
+		Source:    "docker-desktop-vm/daemon-info-ncpu",
+		Timestamp: now,
+		Quality:   hostplatform.QualityMeasured,
 	}
-	return 0, false, nil
-}
-
-// sharedVMStorePaths resolves the VM metadata locations the discovery and disk-allocation probes share.
-func sharedVMStorePaths(probes *dockerDesktopVMProbes) ([]string, error) {
-	paths, err := probes.vmStores()
-	if err != nil {
-		return nil, hostplatform.NewUnsupported("docker.desktop.vm.discovery",
-			"the Docker Desktop VM metadata locations could not be resolved: "+err.Error(),
-			"verify the host user's Docker Desktop state directory is readable",
-			"check the Desktop VM installation and retry the observation")
+	if store == nil || store.DiskSizeMiB <= 0 {
+		return capacity, desktopVMFailure("docker.desktop.vm.capacity.disk",
+			"the Desktop VM settings record no disk allocation for the selected VM", "verify the Desktop VM disk allocation is recorded in its settings store", "configure the Desktop VM disk allocation and retry the observation")
 	}
-	return paths, nil
+	capacity.DiskMB = hostplatform.ResourceObservation{
+		Value:     store.DiskSizeMiB,
+		Source:    "docker-desktop-vm/settings-store-disk",
+		Timestamp: now,
+		Quality:   hostplatform.QualityMeasured,
+	}
+	return capacity, nil
 }
 
 // VerifyEndpointOwnership runs the observation and verifies the discovered proof against the expected daemon identity before the endpoint is used.
@@ -787,10 +786,8 @@ func (d *DockerDesktopVMDiscovery) VerifyEndpointOwnership(ctx context.Context, 
 		return err
 	}
 	if !observation.Discovered {
-		return hostplatform.NewUnsupported("docker.desktop.vm.isolated",
-			"the selected endpoint is not a Docker Desktop VM",
-			"verify Docker Desktop is running and its VM is active",
-			"activate Docker Desktop and select its VM endpoint")
+		return desktopVMFailure("docker.desktop.vm.isolated",
+			"the selected endpoint is not a Docker Desktop VM", "verify Docker Desktop is running and its VM is active", "activate Docker Desktop and select its VM endpoint")
 	}
 	if err := observation.Proof.VerifyDockerDesktopVMIsolation(expectedID, DockerDesktopVMCapacityRequirement{}); err != nil {
 		return err

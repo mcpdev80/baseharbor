@@ -45,27 +45,33 @@ func TestVerifyDockerDesktopVMIsolationVerifiedPasses(t *testing.T) {
 
 // ownershipFixtureDiscovery builds the Desktop VM discovery adapter with the
 // adapter-provenance fixture: every proof fact is established by the adapter's
-// own probes for the fixture host — the metadata store records the VM owner,
-// its run socket and the bind-mount protection, the filesystem probe reports
-// the run socket as a socket, and the VM capacity probe reports fresh measured
-// capacity. No proof boolean is hard-coded into the proof itself; the observed
-// endpoint identity flows in through the engine the contract supplies.
-func ownershipFixtureDiscovery(runSocket string) *DockerDesktopVMDiscovery {
+// own probes for the fixture host — the settings store records the real-schema
+// disk allocation and confined file-sharing directories, the filesystem probe
+// reports the Desktop socket as a socket, the endpoint probe reports the
+// Desktop VM daemon identity the fixture names, and the host user probe
+// reports the owner of the Desktop installation. No proof boolean is
+// hard-coded into the proof itself; the observed endpoint identity flows in
+// through the engine the contract supplies.
+func ownershipFixtureDiscovery(daemonID string) *DockerDesktopVMDiscovery {
 	return &DockerDesktopVMDiscovery{probes: dockerDesktopVMProbes{
-		vmStores: func() ([]string, error) { return []string{"/fixture/docker-desktop-store.json"}, nil },
+		desktopVMHostPaths: func() (settings, sockets []string, err error) {
+			return []string{"/fixture/settings.json"}, []string{"/fixture/docker-desktop.sock"}, nil
+		},
 		readFile: func(string) ([]byte, error) {
-			return []byte(`{"vmOwner":"docker-desktop-vm","runSocket":"` + runSocket + `","bindMountProtected":true}`), nil
+			return []byte(`{"DiskSizeMiB":61440,"FilesharingDirectories":["/Users","/private"]}`), nil
 		},
 		stat: func(path string) (hostplatform.FileInfo, error) {
-			if path == runSocket {
+			if path == "/fixture/docker-desktop.sock" {
 				return hostplatform.FileInfo{Name: "docker.sock", Mode: uint32(os.ModeSocket)}, nil
 			}
 			return hostplatform.FileInfo{}, fs.ErrNotExist
 		},
-		observeVMCapacity: func(context.Context, string) (DockerDesktopVMCapacity, error) {
-			return freshCapacity(), nil
+		evalSymlinks: func(path string) (string, error) { return path, nil },
+		runCLI: func(context.Context, string, []string) ([]byte, error) {
+			return []byte(`{"ID":"` + daemonID + `","OperatingSystem":"Docker Desktop","MemTotal":6442450944,"NCPU":2}`), nil
 		},
-		now: time.Now,
+		hostUser: func() (string, error) { return "fixture-host-user", nil },
+		now:      time.Now,
 	}}
 }
 
@@ -87,9 +93,25 @@ func TestDockerDesktopVMDiscoveryEndpointOwnershipContract(t *testing.T) {
 			SelectionOrigin: "target-endpoint",
 			Verified:        true,
 		}
-		discovery := ownershipFixtureDiscovery("/fixture/docker-desktop.sock")
+		discovery := ownershipFixtureDiscovery(observed.PlatformID())
 		return discovery.VerifyEndpointOwnership(t.Context(), engine, expectedID, useEndpoint, usePrivilegedFallback)
 	})
+}
+
+// TestDockerDesktopVMDiscoveryIdentityComesFromEndpointProbe verifies the D1
+// identity independence: the proof's endpoint identity is the adapter's own
+// endpoint probe answer (the docker info ID), never a copy of the resolution
+// probe's daemon identity. When the endpoint probe names a different daemon
+// than the verified engine, the observation fails closed with a typed
+// diagnosis instead of silently adopting either identity.
+func TestDockerDesktopVMDiscoveryIdentityComesFromEndpointProbe(t *testing.T) {
+	engine := verifiedDiscoveryEngine()
+	discovery := ownershipFixtureDiscovery("independent-daemon")
+	_, err := discovery.Observe(t.Context(), engine)
+	if err == nil {
+		t.Fatal("expected a typed diagnosis when the endpoint probe names a different daemon than the verified engine")
+	}
+	hostplatformtest.CheckUnsupported(t, err)
 }
 
 // TestVerifyDockerDesktopVMIsolationRejectsUnknownOwnership verifies an endpoint
@@ -111,7 +133,7 @@ func TestVerifyDockerDesktopVMIsolationRejectsUnknownOwnership(t *testing.T) {
 	hostplatformtest.CheckUnsupported(t, err)
 }
 
-// TestVerifyDockerDesktopVMIsolationRejectsMismownedEndpoint verifies an endpoint
+// TestVerifyDockerDesktopVMIsolationRejectsMismatchedEndpoint verifies an endpoint
 // whose daemon identity does not match the binding is rejected, never accepted
 // as a different VM.
 func TestVerifyDockerDesktopVMIsolationRejectsMismatchedEndpoint(t *testing.T) {
