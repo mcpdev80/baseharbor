@@ -844,7 +844,21 @@ func refuseUnsupportedPostgresContractChange(ctx context.Context, output *bytes.
 		if !errors.As(err, &failure) || failure.Code != machine.ErrorApprovalRequired {
 			return fmt.Errorf("the unsupported contract change failed closed for an unexpected reason: %w", err)
 		}
-		if digest := backupFixtureCandidateConsentDigest(err); digest != "" {
+		// The failure must be the provider data-protection gate that stops the
+		// SQL capability the running workload consumes. Only an impact-
+		// confirmation or data-deletion consent challenge qualifies; any
+		// other approval_required reason is a refused change for the wrong
+		// reason and must surface here.
+		if failure.CauseCode != "impact-confirmation-required" && failure.CauseCode != "data-deletion-consent-required" {
+			return fmt.Errorf("the unsupported contract change refused for an unexpected cause code: %q", failure.CauseCode)
+		}
+		// Bind the exact repository candidate only when it is fresh: a digest
+		// that already equals the last bound candidate override would prove
+		// nothing, because the same candidate cannot authorize the destructive
+		// change twice. Stale digests stop the loop at the real refusal instead
+		// of retrying the identical submission (0429-037 F).
+		if digest := backupFixtureCandidateConsentDigest(err); digest != "" &&
+			digest != candidateConsentOverride(refuseCtx) {
 			// Bind the exact repository candidate so the provider-level
 			// data-protection gate is reached instead of a source-binding
 			// challenge. The provider gate itself is never granted.
