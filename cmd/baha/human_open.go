@@ -6,11 +6,11 @@ import (
 	"io"
 	"net/url"
 	"os/exec"
-	"runtime"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 )
 
 func humanOpenCommand(store application.Store) *cli.Command {
@@ -77,16 +77,17 @@ func verifiedApplicationOpenURL(resolved resolvedApplication) (string, error) {
 	return endpoint, nil
 }
 
+// launchApplicationURL opens the verified endpoint in the host browser through
+// the shared host platform boundary. It preserves the historical Linux guard:
+// a missing xdg-open launcher is reported as an error instead of starting a
+// command the system cannot resolve.
 var launchApplicationURL = func(ctx context.Context, address string) error {
-	switch runtime.GOOS {
-	case "linux":
-		if _, err := exec.LookPath("xdg-open"); err != nil {
-			return err
+	return hostplatform.NewDefaultBrowserOpen(func(ctx context.Context, command string, args []string) error {
+		if command == "xdg-open" {
+			if _, err := exec.LookPath(command); err != nil {
+				return err
+			}
 		}
-		return exec.CommandContext(ctx, "xdg-open", address).Run()
-	case "darwin":
-		return exec.CommandContext(ctx, "open", address).Run()
-	default:
-		return fmt.Errorf("unsupported host browser launcher on %s", runtime.GOOS)
-	}
+		return exec.CommandContext(ctx, command, args...).Run()
+	}).OpenURL(address)
 }
