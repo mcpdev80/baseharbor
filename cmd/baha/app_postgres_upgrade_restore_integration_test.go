@@ -389,6 +389,11 @@ func TestPostgresUpgradeRestoreContractChangeRecoveryInCI(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("materialize recovery workload: found=%v err=%v", found, err)
 	}
+	// Destroy removed the baseline deployment state and restore initialized a
+	// fresh deployment, so the recovery runtime lives in a new state directory;
+	// rebuild the compose inputs from this materialization instead of keeping
+	// the baseline-phase absolute override path.
+	composeFiles = []string{workload.Compose, workload.Override}
 	// The original records and the real app response are verified in the
 	// recovery instance; the post-change record and the post-change contract
 	// fall outside the recovery point.
@@ -405,8 +410,14 @@ func TestPostgresUpgradeRestoreContractChangeRecoveryInCI(t *testing.T) {
 	}
 	assertUpgradeRestoreHTTPStatus(t, ctx, compose, workload.Project, appRepo, composeFiles, "GET", "/healthz", "200")
 	body := execUpgradeRestoreWorkloadHTTP(t, ctx, compose, workload.Project, appRepo, composeFiles, "GET", "/entries/"+entryID)
+	// The workload HTTP client reports the status code on the first line,
+	// followed by the response body; verify the status and parse the body.
+	status, responseBody, hasBody := strings.Cut(body, "\n")
+	if !hasBody || strings.TrimSpace(status) != "200" {
+		t.Fatalf("recovery GET /entries/%s returned unexpected response: %q", entryID, body)
+	}
 	var recovered entryResponse
-	if err := json.Unmarshal([]byte(strings.TrimSpace(body)), &recovered); err != nil {
+	if err := json.Unmarshal([]byte(strings.TrimSpace(responseBody)), &recovered); err != nil {
 		t.Fatalf("recovery response is not JSON: %v (%q)", err, body)
 	}
 	if recovered.ID != entryID || recovered.Key != postgresUpgradeRestoreBaseline || recovered.Value != postgresUpgradeRestoreValue {
