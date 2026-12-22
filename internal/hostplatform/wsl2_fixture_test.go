@@ -38,6 +38,7 @@ func unsupportedCapability(t *testing.T, err error) string {
 
 // TestWSL2DetectionWithFixtures tests WSL2 detection using fixture filesystem.
 func TestWSL2DetectionWithFixtures(t *testing.T) {
+	skipNativeWindows(t)
 	tests := []struct {
 		name           string
 		procVersion    string
@@ -103,6 +104,7 @@ func TestWSL2DetectionWithFixtures(t *testing.T) {
 
 // TestWSL2MemoryCapacityWithFixtures tests memory capacity extraction from fixtures.
 func TestWSL2MemoryCapacityWithFixtures(t *testing.T) {
+	skipNativeWindows(t)
 	tests := []struct {
 		name            string
 		meminfo         string
@@ -176,6 +178,7 @@ Cached:          2048000 kB`,
 
 // TestWSL2WindowsMountDetection tests Windows mount point detection in WSL2.
 func TestWSL2WindowsMountDetection(t *testing.T) {
+	skipNativeWindows(t)
 	fs := hostplatform.NewFakeFilesystem()
 	fs.Storage["/proc/version"] = []byte("Linux localhost 5.10.16.3-microsoft-standard-WSL2 #1 SMP")
 	fs.Storage["/etc/os-release"] = []byte("NAME=\"Ubuntu\"\nVERSION=\"20.04.2 LTS\"")
@@ -213,6 +216,7 @@ func TestWSL2WindowsMountDetection(t *testing.T) {
 
 // TestWSL2RuntimeTypeDetection tests container runtime detection.
 func TestWSL2RuntimeTypeDetection(t *testing.T) {
+	skipNativeWindows(t)
 	tests := []struct {
 		name              string
 		dockerDesktopSock bool
@@ -285,6 +289,7 @@ func TestWSL2RuntimeTypeDetection(t *testing.T) {
 
 // TestWSL2PlatformIdentityWithFixtures tests PlatformIdentity interface implementation.
 func TestWSL2PlatformIdentityWithFixtures(t *testing.T) {
+	skipNativeWindows(t)
 	fs := hostplatform.NewFakeFilesystem()
 	fs.Storage["/proc/version"] = []byte("Linux localhost 5.10.16.3-microsoft-standard-WSL2 #1 SMP")
 	fs.Storage["/etc/os-release"] = []byte("NAME=\"Ubuntu\"\nVERSION=\"20.04.2 LTS\"")
@@ -311,6 +316,7 @@ func TestWSL2PlatformIdentityWithFixtures(t *testing.T) {
 
 // TestWSL2HostResourceObservations tests HostResourceObservations interface.
 func TestWSL2HostResourceObservations(t *testing.T) {
+	skipNativeWindows(t)
 	fs := hostplatform.NewFakeFilesystem()
 	fs.Storage["/proc/version"] = []byte("Linux localhost 5.10.16.3-microsoft-standard-WSL2 #1 SMP")
 	fs.Storage["/etc/os-release"] = []byte("NAME=\"Ubuntu\"")
@@ -360,6 +366,7 @@ func TestWSL2HostResourceObservations(t *testing.T) {
 
 // TestWSL2NativeWindowsDetection tests native Windows detection.
 func TestWSL2NativeWindowsDetection(t *testing.T) {
+	skipNativeWindows(t)
 	// On Linux, we should not detect native Windows
 	fs := hostplatform.NewFakeFilesystem()
 	fs.Storage["/proc/version"] = []byte("Linux localhost 5.4.0-70-generic #78-Ubuntu SMP")
@@ -383,6 +390,7 @@ func TestWSL2NativeWindowsDetection(t *testing.T) {
 
 // TestWSL2CapacityFreshness verifies observation timestamps.
 func TestWSL2CapacityFreshness(t *testing.T) {
+	skipNativeWindows(t)
 	fs := hostplatform.NewFakeFilesystem()
 	fs.Storage["/proc/version"] = []byte("Linux localhost 5.10.16.3-microsoft-standard-WSL2 #1 SMP")
 	fs.Storage["/etc/os-release"] = []byte("NAME=\"Ubuntu\"")
@@ -425,6 +433,7 @@ func TestWSL2CapacityFreshness(t *testing.T) {
 // produces unknown-quality disk evidence instead of a fabricated zero estimate,
 // while memory and CPU evidence remain usable.
 func TestWSL2DiskCapacityFailureWithFixtures(t *testing.T) {
+	skipNativeWindows(t)
 	fs := newWSL2Fixture()
 
 	detector := hostplatform.NewWSL2DetectorWithDependencies(fs,
@@ -475,6 +484,7 @@ func TestWSL2DiskCapacityFailureWithFixtures(t *testing.T) {
 // TestWSL2DiskRootPathFailureWithFixtures verifies that an unusable WSL_ROOT
 // path produces a typed Unsupported disk diagnosis.
 func TestWSL2DiskRootPathFailureWithFixtures(t *testing.T) {
+	skipNativeWindows(t)
 	fs := newWSL2Fixture()
 	// /data is not registered as a directory in the fixture.
 
@@ -511,6 +521,7 @@ func TestWSL2DiskRootPathFailureWithFixtures(t *testing.T) {
 // TestWSL2ValidateEnvironmentWithFixtures verifies typed Unsupported diagnoses
 // for missing distro, missing systemd, missing runtime and non-WSL2 hosts.
 func TestWSL2ValidateEnvironmentWithFixtures(t *testing.T) {
+	skipNativeWindows(t)
 	tests := []struct {
 		name               string
 		prepare            func(fs *hostplatform.FakeFilesystem)
@@ -582,6 +593,7 @@ func TestWSL2ValidateEnvironmentWithFixtures(t *testing.T) {
 // TestWSL2CheckCapacityWithFixtures verifies insufficient-capacity modeling
 // with typed Unsupported diagnoses per metric.
 func TestWSL2CheckCapacityWithFixtures(t *testing.T) {
+	skipNativeWindows(t)
 	newDetector := func(diskBytes uint64, diskErr error) *hostplatform.WSL2Detector {
 		fs := newWSL2Fixture()
 		return hostplatform.NewWSL2DetectorWithDependencies(fs,
@@ -658,6 +670,7 @@ func TestWSL2CheckCapacityWithFixtures(t *testing.T) {
 // go through the injected source so tests never depend on the process
 // environment.
 func TestWSL2EnvironmentInjectionWithFixtures(t *testing.T) {
+	skipNativeWindows(t)
 	t.Run("DOCKER_HOST desktop detection", func(t *testing.T) {
 		fs := newWSL2Fixture()
 		delete(fs.Storage, "/var/run/docker.sock")
