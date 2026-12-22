@@ -881,7 +881,7 @@ jobs:
           DISTRO="baha2"
           STAGING="$RUNNER_TEMP/baha-rootfs"
           rm -rf "$STAGING"
-          mkdir -p "$STAGING/etc"
+          mkdir -p "$STAGING/etc" "$STAGING/root" "$STAGING/bin" "$STAGING/usr/bin" "$STAGING/tmp"
           # Files are base64-encoded so they stay inside the YAML literal block
           # without a bash heredoc (a column-0 heredoc terminator would break
           # YAML parsing, an indented one would not terminate in bash).
