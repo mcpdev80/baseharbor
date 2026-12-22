@@ -139,8 +139,9 @@ func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 			return err
 		}
 
-		// Skip hostplatform package (it's allowed to have platform-specific code)
-		if strings.Contains(path, "internal/hostplatform/") {
+		// Skip hostplatform package (it's allowed to have platform-specific code).
+		// Normalize separators so the native Windows lane matches too.
+		if strings.Contains(filepath.ToSlash(path), "internal/hostplatform/") {
 			return nil
 		}
 
@@ -149,11 +150,13 @@ func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 			return nil
 		}
 
-		// Make path relative to root for allowlist check
+		// Make path relative to root for allowlist check. The allowlist uses
+		// slash-separated paths, so normalize on native Windows runners too.
 		relPath, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
+		relPath = filepath.ToSlash(relPath)
 
 		// Check if file is in allowlist
 		if allowlist[relPath] {
@@ -219,11 +222,12 @@ func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 			return nil
 		}
 
-		// Make path relative to root for allowlist check
+		// Make path relative to root for allowlist check (slash-separated).
 		relPath, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
+		relPath = filepath.ToSlash(relPath)
 
 		// Check if file is in cmd/baha allowlist
 		if cmdBahaAllowlist[relPath] {

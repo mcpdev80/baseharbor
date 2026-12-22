@@ -412,6 +412,18 @@
       ]
     },
     {
+      "id": "source.cmd.baha.app.postgres.upgrade.restore.integration.test.go",
+      "path": "cmd/baha/app_postgres_upgrade_restore_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "required_test_names": [
+        "TestPostgresUpgradeRestoreContractChangeRecoveryInCI"
+      ]
+    },
+    {
       "id": "source.cmd.baha.app.broker.go",
       "path": "cmd/baha/app_broker.go",
       "surfaces": [
@@ -738,7 +750,8 @@
       "surfaces": [
         "source.gate.atomic.docker.lifecycle",
         "source.gate.atomic.podman.lifecycle"
-      ]
+      ],
+      "runtime_specific": true
     },
     {
       "id": "core.greenfield-tests",
@@ -1825,9 +1838,10 @@
       "id": "source.internal_runtime_docker_engine_go",
       "path": "internal/runtime/docker_engine.go",
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle"
+      ],
+      "runtime_specific": true
     },
     {
       "id": "source.cmd.baha.app.backend.selective.runtime.test.go",
@@ -4563,6 +4577,48 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_capability_go",
+      "path": "internal/hostplatform/capability.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_fake_go",
+      "path": "internal/hostplatform/fake.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_host_go",
+      "path": "internal/hostplatform/host.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_observation_go",
+      "path": "internal/hostplatform/observation.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_ownership_go",
+      "path": "internal/hostplatform/ownership.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
+      "id": "source.internal_hostplatform_hostplatformtest_contract_go",
+      "path": "internal/hostplatform/hostplatformtest/contract.go",
+      "surfaces": [
+        "source.gate.integration.static.public.contracts"
       ]
     }
   ],

@@ -13,6 +13,7 @@ import (
 // against the HostResourceObservations conformance contract, using a fixture
 // filesystem and an injected disk source so the evidence is deterministic.
 func TestWSL2ConformanceHostResourceObservations(t *testing.T) {
+	skipNativeWindows(t)
 	fs := hostplatform.NewFakeFilesystem()
 	fs.Storage["/proc/version"] = []byte("Linux localhost 5.10.16.3-microsoft-standard-WSL2 #1 SMP")
 	fs.Storage["/etc/os-release"] = []byte("NAME=\"Ubuntu\"")
@@ -134,6 +135,7 @@ func TestWSL2ConformanceUnsupportedDiagnosis(t *testing.T) {
 // TestWSL2PlatformIdentityIntegration tests the WSL2 detector itself as a
 // PlatformIdentity, including ownership rejection outside WSL2.
 func TestWSL2PlatformIdentityIntegration(t *testing.T) {
+	skipNativeWindows(t)
 	fs := hostplatform.NewFakeFilesystem()
 	fs.Storage["/proc/version"] = []byte("Linux localhost 5.10.16.3-microsoft-standard-WSL2 #1 SMP")
 	fs.Storage["/etc/os-release"] = []byte("NAME=\"Ubuntu\"")
