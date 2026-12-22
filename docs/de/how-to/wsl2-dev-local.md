@@ -127,6 +127,22 @@ url="$(baha app open --print)"
 curl -sS "${url%/}/healthz"
 ```
 
+## Nur die Ressourcen der Anwendung entfernen
+
+Um nur die Ressourcen dieser Anwendung zu entfernen und den restlichen Target unberührt zu lassen:
+
+```bash
+# Stop the runtime, preserving data for reactivation
+baha app down myapp
+
+# Permanently remove the application and its exclusively owned data
+baha app setup destroy myapp --yes
+```
+
+Vergleichen Sie die Footprint-Anzeige vor und nach der Entfernung: `baha app footprint show myapp` meldet die ausschließlich der Anwendung zugeordneten Ressourcen; nach der Entfernung ist der Footprint der Anwendung verschwunden, während andere Anwendungen und Target-Dienste unberührt bleiben.
+
+Hinweis: `baha system cleanup` ist eine andere, plattformweite Operation, die die im Eigentum dieses Targets stehenden Workstation-Hosts und CA-Vertrauensanker entfernt. Sie ist keine Anwendungs-Bereinigung und darf dafür nicht verwendet werden.
+
 ## Windows-Laufwerk-Mountpoints
 
 Dateien auf Windows-Laufwerken sind in WSL2 unter `/mnt/` verfügbar:
@@ -144,14 +160,16 @@ baha app up
 
 **Hinweis:** Für bessere Leistung sollten Projektdateien im WSL2-Dateisystem (z. B. `~/projects/`) und nicht auf Windows-Mounts gespeichert werden.
 
-## Kapazitätsüberwachung
+## Kapazität und Ressourcen-Inspektion
 
-BaseHarbor überwacht die WSL2-Ressourcenkapazität:
+BaseHarbor hat keinen dedizierten Kapazitätsbefehl. Die Kapazitätsprüfung verbraucht die gewählte Engine und deren tatsächliche Einschränkungen; die Speicher-Preflight läuft als Teil von `baha app up`. Validieren Sie die Anwendung vor einer Mutation und sehen Sie deren Footprint an:
 
 ```bash
-# Check available resources
-baha system capacity
+baha app preflight myapp
+baha app footprint show myapp
 ```
+
+`baha app footprint show` liest den maßgeblichen Target-gebundenen Footprint, ohne Ressourcen zu verändern.
 
 WSL2 hat konfigurierbare Ressourcen-Limits. Um anzupassen:
 
