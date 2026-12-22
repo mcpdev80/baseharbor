@@ -916,9 +916,9 @@ jobs:
           mv "$STAGING/wslcheck.tmp" "$STAGING/wslcheck"
           chmod +x "$STAGING/wslcheck"
           # Register the distro from the rootfs tar. --version 2 forces WSL2.
-          # Package the rootfs into RUNNER_TEMP so the archive is never inside
-          # the tree it archives (native tar refuses to add itself).
-          ROOTFS_TAR="$RUNNER_TEMP/baha-rootfs.tar"
+          # Package the rootfs into the workspace (C: drive) so the archive is
+          # never inside the tree it archives and tar can resolve the path.
+          ROOTFS_TAR="$GITHUB_WORKSPACE/baha-rootfs.tar"
           # Use tar from PATH (Git Bash tar) which preserves Unix permissions.
           ( cd "$STAGING" && tar -caf "$ROOTFS_TAR" . )
           echo "Rootfs archived to $ROOTFS_TAR" >&2
