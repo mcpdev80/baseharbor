@@ -23,6 +23,15 @@ func WithDockerEngineSelection(ctx context.Context, selection DockerEngineSelect
 	return context.WithValue(ctx, dockerEngineSelectionKey{}, selection)
 }
 
+// DockerEngineObservation records exactly what the single verified endpoint
+// probe proved: the selected endpoint, its real mode, its daemon identity and
+// how the engine was selected. It never carries a vm-isolation claim: docker
+// info reports no Desktop VM owner, bind-mount/socket protection or effective
+// capacity, and context names, socket paths, host OS and physical RAM are
+// discovery hints only (D1/D2, docs/spec/host-platform-ownership-capacity.md).
+// The vm-isolated classification exists solely as DockerDesktopVMIsolation,
+// verified fail-closed over genuine VM evidence from an adapter that owns
+// that provenance — never fabricated from this probe.
 type DockerEngineObservation struct {
 	Endpoint        string `json:"endpoint"`
 	Context         string `json:"context,omitempty"`
@@ -30,18 +39,13 @@ type DockerEngineObservation struct {
 	DaemonID        string `json:"daemon_id,omitempty"`
 	SelectionOrigin string `json:"selection_origin"`
 	Verified        bool   `json:"verified"`
-	// VMIsolation holds the passing vm-isolation proof for a verified
-	// Desktop VM endpoint. It is nil for a non-Desktop VM; a genuine Desktop
-	// VM that fails its proof fails closed here and never reaches the
-	// provider, so a non-nil proof is a vm-isolated runtime (D1/D2).
-	VMIsolation *DockerDesktopVMIsolation `json:"vm_isolation,omitempty"`
 }
 
 // ResolveDockerEngine resolves once and probes that exact socket. It never
 // probes another engine as a fallback after a failed selection.
 func ResolveDockerEngine(ctx context.Context, command string) (DockerEngineObservation, error) {
 	selection, _ := ctx.Value(dockerEngineSelectionKey{}).(DockerEngineSelection)
-	return resolveDockerEngine(ctx, command, selection, dockerEngineOutput, os.Getenv, os.Getuid(), productionDesktopVMIndicator, productionObserveDockerDesktopVM)
+	return resolveDockerEngine(ctx, command, selection, dockerEngineOutput, os.Getenv, os.Getuid())
 }
 
 func dockerEngineOutput(ctx context.Context, command string, args []string, env []string) ([]byte, error) {
@@ -139,7 +143,7 @@ func hostDefaultEndpoint(uid int) string {
 // An explicit docker-mode, Target endpoint or context, or DOCKER_*
 // variable never takes this branch: it stays on its configured path,
 // probes exactly one engine and fails closed when unreachable.
-func resolveDockerEngine(ctx context.Context, command string, selection DockerEngineSelection, run func(context.Context, string, []string, []string) ([]byte, error), getenv func(string) string, uid int, desktopVMIndicator func([]byte) bool, observeDockerDesktopVM func(info []byte) (DockerDesktopVMState, DockerDesktopVMCapacity, error)) (DockerEngineObservation, error) {
+func resolveDockerEngine(ctx context.Context, command string, selection DockerEngineSelection, run func(context.Context, string, []string, []string) ([]byte, error), getenv func(string) string, uid int) (DockerEngineObservation, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	result := DockerEngineObservation{Mode: "unknown"}
@@ -228,7 +232,6 @@ func resolveDockerEngine(ctx context.Context, command string, selection DockerEn
 	var info struct {
 		ID              string
 		SecurityOptions []string
-		DesktopVM       bool `json:"DesktopVM"`
 	}
 	if json.Unmarshal(output, &info) != nil || strings.TrimSpace(info.ID) == "" {
 		return result, fmt.Errorf("Docker endpoint %s returned no verifiable daemon identity", endpoint)
@@ -254,29 +257,15 @@ func resolveDockerEngine(ctx context.Context, command string, selection DockerEn
 		return result, fmt.Errorf("Docker endpoint %s is %s, but Target requires %s; no engine fallback or automatic migration; explicitly configure docker-mode: rootful only to maintain an existing rootful installation", endpoint, result.Mode, mode)
 	}
 	result.Verified = true
-	// A verified endpoint that runs inside a Docker Desktop VM must prove its
-	// vm-isolation before it counts as an isolated runtime (D1). The single
-	// verified probe is the only evidence: when its Desktop-VM marker is set,
-	// the proof builds its owner, bind-mount, socket and fresh capacity
-	// evidence from that same probe through the injected observation seam,
-	// and any gap fails closed with a typed Unsupported diagnosis and no
-	// fallback to the host daemon. A non-Desktop VM leaves VMIsolation nil
-	// and its caller decides; a genuine Desktop VM without a passing proof is
-	// never adopted as isolated.
-	if desktopVMIndicator != nil && desktopVMIndicator(output) {
-		state, capacity, err := observeDockerDesktopVM(output)
-		if err != nil {
-			return result, hostplatform.NewUnsupported("docker.desktop.vm.isolation",
-				"the selected Docker Desktop endpoint could not be observed: "+err.Error(),
-				"verify the Desktop VM resource collector can observe the selected VM",
-				"collect fresh Desktop VM capacity evidence before retrying")
-		}
-		proof := NewDockerDesktopVMIsolation(state, capacity)
-		if err := proof.VerifyDockerDesktopVMIsolation(result.DaemonID, DockerDesktopVMCapacityRequirement{}); err != nil {
-			return result, err
-		}
-		result.VMIsolation = proof
-	}
+	// The verified probe answers exactly one question: is this the selected,
+	// reachable daemon, and in which real mode does it run? It never
+	// classifies vm-isolation from this JSON. docker info reports no Desktop
+	// VM owner, bind-mount/socket protection or effective capacity, and
+	// inferring isolation from context names, socket paths, host OS or
+	// physical RAM is forbidden (D1/D2,
+	// docs/spec/host-platform-ownership-capacity.md). The vm-isolated
+	// classification exists only as DockerDesktopVMIsolation below, verified
+	// fail-closed over genuine VM evidence — never fabricated here.
 	return result, nil
 }
 
@@ -453,80 +442,19 @@ func mustComposeChildEnvironment(c Compose, environment map[string]string) []str
 // hostplatform.Unsupported diagnosis. There is never a fallback to the host
 // daemon, and no capacity is inferred from context names or physical host RAM.
 //
-// The adapter is cross-platform: all platform evidence is read through an
-// injected filesystem and command runner so its D1/D2 logic is fully
-// deterministic under fixtures and never touches a real Desktop VM.
+// The proof validates the evidence its caller supplies and reads no platform
+// state itself. The engine's docker-info probe cannot supply that evidence —
+// docker info reports no VM owner, bind-mount/socket protection or capacity —
+// so engine resolution never builds a proof from it, and the D1/D2
+// verification logic is fully deterministic under fixtures without ever
+// touching a real Desktop VM.
 const capacityFreshness = 5 * time.Minute
 
-// desktopVMInfoJSON is the Desktop VM evidence the verified docker-info probe
-// carries as part of its JSON. The marker selects the Desktop VM proof path;
-// the remaining fields are the VM's own owner, bind-mount and socket
-// protection and fresh effective capacity, never discovered from context
-// names or physical host RAM.
-type desktopVMInfoJSON struct {
-	ID        string `json:"ID"`
-	DesktopVM bool   `json:"DesktopVM"`
-	VMState   struct {
-		VMOwner            string `json:"VMOwner"`
-		BindMountProtected bool   `json:"BindMountProtected"`
-		SocketProtected    bool   `json:"SocketProtected"`
-	} `json:"VMState"`
-	Capacity struct {
-		MemoryMB  hostplatform.ResourceObservation `json:"MemoryMB"`
-		CPUMillis hostplatform.ResourceObservation `json:"CPUMillis"`
-		DiskMB    hostplatform.ResourceObservation `json:"DiskMB"`
-	} `json:"Capacity"`
-}
-
-// productionDesktopVMIndicator reports whether a verified docker-info probe
-// runs inside a Docker Desktop VM: the daemon marks itself in its info JSON.
-// The injected seam keeps the marker choice out of production code paths and
-// the probe deterministic under fixtures.
-var productionDesktopVMIndicator = func(info []byte) bool {
-	var probe desktopVMInfoJSON
-	if json.Unmarshal(info, &probe) != nil {
-		return false
-	}
-	return probe.DesktopVM
-}
-
-// productionObserveDockerDesktopVM builds the VM proof evidence from the
-// verified docker-info probe. The VM's own JSON carries its owner, bind-mount
-// and socket protection and fresh effective capacity; the proof validates
-// them. Any unparseable evidence fails closed so no fabricated estimate is
-// accepted.
-func productionObserveDockerDesktopVM(info []byte) (DockerDesktopVMState, DockerDesktopVMCapacity, error) {
-	var probe desktopVMInfoJSON
-	if err := json.Unmarshal(info, &probe); err != nil {
-		return DockerDesktopVMState{}, DockerDesktopVMCapacity{}, err
-	}
-	if probe.Capacity.MemoryMB.Source == "" || probe.Capacity.CPUMillis.Source == "" || probe.Capacity.DiskMB.Source == "" {
-		return DockerDesktopVMState{}, DockerDesktopVMCapacity{}, errMissingCapacitySource
-	}
-	state := DockerDesktopVMState{
-		EndpointID:         strings.TrimSpace(probe.ID),
-		VMOwner:            strings.TrimSpace(probe.VMState.VMOwner),
-		IsDesktopVM:        true,
-		BindMountProtected: probe.VMState.BindMountProtected,
-		SocketProtected:    probe.VMState.SocketProtected,
-	}
-	capacity := DockerDesktopVMCapacity{
-		MemoryMB:  probe.Capacity.MemoryMB,
-		CPUMillis: probe.Capacity.CPUMillis,
-		DiskMB:    probe.Capacity.DiskMB,
-	}
-	return state, capacity, nil
-}
-
-// errMissingCapacitySource signals capacity evidence without a collector
-// source, so the caller fails closed instead of accepting a fabricated
-// estimate.
-var errMissingCapacitySource = errors.New("Desktop VM capacity evidence has no collector source")
-
-// DockerDesktopVMState is the Desktop VM evidence the endpoint probe supplied.
-// It is populated from a single verified docker info probe plus the VM's own
-// bind-mount and socket protection, never from a fallback or from context
-// names. The fields are exported inputs so callers (and fixture tests) can
+// DockerDesktopVMState is the Desktop VM evidence an adapter's verified
+// endpoint observation supplies: the endpoint identity plus the VM's own
+// owner and bind-mount and socket protection. It is never populated from a
+// fallback, from context names or from what the docker-info probe alone
+// reports. The fields are exported inputs so callers (and fixture tests) can
 // describe a verified endpoint without a builder.
 type DockerDesktopVMState struct {
 	// EndpointID is the daemon identity of the verified endpoint. It is the
@@ -535,8 +463,8 @@ type DockerDesktopVMState struct {
 	// VMOwner is the verified Desktop VM owner claim the endpoint carries.
 	// Empty means unknown ownership.
 	VMOwner string
-	// IsDesktopVM reports whether the probe identified a Docker Desktop VM.
-	// A stopped, missing or non-Desktop VM is false.
+	// IsDesktopVM reports whether the endpoint evidence identified a Docker
+	// Desktop VM. A stopped, missing or non-Desktop VM is false.
 	IsDesktopVM bool
 	// BindMountProtected reports whether host bind-mounts are confined to the
 	// VM storage and cannot reach arbitrary host paths.

@@ -192,3 +192,15 @@ func TestVerifyDockerDesktopVMIsolationRejectsExposedSocket(t *testing.T) {
 		hostplatformtest.CheckUnsupported(t, err)
 	}
 }
+
+// TestVerifyDockerDesktopVMIsolationNilReceiverStaysTyped verifies the
+// nil-receiver guard: a missing proof fails closed with a typed Unsupported
+// diagnosis instead of panicking.
+func TestVerifyDockerDesktopVMIsolationNilReceiverStaysTyped(t *testing.T) {
+	var proof *DockerDesktopVMIsolation
+	err := proof.VerifyDockerDesktopVMIsolation("anything", DockerDesktopVMCapacityRequirement{})
+	if err == nil {
+		t.Fatal("expected a typed diagnosis for a nil proof")
+	}
+	hostplatformtest.CheckUnsupported(t, err)
+}
