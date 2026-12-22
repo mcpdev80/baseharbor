@@ -56,13 +56,6 @@
       ]
     },
     {
-      "path": "internal/runtime/dockerdesktopvm_discovery.go",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
       "path": "internal/runtime/repository_volume_inventory.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",

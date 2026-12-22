@@ -1833,8 +1833,7 @@
       "id": "source.internal_runtime_dockerdesktopvm_discovery_go",
       "path": "internal/runtime/dockerdesktopvm_discovery.go",
       "surfaces": [
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.docker.lifecycle"
       ]
     },
     {
