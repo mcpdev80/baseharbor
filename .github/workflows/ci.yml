@@ -914,6 +914,7 @@ jobs:
           (cd "$STAGING/wslcheck" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go build -o "$STAGING/wslcheck.tmp" . ) 2>&1 | sed 's/^/[wslcheck] /' >&2
           rm -rf "$STAGING/wslcheck"
           mv "$STAGING/wslcheck.tmp" "$STAGING/wslcheck"
+          chmod +x "$STAGING/wslcheck"
           # Register the distro from the rootfs tar. --version 2 forces WSL2.
           # Package the rootfs into RUNNER_TEMP so the archive is never inside
           # the tree it archives (native tar refuses to add itself).
