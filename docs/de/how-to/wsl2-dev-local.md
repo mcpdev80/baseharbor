@@ -89,151 +89,141 @@ baha system version
 BaseHarbor erkennt WSL2-Umgebungen automatisch. Um die Erkennung zu überprüfen:
 
 ```bash
-# Überprüfen, ob WSL2 erkannt wird
+# Check that WSL2 is detected
 cat /proc/version | grep -i wsl
 
-# Systemd überprüfen (falls aktiviert)
+# Check systemd (if enabled)
 ls /run/systemd/system
 
-# Docker-Verfügbarkeit überprüfen
+# Check Docker availability
 docker info
+
+# Or check Podman
+podman info
 ```
 
-## Anwendung ausführen
+## Eine Dev Local-Anwendung ausführen
 
-### 1. Ein Dev-Local-Verzeichnis erstellen
-
-Erstellen Sie ein Verzeichnis für Ihre Anwendung:
+### Eine neue Anwendung erstellen
 
 ```bash
-mkdir -p ~/dev/my-app
-cd ~/dev/my-app
+mkdir -p ~/src/examples
+baha app setup new myapp --directory ~/src/examples --stack go --http
+cd ~/src/examples/myapp
 ```
 
-### 2. Eine Anwendung konfigurieren
-
-Erstellen Sie eine `baseharbor.yaml`:
-
-```yaml
-apiVersion: baseharbor/v1
-kind: Application
-metadata:
-  name: my-app
-spec:
-  services:
-    - name: web
-      image: nginx:alpine
-      ports:
-        - "8080:80"
-```
-
-### 3. Anwendung bereitstellen
+### Planen und bereitstellen
 
 ```bash
-baha app apply -f baseharbor.yaml
-```
-
-BaseHarbor erkennt automatisch, dass es in WSL2 läuft, und nutzt die lokale Container-Runtime.
-
-### 4. Anwendung überprüfen
-
-```bash
+baha app plan
+baha app up -e dev
 baha app status
-curl http://localhost:8080
 ```
 
-### 5. Anwendung entfernen
+### Auf die Anwendung zugreifen
 
 ```bash
-baha app destroy my-app
+url="$(baha app open --print)"
+curl -sS "${url%/}/healthz"
 ```
 
-Dies entfernt nur die Ressourcen dieser Anwendung, ohne andere Container oder Daten zu beeinflussen.
+## Windows-Laufwerk-Mountpoints
 
-## WSL2-Erkennung
+Dateien auf Windows-Laufwerken sind in WSL2 unter `/mnt/` verfügbar:
 
-BaseHarbor erkennt WSL2 automatisch durch:
+- `C:`-Laufwerk → `/mnt/c/`
+- `D:`-Laufwerk → `/mnt/d/`
 
-- `/proc/version` enthält "microsoft" oder "WSL2"
-- Vorhandensein von `/usr/lib/wsl`
-- Vorhandensein von `WSL_INTEROP` oder `WSL_DISTRO_NAME`
+BaseHarbor erkennt diese Mountpoints automatisch. Sie können Ihre Projektdateien unter Windows ablegen und von WSL2 darauf zugreifen:
 
-Die Erkennung erfolgt beim Start jeder BaseHarbor-Operation und wählt automatisch die passende Runtime-Konfiguration.
+```bash
+# From WSL2
+cd /mnt/c/Users/YourName/projects/myapp
+baha app up
+```
+
+**Hinweis:** Für bessere Leistung sollten Projektdateien im WSL2-Dateisystem (z. B. `~/projects/`) und nicht auf Windows-Mounts gespeichert werden.
 
 ## Kapazitätsüberwachung
 
-In WSL2 können die verfügbaren Ressourcen begrenzt sein. BaseHarbor überwacht:
-
-- Verfügbaren Speicher (RAM)
-- Verfügbaren Speicherplatz
-- CPU-Kapazität
-
-Wenn die Kapazität nicht ausreicht, warnt BaseHarbor und verweigert die Bereitstellung unter Umständen.
-
-## Fehlerbehebung
-
-### "Docker ist nicht erreichbar"
-
-Überprüfen Sie, ob der Docker-Dienst läuft:
+BaseHarbor überwacht die WSL2-Ressourcenkapazität:
 
 ```bash
-sudo systemctl status docker
+# Check available resources
+baha system capacity
 ```
 
-Starten Sie ihn bei Bedarf:
+WSL2 hat konfigurierbare Ressourcen-Limits. Um anzupassen:
 
-```bash
-sudo systemctl start docker
-```
-
-### "Permission denied" beim Docker-Zugriff
-
-Fügen Sie Ihren Benutzer zur Docker-Gruppe hinzu:
-
-```bash
-sudo usermod -aG docker $USER
-newgrp docker
-```
-
-### WSL2-Speichergrenzen anpassen
-
-WSL2 gibt standardmäßig nur 50% des Systemspeichers frei. Sie können dies in der `.wslconfig` anpassen, die Sie unter `%USERPROFILE%\.wslconfig` erstellen:
+Erstellen Sie `%USERPROFILE%\.wslconfig` unter Windows:
 
 ```ini
 [wsl2]
-memory=8GB
-processors=4
+memory=4GB
+processors=2
 ```
 
-Danach führen Sie in PowerShell aus:
+Starten Sie WSL2 dann neu:
 
 ```powershell
 wsl --shutdown
 ```
 
-### Datei-Zugriff von Windows-Laufwerken
+## Fehlerbehebung
 
-Wenn Sie auf Dateien auf Windows-Laufwerken zugreifen müssen, sind diese in WSL2 unter `/mnt/` verfügbar:
+### WSL2 wird nicht erkannt
 
-- Windows-Laufwerk `C:` ist unter `/mnt/c/` gemountet
-- Windows-Laufwerk `D:` ist unter `/mnt/d/` gemountet
-
-Beispiel:
+Wenn BaseHarbor WSL2 nicht erkennt:
 
 ```bash
-# Von WSL2 aus
-cd /mnt/c/Users/YourName/projects/myapp
-baha app up
+# Verify WSL2 kernel
+cat /proc/version
+
+# Should contain "microsoft-standard-WSL2" or "wsl2"
 ```
 
-**Hinweis:** Für bessere Leistung sollten Projektdateien im WSL2-Dateisystem (z. B. `~/projects/`) und nicht auf Windows-Laufwerken gespeichert werden.
+### Systemd läuft nicht
+
+Wenn Systemd nicht läuft:
+
+```bash
+# Check if systemd is enabled
+ls /run/systemd/system
+
+# If missing, enable in /etc/wsl.conf and restart WSL2
+```
+
+### Docker nicht verfügbar
+
+Wenn Docker nicht erkannt wird:
+
+```bash
+# Check Docker socket
+ls -la /var/run/docker.sock
+
+# Check DOCKER_HOST environment variable
+echo $DOCKER_HOST
+
+# For Docker Desktop integration, verify Windows Docker Desktop is running
+```
+
+### Zugriff verweigert
+
+Wenn Sie Berechtigungsfehler mit Docker erhalten:
+
+```bash
+# Add user to docker group
+sudo usermod -aG docker $USER
+
+# Log out and back in, or restart WSL2
+```
 
 ## Einschränkungen
 
-- **Kein Windows-Interop**: BaseHarbor führt nur Linux-Anwendungen in WSL2 aus, nicht Windows-Anwendungen direkt
-- **Netzwerk-Limits**: WSL2 hat andere Netzwerk-Eigenschaften als natives Linux;某些 Netzwerkfunktionen können eingeschränkt sein
-- **Performance**: Datei-I/O auf Windows-Laufwerken (`/mnt/c/`) ist langsamer als im nativen WSL2-Dateisystem
-- **Speicher-Limits**: WSL2 gibt standardmäßig nur 50% des Systemspeichers frei; dies kann in `%USERPROFILE%\.wslconfig` angepasst werden
+- **Performance:** Datei-I/O auf Windows-Mounts (`/mnt/c/`) ist langsamer als im nativen WSL2-Dateisystem
+- **Netzwerk:** WSL2 verwendet NAT-Netzwerk; Port-Weiterleitung kann für externen Zugriff erforderlich sein
+- **Systemd:** Einige Funktionen erfordern Systemd, das in neueren WSL2-Versionen explizit aktiviert werden muss
+- **Speicher:** WSL2 hat standardmäßige Speicher-Limits; passen Sie `.wslconfig` für speicherintensive Anwendungen an
 
 ## Nächste Schritte
 
