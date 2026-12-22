@@ -929,7 +929,7 @@ jobs:
           echo "Distro imported successfully" >&2
           # Fail-loud genuine-WSL2 kernel + architecture proof before any test.
           echo "Running /wslcheck inside guest" >&2
-          WSL_VERSION="$(wsl.exe -d "$DISTRO" --exec /wslcheck 2>&1)"
+          WSL_VERSION="$(wsl.exe -d "$DISTRO" /wslcheck 2>&1)"
           echo "$WSL_VERSION" >&2
           # Run the WSL2 journey test binaries inside the genuine guest. They
           # exercise detection, the scoped profile import and the first
