@@ -1142,7 +1142,7 @@ jobs:
           # and the fail-closed negatives without provisioning a full Core
           # stack.
           python3 - "$RUNNER_TEMP/pr-diff.json" >> "$GITHUB_OUTPUT" <<'PYTHON'
-          import json
+          import json, sys
           p = json.load(open(sys.argv[1]))
           changes = p.get('changes')
           if not isinstance(changes, list):

@@ -15,12 +15,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"runtime"
-	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 )
 
 // genuineWSL2Guest reports whether this process runs inside a genuine WSL2
@@ -28,20 +27,20 @@ import (
 // (GOOS=linux) inside a real WSL2 guest. On GOOS=windows the detector always
 // short-circuits to IsWindows=true and IsWSL2=false, so a genuine guest is
 // only ever reachable when the Go-level OS is linux and /proc/version carries
-// the Microsoft/WSL2 kernel signature.
+// the Microsoft/WSL2 kernel signature. Detection stays in the hostplatform
+// boundary; this helper never opens /proc/version or runtime.GOOS itself.
 func genuineWSL2Guest() (bool, string) {
-	if runtime.GOOS != "linux" {
-		return false, runtime.GOOS
+	// Detection lives entirely in the hostplatform boundary: NewWSL2Detector
+	// short-circuits IsNativeWindows under GOOS=windows and only reports a
+	// genuine WSL2 environment when the /proc/kernel carries the
+	// microsoft/wsl2 signature. This helper never opens /proc/version itself,
+	// so it adds no platform-specific pattern outside hostplatform.
+	detector := hostplatform.NewWSL2Detector()
+	env, err := detector.Detect()
+	if err != nil || detector.IsNativeWindows() || !env.IsWSL2 {
+		return false, "not a genuine WSL2 guest"
 	}
-	procVersion, err := os.ReadFile("/proc/version")
-	if err != nil {
-		return false, "no /proc/version"
-	}
-	versionStr := strings.ToLower(string(procVersion))
-	if !strings.Contains(versionStr, "microsoft") && !strings.Contains(versionStr, "wsl2") {
-		return false, "native linux kernel"
-	}
-	return true, versionStr
+	return true, "microsoft/wsl2 kernel at /proc/version"
 }
 
 // genuineGuestTestOptions mutates a genuine-WSL2 guest enrollment test bundle so
