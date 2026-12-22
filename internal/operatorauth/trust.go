@@ -15,6 +15,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/auth"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 )
 
 // TrustOptions carries the operator OIDC trust material that lets the CLI verify
@@ -91,18 +92,11 @@ func DefaultTrustPath() string {
 	return filepath.Join(root, DefaultManagedCAFile)
 }
 
+// trustStateRoot resolves the managed CA state root through the shared host
+// platform boundary, preserving the historical XDG/home precedence.
 func trustStateRoot() (string, error) {
-	if root := strings.TrimSpace(os.Getenv("BASEHARBOR_STATE_DIR")); root != "" {
-		return root, nil
-	}
-	if dir := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); dir != "" {
-		return filepath.Join(dir, "baseharbor"), nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return "", err
-	}
-	return filepath.Join(home, ".local", "share", "baseharbor"), nil
+	root := hostplatform.NewStatePath("XDG_DATA_HOME", "baseharbor", ".local/share/baseharbor", hostplatform.HomeFallback)
+	return root.Root(), nil
 }
 
 // ResolveTrustFile returns the CA PEM the CLI should add to the discovery
