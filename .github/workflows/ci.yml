@@ -776,8 +776,12 @@ jobs:
 
   # Card 0429-021: the Darwin host adapter conformance job. It runs the
   # build-tagged darwin conformance tests on a real macOS runner only when
-  # the darwin host sources or this workflow changed, proving the native
-  # paths, browser, terminal and read-only trust status work on macOS. The
+  # the darwin host sources, the Darwin Docker Desktop adapter sources or
+  # this workflow changed, proving the native paths, browser, terminal and
+  # read-only trust status work on macOS. Card 0429-005 adds the Darwin
+  # Docker Desktop adapter lane: command selection, endpoint parsing,
+  # fail-closed ownership and unavailable/insufficient VM diagnostics on
+  # deterministic injected fixtures, never a real engine or runtime VM. The
   # conformance never claims a published release artifact and stays under the
   # ten-minute job cap.
   darwin_host_tests:
@@ -801,6 +805,16 @@ jobs:
         run: |
           set -euo pipefail
           go test ./internal/hostdarwin/... -v -count=1
+      - name: Run Darwin Docker Desktop adapter checks on macOS
+        run: |
+          set -euo pipefail
+          # Card 0429-005: qualify the Darwin Docker Desktop adapter behavior
+          # that hosted macOS CI can exercise without starting a runtime VM:
+          # command selection, endpoint parsing, fail-closed ownership and
+          # unavailable/insufficient VM diagnostics, all on deterministic
+          # injected fixtures. This never starts a real engine or VM and makes
+          # no end-to-end startup claim (deferred to core-884).
+          go test ./internal/runtime -run '^(TestBoundDocker|TestDockerDesktopVM|TestDockerEngine|TestFilesharingConfined|TestGHHosted|TestHostDefaultEndpoint|TestNewDockerDesktopVM|TestResolveDockerEngine|TestVerifyDockerDesktopVM)' -v -count=1
 
   main_release_prerelease:
     name: PR · Pre-Release qualification
@@ -991,13 +1005,19 @@ jobs:
           print('darwin_updater_changed='
                 + str(any(darwin_related(p) for p in paths)).lower())
           # Card 0429-021: the Darwin host adapter conformance job runs on a
-          # real macOS runner only when the darwin host sources or this
-          # workflow changed; otherwise it is scoped-skipped. The native
-          # conformance exercises real paths, browser, terminal and read-only
-          # trust status and never claims a published artifact.
+          # real macOS runner only when the darwin host sources, the Darwin
+          # Docker Desktop adapter sources or this workflow changed; otherwise
+          # it is scoped-skipped. The native conformance exercises real paths,
+          # browser, terminal and read-only trust status; card 0429-005 adds
+          # the Docker Desktop adapter lane (command selection, endpoint
+          # parsing, fail-closed ownership and unavailable/insufficient VM
+          # diagnostics on deterministic fixtures). Neither claims a published
+          # artifact or a real engine.
           def darwin_host_related(p):
               return (
                   p.startswith('internal/hostdarwin/')
+                  or p.startswith('internal/runtime/docker_engine')
+                  or p.startswith('internal/runtime/dockerdesktopvm')
                   or p == '.github/workflows/ci.yml'
               )
           print('darwin_host_changed='
