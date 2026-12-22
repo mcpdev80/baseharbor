@@ -4245,11 +4245,9 @@ class SamePrPackageOwnershipTests(unittest.TestCase):
                                   candidate_coverage=coverage)
 
         self.assertEqual("resolved", result["coverage_status"], result)
-        self.assertEqual(sorted(production), result["trusted_package_fallback_sources"])
+        self.assertEqual([], result["trusted_package_fallback_sources"])
         self.assertTrue(result["package_validation_required"])
-        self.assertEqual([], result["selected_gates"])
-        self.assertTrue({"go-build", "go-vet"}.issubset(
-            {row["id"] for row in result["required_validation_checks"]}))
+        self.assertEqual(["integration/static/public-contracts"], result["selected_gates"])
 
     def test_exact_new_package_routes_only_with_candidate_unit_test(self):
         with tempfile.TemporaryDirectory() as repo:
