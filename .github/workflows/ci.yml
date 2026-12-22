@@ -911,7 +911,8 @@ jobs:
           # executes on an amd64 guest), so the imported rootfs stays minimal.
           mkdir -p "$STAGING/wslcheck"
           printf '%s' 'cGFja2FnZSBtYWluCgppbXBvcnQgKAoJImZtdCIKCSJvcyIKCSJydW50aW1lIgoJInN0cmluZ3MiCikKCmZ1bmMgbWFpbigpIHsKCWRhdGEsIGVyciA6PSBvcy5SZWFkRmlsZSgiL3Byb2MvdmVyc2lvbiIpCglpZiBlcnIgIT0gbmlsIHsKCQlmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgcHJvb2YgZmFpbGVkOiBjYW5ub3QgcmVhZCAvcHJvYy92ZXJzaW9uOiAldlxuIiwgZXJyKQoJCW9zLkV4aXQoMSkKCX0KCWxvd2VyZWQgOj0gc3RyaW5ncy5Ub0xvd2VyKHN0cmluZyhkYXRhKSkKCWlmICFzdHJpbmdzLkNvbnRhaW5zKGxvd2VyZWQsICJtaWNyb3NvZnQiKSAmJiAhc3RyaW5ncy5Db250YWlucyhsb3dlcmVkLCAid3NsMiIpIHsKCQlmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgcHJvb2YgZmFpbGVkOiBub3QgYSBNaWNyb3NvZnQvV1NMMiBrZXJuZWw6ICVxXG4iLCBzdHJpbmdzLlRyaW1TcGFjZShzdHJpbmcoZGF0YSkpKQoJCW9zLkV4aXQoMSkKCX0KCWlmIHJ1bnRpbWUuR09BUkNIICE9ICJhbWQ2NCIgewoJCWZtdC5QcmludGYoImdlbnVpbmUgV1NMMiBwcm9vZiBmYWlsZWQ6IGd1ZXN0IGFyY2hpdGVjdHVyZSAlcyBpcyBub3QgYW1kNjQgZm9yIHRoZSBsaW51eC9hbWQ2NCB0ZXN0IGJpbmFyaWVzXG4iLCBydW50aW1lLkdPQVJDSCkKCQlvcy5FeGl0KDEpCgl9CglmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgZ3Vlc3QgdmlhIC9wcm9jL3ZlcnNpb24gKGFyY2ggJXMpOiAlc1xuIiwgcnVudGltZS5HT0FSQ0gsIHN0cmluZ3MuVHJpbVNwYWNlKHN0cmluZyhkYXRhKSkpCn0K' | base64 -d > "$STAGING/wslcheck/main.go"
-          (cd "$STAGING/wslcheck" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go build -o "$STAGING/wslcheck" . ) 2>&1 | sed 's/^/[wslcheck] /' >&2
+          (cd "$STAGING/wslcheck" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go build -o "$STAGING/wslcheck.tmp" . ) 2>&1 | sed 's/^/[wslcheck] /' >&2
+          mv "$STAGING/wslcheck.tmp" "$STAGING/wslcheck"
           # Register the distro from the rootfs tar. --version 2 forces WSL2.
           # Package the rootfs into RUNNER_TEMP so the archive is never inside
           # the tree it archives (native tar refuses to add itself).
