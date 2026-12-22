@@ -23,7 +23,7 @@ Dies installiert WSL2 und standardmäßig Ubuntu. Um eine bestimmte Distribution
 
 ```powershell
 wsl --list --online
-wsl --install -d <Distributionsname>
+wsl --install -d <DistributionName>
 ```
 
 ### 2. Systemd aktivieren (empfohlen)
@@ -215,21 +215,24 @@ wsl --shutdown
 
 Wenn Sie auf Dateien auf Windows-Laufwerken zugreifen müssen, sind diese in WSL2 unter `/mnt/` verfügbar:
 
-- Windows-Laufwerk C: ist unter `/mnt/c/` gemountet
-- Windows-Laufwerk D: ist unter `/mnt/d/` gemountet
+- Windows-Laufwerk `C:` ist unter `/mnt/c/` gemountet
+- Windows-Laufwerk `D:` ist unter `/mnt/d/` gemountet
 
 Beispiel:
 
 ```bash
-# Von Windows-Projekten in WSL2 darauf zugreifen
-cd /mnt/c/Users/$USER/projects/
+# Von WSL2 aus
+cd /mnt/c/Users/YourName/projects/myapp
+baha app up
 ```
+
+**Hinweis:** Für bessere Leistung sollten Projektdateien im WSL2-Dateisystem (z. B. `~/projects/`) und nicht auf Windows-Laufwerken gespeichert werden.
 
 ## Einschränkungen
 
 - **Kein Windows-Interop**: BaseHarbor führt nur Linux-Anwendungen in WSL2 aus, nicht Windows-Anwendungen direkt
 - **Netzwerk-Limits**: WSL2 hat andere Netzwerk-Eigenschaften als natives Linux;某些 Netzwerkfunktionen können eingeschränkt sein
-- **Performance**: Datei-I/O über Windows-Dateisysteme (`/mnt/c/`, `/mnt/d/`) kann langsamer sein als auf nativem Linux
+- **Performance**: Datei-I/O auf Windows-Laufwerken (`/mnt/c/`) ist langsamer als im nativen WSL2-Dateisystem
 - **Speicher-Limits**: WSL2 gibt standardmäßig nur 50% des Systemspeichers frei; dies kann in `%USERPROFILE%\.wslconfig` angepasst werden
 
 ## Weitere Informationen
