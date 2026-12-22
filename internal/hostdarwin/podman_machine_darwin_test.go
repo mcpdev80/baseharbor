@@ -1,6 +1,6 @@
 //go:build darwin
 
-package podman
+package darwin_test
 
 import (
 	"errors"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 	"github.com/mcpdev80/baseharbor/internal/hostplatform/hostplatformtest"
+	"github.com/mcpdev80/baseharbor/internal/providers/runtime/podman"
 )
 
 // darwinFixtureOwner is the verified local user of the Darwin conformance
@@ -20,15 +21,15 @@ const darwinFixtureOwner = "darwin-user"
 // engine reports, and a real observation fills the remaining fields from the
 // selected engine. An empty identity means the engine could not attribute a
 // machine, which the real validation must reject.
-func darwinMachineFixture(observed hostplatform.PlatformIdentity) *MachineState {
+func darwinMachineFixture(observed hostplatform.PlatformIdentity) *podman.MachineState {
 	id := ""
 	if observed != nil {
 		id = strings.TrimSpace(observed.PlatformID())
 	}
 	if id == "" {
-		return &MachineState{}
+		return &podman.MachineState{}
 	}
-	return &MachineState{
+	return &podman.MachineState{
 		Name:     id,
 		Running:  true,
 		Owner:    darwinFixtureOwner,
@@ -40,12 +41,12 @@ func darwinMachineFixture(observed hostplatform.PlatformIdentity) *MachineState 
 // darwinMachineBinding derives the expected binding from the conformance
 // identity the same way a selected Target binding would: the empty identity
 // is the missing binding the real validation must reject.
-func darwinMachineBinding(expectedID string) MachineEndpointBinding {
+func darwinMachineBinding(expectedID string) podman.MachineEndpointBinding {
 	id := strings.TrimSpace(expectedID)
 	if id == "" {
-		return MachineEndpointBinding{}
+		return podman.MachineEndpointBinding{}
 	}
-	return MachineEndpointBinding{
+	return podman.MachineEndpointBinding{
 		MachineName: id,
 		Owner:       darwinFixtureOwner,
 		Endpoint:    "machine://" + id,
@@ -55,13 +56,13 @@ func darwinMachineBinding(expectedID string) MachineEndpointBinding {
 
 // TestDarwinMachineOwnership exercises the shared endpoint ownership contract
 // against the real Podman machine endpoint check: the conformance identities
-// are validated by ValidateMachineEndpoint, the acceptance point wired into
+// are validated by podman.ValidateMachineEndpoint, the acceptance point wired into
 // the provider authority path. A verified machine is accepted and used; an
 // unknown, missing or mismatched machine binding fails with typed
 // *hostplatform.Unsupported diagnostics instead of a privileged fallback.
 func TestDarwinMachineOwnership(t *testing.T) {
 	hostplatformtest.CheckEndpointOwnership(t, func(observed hostplatform.PlatformIdentity, expectedID string, useEndpoint, _ func()) error {
-		if err := ValidateMachineEndpoint(darwinMachineFixture(observed), darwinMachineBinding(expectedID)); err != nil {
+		if err := podman.ValidateMachineEndpoint(darwinMachineFixture(observed), darwinMachineBinding(expectedID)); err != nil {
 			return err
 		}
 		useEndpoint()
@@ -74,8 +75,8 @@ func TestDarwinMachineOwnership(t *testing.T) {
 // machines, ownership mismatches, missing or divergent endpoints and sockets,
 // and unsafe rootful/shared machines.
 func TestDarwinMachineEndpointValidation(t *testing.T) {
-	darwinState := func() *MachineState {
-		return &MachineState{
+	darwinState := func() *podman.MachineState {
+		return &podman.MachineState{
 			Name:     "darwin-vm-01",
 			Running:  true,
 			Owner:    darwinFixtureOwner,
@@ -83,8 +84,8 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 			Socket:   "/run/user/501/podman/machine/darwin-vm-01/api.sock",
 		}
 	}
-	darwinBinding := func() MachineEndpointBinding {
-		return MachineEndpointBinding{
+	darwinBinding := func() podman.MachineEndpointBinding {
+		return podman.MachineEndpointBinding{
 			MachineName: "darwin-vm-01",
 			Owner:       darwinFixtureOwner,
 			Endpoint:    "machine://darwin-vm-01",
@@ -93,8 +94,8 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 	}
 	tests := []struct {
 		name        string
-		state       *MachineState
-		binding     MachineEndpointBinding
+		state       *podman.MachineState
+		binding     podman.MachineEndpointBinding
 		wantErr     bool
 		errContains string
 	}{
@@ -105,7 +106,7 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 		},
 		{
 			name: "stopped machine on darwin",
-			state: func() *MachineState {
+			state: func() *podman.MachineState {
 				s := darwinState()
 				s.Running = false
 				return s
@@ -116,7 +117,7 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 		},
 		{
 			name: "ownership mismatch",
-			state: func() *MachineState {
+			state: func() *podman.MachineState {
 				s := darwinState()
 				s.Owner = "other-user"
 				return s
@@ -127,7 +128,7 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 		},
 		{
 			name: "unknown ownership on darwin",
-			state: func() *MachineState {
+			state: func() *podman.MachineState {
 				s := darwinState()
 				s.Owner = ""
 				return s
@@ -138,7 +139,7 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 		},
 		{
 			name: "missing endpoint on darwin",
-			state: func() *MachineState {
+			state: func() *podman.MachineState {
 				s := darwinState()
 				s.Endpoint = ""
 				return s
@@ -149,7 +150,7 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 		},
 		{
 			name: "divergent endpoint on darwin",
-			state: func() *MachineState {
+			state: func() *podman.MachineState {
 				s := darwinState()
 				s.Endpoint = "machine://other-vm"
 				return s
@@ -160,7 +161,7 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 		},
 		{
 			name: "missing socket on darwin",
-			state: func() *MachineState {
+			state: func() *podman.MachineState {
 				s := darwinState()
 				s.Socket = ""
 				return s
@@ -171,7 +172,7 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 		},
 		{
 			name: "divergent socket on darwin",
-			state: func() *MachineState {
+			state: func() *podman.MachineState {
 				s := darwinState()
 				s.Socket = "/run/user/501/podman/machine/other-vm/api.sock"
 				return s
@@ -182,7 +183,7 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 		},
 		{
 			name: "rootful machine on darwin is rejected",
-			state: func() *MachineState {
+			state: func() *podman.MachineState {
 				s := darwinState()
 				s.Rootful = true
 				return s
@@ -193,7 +194,7 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 		},
 		{
 			name: "shared machine on darwin is rejected",
-			state: func() *MachineState {
+			state: func() *podman.MachineState {
 				s := darwinState()
 				s.Shared = true
 				return s
@@ -206,15 +207,15 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateMachineEndpoint(tt.state, tt.binding)
+			err := podman.ValidateMachineEndpoint(tt.state, tt.binding)
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("ValidateMachineEndpoint() error = %v, wantErr %v", err, tt.wantErr)
+				t.Fatalf("podman.ValidateMachineEndpoint() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if !tt.wantErr {
 				return
 			}
 			if !strings.Contains(err.Error(), tt.errContains) {
-				t.Errorf("ValidateMachineEndpoint() error = %v, should contain %v", err, tt.errContains)
+				t.Errorf("podman.ValidateMachineEndpoint() error = %v, should contain %v", err, tt.errContains)
 			}
 		})
 	}
@@ -223,8 +224,8 @@ func TestDarwinMachineEndpointValidation(t *testing.T) {
 // TestDarwinUnsupportedError verifies that every Darwin machine endpoint
 // rejection is the typed machine endpoint diagnosis with actionable guidance.
 func TestDarwinUnsupportedError(t *testing.T) {
-	full := func() *MachineState {
-		return &MachineState{
+	full := func() *podman.MachineState {
+		return &podman.MachineState{
 			Name:     "darwin-vm-01",
 			Running:  true,
 			Owner:    darwinFixtureOwner,
@@ -238,14 +239,14 @@ func TestDarwinUnsupportedError(t *testing.T) {
 	rootful.Rootful = true
 	shared := full()
 	shared.Shared = true
-	binding := MachineEndpointBinding{
+	binding := podman.MachineEndpointBinding{
 		MachineName: "darwin-vm-01",
 		Owner:       darwinFixtureOwner,
 		Endpoint:    "machine://darwin-vm-01",
 		Socket:      "/run/user/501/podman/machine/darwin-vm-01/api.sock",
 	}
-	for _, state := range []*MachineState{stopped, rootful, shared} {
-		err := ValidateMachineEndpoint(state, binding)
+	for _, state := range []*podman.MachineState{stopped, rootful, shared} {
+		err := podman.ValidateMachineEndpoint(state, binding)
 		if err == nil {
 			t.Fatal("darwin machine rejection: expected an error, got nil")
 		}

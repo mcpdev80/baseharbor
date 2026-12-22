@@ -3414,8 +3414,7 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     ci_routed = {
                         reason.rsplit(': ', 1)[0]
                         for reason in result['reasons']
-                        if reason.endswith((': ci-executor', ': ci-planner',
-                                            ': ci-workflow'))
+                        if reason.endswith((': ci-executor', ': ci-planner'))
                     }
                     if attachment_sources or unified_cli_patch or remote_attachment_patch:
                         ci_routed.add('scripts/pr-go-unit-shard.py')
