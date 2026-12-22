@@ -662,6 +662,10 @@ jobs:
   # PASS, and the PR finalizer requires a matching lane result. Real runtime
   # lanes (Linux containers, genuine WSL2, Mac runtime lifecycle) keep their
   # separate trusted execution and are not claimed by this conformance class.
+  # Card 0429-020: the genuine WSL2 journey is proven by a scoped native job on
+  # a real Windows/WSL2 runner (windows-2025 with a genuine imported guest).
+  # GitHub-hosted ubuntu-latest has no WSL2 guest, so the provenance is never
+  # run in the release-source precheck; this lane is not a conformance lane.
   pr_platform_conformance:
     name: PR · Platform conformance
     needs: pr_plan
@@ -816,6 +820,109 @@ jobs:
           # no end-to-end startup claim (deferred to core-884).
           go test ./internal/runtime -run '^(TestBoundDocker|TestDockerDesktopVM|TestDockerEngine|TestFilesharingConfined|TestGHHosted|TestHostDefaultEndpoint|TestNewDockerDesktopVM|TestResolveDockerEngine|TestVerifyDockerDesktopVM)' -v -count=1
 
+  # Card 0429-020: the scoped genuine WSL2 remote journey. It runs on a
+  # real GitHub-hosted windows-2025 runner only when the WSL2 Dev Remote
+  # journey sources or this workflow changed; otherwise it is scoped-skipped
+  # and never burns the Windows runner for unrelated PRs. The provenance is
+  # reproducible on hosted runners: the job starts a genuine WSL2 guest from
+  # a small imported rootfs (no reboot, no Enable-WindowsOptionalFeature),
+  # builds the WSL2 journey test binaries as static linux/amd64 (CGO_ENABLED=0
+  # GOOS=linux GOARCH=amd64) and runs them inside wsl.exe. On a genuine
+  # WSL2 guest the detection, the scoped profile import and its first
+  # authorized mTLS request against a prepared TLS/mTLS target PASS, and the
+  # fail-closed negatives hold. A genuine guest that cannot prove a
+  # Microsoft/WSL2 kernel at /proc/version FAILS loud (never a silent exit 0);
+  # a genuine assertion that would only SKIP on this runner is rejected hard,
+  # because a real guest must PASS, not SKIP, this provenance.
+  wsl2_genuine_tests:
+    name: PR · Genuine WSL2 remote journey
+    needs: pr_plan
+    # The genuine-WSL2 job is a real Windows/WSL2 runner only (GitHub-hosted
+    # windows-2025). A genuine WSL2 guest is started from an imported rootfs
+    # inside the job. Selection is scoped to the WSL2 journey sources, so the
+    # Windows runner is never burned for unrelated PRs (see the finalizer).
+    # It is never a silent exit-0 success.
+    if: github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false && needs.pr_plan.outputs.wsl_genuine_changed == 'true'
+    runs-on: windows-2025
+    # Explicit ten-minute maximum for this costly Windows job.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prove the genuine WSL2 guest and the first authorized mTLS request
+        shell: bash
+        run: |
+          set -euo pipefail
+          # v0.4.29 runs the WSL2 Dev Remote journey only as a Linux baha
+          # (GOOS=linux) inside a real WSL2 guest. On GOOS=windows the detector
+          # always short-circuits to IsWindows=true / IsWSL2=false, so the
+          # genuine-WSL2 proof MUST run as GOOS=linux inside a real guest. The
+          # genuine guest is verified up front before any test runs. A genuine
+          # guest that fails the proof (missing wsl.exe, no Microsoft/WSL2
+          # kernel signature, or an architecture mismatch) FAILS loud (never a
+          # silent exit 0): this runner is scoped to be a genuine WSL2 guest,
+          # so the absence of one is a fail-loud condition and a broken journey
+          # must never report success. A genuine guest runs the GOOS=linux test
+          # binaries and either PASSES (proof complete) or FAILS loud; a genuine
+          # assertion that would only SKIP is rejected hard, because a real
+          # guest must PASS, not SKIP, this provenance.
+          if ! command -v wsl.exe >/dev/null 2>&1; then
+            echo "wsl.exe not found on this runner; genuine WSL2 cannot be proven; failing loud." >&2
+            exit 1
+          fi
+          DISTRO="baha2"
+          STAGING="$RUNNER_TEMP/baha-rootfs"
+          rm -rf "$STAGING"
+          mkdir -p "$STAGING/etc"
+          # Files are base64-encoded so they stay inside the YAML literal block
+          # without a bash heredoc (a column-0 heredoc terminator would break
+          # YAML parsing, an indented one would not terminate in bash).
+          printf '%s' 'TkFNRT0iQmFzZUhhcmJvcldTTDIiClZFUlNJT05fSUQ9IjI0IgpWRVJTSU9OPSJXU0wyICgwNDI5LTAyMCkiCg==' | base64 -d > "$STAGING/etc/os-release"
+          printf 'root:x:0:0:root:/root:/bin/sh\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n' > "$STAGING/etc/passwd"
+          printf 'nameserver 127.0.0.1\n' > "$STAGING/etc/nsswitch.conf"
+          echo "$DISTRO" > "$STAGING/etc/hostname"
+          # Static linux/amd64 test binaries. CGO_ENABLED=0 keeps them
+          # interpreter-free so they run inside the bare imported rootfs.
+          echo "Building static linux/amd64 WSL2 journey test binaries" >&2
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/hostplatform.test" ./internal/hostplatform/ 2>&1 | sed 's/^/[hostplatform] /' >&2
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/onboardingbundle.test" ./internal/onboardingbundle/ 2>&1 | sed 's/^/[onboardingbundle] /' >&2
+          # A dedicated fail-loud /proc/version gate: a genuine WSL2 guest must
+          # present a microsoft/wsl2 kernel line. The static /wslcheck binary
+          # also proves the guest architecture (a linux/amd64 binary only
+          # executes on an amd64 guest), so the imported rootfs stays minimal.
+          mkdir -p "$STAGING/wslcheck"
+          printf '%s' 'cGFja2FnZSBtYWluCgppbXBvcnQgKAoJImZtdCIKCSJvcyIKCSJydW50aW1lIgoJInN0cmluZ3MiCikKCmZ1bmMgbWFpbigpIHsKCWRhdGEsIGVyciA6PSBvcy5SZWFkRmlsZSgiL3Byb2MvdmVyc2lvbiIpCglpZiBlcnIgIT0gbmlsIHsKCQlmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgcHJvb2YgZmFpbGVkOiBjYW5ub3QgcmVhZCAvcHJvYy92ZXJzaW9uOiAldlxuIiwgZXJyKQoJCW9zLkV4aXQoMSkKCX0KCWxvd2VyZWQgOj0gc3RyaW5ncy5Ub0xvd2VyKHN0cmluZyhkYXRhKSkKCWlmICFzdHJpbmdzLkNvbnRhaW5zKGxvd2VyZWQsICJtaWNyb3NvZnQiKSAmJiAhc3RyaW5ncy5Db250YWlucyhsb3dlcmVkLCAid3NsMiIpIHsKCQlmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgcHJvb2YgZmFpbGVkOiBub3QgYSBNaWNyb3NvZnQvV1NMMiBrZXJuZWw6ICVxXG4iLCBzdHJpbmdzLlRyaW1TcGFjZShzdHJpbmcoZGF0YSkpKQoJCW9zLkV4aXQoMSkKCX0KCWlmIHJ1bnRpbWUuR09BUkNIICE9ICJhbWQ2NCIgewoJCWZtdC5QcmludGYoImdlbnVpbmUgV1NMMiBwcm9vZiBmYWlsZWQ6IGd1ZXN0IGFyY2hpdGVjdHVyZSAlcyBpcyBub3QgYW1kNjQgZm9yIHRoZSBsaW51eC9hbWQ2NCB0ZXN0IGJpbmFyaWVzXG4iLCBydW50aW1lLkdPQVJDSCkKCQlvcy5FeGl0KDEpCgl9CglmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgZ3Vlc3QgdmlhIC9wcm9jL3ZlcnNpb24gKGFyY2ggJXMpOiAlc1xuIiwgcnVudGltZS5HT0FSQ0gsIHN0cmluZ3MuVHJpbVNwYWNlKHN0cmluZyhkYXRhKSkpCn0K' | base64 -d > "$STAGING/wslcheck/main.go"
+          (cd "$STAGING/wslcheck" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$STAGING/wslcheck" . ) 2>&1 | sed 's/^/[wslcheck] /' >&2
+          # Register the distro from the rootfs tar. --version 2 forces WSL2.
+          ROOTFS_TAR="$STAGING/rootfs.tar"
+          ( cd "$STAGING" && tar -caf "$ROOTFS_TAR" . )
+          wsl.exe --list --quiet 2>/dev/null | grep -Fxq "$DISTRO" && wsl.exe --unregister "$DISTRO" >/dev/null 2>&1 || true
+          wsl.exe --import "$DISTRO" "$STAGING" "$ROOTFS_TAR" --version 2
+          # Fail-loud genuine-WSL2 kernel + architecture proof before any test.
+          WSL_VERSION="$(wsl.exe -d "$DISTRO" --exec /wslcheck 2>&1)"
+          echo "$WSL_VERSION" >&2
+          # Run the WSL2 journey test binaries inside the genuine guest. They
+          # exercise detection, the scoped profile import and the first
+          # authorized mTLS request against a prepared TLS/mTLS target, plus the
+          # fail-closed negatives. A real guest PASSES; a genuine assertion that
+          # would only SKIP is rejected hard.
+          printf '%s' 'IyEvYmluL3NoCnNldCAtdQpPVVQ9Ii93c2wyLWdlbnVpbmUtcnVuLmxvZyIKOiA+ICIkT1VUIgpmb3IgdCBpbiBob3N0cGxhdGZvcm0gb25ib2FyZGluZ2J1bmRsZTsgZG8KICBlY2hvICI9PT0gcnVubmluZyBXU0wyIGpvdXJuZXkgdGVzdHM6IC8kdC50ZXN0IiA+PiAiJE9VVCIKICAvJHQudGVzdCAtdGVzdC52IC10ZXN0LmNvdW50PTEgPj4gIiRPVVQiIDI+JjEKICB0ZXN0cmM9JD8KICBpZiBbICIkdGVzdHJjIiAtbmUgMCBdOyB0aGVuCiAgICBlY2hvICJHRU5VSU5FX1RFU1RfRkFJTFVSRTogLyR0LnRlc3QgZXhpdGVkICR0ZXN0cmMgaW5zaWRlIHRoZSBnZW51aW5lIFdTTDIgZ3Vlc3QiID4mMgogICAgY2F0ICIkT1VUIiA+JjIKICAgIGV4aXQgIiR0ZXN0cmMiCiAgZmkKZG9uZQppZiBncmVwIC1xICdeLS0tIFNLSVA6JyAiJE9VVCI7IHRoZW4KICBlY2hvICJHRU5VSU5FX1NLSVBfUkVKRUNURUQ6IGEgZ2VudWluZS1XU0wyIHRlc3Qgc2tpcHBlZCBpbnNpZGUgdGhpcyBndWVzdDsgYSByZWFsIFdTTDIgZ3Vlc3QgbXVzdCBQQVNTLCBub3QgU0tJUDsgZmFpbGluZyBsb3VkLiIgPiYyCiAgY2F0ICIkT1VUIiA+JjIKICBleGl0IDEKZmkKZWNobyAiR0VOVUlORV9XU0wyX1BBU1M6IGFsbCBnZW51aW5lLVdTTDIgdGVzdHMgcGFzc2VkIHdpdGggbm8gc2tpcCBpbnNpZGUgdGhlIFdTTDIgZ3Vlc3QgJERJU1RSTyIgPiYyCmV4aXQgMAo=' | base64 -d > "$STAGING/run-genuine.sh"
+          chmod +x "$STAGING/run-genuine.sh"
+          # Re-package with the wrapper inside, then re-import so the distro
+          # can exec /run-genuine.sh.
+          ( cd "$STAGING" && tar -caf "$ROOTFS_TAR" . )
+          wsl.exe --list --quiet 2>/dev/null | grep -Fxq "$DISTRO" && wsl.exe --unregister "$DISTRO" >/dev/null 2>&1 || true
+          wsl.exe --import "$DISTRO" "$STAGING" "$ROOTFS_TAR" --version 2
+          wsl.exe -d "$DISTRO" /run-genuine.sh
+
   main_release_prerelease:
     name: PR · Pre-Release qualification
     if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
@@ -873,6 +980,8 @@ jobs:
       ci_changed: ${{ steps.plan.outputs.ci_changed }}
       darwin_updater_changed: ${{ steps.plan.outputs.darwin_updater_changed }}
       darwin_host_changed: ${{ steps.plan.outputs.darwin_host_changed }}
+      wsl_genuine_changed: ${{ steps.plan.outputs.wsl_genuine_changed }}
+
       darwin_install_changed: ${{ steps.darwin_install.outputs.changed }}
       platform_conformance_changed: ${{ steps.platform_conformance.outputs.platform_conformance_changed }}
       source_pin_validation: ${{ steps.source_pin.outputs.source_pin_validation }}
@@ -1022,6 +1131,36 @@ jobs:
               )
           print('darwin_host_changed='
                 + str(any(darwin_host_related(p) for p in paths)).lower())
+          PYTHON
+          # Card 0429-020: the scoped genuine WSL2 remote job runs on a real
+          # Windows/WSL2 runner only when the WSL2 Dev Remote journey sources
+          # (WSL2 detection, the profile import/enrollment boundary, the remote
+          # mTLS connection seam and their shared lock primitives) or this
+          # workflow changed; otherwise it is scoped-skipped and never burns the
+          # Windows runner for unrelated PRs. The job proves the genuine WSL2
+          # guest, the first authorized mTLS request against a prepared target
+          # and the fail-closed negatives without provisioning a full Core
+          # stack.
+          python3 - "$RUNNER_TEMP/pr-diff.json" >> "$GITHUB_OUTPUT" <<'PYTHON'
+          import json
+          p = json.load(open(sys.argv[1]))
+          changes = p.get('changes')
+          if not isinstance(changes, list):
+              changes = []
+          paths = [row[key] for row in changes for key in ('path', 'old_path', 'new_path') if key in row]
+          def wsl2_genuine_related(p):
+              return (
+                  p == '.github/workflows/ci.yml'
+                  or p.startswith('internal/hostplatform/wsl2')
+                  or p.startswith('internal/hostplatform/')
+                  or p.startswith('internal/onboardingbundle/')
+                  or p.startswith('cmd/baha/onboarding')
+                  or p.startswith('cmd/baha/management_remote')
+                  or p.startswith('internal/targetaccess/')
+                  or p.startswith('internal/operatorauth/')
+              )
+          print('wsl_genuine_changed='
+                + str(any(wsl2_genuine_related(p) for p in paths)).lower())
           PYTHON
           # The immutable controller supports historical stacked targets.
           # Once merged, ordinary trusted-target policy is used automatically.
@@ -2277,7 +2416,7 @@ jobs:
   # Require the trusted plan and the affected checks declared by the candidate.
   pr_selected_final:
     name: PR Selected Checks
-    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, darwin_host_tests, pr_darwin_install, pr_platform_conformance]
+    needs: [workflow_policy, source_format, pr_plan, pr_focused, pr_validations, pr_candidate, pr_consumer_pins, pr_demo_pin, pr_runner_interface, pr_runtime_selected, pr_selected_integration, pr_public_contracts, pr_owner_node_native, pr_native_impact, pr_native_selected, pr_unit_shards, pr_candidate_advisory, candidate_docker_data_capabilities, candidate_podman_lifecycle_gate, candidate_podman_data_capabilities, candidate_docker_runtime_smoke, candidate_podman_runtime_smoke, candidate_same_pr_gate_contract, pr_candidate_workflows, pr_affected_go, darwin_updater_tests, darwin_host_tests, wsl2_genuine_tests, pr_darwin_install, pr_platform_conformance]
     if: always() && !cancelled() && github.event_name == 'pull_request' && (github.base_ref != 'main' && !startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2375,6 +2514,23 @@ jobs:
           case "$DARWIN_HOST_REQUIRED" in
             true) test "$DARWIN_HOST_RESULT" = success ;;
             false) test "$DARWIN_HOST_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+      - name: Require genuine WSL2 remote journey evidence
+        env:
+          WSL2_GENUINE_REQUIRED: ${{ needs.pr_plan.outputs.wsl_genuine_changed }}
+          WSL2_GENUINE_RESULT: ${{ needs.wsl2_genuine_tests.result }}
+        run: |
+          set -euo pipefail
+          # Card 0429-020: the scoped genuine WSL2 remote job is required exactly
+          # when the WSL2 Dev Remote journey sources or this workflow changed;
+          # otherwise it must have been scoped-skipped. Fail closed on a missing
+          # selection. A genuine guest must PASS this provenance, so a skipped
+          # genuine assertion is never accepted as evidence here.
+          case "${WSL2_GENUINE_REQUIRED:-}" in
+            true) test "$WSL2_GENUINE_RESULT" = success ;;
+            false) test "$WSL2_GENUINE_RESULT" = skipped ;;
+            "") exit 1 ;;
             *) exit 1 ;;
           esac
       - name: Require selected public contract checks
