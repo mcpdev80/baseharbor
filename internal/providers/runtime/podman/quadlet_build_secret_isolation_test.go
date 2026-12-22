@@ -122,7 +122,7 @@ func TestQuadletBuildFailureOutputDoesNotLogWorkloadCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteQuadletProject(unitDir, project); err != nil {
+	if err := WriteQuadletProject(context.Background(), unitDir, project); err != nil {
 		t.Fatal(err)
 	}
 
@@ -427,7 +427,7 @@ func TestBuildProjectFilesSelectedProgressWithCredentialValuesScrubbingBuildUnit
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteQuadletProject(unitDir, q); err != nil {
+	if err := WriteQuadletProject(context.Background(), unitDir, q); err != nil {
 		t.Fatal(err)
 	}
 

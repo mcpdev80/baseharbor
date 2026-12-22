@@ -29,7 +29,7 @@ func (p PodmanProvider) ObserveProjectServiceCompletion(ctx context.Context, pro
 	if !quadletCompletionFilesOwned(dir, q) {
 		return false, nil
 	}
-	unchanged, err := quadletProjectInstalledUnchanged(dir, q)
+	unchanged, err := quadletProjectInstalledUnchanged(ctx, dir, q)
 	if err != nil || !unchanged {
 		return false, err
 	}

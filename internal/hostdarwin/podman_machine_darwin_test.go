@@ -3,7 +3,10 @@
 package darwin_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -255,5 +258,201 @@ func TestDarwinUnsupportedError(t *testing.T) {
 			t.Fatalf("darwin machine rejection = %T, want *hostplatform.Unsupported", err)
 		}
 		hostplatformtest.CheckUnsupported(t, err)
+	}
+}
+
+// darwinRecordingTransport records every machine operation the conformance
+// executor realizes inside the VM. An invalid machine endpoint must never
+// reach this transport.
+type darwinRecordingTransport struct {
+	calls []string
+}
+
+func (t *darwinRecordingTransport) RunCommand(_ context.Context, name string, args []string, _ []string, _ []byte) (string, error) {
+	t.calls = append(t.calls, "run "+name+" "+strings.Join(args, " "))
+	return "", nil
+}
+
+func (t *darwinRecordingTransport) EnsureUnitDir(_ context.Context, unitDir string, perm os.FileMode) error {
+	t.calls = append(t.calls, fmt.Sprintf("ensure-dir %s %04o", unitDir, perm))
+	return nil
+}
+
+func (t *darwinRecordingTransport) ReadUnitFile(_ context.Context, unitDir, name string) ([]byte, error) {
+	t.calls = append(t.calls, "read "+unitDir+"/"+name)
+	return nil, nil
+}
+
+func (t *darwinRecordingTransport) WriteUnitFile(_ context.Context, unitDir, name string, content []byte, perm os.FileMode) error {
+	t.calls = append(t.calls, fmt.Sprintf("write %s/%s %04o %s", unitDir, name, perm, content))
+	return nil
+}
+
+func (t *darwinRecordingTransport) RemoveUnitFile(_ context.Context, unitDir, name string) error {
+	t.calls = append(t.calls, "remove "+unitDir+"/"+name)
+	return nil
+}
+
+func (t *darwinRecordingTransport) ListUnitFiles(_ context.Context, unitDir string) ([]string, error) {
+	t.calls = append(t.calls, "list "+unitDir)
+	return nil, nil
+}
+
+func (t *darwinRecordingTransport) MakeTempUnitDir(_ context.Context) (string, error) {
+	t.calls = append(t.calls, "make-temp-dir")
+	return "/tmp/baseharbor-quadlet-validate-darwin", nil
+}
+
+func (t *darwinRecordingTransport) RemoveUnitDir(_ context.Context, unitDir string) error {
+	t.calls = append(t.calls, "remove-dir "+unitDir)
+	return nil
+}
+
+func (t *darwinRecordingTransport) GeneratorPath(_ context.Context) (string, error) {
+	t.calls = append(t.calls, "generator-path")
+	return "/usr/lib/systemd/system-generators/podman-system-generator", nil
+}
+
+// darwinMachineExecutorFixture binds the conformance identity to the machine
+// executor exactly like a selected Target binding does.
+func darwinMachineExecutorFixture(t *testing.T, state *podman.MachineState, binding podman.MachineEndpointBinding) (podman.Executor, *darwinRecordingTransport) {
+	t.Helper()
+	transport := &darwinRecordingTransport{}
+	observer := podman.MachineObserver(func(context.Context) ([]podman.MachineState, error) {
+		if state == nil {
+			return nil, nil
+		}
+		return []podman.MachineState{*state}, nil
+	})
+	executor, err := podman.NewMachineExecutor(binding, observer, transport)
+	if err != nil {
+		t.Fatalf("podman.NewMachineExecutor() error = %v", err)
+	}
+	return executor, transport
+}
+
+// TestDarwinMachineExecutorOwnedEndpointOperations proves on the hosted
+// Darwin runner that an owned, running machine endpoint realizes the exact
+// Unit-Write, Start and Remove operations inside the VM.
+func TestDarwinMachineExecutorOwnedEndpointOperations(t *testing.T) {
+	state := darwinStateForExecutor()
+	binding := darwinBindingForExecutor(state.Name)
+	executor, transport := darwinMachineExecutorFixture(t, &state, binding)
+
+	unitDir := "/home/" + darwinFixtureOwner + "/.config/containers/systemd"
+	ctx := context.Background()
+	if dir, err := executor.UnitDir(); err != nil || dir != unitDir {
+		t.Fatalf("UnitDir() = %q, %v; want %q", dir, err, unitDir)
+	}
+	if err := executor.WriteUnitFile(ctx, unitDir, "owned-app.container", []byte("[Container]\nImage=owned:latest\n"), 0o644); err != nil {
+		t.Fatalf("WriteUnitFile() error = %v", err)
+	}
+	if _, err := executor.RunCommand(ctx, "systemctl", []string{"--user", "start", "owned-app.service"}, nil, nil); err != nil {
+		t.Fatalf("RunCommand() error = %v", err)
+	}
+	if err := executor.RemoveUnitFile(ctx, unitDir, "owned-app.container"); err != nil {
+		t.Fatalf("RemoveUnitFile() error = %v", err)
+	}
+	tempDir, err := executor.MakeTempUnitDir(ctx)
+	if err != nil {
+		t.Fatalf("MakeTempUnitDir() error = %v", err)
+	}
+	if err := executor.RemoveUnitDir(ctx, tempDir); err != nil {
+		t.Fatalf("RemoveUnitDir() error = %v", err)
+	}
+	if _, err := executor.QuadletGeneratorPath(ctx); err != nil {
+		t.Fatalf("QuadletGeneratorPath() error = %v", err)
+	}
+
+	want := []string{
+		"write " + unitDir + "/owned-app.container 0644 [Container]\nImage=owned:latest\n",
+		"run systemctl --user start owned-app.service",
+		"remove " + unitDir + "/owned-app.container",
+		"make-temp-dir",
+		"remove-dir /tmp/baseharbor-quadlet-validate-darwin",
+		"generator-path",
+	}
+	if len(transport.calls) != len(want) {
+		t.Fatalf("recorded %d machine calls, want %d: %v", len(transport.calls), len(want), transport.calls)
+	}
+	for i := range want {
+		if transport.calls[i] != want[i] {
+			t.Errorf("machine call %d = %q, want %q", i, transport.calls[i], want[i])
+		}
+	}
+}
+
+// TestDarwinMachineExecutorInvalidEndpointZeroCalls proves that invalid
+// machine endpoints fail with the typed machine endpoint diagnosis before any
+// VM operation and perform zero machine calls on the hosted Darwin runner.
+func TestDarwinMachineExecutorInvalidEndpointZeroCalls(t *testing.T) {
+	valid := darwinStateForExecutor()
+	stopped := valid
+	stopped.Running = false
+	foreign := valid
+	foreign.Owner = "intruder"
+	unattributable := podman.MachineState{}
+
+	tests := []struct {
+		name    string
+		state   *podman.MachineState
+		binding podman.MachineEndpointBinding
+	}{
+		{name: "stopped darwin machine", state: &stopped, binding: darwinBindingForExecutor(valid.Name)},
+		{name: "foreign darwin machine", state: &foreign, binding: darwinBindingForExecutor(valid.Name)},
+		{name: "unattributable darwin machine", state: &unattributable, binding: darwinBindingForExecutor(valid.Name)},
+		{name: "missing darwin binding", state: &valid, binding: podman.MachineEndpointBinding{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			executor, transport := darwinMachineExecutorFixture(t, tt.state, tt.binding)
+			unitDir := "/home/" + darwinFixtureOwner + "/.config/containers/systemd"
+			ctx := context.Background()
+
+			operations := map[string]func() error{
+				"WriteUnitFile": func() error { return executor.WriteUnitFile(ctx, unitDir, "owned-app.container", nil, 0o644) },
+				"Start": func() error {
+					_, err := executor.RunCommand(ctx, "systemctl", []string{"--user", "start", "owned-app.service"}, nil, nil)
+					return err
+				},
+				"RemoveUnitFile":       func() error { return executor.RemoveUnitFile(ctx, unitDir, "owned-app.container") },
+				"MakeTempUnitDir":      func() error { _, err := executor.MakeTempUnitDir(ctx); return err },
+				"RemoveUnitDir":        func() error { return executor.RemoveUnitDir(ctx, "/tmp/x") },
+				"QuadletGeneratorPath": func() error { _, err := executor.QuadletGeneratorPath(ctx); return err },
+			}
+			for name, operation := range operations {
+				err := operation()
+				if err == nil {
+					t.Fatalf("%s() with invalid darwin endpoint: expected an error, got nil", name)
+				}
+				var unsupported *hostplatform.Unsupported
+				if !errors.As(err, &unsupported) {
+					t.Fatalf("%s() error = %T, want *hostplatform.Unsupported", name, err)
+				}
+				hostplatformtest.CheckUnsupported(t, err)
+			}
+			if len(transport.calls) != 0 {
+				t.Fatalf("invalid darwin endpoint performed %d machine calls: %v", len(transport.calls), transport.calls)
+			}
+		})
+	}
+}
+
+func darwinStateForExecutor() podman.MachineState {
+	return podman.MachineState{
+		Name:     "darwin-vm-01",
+		Running:  true,
+		Owner:    darwinFixtureOwner,
+		Endpoint: "machine://darwin-vm-01",
+		Socket:   "/run/user/501/podman/machine/darwin-vm-01/api.sock",
+	}
+}
+
+func darwinBindingForExecutor(name string) podman.MachineEndpointBinding {
+	return podman.MachineEndpointBinding{
+		MachineName: name,
+		Owner:       darwinFixtureOwner,
+		Endpoint:    "machine://darwin-vm-01",
+		Socket:      "/run/user/501/podman/machine/darwin-vm-01/api.sock",
 	}
 }

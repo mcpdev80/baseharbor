@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/apierror"
@@ -106,25 +107,62 @@ func credentialsReferenceValue(key string) bool {
 	return false
 }
 
+// WriteQuadletProject writes the rendered project files through the Executor
+// seam, in sorted file order: the local executor realizes them on the host,
+// the machine executor inside the verified machine VM. No direct
+// os.WriteFile/os.MkdirAll path remains between the install and validate
+// paths and their unit directory.
+func WriteQuadletProject(ctx context.Context, dir string, project QuadletProject) error {
+	if err := packageExecutor.EnsureUnitDir(ctx, dir, 0o700); err != nil {
+		return err
+	}
+	names := make([]string, 0, len(project.Files))
+	for name := range project.Files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		mode := os.FileMode(0o600)
+		if strings.HasSuffix(name, ".network") || strings.HasSuffix(name, ".volume") || strings.HasSuffix(name, ".container") || strings.HasSuffix(name, ".build") {
+			mode = 0o644
+		}
+		if err := packageExecutor.WriteUnitFile(ctx, dir, name, []byte(project.Files[name]), mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // quadletValidateProjectMode extends quadletValidateProject with additional
 // credential values for defense-in-depth scrubbing of the generator's stderr.
 // Passing the credential values ensures they are redacted from the error
 // message, even though the primary control keeps them out of the build child
 // environment.
 func quadletValidateProjectMode(ctx context.Context, project QuadletProject, credentialValues []string) error {
-	dir, err := os.MkdirTemp("", "baseharbor-quadlet-validate-*")
+	// The generator validation staging directory is created and removed
+	// through the Executor seam: the local executor stages it on the host,
+	// the machine executor inside the verified machine VM. No host temporary
+	// directory is created and no VM staging directory is left behind.
+	dir, err := packageExecutor.MakeTempUnitDir(ctx)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
-	if err := WriteQuadletProject(dir, project); err != nil {
+	defer packageExecutor.RemoveUnitDir(context.WithoutCancel(ctx), dir)
+	if err := WriteQuadletProject(ctx, dir, project); err != nil {
 		return err
 	}
-	generator, err := quadletGeneratorPath()
+	generator, err := packageExecutor.QuadletGeneratorPath(ctx)
 	if err != nil {
 		return err
 	}
-	env := append(os.Environ(), "QUADLET_UNIT_DIRS="+dir)
+	// Only the executor's runtime environment plus the staging directory
+	// reaches the generator: the host ambient environment must not leak into
+	// a machine VM session (machineExecutor.RuntimeEnv reports none).
+	env, err := packageExecutor.RuntimeEnv()
+	if err != nil {
+		return err
+	}
+	env = append(env, "QUADLET_UNIT_DIRS="+dir)
 	_, err = packageExecutor.RunCommand(ctx, generator, []string{"--user", "--dryrun"}, env, nil)
 	if err != nil {
 		return fmt.Errorf("validate Quadlet project %s: %s", project.Project, scrubQuadletStderr(strings.TrimSpace(err.Error()), credentialValues...))
@@ -140,11 +178,11 @@ func quadletInstallProjectMode(ctx context.Context, project QuadletProject, cred
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := packageExecutor.EnsureUnitDir(ctx, dir, 0o700); err != nil {
 		return err
 	}
 
-	unchanged, err := quadletProjectInstalledUnchanged(dir, project)
+	unchanged, err := quadletProjectInstalledUnchanged(ctx, dir, project)
 	if err != nil {
 		return err
 	}
@@ -156,7 +194,7 @@ func quadletInstallProjectMode(ctx context.Context, project QuadletProject, cred
 		return err
 	}
 
-	existing, err := quadletInstalledProjectFiles(dir, project.Project)
+	existing, err := quadletInstalledProjectFiles(ctx, dir, project.Project)
 	if err != nil {
 		return err
 	}
@@ -175,12 +213,12 @@ func quadletInstallProjectMode(ctx context.Context, project QuadletProject, cred
 			if unit := quadletUnitForFile(name); unit != "" && strings.HasSuffix(name, ".container") {
 				_, _ = quadletSystemctl(ctx, nil, "stop", unit)
 			}
-			if err := packageExecutor.RemoveUnitFile(dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := packageExecutor.RemoveUnitFile(ctx, dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 		}
 	}
-	if err := WriteQuadletProject(dir, project); err != nil {
+	if err := WriteQuadletProject(ctx, dir, project); err != nil {
 		return err
 	}
 	_, err = quadletSystemctlScrubbed(ctx, nil, credentialValues, "daemon-reload")
@@ -217,7 +255,7 @@ func quadletRemoveInstalledProjectFiles(ctx context.Context, project QuadletProj
 		_, _ = quadletSystemctlScrubbed(ctx, nil, credentialValues, stop...)
 	}
 	for name := range project.Files {
-		if err := packageExecutor.RemoveUnitFile(dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := packageExecutor.RemoveUnitFile(ctx, dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 	}
