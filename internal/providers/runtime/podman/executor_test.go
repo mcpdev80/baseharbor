@@ -137,7 +137,7 @@ func TestLocalExecutorReadUnitFile(t *testing.T) {
 	}
 
 	executor := newLocalExecutor()
-	readContent, err := executor.ReadUnitFile(unitDir, unitName)
+	readContent, err := executor.ReadUnitFile(context.Background(), unitDir, unitName)
 	if err != nil {
 		t.Fatalf("ReadUnitFile() error = %v", err)
 	}
@@ -153,7 +153,7 @@ func TestLocalExecutorWriteUnitFile(t *testing.T) {
 	content := []byte("[Container]\nImage=test:latest\n")
 
 	executor := newLocalExecutor()
-	if err := executor.WriteUnitFile(unitDir, unitName, content, 0o644); err != nil {
+	if err := executor.WriteUnitFile(context.Background(), unitDir, unitName, content, 0o644); err != nil {
 		t.Fatalf("WriteUnitFile() error = %v", err)
 	}
 
@@ -177,7 +177,7 @@ func TestLocalExecutorRemoveUnitFile(t *testing.T) {
 	}
 
 	executor := newLocalExecutor()
-	if err := executor.RemoveUnitFile(unitDir, unitName); err != nil {
+	if err := executor.RemoveUnitFile(context.Background(), unitDir, unitName); err != nil {
 		t.Fatalf("RemoveUnitFile() error = %v", err)
 	}
 
@@ -363,17 +363,94 @@ func (s *stubExecutor) RunCommand(ctx context.Context, name string, args []strin
 
 func (s *stubExecutor) UnitDir() (string, error) { return "", nil }
 
-func (s *stubExecutor) ReadUnitFile(unitDir, name string) ([]byte, error) {
+func (s *stubExecutor) ReadUnitFile(_ context.Context, unitDir, name string) ([]byte, error) {
 	return nil, os.ErrNotExist
 }
 
-func (s *stubExecutor) WriteUnitFile(unitDir, name string, content []byte, perm os.FileMode) error {
+func (s *stubExecutor) WriteUnitFile(_ context.Context, unitDir, name string, content []byte, perm os.FileMode) error {
 	return nil
 }
 
-func (s *stubExecutor) RemoveUnitFile(unitDir, name string) error { return nil }
+func (s *stubExecutor) RemoveUnitFile(_ context.Context, unitDir, name string) error { return nil }
+
+func (s *stubExecutor) EnsureUnitDir(_ context.Context, unitDir string, perm os.FileMode) error {
+	return nil
+}
+
+func (s *stubExecutor) ListUnitFiles(_ context.Context, unitDir string) ([]string, error) {
+	return nil, nil
+}
 
 func (s *stubExecutor) RuntimeEnv() ([]string, error) { return nil, nil }
+
+func (s *stubExecutor) MakeTempUnitDir(_ context.Context) (string, error) {
+	return "", nil
+}
+
+func (s *stubExecutor) RemoveUnitDir(_ context.Context, unitDir string) error {
+	return nil
+}
+
+func (s *stubExecutor) QuadletGeneratorPath(_ context.Context) (string, error) {
+	return "", nil
+}
+
+// TestLocalExecutorTempUnitDirLifecycle proves the local executor stages the
+// generator validation directory under the host temporary directory and
+// removes it completely again.
+func TestLocalExecutorTempUnitDirLifecycle(t *testing.T) {
+	tempRoot := t.TempDir()
+	t.Setenv("TMPDIR", tempRoot)
+	executor := newLocalExecutor()
+
+	dir, err := executor.MakeTempUnitDir(context.Background())
+	if err != nil {
+		t.Fatalf("MakeTempUnitDir() error = %v", err)
+	}
+	if !strings.HasPrefix(filepath.Base(dir), quadletValidateTempPrefix) {
+		t.Errorf("MakeTempUnitDir() = %q, want a %s* directory", dir, quadletValidateTempPrefix)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatalf("MakeTempUnitDir() did not create the directory: %v", err)
+	}
+	if err := executor.WriteUnitFile(context.Background(), dir, "x.container", []byte("[Container]\n"), 0o644); err != nil {
+		t.Fatalf("WriteUnitFile() error = %v", err)
+	}
+	if err := executor.RemoveUnitDir(context.Background(), dir); err != nil {
+		t.Fatalf("RemoveUnitDir() error = %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("RemoveUnitDir() left the staging directory behind")
+	}
+}
+
+// TestQuadletValidateProjectStagingFollowsTempDirAndCleansUp is the local
+// regression for the Daredevil rework item 3: the generator validation
+// staging directory follows the host temporary directory (TMPDIR) and is
+// removed again, so no baseharbor-quadlet-validate-* directory leaks and the
+// path never hardcodes /tmp.
+func TestQuadletValidateProjectStagingFollowsTempDirAndCleansUp(t *testing.T) {
+	tempRoot := t.TempDir()
+	t.Setenv("TMPDIR", tempRoot)
+	writeFakeCommand(t, "podman-system-generator", "exit 0\n")
+
+	project := QuadletProject{
+		Project: "staging",
+		Files:   map[string]string{"staging-app.container": "[Container]\nImage=staging:latest\n"},
+	}
+	if err := quadletValidateProject(context.Background(), project); err != nil {
+		t.Fatalf("quadletValidateProject() error = %v", err)
+	}
+	entries, err := os.ReadDir(tempRoot)
+	if err != nil {
+		t.Fatalf("ReadDir(TMPDIR) error = %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), quadletValidateTempPrefix) {
+			t.Errorf("validate staging directory leaked in TMPDIR: %s", entry.Name())
+		}
+	}
+}
 
 func TestQuadletRuntimeResourceExistsOnlyTreatsExitCodeOneAsMissing(t *testing.T) {
 	// Card 0429-018 runtime gate: podman <kind> exists exits 1 when the
