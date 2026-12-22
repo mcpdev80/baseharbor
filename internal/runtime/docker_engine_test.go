@@ -97,7 +97,7 @@ func TestDockerEngineSelectionPrecedenceAndNoFallback(t *testing.T) {
 				}
 				return []byte(`{"ID":"verified-daemon","SecurityOptions":[` + security + `]}`), nil
 			}
-			got, err := resolveDockerEngine(context.Background(), "docker", tc.selection, run, func(k string) string { return tc.env[k] }, 1000)
+			got, err := resolveDockerEngine(context.Background(), "docker", tc.selection, run, func(k string) string { return tc.env[k] }, 1000, nil)
 			if (err != nil) != tc.invalid {
 				t.Fatalf("observation=%+v err=%v", got, err)
 			}
@@ -182,7 +182,7 @@ func TestGHHostedSimulationRootlessIncapable(t *testing.T) {
 		return []byte(`{"ID":"gh-hosted-daemon","SecurityOptions":[]}`), nil
 	}
 
-	got, err := resolveDockerEngine(context.Background(), "docker", DockerEngineSelection{}, run, func(k string) string { return "" }, uid)
+	got, err := resolveDockerEngine(context.Background(), "docker", DockerEngineSelection{}, run, func(k string) string { return "" }, uid, nil)
 	if err != nil {
 		t.Fatalf("unexpected error on GH-hosted: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestGHHostedRootlessSocketPresentButIncapable(t *testing.T) {
 		return nil, errors.New("rootless socket unreachable — fail closed")
 	}
 
-	_, err := resolveDockerEngine(context.Background(), "docker", DockerEngineSelection{}, run, func(k string) string { return "" }, uid)
+	_, err := resolveDockerEngine(context.Background(), "docker", DockerEngineSelection{}, run, func(k string) string { return "" }, uid, nil)
 	if err == nil {
 		t.Fatal("expected error (fail-closed) when rootless socket is absent on capable host")
 	}

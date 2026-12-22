@@ -25,13 +25,16 @@ func WithDockerEngineSelection(ctx context.Context, selection DockerEngineSelect
 
 // DockerEngineObservation records exactly what the single verified endpoint
 // probe proved: the selected endpoint, its real mode, its daemon identity and
-// how the engine was selected. It never carries a vm-isolation claim: docker
-// info reports no Desktop VM owner, bind-mount/socket protection or effective
-// capacity, and context names, socket paths, host OS and physical RAM are
-// discovery hints only (D1/D2, docs/spec/host-platform-ownership-capacity.md).
-// The vm-isolated classification exists solely as DockerDesktopVMIsolation,
-// verified fail-closed over genuine VM evidence from an adapter that owns
-// that provenance — never fabricated from this probe.
+// how the engine was selected. The probe itself never fabricates a
+// vm-isolation claim: docker info reports no Desktop VM owner, bind-mount/
+// socket protection or effective capacity, and context names, socket paths,
+// host OS and physical RAM are discovery hints only (D1/D2,
+// docs/spec/host-platform-ownership-capacity.md). The vm-isolated
+// classification exists solely as DockerDesktopVMIsolation, verified fail-closed
+// over genuine VM evidence by the Docker Desktop discovery/observation
+// adapter below. A passing proof rides the observation as a runtime-only
+// fact (DesktopVM, json:"-"); the protected docker-engine.json binding never
+// persists it, so a record can never adopt an unverified zero struct.
 type DockerEngineObservation struct {
 	Endpoint        string `json:"endpoint"`
 	Context         string `json:"context,omitempty"`
@@ -39,13 +42,24 @@ type DockerEngineObservation struct {
 	DaemonID        string `json:"daemon_id,omitempty"`
 	SelectionOrigin string `json:"selection_origin"`
 	Verified        bool   `json:"verified"`
+	// DesktopVM carries the verified vm-isolation proof for an endpoint
+	// established by the Docker Desktop discovery/observation adapter.
+	// It is nil for a non-Desktop VM; a genuine Desktop VM without a passing
+	// proof fails closed at resolution and never reaches this field. The
+	// field is excluded from JSON on purpose: the vm-isolation proof is a
+	// runtime fact, never a persisted binding record.
+	DesktopVM *DockerDesktopVMIsolation `json:"-"`
 }
 
 // ResolveDockerEngine resolves once and probes that exact socket. It never
-// probes another engine as a fallback after a failed selection.
+// probes another engine as a fallback after a failed selection. After the
+// verified probe it runs the Docker Desktop discovery/observation adapter:
+// a discovered Desktop VM endpoint carries a passing vm-isolation proof or
+// fails closed; an endpoint without Desktop VM metadata stays the engine it
+// verified.
 func ResolveDockerEngine(ctx context.Context, command string) (DockerEngineObservation, error) {
 	selection, _ := ctx.Value(dockerEngineSelectionKey{}).(DockerEngineSelection)
-	return resolveDockerEngine(ctx, command, selection, dockerEngineOutput, os.Getenv, os.Getuid())
+	return resolveDockerEngine(ctx, command, selection, dockerEngineOutput, os.Getenv, os.Getuid(), NewDockerDesktopVMDiscovery(command))
 }
 
 func dockerEngineOutput(ctx context.Context, command string, args []string, env []string) ([]byte, error) {
@@ -143,7 +157,7 @@ func hostDefaultEndpoint(uid int) string {
 // An explicit docker-mode, Target endpoint or context, or DOCKER_*
 // variable never takes this branch: it stays on its configured path,
 // probes exactly one engine and fails closed when unreachable.
-func resolveDockerEngine(ctx context.Context, command string, selection DockerEngineSelection, run func(context.Context, string, []string, []string) ([]byte, error), getenv func(string) string, uid int) (DockerEngineObservation, error) {
+func resolveDockerEngine(ctx context.Context, command string, selection DockerEngineSelection, run func(context.Context, string, []string, []string) ([]byte, error), getenv func(string) string, uid int, desktopVM *DockerDesktopVMDiscovery) (DockerEngineObservation, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	result := DockerEngineObservation{Mode: "unknown"}
@@ -264,8 +278,20 @@ func resolveDockerEngine(ctx context.Context, command string, selection DockerEn
 	// inferring isolation from context names, socket paths, host OS or
 	// physical RAM is forbidden (D1/D2,
 	// docs/spec/host-platform-ownership-capacity.md). The vm-isolated
-	// classification exists only as DockerDesktopVMIsolation below, verified
-	// fail-closed over genuine VM evidence — never fabricated here.
+	// classification comes only from the Docker Desktop discovery/
+	// observation adapter below: a discovered Desktop VM endpoint carries a
+	// passing proof as a runtime-only fact, or resolution fails closed with
+	// a typed diagnosis and no fallback. An endpoint without Desktop VM
+	// metadata stays the engine it verified, with no vm-isolated claim.
+	if desktopVM != nil {
+		observation, err := desktopVM.Observe(ctx, result)
+		if err != nil {
+			return result, err
+		}
+		if observation.Discovered {
+			result.DesktopVM = observation.Proof
+		}
+	}
 	return result, nil
 }
 
@@ -445,9 +471,10 @@ func mustComposeChildEnvironment(c Compose, environment map[string]string) []str
 // The proof validates the evidence its caller supplies and reads no platform
 // state itself. The engine's docker-info probe cannot supply that evidence —
 // docker info reports no VM owner, bind-mount/socket protection or capacity —
-// so engine resolution never builds a proof from it, and the D1/D2
-// verification logic is fully deterministic under fixtures without ever
-// touching a real Desktop VM.
+// so engine resolution never builds a proof from it. The Docker Desktop
+// discovery/observation adapter below is the production caller: it probes the
+// Desktop VM metadata surface, the endpoint CLI and the VM's own capacity,
+// and verifies the proof fail-closed over what those probes establish.
 const capacityFreshness = 5 * time.Minute
 
 // DockerDesktopVMState is the Desktop VM evidence an adapter's verified

@@ -1,6 +1,9 @@
 package runtime
 
 import (
+	"context"
+	"io/fs"
+	"os"
 	"testing"
 	"time"
 
@@ -40,36 +43,52 @@ func TestVerifyDockerDesktopVMIsolationVerifiedPasses(t *testing.T) {
 	}
 }
 
-// provenanceState binds an observed platform identity to a Desktop VM proof
-// through the adapter's provenance fixture. It never copies the observed
-// identity blindly: it carries the observed PlatformID as the endpoint
-// daemon identity only, and always attaches the verified VM owner, isolation
-// and fresh capacity a genuine endpoint probe would supply. This mirrors how
-// production observation feeds a verified docker-info probe plus the VM's own
-// bind-mount, socket protection and capacity evidence into the proof.
-func provenanceState(observed hostplatform.PlatformIdentity) DockerDesktopVMState {
-	return DockerDesktopVMState{
-		EndpointID:         observed.PlatformID(),
-		VMOwner:            "docker-desktop-vm",
-		IsDesktopVM:        true,
-		BindMountProtected: true,
-		SocketProtected:    true,
-	}
+// ownershipFixtureDiscovery builds the Desktop VM discovery adapter with the
+// adapter-provenance fixture: every proof fact is established by the adapter's
+// own probes for the fixture host — the metadata store records the VM owner,
+// its run socket and the bind-mount protection, the filesystem probe reports
+// the run socket as a socket, and the VM capacity probe reports fresh measured
+// capacity. No proof boolean is hard-coded into the proof itself; the observed
+// endpoint identity flows in through the engine the contract supplies.
+func ownershipFixtureDiscovery(runSocket string) *DockerDesktopVMDiscovery {
+	return &DockerDesktopVMDiscovery{probes: dockerDesktopVMProbes{
+		vmStores: func() ([]string, error) { return []string{"/fixture/docker-desktop-store.json"}, nil },
+		readFile: func(string) ([]byte, error) {
+			return []byte(`{"vmOwner":"docker-desktop-vm","runSocket":"` + runSocket + `","bindMountProtected":true}`), nil
+		},
+		stat: func(path string) (hostplatform.FileInfo, error) {
+			if path == runSocket {
+				return hostplatform.FileInfo{Name: "docker.sock", Mode: uint32(os.ModeSocket)}, nil
+			}
+			return hostplatform.FileInfo{}, fs.ErrNotExist
+		},
+		observeVMCapacity: func(context.Context, string) (DockerDesktopVMCapacity, error) {
+			return freshCapacity(), nil
+		},
+		now: time.Now,
+	}}
 }
 
-// TestVerifyDockerDesktopVMIsolationEndpointOwnership exercises the shared
-// ownership contract with the adapter as the observed PlatformIdentity. The
-// provenance fixture feeds the observed identity into the proof, and the
-// privileged-fallback instrument is wired so the contract asserts the proof
-// never falls back to a host daemon at either execution boundary.
-func TestVerifyDockerDesktopVMIsolationEndpointOwnership(t *testing.T) {
+// TestDockerDesktopVMDiscoveryEndpointOwnershipContract exercises the shared
+// ownership contract against the adapter's real operation: the Desktop VM
+// discovery/observation runs over the fixture probes and verifies the proof at
+// both execution boundaries. The instruments are wired to the adapter's
+// endpoint-execution and privileged-fallback boundaries inside
+// VerifyEndpointOwnership, so the contract asserts that a verified endpoint is
+// adopted exactly once and a host-daemon fallback never executes at either
+// boundary. Unknown ownership, a missing binding and a mismatched endpoint
+// fail closed with a typed diagnosis before either boundary fires.
+func TestDockerDesktopVMDiscoveryEndpointOwnershipContract(t *testing.T) {
 	hostplatformtest.CheckEndpointOwnership(t, func(observed hostplatform.PlatformIdentity, expectedID string, useEndpoint, usePrivilegedFallback func()) error {
-		proof := NewDockerDesktopVMIsolation(provenanceState(observed), freshCapacity())
-		if err := proof.VerifyDockerDesktopVMIsolation(expectedID, DockerDesktopVMCapacityRequirement{}); err != nil {
-			return err
+		engine := DockerEngineObservation{
+			Endpoint:        "unix:///fixture/docker-desktop.sock",
+			Mode:            "rootful",
+			DaemonID:        observed.PlatformID(),
+			SelectionOrigin: "target-endpoint",
+			Verified:        true,
 		}
-		useEndpoint()
-		return nil
+		discovery := ownershipFixtureDiscovery("/fixture/docker-desktop.sock")
+		return discovery.VerifyEndpointOwnership(t.Context(), engine, expectedID, useEndpoint, usePrivilegedFallback)
 	})
 }
 
