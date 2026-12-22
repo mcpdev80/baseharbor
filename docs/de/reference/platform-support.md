@@ -24,4 +24,18 @@ gebaut. Dazu muss Go in der Laufzeitumgebung von `baha` über `PATH` erreichbar
 sein. Befehle, die den Test benötigen, brechen ab, wenn er sich nicht bauen oder
 ausführen lässt.
 
+## macOS und Docker Desktop
+
+Die gehostete macOS-CI qualifiziert den Darwin-Docker-Desktop-Adapter ohne
+Start einer Runtime-VM: Darwin-seitige Kommandoselektion, Endpoint-Parsing,
+fail-closed Endpoint-Eigentümerschaft sowie Diagnosen für nicht verfügbare
+oder unzureichende VMs laufen gegen deterministische Inject-Fixtures. Das ist
+nur ein Nachweis des Adapterverhaltens. Er ist kein End-to-End-Startnachweis
+und begründet keinen Dev-Local-Runtime-Support; der Live-Engine-Smoke und die
+Verifikation von HTTPS und der Bereinigung eigens erzeugter Ressourcen sind
+an die separate Qualifizierung auf einem echten Mac-Runner vertagt
+([core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md)).
+Natives macOS bleibt ein nicht unterstütztes Release-Binary und keine
+qualifizierte Runtime.
+
 Die Companion-Repositories sind optionale Implementierungen hinter den Core-eigenen Verträgen: Die Console greift niemals direkt auf eine Runtime oder den Node-Connector zu. Der Connector führt ausschließlich begrenzte, durch den Core ausgewählte und autorisierte Operationen aus. Gewünschter Zustand, Autorisierung, Platzierung und Reconciliation verbleiben im Core. Eigene Repository-CI genügt daher nicht als Freigabe für BaseHarbor.

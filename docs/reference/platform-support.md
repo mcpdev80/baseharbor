@@ -29,5 +29,17 @@ On other platforms, the probe is built on demand and requires Go on `PATH`
 in the environment running `baha`. Lifecycle commands that need the probe
 stop if it cannot be built or run.
 
+## macOS and Docker Desktop
+
+Hosted macOS CI qualifies the Darwin Docker Desktop adapter without starting
+a runtime VM: Darwin-side command selection, endpoint parsing, fail-closed
+endpoint ownership and unavailable/insufficient VM diagnostics run against
+deterministic injected fixtures. This is adapter-behavior proof only. It is
+not an end-to-end startup claim, it does not establish Dev Local runtime
+support, and the live engine smoke plus actual HTTPS and owned-cleanup
+verification are deferred to the separate real Mac runner qualification
+([core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md)).
+Native macOS remains an unsupported release runtime.
+
 
 Companion repositories are public, but they remain optional implementations behind Core-owned contracts. The Console never talks directly to a runtime or Node Connector. The Node Connector transports bounded operations selected and authorized by Core; it does not own desired state, authorization, placement or reconciliation. Their own CI is necessary but not sufficient for BaseHarbor release support: v0.4.23 requires exact-ref cross-repository evidence through the release requirements.

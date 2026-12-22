@@ -194,14 +194,38 @@ func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 			t.Errorf("new /proc access found in %s: use hostplatform interfaces instead", relPath)
 		}
 
-		// Check for browser opening (exec.Command with browser names)
-		if strings.Contains(content, "xdg-open") ||
-			strings.Contains(content, "open -a") ||
-			strings.Contains(content, "start ") {
-			// Check if this is in a test file (tests are allowed)
-			if !strings.HasSuffix(path, "_test.go") {
-				t.Errorf("new browser opening found in %s: use hostplatform.BrowserOpen interface instead", relPath)
-			}
+		// Check for browser opening in non-test files using AST, mirroring the
+		// cmd/baha check below: only actual exec.Command / exec.CommandContext
+		// calls whose launcher argument is a browser command (xdg-open,
+		// "open -a ...", "start") are flagged. Raw substring matching produced
+		// false positives on comments (e.g. "first-start checks" in
+		// internal/providers/runtime/podman/quadlet_exec.go), so the guard now
+		// inspects real call expressions instead of any string occurrence.
+		if !strings.HasSuffix(path, "_test.go") {
+			ast.Inspect(node, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok {
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+						if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == "exec" &&
+							(sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext") {
+							// CommandContext takes the context first, so the
+							// launcher is the second argument there.
+							argIdx := 0
+							if sel.Sel.Name == "CommandContext" {
+								argIdx = 1
+							}
+							if len(call.Args) > argIdx {
+								if lit, ok := call.Args[argIdx].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+									cmd := strings.Trim(lit.Value, `"`)
+									if cmd == "xdg-open" || strings.HasPrefix(cmd, "open -a") || cmd == "start" {
+										t.Errorf("new browser opening found in %s: use hostplatform.BrowserOpen interface instead", relPath)
+									}
+								}
+							}
+						}
+					}
+				}
+				return true
+			})
 		}
 
 		return nil
