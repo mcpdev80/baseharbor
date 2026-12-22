@@ -1829,6 +1829,47 @@ class RuntimeDockerEngineMappingTests(unittest.TestCase):
         self.assertTrue(result['unresolved_coverage'])
 
 
+class TrustedRuntimeLifecycleRoutingTests(unittest.TestCase):
+    def trusted_plan(self, *changed):
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        return planner.plan(diff(paths(*changed)), requirements, MAP)
+
+    def test_shared_engine_binding_keeps_both_light_gates_and_package_checks(self):
+        for path, required in (
+            ('internal/runtime/docker_engine.go', 'runtime-provider-package-tests'),
+            ('cmd/baha/docker_engine.go', 'cli-build'),
+        ):
+            with self.subTest(path=path):
+                result = self.trusted_plan(path)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
+                                 result['selected_gates'])
+                self.assertIn(required, {row['id'] for row in result['required_validation_checks']})
+
+    def test_podman_only_engine_lifecycle_does_not_run_docker(self):
+        result = self.trusted_plan('internal/providers/runtime/podman/local_authority.go')
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual(['atomic/podman/lifecycle'], result['selected_gates'])
+
+    def test_data_path_still_selects_its_heavy_gates_with_engine_changes(self):
+        result = self.trusted_plan('internal/runtime/docker_engine.go',
+                                   'internal/runtime/compose_files.go')
+        self.assertEqual('resolved', result['coverage_status'], result)
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/docker/lifecycle',
+                          'atomic/podman/data-capabilities', 'atomic/podman/lifecycle'],
+                         result['selected_gates'])
+
+    def test_engine_test_and_docs_do_not_request_runtime_gates(self):
+        for path in ('internal/runtime/docker_engine_test.go', 'docs/README.md'):
+            with self.subTest(path=path):
+                result = self.trusted_plan(path)
+                self.assertEqual('resolved', result['coverage_status'], result)
+                self.assertEqual([], result['selected_gates'])
+                if path.endswith('_test.go'):
+                    self.assertIn('runtime-provider-package-tests',
+                                  {row['id'] for row in result['required_validation_checks']})
+
+
 class CliEngineMappingTests(unittest.TestCase):
     def test_cli_docker_engine_selects_both_lifecycle_gates(self):
         # round2 A: cmd/baha/docker_engine.go is the CLI endpoint that calls the
@@ -4615,7 +4656,7 @@ class CLIErrorReferenceDocumentationRoutingTests(unittest.TestCase):
             REQ_CURRENT, MAP)
         self.assertEqual('resolved', result['coverage_status'], result)
         self.assertEqual([], result['unresolved_coverage'])
-        self.assertEqual(['atomic/docker/lifecycle'],
+        self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
                          result['selected_gates'])
         check_ids = {row['id'] for row in result['required_validation_checks']}
         self.assertTrue({'documentation-audit', 'mkdocs-en-strict',
@@ -4631,7 +4672,7 @@ class CLIErrorReferenceDocumentationRoutingTests(unittest.TestCase):
                 result = planner.plan(diff(paths('cmd/baha/docker_engine.go') + [change]),
                                       REQ_CURRENT, MAP)
                 self.assertEqual('unresolved', result['coverage_status'], result)
-                self.assertEqual(['atomic/docker/lifecycle'],
+                self.assertEqual(['atomic/docker/lifecycle', 'atomic/podman/lifecycle'],
                                  result['selected_gates'])
                 self.assertTrue(any(change.get('path') in reason
                                     for reason in result['unresolved_coverage']))
