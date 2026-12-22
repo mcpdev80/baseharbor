@@ -879,7 +879,7 @@ jobs:
             exit 1
           fi
           DISTRO="baha2"
-          STAGING="$RUNNER_TEMP/baha-rootfs"
+          STAGING="$GITHUB_WORKSPACE/baha-rootfs"
           rm -rf "$STAGING"
           mkdir -p "$STAGING/etc" "$STAGING/root" "$STAGING/bin" "$STAGING/usr/bin" "$STAGING/tmp"
           # Files are base64-encoded so they stay inside the YAML literal block
