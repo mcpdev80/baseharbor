@@ -928,8 +928,6 @@ jobs:
           wsl.exe --import "$DISTRO" "$STAGING" "$ROOTFS_TAR" --version 2
           echo "Distro imported successfully" >&2
           # Fail-loud genuine-WSL2 kernel + architecture proof before any test.
-          echo "Checking /wslcheck exists in guest" >&2
-          wsl.exe -d "$DISTRO" --exec /bin/ls -l /wslcheck 2>&1 || true
           echo "Running /wslcheck inside guest" >&2
           WSL_VERSION="$(wsl.exe -d "$DISTRO" --exec /wslcheck 2>&1)"
           echo "$WSL_VERSION" >&2
