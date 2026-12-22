@@ -243,13 +243,23 @@ type Executor interface {
 	UnitDir() (string, error)
 
 	// ReadUnitFile reads the content of a Quadlet unit file.
-	ReadUnitFile(unitDir, name string) ([]byte, error)
+	ReadUnitFile(ctx context.Context, unitDir, name string) ([]byte, error)
 
 	// WriteUnitFile writes a Quadlet unit file.
-	WriteUnitFile(unitDir, name string, content []byte, perm os.FileMode) error
+	WriteUnitFile(ctx context.Context, unitDir, name string, content []byte, perm os.FileMode) error
 
 	// RemoveUnitFile removes a Quadlet unit file.
-	RemoveUnitFile(unitDir, name string) error
+	RemoveUnitFile(ctx context.Context, unitDir, name string) error
+
+	// EnsureUnitDir creates the unit directory and its parents with the given
+	// permissions when they do not exist yet. The install and validate paths
+	// realize their unit directory exclusively through this seam.
+	EnsureUnitDir(ctx context.Context, unitDir string, perm os.FileMode) error
+
+	// ListUnitFiles returns the file names directly inside unitDir,
+	// excluding subdirectories. A missing unitDir is an error; callers that
+	// tolerate a missing unit directory decide that themselves.
+	ListUnitFiles(ctx context.Context, unitDir string) ([]string, error)
 
 	// RuntimeEnv returns the environment for systemctl --user commands.
 	// For local execution this includes XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS.
@@ -303,20 +313,315 @@ func (e *localExecutor) UnitDir() (string, error) {
 	return quadletUserUnitDir()
 }
 
-func (e *localExecutor) ReadUnitFile(unitDir, name string) ([]byte, error) {
+func (e *localExecutor) ReadUnitFile(_ context.Context, unitDir, name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(unitDir, name))
 }
 
-func (e *localExecutor) WriteUnitFile(unitDir, name string, content []byte, perm os.FileMode) error {
+func (e *localExecutor) WriteUnitFile(_ context.Context, unitDir, name string, content []byte, perm os.FileMode) error {
 	return os.WriteFile(filepath.Join(unitDir, name), content, perm)
 }
 
-func (e *localExecutor) RemoveUnitFile(unitDir, name string) error {
+func (e *localExecutor) RemoveUnitFile(_ context.Context, unitDir, name string) error {
 	return os.Remove(filepath.Join(unitDir, name))
+}
+
+func (e *localExecutor) EnsureUnitDir(_ context.Context, unitDir string, perm os.FileMode) error {
+	return os.MkdirAll(unitDir, perm)
+}
+
+func (e *localExecutor) ListUnitFiles(_ context.Context, unitDir string) ([]string, error) {
+	entries, err := os.ReadDir(unitDir)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		names = append(names, entry.Name())
+	}
+	return names, nil
 }
 
 func (e *localExecutor) RuntimeEnv() ([]string, error) {
 	return quadletUserRuntimeEnv(), nil
+}
+
+// MachineObserver observes the machine states reported by the selected
+// engine. The production wiring observes the engine machine observation
+// contract; hosted conformance fixtures inject recorded states so the real
+// machine endpoint validation runs without a live VM.
+type MachineObserver func(ctx context.Context) ([]MachineState, error)
+
+// MachineTransport executes unit and command operations inside the Podman
+// Machine VM selected by the endpoint binding. The transport is reached only
+// after the machine executor has validated the endpoint binding against the
+// observed machine state: an invalid endpoint fails with the typed
+// *hostplatform.Unsupported diagnosis and never performs a transport call.
+type MachineTransport interface {
+	// RunCommand executes a command inside the verified machine VM.
+	RunCommand(ctx context.Context, name string, args []string, env []string, input []byte) (string, error)
+
+	// EnsureUnitDir creates the unit directory and its parents inside the VM.
+	EnsureUnitDir(ctx context.Context, unitDir string, perm os.FileMode) error
+
+	// ReadUnitFile reads a unit file from inside the VM.
+	ReadUnitFile(ctx context.Context, unitDir, name string) ([]byte, error)
+
+	// WriteUnitFile writes a unit file inside the VM.
+	WriteUnitFile(ctx context.Context, unitDir, name string, content []byte, perm os.FileMode) error
+
+	// RemoveUnitFile removes a unit file inside the VM.
+	RemoveUnitFile(ctx context.Context, unitDir, name string) error
+
+	// ListUnitFiles lists the file names directly inside the unit directory.
+	ListUnitFiles(ctx context.Context, unitDir string) ([]string, error)
+}
+
+// NewMachineExecutor returns the provider-internal Podman Machine executor.
+// It realizes the same Quadlet seam as the local executor, but every unit
+// and command operation runs inside the selected machine VM through the
+// given transport. Before every VM operation the executor re-validates the
+// endpoint binding against the observed machine state with
+// ValidateMachineEndpoint: an invalid endpoint fails with the typed
+// *hostplatform.Unsupported diagnosis and performs no transport call. The
+// binding is never reinterpreted: discovery, ownership and endpoint
+// acceptance stay with the provider authority path in local_authority.go.
+func NewMachineExecutor(binding MachineEndpointBinding, observer MachineObserver, transport MachineTransport) (Executor, error) {
+	if observer == nil {
+		return nil, errors.New("a machine observer is required to validate the machine endpoint")
+	}
+	if transport == nil {
+		return nil, errors.New("a machine transport is required to run machine operations")
+	}
+	return &machineExecutor{binding: binding, observer: observer, transport: transport}, nil
+}
+
+// machineExecutor is the Executor implementation for a verified Podman
+// Machine endpoint. It adds no delivery semantics of its own: unit rendering,
+// lifecycle and resource handling stay with the existing Quadlet path, which
+// reaches the VM exclusively through this seam.
+type machineExecutor struct {
+	binding   MachineEndpointBinding
+	observer  MachineObserver
+	transport MachineTransport
+}
+
+// validate is the single acceptance point before every VM operation. It
+// observes the machine states of the selected engine and runs the shared
+// ValidateMachineEndpoint check against the expected binding. Every
+// rejection is the typed machine endpoint diagnosis.
+func (e *machineExecutor) validate(ctx context.Context) error {
+	name := strings.TrimSpace(e.binding.MachineName)
+	if name == "" {
+		return machineEndpointUnsupported(
+			"the machine executor has no selected machine binding",
+			"select the machine endpoint before validating it",
+			"bind the Podman Target to one machine and retry",
+		)
+	}
+	states, err := e.observer(ctx)
+	if err != nil {
+		return machineEndpointUnsupported(
+			"machine observation failed: "+err.Error(),
+			"observe the machine states of the selected engine before validating its endpoint",
+			"verify the selected Target's engine and its machine support, then retry",
+		)
+	}
+	for i := range states {
+		if strings.TrimSpace(states[i].Name) == name {
+			return ValidateMachineEndpoint(&states[i], e.binding)
+		}
+	}
+	return machineEndpointUnsupported(
+		fmt.Sprintf("machine %q is not reported by the selected engine", name),
+		"observe the machine states of the selected engine before validating its endpoint",
+		"verify the selected machine exists and is running, then retry",
+	)
+}
+
+func (e *machineExecutor) RunCommand(ctx context.Context, name string, args []string, env []string, input []byte) (string, error) {
+	if err := e.validate(ctx); err != nil {
+		return "", err
+	}
+	return e.transport.RunCommand(ctx, name, args, env, input)
+}
+
+func (e *machineExecutor) UnitDir() (string, error) {
+	owner := strings.TrimSpace(e.binding.Owner)
+	if owner == "" {
+		return "", errors.New("the machine executor has no machine owner")
+	}
+	// A Podman Machine is a Linux VM whose user home mirrors the machine
+	// owner; the rootless user Quadlet units live in ~/.config/containers/systemd.
+	// UnitDir is a pure path derivation and performs no VM call; the first VM
+	// operation still validates the endpoint binding.
+	return filepath.Join("/home", owner, ".config", "containers", "systemd"), nil
+}
+
+func (e *machineExecutor) ReadUnitFile(ctx context.Context, unitDir, name string) ([]byte, error) {
+	if err := e.validate(ctx); err != nil {
+		return nil, err
+	}
+	return e.transport.ReadUnitFile(ctx, unitDir, name)
+}
+
+func (e *machineExecutor) WriteUnitFile(ctx context.Context, unitDir, name string, content []byte, perm os.FileMode) error {
+	if err := e.validate(ctx); err != nil {
+		return err
+	}
+	return e.transport.WriteUnitFile(ctx, unitDir, name, content, perm)
+}
+
+func (e *machineExecutor) RemoveUnitFile(ctx context.Context, unitDir, name string) error {
+	if err := e.validate(ctx); err != nil {
+		return err
+	}
+	return e.transport.RemoveUnitFile(ctx, unitDir, name)
+}
+
+func (e *machineExecutor) EnsureUnitDir(ctx context.Context, unitDir string, perm os.FileMode) error {
+	if err := e.validate(ctx); err != nil {
+		return err
+	}
+	return e.transport.EnsureUnitDir(ctx, unitDir, perm)
+}
+
+func (e *machineExecutor) ListUnitFiles(ctx context.Context, unitDir string) ([]string, error) {
+	if err := e.validate(ctx); err != nil {
+		return nil, err
+	}
+	return e.transport.ListUnitFiles(ctx, unitDir)
+}
+
+func (e *machineExecutor) RuntimeEnv() ([]string, error) {
+	// Commands inside the verified machine run in the machine's own session
+	// environment. The host ambient environment must not leak into the VM, so
+	// the executor reports no environment and the transport applies none.
+	return nil, nil
+}
+
+// machineSSHTransport is the production MachineTransport. It realizes every
+// operation inside the verified machine with the engine's native
+// `podman machine ssh` contract, using the same native CLI selection and
+// environment as the engine authority check.
+type machineSSHTransport struct {
+	binding MachineEndpointBinding
+}
+
+// NewMachineSSHTransport returns the production transport for a machine
+// endpoint binding. It performs no validation of its own: callers reach it
+// exclusively through NewMachineExecutor, which validates the endpoint
+// before every transport call.
+func NewMachineSSHTransport(binding MachineEndpointBinding) MachineTransport {
+	return machineSSHTransport{binding: binding}
+}
+
+func (t machineSSHTransport) ssh(ctx context.Context, argv []string, input []byte) (string, error) {
+	path, err := exec.LookPath("podman")
+	if err != nil {
+		return "", err
+	}
+	full := append([]string{"machine", "ssh", t.binding.MachineName, "--"}, argv...)
+	cmd := exec.CommandContext(ctx, path, full...)
+	cmd.Env = runtimeCommandEnv(path)
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+	if runErr != nil {
+		commandErr := &CommandError{
+			Name:   "podman",
+			Args:   full,
+			Stderr: stderr.String(),
+			Err:    runErr,
+		}
+		var exit *exec.ExitError
+		if errors.As(runErr, &exit) {
+			commandErr.ExitCode = exit.ExitCode()
+		}
+		return stdout.String(), commandErr
+	}
+	return stdout.String(), nil
+}
+
+func (t machineSSHTransport) RunCommand(ctx context.Context, name string, args []string, env []string, input []byte) (string, error) {
+	argv := append([]string{}, args...)
+	argv = append([]string{name}, argv...)
+	if len(env) > 0 {
+		// The environment travels as explicit assignments so only the validated
+		// environment reaches the machine session.
+		wrapped := append([]string{"env"}, env...)
+		wrapped = append(wrapped, argv...)
+		argv = wrapped
+	}
+	return t.ssh(ctx, argv, input)
+}
+
+func (t machineSSHTransport) EnsureUnitDir(ctx context.Context, unitDir string, perm os.FileMode) error {
+	script := fmt.Sprintf("mkdir -p -- %s && chmod %s -- %s",
+		machineShellQuote(unitDir), machineOctalMode(perm, 0o777), machineShellQuote(unitDir))
+	_, err := t.ssh(ctx, []string{"sh", "-c", script}, nil)
+	return err
+}
+
+func (t machineSSHTransport) ReadUnitFile(ctx context.Context, unitDir, name string) ([]byte, error) {
+	// The argv is passed to the machine session without a shell, so the path
+	// travels as one literal argument.
+	output, err := t.ssh(ctx, []string{"cat", filepath.Join(unitDir, name)}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(output), nil
+}
+
+func (t machineSSHTransport) WriteUnitFile(ctx context.Context, unitDir, name string, content []byte, perm os.FileMode) error {
+	path := machineShellQuote(filepath.Join(unitDir, name))
+	// The file is created with a private umask first and then set to the exact
+	// unit mode, so no window exposes rendered unit content with loose
+	// permissions.
+	script := fmt.Sprintf("umask 077; cat > %s && chmod %s -- %s",
+		path, machineOctalMode(perm, 0o777), path)
+	_, err := t.ssh(ctx, []string{"sh", "-c", script}, content)
+	return err
+}
+
+func (t machineSSHTransport) RemoveUnitFile(ctx context.Context, unitDir, name string) error {
+	path := machineShellQuote(filepath.Join(unitDir, name))
+	// Removing an already absent unit file succeeds; callers treat a missing
+	// file as already removed.
+	_, err := t.ssh(ctx, []string{"sh", "-c", fmt.Sprintf("[ ! -e %s ] || rm -- %s", path, path)}, nil)
+	return err
+}
+
+func (t machineSSHTransport) ListUnitFiles(ctx context.Context, unitDir string) ([]string, error) {
+	quoted := machineShellQuote(unitDir)
+	script := fmt.Sprintf("[ -d %s ] || exit 0; find %s -maxdepth 1 -type f -printf '%%f\\n'", quoted, quoted)
+	output, err := t.ssh(ctx, []string{"sh", "-c", script}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, line := range strings.Split(output, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			names = append(names, line)
+		}
+	}
+	return names, nil
+}
+
+// machineShellQuote quotes a value for a POSIX sh single-quoted argument.
+func machineShellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+// machineOctalMode renders a file mode as the octal argument of chmod.
+func machineOctalMode(perm os.FileMode, mask os.FileMode) string {
+	return fmt.Sprintf("%04o", uint32(perm&mask))
 }
 
 // CommandError captures failed command execution with context. ExitCode is

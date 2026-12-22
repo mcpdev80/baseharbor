@@ -137,7 +137,7 @@ func TestLocalExecutorReadUnitFile(t *testing.T) {
 	}
 
 	executor := newLocalExecutor()
-	readContent, err := executor.ReadUnitFile(unitDir, unitName)
+	readContent, err := executor.ReadUnitFile(context.Background(), unitDir, unitName)
 	if err != nil {
 		t.Fatalf("ReadUnitFile() error = %v", err)
 	}
@@ -153,7 +153,7 @@ func TestLocalExecutorWriteUnitFile(t *testing.T) {
 	content := []byte("[Container]\nImage=test:latest\n")
 
 	executor := newLocalExecutor()
-	if err := executor.WriteUnitFile(unitDir, unitName, content, 0o644); err != nil {
+	if err := executor.WriteUnitFile(context.Background(), unitDir, unitName, content, 0o644); err != nil {
 		t.Fatalf("WriteUnitFile() error = %v", err)
 	}
 
@@ -177,7 +177,7 @@ func TestLocalExecutorRemoveUnitFile(t *testing.T) {
 	}
 
 	executor := newLocalExecutor()
-	if err := executor.RemoveUnitFile(unitDir, unitName); err != nil {
+	if err := executor.RemoveUnitFile(context.Background(), unitDir, unitName); err != nil {
 		t.Fatalf("RemoveUnitFile() error = %v", err)
 	}
 
@@ -363,15 +363,23 @@ func (s *stubExecutor) RunCommand(ctx context.Context, name string, args []strin
 
 func (s *stubExecutor) UnitDir() (string, error) { return "", nil }
 
-func (s *stubExecutor) ReadUnitFile(unitDir, name string) ([]byte, error) {
+func (s *stubExecutor) ReadUnitFile(_ context.Context, unitDir, name string) ([]byte, error) {
 	return nil, os.ErrNotExist
 }
 
-func (s *stubExecutor) WriteUnitFile(unitDir, name string, content []byte, perm os.FileMode) error {
+func (s *stubExecutor) WriteUnitFile(_ context.Context, unitDir, name string, content []byte, perm os.FileMode) error {
 	return nil
 }
 
-func (s *stubExecutor) RemoveUnitFile(unitDir, name string) error { return nil }
+func (s *stubExecutor) RemoveUnitFile(_ context.Context, unitDir, name string) error { return nil }
+
+func (s *stubExecutor) EnsureUnitDir(_ context.Context, unitDir string, perm os.FileMode) error {
+	return nil
+}
+
+func (s *stubExecutor) ListUnitFiles(_ context.Context, unitDir string) ([]string, error) {
+	return nil, nil
+}
 
 func (s *stubExecutor) RuntimeEnv() ([]string, error) { return nil, nil }
 
