@@ -578,8 +578,11 @@ func serve() error {
 			return
 		}
 		var created string
+		// created_at is cast to text because pgx v5 delivers timestamptz in its
+		// preferred binary format, which it cannot scan into a string; the text
+		// representation scans cleanly and is what the JSON API reports.
 		err = conn.QueryRow(r.Context(),
-			~BT~INSERT INTO entries (id, entry_key, entry_value) VALUES ($1, $2, $3) RETURNING created_at~BT~,
+			~BT~INSERT INTO entries (id, entry_key, entry_value) VALUES ($1, $2, $3) RETURNING created_at::text~BT~,
 			id, payload.Key, payload.Value).Scan(&created)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "entry persistence failed"})
@@ -590,7 +593,7 @@ func serve() error {
 	mux.HandleFunc("GET /entries/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var found entry
 		err := conn.QueryRow(r.Context(),
-			~BT~SELECT id, entry_key, entry_value, created_at FROM entries WHERE id = $1~BT~,
+			~BT~SELECT id, entry_key, entry_value, created_at::text FROM entries WHERE id = $1~BT~,
 			r.PathValue("id")).Scan(&found.ID, &found.Key, &found.Value, &found.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
