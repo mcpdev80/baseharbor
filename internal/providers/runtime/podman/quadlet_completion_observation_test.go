@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +36,7 @@ func TestQuadletCompletionRejectsUnownedOrLinkedInstalledFiles(t *testing.T) {
 			q := emptyQuadletProject("owned")
 			q.Files["owned-init.container"] = "canonical unit\n"
 			q.Files["owned-init.env"] = "protected material\n"
-			if err := WriteQuadletProject(dir, q); err != nil {
+			if err := WriteQuadletProject(context.Background(), dir, q); err != nil {
 				t.Fatal(err)
 			}
 			path := filepath.Join(dir, "owned-init.container")

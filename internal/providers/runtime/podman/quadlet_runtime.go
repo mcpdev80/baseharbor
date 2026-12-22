@@ -67,8 +67,11 @@ func quadletValidateProject(ctx context.Context, project QuadletProject) error {
 	return quadletValidateProjectMode(ctx, project, nil)
 }
 
-func quadletInstalledProjectFiles(dir, project string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
+func quadletInstalledProjectFiles(ctx context.Context, dir, project string) ([]string, error) {
+	// The installed unit listing reads through the Executor seam, so the
+	// install, remove and completion paths observe the same unit directory the
+	// active executor realizes.
+	entries, err := packageExecutor.ListUnitFiles(ctx, dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -77,13 +80,13 @@ func quadletInstalledProjectFiles(dir, project string) ([]string, error) {
 	}
 	prefix := sanitizeQuadletName(project) + "-"
 	var result []string
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) {
+	for _, name := range entries {
+		if !strings.HasPrefix(name, prefix) {
 			continue
 		}
-		switch filepath.Ext(entry.Name()) {
+		switch filepath.Ext(name) {
 		case ".container", ".build", ".network", ".volume", ".env":
-			result = append(result, entry.Name())
+			result = append(result, name)
 		}
 	}
 	sort.Strings(result)
@@ -154,7 +157,7 @@ func quadletInstallProject(ctx context.Context, project QuadletProject) error {
 	return quadletInstallProjectMode(ctx, project, nil)
 }
 
-func quadletChangedServiceUnits(project QuadletProject) ([]string, error) {
+func quadletChangedServiceUnits(ctx context.Context, project QuadletProject) ([]string, error) {
 	dir, err := packageExecutor.UnitDir()
 	if err != nil {
 		return nil, err
@@ -166,7 +169,7 @@ func quadletChangedServiceUnits(project QuadletProject) ([]string, error) {
 		if ext != ".container" && ext != ".env" {
 			continue
 		}
-		actual, err := packageExecutor.ReadUnitFile(dir, name)
+		actual, err := packageExecutor.ReadUnitFile(ctx, dir, name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -197,8 +200,8 @@ func quadletChangedServiceUnits(project QuadletProject) ([]string, error) {
 	return units, nil
 }
 
-func quadletProjectInstalledUnchanged(dir string, project QuadletProject) (bool, error) {
-	existing, err := quadletInstalledProjectFiles(dir, project.Project)
+func quadletProjectInstalledUnchanged(ctx context.Context, dir string, project QuadletProject) (bool, error) {
+	existing, err := quadletInstalledProjectFiles(ctx, dir, project.Project)
 	if err != nil {
 		return false, err
 	}
@@ -207,7 +210,7 @@ func quadletProjectInstalledUnchanged(dir string, project QuadletProject) (bool,
 	}
 
 	for name, desired := range project.Files {
-		actual, err := packageExecutor.ReadUnitFile(dir, name)
+		actual, err := packageExecutor.ReadUnitFile(ctx, dir, name)
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
@@ -280,7 +283,7 @@ func quadletStartProject(ctx context.Context, project QuadletProject, selected [
 }
 
 func quadletStartProjectMode(ctx context.Context, project QuadletProject, selected []string, build bool, credentialValues ...string) error {
-	changedUnits, err := quadletChangedServiceUnits(project)
+	changedUnits, err := quadletChangedServiceUnits(ctx, project)
 	if err != nil {
 		return err
 	}
@@ -618,7 +621,7 @@ func quadletRemoveProject(ctx context.Context, project QuadletProject, destroyVo
 	if err != nil {
 		return err
 	}
-	files, err := quadletInstalledProjectFiles(dir, project.Project)
+	files, err := quadletInstalledProjectFiles(ctx, dir, project.Project)
 	if err != nil {
 		return err
 	}
@@ -674,7 +677,7 @@ func quadletRemoveProject(ctx context.Context, project QuadletProject, destroyVo
 		if !destroyVolumes && strings.HasSuffix(name, ".volume") {
 			continue
 		}
-		if err := packageExecutor.RemoveUnitFile(dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := packageExecutor.RemoveUnitFile(ctx, dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
