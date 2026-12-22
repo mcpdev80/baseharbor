@@ -903,7 +903,10 @@ jobs:
           (cd "$STAGING/wslcheck" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go build -o "$STAGING/wslcheck" . ) 2>&1 | sed 's/^/[wslcheck] /' >&2
           # Register the distro from the rootfs tar. --version 2 forces WSL2.
           ROOTFS_TAR="$STAGING/rootfs.tar"
-          ( cd "$STAGING" && tar -caf "$ROOTFS_TAR" . )
+          # Use the native Windows tar (System32\tar.exe); Git Bash's tar
+          # cannot resolve the D:\a_\_temp staging path under MSYS.
+          WinTar="C:\Windows\System32\tar.exe"
+          ( cd "$STAGING" && "$WinTar" -caf "$ROOTFS_TAR" . )
           wsl.exe --list --quiet 2>/dev/null | grep -Fxq "$DISTRO" && wsl.exe --unregister "$DISTRO" >/dev/null 2>&1 || true
           wsl.exe --import "$DISTRO" "$STAGING" "$ROOTFS_TAR" --version 2
           # Fail-loud genuine-WSL2 kernel + architecture proof before any test.
@@ -918,7 +921,7 @@ jobs:
           chmod +x "$STAGING/run-genuine.sh"
           # Re-package with the wrapper inside, then re-import so the distro
           # can exec /run-genuine.sh.
-          ( cd "$STAGING" && tar -caf "$ROOTFS_TAR" . )
+          ( cd "$STAGING" && "$WinTar" -caf "$ROOTFS_TAR" . )
           wsl.exe --list --quiet 2>/dev/null | grep -Fxq "$DISTRO" && wsl.exe --unregister "$DISTRO" >/dev/null 2>&1 || true
           wsl.exe --import "$DISTRO" "$STAGING" "$ROOTFS_TAR" --version 2
           wsl.exe -d "$DISTRO" /run-genuine.sh
