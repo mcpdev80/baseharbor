@@ -902,7 +902,9 @@ jobs:
           printf '%s' 'cGFja2FnZSBtYWluCgppbXBvcnQgKAoJImZtdCIKCSJvcyIKCSJydW50aW1lIgoJInN0cmluZ3MiCikKCmZ1bmMgbWFpbigpIHsKCWRhdGEsIGVyciA6PSBvcy5SZWFkRmlsZSgiL3Byb2MvdmVyc2lvbiIpCglpZiBlcnIgIT0gbmlsIHsKCQlmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgcHJvb2YgZmFpbGVkOiBjYW5ub3QgcmVhZCAvcHJvYy92ZXJzaW9uOiAldlxuIiwgZXJyKQoJCW9zLkV4aXQoMSkKCX0KCWxvd2VyZWQgOj0gc3RyaW5ncy5Ub0xvd2VyKHN0cmluZyhkYXRhKSkKCWlmICFzdHJpbmdzLkNvbnRhaW5zKGxvd2VyZWQsICJtaWNyb3NvZnQiKSAmJiAhc3RyaW5ncy5Db250YWlucyhsb3dlcmVkLCAid3NsMiIpIHsKCQlmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgcHJvb2YgZmFpbGVkOiBub3QgYSBNaWNyb3NvZnQvV1NMMiBrZXJuZWw6ICVxXG4iLCBzdHJpbmdzLlRyaW1TcGFjZShzdHJpbmcoZGF0YSkpKQoJCW9zLkV4aXQoMSkKCX0KCWlmIHJ1bnRpbWUuR09BUkNIICE9ICJhbWQ2NCIgewoJCWZtdC5QcmludGYoImdlbnVpbmUgV1NMMiBwcm9vZiBmYWlsZWQ6IGd1ZXN0IGFyY2hpdGVjdHVyZSAlcyBpcyBub3QgYW1kNjQgZm9yIHRoZSBsaW51eC9hbWQ2NCB0ZXN0IGJpbmFyaWVzXG4iLCBydW50aW1lLkdPQVJDSCkKCQlvcy5FeGl0KDEpCgl9CglmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgZ3Vlc3QgdmlhIC9wcm9jL3ZlcnNpb24gKGFyY2ggJXMpOiAlc1xuIiwgcnVudGltZS5HT0FSQ0gsIHN0cmluZ3MuVHJpbVNwYWNlKHN0cmluZyhkYXRhKSkpCn0K' | base64 -d > "$STAGING/wslcheck/main.go"
           (cd "$STAGING/wslcheck" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go build -o "$STAGING/wslcheck" . ) 2>&1 | sed 's/^/[wslcheck] /' >&2
           # Register the distro from the rootfs tar. --version 2 forces WSL2.
-          ROOTFS_TAR="$STAGING/rootfs.tar"
+          # Package the rootfs into RUNNER_TEMP so the archive is never inside
+          # the tree it archives (native tar refuses to add itself).
+          ROOTFS_TAR="$RUNNER_TEMP/baha-rootfs.tar"
           # Use the native Windows tar (System32\tar.exe); Git Bash's tar
           # cannot resolve the D:\a_\_temp staging path under MSYS.
           WinTar="C:\Windows\System32\tar.exe"
@@ -920,7 +922,8 @@ jobs:
           printf '%s' 'IyEvYmluL3NoCnNldCAtdQpPVVQ9Ii93c2wyLWdlbnVpbmUtcnVuLmxvZyIKOiA+ICIkT1VUIgpmb3IgdCBpbiBob3N0cGxhdGZvcm0gb25ib2FyZGluZ2J1bmRsZTsgZG8KICBlY2hvICI9PT0gcnVubmluZyBXU0wyIGpvdXJuZXkgdGVzdHM6IC8kdC50ZXN0IiA+PiAiJE9VVCIKICAvJHQudGVzdCAtdGVzdC52IC10ZXN0LmNvdW50PTEgPj4gIiRPVVQiIDI+JjEKICB0ZXN0cmM9JD8KICBpZiBbICIkdGVzdHJjIiAtbmUgMCBdOyB0aGVuCiAgICBlY2hvICJHRU5VSU5FX1RFU1RfRkFJTFVSRTogLyR0LnRlc3QgZXhpdGVkICR0ZXN0cmMgaW5zaWRlIHRoZSBnZW51aW5lIFdTTDIgZ3Vlc3QiID4mMgogICAgY2F0ICIkT1VUIiA+JjIKICAgIGV4aXQgIiR0ZXN0cmMiCiAgZmkKZG9uZQppZiBncmVwIC1xICdeLS0tIFNLSVA6JyAiJE9VVCI7IHRoZW4KICBlY2hvICJHRU5VSU5FX1NLSVBfUkVKRUNURUQ6IGEgZ2VudWluZS1XU0wyIHRlc3Qgc2tpcHBlZCBpbnNpZGUgdGhpcyBndWVzdDsgYSByZWFsIFdTTDIgZ3Vlc3QgbXVzdCBQQVNTLCBub3QgU0tJUDsgZmFpbGluZyBsb3VkLiIgPiYyCiAgY2F0ICIkT1VUIiA+JjIKICBleGl0IDEKZmkKZWNobyAiR0VOVUlORV9XU0wyX1BBU1M6IGFsbCBnZW51aW5lLVdTTDIgdGVzdHMgcGFzc2VkIHdpdGggbm8gc2tpcCBpbnNpZGUgdGhlIFdTTDIgZ3Vlc3QgJERJU1RSTyIgPiYyCmV4aXQgMAo=' | base64 -d > "$STAGING/run-genuine.sh"
           chmod +x "$STAGING/run-genuine.sh"
           # Re-package with the wrapper inside, then re-import so the distro
-          # can exec /run-genuine.sh.
+          # can exec /run-genuine.sh. Archive outside STAGING so tar never
+          # adds the archive to itself.
           ( cd "$STAGING" && "$WinTar" -caf "$ROOTFS_TAR" . )
           wsl.exe --list --quiet 2>/dev/null | grep -Fxq "$DISTRO" && wsl.exe --unregister "$DISTRO" >/dev/null 2>&1 || true
           wsl.exe --import "$DISTRO" "$STAGING" "$ROOTFS_TAR" --version 2
