@@ -121,7 +121,6 @@ func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 		"cmd/baha/control_plane_operations.go":          true, // reports OS status
 		"cmd/baha/development_runtime_image.go":         true, // Linux-only dev runtime
 		"cmd/baha/dev_hosts.go":                         true, // Linux-only dev hosts
-		"cmd/baha/human_open.go":                        true, // browser open (consolidation target)
 		"cmd/baha/onboarding_managed_service.go":        true, // Linux-only onboarding
 		"cmd/baha/oras_setup.go":                        true, // platform-specific ORAS
 		"cmd/baha/rootless_bootstrap.go":                true, // Linux rootless setup
