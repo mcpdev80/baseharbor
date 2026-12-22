@@ -727,9 +727,11 @@ func restoreFixtureBackticks(source string) string {
 // materializePostgresUpgradeRestoreFixture materializes the synthetic
 // existing-application repository fixture directly into an isolated directory,
 // pins its workload module to the exact pgx version of the repository root
-// go.mod, resolves that module graph through the normal module protocol and
-// then pre-builds the workload binary offline (GOPROXY=off) so the container
-// build stays network-free. It returns the baseline manifest bytes.
+// go.mod, resolves that module graph through the normal module protocol,
+// pre-builds the workload binary offline (GOPROXY=off) so the container build
+// stays network-free, and initializes the repository identity in the canonical
+// owner store exactly like explicit initialization. It returns the baseline
+// manifest bytes.
 func materializePostgresUpgradeRestoreFixture(t *testing.T, repoRoot, appRepo string) (string, error) {
 	t.Helper()
 	if err := os.MkdirAll(appRepo, 0o755); err != nil {
@@ -788,7 +790,22 @@ func materializePostgresUpgradeRestoreFixture(t *testing.T, repoRoot, appRepo st
 	if buildOutput, err := build.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("build fixture workload offline: %w\n%s", err, buildOutput)
 	}
-	manifest, err := os.ReadFile(filepath.Join(appRepo, "baseharbor.yaml"))
+	// The fixture represents an existing application whose identity was already
+	// initialized once: the authored manifest carries no system-owned ID, while
+	// the canonical repository owner store holds the identity claim, exactly
+	// like explicit initialization leaves it. Read commands such as app plan
+	// then resolve the identity from the store instead of refusing to run.
+	manifestPath := filepath.Join(appRepo, application.RepositoryManifestName)
+	authoredManifest, err := application.LoadManifestFile(manifestPath)
+	if err != nil {
+		return "", err
+	}
+	authoredManifest.ApplicationID = application.MustNewApplicationID()
+	owner := application.Store{Root: filepath.Join(appRepo, ".baseharbor", "apps")}
+	if _, err := owner.Sync(authoredManifest); err != nil {
+		return "", fmt.Errorf("initialize fixture repository identity: %w", err)
+	}
+	manifest, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return "", err
 	}
