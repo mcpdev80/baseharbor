@@ -892,8 +892,19 @@ jobs:
           # Static linux/amd64 test binaries. CGO_ENABLED=0 keeps them
           # interpreter-free so they run inside the bare imported rootfs.
           echo "Building static linux/amd64 WSL2 journey test binaries" >&2
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/hostplatform.test" ./internal/hostplatform/ 2>&1 | sed 's/^/[hostplatform] /' >&2
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/onboardingbundle.test" ./internal/onboardingbundle/ 2>&1 | sed 's/^/[onboardingbundle] /' >&2
+          BUILD_LOG="$RUNNER_TEMP/go-build.log"
+          : > "$BUILD_LOG"
+          if ! CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/hostplatform.test" ./internal/hostplatform/ >> "$BUILD_LOG" 2>&1; then
+            echo "hostplatform test build FAILED:" >&2
+            cat "$BUILD_LOG" >&2
+            exit 1
+          fi
+          if ! CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/onboardingbundle.test" ./internal/onboardingbundle/ >> "$BUILD_LOG" 2>&1; then
+            echo "onboardingbundle test build FAILED:" >&2
+            cat "$BUILD_LOG" >&2
+            exit 1
+          fi
+          echo "Test binaries built successfully" >&2
           # A dedicated fail-loud /proc/version gate: a genuine WSL2 guest must
           # present a microsoft/wsl2 kernel line. The static /wslcheck binary
           # also proves the guest architecture (a linux/amd64 binary only
