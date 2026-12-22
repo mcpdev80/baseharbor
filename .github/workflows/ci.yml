@@ -915,16 +915,41 @@ jobs:
           rm -rf "$STAGING/wslcheck"
           mv "$STAGING/wslcheck.tmp" "$STAGING/wslcheck"
           chmod +x "$STAGING/wslcheck"
-          # Register the distro from the rootfs tar. --version 2 forces WSL2.
+          # WSL_UTF8=1 makes wsl.exe translate the UTF-16LE distro name from
+          # --unregister into UTF-8; without it the one-shot unregister can fail
+          # on a genuine guest. Export it for every later wsl.exe call.
+          export WSL_UTF8=1
+          # The WSL2 install directory is where wsl.exe stores the imported
+          # distro. It MUST stay outside STAGING (the build tree) so the archive
+          # is never built from a tree that already contains it.
+          WSL_INSTALL="$GITHUB_WORKSPACE/baha-wsl-install"
+          rm -rf "$WSL_INSTALL"
+          mkdir -p "$WSL_INSTALL"
+          # Clean up the registered distro and the build tree at job end and
+          # before the one-shot import, so archive and install dir never collide.
+          CLEANUP_DONE=0
+          cleanup() {
+            if [ "$CLEANUP_DONE" -eq 0 ]; then
+              CLEANUP_DONE=1
+              wsl.exe --list --quiet 2>/dev/null | grep -Fxq "$DISTRO" && wsl.exe --unregister "$DISTRO" >/dev/null 2>&1 || true
+              rm -rf "$WSL_INSTALL"
+              rm -rf "$STAGING"
+            fi
+          }
+          trap cleanup EXIT INT TERM
           # Package the rootfs into the workspace (C: drive) so the archive is
           # never inside the tree it archives and tar can resolve the path.
           ROOTFS_TAR="$GITHUB_WORKSPACE/baha-rootfs.tar"
-          # Use tar from PATH (Git Bash tar) which preserves Unix permissions.
-          ( cd "$STAGING" && tar -caf "$ROOTFS_TAR" . )
+          # On windows-2025 RUNNER_TEMP and GITHUB_WORKSPACE sit on D:\, so the
+          # Windows paths break GNU tar ("tar: Cannot connect to D:
+          # resolve failed", Exit 128) and wsl.exe --import. --force-local tells
+          # Git Bash tar to treat the Windows archive path literally; cygpath -u
+          # converts the import destination to the POSIX path wsl.exe accepts.
+          WSL_INSTALL_POSIX="$(cygpath -u "$WSL_INSTALL")"
+          ( cd "$STAGING" && tar --force-local -caf "$ROOTFS_TAR" . )
           echo "Rootfs archived to $ROOTFS_TAR" >&2
-          wsl.exe --list --quiet 2>/dev/null | grep -Fxq "$DISTRO" && wsl.exe --unregister "$DISTRO" >/dev/null 2>&1 || true
-          echo "Importing distro $DISTRO from $ROOTFS_TAR" >&2
-          wsl.exe --import "$DISTRO" "$STAGING" "$ROOTFS_TAR" --version 2
+          echo "Importing distro $DISTRO from $ROOTFS_TAR into $WSL_INSTALL_POSIX" >&2
+          wsl.exe --import "$DISTRO" "$WSL_INSTALL_POSIX" "$ROOTFS_TAR" --version 2
           echo "Distro imported successfully" >&2
           # Run the WSL2 journey test binaries inside the genuine guest. They
           # exercise detection, the scoped profile import and the first
@@ -934,15 +959,16 @@ jobs:
           # A static linux/amd64 Go runner (no shell interpreter needed in
           # the minimal rootfs) runs the journey test binaries inside the
           # guest, fails closed on any non-zero exit and hard-rejects a
-          # SKIP as a fail-loud condition. Archive outside STAGING so tar
-          # never adds the archive to itself.
+          # SKIP as a fail-loud condition. Build run-genuine into STAGING first,
+          # then archive once and import once: the archive is never inside the
+          # tree it archives, so tar never walks a tree containing itself.
           printf '%s' 'cGFja2FnZSBtYWluCgppbXBvcnQgKAoJImJ5dGVzIgoJImZtdCIKCSJvcyIKCSJvcy9leGVjIgoJInN0cmluZ3MiCikKCmZ1bmMgbWFpbigpIHsKCXRlc3RzIDo9IFtdc3RyaW5neyJob3N0cGxhdGZvcm0iLCAib25ib2FyZGluZ2J1bmRsZSJ9Cgl2YXIgb3V0IGJ5dGVzLkJ1ZmZlcgoJZm9yIF8sIHQgOj0gcmFuZ2UgdGVzdHMgewoJCWZtdC5GcHJpbnRmKCZvdXQsICI9PT0gcnVubmluZyBXU0wyIGpvdXJuZXkgdGVzdHM6IC8lcy50ZXN0ID09PVxuIiwgdCkKCQljbWQgOj0gZXhlYy5Db21tYW5kKCIvIit0KyIudGVzdCIsICItdGVzdC52IiwgIi10ZXN0LmNvdW50PTEiKQoJCXZhciBidWYgYnl0ZXMuQnVmZmVyCgkJZXJyIDo9IGNtZC5SdW4oKQoJCWJ1Zi5Xcml0ZShidWYuQnl0ZXMoKSkKCQlpZiBlcnIgIT0gbmlsIHsKCQkJZm10LkZwcmludGYob3MuU3RkZXJyLCAiR0VOVUlORV9URVNUX0ZBSUxVUkU6IC8lcy50ZXN0IGV4aXRlZCBpbnNpZGUgdGhlIGdlbnVpbmUgV1NMMiBndWVzdDogJXZcbiIsIHQsIGVycikKCQkJb3V0LldyaXRlU3RyaW5nKGJ1Zi5TdHJpbmcoKSkKCQkJb3MuU3RkZXJyLldyaXRlU3RyaW5nKG91dC5TdHJpbmcoKSkKCQkJb3MuRXhpdCgxKQoJCX0KCX0KCWlmIHN0cmluZ3MuQ29udGFpbnMob3V0LlN0cmluZygpLCAiLS0tIFNLSVA6IikgewoJCWZtdC5GcHJpbnRsbihvcy5TdGRlcnIsICJHRU5VSU5FX1NLSVBfUkVKRUNURUQ6IGEgZ2VudWluZS1XU0wyIHRlc3Qgc2tpcHBlZCBpbnNpZGUgdGhpcyBndWVzdDsgYSByZWFsIFdTTDIgZ3Vlc3QgbXVzdCBQQVNTLCBub3QgU0tJUDsgZmFpbGluZyBsb3VkLiIpCgkJb3V0LldyaXRlU3RyaW5nKCItLS1cbiIpCgkJZm10LkZwcmludGxuKG9zLlN0ZGVyciwgb3V0LlN0cmluZygpKQoJCW9zLkV4aXQoMSkKCX0KCWZtdC5GcHJpbnRsbihvcy5TdGRlcnIsICJHRU5VSU5FX1dTTDJfUEFTUzogYWxsIGdlbnVpbmUtV1NMMiB0ZXN0cyBwYXNzZWQgd2l0aCBubyBza2lwIGluc2lkZSB0aGUgV1NMMiBndWVzdCIpCglvcy5FeGl0KDApCn0K' | base64 -d > "$STAGING/run-genuine"
           chmod +x "$STAGING/run-genuine"
-          ( cd "$STAGING" && tar -caf "$ROOTFS_TAR" . )
-          echo "Re-archived rootfs with run-genuine binary" >&2
-          wsl.exe --list --quiet 2>/dev/null | grep -Fxq "$DISTRO" && wsl.exe --unregister "$DISTRO" >/dev/null 2>&1 || true
-          echo "Re-importing distro with run-genuine" >&2
-          wsl.exe --import "$DISTRO" "$STAGING" "$ROOTFS_TAR" --version 2
+          # --force-local tells Git Bash tar to treat the Windows archive path
+          # literally; cygpath -u gives wsl.exe the POSIX import destination.
+          ( cd "$STAGING" && tar --force-local -caf "$ROOTFS_TAR" . )
+          echo "Archived rootfs with run-genuine to $ROOTFS_TAR" >&2
+          wsl.exe --import "$DISTRO" "$WSL_INSTALL_POSIX" "$ROOTFS_TAR" --version 2
           echo "Executing /run-genuine inside guest" >&2
           wsl.exe -d "$DISTRO" /run-genuine
 
