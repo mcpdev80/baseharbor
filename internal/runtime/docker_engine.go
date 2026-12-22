@@ -187,6 +187,8 @@ func resolveDockerEngine(ctx context.Context, command string, selection DockerEn
 	if desktopVM != nil {
 		observation, err := desktopVM.Observe(ctx, result)
 		if err != nil {
+			// Fail closed: a Desktop VM observation gap withdraws the verified claim together with its diagnosis; the endpoint is never returned as verified on a failed observation.
+			result.Verified = false
 			return result, err
 		}
 		if observation.Discovered {
@@ -570,13 +572,13 @@ func parseDesktopVMStore(data []byte) (*dockerDesktopVMStore, error) {
 	return store, nil
 }
 
-// filesharingConfined reports whether the recorded file-sharing directories confine bind-mounts to the VM storage: the list must be recorded and must not share the whole host root "/".
+// filesharingConfined reports whether the recorded file-sharing directories confine bind-mounts to the VM storage: the list must be recorded and no entry may clean to the whole host root "/", so "//" and "/." count as root sharing too.
 func filesharingConfined(dirs []string) bool {
 	if dirs == nil {
 		return false
 	}
 	for _, dir := range dirs {
-		if strings.TrimSpace(dir) == "/" {
+		if filepath.Clean(strings.TrimSpace(dir)) == "/" {
 			return false
 		}
 	}
@@ -627,10 +629,10 @@ func (d *DockerDesktopVMDiscovery) Observe(ctx context.Context, engine DockerEng
 			"the Desktop VM owner could not be established from the host user and socket ownership", "verify the Desktop VM is owned by the host user running it", "reconnect the Desktop VM session and retry the observation")
 	}
 	state := DockerDesktopVMState{
-		// The D1 identity is the adapter's own endpoint probe answer, never a copy of the resolution probe's daemon identity.
+		// The D1 identity and classification come only from the adapter's own endpoint probe answer, never a copy of the resolution probe's identity or the socket path. A native host daemon behind a matched Desktop socket fails closed with docker.desktop.vm.isolated instead of adopting the host's physical capacity.
 		EndpointID:         strings.TrimSpace(info.ID),
 		VMOwner:            strings.TrimSpace(owner),
-		IsDesktopVM:        true,
+		IsDesktopVM:        info.OperatingSystem == "Docker Desktop",
 		BindMountProtected: filesharingConfined(store.FilesharingDirectories),
 		SocketProtected:    socketMatched,
 	}

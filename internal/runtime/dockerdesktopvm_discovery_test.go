@@ -147,6 +147,25 @@ func TestDockerDesktopVMDiscoveryNativeSocketWithStoreStaysUnclassified(t *testi
 	}
 }
 
+// TestDockerDesktopVMDiscoveryNativeDaemonBehindDesktopSocketFailsClosed verifies the D1 classification: a Desktop socket match alone never classifies an endpoint. A native host daemon answering behind a matched Desktop socket, with a Desktop settings store on the host, is not a Docker Desktop VM: the discovery fails closed with the docker.desktop.vm.isolated diagnosis instead of adopting the socket path or the host daemon's physical MemTotal as a VM claim.
+func TestDockerDesktopVMDiscoveryNativeDaemonBehindDesktopSocketFailsClosed(t *testing.T) {
+	// The Desktop socket matches and the host carries a Desktop settings store,
+	// but the daemon behind the socket answers natively: no Docker Desktop
+	// classification, so the endpoint must not become a Desktop VM.
+	fixture := healthyFixture()
+	fixture.info = `{"ID":"verified-daemon","OperatingSystem":"Linux","MemTotal":8589934592,"NCPU":4}`
+	discovery := discoveryProbeTest(t, fixture)
+	_, err := discovery.Observe(t.Context(), verifiedDiscoveryEngine())
+	if err == nil {
+		t.Fatal("a native host daemon behind a Desktop socket must not be adopted as a Desktop VM")
+	}
+	hostplatformtest.CheckUnsupported(t, err)
+	var unsupported *hostplatform.Unsupported
+	if !errors.As(err, &unsupported) || unsupported.CapabilityName != "docker.desktop.vm.isolated" {
+		t.Fatalf("want the docker.desktop.vm.isolated diagnosis, got %v", err)
+	}
+}
+
 // TestDockerDesktopVMDiscoveryRequiresVerifiedEndpoint verifies the discovery
 // fails closed on an unverified or identity-less endpoint instead of observing
 // nothing.
