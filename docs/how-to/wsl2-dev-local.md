@@ -243,6 +243,16 @@ sudo usermod -aG docker $USER
 - **Systemd:** Some features require systemd, which must be explicitly enabled in newer WSL2 versions
 - **Memory:** WSL2 has default memory limits; adjust `.wslconfig` for memory-intensive applications
 
+## Verification Status
+
+The following aspects are documented but **unverified** in genuine WSL2 environments:
+
+- **Real Windows/WSL2 Compose measurements:** Performance metrics and resource consumption in actual WSL2 environments have not been systematically measured. Users should benchmark their specific setup.
+- **WSL2 CI runtime:** There is no dedicated WSL2+Docker/Podman runner in the CI pipeline. All WSL2 behavior is documented based on detection logic and Linux container runtime principles, but not validated on a real WSL2 host in automated tests.
+- **Capacity limits:** The `.wslconfig` memory/processor limits shown above are examples. Actual available capacity depends on your Windows host configuration and WSL2 settings.
+
+For verified production use, test your specific WSL2 distribution and runtime combination before deployment.
+
 ## Next steps
 
 - [Application needs](application-needs.md)
