@@ -2,10 +2,11 @@
 """Select the targeted platform conformance lane from a verified PR diff.
 
 Card 0429-026: only the shared host-platform conformance sources, the lane
-machinery itself or the workflow that defines the lane launch the Mac/Windows
-conformance jobs. Unrelated PRs must never launch the platform matrix, and the
-selection always covers exactly the two targeted native lanes (darwin on
-macos-15 and windows), never a full runner matrix.
+machinery itself (lane script, planner and evidence validator) or the workflow
+that defines the lane launch the Mac/Windows conformance jobs. Unrelated PRs
+must never launch the platform matrix, and the selection always covers exactly
+the two targeted native lanes (darwin on macos-15 and windows), never a full
+runner matrix.
 
 The input is the verified pr-diff.json produced by pr-diff-base.py, so the
 selection is objective and cannot be skewed by unverified change lists.
@@ -19,7 +20,11 @@ CONFORMANCE_SOURCE_PREFIX = 'internal/hostplatform/'
 LANE_MACHINERY_PATHS = frozenset({
     'scripts/pr-platform-conformance-lane.sh',
     'scripts/pr-platform-conformance-plan.py',
+    'scripts/pr-conformance-validate/main.go',
 })
+# The whole validator directory is lane machinery: a weakened fail-closed
+# evidence check must never pass the selection unnoticed.
+VALIDATOR_SOURCE_PREFIX = 'scripts/pr-conformance-validate/'
 LANE_TEST_PREFIX = 'scripts/test_pr_platform_conformance'
 LANE_DEFINITION_PATH = '.github/workflows/ci.yml'
 
@@ -48,6 +53,7 @@ def select(changes):
             continue
         if (path.startswith(CONFORMANCE_SOURCE_PREFIX)
                 or path in LANE_MACHINERY_PATHS
+                or path.startswith(VALIDATOR_SOURCE_PREFIX)
                 or path.startswith(LANE_TEST_PREFIX)
                 or path == LANE_DEFINITION_PATH):
             reasons.add(path)

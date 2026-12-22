@@ -1100,7 +1100,9 @@ jobs:
           LANE_MACHINERY_PATHS = frozenset({
               'scripts/pr-platform-conformance-lane.sh',
               'scripts/pr-platform-conformance-plan.py',
+              'scripts/pr-conformance-validate/main.go',
           })
+          VALIDATOR_SOURCE_PREFIX = 'scripts/pr-conformance-validate/'
           LANE_TEST_PREFIX = 'scripts/test_pr_platform_conformance'
           LANE_DEFINITION_PATH = '.github/workflows/ci.yml'
           LANES = ('darwin', 'windows')
@@ -1135,6 +1137,7 @@ jobs:
                   continue
               if (path.startswith(CONFORMANCE_SOURCE_PREFIX)
                       or path in LANE_MACHINERY_PATHS
+                      or path.startswith(VALIDATOR_SOURCE_PREFIX)
                       or path.startswith(LANE_TEST_PREFIX)
                       or path == LANE_DEFINITION_PATH):
                   reasons.add(path)

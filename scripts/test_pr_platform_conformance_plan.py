@@ -1,12 +1,16 @@
 """Card 0429-026: targeted platform conformance lane selection and routing.
 
-The tests prove three things:
-1. Only conformance sources, the lane machinery or the lane definition launch
-   the Mac/Windows conformance jobs; unrelated PRs never launch the matrix.
+The tests prove four things:
+1. Only conformance sources, the lane machinery (including the Go evidence
+   validator directory) or the lane definition launch the Mac/Windows
+   conformance jobs; unrelated PRs never launch the matrix.
 2. The workflow wiring in ci.yml keeps the ten-minute cap, the targeted
    macos-15/windows runners and the fail-closed finalizer requirement.
 3. The lane script rejects a foreign platform before running any test, so a
    Linux fixture cannot substitute for native Darwin/Windows evidence.
+4. The trusted inline planner in ci.yml carries the same lane machinery
+   selection as pr-platform-conformance-plan.py, so a validator-only change
+   can never silently skip the conformance lane.
 """
 import importlib.util
 import json
@@ -16,6 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 
@@ -43,6 +48,8 @@ class SelectionTests(unittest.TestCase):
     def test_lane_machinery_and_tests_launch_the_lanes(self):
         for path in ('scripts/pr-platform-conformance-lane.sh',
                      'scripts/pr-platform-conformance-plan.py',
+                     'scripts/pr-conformance-validate/main.go',
+                     'scripts/pr-conformance-validate/main_test.go',
                      'scripts/test_pr_platform_conformance_plan.py'):
             with self.subTest(path=path):
                 selection = plan.select(changes(path))
@@ -86,6 +93,61 @@ class SelectionTests(unittest.TestCase):
                 ['python3', str(SCRIPTS / 'pr-platform-conformance-plan.py'), '--diff', str(diff)],
                 capture_output=True, text=True, check=True)
             self.assertTrue(json.loads(result.stdout)['required'])
+
+
+class InlinePlannerTests(unittest.TestCase):
+    """The trusted inline planner in ci.yml must carry the same lane machinery.
+
+    The pr_plan workflow inlines the selection logic so the trusted planner
+    job never executes the candidate's copy of pr-platform-conformance-plan.py.
+    Fixing only the module would therefore reopen the same selection gap; these
+    tests extract the inline planner and run it against synthetic diffs.
+    """
+
+    def setUp(self):
+        workflow = WORKFLOW.read_text()
+        match = re.search(
+            r"id: platform_conformance\n.*?<<'PYTHON'[^\n]*\n(.*?)\n[ \t]*PYTHON\n",
+            workflow, re.S)
+        self.assertIsNotNone(match, 'ci.yml must inline the lane selection planner')
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.script = Path(self.temp.name) / 'inline-planner.py'
+        self.script.write_text(textwrap.dedent(match.group(1)))
+
+    def run_planner(self, document):
+        diff = Path(self.temp.name) / 'pr-diff.json'
+        diff.write_text(document)
+        result = subprocess.run(['python3', str(self.script), str(diff)],
+                                capture_output=True, text=True, check=True)
+        return json.loads(result.stdout)
+
+    def test_validator_change_launches_the_lanes(self):
+        for path in ('scripts/pr-conformance-validate/main.go',
+                     'scripts/pr-conformance-validate/main_test.go'):
+            with self.subTest(path=path):
+                selection = self.run_planner(json.dumps({'changes': changes(path)}))
+                self.assertTrue(selection['required'], path)
+                self.assertEqual(['darwin', 'windows'], selection['lanes'])
+                self.assertIn(path, selection['reasons'])
+
+    def test_conformance_sources_still_launch_and_unrelated_paths_never_do(self):
+        self.assertTrue(self.run_planner(
+            json.dumps({'changes': changes('internal/hostplatform/host.go')}))['required'])
+        unrelated = self.run_planner(
+            json.dumps({'changes': changes('README.md', 'cmd/baha/main.go')}))
+        self.assertFalse(unrelated['required'])
+        self.assertEqual([], unrelated['lanes'])
+
+    def test_broken_diff_fails_closed(self):
+        selection = self.run_planner('{not json')
+        self.assertTrue(selection['required'])
+        self.assertEqual(['darwin', 'windows'], selection['lanes'])
+        self.assertTrue(any(reason.startswith('diff_error:') for reason in selection['reasons']))
+
+        selection = self.run_planner(json.dumps({'changes': {'not': 'a list'}}))
+        self.assertTrue(selection['required'])
+        self.assertIn('invalid_changes_list', selection['reasons'])
 
 
 class LaneScriptFailClosedTests(unittest.TestCase):

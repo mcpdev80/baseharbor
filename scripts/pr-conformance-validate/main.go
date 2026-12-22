@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 )
@@ -25,50 +26,51 @@ func main() {
 		os.Exit(2)
 	}
 
-	path := os.Args[1]
-	expectedGoos := os.Args[2]
-
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(os.Args[1])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "REJECT: evidence file is not valid JSON: %v\n", err)
 		os.Exit(1)
 	}
 
+	if err := validateEvidence(data, os.Args[2]); err != nil {
+		fmt.Fprintf(os.Stderr, "REJECT: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// validateEvidence applies the fail-closed binding rules to a conformance
+// evidence record. The record is accepted only when it carries the
+// conformance class, binds to the expected lane platform and carries the
+// runtime identity fields; every gap rejects with a concrete reason.
+func validateEvidence(data []byte, expectedGoos string) error {
 	var evidence conformanceEvidence
 	if err := json.Unmarshal(data, &evidence); err != nil {
-		fmt.Fprintf(os.Stderr, "REJECT: evidence file is not valid JSON: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("evidence file is not valid JSON: %w", err)
 	}
 
 	if evidence.Class != "host-platform-conformance" {
-		fmt.Fprint(os.Stderr, "REJECT: evidence has no conformance class\n")
-		os.Exit(1)
+		return errors.New("evidence has no conformance class")
 	}
 
 	if evidence.Platform != expectedGoos {
-		fmt.Fprintf(os.Stderr, "REJECT: evidence platform does not bind to the %s lane\n", expectedGoos)
-		os.Exit(1)
+		return fmt.Errorf("evidence platform does not bind to the %s lane", expectedGoos)
 	}
 
 	if evidence.Lane != expectedGoos {
-		fmt.Fprint(os.Stderr, "REJECT: evidence lane binding is missing\n")
-		os.Exit(1)
+		return errors.New("evidence lane binding is missing")
 	}
 
 	// Verify other fields exist and are strings (json decode already ensures this,
 	// but we check for empty strings to match python3 behavior).
 	if evidence.Architecture == "" {
-		fmt.Fprint(os.Stderr, "REJECT: evidence field architecture is missing or invalid\n")
-		os.Exit(1)
+		return errors.New("evidence field architecture is missing or invalid")
 	}
 	if evidence.GoVersion == "" {
-		fmt.Fprint(os.Stderr, "REJECT: evidence field goVersion is missing or invalid\n")
-		os.Exit(1)
+		return errors.New("evidence field goVersion is missing or invalid")
 	}
 	if evidence.SourceSha == "" {
-		fmt.Fprint(os.Stderr, "REJECT: evidence field sourceSha is missing or invalid\n")
-		os.Exit(1)
+		return errors.New("evidence field sourceSha is missing or invalid")
 	}
 
-	os.Exit(0)
+	return nil
 }
