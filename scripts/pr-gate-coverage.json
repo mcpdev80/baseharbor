@@ -155,12 +155,6 @@
         "source.gate.atomic.docker.observability",
         "source.gate.atomic.podman.observability"
       ]
-    },
-    {
-      "path": "internal/providers/runtime/docker",
-      "surfaces": [
-        "source.gate.atomic.docker.data.capabilities"
-      ]
     }
   ],
   "components": [
