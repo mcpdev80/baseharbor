@@ -9,7 +9,7 @@ is pending its exact-candidate evidence.
 | --- | --- | --- | --- | --- |
 | Native Linux | Docker / Compose | Release-qualified | Build/published artifact; runtime unproven | [v0.4.22 pre-release](https://github.com/mcpdev80/baseharbor/actions/runs/37385682137): atomic + HA + full Journey |
 | Native Linux, user systemd | Rootless Podman / Quadlet | Release-qualified | Build/published artifact; runtime unproven | Same exact-input pre-release, separate Podman proofs; user systemd is required |
-| WSL2 Linux guest | Docker / Podman | Unproven host combination | Unproven | Linux binary does not prove WSL service/network/terminal behavior |
+| WSL2 Linux guest | Docker / Podman | Unproven host combination | Unproven | Linux binary does not prove WSL service/network/terminal behavior. See [WSL2 Dev Local guide](../how-to/wsl2-dev-local.md) for setup and limitations. |
 | Native Windows | Any | Unsupported release binary/runtime | Unsupported | No native Windows Core artifact or live lifecycle qualification |
 | Native macOS | Any | Unsupported release binary/runtime | Unsupported | Linux VM/remote target is a different host context |
 | Linux | Kubernetes / K3s | Architecture/adoption proof only | Unproven | Kubernetes source/adoption tests do not deliver a supported Runtime Provider |

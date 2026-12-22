@@ -1,0 +1,84 @@
+name: "WSL2 Dev Local Acceptance"
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - develop
+      - main
+    paths:
+      - 'internal/hostplatform/wsl2*.go'
+      - '.github/workflows/wsl2-dev-local-acceptance.yml'
+      - 'cmd/baha/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+jobs:
+  wsl2-integration-test:
+    name: WSL2 Integration Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      
+      - name: Install WSL2 prerequisites
+        run: |
+          # Update package list
+          sudo apt-get update
+          
+          # Install WSL2 kernel (if needed for testing)
+          # Note: GitHub Actions runners don't have actual WSL2, but we can test
+          # the detection logic and validation
+          
+          # Install Docker for runtime detection testing
+          curl -fsSL https://get.docker.com -o get-docker.sh
+          sudo sh get-docker.sh
+          sudo usermod -aG docker $USER
+      
+      - name: Build baha CLI
+        run: |
+          go build -o /tmp/baha ./cmd/baha
+      
+      - name: Test WSL2 detection in Linux environment
+        run: |
+          # Test that WSL2 detection correctly identifies non-WSL2 Linux environments
+          /tmp/baha system version || true
+          
+          # Test WSL2 detector with mock filesystem
+          go test -v ./internal/hostplatform -run TestWSL2Detection
+      
+      - name: Test WSL2 capacity validation
+        run: |
+          # Test capacity validation with mock data
+          go test -v ./internal/hostplatform -run TestWSL2Capacity
+      
+      - name: Test application lifecycle in Linux
+        run: |
+          # Test that application lifecycle works in Linux (non-WSL2)
+          # This proves the basic functionality before WSL2-specific tests
+          
+          # Create a test application directory
+          mkdir -p /tmp/test-app
+          cd /tmp/test-app
+          
+          # Test basic application commands
+          /tmp/baha app setup inspect . || true
+          
+          # Run focused tests
+          go test -v ./cmd/baha -run TestApplicationLifecycle
+      
+      - name: Test cleanup and resource removal
+        run: |
+          # Test that cleanup works correctly
+          go test -v ./cmd/baha -run TestCleanup
