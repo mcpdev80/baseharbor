@@ -281,3 +281,64 @@ func TestResolveDockerEngineWiresDesktopVMDiscovery(t *testing.T) {
 		}
 	})
 }
+
+// capacityFixtureProbes builds the injected probe surface of the production
+// capacity collector: the endpoint CLI answers with docker info JSON (MemTotal
+// in bytes, as docker reports it) and the VM metadata store records the disk
+// allocation in MiB.
+func capacityFixtureProbes(info, store string) dockerDesktopVMProbes {
+	return dockerDesktopVMProbes{
+		vmStores: func() ([]string, error) { return []string{"/fixture/store.json"}, nil },
+		readFile: func(string) ([]byte, error) { return []byte(store), nil },
+		runCLI: func(context.Context, string, []string) ([]byte, error) {
+			return []byte(info), nil
+		},
+		now: time.Now,
+	}
+}
+
+// TestObserveDesktopVMCapacityConvertsByteEvidence verifies the production
+// capacity collector against genuine evidence shapes: docker info reports
+// MemTotal in bytes, so the collector converts it to MB, keeps the CPU count
+// as millicores and reads the disk allocation from the VM metadata store.
+func TestObserveDesktopVMCapacityConvertsByteEvidence(t *testing.T) {
+	probes := capacityFixtureProbes(`{"MemTotal":8589934592,"NCPU":4}`, `{"diskSizeMiB":61440}`)
+	capacity, err := observeDesktopVMCapacity(&probes)(t.Context(), "unix:///fixture/docker-desktop.sock")
+	if err != nil {
+		t.Fatalf("capacity collector rejected genuine byte evidence: %v", err)
+	}
+	if got := capacity.MemoryMB.Value; got != 8192 {
+		t.Errorf("memory = %d MB, want 8192 MB converted from 8589934592 bytes", got)
+	}
+	if got := capacity.CPUMillis.Value; got != 4000 {
+		t.Errorf("CPU = %d millicores, want 4000 from 4 CPUs", got)
+	}
+	if got := capacity.DiskMB.Value; got != 61440 {
+		t.Errorf("disk = %d MB, want the recorded 61440 MiB", got)
+	}
+	if capacity.MemoryMB.Quality != hostplatform.QualityMeasured || capacity.DiskMB.Quality != hostplatform.QualityMeasured {
+		t.Errorf("capacity quality = %v/%v, want measured evidence", capacity.MemoryMB.Quality, capacity.DiskMB.Quality)
+	}
+}
+
+// TestObserveDesktopVMCapacityFailsClosedWithoutUsableEvidence verifies the
+// collector fails closed with a typed diagnosis when the endpoint reports no
+// usable memory or the VM metadata records no disk allocation.
+func TestObserveDesktopVMCapacityFailsClosedWithoutUsableEvidence(t *testing.T) {
+	for name, tc := range map[string]struct {
+		info  string
+		store string
+	}{
+		"zero-memory": {info: `{"MemTotal":0,"NCPU":4}`, store: `{"diskSizeMiB":61440}`},
+		"no-disk":     {info: `{"MemTotal":8589934592,"NCPU":4}`, store: `{}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			probes := capacityFixtureProbes(tc.info, tc.store)
+			_, err := observeDesktopVMCapacity(&probes)(t.Context(), "unix:///fixture/docker-desktop.sock")
+			if err == nil {
+				t.Fatal("expected a typed diagnosis for unusable capacity evidence")
+			}
+			hostplatformtest.CheckUnsupported(t, err)
+		})
+	}
+}

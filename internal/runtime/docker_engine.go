@@ -24,7 +24,7 @@ func WithDockerEngineSelection(ctx context.Context, selection DockerEngineSelect
 	return context.WithValue(ctx, dockerEngineSelectionKey{}, selection)
 }
 
-// DockerEngineObservation records exactly what the single verified endpoint
+// DockerEngineObservation records exactly what the single verified endpoint probe answered: endpoint, context, mode, daemon identity, selection origin and verification state.
 type DockerEngineObservation struct {
 	Endpoint        string `json:"endpoint"`
 	Context         string `json:"context,omitempty"`
@@ -32,11 +32,11 @@ type DockerEngineObservation struct {
 	DaemonID        string `json:"daemon_id,omitempty"`
 	SelectionOrigin string `json:"selection_origin"`
 	Verified        bool   `json:"verified"`
-	// DesktopVM carries the verified vm-isolation proof for an endpoint established by the Docker Desktop discovery/observation adapter. It is nil for a non-Desktop VM;
+	// DesktopVM carries the verified vm-isolation proof for an endpoint established by the Docker Desktop discovery/observation adapter. It is nil for a non-Desktop VM; only a discovered Desktop VM with a passing proof carries one.
 	DesktopVM *DockerDesktopVMIsolation `json:"-"`
 }
 
-// ResolveDockerEngine resolves once and probes that exact socket. It never
+// ResolveDockerEngine resolves once and probes that exact socket. It never probes another engine as a fallback after a failed selection.
 func ResolveDockerEngine(ctx context.Context, command string) (DockerEngineObservation, error) {
 	selection, _ := ctx.Value(dockerEngineSelectionKey{}).(DockerEngineSelection)
 	return resolveDockerEngine(ctx, command, selection, dockerEngineOutput, os.Getenv, os.Getuid(), NewDockerDesktopVMDiscovery(command))
@@ -48,7 +48,7 @@ func dockerEngineOutput(ctx context.Context, command string, args []string, env 
 	return cmd.Output()
 }
 
-// rootlessSocketPath is the Rootless Docker socket of a uid. Tests replace
+// rootlessSocketPath is the Rootless Docker socket of a uid. Tests replace the rootlessSocketExists variable to simulate hosts with and without that daemon.
 func rootlessSocketPath(uid int) string {
 	return filepath.Join("/run/user", strconv.Itoa(uid), "docker.sock")
 }
@@ -62,7 +62,7 @@ var rootlessSocketExists = func(path string) bool {
 	return err == nil && info.Mode()&os.ModeSocket != 0
 }
 
-// rootlessCapable reports whether this host can run Rootless Docker at all:
+// rootlessCapable reports whether this host can run Rootless Docker at all: it needs unprivileged user namespaces, and a host that denies them runs System Docker as its active engine.
 var rootlessCapable = func() bool {
 	// 1. AppArmor gate: kernel.apparmor_restrict_unprivileged_userns (sysctl knob) — 1 means blocked, 0 means allowed, and it is the decisive signal on hardened / GitHub-hosted runners.
 	data, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
@@ -84,7 +84,7 @@ var rootlessCapable = func() bool {
 	return true
 }
 
-// hostDefaultEndpoint resolves the fully unconfigured host default the way
+// hostDefaultEndpoint resolves the fully unconfigured host default the way the Docker CLI does: Rootless wins wherever it can exist on this host, and System Docker is the active daemon where the host denies unprivileged user namespaces.
 func hostDefaultEndpoint(uid int) string {
 	if uid <= 0 {
 		return "unix://" + systemSocketPath
@@ -95,7 +95,7 @@ func hostDefaultEndpoint(uid int) string {
 	return "unix://" + rootlessSocketPath(uid)
 }
 
-// resolveDockerEngine determines the active Docker endpoint from Target,
+// resolveDockerEngine determines the active Docker endpoint from Target, environment, and the CLI's own context, in that precedence, and probes that one endpoint exactly; no path ever probes a second engine as a fallback.
 func resolveDockerEngine(ctx context.Context, command string, selection DockerEngineSelection, run func(context.Context, string, []string, []string) ([]byte, error), getenv func(string) string, uid int, desktopVM *DockerDesktopVMDiscovery) (DockerEngineObservation, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -257,7 +257,7 @@ func (c Compose) commandEnvironment(overrides map[string]string) ([]string, erro
 	return dockerBoundEnvironment(result, c.dockerEngine.Endpoint), nil
 }
 
-// composeChildEnvironment is the fail-closed environment for the Docker Compose
+// composeChildEnvironment is the fail-closed environment for the Docker Compose EXPANSION SINK: it keeps only BaseHarbor's own XDG isolation knobs and the documented, explicitly supported runtime inputs, dropping every other ambient variable instead of expanding it into a rendered Compose value.
 func (c Compose) composeChildEnvironment(environment map[string]string) ([]string, error) {
 	base := composeRuntimeCommandEnv(c.command)
 	for key, value := range environment {
@@ -294,7 +294,7 @@ func (c Compose) composeChildEnvironment(environment map[string]string) ([]strin
 	return merged, nil
 }
 
-// composeBuildChildEnvironment prepares the environment for the Docker Compose
+// composeBuildChildEnvironment prepares the environment for the Docker Compose IMAGE-BUILD child: workload-only credential values stay in the workload configuration and are kept out of the build environment, the primary control that keeps credentials out of image builds.
 func (c Compose) composeBuildChildEnvironment(environment map[string]string) ([]string, error) {
 	merged, err := c.composeChildEnvironment(environment)
 	if err != nil {
@@ -311,7 +311,7 @@ func (c Compose) composeBuildChildEnvironment(environment map[string]string) ([]
 	return build, nil
 }
 
-// mustComposeChildEnvironment is a helper for scrubbing; it ignores errors because the
+// mustComposeChildEnvironment is a helper for scrubbing; it ignores errors because the environment is already validated by the caller path.
 func mustComposeChildEnvironment(c Compose, environment map[string]string) []string {
 	env, _ := c.composeChildEnvironment(environment)
 	return env
@@ -320,7 +320,7 @@ func mustComposeChildEnvironment(c Compose, environment map[string]string) []str
 // Docker Desktop VM proof behind the host-platform boundary.
 const capacityFreshness = 5 * time.Minute
 
-// DockerDesktopVMState is the Desktop VM evidence an adapter's verified endpoint
+// DockerDesktopVMState is the Desktop VM evidence an adapter's verified endpoint carries: ownership, bind-mount and socket protection, and the VM identity the proof verifies.
 type DockerDesktopVMState struct {
 	// EndpointID is the daemon identity of the verified endpoint and the ownership evidence ValidatePlatformIdentity compares with the binding.
 	EndpointID string
@@ -334,21 +334,21 @@ type DockerDesktopVMState struct {
 	SocketProtected bool
 }
 
-// DockerDesktopVMCapacity is the effective Desktop VM capacity the endpoint
+// DockerDesktopVMCapacity is the effective Desktop VM capacity the endpoint's VM reports from its own evidence: memory, CPU and disk as measured observations.
 type DockerDesktopVMCapacity struct {
 	MemoryMB  hostplatform.ResourceObservation
 	CPUMillis hostplatform.ResourceObservation
 	DiskMB    hostplatform.ResourceObservation
 }
 
-// DockerDesktopVMCapacityRequirement is the minimum effective Desktop VM
+// DockerDesktopVMCapacityRequirement is the minimum effective Desktop VM capacity a workload demands; a zero field means that metric is not required.
 type DockerDesktopVMCapacityRequirement struct {
 	MemoryMB  int64
 	CPUMillis int64
 	DiskMB    int64
 }
 
-// DockerDesktopVMIsolation proves that the selected Docker Desktop endpoint
+// DockerDesktopVMIsolation proves that the selected Docker Desktop endpoint runs inside a verified Desktop VM, carrying the state, capacity and freshness clock the proof checks.
 type DockerDesktopVMIsolation struct {
 	state    DockerDesktopVMState
 	capacity DockerDesktopVMCapacity
@@ -356,17 +356,17 @@ type DockerDesktopVMIsolation struct {
 	now func() time.Time
 }
 
-// NewDockerDesktopVMIsolation creates a Desktop VM proof from the endpoint
+// NewDockerDesktopVMIsolation creates a Desktop VM proof from the endpoint evidence with the current time as its freshness clock.
 func NewDockerDesktopVMIsolation(state DockerDesktopVMState, capacity DockerDesktopVMCapacity) *DockerDesktopVMIsolation {
 	return &DockerDesktopVMIsolation{state: state, capacity: capacity, now: time.Now}
 }
 
-// NewDockerDesktopVMIsolationWithClock creates the same proof with an injected
+// NewDockerDesktopVMIsolationWithClock creates the same proof with an injected clock, so tests drive the freshness window deterministically.
 func NewDockerDesktopVMIsolationWithClock(state DockerDesktopVMState, capacity DockerDesktopVMCapacity, now func() time.Time) *DockerDesktopVMIsolation {
 	return &DockerDesktopVMIsolation{state: state, capacity: capacity, now: now}
 }
 
-// PlatformID returns the verified endpoint daemon identity as the Desktop VM's
+// PlatformID returns the verified endpoint daemon identity as the Desktop VM's platform identity for ownership comparison.
 func (v *DockerDesktopVMIsolation) PlatformID() string {
 	return v.state.EndpointID
 }
@@ -391,7 +391,7 @@ func (v *DockerDesktopVMIsolation) DiskAvailableMB() hostplatform.ResourceObserv
 	return v.capacity.DiskMB
 }
 
-// VerifyDockerDesktopVMIsolation proves the endpoint runs inside a verified
+// VerifyDockerDesktopVMIsolation proves the endpoint runs inside a verified Desktop VM: ownership, isolation and effective capacity all hold, or it fails closed.
 func (v *DockerDesktopVMIsolation) VerifyDockerDesktopVMIsolation(expectedID string, required DockerDesktopVMCapacityRequirement) error {
 	if v == nil {
 		return hostplatform.NewUnsupported("endpoint.validate",
@@ -411,7 +411,7 @@ func (v *DockerDesktopVMIsolation) VerifyDockerDesktopVMIsolation(expectedID str
 	return v.checkEffectiveCapacity(required)
 }
 
-// checkDockerDesktopVMOwner rejects an endpoint that carries no verified
+// checkDockerDesktopVMOwner rejects an endpoint that carries no verified Desktop VM owner claim.
 func (v *DockerDesktopVMIsolation) checkDockerDesktopVMOwner() error {
 	if strings.TrimSpace(v.state.VMOwner) == "" || v.state.EndpointID == "" {
 		return hostplatform.NewUnsupported("docker.desktop.vm.owner",
@@ -422,7 +422,7 @@ func (v *DockerDesktopVMIsolation) checkDockerDesktopVMOwner() error {
 	return nil
 }
 
-// checkIsolation rejects an endpoint that is not a Desktop VM or whose
+// checkIsolation rejects an endpoint that is not a Desktop VM or whose bind-mount or socket protection is not intact.
 func (v *DockerDesktopVMIsolation) checkIsolation() error {
 	switch {
 	case !v.state.IsDesktopVM:
@@ -445,7 +445,7 @@ func (v *DockerDesktopVMIsolation) checkIsolation() error {
 	}
 }
 
-// checkEffectiveCapacity rejects a missing, stale or unknown budget and any
+// checkEffectiveCapacity rejects a missing, stale or unknown budget and any metric below the required minimum.
 func (v *DockerDesktopVMIsolation) checkEffectiveCapacity(required DockerDesktopVMCapacityRequirement) error {
 	var now time.Time
 	if v.now != nil {
@@ -491,7 +491,7 @@ func capacityUnavailable(metric string, err error) error {
 		"collect fresh Desktop VM capacity evidence before retrying")
 }
 
-// Docker Desktop discovery/observation adapter behind the host-platform boundary
+// dockerDesktopVMProbes is the injectable Docker Desktop discovery/observation probe surface behind the host-platform boundary.
 type dockerDesktopVMProbes struct {
 	// vmStores resolves the Docker Desktop VM metadata locations, in probe order.
 	vmStores func() ([]string, error)
@@ -507,12 +507,12 @@ type dockerDesktopVMProbes struct {
 	now func() time.Time
 }
 
-// DockerDesktopVMDiscovery is the Docker Desktop discovery/observation adapter
+// DockerDesktopVMDiscovery is the Docker Desktop discovery/observation adapter: it discovers a Desktop VM behind the verified endpoint and yields the proof, or fails closed on any evidence gap.
 type DockerDesktopVMDiscovery struct {
 	probes dockerDesktopVMProbes
 }
 
-// NewDockerDesktopVMDiscovery wires the production probes: real filesystem
+// NewDockerDesktopVMDiscovery wires the production probes: real filesystem access, the endpoint-bound CLI and the VM capacity collector.
 func NewDockerDesktopVMDiscovery(command string) *DockerDesktopVMDiscovery {
 	probes := dockerDesktopVMProbes{
 		vmStores: desktopVMStorePaths,
@@ -530,7 +530,7 @@ func NewDockerDesktopVMDiscovery(command string) *DockerDesktopVMDiscovery {
 	return &DockerDesktopVMDiscovery{probes: probes}
 }
 
-// desktopVMStorePaths resolves the Docker Desktop VM metadata locations the
+// desktopVMStorePaths resolves the Docker Desktop VM metadata locations the discovery probes, in order.
 func desktopVMStorePaths() ([]string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -542,7 +542,7 @@ func desktopVMStorePaths() ([]string, error) {
 	}, nil
 }
 
-// dockerDesktopVMStore is the Docker Desktop VM metadata record the
+// dockerDesktopVMStore is the Docker Desktop VM metadata record the store files carry: owner, run socket and bind-mount policy.
 type dockerDesktopVMStore struct {
 	// VMOwner identifies the Desktop VM that owns the endpoint. Empty means unknown ownership.
 	VMOwner string `json:"vmOwner"`
@@ -552,7 +552,7 @@ type dockerDesktopVMStore struct {
 	BindMountProtected *bool `json:"bindMountProtected"`
 }
 
-// parseDesktopVMStore parses a Docker Desktop VM metadata store. A store that
+// parseDesktopVMStore parses a Docker Desktop VM metadata store. A store that cannot be parsed returns an error and the discovery fails closed on it.
 func parseDesktopVMStore(data []byte) (*dockerDesktopVMStore, error) {
 	var store dockerDesktopVMStore
 	if err := json.Unmarshal(data, &store); err != nil {
@@ -561,7 +561,7 @@ func parseDesktopVMStore(data []byte) (*dockerDesktopVMStore, error) {
 	return &store, nil
 }
 
-// DockerDesktopVMObservation is the outcome of one Desktop VM discovery for a
+// DockerDesktopVMObservation is the outcome of one Desktop VM discovery for a verified endpoint.
 type DockerDesktopVMObservation struct {
 	// Discovered reports whether the endpoint runs inside a Docker Desktop VM, established by the Desktop VM metadata probe.
 	Discovered bool
@@ -569,7 +569,7 @@ type DockerDesktopVMObservation struct {
 	Proof *DockerDesktopVMIsolation
 }
 
-// Observe discovers whether the verified engine endpoint runs inside a Docker
+// Observe discovers whether the verified engine endpoint runs inside a Docker Desktop VM and returns the passing proof, or fails closed on any evidence gap.
 func (d *DockerDesktopVMDiscovery) Observe(ctx context.Context, engine DockerEngineObservation) (DockerDesktopVMObservation, error) {
 	if !engine.Verified || strings.TrimSpace(engine.Endpoint) == "" || strings.TrimSpace(engine.DaemonID) == "" {
 		return DockerDesktopVMObservation{}, hostplatform.NewUnsupported("docker.desktop.vm.discovery",
@@ -591,7 +591,7 @@ func (d *DockerDesktopVMDiscovery) Observe(ctx context.Context, engine DockerEng
 	}
 	capacity, err := d.probes.observeVMCapacity(ctx, engine.Endpoint)
 	if err != nil {
-		// A capacity probe failure fails closed as a typed diagnosis; an
+		// A capacity probe failure fails closed as a typed diagnosis; an untyped collector error is wrapped into one.
 		var unsupported *hostplatform.Unsupported
 		if !errors.As(err, &unsupported) {
 			err = hostplatform.NewUnsupported("docker.desktop.vm.capacity",
@@ -609,7 +609,7 @@ func (d *DockerDesktopVMDiscovery) Observe(ctx context.Context, engine DockerEng
 	return DockerDesktopVMObservation{Discovered: true, Proof: proof}, nil
 }
 
-// discoverVMStore probes the VM metadata locations and returns the first store
+// discoverVMStore probes the VM metadata locations and returns the first store it finds, or nil when the host carries no Desktop VM metadata.
 func (d *DockerDesktopVMDiscovery) discoverVMStore() (*dockerDesktopVMStore, error) {
 	paths, err := sharedVMStorePaths(&d.probes)
 	if err != nil {
@@ -638,7 +638,7 @@ func (d *DockerDesktopVMDiscovery) discoverVMStore() (*dockerDesktopVMStore, err
 	return nil, nil
 }
 
-// observeState maps the Desktop VM metadata and endpoint socket probe into the
+// observeState maps the Desktop VM metadata and endpoint socket probe into the state evidence the proof verifies.
 func (d *DockerDesktopVMDiscovery) observeState(engine DockerEngineObservation, store *dockerDesktopVMStore) (DockerDesktopVMState, error) {
 	state := DockerDesktopVMState{
 		EndpointID:         engine.DaemonID,
@@ -665,7 +665,7 @@ func isDesktopVMSocket(info hostplatform.FileInfo) bool {
 	return os.FileMode(info.Mode)&os.ModeSocket != 0
 }
 
-// dockerEndpointSocketPath extracts the filesystem path of a unix socket
+// dockerEndpointSocketPath extracts the filesystem path of a unix socket endpoint; any other endpoint yields the empty string.
 func dockerEndpointSocketPath(endpoint string) string {
 	const prefix = "unix://"
 	if !strings.HasPrefix(endpoint, prefix) {
@@ -674,7 +674,7 @@ func dockerEndpointSocketPath(endpoint string) string {
 	return strings.TrimPrefix(endpoint, prefix)
 }
 
-// observeDesktopVMCapacity wires the production effective-capacity collector:
+// observeDesktopVMCapacity wires the production effective-capacity collector: the endpoint CLI reports memory in bytes and CPU count, and the VM metadata store records the disk allocation.
 func observeDesktopVMCapacity(probes *dockerDesktopVMProbes) func(ctx context.Context, endpoint string) (DockerDesktopVMCapacity, error) {
 	return func(ctx context.Context, endpoint string) (DockerDesktopVMCapacity, error) {
 		now := probes.now()
@@ -687,8 +687,8 @@ func observeDesktopVMCapacity(probes *dockerDesktopVMProbes) func(ctx context.Co
 				"relaunch the Desktop VM and retry the capacity observation")
 		}
 		var info struct {
-			MemTotalKB int64 `json:"MemTotal"`
-			NCPU       int64 `json:"NCPU"`
+			MemTotalBytes int64 `json:"MemTotal"`
+			NCPU          int64 `json:"NCPU"`
 		}
 		if err := json.Unmarshal(output, &info); err != nil {
 			return capacity, hostplatform.NewUnsupported("docker.desktop.vm.capacity",
@@ -696,14 +696,14 @@ func observeDesktopVMCapacity(probes *dockerDesktopVMProbes) func(ctx context.Co
 				"verify the Desktop VM endpoint reports its daemon resource info",
 				"relaunch the Desktop VM and retry the capacity observation")
 		}
-		if info.MemTotalKB <= 0 || info.NCPU <= 0 {
+		if info.MemTotalBytes <= 0 || info.NCPU <= 0 {
 			return capacity, hostplatform.NewUnsupported("docker.desktop.vm.capacity",
 				"the Desktop VM endpoint reports no usable memory or CPU evidence",
 				"verify the Desktop VM resource collector can observe the selected VM",
 				"collect fresh Desktop VM capacity evidence before retrying")
 		}
 		capacity.MemoryMB = hostplatform.ResourceObservation{
-			Value:     info.MemTotalKB / 1024,
+			Value:     info.MemTotalBytes / (1024 * 1024),
 			Source:    "docker-desktop-vm/daemon-info-memtotal",
 			Timestamp: now,
 			Quality:   hostplatform.QualityMeasured,
@@ -735,7 +735,7 @@ func observeDesktopVMCapacity(probes *dockerDesktopVMProbes) func(ctx context.Co
 	}
 }
 
-// desktopVMDiskAllocation reads the first VM metadata store that records a
+// desktopVMDiskAllocation reads the first VM metadata store that records a positive disk allocation, in probe order.
 func desktopVMDiskAllocation(probes *dockerDesktopVMProbes) (int64, bool, error) {
 	paths, err := sharedVMStorePaths(probes)
 	if err != nil {
@@ -768,7 +768,7 @@ func desktopVMDiskAllocation(probes *dockerDesktopVMProbes) (int64, bool, error)
 	return 0, false, nil
 }
 
-// sharedVMStorePaths resolves the VM metadata locations the discovery and
+// sharedVMStorePaths resolves the VM metadata locations the discovery and disk-allocation probes share.
 func sharedVMStorePaths(probes *dockerDesktopVMProbes) ([]string, error) {
 	paths, err := probes.vmStores()
 	if err != nil {
@@ -780,7 +780,7 @@ func sharedVMStorePaths(probes *dockerDesktopVMProbes) ([]string, error) {
 	return paths, nil
 }
 
-// VerifyEndpointOwnership runs the observation and verifies the discovered
+// VerifyEndpointOwnership runs the observation and verifies the discovered proof against the expected daemon identity before the endpoint is used.
 func (d *DockerDesktopVMDiscovery) VerifyEndpointOwnership(ctx context.Context, engine DockerEngineObservation, expectedID string, executeEndpoint, executePrivilegedFallback func()) error {
 	observation, err := d.Observe(ctx, engine)
 	if err != nil {
