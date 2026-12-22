@@ -248,7 +248,7 @@ sudo usermod -aG docker $USER
 The following aspects are documented but **unverified** in genuine WSL2 environments:
 
 - **Real Windows/WSL2 Compose measurements:** Performance metrics and resource consumption in actual WSL2 environments have not been systematically measured. Users should benchmark their specific setup.
-- **WSL2 CI runtime:** There is no dedicated WSL2+Docker/Podman runner in the CI pipeline. All WSL2 behavior is documented based on detection logic and Linux container runtime principles, but not validated on a real WSL2 host in automated tests.
+- **WSL2 CI runtime:** No WSL2/Windows Actions runner is registered in this repository (the only self-hosted runner is the Linux `baha-k3s-runner-01`), and no compatible hosted image is proven for genuine WSL2 with a real engine. Per the v0.4.29 release rules this runtime lane stays explicitly **unverified**; a skipped job or a native Windows compile is never claimed as WSL2 proof. Focused tests bind the Dev-Local check to the real host (`internal/hostplatform/wsl2_devlocal_test.go`): off genuine WSL2 it must fail closed with typed diagnoses and never pass as WSL2, and the genuine WSL2 branch runs only under GOOS=linux with a real engine. Exclusive Dev-Local cleanup preserving foreign resources is covered by focused ownership tests (`cmd/baha/app_devlocal_cleanup_ownership_test.go`); the broad suite stays on Linux.
 - **Capacity limits:** The `.wslconfig` memory/processor limits shown above are examples. Actual available capacity depends on your Windows host configuration and WSL2 settings.
 
 For verified production use, test your specific WSL2 distribution and runtime combination before deployment.
