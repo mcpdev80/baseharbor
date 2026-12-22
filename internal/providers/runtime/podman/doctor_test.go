@@ -18,7 +18,7 @@ func TestRuntimeDoctorChecksUsesVerifiedPodmanAuthority(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			podman := "#!/bin/sh\ncase \"$1\" in\ninfo) printf '%s' '" + tc.info + "' ;;\nversion) exit 0 ;;\n*) exit 1 ;;\nesac\n"
+			podman := "#!/bin/sh\ncase \"$1\" in\ninfo) printf '%s' '" + tc.info + "' ;;\nmachine) printf '[]' ;;\nversion) exit 0 ;;\n*) exit 1 ;;\nesac\n"
 			if err := os.WriteFile(filepath.Join(dir, "podman"), []byte(podman), 0o755); err != nil {
 				t.Fatal(err)
 			}
