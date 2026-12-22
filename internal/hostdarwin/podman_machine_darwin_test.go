@@ -298,6 +298,21 @@ func (t *darwinRecordingTransport) ListUnitFiles(_ context.Context, unitDir stri
 	return nil, nil
 }
 
+func (t *darwinRecordingTransport) MakeTempUnitDir(_ context.Context) (string, error) {
+	t.calls = append(t.calls, "make-temp-dir")
+	return "/tmp/baseharbor-quadlet-validate-darwin", nil
+}
+
+func (t *darwinRecordingTransport) RemoveUnitDir(_ context.Context, unitDir string) error {
+	t.calls = append(t.calls, "remove-dir "+unitDir)
+	return nil
+}
+
+func (t *darwinRecordingTransport) GeneratorPath(_ context.Context) (string, error) {
+	t.calls = append(t.calls, "generator-path")
+	return "/usr/lib/systemd/system-generators/podman-system-generator", nil
+}
+
 // darwinMachineExecutorFixture binds the conformance identity to the machine
 // executor exactly like a selected Target binding does.
 func darwinMachineExecutorFixture(t *testing.T, state *podman.MachineState, binding podman.MachineEndpointBinding) (podman.Executor, *darwinRecordingTransport) {
@@ -338,11 +353,24 @@ func TestDarwinMachineExecutorOwnedEndpointOperations(t *testing.T) {
 	if err := executor.RemoveUnitFile(ctx, unitDir, "owned-app.container"); err != nil {
 		t.Fatalf("RemoveUnitFile() error = %v", err)
 	}
+	tempDir, err := executor.MakeTempUnitDir(ctx)
+	if err != nil {
+		t.Fatalf("MakeTempUnitDir() error = %v", err)
+	}
+	if err := executor.RemoveUnitDir(ctx, tempDir); err != nil {
+		t.Fatalf("RemoveUnitDir() error = %v", err)
+	}
+	if _, err := executor.QuadletGeneratorPath(ctx); err != nil {
+		t.Fatalf("QuadletGeneratorPath() error = %v", err)
+	}
 
 	want := []string{
 		"write " + unitDir + "/owned-app.container 0644 [Container]\nImage=owned:latest\n",
 		"run systemctl --user start owned-app.service",
 		"remove " + unitDir + "/owned-app.container",
+		"make-temp-dir",
+		"remove-dir /tmp/baseharbor-quadlet-validate-darwin",
+		"generator-path",
 	}
 	if len(transport.calls) != len(want) {
 		t.Fatalf("recorded %d machine calls, want %d: %v", len(transport.calls), len(want), transport.calls)
@@ -387,7 +415,10 @@ func TestDarwinMachineExecutorInvalidEndpointZeroCalls(t *testing.T) {
 					_, err := executor.RunCommand(ctx, "systemctl", []string{"--user", "start", "owned-app.service"}, nil, nil)
 					return err
 				},
-				"RemoveUnitFile": func() error { return executor.RemoveUnitFile(ctx, unitDir, "owned-app.container") },
+				"RemoveUnitFile":       func() error { return executor.RemoveUnitFile(ctx, unitDir, "owned-app.container") },
+				"MakeTempUnitDir":      func() error { _, err := executor.MakeTempUnitDir(ctx); return err },
+				"RemoveUnitDir":        func() error { return executor.RemoveUnitDir(ctx, "/tmp/x") },
+				"QuadletGeneratorPath": func() error { _, err := executor.QuadletGeneratorPath(ctx); return err },
 			}
 			for name, operation := range operations {
 				err := operation()

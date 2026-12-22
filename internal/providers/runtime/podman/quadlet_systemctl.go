@@ -139,19 +139,30 @@ func WriteQuadletProject(ctx context.Context, dir string, project QuadletProject
 // message, even though the primary control keeps them out of the build child
 // environment.
 func quadletValidateProjectMode(ctx context.Context, project QuadletProject, credentialValues []string) error {
-	dir, err := os.MkdirTemp("", "baseharbor-quadlet-validate-*")
+	// The generator validation staging directory is created and removed
+	// through the Executor seam: the local executor stages it on the host,
+	// the machine executor inside the verified machine VM. No host temporary
+	// directory is created and no VM staging directory is left behind.
+	dir, err := packageExecutor.MakeTempUnitDir(ctx)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer packageExecutor.RemoveUnitDir(context.WithoutCancel(ctx), dir)
 	if err := WriteQuadletProject(ctx, dir, project); err != nil {
 		return err
 	}
-	generator, err := quadletGeneratorPath()
+	generator, err := packageExecutor.QuadletGeneratorPath(ctx)
 	if err != nil {
 		return err
 	}
-	env := append(os.Environ(), "QUADLET_UNIT_DIRS="+dir)
+	// Only the executor's runtime environment plus the staging directory
+	// reaches the generator: the host ambient environment must not leak into
+	// a machine VM session (machineExecutor.RuntimeEnv reports none).
+	env, err := packageExecutor.RuntimeEnv()
+	if err != nil {
+		return err
+	}
+	env = append(env, "QUADLET_UNIT_DIRS="+dir)
 	_, err = packageExecutor.RunCommand(ctx, generator, []string{"--user", "--dryrun"}, env, nil)
 	if err != nil {
 		return fmt.Errorf("validate Quadlet project %s: %s", project.Project, scrubQuadletStderr(strings.TrimSpace(err.Error()), credentialValues...))

@@ -264,7 +264,29 @@ type Executor interface {
 	// RuntimeEnv returns the environment for systemctl --user commands.
 	// For local execution this includes XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS.
 	RuntimeEnv() ([]string, error)
+
+	// MakeTempUnitDir creates a fresh, uniquely named temporary unit
+	// directory and returns its path. The local executor realizes it on the
+	// host; the machine executor realizes it inside the verified machine VM,
+	// so the generator validation staging never depends on or leaks a host
+	// temporary directory.
+	MakeTempUnitDir(ctx context.Context) (string, error)
+
+	// RemoveUnitDir removes a unit directory created through this seam,
+	// including everything inside it. Callers use it to clean up the
+	// generator validation staging directory.
+	RemoveUnitDir(ctx context.Context, unitDir string) error
+
+	// QuadletGeneratorPath resolves the podman-system-generator executable
+	// for the active execution context: on the local host or inside the
+	// verified machine VM. A Darwin host has no local generator; the machine
+	// VM does.
+	QuadletGeneratorPath(ctx context.Context) (string, error)
 }
+
+// quadletValidateTempPrefix names the temporary generator-validation staging
+// directory in both execution contexts.
+const quadletValidateTempPrefix = "baseharbor-quadlet-validate-"
 
 // localExecutor executes commands and file operations on the local host.
 // This is the default implementation for Linux and preserves the exact
@@ -348,6 +370,18 @@ func (e *localExecutor) RuntimeEnv() ([]string, error) {
 	return quadletUserRuntimeEnv(), nil
 }
 
+func (e *localExecutor) MakeTempUnitDir(_ context.Context) (string, error) {
+	return os.MkdirTemp("", quadletValidateTempPrefix+"*")
+}
+
+func (e *localExecutor) RemoveUnitDir(_ context.Context, unitDir string) error {
+	return os.RemoveAll(unitDir)
+}
+
+func (e *localExecutor) QuadletGeneratorPath(_ context.Context) (string, error) {
+	return quadletGeneratorPath()
+}
+
 // MachineObserver observes the machine states reported by the selected
 // engine. The production wiring observes the engine machine observation
 // contract; hosted conformance fixtures inject recorded states so the real
@@ -377,6 +411,18 @@ type MachineTransport interface {
 
 	// ListUnitFiles lists the file names directly inside the unit directory.
 	ListUnitFiles(ctx context.Context, unitDir string) ([]string, error)
+
+	// MakeTempUnitDir creates a uniquely named temporary unit directory
+	// inside the VM and returns its path.
+	MakeTempUnitDir(ctx context.Context) (string, error)
+
+	// RemoveUnitDir removes a unit directory inside the VM, including
+	// everything inside it.
+	RemoveUnitDir(ctx context.Context, unitDir string) error
+
+	// GeneratorPath resolves the podman-system-generator executable inside
+	// the VM and returns its absolute path.
+	GeneratorPath(ctx context.Context) (string, error)
 }
 
 // NewMachineExecutor returns the provider-internal Podman Machine executor.
@@ -495,6 +541,27 @@ func (e *machineExecutor) ListUnitFiles(ctx context.Context, unitDir string) ([]
 	return e.transport.ListUnitFiles(ctx, unitDir)
 }
 
+func (e *machineExecutor) MakeTempUnitDir(ctx context.Context) (string, error) {
+	if err := e.validate(ctx); err != nil {
+		return "", err
+	}
+	return e.transport.MakeTempUnitDir(ctx)
+}
+
+func (e *machineExecutor) RemoveUnitDir(ctx context.Context, unitDir string) error {
+	if err := e.validate(ctx); err != nil {
+		return err
+	}
+	return e.transport.RemoveUnitDir(ctx, unitDir)
+}
+
+func (e *machineExecutor) QuadletGeneratorPath(ctx context.Context) (string, error) {
+	if err := e.validate(ctx); err != nil {
+		return "", err
+	}
+	return e.transport.GeneratorPath(ctx)
+}
+
 func (e *machineExecutor) RuntimeEnv() ([]string, error) {
 	// Commands inside the verified machine run in the machine's own session
 	// environment. The host ambient environment must not leak into the VM, so
@@ -569,11 +636,25 @@ func (t machineSSHTransport) EnsureUnitDir(ctx context.Context, unitDir string, 
 	return err
 }
 
+// machineUnitMissingExitCode is the distinctive exit status of the machine
+// session ReadUnitFile script when the unit file does not exist. It lies far
+// outside the status range cat itself produces, so the transport translates
+// exactly "missing" into the os.ErrNotExist contract the unchanged and
+// first-start checks rely on, instead of reporting a generic *CommandError.
+const machineUnitMissingExitCode = 44
+
 func (t machineSSHTransport) ReadUnitFile(ctx context.Context, unitDir, name string) ([]byte, error) {
-	// The argv is passed to the machine session without a shell, so the path
-	// travels as one literal argument.
-	output, err := t.ssh(ctx, []string{"cat", filepath.Join(unitDir, name)}, nil)
+	target := machineShellQuote(filepath.Join(unitDir, name))
+	// The existence probe and the read travel as one machine session script,
+	// so a missing unit file surfaces as os.ErrNotExist exactly like the
+	// local executor's ENOENT result.
+	script := fmt.Sprintf("[ -e %s ] || exit %d; cat -- %s", target, machineUnitMissingExitCode, target)
+	output, err := t.ssh(ctx, []string{"sh", "-c", script}, nil)
 	if err != nil {
+		var commandErr *CommandError
+		if errors.As(err, &commandErr) && commandErr.ExitCode == machineUnitMissingExitCode {
+			return nil, fmt.Errorf("read unit file %s/%s: %w", unitDir, name, os.ErrNotExist)
+		}
 		return nil, err
 	}
 	return []byte(output), nil
@@ -612,6 +693,44 @@ func (t machineSSHTransport) ListUnitFiles(ctx context.Context, unitDir string) 
 		}
 	}
 	return names, nil
+}
+
+func (t machineSSHTransport) MakeTempUnitDir(ctx context.Context) (string, error) {
+	// mktemp -d creates the staging directory uniquely inside the VM, so no
+	// host temporary directory is created and no VM staging directory leaks.
+	output, err := t.ssh(ctx, []string{"sh", "-c", "mktemp -d /tmp/" + quadletValidateTempPrefix + "XXXXXX"}, nil)
+	if err != nil {
+		return "", err
+	}
+	dir := strings.TrimSpace(output)
+	if dir == "" {
+		return "", errors.New("machine session did not report a temporary unit directory")
+	}
+	return dir, nil
+}
+
+func (t machineSSHTransport) RemoveUnitDir(ctx context.Context, unitDir string) error {
+	quoted := machineShellQuote(unitDir)
+	_, err := t.ssh(ctx, []string{"sh", "-c", fmt.Sprintf("[ ! -e %s ] || rm -rf -- %s", quoted, quoted)}, nil)
+	return err
+}
+
+func (t machineSSHTransport) GeneratorPath(ctx context.Context) (string, error) {
+	// The generator is resolved inside the VM with the same probe order the
+	// local executor applies on the host: PATH first, then the native Quadlet
+	// generator locations. A Darwin host has no local generator; the VM does.
+	script := "command -v podman-system-generator 2>/dev/null || " +
+		"for p in /usr/lib/systemd/system-generators/podman-system-generator /usr/libexec/podman/quadlet; do " +
+		"if [ -x \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi; done; exit 1"
+	output, err := t.ssh(ctx, []string{"sh", "-c", script}, nil)
+	if err != nil {
+		return "", fmt.Errorf("resolve the Quadlet generator inside the machine VM: %w", err)
+	}
+	path := strings.TrimSpace(output)
+	if path == "" {
+		return "", errors.New("Podman Quadlet generator not found inside the machine VM")
+	}
+	return path, nil
 }
 
 // machineShellQuote quotes a value for a POSIX sh single-quoted argument.
