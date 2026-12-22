@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -19,7 +20,6 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/mcpdev80/baseharbor/internal/auth"
-	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 	"github.com/mcpdev80/baseharbor/internal/identity"
 	"golang.org/x/oauth2"
 )
@@ -174,7 +174,7 @@ func LoginWithVerifiedSetup(ctx context.Context, target, environment string, cfg
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("exchange operator OIDC authorization code failed; begin a new operator login and use its authorization URL")
+		return nil, errors.New("exchange operator OIDC authorization code failed; start a new operator login and use its authorization URL")
 	}
 	rawIDToken, ok := token.Extra("id_token").(string)
 	if !ok || strings.TrimSpace(rawIDToken) == "" {
@@ -382,15 +382,20 @@ func randomState() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(raw[:]), nil
 }
 
-// openBrowser launches the operator login authorization URL in the host
-// browser through the shared host platform boundary. It refuses non-HTTPS
-// targets and uses exec.Start so the process is not waited on.
 func openBrowser(target string) error {
 	u, err := url.Parse(target)
 	if err != nil || u.Scheme != "https" {
 		return errors.New("refusing to open non-HTTPS OIDC authorization URL")
 	}
-	return hostplatform.NewDefaultBrowserOpen(func(ctx context.Context, command string, args []string) error {
-		return exec.CommandContext(ctx, command, args...).Start()
-	}).OpenURL(target)
+	var command string
+	var args []string
+	switch runtime.GOOS {
+	case "darwin":
+		command, args = "open", []string{target}
+	case "windows":
+		command, args = "rundll32", []string{"url.dll,FileProtocolHandler", target}
+	default:
+		command, args = "xdg-open", []string{target}
+	}
+	return exec.Command(command, args...).Start()
 }

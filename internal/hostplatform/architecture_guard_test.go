@@ -83,6 +83,7 @@ func TestArchitectureGuardPlatformSpecificCode(t *testing.T) {
 		"internal/metrics/realization.go":                               true,
 		"internal/objectstorage/seaweedfs.go":                           true,
 		"internal/openbao/bootstrap.go":                                 true,
+		"internal/operatorauth/login.go":                                true,
 		"internal/providers/runtime/podman/quadlet_project.go":          true,
 		"internal/providers/runtime/podman/quadlet_render.go":           true,
 		"internal/providers/runtime/podman/quadlet_runtime.go":          true,
