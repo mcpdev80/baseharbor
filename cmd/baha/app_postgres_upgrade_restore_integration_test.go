@@ -727,8 +727,9 @@ func restoreFixtureBackticks(source string) string {
 // materializePostgresUpgradeRestoreFixture materializes the synthetic
 // existing-application repository fixture directly into an isolated directory,
 // pins its workload module to the exact pgx version of the repository root
-// go.mod and pre-builds the workload binary offline (GOPROXY=off) so the
-// container build stays network-free. It returns the baseline manifest bytes.
+// go.mod, resolves that module graph through the normal module protocol and
+// then pre-builds the workload binary offline (GOPROXY=off) so the container
+// build stays network-free. It returns the baseline manifest bytes.
 func materializePostgresUpgradeRestoreFixture(t *testing.T, repoRoot, appRepo string) (string, error) {
 	t.Helper()
 	if err := os.MkdirAll(appRepo, 0o755); err != nil {
@@ -768,6 +769,17 @@ func materializePostgresUpgradeRestoreFixture(t *testing.T, repoRoot, appRepo st
 	}
 	if err := os.WriteFile(goModPath, []byte(pinned), 0o644); err != nil {
 		return "", err
+	}
+	// A cold CI module cache does not yet contain every transitive go.mod the
+	// pinned pgx version needs (for example the historical test requirements
+	// of pgpassfile), so resolve the fixture module graph through the normal
+	// module protocol first; the workload build below then stays strictly
+	// offline and deterministic.
+	tidy := exec.Command("go", "mod", "tidy")
+	tidy.Dir = appRepo
+	tidy.Env = append(os.Environ(), "GOFLAGS=", "GOTOOLCHAIN=local")
+	if tidyOutput, err := tidy.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("resolve fixture workload modules: %w\n%s", err, tidyOutput)
 	}
 	build := exec.Command("go", "build", "-o", "workload-bin", ".")
 	build.Dir = appRepo

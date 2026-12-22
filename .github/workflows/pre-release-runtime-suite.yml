@@ -540,12 +540,24 @@ jobs:
             # The PostgreSQL upgrade-and-restore contract-change journey runs
             # on the exact atomic data-capabilities gate whenever its journey
             # test source changes (0429-037); the synthetic existing-repository
-            # fixture is materialized inside the test itself. The preceding
-            # journeys already loaded and published the candidate runtime
-            # image, so only the isolated test fixture environment is prepared
-            # here. The journey re-runs its own supported contract change,
-            # refusal and recovery; it never grants provider consent.
+            # fixture is materialized inside the test itself. The runtime reset
+            # also cleans the isolated local OCI registry, so the candidate
+            # runtime image is restored and republished before the journey,
+            # exactly like the backup-restore follow-up. The journey re-runs
+            # its own supported contract change, refusal and recovery; it never
+            # grants provider consent.
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
+            if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
+              archive="$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
+              if [ -s "$archive" ]; then
+                if [ "$RUNTIME" = "podman" ]; then
+                  env -u XDG_CONFIG_HOME -u XDG_DATA_HOME podman load -i "$archive"
+                else
+                  docker load -i "$archive"
+                fi
+              fi
+            fi
+            bash scripts/ci-local-oci-registry.sh publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release
             unset BASEHARBOR_TARGET
             export XDG_CONFIG_HOME="$RUNNER_TEMP/baseharbor-pg-upgrade-restore-xdg/config"
             export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-pg-upgrade-restore-xdg/data"
