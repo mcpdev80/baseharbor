@@ -315,6 +315,12 @@ func TestPostgresUpgradeRestoreContractChangeRecoveryInCI(t *testing.T) {
 	if err := refuseUnsupportedPostgresContractChange(ctx, &output); err != nil {
 		t.Fatalf("unsupported contract change was not refused before mutation: %v\n%s", err, output.String())
 	}
+	// Restore the repository to the last applied contract immediately: the
+	// refusal must not leave an unsupported manifest on disk, and the
+	// verification below resolves the manifest from the repository.
+	if err := os.WriteFile("baseharbor.yaml", []byte(changedManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	// Nothing changed: the original record, the workload API, the second
 	// instance boundary and the reported status are all untouched.
 	assertUpgradeRestoreSQLValue(t, ctx, resolved, "default",
@@ -327,11 +333,6 @@ func TestPostgresUpgradeRestoreContractChangeRecoveryInCI(t *testing.T) {
 	if !strings.Contains(output.String(), "Status: READY") {
 		t.Fatalf("refused change altered the reported status:\n%s", output.String())
 	}
-	// Restore the repository to the last applied contract before continuing.
-	if err := os.WriteFile("baseharbor.yaml", []byte(changedManifest), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	// Phase 5: destroy the upgraded deployment, then restore the verified
 	// backup into a separate recovery instance. The repository returns to the
 	// backed-up contract state first because restore is fail-closed against a
