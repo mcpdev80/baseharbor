@@ -235,8 +235,8 @@ baha app up
 - **Performance**: Datei-I/O auf Windows-Laufwerken (`/mnt/c/`) ist langsamer als im nativen WSL2-Dateisystem
 - **Speicher-Limits**: WSL2 gibt standardmäßig nur 50% des Systemspeichers frei; dies kann in `%USERPROFILE%\.wslconfig` angepasst werden
 
-## Weitere Informationen
+## Nächste Schritte
 
-- [WSL2-Installationsanleitung](https://docs.microsoft.com/windows/wsl/install)
-- [BaseHarbor-Architektur](../explanation/architecture.md)
-- [Plattform-Unterstützung](../reference/platform-support.md)
+- [Application needs](application-needs.md)
+- [Targets](../cli/targets.md)
+- [Environments](environments.md)

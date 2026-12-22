@@ -230,4 +230,3 @@ sudo usermod -aG docker $USER
 - [Application needs](application-needs.md)
 - [Targets](../cli/targets.md)
 - [Environments](environments.md)
-- [Troubleshooting guide](../reference/troubleshooting.md)
