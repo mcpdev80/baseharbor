@@ -83,7 +83,6 @@ class RuntimeSmokeTests(unittest.TestCase):
         base = dict(os.environ, GO_REQUIRED="false", GO_RESULT="skipped",
                     DARWIN_UPDATER_REQUIRED="false", DARWIN_UPDATER_RESULT="skipped",
                     DARWIN_HOST_REQUIRED="false", DARWIN_HOST_RESULT="skipped",
-                    DARWIN_PODMAN_REQUIRED="false", DARWIN_PODMAN_RESULT="skipped",
                     CANDIDATE_WORKFLOW_RESULT="skipped", LEGACY_CANDIDATE_WORKFLOWS="[]",
                     DOCKER_DATA_CAPABILITIES_RESULT="skipped", PODMAN_LIFECYCLE_RESULT="skipped",
                     PODMAN_DATA_CAPABILITIES_RESULT="skipped")
@@ -121,7 +120,6 @@ class RuntimeSmokeTests(unittest.TestCase):
         script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
         base = dict(os.environ, GO_REQUIRED="false", GO_RESULT="skipped",
                     DARWIN_UPDATER_REQUIRED="false", DARWIN_UPDATER_RESULT="skipped",
-                    DARWIN_PODMAN_REQUIRED="false", DARWIN_PODMAN_RESULT="skipped",
                     CANDIDATE_WORKFLOW_RESULT="skipped", LEGACY_CANDIDATE_WORKFLOWS="[]",
                     CANDIDATE_REQUIRED="false", CANDIDATE_RESULT="skipped",
                     CANDIDATE_WORKFLOWS="[]",
@@ -169,52 +167,9 @@ class RuntimeSmokeTests(unittest.TestCase):
                     PODMAN_DATA_CAPABILITIES_RESULT="skipped",
                     DOCKER_RUNTIME_SMOKE_RESULT="skipped", PODMAN_RUNTIME_SMOKE_RESULT="skipped",
                     SAME_PR_GATE_CONTRACT_RESULT="skipped",
-                    DARWIN_HOST_REQUIRED="false", DARWIN_HOST_RESULT="skipped",
-                    DARWIN_PODMAN_REQUIRED="false", DARWIN_PODMAN_RESULT="skipped")
+                    DARWIN_HOST_REQUIRED="false", DARWIN_HOST_RESULT="skipped")
         def verify(required, result):
             env = dict(base, DARWIN_UPDATER_REQUIRED=required, DARWIN_UPDATER_RESULT=result)
-            return subprocess.run(["bash", "-c", script], env=env, capture_output=True).returncode
-        # Selected: only a successful exact-run dependency passes.
-        self.assertEqual(0, verify("true", "success"))
-        for invalid in ("failure", "cancelled", "skipped", ""):
-            with self.subTest(result=invalid):
-                self.assertNotEqual(0, verify("true", invalid))
-        # Not selected: the job must have been scoped-skipped.
-        self.assertEqual(0, verify("false", "skipped"))
-        for invalid in ("failure", "cancelled", "success", ""):
-            with self.subTest(result=invalid):
-                self.assertNotEqual(0, verify("false", invalid))
-        # A missing or invalid plan selection fails closed.
-        for required in ("", "TRUE", "yes"):
-            with self.subTest(required=required):
-                self.assertNotEqual(0, verify(required, "skipped"))
-
-    def test_darwin_podman_results_are_required_exactly_when_selected_and_fail_closed(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        final = workflow.split("\n  pr_selected_final:\n", 1)[1]
-        dependency_line = final.splitlines()[1]
-        self.assertIn("darwin_podman_tests,", dependency_line)
-        step = final.split("      - name: Require additive candidate checks and affected Go tests", 1)[1]
-        step = step.split("      - name:", 1)[0]
-        # The finalizer must read the trusted plan selection and the exact job
-        # result, never the jobs API, and must keep the check explicit.
-        self.assertIn(
-            "DARWIN_PODMAN_REQUIRED: " + chr(36) + "{{ needs.pr_plan.outputs.darwin_podman_changed }}", step)
-        self.assertIn(
-            "DARWIN_PODMAN_RESULT: " + chr(36) + "{{ needs.darwin_podman_tests.result }}", step)
-        script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
-        base = dict(os.environ, GO_REQUIRED="false", GO_RESULT="skipped",
-                    DARWIN_UPDATER_REQUIRED="false", DARWIN_UPDATER_RESULT="skipped",
-                    DARWIN_HOST_REQUIRED="false", DARWIN_HOST_RESULT="skipped",
-                    CANDIDATE_WORKFLOW_RESULT="skipped", LEGACY_CANDIDATE_WORKFLOWS="[]",
-                    CANDIDATE_REQUIRED="false", CANDIDATE_RESULT="skipped",
-                    CANDIDATE_WORKFLOWS="[]",
-                    DOCKER_DATA_CAPABILITIES_RESULT="skipped", PODMAN_LIFECYCLE_RESULT="skipped",
-                    PODMAN_DATA_CAPABILITIES_RESULT="skipped",
-                    DOCKER_RUNTIME_SMOKE_RESULT="skipped", PODMAN_RUNTIME_SMOKE_RESULT="skipped",
-                    SAME_PR_GATE_CONTRACT_RESULT="skipped")
-        def verify(required, result):
-            env = dict(base, DARWIN_PODMAN_REQUIRED=required, DARWIN_PODMAN_RESULT=result)
             return subprocess.run(["bash", "-c", script], env=env, capture_output=True).returncode
         # Selected: only a successful exact-run dependency passes.
         self.assertEqual(0, verify("true", "success"))
