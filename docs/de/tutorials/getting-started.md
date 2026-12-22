@@ -59,7 +59,7 @@ zu öffnen.
 Öffnen Sie ein WSL2-Terminal (nicht PowerShell, nicht eine eigenständige VM):
 
 ```bash
-# Innerhalb Ihrer WSL2-Distribution
+# Inside your WSL2 distribution
 curl -fsSL https://raw.githubusercontent.com/mcpdev80/baseharbor/main/scripts/install.sh | bash
 export PATH="$HOME/.local/bin:$PATH"
 baha system version
