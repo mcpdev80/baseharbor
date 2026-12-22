@@ -226,6 +226,9 @@ func configureIsolatedTestTarget(t *testing.T) deployment.ResolvedTarget {
 // registerInstallationForTarget persists a valid Core installation under the
 // Target's runtime root (targets/<target>/runtime) if one is not already
 // present, so deployment-owner binding passes for managed-deployment tests.
+// The placeholder's runtime is the Target's actual provider, so a later native
+// Core start (installCore) reconciles the same installation instead of seeing a
+// conflicting selection on non-docker runtimes.
 func registerInstallationForTarget(t *testing.T, targetName string) error {
 	t.Helper()
 	installRoot, err := installationRuntimeRoot(t, targetName)
@@ -235,7 +238,7 @@ func registerInstallationForTarget(t *testing.T, targetName string) error {
 	if _, statErr := os.Stat(filepath.Join(installRoot, "installation.json")); !os.IsNotExist(statErr) {
 		return statErr
 	}
-	_, runErr := coreinstallation.Run(context.Background(), installRoot, coreinstallation.Spec{Target: targetName, Runtime: "docker", MachineRole: coreinstallation.Development}, coreinstallation.Steps{
+	_, runErr := coreinstallation.Run(context.Background(), installRoot, coreinstallation.Spec{Target: targetName, Runtime: registeredInstallationRuntime(targetName), MachineRole: coreinstallation.Development}, coreinstallation.Steps{
 		Preflight: func(context.Context, coreinstallation.State) error { return nil },
 		SQL:       func(context.Context, coreinstallation.State) error { return nil },
 		Secrets:   func(context.Context, coreinstallation.State) error { return nil },
@@ -245,6 +248,22 @@ func registerInstallationForTarget(t *testing.T, targetName string) error {
 		Verify: func(context.Context, coreinstallation.State) error { return nil },
 	})
 	return runErr
+}
+
+// registeredInstallationRuntime resolves the runtime provider a managed-deployment
+// test target actually uses from the saved Target configuration, so the
+// placeholder installation's spec matches the Core selection installCore later
+// requests. Targets without a saved configuration keep the historical docker
+// default, which also remains the correct value for docker-targeted tests.
+func registeredInstallationRuntime(targetName string) string {
+	cfg, err := deployment.LoadConfig()
+	if err != nil {
+		return "docker"
+	}
+	if def, ok := cfg.Targets[targetName]; ok && strings.TrimSpace(string(def.Runtime.Provider)) != "" {
+		return string(def.Runtime.Provider)
+	}
+	return "docker"
 }
 
 // installationRuntimeRoot resolves the Core installation runtime root
