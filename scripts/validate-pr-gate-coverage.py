@@ -93,6 +93,14 @@ _TRUSTED_NATIVE_FAMILIES = (
     (re.compile(r'internal/application/(?:postgres_backup|shared_postgres|shared_core_sql)'
                 r'(?:_[a-z0-9_]+)?\.go'),
      ('native/docker/data-capabilities', 'native/podman/data-capabilities')),
+    # The reviewed remote-workstation lifecycle is shared across Docker and
+    # Podman. New platform splits of these specific production seams inherit
+    # both existing onboarding gates; unrelated CLI and authority filenames
+    # remain subject to exact trusted ownership and minima.
+    (re.compile(r'(?:cmd/baha/remote_offboard|'
+                r'internal/controlplaneruntime/workstation_(?:auth|only))'
+                r'(?:_(?:linux|darwin|windows|unix))?\.go'),
+     ('native/docker/onboarding', 'native/podman/workstation-onboarding')),
 )
 
 

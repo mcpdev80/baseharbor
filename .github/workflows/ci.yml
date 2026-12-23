@@ -931,6 +931,12 @@ jobs:
             cat "$BUILD_LOG" >&2
             exit 1
           fi
+          # A candidate containing the scoped offboarding implementation must
+          # also execute its fixture contract inside the genuine WSL2 guest.
+          # The already mandatory guest/enrollment tests still run unchanged.
+          if [ -f cmd/baha/remote_offboard.go ]; then
+            printf '%s\n' required > "$STAGING/require-workstation-offboard"
+          fi
           echo "Test binaries built successfully" >&2
           # WSL_UTF8=1 makes wsl.exe translate the UTF-16LE distro name from
           # --unregister into UTF-8; without it the one-shot unregister can fail
@@ -1295,6 +1301,10 @@ jobs:
                   or p.startswith('internal/onboardingbundle/')
                   or p.startswith('cmd/baha/onboarding')
                   or p.startswith('cmd/baha/management_remote')
+                  or p.startswith('cmd/baha/remote_offboard')
+                  or p.startswith('cmd/baha/workstation_')
+                  or p.startswith('internal/controlplaneruntime/workstation_')
+                  or p.startswith('internal/workstationenrollment/')
                   or p.startswith('internal/targetaccess/')
                   or p.startswith('internal/operatorauth/')
               )

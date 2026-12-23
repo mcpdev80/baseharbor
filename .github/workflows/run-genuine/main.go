@@ -56,6 +56,36 @@ func parseVerbose(output string) parseResult {
 	return res
 }
 
+type testGroup struct {
+	name string
+	run  string
+}
+
+// testGroups preserves every existing genuine journey. An implementation
+// containing remote offboarding must additionally pass each scoped contract
+// fixture inside the same verified WSL2 guest. Require exact test names so an
+// absent or renamed regression fails rather than another test masking it.
+func testGroups(offboardRequired bool) []testGroup {
+	groups := []testGroup{
+		{"hostplatform", "TestWSL2Genuine"},
+		{"onboardingbundle", "TestGenuine"},
+		{"baha", "TestGenuineWSL2"},
+	}
+	if offboardRequired {
+		for _, name := range []string{
+			"TestRemoteOffboardRevokesOwnProfileAndLeavesPeerIntact",
+			"TestRemoteOffboardRefusesWithoutConfirmation",
+			"TestRemoteOffboardRefusesLocalTarget",
+			"TestRemoteOffboardAbortsWhenCoreRefusesRevoke",
+			"TestRemoteOffboardConfirmDeviceRevokedSkipsLiveRevoke",
+			"TestRemoteOffboardRejectsForeignProfileVersion",
+		} {
+			groups = append(groups, testGroup{"baha", "^" + name + "$"})
+		}
+	}
+	return groups
+}
+
 func main() {
 	// Genuine-WSL2 gate: the guest must present a microsoft/wsl2 kernel line at
 	// /proc/version, and only a linux/amd64 runner executes on an amd64 guest.
@@ -77,15 +107,11 @@ func main() {
 	// deliberately skip when they detect WSL2; those are not provenance tests.
 	// Filter the run to the genuine tests only so the fail-loud SKIP rejection
 	// never trips on the unrelated edge cases.
-	tests := []struct {
-		name string
-		run  string
-	}{
-		{"hostplatform", "TestWSL2Genuine"},
-		{"onboardingbundle", "TestGenuine"},
-		{"baha", "TestGenuineWSL2"},
+	_, markerErr := os.Stat("/require-workstation-offboard")
+	if markerErr != nil && !errors.Is(markerErr, os.ErrNotExist) {
+		fail("cannot inspect scoped offboarding requirement: %v", markerErr)
 	}
-	for _, t := range tests {
+	for _, t := range testGroups(markerErr == nil) {
 		runGenuineTest(t.name, t.run)
 	}
 	stderr("GENUINE_WSL2_PASS: all genuine-WSL2 tests passed with no skip inside the WSL2 guest")
