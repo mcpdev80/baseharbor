@@ -81,6 +81,11 @@ def main():
          '{{.ImportPath}}|{{.ForTest}}|{{join .Deps " "}}', "./..."],
         capture_output=True, text=True, check=True)
     paths = [path for path in args if path.endswith(".go")]
+    # A Go source outside the module root (for example a workflow-only runner
+    # under .github/workflows/<tool>) is not a product package the module can
+    # import; it must not fail product affected-package selection.
+    module_prefix = module + "/"
+    paths = [path for path in paths if path == module or path.startswith(module_prefix)]
     modules, all_go = ((), False)
     if len(paths) != len(args):
         if not base:

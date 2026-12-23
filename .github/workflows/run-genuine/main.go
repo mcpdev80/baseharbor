@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 )
 
@@ -25,10 +26,10 @@ func main() {
 	} else if sig := strings.ToLower(string(data)); !strings.Contains(sig, "microsoft") && !strings.Contains(sig, "wsl2") {
 		fail("/proc/version has no microsoft/wsl2 signature; not a genuine WSL2 guest")
 	}
-	if arch, err := exec.Command("uname", "-m").Output(); err != nil {
-		fail("could not run uname: %v", err)
-	} else if strings.TrimSpace(string(arch)) != "x86_64" {
-		fail("runner arch is %s, expected x86_64 (linux/amd64) guest", strings.TrimSpace(string(arch)))
+	// The minimal rootfs has no `uname`, so read the architecture directly
+	// from the runtime constants instead of spawning a shell binary.
+	if runtime.GOARCH != "amd64" {
+		fail("runner arch is %s, expected amd64 (linux/amd64) guest", runtime.GOARCH)
 	}
 	stderr("GENUINE_WSL2_PROOF_OK: linux/amd64 guest with microsoft/wsl2 kernel in /proc/version")
 
