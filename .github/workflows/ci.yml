@@ -994,33 +994,34 @@ jobs:
           echo "Importing distro $DISTRO from $ROOTFS_TAR into $WSL_INSTALL_POSIX" >&2
           wsl.exe --import "$DISTRO" "$WSL_INSTALL_POSIX" "$ROOTFS_TAR" --version 2
           echo "Distro imported successfully" >&2
-          # Every guest call below MUST pass the guest path to wsl.exe unchanged.
-          # Git Bash/MSYS path-converts a leading-POSIX argument into a Windows
-          # path (e.g. /run-genuine -> C:/Program Files/Git/usr/bin/run-genuine)
-          # and WSL2 then fails inside C: or hangs. Hide the leading slash inside
-          # one bash-single-quoted string that starts with the command word (sh /
-          # busybox), so the argument MSYS sees does not start with a path and is
-          # left alone; the guest's own interpreter resolves the real /run-genuine.
-          # --mode already made the imported rootfs executable, so execvpe never
-          # fails with "Permission denied".
-          # Time-bound each guest step so a wedged guest shows a concrete timeout
-          # instead of running to the 15-minute job ceiling.
+          # Every guest call below MUST reach the WSL2 guest unchanged. Git
+          # Bash/MSYS path-converts a leading-POSIX argument into a Windows path
+          # (e.g. /run-genuine -> C:/Program Files/Git/usr/bin/run-genuine), so
+          # WSL2 fails inside C: or hangs. Prefixing with a second slash makes
+          # MSYS treat the argument as a UNC/network path that it does not
+          # convert; Linux normalizes //x to /x, so the guest still sees the
+          # real path. Pass the program and its parameters as separate --exec
+          # arguments (never a merged compound string) so the guest interpreter
+          # gets a clean argv. --mode already made the imported rootfs
+          # executable, so execvpe never fails with "Permission denied".
+          # Time-bound each guest step so a wedged guest shows a concrete
+          # timeout instead of running to the 15-minute job ceiling.
           echo "Probe: verify import wrote an executable /run-genuine" >&2
-          if ! timeout 60 wsl.exe -d "$DISTRO" 'busybox test -x /run-genuine'; then
+          if ! timeout 60 wsl.exe -d "$DISTRO" --exec //bin/busybox test -x //run-genuine; then
             echo "imported rootfs is not executable or guest probe failed; failing loud" >&2
             exit 1
           fi
           echo "Probed: /run-genuine is executable in the guest" >&2
           echo "Run: execute the static genuine-WSL2 journey runner inside the guest" >&2
-          if ! timeout 300 wsl.exe -d "$DISTRO" 'sh -c /run-genuine'; then
+          if ! timeout 300 wsl.exe -d "$DISTRO" --exec //run-genuine; then
             echo "run-genuine exited non-zero inside the guest; failing loud" >&2
             exit 1
           fi
           # The runner writes its report to /run-genuine.out inside the guest.
           # Cat it out of the ephemeral distro BEFORE cleanup unregisters it, so a
-          # genuine-WSL2 failure is diagnosable via a CI artifact. The guest path
-          # is quoted so Git Bash does not MSYS-convert it into a Windows path.
-          if timeout 30 wsl.exe -d "$DISTRO" 'busybox cat /run-genuine.out' > "$GITHUB_WORKSPACE/run-genuine.out" 2>/dev/null; then
+          # genuine-WSL2 failure is diagnosable via a CI artifact. Same UNC
+          # prefix keeps MSYS from mangling the guest path.
+          if timeout 30 wsl.exe -d "$DISTRO" --exec //bin/busybox cat //run-genuine.out > "$GITHUB_WORKSPACE/run-genuine.out" 2>/dev/null; then
             echo "Saved genuine-WSL2 runner report to $GITHUB_WORKSPACE/run-genuine.out" >&2
           else
             echo "No /run-genuine.out produced by the runner" >&2
