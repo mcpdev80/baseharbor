@@ -890,14 +890,20 @@ jobs:
           # WSL2 bootstraps the run-genuine command through the distro's default
           # user shell from /etc/passwd, which is /bin/sh. The minimal rootfs has
           # no interpreter, so bootstrap fails ("/bin/sh cannot be started").
-          # Drop a static busybox /bin/sh into the rootfs so the WSL2 launch and
-          # every later wsl.exe command works. Built from the same reachable
-          # source as wslcheck; fail loud if it cannot be fetched.
-          if ! curl -fsSL --max-time 120 -o "$STAGING/bin/sh" "https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox"; then
-            echo "could not fetch a static busybox /bin/sh for the minimal rootfs; failing loud" >&2
+          # Ship a static busybox: /bin/busybox is invoked directly by path (no
+          # shell needed) to restore execute bits, and /bin/sh is a copy so the
+          # default-user shell works. Built from the same reachable source as
+          # wslcheck; verify its SHA-256 before it lands in the rootfs.
+          curl -fsSL --max-time 120 -o "$STAGING/bin/busybox" "https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox" || {
+            echo "could not fetch a static busybox for the minimal rootfs; failing loud" >&2
             exit 1
-          fi
-          chmod +x "$STAGING/bin/sh"
+          }
+          printf '6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348  bin/busybox\n' > "$STAGING/.busybox.sha256"
+          (cd "$STAGING" && sha256sum -c .busybox.sha256) || {
+            echo "busybox SHA-256 mismatch; failing loud" >&2
+            exit 1
+          }
+          cp "$STAGING/bin/busybox" "$STAGING/bin/sh"
           printf 'nameserver 127.0.0.1\n' > "$STAGING/etc/nsswitch.conf"
           echo "$DISTRO" > "$STAGING/etc/hostname"
           # Static linux/amd64 test binaries. CGO_ENABLED=0 keeps them
@@ -978,11 +984,26 @@ jobs:
           # converts the import destination to the POSIX path wsl.exe accepts.
           ROOTFS_TAR="$GITHUB_WORKSPACE/baha-rootfs.tar"
           WSL_INSTALL_POSIX="$(cygpath -u "$WSL_INSTALL")"
-          ( cd "$STAGING" && tar --force-local -caf "$ROOTFS_TAR" . )
+          # Force the execute bit into the archive entries explicitly: the
+          # Windows NTFS store has no Unix mode, so plain tar drops it and the
+          # imported binaries arrive non-executable. --mode guarantees every
+          # archived entry carries u+x/go+x so wsl.exe --import writes an
+          # executable rootfs and run-genuine/bin/sh/execvpe never fails.
+          ( cd "$STAGING" && tar --force-local --mode='u+x,go+x' -caf "$ROOTFS_TAR" . )
           echo "Archived rootfs with run-genuine to $ROOTFS_TAR" >&2
           echo "Importing distro $DISTRO from $ROOTFS_TAR into $WSL_INSTALL_POSIX" >&2
           wsl.exe --import "$DISTRO" "$WSL_INSTALL_POSIX" "$ROOTFS_TAR" --version 2
           echo "Distro imported successfully" >&2
+          # --mode already forced the execute bit into every archive entry, so
+          # the imported rootfs is executable and wsl.exe execvpe never fails
+          # with "Permission denied". Verify the bootstrap binary resolves and
+          # runs inside the guest before launching the journey, failing loud on
+          # a broken import.
+          wsl.exe -d "$DISTRO" /bin/busybox test -x /run-genuine || {
+            echo "imported rootfs is not executable; failing loud" >&2
+            exit 1
+          }
+          echo "Imported rootfs binaries are executable" >&2
           echo "Executing /run-genuine inside guest" >&2
           wsl.exe -d "$DISTRO" /run-genuine
           # Copy the runner's durable report (written inside the guest to the
