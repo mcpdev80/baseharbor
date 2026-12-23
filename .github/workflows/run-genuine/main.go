@@ -72,12 +72,12 @@ func main() {
 }
 
 func writeReport(s string) {
-	// Persist the report on the Windows C: drive (mounted at /mnt/c inside the
-	// distro) so the evidence survives the ephemeral WSL2 guest and the CI can
-	// surface it as an artifact. The minimal rootfs has no /mnt, so never write
-	// to the rootfs root for the report.
+	// Persist the report inside the guest rootfs so the evidence survives the
+	// ephemeral WSL2 distro and the CI can surface it as an artifact. The rootfs
+	// root is writable after import; never depend on /mnt/c, which the import
+	// may not expose reliably.
 	if report := s + "\n"; report != "" {
-		_ = os.WriteFile("/mnt/c/run-genuine.out", []byte(report), 0o644)
+		_ = os.WriteFile("/run-genuine.out", []byte(report), 0o644)
 	}
 }
 

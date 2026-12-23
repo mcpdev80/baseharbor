@@ -994,28 +994,27 @@ jobs:
           echo "Importing distro $DISTRO from $ROOTFS_TAR into $WSL_INSTALL_POSIX" >&2
           wsl.exe --import "$DISTRO" "$WSL_INSTALL_POSIX" "$ROOTFS_TAR" --version 2
           echo "Distro imported successfully" >&2
-          # --mode already forced the execute bit into every archive entry, so
-          # the imported rootfs is executable and wsl.exe execvpe never fails
-          # with "Permission denied". Verify the bootstrap binary resolves and
-          # runs inside the guest before launching the journey, failing loud on
-          # a broken import.
-          wsl.exe -d "$DISTRO" /bin/busybox test -x /run-genuine || {
-            echo "imported rootfs is not executable; failing loud" >&2
+          # MSYS (Git Bash) path-converts the guest path into a Windows path
+          # (e.g. /run-genuine -> C:/Program Files/Git/usr/bin/run-genuine), so
+          # WSL2 looks inside C: instead of the guest. Quote every guest path
+          # argument so Git Bash passes it through unchanged; the guest then
+          # sees the real /run-genuine. --mode already made the rootfs
+          # executable, so execvpe never fails with "Permission denied".
+          # The guest path is quoted, never passed through a Windows wrapper.
+          wsl.exe -d "$DISTRO" "/bin/busybox" test -x "/run-genuine" || {
+            echo "imported rootfs is not executable or guest path mangled; failing loud" >&2
             exit 1
           }
           echo "Imported rootfs binaries are executable" >&2
           echo "Executing /run-genuine inside guest" >&2
-          wsl.exe -d "$DISTRO" /run-genuine
-          # The runner writes its report to /mnt/c (the Windows C: drive, also
-          # accessible from this bash runner). Copy it out of the ephemeral
-          # distro BEFORE cleanup unregisters it, so a genuine-WSL2 failure is
-          # diagnosable via a CI artifact.
-          if [ -f "/mnt/c/run-genuine.out" ]; then
-            cp "/mnt/c/run-genuine.out" "$GITHUB_WORKSPACE/run-genuine.out"
-            echo "Saved genuine-WSL2 runner report to $GITHUB_WORKSPACE/run-genuine.out" >&2
-          else
-            echo "No /mnt/c/run-genuine.out produced by the runner" >&2
-          fi
+          wsl.exe -d "$DISTRO" "/run-genuine"
+          # The runner writes its report to /run-genuine.out inside the guest.
+          # Cat it out of the ephemeral distro BEFORE cleanup unregisters it, so a
+          # genuine-WSL2 failure is diagnosable via a CI artifact. The guest path
+          # is quoted so Git Bash does not MSYS-convert it into a Windows path.
+          wsl.exe -d "$DISTRO" cat "/run-genuine.out" > "$GITHUB_WORKSPACE/run-genuine.out" 2>/dev/null && \
+            echo "Saved genuine-WSL2 runner report to $GITHUB_WORKSPACE/run-genuine.out" >&2 || \
+            echo "No /run-genuine.out produced by the runner" >&2
 
       - name: Upload genuine-WSL2 report artifact
         if: failure()
