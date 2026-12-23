@@ -38,6 +38,45 @@ downloaded file, reveal this in Finder with "Get" (or `xattr`); on a command,
 you may be asked to confirm access in system settings. Allow BaseHarbor there to
 run it. This keeps Gatekeeper protection enabled and does not require disabling it.
 
+## Running in WSL2
+
+If you are on Windows, BaseHarbor runs inside WSL2, not in PowerShell or a standalone VM.
+Install the Linux CLI in a WSL2 terminal and use VS Code with the WSL extension to open
+your project folder from within WSL2.
+
+### Prerequisites
+
+- Windows 10/11 with WSL2 enabled (`wsl --install` in PowerShell as Administrator)
+- A WSL2 distribution (e.g., Ubuntu) registered and running
+- VS Code with the [WSL extension](https://marketplace.visualstudio.com/items?ms-vscode-remote.remote-wsl)
+
+### Install the CLI in WSL2
+
+Open a WSL2 terminal (not PowerShell, not a standalone VM):
+
+```bash
+# Inside your WSL2 distribution
+curl -fsSL https://raw.githubusercontent.com/mcpdev80/baseharbor/main/scripts/install.sh | bash
+export PATH="$HOME/.local/bin:$PATH"
+baha system version
+```
+
+### Open your project with VS Code
+
+From your WSL2 terminal, navigate to your project directory and open it with VS Code:
+
+```bash
+cd ~/src/my-project
+code .
+```
+
+VS Code will prompt you to install the WSL extension if it is not already installed.
+This connects VS Code to your WSL2 environment, allowing you to edit files directly
+in the WSL2 filesystem.
+
+**Note**: The following sections describe the general workflow. For WSL2-specific
+behavior, see the [WSL2 Dev Local journey](../how-to/wsl2-dev-local.md).
+
 ## Adopt an existing application
 
 Open a supported application repository and run:

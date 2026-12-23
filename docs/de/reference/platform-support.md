@@ -6,7 +6,7 @@ Unterstützung ist immer an ein bestimmtes Betriebssystem, eine Architektur und 
 | --- | --- | --- | --- | --- |
 | Natives Linux | Docker / Compose | Release-qualifiziert | Build und Artefakt veröffentlicht, Runtime unbewiesen | [v0.4.22 Pre-Release](https://github.com/mcpdev80/baseharbor/actions/runs/37385682137): Atomic, HA, vollständige Journey |
 | Natives Linux mit User-systemd | Rootless Podman / Quadlet | Release-qualifiziert | Build und Artefakt veröffentlicht, Runtime unbewiesen | Getrennte Podman-Nachweise im selben Pre-Release; User-systemd erforderlich |
-| WSL2-Linux-Gast | Docker / Podman | Host-Kombination nicht nachgewiesen | Nicht nachgewiesen | Ein Linux-Binary belegt weder WSL-Dienstbetrieb noch Netzwerk- oder Terminalverhalten |
+| WSL2-Linux-Gast | Docker / Podman | Host-Kombination nicht nachgewiesen | Nicht nachgewiesen | Ein Linux-Binary belegt weder WSL-Dienstbetrieb noch Netzwerk- oder Terminalverhalten. Siehe [WSL2 Dev Local Anleitung](../how-to/wsl2-dev-local.md) für Einrichtung und Einschränkungen. |
 | Natives Windows | Beliebig | Kein unterstütztes Release-Binary und keine qualifizierte Runtime | Nicht unterstützt | Kein natives Windows-Core-Artefakt oder nachgewiesener Lifecycle |
 | Natives macOS | Beliebig | Kein unterstütztes Release-Binary und keine qualifizierte Runtime | Nicht unterstützt | Linux-VM und Remote-Target sind ein anderer Host-Kontext |
 | Linux | Kubernetes / K3s | Architektur-/Adoption-Nachweis | Nicht nachgewiesen | Quellcode-/Adoption-Tests stellen keinen unterstützten Runtime-Provider bereit |
