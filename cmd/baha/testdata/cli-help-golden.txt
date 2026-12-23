@@ -2,7 +2,7 @@
 # Rendered by (*cli.Command).HelpSurface at COLUMNS=100 outside an application repository.
 # Regenerate with:
 # BASEHARBOR_UPDATE_MACHINE_DOCS=1 go test ./cmd/baha -run TestCLIHelpGoldenSurface
-# Help: 173 commands
+# Help: 174 commands
 
 === baha ===
 sha256 4667b69071b89011913ff297c20069ad8c51ce9841de6c72a8bbca7636af01ae
@@ -2779,16 +2779,17 @@ Help:
   Use '<command> --help' for command-specific help.
 
 === baha platform remote ===
-sha256 6319e658ec1b8831f8927f8863d7007b9a87708b25e45b2d43587984036eb4be
+sha256 878599df3462061e862e1cb2920d31ed6487c95a70a63a2c95ca52825e5f1be1
 remote - Connect to an existing BaseHarbor Core
 
 Usage:
   baha platform remote <command> [options]
 
 Commands:
-  connect  Connect a workstation to a remote Core
-  status   Show the selected remote Core state
-  doctor   Diagnose the selected remote Core
+  connect   Connect a workstation to a remote Core
+  offboard  Remove this workstation's remote Core profile and revoke its own device access
+  status    Show the selected remote Core state
+  doctor    Diagnose the selected remote Core
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
@@ -2826,6 +2827,31 @@ doctor - Diagnose the selected remote Core
 
 Usage:
   baha platform remote doctor [--fix --yes] [-o json]
+
+Global options:
+  -q, --quiet         Suppress progress and non-essential human output
+  -v, --verbose       Show diagnostic runtime details
+  --plain             Stable styling-free line-oriented human output
+  --no-color          Disable ANSI color
+  --no-input          Never prompt; fail with an actionable error instead
+
+Help:
+  Use '<command> --help' for command-specific help.
+
+=== baha platform remote offboard ===
+sha256 9d7af16be21847ea06bc2506bd84d8e1385738d309a0fd504448a385046fa45a
+offboard - Remove this workstation's remote Core profile and revoke its own device access
+
+Revokes exactly this profile's workstation device identity on its remote Core, then removes only the
+local state this profile owns: the owned workstation identity directory, the connection profile, the
+Target definition and the owned host-trust conveniences. Other workstation profiles on this machine
+keep their access and trust. Removing the profile never removes the Core installation, apps or data.
+Requires --yes, or an interactive confirmation on a terminal; --confirm-device-revoked skips the
+live revoke only when the Core already refuses this device identity (for example after the owner
+revoked it).
+
+Usage:
+  baha platform remote offboard [--target NAME] [--yes] [--confirm-device-revoked]
 
 Global options:
   -q, --quiet         Suppress progress and non-essential human output
