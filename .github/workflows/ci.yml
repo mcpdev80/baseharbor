@@ -915,16 +915,6 @@ jobs:
             exit 1
           fi
           echo "Test binaries built successfully" >&2
-          # A dedicated fail-loud /proc/version gate: a genuine WSL2 guest must
-          # present a microsoft/wsl2 kernel line. The static /wslcheck binary
-          # also proves the guest architecture (a linux/amd64 binary only
-          # executes on an amd64 guest), so the imported rootfs stays minimal.
-          mkdir -p "$STAGING/wslcheck"
-          printf '%s' 'cGFja2FnZSBtYWluCgppbXBvcnQgKAoJImZtdCIKCSJvcyIKCSJydW50aW1lIgoJInN0cmluZ3MiCikKCmZ1bmMgbWFpbigpIHsKCWRhdGEsIGVyciA6PSBvcy5SZWFkRmlsZSgiL3Byb2MvdmVyc2lvbiIpCglpZiBlcnIgIT0gbmlsIHsKCQlmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgcHJvb2YgZmFpbGVkOiBjYW5ub3QgcmVhZCAvcHJvYy92ZXJzaW9uOiAldlxuIiwgZXJyKQoJCW9zLkV4aXQoMSkKCX0KCWxvd2VyZWQgOj0gc3RyaW5ncy5Ub0xvd2VyKHN0cmluZyhkYXRhKSkKCWlmICFzdHJpbmdzLkNvbnRhaW5zKGxvd2VyZWQsICJtaWNyb3NvZnQiKSAmJiAhc3RyaW5ncy5Db250YWlucyhsb3dlcmVkLCAid3NsMiIpIHsKCQlmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgcHJvb2YgZmFpbGVkOiBub3QgYSBNaWNyb3NvZnQvV1NMMiBrZXJuZWw6ICVxXG4iLCBzdHJpbmdzLlRyaW1TcGFjZShzdHJpbmcoZGF0YSkpKQoJCW9zLkV4aXQoMSkKCX0KCWlmIHJ1bnRpbWUuR09BUkNIICE9ICJhbWQ2NCIgewoJCWZtdC5QcmludGYoImdlbnVpbmUgV1NMMiBwcm9vZiBmYWlsZWQ6IGd1ZXN0IGFyY2hpdGVjdHVyZSAlcyBpcyBub3QgYW1kNjQgZm9yIHRoZSBsaW51eC9hbWQ2NCB0ZXN0IGJpbmFyaWVzXG4iLCBydW50aW1lLkdPQVJDSCkKCQlvcy5FeGl0KDEpCgl9CglmbXQuUHJpbnRmKCJnZW51aW5lIFdTTDIgZ3Vlc3QgdmlhIC9wcm9jL3ZlcnNpb24gKGFyY2ggJXMpOiAlc1xuIiwgcnVudGltZS5HT0FSQ0gsIHN0cmluZ3MuVHJpbVNwYWNlKHN0cmluZyhkYXRhKSkpCn0K' | base64 -d > "$STAGING/wslcheck/main.go"
-          (cd "$STAGING/wslcheck" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go build -o "$STAGING/wslcheck.tmp" . ) 2>&1 | sed 's/^/[wslcheck] /' >&2
-          rm -rf "$STAGING/wslcheck"
-          mv "$STAGING/wslcheck.tmp" "$STAGING/wslcheck"
-          chmod +x "$STAGING/wslcheck"
           # WSL_UTF8=1 makes wsl.exe translate the UTF-16LE distro name from
           # --unregister into UTF-8; without it the one-shot unregister can fail
           # on a genuine guest. Export it for every later wsl.exe call.
@@ -947,38 +937,36 @@ jobs:
             fi
           }
           trap cleanup EXIT INT TERM
-          # Package the rootfs into the workspace (C: drive) so the archive is
-          # never inside the tree it archives and tar can resolve the path.
-          ROOTFS_TAR="$GITHUB_WORKSPACE/baha-rootfs.tar"
-          # On windows-2025 RUNNER_TEMP and GITHUB_WORKSPACE sit on D:\, so the
-          # Windows paths break GNU tar ("tar: Cannot connect to D:
-          # resolve failed", Exit 128) and wsl.exe --import. --force-local tells
-          # Git Bash tar to treat the Windows archive path literally; cygpath -u
-          # converts the import destination to the POSIX path wsl.exe accepts.
-          WSL_INSTALL_POSIX="$(cygpath -u "$WSL_INSTALL")"
-          ( cd "$STAGING" && tar --force-local -caf "$ROOTFS_TAR" . )
-          echo "Rootfs archived to $ROOTFS_TAR" >&2
-          echo "Importing distro $DISTRO from $ROOTFS_TAR into $WSL_INSTALL_POSIX" >&2
-          wsl.exe --import "$DISTRO" "$WSL_INSTALL_POSIX" "$ROOTFS_TAR" --version 2
-          echo "Distro imported successfully" >&2
           # Run the WSL2 journey test binaries inside the genuine guest. They
           # exercise detection, the scoped profile import and the first
           # authorized mTLS request against a prepared TLS/mTLS target, plus the
           # fail-closed negatives. A real guest PASSES; a genuine assertion that
           # would only SKIP is rejected hard.
-          # A static linux/amd64 Go runner (no shell interpreter needed in
-          # the minimal rootfs) runs the journey test binaries inside the
-          # guest, fails closed on any non-zero exit and hard-rejects a
-          # SKIP as a fail-loud condition. Build run-genuine into STAGING first,
-          # then archive once and import once: the archive is never inside the
-          # tree it archives, so tar never walks a tree containing itself.
-          printf '%s' 'IyEvYmluL3NoCiMgUHJvdmVzIHRoZSBnZW51aW5lIFdTTDIgZ3Vlc3QgYW5kIHRoZSBmaXJzdCBhdXRob3JpemVkIG1UTFMgcmVxdWVzdC4KIyBPbmx5IHRoZSBnZW51aW5lLVdTTDIgdGVzdHMgbXVzdCBQQVNTIGluc2lkZSB0aGlzIGd1ZXN0LiBUaGUgaG9zdHBsYXRmb3JtCiMgYW5kIG9uYm9hcmRpbmdidW5kbGUgYmluYXJpZXMgYWxzbyBjYXJyeSBub24tV1NMMiBlZGdlLWNhc2UgdGVzdHMgdGhhdAojIGRlbGliZXJhdGVseSBza2lwIHdoZW4gdGhleSBkZXRlY3QgV1NMMjsgdGhvc2UgYXJlIG5vdCBwcm92ZW5hbmNlIHRlc3RzLgojIEZpbHRlciB0aGUgcnVuIHRvIHRoZSBnZW51aW5lIHRlc3RzIG9ubHkgc28gdGhlIHJ1bm5lciBuZXZlciBzZWVzIHRoZQojIHVucmVsYXRlZCBlZGdlLWNhc2UgU0tJUC4Kc2V0IC1ldQoKb3V0cHV0PSIiCmZvciBlbnRyeSBpbiAiaG9zdHBsYXRmb3JtOlRlc3RXU0wyR2VudWluZSIgIm9uYm9hcmRpbmdidW5kbGU6VGVzdEdlbnVpbmUiICJiYWhhOlRlc3RHZW51aW5lV1NMMiI7IGRvCiAgICBuYW1lPSIke2VudHJ5JSU6Kn0iCiAgICBydW49IiR7ZW50cnkjIyo6fSIKICAgIGVjaG8gIj09PSBydW5uaW5nIFdTTDIgam91cm5leSB0ZXN0czogLyR7bmFtZX0udGVzdCAtcnVuICR7cnVufSA9PT0iCiAgICBvdXRwdXQ9IiRvdXRwdXQiJCgnLyR7bmFtZX0udGVzdCAtdGVzdC52IC10ZXN0LnJ1bj0iJHtydW59IiAtdGVzdC5jb3VudD0xJyB8fCB7CiAgICAgICAgZWNobyAiR0VOVUlORV9URVNUX0ZBSUxVUkU6IC8ke25hbWV9LnRlc3QgZXhpdGVkIGluc2lkZSB0aGUgZ2VudWluZSBXU0wyIGd1ZXN0IgogICAgICAgIGV4aXQgMQogICAgfSkKZG9uZQoKaWYgcHJpbnRmICclcycgIiRvdXRwdXQiIHwgZ3JlcCAtcSAnLS0tIFNLSVA6JzsgdGhlbgogICAgZWNobyAiR0VOVUlORV9TS0lQX1JFSkVDVEVEOiBhIGdlbnVpbmUtV1NMMiB0ZXN0IHNraXBwZWQgaW5zaWRlIHRoaXMgZ3Vlc3Q7IGEgcmVhbCBXU0wyIGd1ZXN0IG11c3QgUEFTUywgbm90IFNLSVA7IGZhaWxpbmcgbG91ZC4iCiAgICBleGl0IDEKZmkKCmVjaG8gIkdFTlVJTkVfV1NMMl9QQVNTOiBhbGwgZ2VudWluZS1XU0wyIHRlc3RzIHBhc3NlZCB3aXRoIG5vIHNraXAgaW5zaWRlIHRoZSBXU0wyIGd1ZXN0Igo=' | base64 -d > "$STAGING/run-genuine"
+          #
+          # One coherent flow, one archive, one import, one run: every binary
+          # (test binaries + run-genuine) is built into STAGING and archived into
+          # the rootfs in a single archive; the distro is imported once; the
+          # static runner executes the journey inside the genuine guest. The
+          # archive is never inside the tree it archives, so tar never walks a
+          # tree containing itself. run-genuine itself performs the genuine-WSL2
+          # /proc/version and linux/amd64 gate, so no extra /proc/version probe
+          # binary is needed inside the minimal rootfs.
+          printf '%s' 'IyEvYmluL3NoCiMgUHJvdmVzIHRoZSBnZW51aW5lIFdTTDIgZ3Vlc3QgYW5kIHRoZSBmaXJzdCBhdXRob3JpemVkIG1UTFMgcmVxdWVzdC4KIwojIEZsb3cgaXMgb25lIGFyY2hpdmUsIG9uZSBpbXBvcnQsIG9uZSBydW46IHRoZSBydW5uZXIgcnVucyBpbnNpZGUgdGhlCiMgZ2VudWluZSBndWVzdCBhbmQgdmFsaWRhdGVzIGl0IGJlZm9yZSBhbnkgdGVzdCBiaW5hcnkgZXhlY3V0ZXMuCiMKIyBPbmx5IHRoZSBnZW51aW5lLVdTTDIgdGVzdHMgbXVzdCBQQVNTIGluc2lkZSB0aGlzIGd1ZXN0LiBUaGUgaG9zdHBsYXRmb3JtCiMgYW5kIG9uYm9hcmRpbmdidW5kbGUgYmluYXJpZXMgYWxzbyBjYXJyeSBub24tV1NMMiBlZGdlLWNhc2UgdGVzdHMgdGhhdAojIGRlbGliZXJhdGVseSBza2lwIHdoZW4gdGhleSBkZXRlY3QgV1NMMjsgdGhvc2UgYXJlIG5vdCBwcm92ZW5hbmNlIHRlc3RzLgojIEZpbHRlciB0aGUgcnVuIHRvIHRoZSBnZW51aW5lIHRlc3RzIG9ubHkgc28gdGhlIHJ1bm5lciBuZXZlciBzZWVzIHRoZQojIHVucmVsYXRlZCBlZGdlLWNhc2UgU0tJUC4Kc2V0IC1ldQoKIyBHZW51aW5lLVdTTDIgZ2F0ZTogdGhlIGd1ZXN0IG11c3QgcHJlc2VudCBhIG1pY3Jvc29mdC93c2wyIGtlcm5lbCBsaW5lIGF0CiMgL3Byb2MvdmVyc2lvbiwgYW5kIG9ubHkgYSBsaW51eC9hbWQ2NCBydW5uZXIgZXhlY3V0ZXMgb24gYW4gYW1kNjQgZ3Vlc3QuCmlmICEgZ3JlcCAtcUUgJ21pY3Jvc29mdHx3c2wyJyAvcHJvYy92ZXJzaW9uOyB0aGVuCiAgICBlY2hvICJHRU5VSU5FX1dTTDJfUFJPT0ZfRkFJTEVEOiAvcHJvYy92ZXJzaW9uIGhhcyBubyBtaWNyb3NvZnQvd3NsMiBzaWduYXR1cmU7IG5vdCBhIGdlbnVpbmUgV1NMMiBndWVzdCIKICAgIGV4aXQgMQpmaQppZiBbICIkKHVuYW1lIC1tKSIgIT0gIng4Nl82NCIgXTsgdGhlbgogICAgZWNobyAiR0VOVUlORV9XU0wyX1BST09GX0ZBSUxFRDogcnVubmVyIGFyY2ggaXMgJCh1bmFtZSAtbSksIGV4cGVjdGVkIHg4Nl82NCAobGludXgvYW1kNjQpIGd1ZXN0IgogICAgZXhpdCAxCmZpCmVjaG8gIkdFTlVJTkVfV1NMMl9QUk9PRl9PSzogJCh1bmFtZSAtbSkgZ3Vlc3Qgd2l0aCBtaWNyb3NvZnQvd3NsMiBrZXJuZWwgaW4gL3Byb2MvdmVyc2lvbiIKCm91dHB1dD0iIgpmb3IgZW50cnkgaW4gImhvc3RwbGF0Zm9ybTpUZXN0V1NMMkdlbnVpbmUiICJvbmJvYXJkaW5nYnVuZGxlOlRlc3RHZW51aW5lIiAiYmFoYTpUZXN0R2VudWluZVdTTDIiOyBkbwogICAgbmFtZT0iJHtlbnRyeSUlOip9IgogICAgcnVuPSIke2VudHJ5IyMqOn0iCiAgICBlY2hvICI9PT0gcnVubmluZyBXU0wyIGpvdXJuZXkgdGVzdHM6IC8ke25hbWV9LnRlc3QgLXJ1biAke3J1bn0gPT09IgogICAgb3V0cHV0PSIkb3V0cHV0IiQoJy8ke25hbWV9LnRlc3QgLXRlc3QudiAtdGVzdC5ydW49IiR7cnVufSIgLXRlc3QuY291bnQ9MScgfHwgewogICAgICAgIGVjaG8gIkdFTlVJTkVfVEVTVF9GQUlMVVJFOiAvJHtuYW1lfS50ZXN0IGV4aXRlZCBpbnNpZGUgdGhlIGdlbnVpbmUgV1NMMiBndWVzdCIKICAgICAgICBleGl0IDEKICAgIH0pCmRvbmUKCmlmIHByaW50ZiAnJXMnICIkb3V0cHV0IiB8IGdyZXAgLXEgJy0tLSBTS0lQOic7IHRoZW4KICAgIGVjaG8gIkdFTlVJTkVfU0tJUF9SRUpFQ1RFRDogYSBnZW51aW5lLVdTTDIgdGVzdCBza2lwcGVkIGluc2lkZSB0aGlzIGd1ZXN0OyBhIHJlYWwgV1NMMiBndWVzdCBtdXN0IFBBU1MsIG5vdCBTS0lQOyBmYWlsaW5nIGxvdWQuIgogICAgZXhpdCAxCmZpCgplY2hvICJHRU5VSU5FX1dTTDJfUEFTUzogYWxsIGdlbnVpbmUtV1NMMiB0ZXN0cyBwYXNzZWQgd2l0aCBubyBza2lwIGluc2lkZSB0aGUgV1NMMiBndWVzdCIK' | base64 -d > "$STAGING/run-genuine"
           chmod +x "$STAGING/run-genuine"
-          # --force-local tells Git Bash tar to treat the Windows archive path
-          # literally; cygpath -u gives wsl.exe the POSIX import destination.
+          # Package the rootfs into the workspace (C: drive) so the archive is
+          # never inside the tree it archives and tar can resolve the path. On
+          # windows-2025 RUNNER_TEMP and GITHUB_WORKSPACE sit on D:\, so the
+          # Windows paths break GNU tar ("tar: Cannot connect to D:
+          # resolve failed", Exit 128) and wsl.exe --import. --force-local tells
+          # Git Bash tar to treat the Windows archive path literally; cygpath -u
+          # converts the import destination to the POSIX path wsl.exe accepts.
+          ROOTFS_TAR="$GITHUB_WORKSPACE/baha-rootfs.tar"
+          WSL_INSTALL_POSIX="$(cygpath -u "$WSL_INSTALL")"
           ( cd "$STAGING" && tar --force-local -caf "$ROOTFS_TAR" . )
           echo "Archived rootfs with run-genuine to $ROOTFS_TAR" >&2
+          echo "Importing distro $DISTRO from $ROOTFS_TAR into $WSL_INSTALL_POSIX" >&2
           wsl.exe --import "$DISTRO" "$WSL_INSTALL_POSIX" "$ROOTFS_TAR" --version 2
+          echo "Distro imported successfully" >&2
           echo "Executing /run-genuine inside guest" >&2
           wsl.exe -d "$DISTRO" /run-genuine
 
