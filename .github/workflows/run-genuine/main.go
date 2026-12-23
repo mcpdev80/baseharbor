@@ -11,6 +11,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -51,6 +52,10 @@ func main() {
 		out.WriteString("=== running WSL2 journey tests: /" + t.name + ".test -run " + t.run + " ===\n")
 		cmd := exec.Command("/"+t.name+".test", "-test.v", "-test.run="+t.run, "-test.count=1")
 		if err := cmd.Run(); err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				stderr(fmt.Sprintf("/%s.test failed with exit code %d", t.name, exitErr.ExitCode()))
+			}
 			fail("/%s.test exited inside the genuine WSL2 guest: %v", t.name, err)
 		}
 	}
