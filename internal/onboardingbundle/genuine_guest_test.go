@@ -146,8 +146,12 @@ func NewGenuineGuestTestBundle(t *testing.T, options ...GenuineGuestTestOption) 
 		}
 		used = true
 		lock.Unlock()
-		decoded, decErr := pem.Decode([]byte(request.CSRPEM))
-		if decErr != nil || decoded == nil {
+		decoded, _ := pem.Decode([]byte(request.CSRPEM))
+		// pem.Decode returns (*Block, []byte): the second value is the trailing
+		// bytes, not an error. A valid block can carry a non-nil rest, so only
+		// the block being nil means there was no PEM data.
+		if decoded == nil {
+			t.Logf("HANDLER no CSR")
 			http.Error(w, "no CSR", 400)
 			return
 		}
