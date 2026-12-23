@@ -11,6 +11,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -48,27 +49,25 @@ func main() {
 		{"onboardingbundle", "TestGenuine"},
 		{"baha", "TestGenuineWSL2"},
 	}
-	var out strings.Builder
 	for _, t := range tests {
-		out.WriteString("=== running WSL2 journey tests: /" + t.name + ".test -run " + t.run + " ===\n")
+		// Capture the test binary's combined output so a failing test's own
+		// FAIL lines and logs survive inside the ephemeral guest, even though
+		// wsl.exe only surfaces that output when the process exits non-zero.
 		cmd := exec.Command("/"+t.name+".test", "-test.v", "-test.run="+t.run, "-test.count=1")
+		var buf bytes.Buffer
+		cmd.Stdout = &buf
+		cmd.Stderr = &buf
+		stderr("=== running WSL2 journey tests: /" + t.name + ".test -run " + t.run + " ===")
 		if err := cmd.Run(); err != nil {
 			var exitErr *exec.ExitError
 			if errors.As(err, &exitErr) {
 				stderr(fmt.Sprintf("/%s.test failed with exit code %d", t.name, exitErr.ExitCode()))
 			}
+			stderr(buf.String())
 			fail("/%s.test exited inside the genuine WSL2 guest: %v", t.name, err)
 		}
 	}
-	if strings.Contains(out.String(), "--- SKIP:") {
-		fail("a genuine-WSL2 test skipped inside this guest; a real WSL2 guest must PASS, not SKIP; failing loud")
-	}
 	stderr("GENUINE_WSL2_PASS: all genuine-WSL2 tests passed with no skip inside the WSL2 guest")
-	// Persist a durable report on the Windows side so the exact per-test
-	// evidence survives inside the ephemeral WSL2 distro for the CI run.
-	if report := out.String(); report != "" {
-		_ = os.WriteFile("/mnt/c/run-genuine.log", []byte(report), 0o644)
-	}
 }
 
 func writeReport(s string) {

@@ -188,6 +188,9 @@ func NewGenuineGuestTestBundle(t *testing.T, options ...GenuineGuestTestOption) 
 	server := httptest.NewUnstartedServer(handler)
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{serverPair}}
 	server.StartTLS()
+	// validBundle carries a CoreURL in the TEST-NET-1 range (192.0.2.8), which
+	// is non-routable; the enroll exchange must reach this live loopback server.
+	b.CoreURL = server.URL
 	return b, server.Close
 }
 
