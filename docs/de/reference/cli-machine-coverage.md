@@ -140,6 +140,7 @@ Aktuelle Daten liefert `baha system agent describe -o json` (`cli_coverage`). Na
 | `baha platform remote` | Darstellung |  |  | Command group; invoke its supported subcommands. |
 | `baha platform remote connect` | ausgeschlossen |  |  | Redeems a private one-use workstation invitation through the operator onboarding boundary. |
 | `baha platform remote doctor` | semantisch | CLI -o json / typed MCP result | baseharbor.platform.local.doctor | Reports Core health. With --fix, reconverges the existing Core through platform.local.repair and rechecks readiness. |
+| `baha platform remote offboard` | ausgeschlossen |  |  | Human-confirmed scoped offboarding revokes exactly one imported Dev Remote profile's own device identity and removes only its owned local state; it is destructive, workstation-local and has no typed MCP operation, so it is excluded from the machine tool boundary by design. |
 | `baha platform remote status` | semantisch | CLI -o json / typed MCP result | baseharbor.platform.local.status | Reports readiness and ownership for the Core selected by this command. |
 | `baha platform secrets` | Darstellung |  |  | Command group; invoke its supported subcommands. |
 | `baha platform secrets bootstrap` | semantisch | CLI -o json / typed MCP result | baseharbor.platform.secrets.bootstrap |  |

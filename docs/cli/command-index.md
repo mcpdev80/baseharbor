@@ -142,6 +142,7 @@ Find exact options with `baha COMMAND --help`. [Global options](global-options.m
 | `baha platform remote` | Connect to an existing BaseHarbor Core | `baha platform remote <command> [options]` | [↗](applications.md) |
 | `baha platform remote connect` | Connect a workstation to a remote Core | `baha platform remote connect [PRIVATE_FILE [--target-name NAME] [--trust-host-ca\|--skip-host-trust] [--configure-hosts\|--skip-hosts]]` | [↗](applications.md) |
 | `baha platform remote doctor` | Diagnose the selected remote Core | `baha platform remote doctor [--fix --yes] [-o json]` | [↗](applications.md) |
+| `baha platform remote offboard` | Remove this workstation's remote Core profile and revoke its own device access | `baha platform remote offboard [--target NAME] [--yes] [--confirm-device-revoked]` | [↗](applications.md) |
 | `baha platform remote status` | Show the selected remote Core state | `baha platform remote status [-o json]` | [↗](applications.md) |
 | `baha platform secrets` | Bootstrap and operate the BaseHarbor OpenBao trust plane | `baha platform secrets <command> [options]` | [↗](applications.md) |
 | `baha platform secrets bootstrap` | Initialize OpenBao and establish the BaseHarbor manager identity | `baha platform secrets bootstrap --recovery-file PATH` | [↗](applications.md) |

@@ -355,6 +355,13 @@ func registerOperatorAPI(ctx context.Context, mux *http.ServeMux, cfg Config, de
 			return errors.New("workstation enrollment is missing the mTLS device renewal boundary")
 		}
 		operatorMux.HandleFunc("POST /api/v1/workstations/renew", deviceRenew.ServeDeviceRenew)
+		deviceRevoke, ok := handler.(interface {
+			ServeDeviceRevoke(http.ResponseWriter, *http.Request)
+		})
+		if !ok {
+			return errors.New("workstation enrollment is missing the mTLS device revocation boundary")
+		}
+		operatorMux.HandleFunc("POST /api/v1/workstations/revoke", deviceRevoke.ServeDeviceRevoke)
 		// Grant creation stays behind the existing operator/tenant policy.
 		operatorMux.Handle("/api/v1/workstations/bootstrap", handler)
 		operatorMux.Handle("/api/v1/workstations/enroll", handler)

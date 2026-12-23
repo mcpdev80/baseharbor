@@ -36,9 +36,10 @@ func registerWorkstationOnlyAPI(ctx context.Context, mux *http.ServeMux, cfg Con
 	delegated, ok := handler.(interface {
 		ServeDelegatedEnroll(http.ResponseWriter, *http.Request)
 		ServeDeviceRenew(http.ResponseWriter, *http.Request)
+		ServeDeviceRevoke(http.ResponseWriter, *http.Request)
 	})
 	if !ok {
-		return errors.New("workstation authority cannot enroll and renew devices")
+		return errors.New("workstation authority cannot enroll, renew and revoke devices")
 	}
 	mux.HandleFunc("POST /api/v1/workstations/enroll", delegated.ServeDelegatedEnroll)
 
@@ -58,6 +59,7 @@ func registerWorkstationOnlyAPI(ctx context.Context, mux *http.ServeMux, cfg Con
 	deviceMux := http.NewServeMux()
 	deviceMux.Handle("/api/v1/machine/", machineHandler)
 	deviceMux.HandleFunc("POST /api/v1/workstations/renew", delegated.ServeDeviceRenew)
+	deviceMux.HandleFunc("POST /api/v1/workstations/revoke", delegated.ServeDeviceRevoke)
 	deviceMux.HandleFunc("GET /api/v1/management/installation", func(w http.ResponseWriter, r *http.Request) {
 		tenant, ok := tenancy.FromContext(r.Context())
 		if !ok || tenant.TenantID == "" || !strings.HasPrefix(tenant.ExternalIdentityID, "workstation/") {
