@@ -63,6 +63,11 @@ func main() {
 		fail("a genuine-WSL2 test skipped inside this guest; a real WSL2 guest must PASS, not SKIP; failing loud")
 	}
 	stderr("GENUINE_WSL2_PASS: all genuine-WSL2 tests passed with no skip inside the WSL2 guest")
+	// Persist a durable report on the Windows side so the exact per-test
+	// evidence survives inside the ephemeral WSL2 distro for the CI run.
+	if report := out.String(); report != "" {
+		_ = os.WriteFile("/mnt/c/run-genuine.log", []byte(report), 0o644)
+	}
 }
 
 func fail(format string, args ...any) {
