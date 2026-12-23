@@ -1006,14 +1006,15 @@ jobs:
           echo "Imported rootfs binaries are executable" >&2
           echo "Executing /run-genuine inside guest" >&2
           wsl.exe -d "$DISTRO" /run-genuine
-          # Copy the runner's durable report (written inside the guest to the
-          # rootfs root) out of the ephemeral distro BEFORE cleanup unregisters
-          # it, so a genuine-WSL2 failure is diagnosable via a CI artifact.
-          if [ -f "/run-genuine-report.txt" ]; then
-            cp "/run-genuine-report.txt" "$GITHUB_WORKSPACE/run-genuine.out"
+          # The runner writes its report to /mnt/c (the Windows C: drive, also
+          # accessible from this bash runner). Copy it out of the ephemeral
+          # distro BEFORE cleanup unregisters it, so a genuine-WSL2 failure is
+          # diagnosable via a CI artifact.
+          if [ -f "/mnt/c/run-genuine.out" ]; then
+            cp "/mnt/c/run-genuine.out" "$GITHUB_WORKSPACE/run-genuine.out"
             echo "Saved genuine-WSL2 runner report to $GITHUB_WORKSPACE/run-genuine.out" >&2
           else
-            echo "No /run-genuine-report.txt produced by the runner" >&2
+            echo "No /mnt/c/run-genuine.out produced by the runner" >&2
           fi
 
       - name: Upload genuine-WSL2 report artifact
