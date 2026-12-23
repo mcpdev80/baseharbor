@@ -12,7 +12,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -21,12 +20,45 @@ import (
 	"strings"
 )
 
-// testEvent represents a single JSON line from go test -test.json output.
-type testEvent struct {
-	Action string `json:"Action"` // "pass", "fail", "skip", "output", "run"
-	Test   string `json:"Test"`
-	// Elapsed is present on pass/fail/skip events.
-	Elapsed float64 `json:"Elapsed"`
+// parseResult collects the verdict the runner derives from one test binary's
+// verbose output.
+type parseResult struct {
+	runs  int
+	pass  int
+	fail  int
+	skip  int
+	noRun bool
+}
+
+// parseVerbose scans a go test -test.v stream and counts run/pass/fail/skip
+// events. --- FAIL and --- SKIP are rejected for a genuine guest, so both the
+// top-level and any indented subtest lines are counted.
+func parseVerbose(output string) parseResult {
+	res := parseResult{}
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "=== RUN"):
+			res.runs++
+		case strings.HasPrefix(line, "    --- RUN"):
+			res.runs++
+		case strings.HasPrefix(line, "--- PASS:"):
+			res.pass++
+		case strings.HasPrefix(line, "    --- PASS:"):
+			res.pass++
+		case strings.HasPrefix(line, "--- FAIL:"):
+			res.fail++
+		case strings.HasPrefix(line, "    --- FAIL:"):
+			res.fail++
+		case strings.HasPrefix(line, "--- SKIP:"):
+			res.skip++
+		case strings.HasPrefix(line, "    --- SKIP:"):
+			res.skip++
+		case strings.HasPrefix(line, "testing: warning: no tests to run"):
+			res.noRun = true
+		}
+	}
+	return res
 }
 
 func main() {
@@ -64,20 +96,25 @@ func main() {
 	stderr("GENUINE_WSL2_PASS: all genuine-WSL2 tests passed with no skip inside the WSL2 guest")
 }
 
-// runGenuineTest executes a single test binary with -test.json, parses the
-// output, and hard-rejects on any FAIL, SKIP, or zero PASS events.
+// runGenuineTest executes a single test binary with -test.v, parses the plain
+// verbose output directly, and hard-rejects on any non-zero exit, any --- FAIL
+// or --- SKIP line (including indented subtests), the "no tests to run"
+// warning, or a run without at least one --- PASS followed by a final PASS.
+//
+// Compiled go-test-c binaries do not understand -test.json, so the JSON
+// decoder is dropped and the human-readable -test.v stream is parsed instead.
 func runGenuineTest(name, pattern string) {
 	cmd := exec.Command("/"+name+".test",
 		"-test.v",
 		"-test.run="+pattern,
 		"-test.count=1",
-		"-test.json",
 	)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		fail("cannot create stdout pipe for /%s.test: %v", name, err)
 	}
-	// Capture stderr separately so it doesn't pollute JSON parsing.
+	// Capture stderr separately so it can be logged for diagnosis without
+	// polluting the parsed stdout stream.
 	var stderrBuf strings.Builder
 	cmd.Stderr = &stderrBuf
 
@@ -87,40 +124,16 @@ func runGenuineTest(name, pattern string) {
 		fail("cannot start /%s.test: %v", name, err)
 	}
 
-	// Parse JSON lines and collect test results.
-	passCount := 0
-	failCount := 0
-	skipCount := 0
-	runCount := 0
-	var failTests []string
-
+	// Collect the raw verbose stream for diagnosis, then parse it.
+	var bld strings.Builder
 	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
+		line := scanner.Text()
+		if line[len(line)-1] == '\n' {
+			line = line[:len(line)-1]
 		}
-		var event testEvent
-		if err := json.Unmarshal(line, &event); err != nil {
-			// Non-JSON line (shouldn't happen with -test.json, but be safe).
-			continue
-		}
-		switch event.Action {
-		case "run":
-			runCount++
-		case "pass":
-			passCount++
-			stderr("  PASS: " + event.Test)
-		case "fail":
-			failCount++
-			failTests = append(failTests, event.Test)
-			stderr("  FAIL: " + event.Test)
-		case "skip":
-			skipCount++
-			stderr("  SKIP: " + event.Test)
-		case "output":
-			// Log output lines for debugging but don't count them.
-		}
+		bld.WriteString(line)
+		bld.WriteString("\n")
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -134,6 +147,13 @@ func runGenuineTest(name, pattern string) {
 		stderr(stderrBuf.String())
 	}
 
+	// Log captured stdout for diagnosis even when a later gate rejects the run.
+	if bld.Len() > 0 {
+		stderr(bld.String())
+	}
+
+	res := parseVerbose(bld.String())
+
 	// Hard-reject conditions:
 	// 1. Process exited non-zero.
 	if waitErr != nil {
@@ -144,23 +164,29 @@ func runGenuineTest(name, pattern string) {
 		fail("/%s.test failed: %v", name, waitErr)
 	}
 
-	// 2. Any FAIL events.
-	if failCount > 0 {
-		fail("/%s.test had %d FAIL event(s): %s", name, failCount, strings.Join(failTests, ", "))
+	// 2. The run filter matched nothing: nothing was proven.
+	if res.noRun {
+		fail("/%s.test reported 'no tests to run' for pattern %q; nothing was proven", name, pattern)
 	}
 
-	// 3. Any SKIP events — a genuine WSL2 guest must PASS, not SKIP.
-	if skipCount > 0 {
-		fail("/%s.test had %d SKIP event(s); genuine WSL2 guest must PASS, not SKIP", name, skipCount)
+	// 3. Any FAIL events.
+	if res.fail > 0 {
+		fail("/%s.test had %d FAIL event(s); pattern %q", name, res.fail, pattern)
 	}
 
-	// 4. Zero test executions — the filter matched nothing.
-	if runCount == 0 || passCount == 0 {
-		fail("/%s.test produced 0 PASS events (run=%d, pass=%d); test pattern %q matched no tests",
-			name, runCount, passCount, pattern)
+	// 4. Any SKIP events — a genuine WSL2 guest must PASS, not SKIP.
+	if res.skip > 0 {
+		fail("/%s.test had %d SKIP event(s); genuine WSL2 guest must PASS, not SKIP", name, res.skip)
 	}
 
-	stderr("  /" + name + ".test: " + fmt.Sprintf("%d PASS, 0 FAIL, 0 SKIP", passCount))
+	// 5. Zero test executions, or a run that produced no --- PASS: the filter
+	// matched nothing real. A genuine guest must show at least one PASS event.
+	if res.runs == 0 || res.pass == 0 {
+		fail("/%s.test produced %d PASS events (runs=%d); test pattern %q matched no tests",
+			name, res.pass, res.runs, pattern)
+	}
+
+	stderr("  /" + name + ".test: " + fmt.Sprintf("%d PASS, 0 FAIL, 0 SKIP", res.pass))
 }
 
 func writeReport(s string) {
