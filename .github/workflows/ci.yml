@@ -974,15 +974,14 @@ jobs:
           echo "Distro imported successfully" >&2
           echo "Executing /run-genuine inside guest" >&2
           wsl.exe -d "$DISTRO" /run-genuine
-
-      - name: Upload genuine-WSL2 report on failure
-        if: failure()
-        run: |
-          if [ -f "/mnt/c/run-genuine.log" ]; then
-            cp "/mnt/c/run-genuine.log" "$GITHUB_WORKSPACE/run-genuine.out"
-            echo "Uploaded run-genuine report to artifacts" >&2
+          # Copy the runner's durable report (written inside the guest to the
+          # rootfs root) out of the ephemeral distro BEFORE cleanup unregisters
+          # it, so a genuine-WSL2 failure is diagnosable via a CI artifact.
+          if [ -f "/run-genuine-report.txt" ]; then
+            cp "/run-genuine-report.txt" "$GITHUB_WORKSPACE/run-genuine.out"
+            echo "Saved genuine-WSL2 runner report to $GITHUB_WORKSPACE/run-genuine.out" >&2
           else
-            echo "No /mnt/c/run-genuine.log produced by the runner" >&2
+            echo "No /run-genuine-report.txt produced by the runner" >&2
           fi
 
       - name: Upload genuine-WSL2 report artifact

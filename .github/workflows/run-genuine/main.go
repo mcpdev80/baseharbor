@@ -72,10 +72,11 @@ func main() {
 }
 
 func writeReport(s string) {
-	// Persist the report on the Windows side so the evidence survives inside
-	// the ephemeral WSL2 distro and can be surfaced as a CI artifact.
+	// Persist the report inside the rootfs so the evidence survives inside the
+	// ephemeral WSL2 distro and can be surfaced as a CI artifact. The minimal
+	// rootfs has no /mnt, so write at the rootfs root, not on the Windows side.
 	if report := s + "\n"; report != "" {
-		_ = os.WriteFile("/mnt/c/run-genuine.log", []byte(report), 0o644)
+		_ = os.WriteFile("/run-genuine-report.txt", []byte(report), 0o644)
 	}
 }
 
