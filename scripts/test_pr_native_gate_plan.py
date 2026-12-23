@@ -485,6 +485,18 @@ class NativeGatePlanTests(unittest.TestCase):
         ]}, planner.plan_native_impact(
             ['cmd/baha/greenfield_isolated_core_native_test.go'], data, requirements))
 
+    def test_remote_workstation_native_family_requires_both_trusted_checks(self):
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        paths = ["cmd/baha/remote_offboard.go",
+                 "internal/controlplaneruntime/workstation_auth.go"]
+        self.assertEqual({"include": [
+            {"id": "native/docker/onboarding", "runtime": "docker"},
+            {"id": "native/podman/workstation-onboarding", "runtime": "podman"},
+        ]}, planner.plan_native_impact(paths, coverage, requirements))
+        with self.assertRaisesRegex(ValueError, "uncataloged source change"):
+            planner.plan_native_impact(["internal/controlplaneruntime/unclassified_auth.go"],
+                                       coverage, requirements)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -5672,5 +5672,54 @@ class ExactRepositoryInspectionRoutingTests(unittest.TestCase):
             {path}, {path: 'modified'}, {path: ['atomic/docker/data-capabilities']}, []), set())
 
 
+class WSL2WorkstationRoutingTests(unittest.TestCase):
+    def test_workflow_selects_real_wsl2_job_for_scoped_workstation_changes(self):
+        import textwrap
+        workflow = (ROOT.parent / ".github/workflows/ci.yml").read_text()
+        start = workflow.index("          def wsl2_genuine_related(p):")
+        end = workflow.index("          print('wsl_genuine_changed='", start)
+        namespace = {}
+        exec(textwrap.dedent(workflow[start:end]), namespace)
+        related = namespace["wsl2_genuine_related"]
+        for path in ("cmd/baha/remote_offboard.go",
+                     "cmd/baha/remote_offboard_linux.go",
+                     "cmd/baha/remote_offboard_test.go",
+                     "internal/controlplaneruntime/workstation_auth.go",
+                     "internal/controlplaneruntime/workstation_only.go",
+                     "internal/workstationenrollment/http/device_revoke.go",
+                     "internal/hostplatform/wsl2.go"):
+            self.assertTrue(related(path), path)
+        for path in ("docs/README.md", "cmd/baha/app_list.go",
+                     "internal/controlplaneruntime/other.go"):
+            self.assertFalse(related(path), path)
+
+
+class DenyOnlyCLIInventoryTests(unittest.TestCase):
+    def test_only_literal_additions_with_identical_surrounding_source(self):
+        old = (b'package main\nvar cliExcludedCommands = map[string]string{\n'
+               b' "baha example": "existing exclusion",\n}\nfunc guard() {}\n')
+        new = old.replace(b'\n}\n', b'\n "baha example next": "another exclusion",\n}\n')
+        self.assertTrue(planner.additive_cli_exclusion_metadata(old, new))
+        for bad in (
+                old, new.replace(b'func guard() {}', b'func guard() { changed() }'),
+                new.replace(b'"existing exclusion"', b'"altered"'),
+                new.replace(b' "baha example": "existing exclusion",\n', b''),
+                new.replace(b'"another exclusion"', b'compute()'),
+                new.replace(b'"baha example next"', b'"baha example"')):
+            self.assertFalse(planner.additive_cli_exclusion_metadata(old, bad), bad)
+
+    def test_deny_only_predicate_requires_exact_immutable_modified_source(self):
+        old = b'var cliExcludedCommands = map[string]string{\n "baha example": "excluded",\n}\n'
+        new = old.replace(b'\n}', b'\n "baha example next": "excluded",\n}')
+        path = 'cmd/baha/machine_coverage.go'
+        value = {'target_base_sha': 'a' * 40, 'integration_sha': 'b' * 40,
+                 'broad_required': False}
+        with patch.object(planner.subprocess, 'check_output', side_effect=[old, new]):
+            self.assertTrue(planner.trusted_workstation_exclusion_delta(value, {path: 'modified'}, ROOT))
+        self.assertFalse(planner.trusted_workstation_exclusion_delta(value, {path: 'added'}, ROOT))
+        self.assertFalse(planner.trusted_workstation_exclusion_delta({**value, 'broad_required': True},
+                                                                    {path: 'modified'}, ROOT))
+
+
 if __name__ == '__main__':
     unittest.main()
