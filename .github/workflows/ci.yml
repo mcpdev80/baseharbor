@@ -972,11 +972,19 @@ jobs:
           # static linux/amd64 Go binary built from the committed source in the
           # workflow tree and placed into STAGING (it runs only on an amd64
           # guest, which the gate verifies). Build it the same way as wslcheck.
-          # Before building, run the run-genuine unit tests with the same
-          # GO111MODULE=off module setting used for the build, so a broken
-          # parser (for example the scanner rebuild that must never index past
-          # an empty line) fails loud here rather than inside the guest.
-          ( cd "$GITHUB_WORKSPACE/.github/workflows/run-genuine" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go test -v -count=1 . ) 2>&1 | sed 's/^/[run-genuine] /' >&2
+          # Before building, run the run-genuine unit tests. They must run on
+          # the HOST platform (here, windows-2025), not cross-compiled for
+          # linux/amd64: a cross-compiled test binary cannot be executed by the
+          # local `go test` runner and fails with a Win32 mismatch. Only the
+          # runner BUILD that lands in the rootfs is cross-compiled for
+          # linux/amd64; the unit tests prove the parser on the host first, so
+          # a broken parser (for example the scanner rebuild that must never
+          # index past an empty line) fails loud here rather than inside the
+          # guest. GO111MODULE=off matches the module-less build tree.
+          ( cd "$GITHUB_WORKSPACE/.github/workflows/run-genuine" && GO111MODULE=off go test -v -count=1 . ) 2>&1 | sed 's/^/[run-genuine] /' >&2
+          # The runner itself is a static linux/amd64 Go binary built from the
+          # committed source and placed into STAGING (it runs only on an amd64
+          # guest, which the gate verifies). Build it the same way as wslcheck.
           ( cd "$GITHUB_WORKSPACE/.github/workflows/run-genuine" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go build -ldflags="-s -w" -o "$STAGING/run-genuine.tmp" . ) 2>&1 | sed 's/^/[run-genuine] /' >&2
           mv "$STAGING/run-genuine.tmp" "$STAGING/run-genuine"
           chmod +x "$STAGING/run-genuine"
