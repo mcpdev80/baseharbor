@@ -37,22 +37,17 @@ func parseVerbose(output string) parseResult {
 	res := parseResult{}
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
+		// The lines above have been trimmed, so the indented subtest forms
+		// (four leading spaces) can never match. Only the top-level go test
+		// markers survive trimming; every counted event is therefore reachable.
 		switch {
 		case strings.HasPrefix(line, "=== RUN"):
 			res.runs++
-		case strings.HasPrefix(line, "    --- RUN"):
-			res.runs++
 		case strings.HasPrefix(line, "--- PASS:"):
-			res.pass++
-		case strings.HasPrefix(line, "    --- PASS:"):
 			res.pass++
 		case strings.HasPrefix(line, "--- FAIL:"):
 			res.fail++
-		case strings.HasPrefix(line, "    --- FAIL:"):
-			res.fail++
 		case strings.HasPrefix(line, "--- SKIP:"):
-			res.skip++
-		case strings.HasPrefix(line, "    --- SKIP:"):
 			res.skip++
 		case strings.HasPrefix(line, "testing: warning: no tests to run"):
 			res.noRun = true
@@ -127,12 +122,12 @@ func runGenuineTest(name, pattern string) {
 	// Collect the raw verbose stream for diagnosis, then parse it.
 	var bld strings.Builder
 	scanner := bufio.NewScanner(stdout)
+	// scanner.Text() already strips the trailing newline, so the stream is
+	// re-joined with an explicit newline. A blank line yields an empty
+	// string; appending it verbatim keeps the reconstructed stream identical
+	// to the original test output and never indexes past the string.
 	for scanner.Scan() {
-		line := scanner.Text()
-		if line[len(line)-1] == '\n' {
-			line = line[:len(line)-1]
-		}
-		bld.WriteString(line)
+		bld.WriteString(scanner.Text())
 		bld.WriteString("\n")
 	}
 

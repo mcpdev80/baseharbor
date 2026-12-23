@@ -82,8 +82,9 @@ class MainFunctionTests(unittest.TestCase):
     def test_main_filters_out_non_module_paths(self, mock_run, mock_dep_changes):
         """Test that main() correctly filters out files outside module packages.
         
-        When some paths are filtered out, dependency_changes() is invoked.
-        This test provides --base and mocks dependency_changes to return empty.
+        The remaining in-module paths select their packages. The external
+        workflow .go file is filtered out but, being a Go file, does not force
+        dependency selection, so dependency_changes is not called.
         """
         tmpdir = self._create_temp_module()
         os.chdir(tmpdir)
@@ -125,6 +126,10 @@ class MainFunctionTests(unittest.TestCase):
         lines = [line for line in output.split("\n") if line]
         self.assertTrue(all(line.startswith("./") for line in lines))
 
+        # The external workflow .go file is filtered out; remaining in-module
+        # paths still select their packages.
+        mock_dep_changes.assert_not_called()
+
     @patch.object(draft, "dependency_changes")
     @patch.object(draft.subprocess, "run")
     def test_main_silently_returns_when_all_paths_filtered_out(self, mock_run, mock_dep_changes):
@@ -165,8 +170,69 @@ class MainFunctionTests(unittest.TestCase):
         output = captured_output.getvalue().strip()
         self.assertEqual("", output)
         
-        # dependency_changes should have been called because len(paths) != len(args)
+        # A module-external .go file must not trigger dependency selection.
+        mock_dep_changes.assert_not_called()
+
+    @patch.object(draft, "dependency_changes")
+    @patch.object(draft.subprocess, "run")
+    def test_main_requires_base_for_non_go_paths(self, mock_run, mock_dep_changes):
+        """Test that main() still requires --base when a non-Go path is present.
+        
+        The count-based guard was replaced by an explicit non-Go check so that
+        module-external .go files do not demand the base commit. A genuinely
+        non-Go path (YAML, a script) cannot be classified as a Go package and
+        still forces dependency selection: with --base it reaches
+        dependency_changes, and without --base it fails closed.
+        """
+        tmpdir = self._create_temp_module()
+        os.chdir(tmpdir)
+
+        mock_result = MagicMock()
+        mock_result.stdout = LISTING
+        mock_run.return_value = mock_result
+        mock_dep_changes.return_value = (set(), False)
+
+        # With --base and a non-Go path: dependency selection is reached.
+        sys.argv = [
+            "pr-draft-go-packages.py",
+            "--base", "abc123def456",
+            ".github/workflows/ci.yml",
+        ]
+
+        captured_output = io.StringIO()
+        sys.stdout = captured_output
+
+        try:
+            draft.main()
+        finally:
+            sys.stdout = self.original_stdout
+
+        # The non-Go path triggered dependency selection.
         mock_dep_changes.assert_called_once()
+
+    @patch.object(draft.subprocess, "run")
+    def test_main_fails_closed_for_non_go_paths_without_base(self, mock_run):
+        """A non-Go path without --base must fail closed."""
+        tmpdir = self._create_temp_module()
+        os.chdir(tmpdir)
+
+        mock_result = MagicMock()
+        mock_result.stdout = LISTING
+        mock_run.return_value = mock_result
+
+        sys.argv = [
+            "pr-draft-go-packages.py",
+            ".github/workflows/ci.yml",
+        ]
+
+        captured_output = io.StringIO()
+        sys.stdout = captured_output
+
+        try:
+            with self.assertRaisesRegex(ValueError, "requires the verified comparison commit"):
+                draft.main()
+        finally:
+            sys.stdout = self.original_stdout
 
     @patch.object(draft.subprocess, "run")
     @patch.object(draft.subprocess, "check_output")

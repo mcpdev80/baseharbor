@@ -105,10 +105,20 @@ def main():
     # Keep only paths whose parent directory is a known package directory.
     # Also accept paths in the module root (parent == ".") since the module
     # root package is identified by the bare module path in module_pkg_dirs.
+    # Resolve the parent with as_posix() so Windows-style separators are never
+    # compared against the repo-relative posix package dirs.
     paths = [path for path in paths
-             if str(Path(path).parent) in module_pkg_dirs]
+             if Path(path).parent.as_posix() in module_pkg_dirs]
     modules, all_go = ((), False)
-    if len(paths) != len(args):
+    # A Go source outside the module (for example a workflow-only runner under
+    # .github/workflows/<tool>) is filtered out of `paths`, but it is still a
+    # Go file that must not trigger product dependency selection. Only a
+    # non-Go path (a workflow YAML, a script, ...) that cannot belong to any
+    # Go package demands the verified base commit to reason about dependency
+    # changes. Replacing the `len(paths) != len(args)` count with an explicit
+    # non-Go check keeps module-external .go files from raising the --base
+    # error, while still requiring the base for genuinely un-classifiable paths.
+    if any(not p.endswith(".go") for p in args):
         if not base:
             raise ValueError("dependency selection requires the verified comparison commit")
         modules, all_go = dependency_changes(base)
