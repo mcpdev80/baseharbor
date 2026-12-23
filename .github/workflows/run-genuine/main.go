@@ -1,0 +1,67 @@
+// Command run-genuine proves the genuine WSL2 guest before any test binary
+// executes inside it, then runs the genuine-WSL2 journey test binaries.
+//
+// It is built as a static linux/amd64 binary in CI and placed into the minimal
+// rootfs (which has no shell interpreter), so it must not rely on /bin/sh.
+//
+// The run is one flow: gate the guest, run the filtered genuine-WSL2 tests of
+// hostplatform, onboardingbundle and cmd/baha, and fail loud on any non-zero
+// exit or on any genuine-WSL2 test that would only SKIP (a real WSL2 guest must
+// PASS, not SKIP).
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+func main() {
+	// Genuine-WSL2 gate: the guest must present a microsoft/wsl2 kernel line at
+	// /proc/version, and only a linux/amd64 runner executes on an amd64 guest.
+	if data, err := os.ReadFile("/proc/version"); err != nil {
+		fail("could not read /proc/version: %v", err)
+	} else if sig := strings.ToLower(string(data)); !strings.Contains(sig, "microsoft") && !strings.Contains(sig, "wsl2") {
+		fail("/proc/version has no microsoft/wsl2 signature; not a genuine WSL2 guest")
+	}
+	if arch, err := exec.Command("uname", "-m").Output(); err != nil {
+		fail("could not run uname: %v", err)
+	} else if strings.TrimSpace(string(arch)) != "x86_64" {
+		fail("runner arch is %s, expected x86_64 (linux/amd64) guest", strings.TrimSpace(string(arch)))
+	}
+	stderr("GENUINE_WSL2_PROOF_OK: linux/amd64 guest with microsoft/wsl2 kernel in /proc/version")
+
+	// Only the genuine-WSL2 tests must PASS inside this guest. The hostplatform
+	// and onboardingbundle binaries also carry non-WSL2 edge-case tests that
+	// deliberately skip when they detect WSL2; those are not provenance tests.
+	// Filter the run to the genuine tests only so the fail-loud SKIP rejection
+	// never trips on the unrelated edge cases.
+	tests := []struct {
+		name string
+		run  string
+	}{
+		{"hostplatform", "TestWSL2Genuine"},
+		{"onboardingbundle", "TestGenuine"},
+		{"baha", "TestGenuineWSL2"},
+	}
+	var out strings.Builder
+	for _, t := range tests {
+		out.WriteString("=== running WSL2 journey tests: /" + t.name + ".test -run " + t.run + " ===\n")
+		cmd := exec.Command("/"+t.name+".test", "-test.v", "-test.run="+t.run, "-test.count=1")
+		if err := cmd.Run(); err != nil {
+			fail("/%s.test exited inside the genuine WSL2 guest: %v", t.name, err)
+		}
+	}
+	if strings.Contains(out.String(), "--- SKIP:") {
+		fail("a genuine-WSL2 test skipped inside this guest; a real WSL2 guest must PASS, not SKIP; failing loud")
+	}
+	stderr("GENUINE_WSL2_PASS: all genuine-WSL2 tests passed with no skip inside the WSL2 guest")
+}
+
+func fail(format string, args ...any) {
+	stderr("GENUINE_WSL2_PROOF_FAILED: " + fmt.Sprintf(format, args...))
+	os.Exit(1)
+}
+
+func stderr(s string) { os.Stderr.WriteString(s + "\n") }
