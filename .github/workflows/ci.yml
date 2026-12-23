@@ -975,6 +975,24 @@ jobs:
           echo "Executing /run-genuine inside guest" >&2
           wsl.exe -d "$DISTRO" /run-genuine
 
+      - name: Upload genuine-WSL2 report on failure
+        if: failure()
+        run: |
+          if [ -f "/mnt/c/run-genuine.log" ]; then
+            cp "/mnt/c/run-genuine.log" "$GITHUB_WORKSPACE/run-genuine.out"
+            echo "Uploaded run-genuine report to artifacts" >&2
+          else
+            echo "No /mnt/c/run-genuine.log produced by the runner" >&2
+          fi
+
+      - name: Upload genuine-WSL2 report artifact
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: genuine-wsl2-report
+          path: "$GITHUB_WORKSPACE/run-genuine.out"
+          if-no-files-found: ignore
+
   main_release_prerelease:
     name: PR · Pre-Release qualification
     if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'maintenance/v')) && github.event.pull_request.draft == false
