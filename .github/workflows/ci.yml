@@ -1263,6 +1263,7 @@ jobs:
           def wsl2_genuine_related(p):
               return (
                   p == '.github/workflows/ci.yml'
+                  or p.startswith('.github/workflows/run-genuine/')
                   or p.startswith('internal/hostplatform/wsl2')
                   or p.startswith('internal/hostplatform/')
                   or p.startswith('internal/onboardingbundle/')

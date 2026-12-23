@@ -445,11 +445,3 @@ func TestGenuineWSL2OnboardingImportMissingBundleNegative(t *testing.T) {
 		t.Fatalf("rejected import created foreign state %q in the isolated state dir", name)
 	}
 }
-
-func tokenOf(r *http.Request) string {
-	var req struct {
-		Token string `json:"token"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	return req.Token
-}

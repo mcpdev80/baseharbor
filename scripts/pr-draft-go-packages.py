@@ -81,11 +81,32 @@ def main():
          '{{.ImportPath}}|{{.ForTest}}|{{join .Deps " "}}', "./..."],
         capture_output=True, text=True, check=True)
     paths = [path for path in args if path.endswith(".go")]
-    # A Go source outside the module root (for example a workflow-only runner
-    # under .github/workflows/<tool>) is not a product package the module can
-    # import; it must not fail product affected-package selection.
-    module_prefix = module + "/"
-    paths = [path for path in paths if path == module or path.startswith(module_prefix)]
+    # Filter to paths that belong to a Go package inside this module.  `args`
+    # are repo-relative file paths (e.g. "cmd/baha/main.go").  The Go module
+    # path ("github.com/mcpdev80/baseharbor") must never be used as a path
+    # prefix because it would filter out every in-tree file.  Instead we check
+    # that the file actually lives under a directory that `go list` reports as
+    # a real (non-test-variant) package of this module.
+    # Build set of repo-relative directories that are real packages of this
+    # module, excluding .test variants which are not source directories.
+    module_pkg_dirs = set()
+    for line in result.stdout.splitlines():
+        parts = line.split("|", 2)
+        if len(parts) < 2:
+            continue
+        import_path = parts[0]
+        for_test = parts[1]
+        # Skip test variants (they have ForTest set) and .test suffixes.
+        if import_path.endswith(".test") or for_test:
+            continue
+        if import_path == module or import_path.startswith(module + "/"):
+            rel = import_path[len(module):].lstrip("/")
+            module_pkg_dirs.add(rel if rel else ".")
+    # Keep only paths whose parent directory is a known package directory.
+    # Also accept paths in the module root (parent == ".") since the module
+    # root package is identified by the bare module path in module_pkg_dirs.
+    paths = [path for path in paths
+             if str(Path(path).parent) in module_pkg_dirs]
     modules, all_go = ((), False)
     if len(paths) != len(args):
         if not base:
