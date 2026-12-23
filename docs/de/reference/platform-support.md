@@ -1,41 +1,48 @@
 # Plattformunterstützung
 
-Unterstützung ist immer an ein bestimmtes Betriebssystem, eine Architektur und eine Runtime gebunden. Ein erfolgreicher Cross-Build oder ein veröffentlichtes Binary **beweist keinen erfolgreichen Runtime-Betrieb**. Die folgende Tabelle dokumentiert den veröffentlichten Ausgangsstand v0.4.22; eine spätere Qualifizierung muss an den exakten Release-Kandidaten gebunden sein.
+Unterstützung ist immer an ein bestimmtes Betriebssystem, eine Architektur und eine Runtime gebunden. Ein erfolgreicher Cross-Build oder ein veröffentlichtes Binary **beweist keinen erfolgreichen Runtime-Betrieb**. Die folgende Tabelle dokumentiert die v0.4.29-Qualifizierung des eingefrorenen Kandidaten [`0e8e1d7896017f2761071ae6151d2cfa7e88d2d1`](https://github.com/mcpdev80/baseharbor/commit/0e8e1d7896017f2761071ae6151d2cfa7e88d2d1) auf `develop` (2026-12-23). Jedes Etikett folgt exakt quellgebundenen Nachweisen der vorhandenen GitHub-Actions-Lanes; das [Qualifizierungsprotokoll v0.4.29](#qualifizierungsprotokoll-v0429) bindet jeden Nachweis an den exakten Kandidaten, das Betriebssystem, die Architektur, die Engine, den Runner, die Job-URL und die Laufzeit. Ein echter Smoke-Test qualifiziert nur seine tatsächlich ausgeführte Teilmenge; ein Build, Mock oder Cross-Build erreicht damit nie TESTED oder SUPPORTED.
 
 | Host / Ausführungsumgebung | Runtime | amd64 | arm64 | Nachweis / Einschränkung |
 | --- | --- | --- | --- | --- |
-| Natives Linux | Docker / Compose | Release-qualifiziert | Build und Artefakt veröffentlicht, Runtime unbewiesen | [v0.4.22 Pre-Release](https://github.com/mcpdev80/baseharbor/actions/runs/37385682137): Atomic, HA, vollständige Journey |
-| Natives Linux mit User-systemd | Rootless Podman / Quadlet | Release-qualifiziert | Build und Artefakt veröffentlicht, Runtime unbewiesen | Getrennte Podman-Nachweise im selben Pre-Release; User-systemd erforderlich |
-| WSL2-Linux-Gast | Docker / Podman | Host-Kombination nicht nachgewiesen | Nicht nachgewiesen | Ein Linux-Binary belegt weder WSL-Dienstbetrieb noch Netzwerk- oder Terminalverhalten. Siehe [WSL2 Dev Local Anleitung](../how-to/wsl2-dev-local.md) für Einrichtung und Einschränkungen. |
-| Natives Windows | Beliebig | Kein unterstütztes Release-Binary und keine qualifizierte Runtime | Nicht unterstützt | Kein natives Windows-Core-Artefakt oder nachgewiesener Lifecycle |
-| Natives macOS | Beliebig | Kein unterstütztes Release-Binary und keine qualifizierte Runtime | Nicht unterstützt | Linux-VM und Remote-Target sind ein anderer Host-Kontext |
+| Natives Linux | Docker / Compose | TESTED (Runtime) | Build und Artefakt veröffentlicht, Runtime unbewiesen | [Kandidaten-Runtime-Abnahme](https://github.com/mcpdev80/baseharbor/actions/runs/51461412758/job/159027585586): ubuntu-latest, Docker-Engine, 9m39s, success; plus die breite Linux-Unit-Suite (Protokollzeile 3) |
+| Natives Linux mit User-systemd | Rootless Podman / Quadlet | TESTED (Runtime) | Build und Artefakt veröffentlicht, Runtime unbewiesen | [Kandidaten-Runtime-Abnahme](https://github.com/mcpdev80/baseharbor/actions/runs/51461413224/job/159027592997): ubuntu-latest, rootless Podman + Quadlet, 9m42s, success; User-systemd ist erforderlich |
+| WSL2-Linux-Gast | Docker / Podman (Dev Remote) | TESTED (ausgeführte Teilmenge) | Nicht nachgewiesen | [Echte WSL2-Dev-Remote-Journey](https://github.com/mcpdev80/baseharbor/actions/runs/51454249359/job/159003377763): windows-2025 mit echtem importiertem WSL2-Gast, GOOS=linux amd64 im Gast, 2m35s, success. Dev Local bleibt Anleitung plus fail-closed Echthost-Bindung; siehe [WSL2 Dev Local Anleitung](../how-to/wsl2-dev-local.md). Ein Linux-Binary belegt weder WSL-Dienstbetrieb noch Netzwerk- oder Terminalverhalten |
+| Natives Windows | Beliebig | Kein unterstütztes Release-Binary und keine qualifizierte Runtime | Nicht unterstützt | Kein natives Windows-Core-Artefakt oder nachgewiesener Lifecycle. Der Doctor verhält sich auf nativem Windows fail-closed und verweist auf einen WSL2-Linux-Gast |
+| Natives macOS | Client für Remote-/VM-Target | Veröffentlichtes Binary; Cross-Build/Vet und Packaging verifiziert; kein nativer Nachweis | Veröffentlichtes Binary; PORTABILITY-VERIFIED (native Konformität, Installer und Updater auf macos-15 arm64) | Gehostete Darwin-Lanes (Protokollzeilen 5–10). Core-Runtime auf macOS ist NOT RUN / vertagt unter [core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md); macOS Docker Desktop und Podman Machine sind weder TESTED noch SUPPORTED |
 | Linux | Kubernetes / K3s | Architektur-/Adoption-Nachweis | Nicht nachgewiesen | Quellcode-/Adoption-Tests stellen keinen unterstützten Runtime-Provider bereit |
 | Linux | OpenShift / OKD | Geplant | Nicht nachgewiesen | Namespace-Design allein begründet keine Runtime-Unterstützung |
 | Remote-Linux-Node | [Node-Connector](https://github.com/mcpdev80/baseharbor-node-connector) → Docker / Podman | Integrationsstand ist separat nachzuweisen | Nicht nachgewiesen | Connector-Tests ersetzen keine an exakte SHAs gebundenen Core→Connector→Runtime-Nachweise |
 | Browser | [Console](https://github.com/mcpdev80/baseharbor-console) → HTTPS-Core | Teilbereiche live nachgewiesen | UI hostunabhängig, Browsernachweise separat | Authentifizierung, Inventar, Terminal und Logs sind Teilbereiche; finale Integrations-Pins müssen separat geprüft werden |
 
-Die Linux-amd64/-arm64-Artefakte sind in `.goreleaser.yaml` definiert. Die [Veröffentlichung für v0.4.22](https://github.com/mcpdev80/baseharbor/actions/runs/37394723884) beweist die Bereitstellung, nicht die Runtime-Abnahme auf jeder Plattform.
+Die Linux-amd64/-arm64-Artefakte sind in `.goreleaser.yaml` definiert. Die Runtime-Abnahme muss ihre ursprüngliche Runner-/Host-Identität und Eingabeverweise behalten. Neue Architekturen und Hosts werden erst nach eigenen Lifecycle-, Security-, Ownership-, Recovery- und Cleanup-Nachweisen unterstützt. Browser-Versionen benötigen eigene UI- und Authentifizierungsnachweise.
 
-Für eine neue Plattform müssen Lifecycle, Security, Ownership, Recovery und Cleanup auf der konkreten Host-/Runner-Kombination nachgewiesen werden. Browser-Versionen benötigen eigene UI- und Authentifizierungsnachweise.
+Für Lifecycle-Befehle wird unter Linux amd64 ein eingebetteter Test für prozessübergreifende Sperren verwendet. Auf anderen Plattformen wird der Test bei Bedarf gebaut. Dazu muss Go in der Laufzeitumgebung von `baha` über `PATH` erreichbar sein. Befehle, die den Test benötigen, brechen ab, wenn er sich nicht bauen oder ausführen lässt.
 
-Lifecycle-Befehle verwenden unter Linux amd64 einen eingebetteten Test für
-prozessübergreifende Sperren. Auf anderen Plattformen wird der Test bei Bedarf
-gebaut. Dazu muss Go in der Laufzeitumgebung von `baha` über `PATH` erreichbar
-sein. Befehle, die den Test benötigen, brechen ab, wenn er sich nicht bauen oder
-ausführen lässt.
+## Qualifizierungsprotokoll v0.4.29
+
+Ein eingefrorener Kandidat qualifiziert diese Matrix: `0e8e1d7896017f2761071ae6151d2cfa7e88d2d1` (`develop`, 2026-12-23), der alle gemergten Plattform-Lanes enthält. Die Abhängigkeits-Lanes liefen auf ihren exakten PR-Heads, die dieses Repository per Squash-Merge in den Kandidaten überführt; jede Zeile unten bindet ihren Nachweis an die exakte Quell-SHA, das Betriebssystem, die Architektur, die Engine, den Runner, die Job-URL und die Laufzeit. Für dieses Protokoll wurde keine Lane wiederholt.
+
+| # | Lane | Exakte Quelle | Betriebssystem / Architektur | Engine | Runner | Job | Laufzeit | Ergebnis |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Native-Linux-Runtime-Abnahme (Docker/Compose) | Kandidat `0e8e1d789` (develop-Push) | Linux amd64 | Docker-Engine | ubuntu-latest | [Job 159027585586](https://github.com/mcpdev80/baseharbor/actions/runs/51461412758/job/159027585586) | 9m39s | success |
+| 2 | Native-Linux-Runtime-Abnahme (rootless Podman/Quadlet) | Kandidat `0e8e1d789` (develop-Push) | Linux amd64 | rootless Podman + Quadlet | ubuntu-latest | [Job 159027592997](https://github.com/mcpdev80/baseharbor/actions/runs/51461413224/job/159027592997) | 9m42s | success |
+| 3 | Breite Linux-Unit-Suite (Go-Unit-Shards cli-0..cli-3, betroffene Go-Pakete) | `031058154` (PR #2219 Head) | Linux amd64 | — | ubuntu-latest | [Run 51454249359](https://github.com/mcpdev80/baseharbor/actions/runs/51454249359) | Shards 3m21s–5m21s; betroffene Pakete 2m7s | success |
+| 4 | Echte WSL2-Dev-Remote-Journey | `e673878bc` (PR #2216 Head), `031058154` (PR #2219 Head) | Windows-Host; echter importierter WSL2-Gast; GOOS=linux amd64 im Gast | vorbereitetes TLS/mTLS-Target (kein Container-Engine-Anspruch) | windows-2025 | [Job 158395060513](https://github.com/mcpdev80/baseharbor/actions/runs/51276905953/job/158395060513), [Job 159003377763](https://github.com/mcpdev80/baseharbor/actions/runs/51454249359/job/159003377763) | 2m17s; 2m35s | success |
+| 5 | Gehosteter Darwin-Cross-Build/Vet (arm64 + amd64) | `031058154` (PR #2219 Head, Source-format-Job) | Darwin-Ziele, cross-build | — | ubuntu-latest | [Job 159003166091](https://github.com/mcpdev80/baseharbor/actions/runs/51454249359/job/159003166091) | 2m35s | success |
+| 6 | Native-Darwin-Plattformkonformität | `e673878bc` (PR #2216 Head), `aaa0b8e57` (PR #2217 Head) | darwin/arm64 | — | macos-15 | [Job 158395060466](https://github.com/mcpdev80/baseharbor/actions/runs/51276905953/job/158395060466), [Job 157879670612](https://github.com/mcpdev80/baseharbor/actions/runs/51124751848/job/157879670612) | 33s; 41s | success |
+| 7 | Native-Windows-Plattformkonformität (WSL2-Grenze) | `e673878bc` (PR #2216 Head), `aaa0b8e57` (PR #2217 Head) | windows/amd64 | — | windows-2025 | [Job 158395060538](https://github.com/mcpdev80/baseharbor/actions/runs/51276905953/job/158395060538), [Job 157879670766](https://github.com/mcpdev80/baseharbor/actions/runs/51124751848/job/157879670766) | 1m1s; 58s | success |
+| 8 | Darwin-Hostadapter-Konformität (inkl. Docker-Desktop-Adapterverhalten) | `aaa0b8e57` (PR #2217 Head) | darwin/arm64 | keine echte Engine/VM; deterministische Inject-Fixtures | macos-15 | [Job 157879670548](https://github.com/mcpdev80/baseharbor/actions/runs/51124751848/job/157879670548) | 1m2s | success |
+| 9 | Darwin-Installer-Verifizierung (Archivauswahl + Checksummen-Ablehnung) | `f06398723` (PR #2197 Head) | darwin/arm64 | lokales Kandidaten-Archiv via Stub (kein veröffentlichtes Artefakt) | macos-15 | [Job 156457644608](https://github.com/mcpdev80/baseharbor/actions/runs/50703488069/job/156457644608) | 8s | success |
+| 10 | Darwin-Self-Update-Tests | `4c49bf989` (PR #2196 Head) | darwin/arm64 | — | macos-15 | [Job 156611060457](https://github.com/mcpdev80/baseharbor/actions/runs/50752036928/job/156611060457) | 1m30s | success |
+
+Darwin-arm64/-amd64-Release-Archive werden mit Checksummen und Provenance-Subjects veröffentlicht (gemergt als [`020155e182144757169038c2fa9cba4fb28dd829`](https://github.com/mcpdev80/baseharbor/commit/020155e182144757169038c2fa9cba4fb28dd829)). Der Release-Source-Preflight-Flow verifiziert den Release-Snapshot und behauptet beide Darwin-Archive samt Checksummen bei der Release-Quellen-Qualifizierung; die Verifizierung veröffentlichter Darwin-Artefakte folgt der autorisierten v0.4.29-Veröffentlichung. macOS Docker Desktop und Podman Machine Runtime-Nachweise sind NOT RUN und unter core-884 vertagt; weder ein Mock noch ein Build erreicht dort TESTED oder SUPPORTED.
 
 ## macOS und Docker Desktop
 
-Die gehostete macOS-CI qualifiziert den Darwin-Docker-Desktop-Adapter ohne
-Start einer Runtime-VM: Darwin-seitige Kommandoselektion, Endpoint-Parsing,
-fail-closed Endpoint-Eigentümerschaft sowie Diagnosen für nicht verfügbare
-oder unzureichende VMs laufen gegen deterministische Inject-Fixtures. Das ist
-nur ein Nachweis des Adapterverhaltens. Er ist kein End-to-End-Startnachweis
-und begründet keinen Dev-Local-Runtime-Support; der Live-Engine-Smoke und die
-Verifikation von HTTPS und der Bereinigung eigens erzeugter Ressourcen sind
-an die separate Qualifizierung auf einem echten Mac-Runner vertagt
-([core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md)).
-Natives macOS bleibt ein nicht unterstütztes Release-Binary und keine
-qualifizierte Runtime.
+Die gehostete macOS-CI qualifiziert den Darwin-Docker-Desktop-Adapter ohne Start einer Runtime-VM: Darwin-seitige Kommandoselektion, Endpoint-Parsing, fail-closed Endpoint-Eigentümerschaft sowie Diagnosen für nicht verfügbare oder unzureichende VMs laufen gegen deterministische Inject-Fixtures (Protokollzeile 8). Das ist nur ein Nachweis des Adapterverhaltens. Er ist kein End-to-End-Startnachweis und begründet keinen Dev-Local-Runtime-Support; der Live-Engine-Smoke und die Verifikation von HTTPS und der Bereinigung eigens erzeugter Ressourcen sind an die separate Qualifizierung auf einem echten Mac-Runner vertagt ([core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md)). Natives macOS bleibt ein nicht unterstütztes Core-Release-Binary und keine qualifizierte Runtime.
 
-Die Companion-Repositories sind optionale Implementierungen hinter den Core-eigenen Verträgen: Die Console greift niemals direkt auf eine Runtime oder den Node-Connector zu. Der Connector führt ausschließlich begrenzte, durch den Core ausgewählte und autorisierte Operationen aus. Gewünschter Zustand, Autorisierung, Platzierung und Reconciliation verbleiben im Core. Eigene Repository-CI genügt daher nicht als Freigabe für BaseHarbor.
+## Doctor-Unterstützungsaussagen
+
+Der Doctor meldet seine Host-OS-Aussage aus derselben Matrix: Linux ist der unterstützte Runtime-Host; Darwin ist ein veröffentlichter, portabilitätsgeprüfter Client-Host; natives Windows und andere unveröffentlichte Plattformen verhalten sich fail-closed und verweisen auf einen WSL2-Linux-Gast, statt Unterstützung zu behaupten.
+
+Die Companion-Repositories bleiben optionale Implementierungen hinter den Core-eigenen Verträgen: Die Console greift niemals direkt auf eine Runtime oder den Node-Connector zu. Der Connector führt ausschließlich begrenzte, durch den Core ausgewählte und autorisierte Operationen aus. Gewünschter Zustand, Autorisierung, Platzierung und Reconciliation verbleiben im Core. Eigene Repository-CI genügt daher nicht als Freigabe für BaseHarbor: Die aktuelle Release-Linie verlangt exakte Ref-übergreifende Nachweise über die Release-Anforderungen.
