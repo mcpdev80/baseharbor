@@ -887,6 +887,17 @@ jobs:
           # YAML parsing, an indented one would not terminate in bash).
           printf '%s' 'TkFNRT0iQmFzZUhhcmJvcldTTDIiClZFUlNJT05fSUQ9IjI0IgpWRVJTSU9OPSJXU0wyICgwNDI5LTAyMCkiCg==' | base64 -d > "$STAGING/etc/os-release"
           printf 'root:x:0:0:root:/root:/bin/sh\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n' > "$STAGING/etc/passwd"
+          # WSL2 bootstraps the run-genuine command through the distro's default
+          # user shell from /etc/passwd, which is /bin/sh. The minimal rootfs has
+          # no interpreter, so bootstrap fails ("/bin/sh cannot be started").
+          # Drop a static busybox /bin/sh into the rootfs so the WSL2 launch and
+          # every later wsl.exe command works. Built from the same reachable
+          # source as wslcheck; fail loud if it cannot be fetched.
+          if ! curl -fsSL --max-time 120 -o "$STAGING/bin/sh" "https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox"; then
+            echo "could not fetch a static busybox /bin/sh for the minimal rootfs; failing loud" >&2
+            exit 1
+          fi
+          chmod +x "$STAGING/bin/sh"
           printf 'nameserver 127.0.0.1\n' > "$STAGING/etc/nsswitch.conf"
           echo "$DISTRO" > "$STAGING/etc/hostname"
           # Static linux/amd64 test binaries. CGO_ENABLED=0 keeps them
