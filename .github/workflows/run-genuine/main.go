@@ -33,6 +33,7 @@ func main() {
 		fail("runner arch is %s, expected amd64 (linux/amd64) guest", runtime.GOARCH)
 	}
 	stderr("GENUINE_WSL2_PROOF_OK: linux/amd64 guest with microsoft/wsl2 kernel in /proc/version")
+	writeReport("GENUINE_WSL2_PROOF_OK: linux/amd64 guest with microsoft/wsl2 kernel in /proc/version")
 
 	// Only the genuine-WSL2 tests must PASS inside this guest. The hostplatform
 	// and onboardingbundle binaries also carry non-WSL2 edge-case tests that
@@ -70,8 +71,18 @@ func main() {
 	}
 }
 
+func writeReport(s string) {
+	// Persist the report on the Windows side so the evidence survives inside
+	// the ephemeral WSL2 distro and can be surfaced as a CI artifact.
+	if report := s + "\n"; report != "" {
+		_ = os.WriteFile("/mnt/c/run-genuine.log", []byte(report), 0o644)
+	}
+}
+
 func fail(format string, args ...any) {
-	stderr("GENUINE_WSL2_PROOF_FAILED: " + fmt.Sprintf(format, args...))
+	msg := "GENUINE_WSL2_PROOF_FAILED: " + fmt.Sprintf(format, args...)
+	stderr(msg)
+	writeReport(msg)
 	os.Exit(1)
 }
 
