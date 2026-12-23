@@ -108,3 +108,24 @@ func TestRunGenuineStreamRebuild(t *testing.T) {
 		t.Fatalf("rebuild mismatch: got %q want %q", bld.String(), want)
 	}
 }
+
+func TestScopedOffboardingAddsExactMandatoryTests(t *testing.T) {
+	baseline := testGroups(false)
+	withOffboard := testGroups(true)
+	if len(baseline) != 3 || len(withOffboard) != len(baseline)+6 {
+		t.Fatalf("unexpected test groups: baseline=%v offboard=%v", baseline, withOffboard)
+	}
+	for i, group := range baseline {
+		if withOffboard[i] != group {
+			t.Fatalf("existing genuine journey changed: %v != %v", withOffboard[i], group)
+		}
+	}
+	seen := map[string]bool{}
+	for _, group := range withOffboard[len(baseline):] {
+		if group.name != "baha" || !strings.HasPrefix(group.run, "^TestRemoteOffboard") ||
+			!strings.HasSuffix(group.run, "$") || seen[group.run] {
+			t.Fatalf("invalid mandatory fixture group: %v", group)
+		}
+		seen[group.run] = true
+	}
+}

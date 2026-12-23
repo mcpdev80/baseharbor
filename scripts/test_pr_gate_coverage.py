@@ -1550,6 +1550,45 @@ class TrustedNativeFamilyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing a required check"):
             coverage_module.inherit_native_source_families([backup], broken)
 
+    def test_remote_workstation_family_requires_both_engines_and_keeps_unknown_paths_unowned(self):
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        paths = ["cmd/baha/remote_offboard.go",
+                 "internal/controlplaneruntime/workstation_auth.go",
+                 "cmd/baha/remote_offboard_linux.go"]
+        unrelated = ["cmd/baha/unclassified_sensitive.go",
+                     "internal/controlplaneruntime/new_auth.go",
+                     "cmd/baha/remote_offboard_unreviewed.go",
+                     "cmd/baha/remote_offboard_test.go"]
+        result, admitted = coverage_module.inherit_native_source_families(paths + unrelated, trusted)
+        self.assertEqual(set(paths), admitted)
+        expected = ["native/docker/onboarding", "native/podman/workstation-onboarding"]
+        for path in paths:
+            self.assertEqual(expected, coverage_module.resolve_native_checks([path], result))
+        for path in unrelated:
+            self.assertEqual((), coverage_module.trusted_native_family(path))
+            self.assertNotIn(path, admitted)
+        self.assertFalse(set(paths) & {row["path"] for row in trusted["components"]})
+        for check in expected:
+            broken = {**trusted, "native_checks": [
+                row for row in trusted["native_checks"] if row["id"] != check]}
+            with self.assertRaisesRegex(ValueError, "missing a required check"):
+                coverage_module.inherit_native_source_families(paths, broken)
+
+
+    def test_workstation_candidate_cannot_remove_trusted_native_routes(self):
+        import copy
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "cmd/baha/remote_offboard.go"
+        inherited, admitted = coverage_module.inherit_native_source_families([path], trusted)
+        self.assertEqual({path}, admitted)
+        candidate = copy.deepcopy(trusted)
+        owner = next(row for row in inherited["components"] if row["path"] == path)
+        candidate["components"].append({**owner, "surfaces": [], "runtime_specific": False})
+        merged = coverage_module.additive_candidate_coverage(
+            inherited, candidate, [], json.loads((ROOT / "release-requirements.json").read_text()), [path])
+        self.assertEqual(["native/docker/onboarding", "native/podman/workstation-onboarding"],
+                         coverage_module.resolve_native_checks([path], merged))
+
 
 if __name__ == "__main__":
     unittest.main()

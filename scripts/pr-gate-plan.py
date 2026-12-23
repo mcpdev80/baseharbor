@@ -2959,6 +2959,60 @@ def exact_canonical_only_cli_patch(diff, approved_additions, repository, gates,
     )
 
 
+def additive_cli_exclusion_metadata(before, after):
+    """Prove that a literal deny-only inventory adds entries, and nothing else.
+
+    Preserve the mixed registration/execution guard for any other change:
+    no removed/changed exclusions, expressions, duplicate keys, or edits
+    elsewhere in this source. Formatting of the literal rows may differ.
+    """
+    header = b'var cliExcludedCommands = map[string]string{\n'
+    end = b'\n}\n'
+    literal = re.compile(rb'\s*("baha [a-z0-9-]+(?: [a-z0-9-]+)*")\s*:\s*'
+                         rb'("(?:[^"\\\r\n]|\\.)+")\s*,\s*')
+
+    def split(source):
+        if not isinstance(source, bytes) or source.count(header) != 1:
+            return None
+        prefix, body = source.split(header, 1)
+        if end not in body:
+            return None
+        rows, suffix = body.split(end, 1)
+        values = {}
+        for line in rows.splitlines():
+            match = literal.fullmatch(line)
+            if not match:
+                return None
+            key, value = match.groups()
+            if key in values:
+                return None
+            values[key] = value
+        return prefix, suffix, values
+
+    old, new = split(before), split(after)
+    return bool(old is not None and new is not None
+                and old[:2] == new[:2]
+                and old[2].items() < new[2].items())
+
+
+def trusted_workstation_exclusion_delta(diff, changed_statuses, repository):
+    """Inspect immutable base/integration blobs of the deny-only metadata."""
+    path = 'cmd/baha/machine_coverage.go'
+    revisions = (diff.get('target_base_sha'), diff.get('integration_sha'))
+    if (diff.get('broad_required') is not False
+            or changed_statuses.get(path) != 'modified'
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in revisions)):
+        return False
+    try:
+        blobs = [subprocess.check_output(
+            ['git', '-C', str(repository), 'show', f'{sha}:{path}'],
+            stderr=subprocess.DEVNULL) for sha in revisions]
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return additive_cli_exclusion_metadata(*blobs)
+
+
 def canonical_only_cli_resolves_document(path, status):
     return (status == 'modified'
             and (path in {'CHANGELOG.md', 'README.md', 'docs/man/baha.1'}
@@ -3182,6 +3236,13 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 (row['id'] for row in result['required_validation_checks']),
                 context_repository, context_target_branch,
             )
+            workstation_exclusion_delta = (
+                context_repository == 'mcpdev80/baseharbor'
+                and context_target_branch == 'develop'
+                and {'native/docker/onboarding', 'native/podman/workstation-onboarding'}
+                    <= set(_coverage_module().resolve_native_checks(catalog_paths, coverage))
+                and trusted_workstation_exclusion_delta(diff, changed_statuses, repository)
+            )
             remote_attachment_patch = (
                 context_repository == 'mcpdev80/baseharbor'
                 and context_target_branch == 'develop'
@@ -3259,6 +3320,15 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                 })
                 result['reasons'].append(
                     'Exact unified CLI patch requires the existing MCP inventory and both native runtimes.')
+            if workstation_exclusion_delta:
+                legacy_path_reasons.add(MIXED_REGISTRATION_UNRESOLVED + 'cmd/baha/machine_coverage.go')
+                checks = {row['id'] for row in result['required_validation_checks']}
+                for check in CODE_CHECKS + CLI_CHECKS + CLI_PACKAGE_CHECKS + DOC_CHECKS:
+                    if check['id'] not in checks:
+                        result['required_validation_checks'].append(check)
+                        checks.add(check['id'])
+                result['reasons'].append(
+                    'Additive deny-only CLI inventory retains both trusted workstation gates and normal validations.')
             if canonical_only_cli_patch:
                 legacy_path_reasons.update(
                     reason + path
@@ -3427,6 +3497,9 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     validation_ids = {check['id'] for check in result['required_validation_checks']}
                     doc_check_ids = {check['id'] for check in DOC_CHECKS}
                     qualified_reference_docs = PRODUCT_REFERENCE_DOCS | PRODUCT_GUIDE_DOCS
+                    if workstation_exclusion_delta:
+                        qualified_reference_docs |= {'docs/de/reference/cli-machine-coverage.md',
+                                                     'docs/man/baha.1'}
                     if unified_cli_patch:
                         qualified_reference_docs |= UNIFIED_CLI_REFERENCE_DOCS
                     if remote_attachment_patch:
