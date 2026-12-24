@@ -2146,6 +2146,19 @@
       ]
     },
     {
+      "id": "source.internal_metrics_prometheus_integration_test_go",
+      "path": "internal/metrics/prometheus_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestManagedPrometheusScrapesTwoIsolatedApplications",
+        "TestMetricsFixtureCommandMatchesPodmanStorageContract"
+      ]
+    },
+    {
       "id": "source.internal.metrics.realization.go",
       "path": "internal/metrics/realization.go",
       "surfaces": [
