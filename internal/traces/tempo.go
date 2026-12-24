@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	ProviderImage   = "docker.io/grafana/tempo:3.1.0"
+	ProviderImage   = "docker.io/grafana/tempo:3.1.2"
 	ProviderService = "tempo"
 )
 
