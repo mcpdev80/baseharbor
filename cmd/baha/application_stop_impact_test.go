@@ -160,7 +160,7 @@ func TestApplicationStopCLIJSONMCPExposeSameRequiredAcknowledgement(t *testing.T
 	if err != nil || !result.IsError {
 		t.Fatalf("MCP stop bypasses required acknowledgement: %+v %v", result, err)
 	}
-	encoded, err := json.Marshal(result.StructuredContent)
+	encoded := structuredToolResultPayload(t, result)
 	if err != nil {
 		t.Fatal(err)
 	}

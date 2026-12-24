@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const testDeploymentID = "22222222-2222-4222-8222-222222222222"
@@ -35,6 +37,41 @@ func assumeVerifiedCoreForSourceTest(t *testing.T) {
 	previous := applicationCorePrerequisite
 	applicationCorePrerequisite = func(context.Context, io.Reader, io.Writer) error { return nil }
 	t.Cleanup(func() { applicationCorePrerequisite = previous })
+}
+
+// structuredToolResultPayload returns the raw structured-content payload that a
+// go-sdk CallTool result exposes on its wire format. On the go-sdk >= 1.9
+// 2026-07-28 protocol the StructuredContent value is base64-encoded on the wire,
+// so a string payload is decoded back to its JSON bytes before the caller
+// unmarshals it. Non-string payloads are already raw JSON.
+//
+// For tool errors the structured content carries the classified machine error
+// as an object; callers that scan for the raw error JSON should use it.
+func structuredToolResultPayload(t *testing.T, res *mcp.CallToolResult) []byte {
+	helper := func() []byte {
+		if res == nil || res.StructuredContent == nil {
+			t.Fatal("structured content payload requested from a nil or empty call result")
+		}
+		if b, ok := res.StructuredContent.([]byte); ok {
+			return b
+		}
+		if s, ok := res.StructuredContent.(string); ok {
+			decoded, err := base64.StdEncoding.DecodeString(s)
+			if err != nil {
+				// Fall back to the raw string bytes for non-standard encodings.
+				return []byte(s)
+			}
+			return decoded
+		}
+		// A success payload that round-tripped as a decoded JSON value (object,
+		// array, or primitive) is not base64; re-marshal it to JSON bytes.
+		data, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			return []byte(fmt.Sprintf("%v", res.StructuredContent))
+		}
+		return data
+	}
+	return helper()
 }
 
 func configureTestTarget(t *testing.T) deployment.ResolvedTarget {

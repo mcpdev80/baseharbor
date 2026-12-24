@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -453,6 +454,17 @@ func configureRootfulDockerTarget(t *testing.T, target deployment.ResolvedTarget
 
 func marshalStructured(t *testing.T, result *mcp.CallToolResult) []byte {
 	t.Helper()
+	// On the go-sdk >= 1.9 2026-07-28 protocol the structured content is
+	// base64-encoded on the wire, so decode a string payload back to JSON bytes
+	// before the caller unmarshals it.
+	if result == nil || result.StructuredContent == nil {
+		return nil
+	}
+	if s, ok := result.StructuredContent.(string); ok {
+		if decoded, err := base64.StdEncoding.DecodeString(s); err == nil {
+			return decoded
+		}
+	}
 	data, err := json.Marshal(result.StructuredContent)
 	if err != nil {
 		t.Fatalf("marshal MCP structured content: %v", err)

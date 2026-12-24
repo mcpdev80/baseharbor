@@ -204,7 +204,7 @@ func TestInstallationDestroyCLIJSONMCPShareScopeAndRejectAmbientConsent(t *testi
 	if err != nil || !result.IsError {
 		t.Fatalf("MCP bypassed plan consent: %+v %v", result, err)
 	}
-	raw, _ := json.Marshal(result.StructuredContent)
+	raw := structuredToolResultPayload(t, result)
 	var failure machineToolError
 	if json.Unmarshal(raw, &failure) != nil || failure.Error == nil || failure.Error.Code != cliFailure.Code {
 		t.Fatalf("MCP error drift: %s", raw)

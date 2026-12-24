@@ -498,12 +498,17 @@ func machineMCPFailure(err error) (*mcp.CallToolResult, any, error) {
 	if marshalErr != nil {
 		return nil, nil, marshalErr
 	}
-	return &mcp.CallToolResult{
+	// go-sdk >= 1.9 drops the handler's structured output on error results
+	// (IsError). Attach the classified machine error as structured content so it
+	// survives the wire for clients that read StructuredContent on a refusal.
+	result := &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{
 			&mcp.TextContent{Text: string(data)},
 		},
-	}, payload, nil
+		StructuredContent: data,
+	}
+	return result, payload, nil
 }
 
 func boolPointer(value bool) *bool {
