@@ -42,6 +42,15 @@ class PRUnitDatabaseRouteTests(unittest.TestCase):
         ):
             self.assertNotIn(duplicate, fixture)
 
+    def test_cmd_baha_sharding_with_unit_scope_none(self):
+        """When UNIT_SCOPE=none and cmd/baha is affected, use sharded execution."""
+        fixture = (ROOT / 'scripts/pr-unit-database.sh').read_text()
+        # Verify sharding logic exists for cmd/baha with scope=none
+        self.assertIn('if [[ "$scope" == none ]] && printf', fixture)
+        self.assertIn('grep -qE \'^\\./(cmd/baha|\\*/cmd/baha)$\'', fixture)
+        self.assertIn('for shard in cli-0 cli-1 cli-2 cli-3', fixture)
+        self.assertIn('python3 scripts/pr-go-unit-shard.py --mode "$shard"', fixture)
+
 
 if __name__ == "__main__":
     unittest.main()
