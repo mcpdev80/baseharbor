@@ -77,10 +77,7 @@ fi
 export BASEHARBOR_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/baseharbor_test?sslmode=disable"
 case "$mode" in
   affected|changed-paths)
-    # The CLI package (./cmd/baha) can exceed Go's default 10m timeout when
-    # running all integration tests unsharded. Use 18m to stay within the
-    # 20m CI job timeout while allowing slow tests to complete.
-    go test -p 1 -timeout 18m "${packages[@]}" -count=1
+    go test -p 1 "${packages[@]}" -count=1
     if [[ "$mode" == changed-paths ]]; then go vet "${packages[@]}"; fi
     exit 0
     ;;
