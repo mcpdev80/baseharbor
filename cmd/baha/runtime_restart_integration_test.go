@@ -14,6 +14,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
+	"github.com/mcpdev80/baseharbor/internal/operatorauth"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/testsupport/containersecurity"
 	testruntime "github.com/mcpdev80/baseharbor/internal/testsupport/runtimeprovider"
@@ -178,7 +179,15 @@ func runControlPlaneRestartAcceptance(t *testing.T, ha bool) {
 	defer func() {
 		if !cleanupComplete {
 			var cleanupOutput bytes.Buffer
-			if err := approvedNativeFixtureCleanup(t, context.Background(), &cleanupOutput); err != nil {
+			// Retain the verified test operator established above: the original
+			// context carries the authenticated principal and its enforcement.
+			// Derive a fresh, finite cleanup context that survives the
+			// canceled/expired test context instead of falling back to the
+			// unauthenticated context.Background(), which drops the fixture's
+			// operator and fails the protected teardown.
+			closeCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+			defer cancelCleanup()
+			if err := approvedNativeFixtureCleanup(t, closeCtx, &cleanupOutput); err != nil {
 				t.Errorf("native restart fixture cleanup after test: %v\n%s", err, cleanupOutput.String())
 			}
 		}
@@ -433,4 +442,58 @@ func waitForPostgresHAAfterFailure(t *testing.T, ctx context.Context, runtime bh
 		time.Sleep(time.Second)
 	}
 	t.Fatalf("stable PostgreSQL endpoint did not recover after primary failure: %v\n%s", last, runtime.DiagnosticsProject(ctx, files.Project, files.Compose, files.Env))
+}
+
+// TestDeferredFixtureCleanupRetainsTestOperatorOnCanceledContext guards the
+// failure-path regression for card 0429-055: the deferred native fixture
+// cleanup must keep the verified test operator the fixture established, even
+// when the original test context has already been canceled. The product
+// authorization path is fail-closed, so a cleanup context that drops the
+// principal (for example by falling back to context.Background) can never
+// authenticate teardown and leaves the fixture's owned runtime resources
+// behind for the next test. This unit exercises only the derived-cleanup
+// context shape on a canceled original context, without any destructive
+// production fixture operation.
+func TestDeferredFixtureCleanupRetainsTestOperatorOnCanceledContext(t *testing.T) {
+	ctx := testOperatorContext(context.Background())
+	principal, ok := operatorauth.PrincipalFromContext(ctx)
+	if !ok {
+		t.Fatalf("fixture did not establish a verified test operator: principal absent")
+	}
+	if !operatorauth.PrincipalsHaveVerifiedIdentity(principal) {
+		t.Fatalf("fixture verified operator principal has no verified identity")
+	}
+
+	// Simulate the failing test: the original context is canceled before the
+	// deferred cleanup runs.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+
+	// The cleanup path derives a fresh, finite context from the canceled
+	// original. It must not already be canceled and must carry a deadline.
+	closeCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(cancelCtx), 2*time.Minute)
+	defer cancelCleanup()
+
+	select {
+	case <-closeCtx.Done():
+		t.Fatalf("derived cleanup context was already terminated before teardown")
+	default:
+	}
+
+	if _, ok := closeCtx.Deadline(); !ok {
+		t.Fatalf("derived cleanup context has no finite deadline, unlike the existing fixture teardown budget")
+	}
+
+	// The verified operator must survive the cancel/expiry of the original
+	// context so the protected teardown can authenticate.
+	residual, ok := operatorauth.PrincipalFromContext(closeCtx)
+	if !ok {
+		t.Fatalf("derived cleanup context lost the verified test operator principal")
+	}
+	if residual.Subject != principal.Subject || residual.Issuer != principal.Issuer {
+		t.Fatalf("derived cleanup context changed the verified operator principal: was %s/%s, now %s/%s", principal.Issuer, principal.Subject, residual.Issuer, residual.Subject)
+	}
+	if !operatorauth.PrincipalsHaveVerifiedIdentity(residual) {
+		t.Fatalf("derived cleanup context stripped verified identity from the preserved operator")
+	}
 }
