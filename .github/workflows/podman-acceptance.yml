@@ -451,3 +451,74 @@ jobs:
         shell: bash
         timeout-minutes: 3
         run: bash scripts/ci-runtime-reset.sh podman
+
+  # Card 0429-052: reproduce TestRepositoryComposeWorkloadUsesBaseHarborBackendsInCI
+  # on rootless Podman/Quadlet with the default shared scope (no BASEHARBOR_PROVIDER_*_SCOPE
+  # override) to satisfy the card's acceptance requirement for shared-scope reproduction.
+  podman-quadlet-shared-scope:
+    if: github.event_name != 'push' || github.ref_name != 'develop'
+    env:
+      BASEHARBOR_TEST_RUNTIME: podman
+      # No BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE or BASEHARBOR_PROVIDER_VALKEY_SCOPE override:
+      # this job exercises the default shared scope for backend placement.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout requested ref
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Resolve tested commit
+        id: tested_ref
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        id: setup_go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Prepare verified rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+
+      - name: Reset Docker CLI context for podman runtime
+        run: |
+          docker context use default
+          printf 'DOCKER_HOST=unix:///var/run/docker.sock\nDOCKER_CONTEXT=\n' >> "$GITHUB_ENV"
+
+      - name: Reset persistent runner state
+        id: reset
+        shell: bash
+        timeout-minutes: 3
+        run: bash scripts/ci-runtime-reset.sh podman
+
+      - name: Build baha
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/baha" ./cmd/baha
+
+      - name: Verify shared-scope workload startup
+        id: verify_shared_scope
+        shell: bash
+        timeout-minutes: 25
+        env:
+          BASEHARBOR_CI_RUNTIME_INTEGRATION: "1"
+        run: |
+          set -euo pipefail
+          bash scripts/ci-runtime-reset.sh podman
+          "$RUNNER_TEMP/baha" target new podman-shared-ci --runtime-provider podman --access podman-shared-ci --reference local --default
+          go test -p 1 ./cmd/baha -run '^TestRepositoryComposeWorkloadUsesBaseHarborBackendsInCI$' -count=1 -timeout 20m -v
+
+      - name: Cleanup Podman runtime
+        id: cleanup
+        if: always()
+        shell: bash
+        timeout-minutes: 3
+        run: bash scripts/ci-runtime-reset.sh podman
