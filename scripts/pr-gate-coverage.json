@@ -2438,6 +2438,18 @@
       ]
     },
     {
+      "id": "source.internal_runtime_renovate_recovery_integration_test_go",
+      "path": "internal/runtime/renovate_recovery_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "required_test_names": [
+        "TestRenovateVolumeRecoveryRuntimeAcceptance"
+      ]
+    },
+    {
       "id": "source.cmd.baha.machine.coverage.env.destroy",
       "path": "cmd/baha/machine_coverage.go",
       "surfaces": [
