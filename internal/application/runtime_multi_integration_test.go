@@ -101,16 +101,30 @@ func TestMultiInstanceComposeLifecycleInCI(t *testing.T) {
 			// initialize the data directory, then drops to the unprivileged
 			// postgres user before launching the server. The running server is
 			// verified to run non-root with zero effective capabilities below.
+			//
+			// Engine-specific capability observation:
+			// - Docker: HostConfig.CapAdd contains the exact compose-declared list.
+			// - Podman 5.7.0 rootless: HostConfig.CapAdd contains only the runtime-added
+			//   delta (DAC_READ_SEARCH), while EffectiveCaps contains the full set.
+			//
+			// The test asserts the engine-specific contract directly, without helper
+			// relaxation, using the unchanged containersecurity.VerifyComposeService API.
 			allowedEntrypointCaps := []string{"CHOWN", "DAC_READ_SEARCH", "FOWNER", "SETGID", "SETUID"}
+			requireCapDropAll := true
 			requirements := containersecurity.Requirements{
 				ReadOnlyRootfs:      true,
 				DropAllCaps:         true,
 				NoNewPrivs:          true,
 				AllowRootEntrypoint: true,
 				AllowedCapAdd:       allowedEntrypointCaps,
+				RequireCapDropAll:   requireCapDropAll,
 			}
 			if os.Getenv("BASEHARBOR_TEST_RUNTIME") == "podman" {
-				requirements.AllowedEffectiveCaps = []string{"CHOWN", "DAC_READ_SEARCH", "FOWNER", "SETGID", "SETUID"}
+				// Podman 5.7.0 rootless reports HostConfig.CapAdd as [DAC_READ_SEARCH]
+				// (the runtime-added delta), not the full declared set. The bounded
+				// capability property is verified via EffectiveCaps instead.
+				requirements.AllowedCapAdd = []string{"DAC_READ_SEARCH"}
+				requirements.AllowedEffectiveCaps = allowedEntrypointCaps
 			}
 			if err := containersecurity.VerifyComposeService(ctx, project, want[i], requirements); err != nil {
 				t.Fatalf("%s runtime security: %v", want[i], err)
