@@ -7,7 +7,7 @@ if [[ "$mode" == affected || "$mode" == changed-paths ]]; then
   if [[ "$mode" == changed-paths ]]; then
     scope=none
     base="${2:?verified release comparison base required}"
-    selected_paths="$(jq -er 'map(select(endswith(".go") or . == "go.mod" or . == "go.sum")) | .[]'
+    selected_paths="$(jq -er 'map(select(endswith(".go") or . == "go.mod" or . == "go.sum")) | .[]' \
                        <<< "${CHANGED_PATHS:?required changed paths}")"
     mapfile -t changed <<< "$selected_paths"
   else
@@ -27,9 +27,17 @@ if [[ "$mode" == affected || "$mode" == changed-paths ]]; then
   [[ "$base" =~ ^[0-9a-f]{40}$ ]]
   selected="$(python3 scripts/pr-draft-go-packages.py --base "$base" "${changed[@]}")"
   packages=()
+  # The CLI package carries the whole regression inventory. One unsharded
+  # go test process exceeds Go's default 10m test timeout (observed:
+  # 600.024s panic in the PR Affected Go packages job). Route it through the
+  # proven fail-closed CLI shards instead of a single go test run, unless the
+  # canonical parallel PR Go unit shards already cover it (scope=cli / full).
+  cli_affected=false
+  cli_should_shard=false
   while IFS= read -r item; do
     [[ -n "$item" ]] || continue
-    if [[ "$scope" == cli && ( "$item" == ./cmd/baha || "$item" == */cmd/baha ) ]]; then
+    if [[ "$item" == ./cmd/baha || "$item" == */cmd/baha ]]; then
+      cli_affected=true
       continue
     fi
     packages+=("$item")
@@ -39,11 +47,24 @@ if [[ "$mode" == affected || "$mode" == changed-paths ]]; then
       echo "No Go packages depend on the changed dependency inputs."
       exit 0
     fi
-    if [[ "$scope" == cli && ( "$selected" == ./cmd/baha || "$selected" == */cmd/baha ) ]]; then
+    # A selection exists but no non-CLI package was kept. It is only safe to
+    # skip the plain go test run when the selected package really is the CLI
+    # package, or when the canonical shards already cover it (scope cli/full).
+    if [[ "$cli_affected" != true && "$scope" != cli && "$scope" != full ]]; then
+      echo "Affected Go package selection is empty." >&2
+      exit 1
+    fi
+    if [[ "$scope" == cli || "$scope" == full ]]; then
+      # The canonical parallel PR Go unit shards already cover ./cmd/baha
+      # here; no separate run is required.
       exit 0
     fi
-    echo "Affected Go package selection is empty." >&2
-    exit 1
+    cli_should_shard=true
+  fi
+  if [[ "$cli_affected" == true && "$scope" != cli ]]; then
+    # scope=none (and changed-paths) cover the CLI package only through these
+    # fail-closed shards, so always run them.
+    cli_should_shard=true
   fi
 fi
 
@@ -77,10 +98,20 @@ fi
 export BASEHARBOR_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/baseharbor_test?sslmode=disable"
 case "$mode" in
   affected|changed-paths)
-    # Increase timeout for large packages like ./cmd/baha to avoid 10m default timeout panics.
-    # 18m allows slow tests to complete within the 20m CI job limit.
-    go test -p 1 -timeout 18m "${packages[@]}" -count=1
-    if [[ "$mode" == changed-paths ]]; then go vet "${packages[@]}"; fi
+    if [[ "$cli_should_shard" == true ]]; then
+      # Run the complete CLI inventory through the fail-closed shards one
+      # after another so full coverage stays inside the 20m job timeout.
+      for shard in cli-0 cli-1 cli-2 cli-3; do
+        python3 scripts/pr-go-unit-shard.py --mode "$shard"
+      done
+    fi
+    if (( ${#packages[@]} > 0 )); then
+      go test -p 1 "${packages[@]}" -count=1
+    fi
+    if [[ "$mode" == changed-paths ]]; then
+      if (( ${#packages[@]} > 0 )); then go vet "${packages[@]}"; fi
+      if [[ "$cli_should_shard" == true ]]; then go vet ./cmd/baha; fi
+    fi
     exit 0
     ;;
   all)
