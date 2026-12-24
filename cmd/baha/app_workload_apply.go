@@ -312,31 +312,45 @@ func (e *repositoryWorkloadExecution) waitReady(ctx context.Context, out io.Writ
 		case <-time.After(repositoryWorkloadReadinessPollInterval):
 		}
 	}
+	// The readiness timeout is a fail-closed lifecycle failure like a terminal
+	// service error: applyRepositoryWorkload cleans the workload up right after
+	// this returns, and cleanup removes the container, health and Quadlet state
+	// a later diagnosis would need. Capture the diagnostic BEFORE cleanup so a
+	// timeout (for example a healthcheck that never passes under sleep
+	// infinity) reports observed container state instead of failing without
+	// diagnosis (card 0429-052, native Podman bug-hunt 2026-12-24).
 	if lastErr != nil {
-		return fmt.Errorf("verify application workload readiness after %s: %w", repositoryWorkloadReadinessTimeout, lastErr)
+		return e.withFailureDiagnostic(verifyCtx,
+			fmt.Errorf("verify application workload readiness after %s: %w", repositoryWorkloadReadinessTimeout, lastErr),
+			lastStatus.Services)
 	}
 	var serviceDetails []string
 	for _, service := range lastStatus.Services {
 		serviceDetails = append(serviceDetails, service.Service+"="+formatWorkloadServiceStatus(service))
 	}
-	return fmt.Errorf(
-		"application workload did not reach readiness within %s; services=%d/%d exposures=%d/%d; observed: %s",
-		repositoryWorkloadReadinessTimeout,
-		lastStatus.ReadyCount(),
-		len(e.expectedServices),
-		lastStatus.ExposureReadyCount(),
-		len(lastStatus.Exposures),
-		strings.Join(serviceDetails, ", "),
-	)
+	return e.withFailureDiagnostic(verifyCtx,
+		fmt.Errorf(
+			"application workload did not reach readiness within %s; services=%d/%d exposures=%d/%d; observed: %s",
+			repositoryWorkloadReadinessTimeout,
+			lastStatus.ReadyCount(),
+			len(e.expectedServices),
+			lastStatus.ExposureReadyCount(),
+			len(lastStatus.Exposures),
+			strings.Join(serviceDetails, ", "),
+		),
+		lastStatus.Services)
 }
 
 func (e *repositoryWorkloadExecution) withFailureDiagnostic(ctx context.Context, cause error, services []workloadServiceStatus) error {
 	type workloadLogProvider interface {
 		LogsProjectFilesEnv(context.Context, string, string, map[string]string, []string, ...string) (string, error)
 	}
-	provider, ok := e.compose.(workloadLogProvider)
-	if !ok {
-		return cause
+	// workloadDiagnosticProvider is the richer fail-closed diagnostic channel:
+	// container state, health and Quadlet/Compose state in one block, mirroring
+	// PodmanProvider.DiagnosticsProject / Compose.DiagnosticsProject (card
+	// 0429-052). Providers without it keep the historical logs-only capture.
+	type workloadDiagnosticProvider interface {
+		DiagnosticsProjectFilesEnv(context.Context, string, string, map[string]string, ...string) string
 	}
 	failed := make([]string, 0, len(services))
 	for _, service := range services {
@@ -347,8 +361,21 @@ func (e *repositoryWorkloadExecution) withFailureDiagnostic(ctx context.Context,
 	if len(failed) == 0 {
 		failed = append(failed, e.expectedServices...)
 	}
-	diagCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	// The diagnostic channel inspects several units and containers; keep a
+	// bounded budget that survives an already-expired readiness context.
+	diagCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	if diag, ok := e.compose.(workloadDiagnosticProvider); ok {
+		details := sanitizeWorkloadDiagnostic(diag.DiagnosticsProjectFilesEnv(diagCtx, e.workload.Project, e.workload.RepositoryRoot, e.environment, e.composeFiles...), e.environment)
+		if details == "" {
+			return cause
+		}
+		return fmt.Errorf("%w; runtime diagnostic:\n%s", cause, details)
+	}
+	provider, ok := e.compose.(workloadLogProvider)
+	if !ok {
+		return cause
+	}
 	logs, err := provider.LogsProjectFilesEnv(diagCtx, e.workload.Project, e.workload.RepositoryRoot, e.environment, failed, e.composeFiles...)
 	if err != nil {
 		return fmt.Errorf("%w; runtime diagnostic capture failed: %v", cause, err)
