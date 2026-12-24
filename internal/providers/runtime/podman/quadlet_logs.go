@@ -20,7 +20,9 @@ func quadletLogs(ctx context.Context, runtimeCommand string, project QuadletProj
 	for _, service := range services {
 		container, ok := project.Containers[service]
 		if !ok {
-			return "", fmt.Errorf("Quadlet service %q is not part of project %s", service, project.Project)
+			// For partial workloads or missing containers, skip this service and
+			// continue with others rather than failing the entire diagnostic.
+			continue
 		}
 		cmd := exec.CommandContext(ctx, runtimeCommand, "logs", "--tail", "120", container)
 		cmd.Env = runtimeCommandEnv(runtimeCommand)
@@ -28,7 +30,12 @@ func quadletLogs(ctx context.Context, runtimeCommand string, project QuadletProj
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {
-			return result.String(), fmt.Errorf("podman logs %s: %s", container, strings.TrimSpace(stderr.String()))
+			// Log the error but continue with other services.
+			if result.Len() > 0 {
+				result.WriteByte('\n')
+			}
+			fmt.Fprintf(&result, "==> %s <==\nERROR: podman logs %s: %s", service, container, strings.TrimSpace(stderr.String()))
+			continue
 		}
 		if result.Len() > 0 {
 			result.WriteByte('\n')
