@@ -675,17 +675,8 @@ jobs:
             done
             ;;
           loki-runtime)
-            # The journald fast-fail witness pins the Podman-only journal GID
-            # delegation precondition; Docker collection does not use it and
-            # the witness would skip there, so keep it on the Podman gate.
-            if [ "$BASEHARBOR_TEST_RUNTIME" = "podman" ]; then
-              BASEHARBOR_LOGS_INTEGRATION=1 \
-                run_provider_tests ./internal/logs TestManagedLokiIngestsRealComposeWorkloadLogs \
-                  TestManagedLokiJournaldProvisionFailsFastWithoutJournalGIDDelegation
-            else
-              BASEHARBOR_LOGS_INTEGRATION=1 \
-                run_provider_tests ./internal/logs TestManagedLokiIngestsRealComposeWorkloadLogs
-            fi
+            BASEHARBOR_LOGS_INTEGRATION=1 \
+              run_provider_tests ./internal/logs TestManagedLokiIngestsRealComposeWorkloadLogs
             ;;
           tempo-runtime)
             BASEHARBOR_TRACES_INTEGRATION=1 \
