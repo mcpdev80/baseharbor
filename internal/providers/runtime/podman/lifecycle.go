@@ -126,6 +126,11 @@ func (p PodmanProvider) LogsProjectFilesEnv(ctx context.Context, project, workdi
 	return quadletLogs(ctx, p.CommandPath(), q, services)
 }
 
+func (p PodmanProvider) DiagnosticsProject(ctx context.Context, project, composeFile, envFile string) string {
+	q, renderErr := quadletRenderProject(composeFile, envFile, project)
+	return p.quadletDiagnostics(ctx, project, q, renderErr)
+}
+
 func (p PodmanProvider) ConfigProject(ctx context.Context, project, composeFile, envFile string) error {
 	q, err := quadletRenderProject(composeFile, envFile, project)
 	if err != nil {
