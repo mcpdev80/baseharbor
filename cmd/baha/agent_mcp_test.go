@@ -296,8 +296,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(encoded, []byte(`"code":"authentication_failed"`)) &&
-			!bytes.Contains(structuredToolResultPayload(t, result), []byte(`"code":"authentication_failed"`)) {
+		if !bytes.Contains(encoded, []byte(`"code":"authentication_failed"`)) {
 			t.Fatalf("managed read authorization error is not typed: %s", encoded)
 		}
 	})
@@ -324,8 +323,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(encoded, []byte(`"code":"authentication_failed"`)) &&
-			!bytes.Contains(structuredToolResultPayload(t, result), []byte(`"code":"authentication_failed"`)) {
+		if !bytes.Contains(encoded, []byte(`"code":"authentication_failed"`)) {
 			t.Fatalf("managed authorization error is not typed: %s", encoded)
 		}
 		if _, err := os.Stat(filepath.Join(parent, name)); !os.IsNotExist(err) {
@@ -348,8 +346,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(encoded, []byte(`"code":"approval_required"`)) &&
-			!bytes.Contains(structuredToolResultPayload(t, result), []byte(`"code":"approval_required"`)) {
+		if !bytes.Contains(encoded, []byte(`"code":"approval_required"`)) {
 			t.Fatalf("destroy approval error is not typed: %s", encoded)
 		}
 	})
@@ -369,8 +366,7 @@ func TestMCPGenericClientDiscoversCompleteSemanticSurfaceAndExercisesReadOnlyToo
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(encoded, []byte(`"code":"validation_failed"`)) &&
-			!bytes.Contains(structuredToolResultPayload(t, result), []byte(`"code":"validation_failed"`)) {
+		if !bytes.Contains(encoded, []byte(`"code":"validation_failed"`)) {
 			t.Fatalf("backup validation error is not typed: %s", encoded)
 		}
 		if bytes.Contains(encoded, []byte(secretMarker)) {

@@ -200,7 +200,7 @@ func TestCore921MCPProposeReachesHandlerWithZeroWrites(t *testing.T) {
 			Code string `json:"code"`
 		} `json:"error"`
 	}
-	raw := structuredToolResultPayload(t, result)
+	raw, _ := json.Marshal(result.StructuredContent)
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatalf("error payload not structured: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestCore921MCPEditHandlerLevelNegatives(t *testing.T) {
 				Next      string `json:"next,omitempty"`
 			} `json:"error"`
 		}
-		raw := structuredToolResultPayload(t, result)
+		raw, _ := json.Marshal(result.StructuredContent)
 		if err := json.Unmarshal(raw, &payload); err != nil {
 			t.Fatalf("%s: error payload not structured: %v (%s)", label, err, string(raw))
 		}

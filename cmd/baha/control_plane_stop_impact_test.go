@@ -159,7 +159,7 @@ func TestCoreStopCLIJSONAndMCPExposeSameCurrentScopeWithoutEnvironmentConsentReu
 	if err != nil || !result.IsError {
 		t.Fatalf("MCP stop bypass: %+v %v", result, err)
 	}
-	raw := structuredToolResultPayload(t, result)
+	raw, _ := json.Marshal(result.StructuredContent)
 	var failure machineToolError
 	if json.Unmarshal(raw, &failure) != nil || failure.Error == nil || failure.Error.Code != cliFailure.Code {
 		t.Fatalf("MCP error drift: %s", raw)

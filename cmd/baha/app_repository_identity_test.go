@@ -69,7 +69,7 @@ func TestMCPAppAdoptExplicitAttachmentAcrossClients(t *testing.T) {
 			failure, _ := json.Marshal(result)
 			t.Fatalf("explicit MCP attachment failed: %s, %v", failure, err)
 		}
-		encoded := structuredToolResultPayload(t, result)
+		encoded, err := json.Marshal(result.StructuredContent)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +134,7 @@ func TestMCPAppAdoptExplicitAttachmentAcrossClients(t *testing.T) {
 	if err != nil || !result.IsError {
 		t.Fatalf("unauthenticated attachment was admitted: %+v, %v", result, err)
 	}
-	encoded := structuredToolResultPayload(t, result)
+	encoded, err := json.Marshal(result.StructuredContent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestMCPAppAdoptAttachmentChecksTheOwningAuthority(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw := structuredToolResultPayload(t, result)
+			raw, err := json.Marshal(result.StructuredContent)
 			if err != nil {
 				t.Fatal(err)
 			}

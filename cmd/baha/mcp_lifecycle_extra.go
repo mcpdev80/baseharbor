@@ -54,15 +54,7 @@ func registerMCPAdditionalLifecycleTools(server *mcp.Server, store application.S
 			if len(result.Checks) == 0 {
 				return machineMCPFailure(err)
 			}
-			// go-sdk >= 1.9 drops the structured output on error results, so
-			// attach the preflight payload explicitly to keep the MCP structured
-			// result equal to the CLI -o json output that callers read.
-			payload := &applicationPreflightResult{Checks: result.Checks}
-			data, marshalErr := json.Marshal(payload)
-			if marshalErr != nil {
-				return machineMCPFailure(marshalErr)
-			}
-			return &mcp.CallToolResult{IsError: true, StructuredContent: data}, payload, nil
+			return &mcp.CallToolResult{IsError: true}, result, nil
 		}
 		return nil, result, nil
 	})

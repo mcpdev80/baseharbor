@@ -117,7 +117,7 @@ func TestStandalonePreflightCLIAndMCPRejectMissingWorkloadExposure(t *testing.T)
 	if err != nil || !result.IsError {
 		t.Fatalf("MCP accepted missing exposure: %#v %v", result, err)
 	}
-	data := structuredToolResultPayload(t, result)
+	data, _ := json.Marshal(result.StructuredContent)
 	var mcpResult applicationPreflightResult
 	if err := json.Unmarshal(data, &mcpResult); err != nil {
 		t.Fatal(err)

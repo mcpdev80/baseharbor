@@ -57,7 +57,7 @@ func TestMCPApprovalLifetimeRegression(t *testing.T) {
 		if result == nil || !result.IsError {
 			t.Fatalf("STOP CRITERION: a later invocation without approval must be refused fail-closed even after an approved invocation, got IsError=%v", result != nil && result.IsError)
 		}
-		encoded := structuredToolResultPayload(t, result)
+		encoded, _ := json.Marshal(result.StructuredContent)
 		var payload machineToolError
 		if err := json.Unmarshal(encoded, &payload); err != nil {
 			t.Fatalf("the refusal payload must decode as a machine error: %v\n%s", err, encoded)

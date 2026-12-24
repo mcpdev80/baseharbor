@@ -35,7 +35,7 @@ func TestAppPullMCPApprovalRegression(t *testing.T) {
 		if result == nil || !result.IsError {
 			t.Fatalf("STOP CRITERION: baseharbor.app.pull with approval=false must be refused (fail-closed), got IsError=%v", result != nil && result.IsError)
 		}
-		encoded := structuredToolResultPayload(t, result)
+		encoded, _ := json.Marshal(result.StructuredContent)
 		var payload machineToolError
 		if err := json.Unmarshal(encoded, &payload); err != nil {
 			t.Fatalf("the refusal payload must decode as a machine error: %v\n%s", err, encoded)
