@@ -35,13 +35,6 @@ DOC_CHECKS = [
 PRODUCT_REFERENCE_DOCS = frozenset({
     'docs/reference/errors.md',
     'docs/de/reference/errors.md',
-    # Card 0429-006: the platform support matrix is a product reference page
-    # whose impact is fully covered by the existing documentation checks
-    # (documentation-audit + mkdocs EN/DE strict). Without this mapping its
-    # runtime-impact classification stays unowned and fails the trusted plan
-    # closed even when the real doc gates pass.
-    'docs/reference/platform-support.md',
-    'docs/de/reference/platform-support.md',
     'docs/reference/runtime-resource-api.md',
     'docs/de/reference/runtime-resource-api.md',
 })
