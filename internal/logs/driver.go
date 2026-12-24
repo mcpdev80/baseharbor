@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	LokiImage  = "docker.io/grafana/loki:3.7.8"
-	AlloyImage = "docker.io/grafana/alloy:v1.19.2"
+	LokiImage  = "docker.io/grafana/loki:3.7.11"
+	AlloyImage = "docker.io/grafana/alloy:v1.22.1"
 )
 
 type Runtime interface {
