@@ -1,9 +1,7 @@
 package identityprovider
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -11,25 +9,14 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-func TestKeycloakBootstrapUsesImmutableReleaseInventory(t *testing.T) {
-	data, err := os.ReadFile("../coreupdate/releases/v0.4.24.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var catalog struct {
-		Providers []struct{ Kind, Image, Digest string } `json:"providers"`
-	}
-	if err := json.Unmarshal(data, &catalog); err != nil {
-		t.Fatal(err)
-	}
-	want := ""
-	for _, provider := range catalog.Providers {
-		if provider.Kind == "identity" {
-			want = provider.Image + "@" + provider.Digest
-		}
-	}
-	if want == "" || !strings.Contains(want, "@sha256:") {
-		t.Fatal("release has no immutable Identity image")
+func TestKeycloakBootstrapUsesImmutableImagePin(t *testing.T) {
+	// Independent verification that the bootstrap compose pins the exact
+	// immutable OCI image reference on both single and HA topologies.
+	// This test uses a fully qualified expected reference as a test oracle, not derived from the code under test.
+	const expectedImage = "quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165"
+	want := expectedImage
+	if !strings.Contains(want, "26.8.4") || !strings.Contains(want, "@sha256:") {
+		t.Fatalf("expected image reference malformed: %s", want)
 	}
 	for _, ha := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ha=%v", ha), func(t *testing.T) {

@@ -1746,7 +1746,7 @@ jobs:
       run: |
         set -euo pipefail
         identity="$(awk '/KeycloakImage[[:space:]]*=/ {gsub(/"/,"",$3);print $3}' .browser-core-source/internal/identityprovider/keycloak_files.go)"
-        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]0@sha256:[0-9a-f]{64}$ ]]
+        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]4@sha256:[0-9a-f]{64}$ ]]
         docker pull "$identity"
         image="quay.io/keycloak/keycloak@${identity##*@}"
         echo "BASEHARBOR_BROWSER_KEYCLOAK_IMAGE=$image" >> "$GITHUB_ENV"
@@ -1774,7 +1774,7 @@ jobs:
       run: |
         set -euo pipefail
         identity="$(awk '/KeycloakImage[[:space:]]*=/ {gsub(/"/,"",$3);print $3}' .browser-core-source/internal/identityprovider/keycloak_files.go)"
-        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]0@sha256:[0-9a-f]{64}$ ]]
+        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]4@sha256:[0-9a-f]{64}$ ]]
         "$BASEHARBOR_CONNECTOR_RUNTIME_KIND" pull "$identity"
         image="quay.io/keycloak/keycloak@${identity##*@}"
         echo "BASEHARBOR_CONNECTOR_IDENTITY_IMAGE=$image" >> "$GITHUB_ENV"
@@ -1963,7 +1963,7 @@ jobs:
       run: |
         set -euo pipefail
         identity="$(awk '/KeycloakImage[[:space:]]*=/ {gsub(/"/,"",$3);print $3}' .browser-core-source/internal/identityprovider/keycloak_files.go)"
-        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]0@sha256:[0-9a-f]{64}$ ]]
+        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]4@sha256:[0-9a-f]{64}$ ]]
         docker pull "$identity"
         image="quay.io/keycloak/keycloak@${identity##*@}"
         echo "BASEHARBOR_BROWSER_KEYCLOAK_IMAGE=$image" >> "$GITHUB_ENV"
@@ -1991,7 +1991,7 @@ jobs:
       run: |
         set -euo pipefail
         identity="$(awk '/KeycloakImage[[:space:]]*=/ {gsub(/"/,"",$3);print $3}' .browser-core-source/internal/identityprovider/keycloak_files.go)"
-        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]0@sha256:[0-9a-f]{64}$ ]]
+        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]4@sha256:[0-9a-f]{64}$ ]]
         "$BASEHARBOR_CONNECTOR_RUNTIME_KIND" pull "$identity"
         image="quay.io/keycloak/keycloak@${identity##*@}"
         echo "BASEHARBOR_CONNECTOR_IDENTITY_IMAGE=$image" >> "$GITHUB_ENV"
@@ -2178,7 +2178,7 @@ jobs:
       run: |
         set -euo pipefail
         identity="$(awk '/KeycloakImage[[:space:]]*=/ {gsub(/"/,"",$3);print $3}' .browser-core-source/internal/identityprovider/keycloak_files.go)"
-        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]0@sha256:[0-9a-f]{64}$ ]]
+        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]4@sha256:[0-9a-f]{64}$ ]]
         docker pull "$identity"
         image="quay.io/keycloak/keycloak@${identity##*@}"
         echo "BASEHARBOR_BROWSER_KEYCLOAK_IMAGE=$image" >> "$GITHUB_ENV"
@@ -2206,7 +2206,7 @@ jobs:
       run: |
         set -euo pipefail
         identity="$(awk '/KeycloakImage[[:space:]]*=/ {gsub(/"/,"",$3);print $3}' .browser-core-source/internal/identityprovider/keycloak_files.go)"
-        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]0@sha256:[0-9a-f]{64}$ ]]
+        [[ "$identity" =~ ^quay.io/keycloak/keycloak:26[.]8[.]4@sha256:[0-9a-f]{64}$ ]]
         "$BASEHARBOR_CONNECTOR_RUNTIME_KIND" pull "$identity"
         image="quay.io/keycloak/keycloak@${identity##*@}"
         echo "BASEHARBOR_CONNECTOR_IDENTITY_IMAGE=$image" >> "$GITHUB_ENV"
