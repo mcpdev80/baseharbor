@@ -77,10 +77,8 @@ fi
 export BASEHARBOR_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/baseharbor_test?sslmode=disable"
 case "$mode" in
   affected|changed-paths)
-    # Increase timeout for large packages like ./cmd/baha to avoid the 10m
-    # default timeout panic. 18m keeps the full affected selection (which
-    # includes ./cmd/baha when UNIT_SCOPE=none) within the 20m pr_affected_go
-    # job ceiling without skipping or weakening any affected package.
+    # Increase timeout for large packages like ./cmd/baha to avoid 10m default timeout panics.
+    # 18m allows slow tests to complete within the 20m CI job limit.
     go test -p 1 -timeout 18m "${packages[@]}" -count=1
     if [[ "$mode" == changed-paths ]]; then go vet "${packages[@]}"; fi
     exit 0
