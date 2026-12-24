@@ -47,6 +47,12 @@
       "matchManagers": [
         "gomod"
       ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
       "groupName": "Go modules (minor/patch)",
       "groupSlug": "go-modules-minor-patch"
     },
@@ -54,6 +60,12 @@
       "description": "GitHub Actions form one ecosystem branch for minor/patch updates; major updates stay separate",
       "matchManagers": [
         "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
       ],
       "groupName": "GitHub Actions (minor/patch)",
       "groupSlug": "github-actions-minor-patch"
@@ -64,6 +76,12 @@
         "docker-compose",
         "dockerfile"
       ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
       "groupName": "Container images (minor/patch)",
       "groupSlug": "container-images-minor-patch"
     },
@@ -71,6 +89,12 @@
       "description": "OCI image constants embedded in Go code form one ecosystem branch for minor/patch updates; major updates stay separate",
       "matchManagers": [
         "custom.regex"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
       ],
       "groupName": "Embedded OCI images (minor/patch)",
       "groupSlug": "embedded-oci-minor-patch"
