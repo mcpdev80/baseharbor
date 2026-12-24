@@ -7,7 +7,7 @@ if [[ "$mode" == affected || "$mode" == changed-paths ]]; then
   if [[ "$mode" == changed-paths ]]; then
     scope=none
     base="${2:?verified release comparison base required}"
-    selected_paths="$(jq -er 'map(select(endswith(".go") or . == "go.mod" or . == "go.sum")) | .[]'
+    selected_paths="$(jq -er 'map(select(endswith(".go") or . == "go.mod" or . == "go.sum")) | .[]' \
                        <<< "${CHANGED_PATHS:?required changed paths}")"
     mapfile -t changed <<< "$selected_paths"
   else

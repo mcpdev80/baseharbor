@@ -9,11 +9,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SHARD_SCRIPT = ROOT / "scripts" / "pr-go-unit-shard.py"
-DRAFT_SCRIPT = ROOT / "scripts" / "pr-draft-go-packages.py"
-SHARD_BACKUP = SHARD_SCRIPT.read_text()
-DRAFT_BACKUP = DRAFT_SCRIPT.read_text()
-
 
 class PRUnitDatabaseRouteTests(unittest.TestCase):
     def test_go_unit_check_uses_ephemeral_db_only_in_selected_check(self):
@@ -55,25 +50,31 @@ class PRUnitDatabaseRouteTests(unittest.TestCase):
 class ShardCommandRecorder:
     """Record the exact commands the PR Go-unit script runs.
 
-    It temporarily replaces the shard runner and the draft package selection
-    with recording stubs, stubs git to return a fixed changed-path list and
-    stubs docker to skip the ephemeral Postgres fixture. The real go toolchain
-    stays untouched so the recorded command matrix reflects production use.
+    It runs the real pr-unit-database.sh from a scratch working directory
+    whose scripts/ folder holds recording stubs for the shard runner and the
+    draft package selection, stubs git to return a fixed changed-path list
+    and stubs docker to skip the ephemeral Postgres fixture. No tracked
+    repository file is ever modified, so an interrupted run cannot leave
+    stubs behind. The real go toolchain stays untouched so the recorded
+    command matrix reflects production use.
     """
 
     def __init__(self, changed_paths):
         self.dir = tempfile.mkdtemp()
         self.events_file = os.path.join(self.dir, "events.log")
         open(self.events_file, "w").close()
-        self._path = self.dir + os.pathsep + self._original_path
+        # Save the pre-mutation environment before touching PATH so
+        # teardown always restores the exact original values.
+        self._saved_orig_path = os.environ.get("ORIG_PATH")
+        self._saved_path = os.environ.get("PATH", "")
+        original_path = (self._saved_orig_path if self._saved_orig_path is not None
+                         else self._saved_path)
+        os.environ["ORIG_PATH"] = original_path
+        self._path = self.dir + os.pathsep + original_path
         os.environ["PATH"] = self._path
         self._install("git", changed_paths)
         self._install("docker")
         self._install("go")
-
-    @property
-    def _original_path(self):
-        return os.environ.get("ORIG_PATH", os.environ.get("PATH", ""))
 
     def _install(self, name, changed_paths=None):
         path = os.path.join(self.dir, name)
@@ -82,49 +83,38 @@ class ShardCommandRecorder:
             if name == "go":
                 # Record go invocations but never run the toolchain; the
                 # mixed selection otherwise exercises real go test/vet.
-                handle.write(f'echo "$@" >> "{self.events_file}"\n')
+                # The program name is logged so callers can tell the go
+                # lines apart from the shard-stub lines.
+                handle.write(f'echo "go $@" >> "{self.events_file}"\n')
                 handle.write("exit 0\n")
-                os.chmod(path, 0o755)
-                return
-            if name in ("git", "docker"):
-                # Only the shard runner and go command are on the recorded
-                # matrix; git and docker calls are observed, not logged.
+            elif name == "docker":
+                # Docker is stubbed to skip the ephemeral Postgres fixture;
+                # its calls are observed, not logged.
                 handle.write("exit 0\n")
-                if name == "git" and changed_paths is not None:
-                    for entry in changed_paths:
-                        handle.write(f'printf "%s\\0" "{entry}"\n')
-                    handle.write("exit 0\n")
-                else:
-                    handle.write("exit 0\n")
-                os.chmod(path, 0o755)
-                return
-            handle.write(f'SHARD_LOG="{self.events_file}"\n')
-            handle.write('echo "$@" >> "$SHARD_LOG"\n')
-            if name == "git":
+            elif name == "git":
+                # Emit the fixed changed-path list NUL-separated, exactly
+                # like the 'git diff -z' output the script consumes.
                 for entry in changed_paths:
                     handle.write(f'printf "%s\\0" "{entry}"\n')
-                handle.write("exit 0\n")
             else:
-                handle.write("exit 0\n")
+                raise ValueError(f"unsupported stub: {name}")
         os.chmod(path, 0o755)
 
-    def _patch(self, selected):
-        with open(SHARD_SCRIPT, "w") as handle:
+    def _write_stubs(self, selected):
+        # The shard runner and the draft package selection are replaced
+        # inside the scratch working directory only.
+        scripts_dir = os.path.join(self.dir, "scripts")
+        os.makedirs(scripts_dir, exist_ok=True)
+        with open(os.path.join(scripts_dir, "pr-go-unit-shard.py"), "w") as handle:
             handle.write("#!/usr/bin/env python3\n")
             handle.write("import sys\n")
             handle.write('args = sys.argv[1:]\n')
             handle.write('mode = args[args.index("--mode") + 1] if "--mode" in args else ""\n')
             handle.write(f'open("{self.events_file}", "a").write(mode + "\\n")\n')
             handle.write("import sys; sys.exit(0)\n")
-        os.chmod(SHARD_SCRIPT, 0o755)
-        with open(DRAFT_SCRIPT, "w") as handle:
+        with open(os.path.join(scripts_dir, "pr-draft-go-packages.py"), "w") as handle:
             for entry in selected:
                 handle.write(f'print("{entry}")\n')
-        os.chmod(DRAFT_SCRIPT, 0o755)
-
-    def _restore(self):
-        SHARD_SCRIPT.write_text(SHARD_BACKUP)
-        DRAFT_SCRIPT.write_text(DRAFT_BACKUP)
 
     def clear(self):
         open(self.events_file, "w").close()
@@ -133,22 +123,20 @@ class ShardCommandRecorder:
         with open(self.events_file) as handle:
             return [line.split() for line in handle.read().splitlines() if line.strip()]
 
-    def run(self, scope, selected, mode="affected"):
-        self._patch(selected)
-        try:
-            env = dict(os.environ, PATH=self._path)
-            if mode == "changed-paths":
-                # The changed-paths route reads CHANGED_PATHS directly and
-                # skips the git diff stub.
-                env["CHANGED_PATHS"] = "internal/leaf/leaf.go\n"
-            result = subprocess.run(
-                ["bash", str(ROOT / "scripts" / "pr-unit-database.sh"),
-                 mode, "0" * 40, scope],
-                cwd=str(ROOT), env=env,
-                check=False, capture_output=True, text=True,
-            )
-        finally:
-            self._restore()
+    def run(self, scope, selected, mode="affected",
+            changed_paths='["internal/leaf/leaf.go"]'):
+        self._write_stubs(selected)
+        env = dict(os.environ, PATH=self._path)
+        if mode == "changed-paths":
+            # The changed-paths route reads CHANGED_PATHS directly and
+            # skips the git diff stub; production passes a JSON array.
+            env["CHANGED_PATHS"] = changed_paths
+        result = subprocess.run(
+            ["bash", str(ROOT / "scripts" / "pr-unit-database.sh"),
+             mode, "0" * 40, scope],
+            cwd=self.dir, env=env,
+            check=False, capture_output=True, text=True,
+        )
         return result.returncode
 
 
@@ -158,23 +146,23 @@ class PRUnitDatabaseShardCoverageTests(unittest.TestCase):
         self.recorder.clear()
 
     def tearDown(self):
-        if "ORIG_PATH" not in os.environ:
-            os.environ["ORIG_PATH"] = os.environ.get("PATH", "")
-        os.environ["PATH"] = os.environ["ORIG_PATH"]
+        if self.recorder._saved_orig_path is None:
+            os.environ.pop("ORIG_PATH", None)
+        else:
+            os.environ["ORIG_PATH"] = self.recorder._saved_orig_path
+        os.environ["PATH"] = self.recorder._saved_path
         shutil.rmtree(self.recorder.dir, ignore_errors=True)
 
     def shard_names(self):
-        # The go stub logs "$@" without the program name ("test ..." /
-        # "vet ..."); the shard stub logs the shard name. Keep only the
-        # shard names.
-        return [c[0] for c in self.recorder.recorded()
-                if c and c[0] not in ("go", "test", "vet")]
+        # The go stub logs "go ..." while the shard stub logs the shard
+        # name it was invoked with. Keep only the shard names.
+        return [c[0] for c in self.recorder.recorded() if c and c[0] != "go"]
 
     def go_commands(self):
-        # The go stub logs "$@" without the program name, so a vet line is
-        # ["vet", "./cmd/baha"] and a test line is ["test", ...].
+        # The go stub logs "go $@", so a vet line is ["go", "vet", ...]
+        # and a test line is ["go", "test", ...].
         return [c[1:] for c in self.recorder.recorded()
-                if c and c[0] in ("test", "vet")]
+                if c and c[0] == "go" and c[1] in ("test", "vet")]
 
     def vetted(self):
         return [c[2:] for c in self.recorder.recorded()
@@ -206,6 +194,7 @@ class PRUnitDatabaseShardCoverageTests(unittest.TestCase):
         self.assertTrue(
             any("./cmd/baha" in cmd for cmd in self.go_commands()),
         )
+        self.assertIn(["./cmd/baha"], self.vetted())
 
     def test_affected_cli_and_noncli_runs_shards_and_package_test(self):
         rc = self.recorder.run("none", ["./cmd/baha", "./internal/exposure"])
@@ -216,7 +205,7 @@ class PRUnitDatabaseShardCoverageTests(unittest.TestCase):
         )
         # The non-CLI affected package is tested directly, not unsharded.
         self.assertTrue(
-            any("-count=1" in cmd for cmd in self.go_commands()),
+            any("-count=1" in cmd for cmd in self.pkgtests()),
         )
 
     def test_affected_cli_only_scope_cli_skips_extra_shards(self):
@@ -232,6 +221,14 @@ class PRUnitDatabaseShardCoverageTests(unittest.TestCase):
         self.assertEqual(0, rc)
         self.assertEqual([], self.shard_names())
         self.assertEqual([], self.go_commands())
+
+    def test_changed_paths_route_fails_closed_on_invalid_json(self):
+        # Production passes CHANGED_PATHS as a JSON array and jq must
+        # actually consume it; a plaintext value is invalid JSON and the
+        # route must fail closed instead of reading empty input.
+        rc = self.recorder.run("none", ["./cmd/baha"], mode="changed-paths",
+                               changed_paths="internal/leaf/leaf.go")
+        self.assertNotEqual(0, rc)
 
 
 if __name__ == "__main__":
