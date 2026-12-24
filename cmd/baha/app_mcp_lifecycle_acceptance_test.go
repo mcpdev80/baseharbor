@@ -27,6 +27,7 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 		t.Skipf("runtime unavailable: %v", err)
 	}
 	ensureRuntimeIntegrationTrustPlane(t, ctx)
+	isolateRuntimeForTest(t, "mcp-generic-lifecycle")
 
 	root := t.TempDir()
 	old, err := os.Getwd()
