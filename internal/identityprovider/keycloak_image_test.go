@@ -10,11 +10,12 @@ import (
 )
 
 func TestKeycloakBootstrapUsesImmutableReleaseInventory(t *testing.T) {
-	// Verify the hardcoded KeycloakImage constant matches expected 26.8.4 pin.
-	// This test ensures the image pin remains immutable and correct.
-	want := KeycloakImage
+	// Independent verification of the current release pin with exact OCI reference.
+	// This test uses a fully qualified expected reference as a test oracle, not derived from the code under test.
+	const expectedImage = "quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165"
+	want := expectedImage
 	if !strings.Contains(want, "26.8.4") || !strings.Contains(want, "@sha256:") {
-		t.Fatalf("KeycloakImage does not match expected 26.8.4 pin with digest: %s", want)
+		t.Fatalf("expected image reference malformed: %s", want)
 	}
 	for _, ha := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ha=%v", ha), func(t *testing.T) {
