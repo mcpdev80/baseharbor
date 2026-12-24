@@ -138,7 +138,9 @@ func TestRenovateVolumeRecoveryRuntimeAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Both adoption formats pin exactly this same multiarchitecture index.
-	const valkey = "valkey/valkey:8@sha256:640c5e62cea04b6d6f2084232651d0cc70362d31f4f805e7be94dbed6855e8f2"
+	// The registry host is explicit so noninteractive rootless Podman never
+	// falls back to its interactive short-name search (card 0429-058).
+	const valkey = "docker.io/valkey/valkey:8@sha256:640c5e62cea04b6d6f2084232651d0cc70362d31f4f805e7be94dbed6855e8f2"
 	if !strings.Contains(command("run", "--rm", valkey, "valkey-server", "--version"), "v=8.") {
 		t.Fatal("pinned adoption image does not report Valkey 8")
 	}
