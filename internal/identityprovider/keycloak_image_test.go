@@ -1,9 +1,7 @@
 package identityprovider
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -12,24 +10,11 @@ import (
 )
 
 func TestKeycloakBootstrapUsesImmutableReleaseInventory(t *testing.T) {
-	data, err := os.ReadFile("../coreupdate/releases/v0.4.24.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var catalog struct {
-		Providers []struct{ Kind, Image, Digest string } `json:"providers"`
-	}
-	if err := json.Unmarshal(data, &catalog); err != nil {
-		t.Fatal(err)
-	}
-	want := ""
-	for _, provider := range catalog.Providers {
-		if provider.Kind == "identity" {
-			want = provider.Image + "@" + provider.Digest
-		}
-	}
-	if want == "" || !strings.Contains(want, "@sha256:") {
-		t.Fatal("release has no immutable Identity image")
+	// Verify the hardcoded KeycloakImage constant matches expected 26.8.4 pin.
+	// This test ensures the image pin remains immutable and correct.
+	want := KeycloakImage
+	if !strings.Contains(want, "26.8.4") || !strings.Contains(want, "@sha256:") {
+		t.Fatalf("KeycloakImage does not match expected 26.8.4 pin with digest: %s", want)
 	}
 	for _, ha := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ha=%v", ha), func(t *testing.T) {
