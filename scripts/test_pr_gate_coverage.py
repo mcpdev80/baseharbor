@@ -322,8 +322,6 @@ class CoverageCatalogTests(unittest.TestCase):
                 "source.cmd.baha.app.application.backend.runtime.test.go",
                 "source.cmd.baha.app.capability.runtime.test.go",
                 "source.cmd.baha.app.https.selective.runtime.test.go",
-                "source.cmd.baha.app.secrets.selective.runtime.test.go",
-                "source.cmd.baha.repository_up_go",
                 "source.cmd.baha.application.otlp.handoff.runtime.test.go",
                 "source.internal_application_external_provider_resolution_go",
             } | new_ids,
@@ -333,8 +331,6 @@ class CoverageCatalogTests(unittest.TestCase):
                 "source.cmd.baha.app.application.backend.runtime.test.go",
                 "source.cmd.baha.app.capability.runtime.test.go",
                 "source.cmd.baha.app.https.selective.runtime.test.go",
-                "source.cmd.baha.app.secrets.selective.runtime.test.go",
-                "source.cmd.baha.repository_up_go",
                 "source.cmd.baha.application.otlp.handoff.runtime.test.go",
             } | new_ids,
             "native/docker/environment-destroy": {

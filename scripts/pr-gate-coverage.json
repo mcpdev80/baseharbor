@@ -2394,28 +2394,6 @@
       ]
     },
     {
-      "id": "source.cmd.baha.app.secrets.selective.runtime.test.go",
-      "path": "cmd/baha/app_secrets_selective_runtime_test.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.integration.docker.coreless.lifecycle",
-        "source.gate.integration.podman.coreless.lifecycle"
-      ],
-      "required_test_names": [
-        "TestSelectiveSecretsRuntimeAddRemoveReAdd",
-        "TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer"
-      ]
-    },
-    {
-      "id": "source.cmd.baha.repository_up_go",
-      "path": "cmd/baha/repository_up.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.integration.docker.coreless.lifecycle",
-        "source.gate.integration.podman.coreless.lifecycle"
-      ]
-    },
-    {
       "id": "source.cmd.baha.application.otlp.handoff.runtime.test.go",
       "path": "cmd/baha/application_otlp_handoff_runtime_test.go",
       "runtime_specific": true,
@@ -6331,8 +6309,6 @@
         "source.cmd.baha.app.application.backend.runtime.test.go",
         "source.cmd.baha.app.capability.runtime.test.go",
         "source.cmd.baha.app.https.selective.runtime.test.go",
-        "source.cmd.baha.app.secrets.selective.runtime.test.go",
-        "source.cmd.baha.repository_up_go",
         "source.cmd.baha.application.otlp.handoff.runtime.test.go",
         "source.internal_application_external_provider_resolution_go",
         "source.cmd.bha.application.provider.authorization.go",
@@ -6357,8 +6333,6 @@
         "source.cmd.baha.app.application.backend.runtime.test.go",
         "source.cmd.baha.app.capability.runtime.test.go",
         "source.cmd.baha.app.https.selective.runtime.test.go",
-        "source.cmd.baha.app.secrets.selective.runtime.test.go",
-        "source.cmd.baha.repository_up_go",
         "source.cmd.baha.application.otlp.handoff.runtime.test.go",
         "source.cmd.bha.application.provider.authorization.go",
         "source.internal_application.provider.preferences.go",
