@@ -9,8 +9,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-func TestKeycloakBootstrapUsesImmutableReleaseInventory(t *testing.T) {
-	// Independent verification of the current release pin with exact OCI reference.
+func TestKeycloakBootstrapUsesImmutableImagePin(t *testing.T) {
+	// Independent verification that the bootstrap compose pins the exact
+	// immutable OCI image reference on both single and HA topologies.
 	// This test uses a fully qualified expected reference as a test oracle, not derived from the code under test.
 	const expectedImage = "quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165"
 	want := expectedImage

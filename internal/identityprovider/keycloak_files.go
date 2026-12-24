@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	// Match the release catalog's immutable OCI index on both native engines.
+	// Immutable OCI image index pinned for both native engines.
 	KeycloakImage      = "quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165"
 	KeycloakService    = "keycloak"
 	keycloakPublicHost = "identity.localhost"
