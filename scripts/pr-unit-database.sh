@@ -27,9 +27,15 @@ if [[ "$mode" == affected || "$mode" == changed-paths ]]; then
   [[ "$base" =~ ^[0-9a-f]{40}$ ]]
   selected="$(python3 scripts/pr-draft-go-packages.py --base "$base" "${changed[@]}")"
   packages=()
+  cli_affected=false
   while IFS= read -r item; do
     [[ -n "$item" ]] || continue
-    if [[ "$scope" == cli && ( "$item" == ./cmd/baha || "$item" == */cmd/baha ) ]]; then
+    if [[ "$item" == ./cmd/baha || "$item" == */cmd/baha ]]; then
+      # The CLI package carries the whole regression inventory. One unsharded
+      # go test process exceeds Go's default 10m test timeout (observed:
+      # 600.024s panic in the PR Affected Go packages job). Route it through
+      # the proven fail-closed CLI shards instead of a single go test run.
+      cli_affected=true
       continue
     fi
     packages+=("$item")
@@ -39,7 +45,8 @@ if [[ "$mode" == affected || "$mode" == changed-paths ]]; then
       echo "No Go packages depend on the changed dependency inputs."
       exit 0
     fi
-    if [[ "$scope" == cli && ( "$selected" == ./cmd/baha || "$selected" == */cmd/baha ) ]]; then
+    if [[ "$cli_affected" == true ]]; then
+      # Canonical PR Go unit shards already cover ./cmd/baha in this scope.
       exit 0
     fi
     echo "Affected Go package selection is empty." >&2
@@ -77,6 +84,13 @@ fi
 export BASEHARBOR_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/baseharbor_test?sslmode=disable"
 case "$mode" in
   affected|changed-paths)
+    if [[ "$cli_affected" == true ]]; then
+      # Run the complete CLI inventory through the fail-closed shards one
+      # after another so full coverage stays inside the 20m job timeout.
+      for shard in cli-0 cli-1 cli-2 cli-3; do
+        python3 scripts/pr-go-unit-shard.py --mode "$shard"
+      done
+    fi
     go test -p 1 "${packages[@]}" -count=1
     if [[ "$mode" == changed-paths ]]; then go vet "${packages[@]}"; fi
     exit 0
