@@ -4678,6 +4678,99 @@ class CLIErrorReferenceDocumentationRoutingTests(unittest.TestCase):
                                     for reason in result['unresolved_coverage']))
 
 
+class ExistingProseDocumentationRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.repository = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        git_init(self.repository)
+        self.good = ('docs/reference/guide.md', 'docs/de/how-to/example.rst')
+        self.spec = 'docs/spec/contract.md'
+        self.deleted = 'docs/reference/deleted.md'
+        self.link = 'docs/reference/link.md'
+        self.executable = 'docs/reference/script.md'
+        self.new = 'docs/reference/new.md'
+        for name in (*self.good, self.spec, self.deleted, self.executable):
+            path = self.repository / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('base\n')
+        (self.repository / self.executable).chmod(0o755)
+        (self.repository / self.link).symlink_to('guide.md')
+        self.base = self.snapshot('Base')
+        for name in (*self.good, self.spec, self.executable, self.new):
+            (self.repository / name).write_text('candidate\n')
+        (self.repository / self.link).unlink()
+        (self.repository / self.link).symlink_to('new.md')
+        (self.repository / self.deleted).unlink()
+        self.head = self.snapshot('Head')
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ['git', '-C', str(self.repository), '-c', 'user.name=CI Test',
+             '-c', 'user.email=ci@example.invalid', *args], text=True).strip()
+
+    def snapshot(self, message):
+        self.git('add', '.')
+        self.git('commit', '-qm', message)
+        return self.git('rev-parse', 'HEAD')
+
+    def actual_diff(self, changes):
+        result = diff(changes)
+        result.update(target_base_sha=self.base, merge_base_sha=self.base,
+                      integration_sha=self.head, head_sha=self.head)
+        return result
+
+    def test_existing_prose_keeps_all_runtime_and_docs_checks(self):
+        source = 'cmd/baha/docker_engine.go'
+        ordinary = planner.plan(self.actual_diff(paths(source)), REQ_CURRENT, MAP,
+                                repository=self.repository)
+        mixed = planner.plan(self.actual_diff(paths(source, *self.good)), REQ_CURRENT, MAP,
+                             repository=self.repository)
+        self.assertEqual('resolved', mixed['coverage_status'], mixed)
+        self.assertEqual(ordinary['selected_gates'], mixed['selected_gates'])
+        self.assertEqual(
+            {row['id'] for row in ordinary['required_validation_checks']} |
+            {row['id'] for row in planner.DOC_CHECKS},
+            {row['id'] for row in mixed['required_validation_checks']})
+
+    def test_unknown_contract_or_nonregular_doc_remains_unresolved(self):
+        for change in (
+                {'status': 'modified', 'path': self.spec},
+                {'status': 'modified', 'path': self.link},
+                {'status': 'modified', 'path': self.executable},
+                {'status': 'deleted', 'path': self.deleted},
+                {'status': 'added', 'path': self.new},
+                {'status': 'modified', 'path': 'docs/reference/nonexistent.md'},
+                {'status': 'modified', 'path': 'spec/runtime-api/v1/openapi.yaml'}):
+            with self.subTest(change=change):
+                result = planner.plan(
+                    self.actual_diff(paths('cmd/baha/docker_engine.go', *self.good) + [change]),
+                    REQ_CURRENT, MAP, repository=self.repository)
+                self.assertEqual('unresolved', result['coverage_status'], result)
+                self.assertTrue(any(change['path'] in reason
+                                    for reason in result['unresolved_coverage']))
+
+
+    def test_unknown_production_source_still_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'uncataloged source change'):
+            planner.plan(
+                self.actual_diff(paths('cmd/baha/docker_engine.go', *self.good,
+                                       'internal/unmapped/production.go')),
+                REQ_CURRENT, MAP, repository=self.repository)
+
+    def test_incomplete_doc_checks_cannot_qualify_existing_prose(self):
+        changes = self.actual_diff(paths('cmd/baha/docker_engine.go', *self.good))
+        targeted = planner.targeted_plan(changes, REQ_CURRENT, MAP,
+                                         self.repository, None, None)
+        targeted['required_validation_checks'] = [
+            row for row in targeted['required_validation_checks']
+            if row['id'] != 'mkdocs-de-strict'
+        ]
+        with patch.object(planner, 'targeted_plan', return_value=targeted):
+            result = planner.plan(changes, REQ_CURRENT, MAP, repository=self.repository)
+        self.assertEqual('unresolved', result['coverage_status'], result)
+        self.assertTrue(all(any(path in reason for reason in result['unresolved_coverage'])
+                            for path in self.good))
+
+
 class RuntimeResourceContractRoutingTests(unittest.TestCase):
     def setUp(self):
         self.openapi = 'spec/runtime-api/v1/openapi.yaml'
