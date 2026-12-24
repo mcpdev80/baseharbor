@@ -193,20 +193,6 @@
       ]
     },
     {
-      "id": "source.hf01.scripts.pr-unit-database",
-      "path": "scripts/pr-unit-database.sh",
-      "surfaces": [
-        "source.gate.integration.static.public.contracts"
-      ]
-    },
-    {
-      "id": "source.hf01.scripts.test-pr-unit-database-route",
-      "path": "scripts/test_pr_unit_database_route.py",
-      "surfaces": [
-        "source.gate.integration.static.public.contracts"
-      ]
-    },
-    {
       "id": "source.hf01.docs.de.cli.core",
       "path": "docs/de/cli/core.md",
       "surfaces": [

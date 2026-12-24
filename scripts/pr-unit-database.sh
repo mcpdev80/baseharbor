@@ -77,15 +77,7 @@ fi
 export BASEHARBOR_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/baseharbor_test?sslmode=disable"
 case "$mode" in
   affected|changed-paths)
-    # If cmd/baha is affected and scope is none, use sharding to avoid timeout
-    if [[ "$scope" == none ]] && printf '%s\n' "${packages[@]}" | grep -qE '^\./(cmd/baha|\*/cmd/baha)$'; then
-      echo "cmd/baha affected with UNIT_SCOPE=none: using sharded execution"
-      for shard in cli-0 cli-1 cli-2 cli-3; do
-        python3 scripts/pr-go-unit-shard.py --mode "$shard"
-      done
-    else
-      go test -p 1 "${packages[@]}" -count=1
-    fi
+    go test -p 1 "${packages[@]}" -count=1
     if [[ "$mode" == changed-paths ]]; then go vet "${packages[@]}"; fi
     exit 0
     ;;
