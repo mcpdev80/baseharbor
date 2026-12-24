@@ -60,7 +60,11 @@ func (p PodmanProvider) workdirFor(composeFile string) string {
 // reports container, health and Quadlet state instead of failing without
 // diagnosis.
 func (p PodmanProvider) DiagnosticsProjectFilesEnv(ctx context.Context, project, workdir string, environment map[string]string, composeFiles ...string) string {
-	q, renderErr := quadletRenderProjectFiles(composeFiles, environment, project, nil)
+	resolved, resolveErr := quadletResolveComposeFiles(workdir, composeFiles)
+	if resolveErr != nil {
+		return p.quadletDiagnostics(ctx, project, QuadletProject{}, resolveErr)
+	}
+	q, renderErr := quadletRenderProjectFiles(resolved, environment, project, nil)
 	return p.quadletDiagnostics(ctx, project, q, renderErr)
 }
 

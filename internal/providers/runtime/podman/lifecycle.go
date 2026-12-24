@@ -119,7 +119,11 @@ func (p PodmanProvider) LogsProject(ctx context.Context, project, composeFile, e
 }
 
 func (p PodmanProvider) LogsProjectFilesEnv(ctx context.Context, project, workdir string, environment map[string]string, services []string, composeFiles ...string) (string, error) {
-	q, err := quadletRenderProjectFiles(composeFiles, environment, project, nil)
+	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
+	if err != nil {
+		return "", err
+	}
+	q, err := quadletRenderProjectFiles(resolved, environment, project, nil)
 	if err != nil {
 		return "", err
 	}

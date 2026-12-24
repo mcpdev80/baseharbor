@@ -108,11 +108,20 @@ func TestWithFailureDiagnosticLogsFallbackKeepsHistoricalOutput(t *testing.T) {
 }
 
 func TestWithFailureDiagnosticWithoutProviderChannelReturnsCause(t *testing.T) {
-	execution := diagnosticExecution(t, &workloadDiagnosticRecordingRuntime{}, "unused-secret-value")
+	// Use a minimal runtime that does NOT implement DiagnosticsProjectFilesEnv
+	// to test the fallback path when no diagnostic channel is available.
+	execution := diagnosticExecution(t, &minimalRuntime{}, "unused-secret-value")
 	cause := errors.New("readiness cause")
 	if err := execution.withFailureDiagnostic(context.Background(), cause, nil); !errors.Is(err, cause) || err.Error() != cause.Error() {
 		t.Fatalf("a provider without diagnostic channels must return the bare cause, got %v", err)
 	}
+}
+
+// minimalRuntime implements only the required RuntimeProvider methods without
+// any diagnostic channels. It is used to test the fallback behavior when a
+// provider does not implement DiagnosticsProjectFilesEnv.
+type minimalRuntime struct {
+	bhruntime.RuntimeProvider
 }
 
 // TestWaitReadyTimeoutAttachesRuntimeDiagnostic is the wiring regression for
