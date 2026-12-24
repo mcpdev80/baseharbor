@@ -211,6 +211,12 @@ func TestSeaweedFSProviderUsesQualifiedImageReference(t *testing.T) {
 	}
 }
 
+func TestSeaweedFSReferenceImageIsPinned(t *testing.T) {
+	if ProviderImage != "docker.io/chrislusf/seaweedfs:4.59" {
+		t.Fatalf("unexpected SeaweedFS reference image %q", ProviderImage)
+	}
+}
+
 func TestSeaweedFSManagementUIUsesHardenedWritableTmpfs(t *testing.T) {
 	base := providerComposeYAML()
 	access := serviceaccess.HTTPGatewayFiles{

@@ -39,7 +39,7 @@ SDK-Fehler behandeln, bevor der Objektschlüssel in Geschäftsdaten landet. Zuga
 Object Storage nutzt den gemanagten SeaweedFS-Provider (S3-kompatible Storage). Es gelten diese
 Laufzeit- und Host-Voraussetzungen:
 
-- **Provider-Image.** Das SeaweedFS-Provider-Image ist `docker.io/chrislusf/seaweedfs:4.47`
+- **Provider-Image.** Das SeaweedFS-Provider-Image ist `docker.io/chrislusf/seaweedfs:4.59`
   (im Go-Source festgelegt als `ProviderImage` in `internal/objectstorage/seaweedfs.go`). Das
   Container-Entry-Point stellt das `weed`-Binary bereit, das der Provider für Verwaltung und
   Verifikation verwendet.
