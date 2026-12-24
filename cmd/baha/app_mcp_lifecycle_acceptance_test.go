@@ -28,6 +28,7 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 	}
 	ensureRuntimeIntegrationTrustPlane(t, ctx)
 	isolateRuntimeForTest(t, "mcp-generic-lifecycle")
+	configureRuntimeIntegrationTestOperatorAuth(t)
 
 	root := t.TempDir()
 	old, err := os.Getwd()
@@ -71,7 +72,7 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 
 	server := newMCPServer(application.DefaultStore())
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	serverSession, err := server.Connect(testOperatorContext(ctx), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
