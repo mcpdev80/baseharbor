@@ -7,7 +7,9 @@
   "schedule": [
     "* 2-5 * * *"
   ],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "rebaseWhen": "behind-base-branch",
   "automerge": false,
   "platformAutomerge": false,
@@ -68,7 +70,7 @@
     {
       "description": "OCI image constants embedded in Go code form one ecosystem branch for minor/patch updates; major updates stay separate",
       "matchManagers": [
-        "regex"
+        "custom.regex"
       ],
       "groupName": "Embedded OCI images (minor/patch)",
       "groupSlug": "embedded-oci-minor-patch"
