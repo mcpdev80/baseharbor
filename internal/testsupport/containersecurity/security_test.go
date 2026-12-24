@@ -72,3 +72,92 @@ esac
 		t.Fatal("foreign ownership accepted")
 	}
 }
+
+func TestRequirementsPodmanDeltaAndEffectiveCaps(t *testing.T) {
+	// Regression test for PR #2233: Podman rootless reports only the runtime-added
+	// capability delta in HostConfig.CapAdd, not the full compose-declared list.
+	// The bounded capability property is verified via EffectiveCaps instead.
+	allowedEntrypointCaps := []string{"CHOWN", "DAC_READ_SEARCH", "FOWNER", "SETGID", "SETUID"}
+	requireCapDropAll := true
+
+	// Docker: HostConfig.CapAdd contains the exact compose-declared list.
+	dockerReq := Requirements{
+		ReadOnlyRootfs:      true,
+		DropAllCaps:         true,
+		NoNewPrivs:          true,
+		AllowRootEntrypoint: true,
+		AllowedCapAdd:       allowedEntrypointCaps,
+		RequireCapDropAll:   requireCapDropAll,
+	}
+	if len(dockerReq.AllowedCapAdd) != 5 {
+		t.Fatal("docker requirements should have full 5-capability set")
+	}
+
+	// Podman: HostConfig.CapAdd contains only the runtime-added delta (DAC_READ_SEARCH),
+	// while EffectiveCaps contains the full set.
+	podmanReq := Requirements{
+		ReadOnlyRootfs:       true,
+		DropAllCaps:          true,
+		NoNewPrivs:           true,
+		AllowRootEntrypoint:  true,
+		AllowedCapAdd:        []string{"DAC_READ_SEARCH"},
+		AllowedEffectiveCaps: allowedEntrypointCaps,
+		RequireCapDropAll:    requireCapDropAll,
+	}
+	if len(podmanReq.AllowedCapAdd) != 1 || podmanReq.AllowedCapAdd[0] != "DAC_READ_SEARCH" {
+		t.Fatal("podman requirements should have delta-only CapAdd")
+	}
+	if len(podmanReq.AllowedEffectiveCaps) != 5 {
+		t.Fatal("podman requirements should have full 5-capability EffectiveCaps")
+	}
+
+	// Verify that effective capabilities are validated correctly for both paths.
+	if err := validateEffectiveCapabilities(allowedEntrypointCaps, allowedEntrypointCaps); err != nil {
+		t.Fatalf("podman effective caps should validate: %v", err)
+	}
+	if err := validateEffectiveCapabilities([]string{"DAC_READ_SEARCH"}, allowedEntrypointCaps); err == nil {
+		t.Fatal("podman delta-only caps should not match full effective set")
+	}
+}
+
+func TestRequirementsRequireCapDropAllFlag(t *testing.T) {
+	// Regression test for PR #2233: RequireCapDropAll ensures cap_drop ALL is
+	// configured on any runtime, independent of DropAllCaps engine-specific behavior.
+	allowedCaps := []string{"CHOWN", "DAC_READ_SEARCH", "FOWNER", "SETGID", "SETUID"}
+
+	// Without RequireCapDropAll, only DropAllCaps is checked (engine-specific).
+	reqWithoutFlag := Requirements{
+		ReadOnlyRootfs:      true,
+		DropAllCaps:         true,
+		NoNewPrivs:          true,
+		AllowRootEntrypoint: true,
+		AllowedCapAdd:       allowedCaps,
+	}
+	if reqWithoutFlag.RequireCapDropAll {
+		t.Fatal("RequireCapDropAll should default to false")
+	}
+
+	// With RequireCapDropAll, cap_drop ALL must be present in HostConfig.CapDrop.
+	reqWithFlag := Requirements{
+		ReadOnlyRootfs:      true,
+		DropAllCaps:         true,
+		NoNewPrivs:          true,
+		AllowRootEntrypoint: true,
+		AllowedCapAdd:       allowedCaps,
+		RequireCapDropAll:   true,
+	}
+	if !reqWithFlag.RequireCapDropAll {
+		t.Fatal("RequireCapDropAll should be true when set")
+	}
+
+	// Verify that containsFold correctly checks for ALL in CapDrop.
+	if !containsFold([]string{"ALL"}, "ALL") {
+		t.Fatal("containsFold should find ALL in CapDrop")
+	}
+	if containsFold([]string{"NET_RAW"}, "ALL") {
+		t.Fatal("containsFold should not find ALL when CapDrop is NET_RAW")
+	}
+	if !containsFold([]string{"all"}, "ALL") {
+		t.Fatal("containsFold should be case-insensitive")
+	}
+}

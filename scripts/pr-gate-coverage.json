@@ -374,6 +374,15 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal_testsupport_containersecurity_security_test_go",
+      "path": "internal/testsupport/containersecurity/security_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle"
+      ]
+    },
+    {
       "id": "source.internal_capability_perses_go",
       "path": "internal/capability/perses.go",
       "surfaces": [
