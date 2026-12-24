@@ -902,6 +902,24 @@
       ]
     },
     {
+      "id": "source.internal_testsupport_containersecurity_security_go",
+      "path": "internal/testsupport/containersecurity/security.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal_testsupport_containersecurity_security_test_go",
+      "path": "internal/testsupport/containersecurity/security_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "id": "source.internal.application.runtime.multi.integration.test.go",
       "path": "internal/application/runtime_multi_integration_test.go",
       "surfaces": [
@@ -6139,7 +6157,9 @@
         "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
         "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
-        "source.canonical-cli.cmd.baha.target.definition.native.test"
+        "source.canonical-cli.cmd.baha.target.definition.native.test",
+        "source.internal_testsupport_containersecurity_security_go",
+        "source.internal_testsupport_containersecurity_security_test_go"
       ],
       "selection_scope": "focused"
     },
@@ -6222,7 +6242,9 @@
         "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
         "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
-        "source.canonical-cli.cmd.baha.target.definition.native.test"
+        "source.canonical-cli.cmd.baha.target.definition.native.test",
+        "source.internal_testsupport_containersecurity_security_go",
+        "source.internal_testsupport_containersecurity_security_test_go"
       ],
       "selection_scope": "focused"
     },

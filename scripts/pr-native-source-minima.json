@@ -42,6 +42,13 @@
       ]
     },
     {
+      "path": "internal/testsupport/containersecurity/security.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "path": "internal/application/identity_resolution.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
