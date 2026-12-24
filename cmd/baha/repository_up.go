@@ -73,7 +73,14 @@ func repositoryApplicationUp(ctx context.Context, in io.Reader, out, errOut io.W
 
 	reportRepositoryContractEvolution(ctx, out, errOut, resolved)
 
-	if requiresManagedOpenBao(resolved.Manifest) {
+	// For a first application up requesting Secrets on a genuinely absent, verified
+	// owned selected core runtime, skip the premature OpenBao readiness probe and let
+	// the existing authorized selective provider materialization lifecycle handle it.
+	// The materialization occurs in executeApplicationApplyLifecycle via
+	// materializeResolvedApplicationBroker, which performs the consent-checked selective
+	// SQL/OpenBao materialization. Existing/damaged/foreign/sealed/unverifiable or
+	// unauthenticated runtime continues to fail closed under the existing contract.
+	if requiresManagedOpenBao(resolved.Manifest) && !isFreshCorelessSecretsAbsence(ctx) {
 		if err := ensureRepositoryOpenBaoReady(ctx, in, out, errOut, opts); err != nil {
 			return err
 		}
@@ -184,6 +191,18 @@ func initializeRepositoryManifestForUp(ctx context.Context, in io.Reader, out, e
 
 func detectedApplicationProject(d appProjectDetection) bool {
 	return len(d.ComposeCandidates) > 0 || len(d.EnvFiles) > 0
+}
+
+// isFreshCorelessSecretsAbsence detects a genuinely absent, verified owned
+// selected core runtime for a first application up requesting Secrets. It
+// returns true only when the Target runtime files are legitimately absent
+// (os.ErrNotExist), indicating a fresh Coreless environment where the
+// materialization lifecycle should handle provider setup. Any other error
+// (permission denied, damaged runtime, foreign ownership, etc.) returns false
+// to preserve fail-closed behavior for existing or unverifiable runtime states.
+func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
+	_, err := existingTargetRuntimeFiles(ctx)
+	return err != nil && errors.Is(err, os.ErrNotExist)
 }
 
 func ensureRepositoryOpenBaoReady(ctx context.Context, in io.Reader, out, errOut io.Writer, opts runtimeUpOptions) error {
