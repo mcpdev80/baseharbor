@@ -43,7 +43,7 @@ Handle the SDK error before storing the object key in your database. Keep creden
 Object storage uses the managed SeaweedFS provider (an S3-compatible store). The following
 runtime prerequisites apply:
 
-- **Provider image.** The SeaweedFS provider image is `docker.io/chrislusf/seaweedfs:4.47`
+- **Provider image.** The SeaweedFS provider image is `docker.io/chrislusf/seaweedfs:4.59`
   (hard-coded in `internal/objectstorage/seaweedfs.go` as `ProviderImage`). Its container entry
   point exposes the `weed` binary, which the provider uses for management and verification.
 - **Local runtime.** A running Docker or Podman runtime is required to provision the managed
