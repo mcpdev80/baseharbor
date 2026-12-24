@@ -4620,6 +4620,14 @@
       "surfaces": [
         "source.gate.integration.static.public.contracts"
       ]
+    },
+    {
+      "id": "source.internal_controlplaneruntime_server_integration_test_go",
+      "path": "internal/controlplaneruntime/server_integration_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.control.plane.recovery",
+        "source.gate.atomic.podman.control.plane.recovery"
+      ]
     }
   ],
   "gates": [
