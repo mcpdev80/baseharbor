@@ -3019,6 +3019,42 @@ def canonical_only_cli_resolves_document(path, status):
                  or (path.startswith('docs/') and path.endswith('.md'))))
 
 
+def verified_existing_prose_docs(diff, paths, repository):
+    """Only existing regular prose in trusted docs trees can use doc checks.
+
+    The targeted planner must separately classify these paths as documentation.
+    Do not absorb contract specifications, release data, examples, generated
+    artifacts, source additions, or type/rename/delete changes. Verify both
+    immutable trees instead of trusting a path-shaped candidate-side claim.
+    """
+    prefixes = ('docs/reference/', 'docs/de/reference/', 'docs/how-to/',
+                'docs/de/how-to/', 'docs/cli/', 'docs/de/cli/')
+    candidates = {path for path in paths
+                  if path.startswith(prefixes) and path.endswith(('.md', '.rst'))}
+    if not candidates or diff.get('broad_required') is not False:
+        return set()
+    for key in ('target_base_sha', 'integration_sha'):
+        sha = diff.get(key)
+        if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+            return set()
+        try:
+            rows = subprocess.check_output(
+                ['git', '-C', str(repository), '--literal-pathspecs', 'ls-tree',
+                 '-z', '--full-tree', sha, '--', *sorted(candidates)],
+                stderr=subprocess.DEVNULL).split(b'\0')
+        except (OSError, subprocess.CalledProcessError):
+            return set()
+        regular = set()
+        for row in rows:
+            mode_and_oid, tab, raw_path = row.partition(b'\t')
+            if tab and mode_and_oid.startswith(b'100644 blob '):
+                regular.add(raw_path.decode('utf-8', errors='surrogateescape'))
+        candidates &= regular
+        if not candidates:
+            return set()
+    return candidates
+
+
 def plan(diff, requirements, mapping, repository='.', context_repository=None,
          context_target_branch=None, *, conservative_fallback=False, candidate_coverage=None,
          candidate_native_minima=None, trusted_native_minima=None):
@@ -3512,6 +3548,19 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                         and changed_statuses.get(path) == 'modified'
                         and doc_check_ids <= validation_ids
                     }
+                    # Runtime ownership is selected by the trusted catalog.
+                    # Existing, independently classified prose is validated by
+                    # the complete trusted docs checks, not by an arbitrary
+                    # unrelated runtime gate. Keep every selected gate and
+                    # every existing unresolved reason intact.
+                    if doc_check_ids <= validation_ids:
+                        classified_prose = {
+                            path for path in unowned
+                            if changed_statuses.get(path) == 'modified'
+                            and path + ': documentation' in result['reasons']
+                        }
+                        docs_with_existing_checks.update(
+                            verified_existing_prose_docs(diff, classified_prose, repository))
                     if canonical_only_cli_patch:
                         docs_with_existing_checks.update(
                             path for path in unowned
