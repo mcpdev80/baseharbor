@@ -87,9 +87,10 @@ type machineWorkspaceUpdateInput struct {
 }
 
 type machineApplicationInput struct {
-	Target      string `json:"target,omitempty" jsonschema:"optional BaseHarbor deployment target; otherwise uses BASEHARBOR_TARGET or configured default-target"`
-	Name        string `json:"name,omitempty" jsonschema:"optional stored application name; omit inside an application repository"`
-	Environment string `json:"environment,omitempty" jsonschema:"optional deployment environment selected from repository intent"`
+	Target           string `json:"target,omitempty" jsonschema:"optional BaseHarbor deployment target; otherwise uses BASEHARBOR_TARGET or configured default-target"`
+	Name             string `json:"name,omitempty" jsonschema:"optional stored application name; omit inside an application repository"`
+	Environment      string `json:"environment,omitempty" jsonschema:"optional deployment environment selected from repository intent"`
+	ConfirmCandidate string `json:"confirm_candidate,omitempty" jsonschema:"operator-confirmed exact repository candidate content digest"`
 }
 
 // machineApplicationPullInput is the typed input for the guided source pull
@@ -143,6 +144,7 @@ type machineUpdateInput struct {
 	Environment        string `json:"environment,omitempty" jsonschema:"optional deployment environment selected from repository intent"`
 	BackupPasswordFile string `json:"backup_password_file,omitempty" jsonschema:"owner-only local file containing the backup password used for the pre-update recovery point"`
 	NoBackup           bool   `json:"no_backup,omitempty" jsonschema:"explicitly acknowledge updating durable state without a pre-update recovery point"`
+	ConfirmCandidate   string `json:"confirm_candidate,omitempty" jsonschema:"operator-confirmed exact repository candidate content digest"`
 }
 
 type machineBackupInput struct {

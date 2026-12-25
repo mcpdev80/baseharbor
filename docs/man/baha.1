@@ -233,7 +233,7 @@ baha app data tls update [\-\-check]
 .B baha app doctor
 doctor \- Diagnose and safely repair an application's runtime
 .br
-baha app doctor [NAME] [\-\-fix \-\-yes]
+baha app doctor [NAME] [\-\-fix \-\-yes] [\-\-confirm\-candidate DIGEST]
 .TP
 .B baha app down
 down \- Stop application runtimes while preserving data for reactivation
@@ -468,7 +468,7 @@ baha app up [NAME] [\-e ENV] [\-\-yes] [\-\-skip\-memory\-preflight] [\-\-confir
 .B baha app update
 update \- Safely inspect or update a Git\-backed application
 .br
-baha app update [\-\-check] [\-\-backup\-password\-file FILE |\: \-\-no\-backup]
+baha app update [\-\-check] [\-\-backup\-password\-file FILE |\: \-\-no\-backup] [\-\-confirm\-candidate DIGEST]
 .TP
 .B baha app urls
 urls \- List verified application and service GUI URLs with their accessibility
