@@ -499,9 +499,6 @@ func registerMCPApplicationMutationTools(server *mcp.Server, store application.S
 
 	mcp.AddTool(server, machineMCPTool("update", "Fast-forward the current Git-backed application safely, preserving the existing backup/recovery policy and full post-update verification.", true), func(ctx context.Context, req *mcp.CallToolRequest, input machineUpdateInput) (*mcp.CallToolResult, any, error) {
 		ctx = withTargetOverride(ctx, input.Target)
-		if digest := strings.TrimSpace(input.ConfirmCandidate); digest != "" {
-			ctx = withCandidateConsentDigest(ctx, digest)
-		}
 		environment := strings.TrimSpace(input.Environment)
 		resolved, err := resolveApplicationEnvironment(ctx, store, nil, "update", environment)
 		if err != nil {
@@ -548,9 +545,6 @@ func registerMCPApplicationMutationTools(server *mcp.Server, store application.S
 
 	mcp.AddTool(server, machineMCPTool("repair", "Run the existing guarded drift/doctor repair path. Only BaseHarbor-owned findings classified as safely repairable are mutated.", false), func(ctx context.Context, req *mcp.CallToolRequest, input machineApplicationInput) (*mcp.CallToolResult, any, error) {
 		ctx = withTargetOverride(ctx, input.Target)
-		if digest := strings.TrimSpace(input.ConfirmCandidate); digest != "" {
-			ctx = withCandidateConsentDigest(ctx, digest)
-		}
 		args := machineApplicationArgs(input.Name, input.Environment)
 		resolved, err := resolveApplication(ctx, store, args, "repair")
 		if err != nil {
