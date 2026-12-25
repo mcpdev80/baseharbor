@@ -485,6 +485,25 @@ class NativeGatePlanTests(unittest.TestCase):
         ]}, planner.plan_native_impact(
             ['cmd/baha/greenfield_isolated_core_native_test.go'], data, requirements))
 
+    def test_application_candidate_lifecycle_reconciles_exact_trusted_routes(self):
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        paths = ["cmd/baha/app_update.go", "cmd/baha/app_doctor_repair.go"]
+        gates = {f"{kind}/{engine}/{gate}" for engine in ("docker", "podman")
+                 for kind, gate in (("atomic", "lifecycle"), ("atomic", "backup-restore"),
+                                    ("atomic", "data-capabilities"), ("integration", "coreless-lifecycle"))}
+        matrix = planner.plan_native_impact(paths, coverage, requirements,
+                                            trusted_runtime_gates=gates)
+        expected = {f"native/{engine}/{gate}" for engine in ("docker", "podman")
+                    for gate in ("coreless-lifecycle", "data-capabilities")}
+        self.assertEqual(expected, {row["id"] for row in matrix["include"]})
+        for row in matrix["include"]:
+            self.assertEqual(row["id"].split("/")[1], row["runtime"])
+        with self.assertRaisesRegex(ValueError, "absent from the trusted planner selected_gates"):
+            planner.plan_native_impact(paths, coverage, requirements,
+                                       trusted_runtime_gates=gates - {"atomic/podman/backup-restore"})
+        with self.assertRaisesRegex(ValueError, "require the exact trusted planner artifact"):
+            planner.plan_native_impact(paths, coverage, requirements)
+
     def test_remote_workstation_native_family_requires_both_trusted_checks(self):
         requirements = json.loads((ROOT / "release-requirements.json").read_text())
         paths = ["cmd/baha/remote_offboard.go",
