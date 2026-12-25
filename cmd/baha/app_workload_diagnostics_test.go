@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -147,5 +149,56 @@ func TestWaitReadyTimeoutAttachesRuntimeDiagnostic(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "synthetic-wiring-secret") {
 		t.Fatal("readiness timeout diagnostic leaked an environment value")
+	}
+}
+
+// workloadStartFailingRuntime fails the workload start call and answers the
+// rich diagnostic channel. It pins the card 0429-052 wiring regression: a
+// failed execution.start (for example a Quadlet unit whose Notify=healthy
+// never reports readiness) must carry the pre-cleanup runtime diagnostic,
+// the same contract waitReady already has, because applyRepositoryWorkload
+// removes the runtime state right after a failed start.
+type workloadStartFailingRuntime struct {
+	bhruntime.RuntimeProvider
+	upErr       error
+	diagnostics string
+}
+
+func (r *workloadStartFailingRuntime) UpProjectFilesSelectedNoBuildProgress(_ context.Context, _, _ string, _ map[string]string, _ []string, _ func(string), _ ...string) error {
+	return r.upErr
+}
+
+func (r *workloadStartFailingRuntime) DiagnosticsProjectFilesEnv(_ context.Context, _, _ string, _ map[string]string, _ ...string) string {
+	return r.diagnostics
+}
+
+func TestStartFailureAttachesRuntimeDiagnostic(t *testing.T) {
+	const secret = "synthetic-start-secret"
+	runtime := &workloadStartFailingRuntime{
+		upErr:       errors.New("quadlet unit baseharbor-pg-probe.service never reported readiness (Notify=healthy)"),
+		diagnostics: "Quadlet status:\npg-probe\tbaseharbor-pg-probe\tfalse\nPodman health pg-probe: {\"Status\":\"unhealthy\"}\npassword=" + secret + "\n",
+	}
+	execution := diagnosticExecution(t, runtime, secret)
+	composeFile := filepath.Join(execution.workload.RepositoryRoot, "compose.yaml")
+	if err := os.WriteFile(composeFile, []byte("services: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	execution.workload.Compose = composeFile
+	out := &bytes.Buffer{}
+	err := execution.start(context.Background(), out)
+	if err == nil {
+		t.Fatal("execution.start with a failing provider must fail")
+	}
+	if !strings.Contains(err.Error(), "start application workload") {
+		t.Fatalf("unexpected start error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "runtime diagnostic:") || !strings.Contains(err.Error(), "unhealthy") {
+		t.Fatalf("start failure did not carry the pre-cleanup runtime diagnostic: %v", err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatal("start failure diagnostic leaked an environment value")
+	}
+	if !strings.Contains(err.Error(), "<redacted>") {
+		t.Fatalf("start failure diagnostic lost redaction: %v", err)
 	}
 }

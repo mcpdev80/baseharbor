@@ -247,7 +247,15 @@ func (e *repositoryWorkloadExecution) start(ctx context.Context, out io.Writer) 
 		startServices = e.expectedServices
 	}
 	if err := startRepositoryWorkloadWithPortFallback(ctx, runtimeInput, out, e.compose, e.workload, e.files, e.environment, startServices, e.composeFiles); err != nil {
-		return fmt.Errorf("start application workload: %w", err)
+		// A failed workload start (for example a Quadlet unit whose
+		// Notify=healthy never reports readiness) is a fail-closed lifecycle
+		// failure: applyRepositoryWorkload cleans the workload up right after
+		// this returns, and cleanup removes the container, health and Quadlet
+		// state a later diagnosis would need. Capture the diagnostic BEFORE
+		// cleanup so a start failure reports observed runtime state instead of
+		// failing without diagnosis (card 0429-052, native Podman bug-hunt
+		// 2026-12-24). Mirrors the readiness-timeout path in waitReady.
+		return e.withFailureDiagnostic(ctx, fmt.Errorf("start application workload: %w", err), nil)
 	}
 	return nil
 }

@@ -109,10 +109,11 @@ func (p PodmanProvider) quadletDiagnostics(ctx context.Context, project string, 
 				fmt.Fprintf(&b, "Podman health %s:\n%s\n", service, strings.TrimSpace(string(health)))
 			}
 		}
-		logs, logsErr := quadletLogs(ctx, p.CommandPath(), q, nil)
-		if logsErr != nil {
-			fmt.Fprintf(&b, "Quadlet logs failed: %v\n", logsErr)
-		} else {
+		// Diagnostic collection is best-effort by contract: one missing
+		// container or failing podman logs call must not discard the logs of
+		// the remaining services. The regular fail-closed quadletLogs contract
+		// stays untouched for LogsProject/LogsProjectFilesEnv callers.
+		if logs := quadletLogsBestEffort(ctx, p.CommandPath(), q, nil); strings.TrimSpace(logs) != "" {
 			fmt.Fprintf(&b, "Quadlet logs:\n%s\n", logs)
 		}
 	} else {
