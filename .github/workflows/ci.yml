@@ -2256,7 +2256,7 @@ jobs:
           test "$image_revision" = "$source_sha"
           test "$image_sha" = "$binary_sha"
           python3 - "$receipt" "$source_sha" "$binary_sha" "$image" "$image_id" "$source_sha" <<'PY'
-          import json, pathlib, re, sys
+          import json, os, pathlib, re, sys
           path, source, binary, image, image_id, expected_sha = sys.argv[1:]
           if source != expected_sha:
               raise SystemExit("candidate source SHA does not match the checked-out revision")
@@ -2270,7 +2270,7 @@ jobs:
               "image_ref": image,
               "image_id": image_id,
               "runtime": "docker",
-              "context": "unix:///var/run/docker.sock",
+              "context": os.environ.get("DOCKER_HOST") or "unix:///var/run/docker.sock",
           }, indent=2) + "\n")
           PY
           printf 'BASEHARBOR_RUNTIME_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
