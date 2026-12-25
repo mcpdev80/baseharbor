@@ -157,10 +157,19 @@ func TestKeycloakSingleComposeHasNoHAResources(t *testing.T) {
 			t.Errorf("single mode missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"  keycloak-2:", "  keycloak-3:", "keycloak-db-member-1:", "keycloak-db-etcd-1:", "keycloak-db-tls-init:", "user:", "install -o"} {
+	for _, unwanted := range []string{"  keycloak-2:", "  keycloak-3:", "keycloak-db-member-1:", "keycloak-db-etcd-1:", "keycloak-db-tls-init:", "install -o"} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("non-HA contains %q", unwanted)
 		}
+	}
+	// The shared HTTP gateway renderer (HTTPGatewayComposeService) now emits
+	// user: "65534:65534" for nonroot execution (card 0429-066). Accept that
+	// specific nonroot user but reject root or arbitrary user configurations.
+	if strings.Contains(got, "user: \"0\"") || strings.Contains(got, "user: \"0:0\"") || strings.Contains(got, "user: \"root\"") {
+		t.Error("non-HA contains root user configuration")
+	}
+	if strings.Contains(got, "user:") && !strings.Contains(got, "user: \"65534:65534\"") {
+		t.Error("non-HA contains unexpected user configuration (only 65534:65534 is allowed)")
 	}
 	if strings.Count(got, "  keycloak-1:") != 1 {
 		t.Error("single mode has duplicate member")
