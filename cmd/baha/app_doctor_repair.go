@@ -36,8 +36,8 @@ func appDoctorRepairCommand(store application.Store) *cli.Command {
 	return &cli.Command{
 		Name:    "doctor",
 		Summary: "Diagnose and safely repair an application's runtime",
-		Usage:   "baha app doctor [NAME] [--fix --yes]",
-		Long:    "Runs the existing application doctor, including required-secret presence/usability checks, classifies failures using the same repair classes as platform diagnostics, and with --fix only invokes the normal guarded app up lifecycle when every remaining failure is safely repairable. External secrets, manifest or permission problems, and platform prerequisites remain fail-closed.",
+		Usage:   "baha app doctor [NAME] [--fix --yes] [--confirm-candidate DIGEST]",
+		Long:    "Runs the existing application doctor, including required-secret presence/usability checks, classifies failures using the same repair classes as platform diagnostics, and with --fix only invokes the normal guarded app up lifecycle when every remaining failure is safely repairable. A repository-owned repair binds the exact current repository candidate: with --fix it verifies the operator's explicit --confirm-candidate against that candidate before any repair mutation; absent or stale confirmation is refused with the exact challenge. External secrets, manifest or permission problems, and platform prerequisites remain fail-closed.",
 		Run: func(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return executeApplicationRepairLifecycle(ctx, store, args, out, errOut)
 		},
@@ -45,8 +45,15 @@ func appDoctorRepairCommand(store application.Store) *cli.Command {
 }
 
 func executeApplicationRepairLifecycle(ctx context.Context, store application.Store, args []string, out, errOut io.Writer) error {
+	// The operator/automation confirm digest rides the same context seam as the
+	// apply lifecycle, whether it arrives as a CLI flag or through the MCP
+	// repair tool. It is only ever validated against the exact owned repository
+	// candidate below; an empty digest is a no-op. Read-only JSON and remote
+	// shapes never consume it.
+	confirm, rawArgs := stripConfirmCandidateOverride(args)
+	ctx = withCandidateConsentDigest(ctx, confirm)
 	if target, err := effectiveTarget(ctx); err == nil && target.AccessProvider != "" && target.AccessProvider != "local" {
-		for _, arg := range args {
+		for _, arg := range rawArgs {
 			if arg == "--fix" || arg == "--yes" {
 				return usageError("remote application doctor is read-only", "Review the Core findings, then run 'baha app up NAME' to reconcile through the normal remote lifecycle.")
 			}
@@ -54,21 +61,21 @@ func executeApplicationRepairLifecycle(ctx context.Context, store application.St
 		return appDoctorCommand(store).Run(ctx, args, out, errOut)
 	}
 	if requestsJSONOutput(args) {
-		for _, arg := range args {
+		for _, arg := range rawArgs {
 			if arg == "--yes" {
 				return usageError("structured doctor output is read-only", "Remove --yes and --fix for JSON.")
 			}
 		}
-		for _, arg := range args {
+		for _, arg := range rawArgs {
 			if arg == "--fix" {
 				return usageError("--fix cannot be combined with structured output", "Run doctor in human mode for guarded repair, or remove --fix for read-only JSON.")
 			}
 		}
-		return appDoctorCommand(store).Run(ctx, args, out, errOut)
+		return appDoctorCommand(store).Run(ctx, rawArgs, out, errOut)
 	}
 	approved := false
-	filtered := make([]string, 0, len(args))
-	for _, arg := range args {
+	filtered := make([]string, 0, len(rawArgs))
+	for _, arg := range rawArgs {
 		if arg == "--yes" {
 			approved = true
 		} else {
@@ -117,6 +124,21 @@ func executeApplicationRepairLifecycle(ctx context.Context, store application.St
 		}
 	}
 
+	// Verify the exact owned repository candidate before any repair mutation.
+	// The repair re-applies the current repository source, so the submission is
+	// the live working-tree fingerprint — the same input the apply choke point
+	// binds. Absent confirmation is the exact typed usage challenge; a stale or
+	// wrong digest is refused with the refreshed challenge. Nothing is mutated
+	// without it, and the finding classification, read-only JSON and remote
+	// protected applied-intent behavior are unchanged.
+	consentResolved, err := resolveApplication(ctx, store, nameArgs, "repair")
+	if err != nil {
+		return err
+	}
+	if err := requireApplicationRepairCandidateConsent(ctx, consentResolved); err != nil {
+		return err
+	}
+
 	fmt.Fprintln(out, "Applying safe repair through the normal application lifecycle...")
 	if findingsNeedControlPlaneRepair(findings) {
 		fmt.Fprintln(out, "Restoring existing BaseHarbor control-plane runtime...")
@@ -127,7 +149,6 @@ func executeApplicationRepairLifecycle(ctx context.Context, store application.St
 	if err := executeApplicationApplyForRepair(ctx, store, nameArgs, out, errOut); err != nil {
 		return fmt.Errorf("safe application repair failed: %w", err)
 	}
-
 	fmt.Fprintln(out, "After repair:")
 	after, err := collectApplicationDoctor(ctx, store, nameArgs)
 	if err != nil {
@@ -149,6 +170,34 @@ func executeApplicationRepairLifecycle(ctx context.Context, store application.St
 		return err
 	}
 	return recordApplicationAudit(ctx, resolved, "repair", "success", "doctor verified", "safe repair completed and doctor returned healthy")
+}
+
+// requireApplicationRepairCandidateConsent verifies the operator's exact
+// candidate confirmation against the exact owned repository candidate BEFORE
+// any repair mutation. The repair re-applies the current repository source, so
+// the submission is built through the same candidateSubmissionForResolvedApp
+// seam the apply prompt and the recordDeploymentBeforeMutation choke point use:
+// absent confirmation is the exact typed usage challenge carrying the current
+// digest; a stale or wrong digest is refused with the refreshed challenge. A
+// submission without a repository source revision is not a candidate and is
+// unaffected, exactly like the apply choke point.
+func requireApplicationRepairCandidateConsent(ctx context.Context, resolved resolvedApplication) error {
+	submission, _ := candidateSubmissionForResolvedApp(ctx, resolved)
+	if submission.SourceRevision == "" {
+		return nil
+	}
+	rawDigest := candidateConsentOverride(ctx)
+	if strings.TrimSpace(rawDigest) == "" {
+		return missingCandidateConsentError(submission)
+	}
+	consent, err := finalizeCandidateConsent(rawDigest, "operator", submission)
+	if err != nil {
+		if errors.Is(err, errCandidateConsentDigestMismatch) {
+			return staleCandidateConsentError(submission)
+		}
+		return err
+	}
+	return submission.Validate(consent)
 }
 
 // Remote repair uses the protected applied intent even when repository source
