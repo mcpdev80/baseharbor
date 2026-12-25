@@ -244,8 +244,11 @@ func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
 	// case this function should permit. The owner exists, but the runtime is still
 	// absent, so the materialization lifecycle should handle provider setup.
 	// Only a damaged, foreign, sealed, or unverifiable installation.json fails closed.
+	// A foreign owner (different Target) or an owner whose Runtime/Provider does not
+	// match the exactly selected Target is never fresh.
 	if _, statErr := os.Lstat(filepath.Join(root, "installation.json")); statErr == nil {
-		// installation.json exists; verify it is a genuine, authenticated, valid owner.
+		// installation.json exists; verify it is a genuine, authenticated, valid owner
+		// that exactly matches the selected Target and its Runtime/Provider.
 		state, loadErr := coreinstallation.Load(root)
 		if loadErr != nil {
 			// Damaged or unverifiable installation fails closed.
@@ -255,8 +258,17 @@ func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
 			// Incomplete or invalid owner installation fails closed.
 			return false
 		}
+		// A foreign owner (different Target) is never fresh.
+		if state.Spec.Target != target.Name {
+			return false
+		}
+		// The owner's Runtime/Provider must match the exactly selected Target.
+		if state.Spec.Runtime != target.RuntimeProvider {
+			return false
+		}
 		// A genuine, authenticated, valid owner installation with still completely
-		// absent runtime artifacts is the exact initial case this function permits.
+		// absent runtime artifacts that exactly matches the selected Target is the
+		// exact initial case this function permits.
 		return true
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		// An unreadable installation.json (permission, I/O, non-ENOENT) fails closed.

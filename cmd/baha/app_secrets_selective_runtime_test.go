@@ -67,8 +67,9 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 	if err != nil || !initialOwner.Ready || initialOwner.Spec.Target != target.Name {
 		t.Fatalf("load synthetic provider-registry owner: %+v %v", initialOwner, err)
 	}
-	// Positively prove the host is still coreless: no Core containers running.
-	assertCorelessHost(t, ctx, provider, target)
+	// Positively prove the host is still coreless: no Core containers running, and the
+	// owner installation exactly matches the selected Target and its Runtime/Provider.
+	assertCorelessHostWithOwnedOwner(t, ctx, provider, target)
 	baselineContainers, err := provider.ListRuntimeContainers(ctx)
 	if err != nil {
 		t.Fatal("inventory isolated Secrets runtime baseline", err)
