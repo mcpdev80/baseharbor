@@ -110,6 +110,8 @@ PY
   native/docker/data-capabilities|native/podman/data-capabilities)
     run_exact_test TestEnvironmentWizardNativeRegistryAuthority 2m ./cmd/baha \
       BASEHARBOR_ENV_WIZARD_ACCEPTANCE=1
+    run_exact_test TestApplicationFullResetRequiresNativeCurrentScopeAndDeletesSelectedData 12m ./cmd/baha \
+      BASEHARBOR_APP_FULL_RESET_ACCEPTANCE=1
     if [[ "${CORE_CAPABILITY_TESTS_ALSO_SELECTED:-false}" == "true" ]]; then
       printf 'The required %s Core-less lifecycle job runs both existing-Core capability tests.\n' "$runtime"
     else
