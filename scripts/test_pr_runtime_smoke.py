@@ -85,7 +85,8 @@ class RuntimeSmokeTests(unittest.TestCase):
                     DARWIN_HOST_REQUIRED="false", DARWIN_HOST_RESULT="skipped",
                     CANDIDATE_WORKFLOW_RESULT="skipped", LEGACY_CANDIDATE_WORKFLOWS="[]",
                     DOCKER_DATA_CAPABILITIES_RESULT="skipped", PODMAN_LIFECYCLE_RESULT="skipped",
-                    PODMAN_DATA_CAPABILITIES_RESULT="skipped")
+                    PODMAN_DATA_CAPABILITIES_RESULT="skipped",
+                    CONTROL_PLANE_RECOVERY_PODMAN_RESULT="skipped")
         def verify(required, selected, **changes):
             env = dict(base, CANDIDATE_REQUIRED="true" if required else "false",
                        CANDIDATE_RESULT="success" if required else "skipped",
@@ -126,7 +127,8 @@ class RuntimeSmokeTests(unittest.TestCase):
                     DOCKER_DATA_CAPABILITIES_RESULT="skipped", PODMAN_LIFECYCLE_RESULT="skipped",
                     PODMAN_DATA_CAPABILITIES_RESULT="skipped",
                     DOCKER_RUNTIME_SMOKE_RESULT="skipped", PODMAN_RUNTIME_SMOKE_RESULT="skipped",
-                    SAME_PR_GATE_CONTRACT_RESULT="skipped")
+                    SAME_PR_GATE_CONTRACT_RESULT="skipped",
+                    CONTROL_PLANE_RECOVERY_PODMAN_RESULT="skipped")
         def verify(required, result):
             env = dict(base, DARWIN_HOST_REQUIRED=required, DARWIN_HOST_RESULT=result)
             return subprocess.run(["bash", "-c", script], env=env, capture_output=True).returncode
@@ -167,6 +169,7 @@ class RuntimeSmokeTests(unittest.TestCase):
                     PODMAN_DATA_CAPABILITIES_RESULT="skipped",
                     DOCKER_RUNTIME_SMOKE_RESULT="skipped", PODMAN_RUNTIME_SMOKE_RESULT="skipped",
                     SAME_PR_GATE_CONTRACT_RESULT="skipped",
+                    CONTROL_PLANE_RECOVERY_PODMAN_RESULT="skipped",
                     DARWIN_HOST_REQUIRED="false", DARWIN_HOST_RESULT="skipped")
         def verify(required, result):
             env = dict(base, DARWIN_UPDATER_REQUIRED=required, DARWIN_UPDATER_RESULT=result)
