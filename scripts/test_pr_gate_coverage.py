@@ -1589,6 +1589,109 @@ class TrustedNativeFamilyTests(unittest.TestCase):
         self.assertEqual(["native/docker/onboarding", "native/podman/workstation-onboarding"],
                          coverage_module.resolve_native_checks([path], merged))
 
+    def test_atomic_rotation_family_inherits_both_control_plane_recovery_gates(self):
+        """Test that atomic credential/pki/replication rotation files inherit both control-plane-recovery gates."""
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        # Test files that should match the atomic rotation family
+        matching_paths = [
+            "cmd/baha/runtime_credential_rotation.go",
+            "cmd/baha/runtime_pki_rotation.go",
+            "cmd/baha/runtime_replication_rotation.go",
+            "cmd/baha/runtime_credential_rotation_test.go",
+        ]
+        # Test files that should NOT match (unrelated sources)
+        unrelated_paths = [
+            "cmd/baha/runtime_lifecycle.go",
+            "cmd/baha/runtime_start.go",
+            "cmd/baha/machine_http_dev_credentials.go",
+            "cmd/baha/unrelated_rotation.go",
+        ]
+        
+        # Verify trusted_native_family matches correctly
+        for path in matching_paths:
+            family = coverage_module.trusted_native_family(path)
+            self.assertEqual(
+                ("atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"),
+                family,
+                f"Expected control-plane-recovery family for {path}, got {family}"
+            )
+        
+        for path in unrelated_paths:
+            family = coverage_module.trusted_native_family(path)
+            self.assertEqual((), family, f"Expected no family for {path}, got {family}")
+        
+        # Test inherit_native_source_families with matching paths
+        result, admitted = coverage_module.inherit_native_source_families(matching_paths, trusted)
+        self.assertEqual(set(matching_paths), admitted)
+        
+        # Verify that the inherited components have the correct surfaces
+        for path in matching_paths:
+            component = next((row for row in result["components"] if row["path"] == path), None)
+            self.assertIsNotNone(component, f"Component not found for {path}")
+            self.assertTrue(component["runtime_specific"], f"Component should be runtime_specific for {path}")
+            # Should have surfaces from both atomic gates
+            surfaces = component["surfaces"]
+            self.assertIn("source.gate.atomic.docker.control.plane.recovery", surfaces)
+            self.assertIn("source.gate.atomic.podman.control.plane.recovery", surfaces)
+        
+        # Verify that unrelated paths are not admitted
+        result2, admitted2 = coverage_module.inherit_native_source_families(unrelated_paths, trusted)
+        self.assertEqual(set(), admitted2)
+
+    def test_http_gateway_family_inherits_data_observability_and_loki_gates(self):
+        """Test that HTTP gateway service-access files inherit data-capabilities, observability, and loki-runtime gates."""
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        # Test files that should match the HTTP gateway family
+        matching_paths = [
+            "internal/serviceaccess/http_gateway.go",
+            "internal/serviceaccess/http_gateway_test.go",
+            "internal/serviceaccess/http_gateway_linux.go",
+        ]
+        # Test files that should NOT match (unrelated sources)
+        unrelated_paths = [
+            "internal/serviceaccess/other_service.go",
+            "internal/devgateway/gateway.go",
+            "cmd/baha/machine_http_dev_credentials.go",
+        ]
+        
+        # Verify trusted_native_family matches correctly
+        expected_family = (
+            "atomic/docker/data-capabilities", "atomic/podman/data-capabilities",
+            "atomic/docker/observability", "atomic/podman/observability",
+            "atomic/docker/loki-runtime", "atomic/podman/loki-runtime",
+        )
+        for path in matching_paths:
+            family = coverage_module.trusted_native_family(path)
+            self.assertEqual(
+                expected_family,
+                family,
+                f"Expected HTTP gateway family for {path}, got {family}"
+            )
+        
+        for path in unrelated_paths:
+            family = coverage_module.trusted_native_family(path)
+            self.assertEqual((), family, f"Expected no family for {path}, got {family}")
+        
+        # Test inherit_native_source_families with matching paths
+        result, admitted = coverage_module.inherit_native_source_families(matching_paths, trusted)
+        self.assertEqual(set(matching_paths), admitted)
+        
+        # Verify that the inherited components have the correct surfaces
+        for path in matching_paths:
+            component = next((row for row in result["components"] if row["path"] == path), None)
+            self.assertIsNotNone(component, f"Component not found for {path}")
+            self.assertTrue(component["runtime_specific"], f"Component should be runtime_specific for {path}")
+            # Should have surfaces from data-capabilities, observability, and loki-runtime gates
+            surfaces = component["surfaces"]
+            self.assertIn("source.gate.atomic.docker.data.capabilities", surfaces)
+            self.assertIn("source.gate.atomic.podman.data.capabilities", surfaces)
+            self.assertIn("source.gate.atomic.docker.observability", surfaces)
+            self.assertIn("source.gate.atomic.podman.observability", surfaces)
+        
+        # Verify that unrelated paths are not admitted
+        result2, admitted2 = coverage_module.inherit_native_source_families(unrelated_paths, trusted)
+        self.assertEqual(set(), admitted2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -101,6 +101,23 @@ _TRUSTED_NATIVE_FAMILIES = (
                 r'internal/controlplaneruntime/workstation_(?:auth|only))'
                 r'(?:_(?:linux|darwin|windows|unix))?\.go'),
      ('native/docker/onboarding', 'native/podman/workstation-onboarding')),
+    # The reviewed atomic credential/pki/replication rotation seams are shared
+    # across Docker and Podman. New platform splits or reviewed extensions of
+    # these specific runtime-mutation files inherit both existing atomic
+    # control-plane-recovery gates; unrelated credential/auth/security sources
+    # remain subject to exact trusted ownership and minima.
+    (re.compile(r'cmd/baha/runtime_(?:credential|pki|replication)_rotation'
+                r'(?:_[a-z0-9_]+)?\.go'),
+     ('atomic/docker/control-plane-recovery', 'atomic/podman/control-plane-recovery')),
+    # The reviewed HTTP gateway service-access seam is shared across Docker and
+    # Podman. New platform splits or reviewed extensions of this specific
+    # service-access file inherit data-capabilities, observability, and
+    # loki-runtime gates for both engines; unrelated service-access or
+    # gateway filenames remain subject to exact trusted ownership and minima.
+    (re.compile(r'internal/serviceaccess/http_gateway(?:_[a-z0-9_]+)?\.go'),
+     ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+      'atomic/docker/observability', 'atomic/podman/observability',
+      'atomic/docker/loki-runtime', 'atomic/podman/loki-runtime')),
 )
 
 
@@ -114,6 +131,9 @@ def inherit_native_source_families(paths: list[str], coverage: dict) -> tuple[di
     _, unowned = resolve_covered_gates(paths, coverage)
     native = {row['id']: row for row in coverage.get('native_checks', [])
               if row.get('selection_scope', 'focused') == 'focused'}
+    # Also build a lookup for gate IDs from the gates array (e.g. atomic/*/control-plane-recovery)
+    gates_lookup = {row['id']: row for row in coverage.get('gates', [])
+                    if row.get('selection_scope', 'focused') == 'focused'}
     bindings = {}
     for path in sorted(set(unowned)):
         ids = trusted_native_family(path)
@@ -125,17 +145,28 @@ def inherit_native_source_families(paths: list[str], coverage: dict) -> tuple[di
     used_ids = {row['id'] for row in rows}
     links = {}
     for path, ids in bindings.items():
-        if any(check not in native or not native[check].get('covers') for check in ids):
-            raise ValueError('trusted native source family is missing a required check: ' + path)
+        # Check if all IDs exist in either native_checks or gates array
+        for check in ids:
+            if check not in native and check not in gates_lookup:
+                raise ValueError('trusted native source family is missing a required check: ' + path)
+            if check in native and not native[check].get('covers'):
+                raise ValueError('trusted native source family is missing a required check: ' + path)
         component_id = 'source.inherited.' + path.removesuffix('.go').replace('/', '.')
         if component_id in used_ids:
             raise ValueError('trusted native source family component ID collides: ' + path)
         used_ids.add(component_id)
+        # Collect surfaces from both native_checks and gates array
+        surfaces = set()
+        for check in ids:
+            if check in native:
+                surfaces.update(native[check].get('covers', []))
+            elif check in gates_lookup:
+                surfaces.update(gates_lookup[check].get('covers', []))
         rows.append({'id': component_id, 'path': path, 'runtime_specific': True,
-                     'surfaces': sorted({surface for check in ids
-                                         for surface in native[check]['covers']})})
+                     'surfaces': sorted(surfaces)})
         for check in ids:
             links.setdefault(check, []).append(component_id)
+    # Update native_checks matrix
     matrix = [{**row, 'source_components': row.get('source_components', []) + links[row['id']]}
               if row['id'] in links else row for row in coverage['native_checks']]
     return {**coverage, 'components': rows, 'native_checks': matrix}, set(bindings)
