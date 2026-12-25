@@ -428,12 +428,8 @@ func pruneApplicationTargetsFromFiles(files ProviderFiles, m application.Manifes
 		return err
 	}
 	prefix := targetFilePrefix(m)
-	appPrefix := applicationTargetPrefix + targetFilePrefix(m)
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		if !strings.HasPrefix(entry.Name(), prefix) && !strings.HasPrefix(entry.Name(), appPrefix) {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 		if _, keep := desired[entry.Name()]; keep {

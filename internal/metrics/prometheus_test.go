@@ -168,7 +168,7 @@ func TestBindWritesAttributedTargetAndPrunesOnlySameApplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	alphaPath := filepath.Join(files.TargetsDir, applicationTargetPrefix+targetFileName(alpha, "application"))
+	alphaPath := filepath.Join(files.TargetsDir, targetFileName(alpha, "application"))
 	data, err := os.ReadFile(alphaPath)
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +203,7 @@ func TestBindWritesAttributedTargetAndPrunesOnlySameApplication(t *testing.T) {
 	if _, err := os.Stat(alphaPath); !os.IsNotExist(err) {
 		t.Fatalf("alpha target still exists: %v", err)
 	}
-	betaPath := filepath.Join(files.TargetsDir, applicationTargetPrefix+targetFileName(beta, "application"))
+	betaPath := filepath.Join(files.TargetsDir, targetFileName(beta, "application"))
 	if _, err := os.Stat(betaPath); err != nil {
 		t.Fatalf("beta target was removed while pruning alpha: %v", err)
 	}

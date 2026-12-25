@@ -164,12 +164,7 @@ func (r *runtimePrometheusRealization) RegisterTarget(_ context.Context, target 
 		return err
 	}
 	data = append(data, '\n')
-	// An application-class target must live in the application-- room so the
-	// provider sync sweeps it and the applications job glob stays disjoint from
-	// the provider-- room. targetFileNameFor omits that prefix, so derive the
-	// correct file name through the shared application metrics source ID.
-	sourceID := observability.ApplicationMetricsSourceID(target.Application, target.Environment, target.Source)
-	path := filepath.Join(files.TargetsDir, appTargetFileName(observability.MetricsSource{ID: sourceID}))
+	path := filepath.Join(files.TargetsDir, targetFileNameFor(target.Application, target.Environment, target.Source))
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return fmt.Errorf("write Prometheus target: %w", err)
@@ -224,4 +219,9 @@ func (r *runtimePrometheusRealization) instance(files ProviderFiles) (Prometheus
 		return PrometheusInstance{}, err
 	}
 	return PrometheusInstance{Endpoint: endpoint, HTTPClient: client}, nil
+}
+
+func targetFileNameFor(applicationName, environment, source string) string {
+	m := application.Manifest{Name: applicationName, Environment: environment}
+	return targetFileName(m, source)
 }

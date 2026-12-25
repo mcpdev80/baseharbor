@@ -69,13 +69,6 @@ func appTargetFileName(source observability.MetricsSource) string {
 	return applicationTargetPrefix + targetFileName(m, parts[2])
 }
 
-// RegisterTarget writes an application-class target in this same application--
-// room so the provider sync sweeps it and the applications job glob stays
-// disjoint from the provider-- room. The file name is derived from the shared
-// application metrics source ID (application:metrics:<app>:<env>:<src>) through
-// appTargetFileName, failing closed (empty) when the ID does not match the
-// grammar, exactly as writeApplicationTargetFile does.
-
 // appTargetEnvironment returns the environment segment of an application-metrics
 // ID (application:metrics:<app>:<env>:<src>); empty when the ID does not match
 // the grammar. It is the single source of truth for the filename and the
