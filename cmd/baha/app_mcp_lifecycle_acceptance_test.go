@@ -94,11 +94,11 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 	var upErr error
 	consent := mcpAcceptanceProviderChangeConsent(t, planResult)
 
-	for attempt := 0; attempt < 4; attempt++ {
-		args := map[string]any{
-			"provider_change_consent": consent,
-		}
+	args := map[string]any{
+		"provider_change_consent": consent,
+	}
 
+	for attempt := 0; attempt < 4; attempt++ {
 		result, err := clientSession.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.up", Arguments: args})
 		if err != nil {
 			upErr = fmt.Errorf("baseharbor.app.up transport call failed: %v", err)
@@ -119,16 +119,39 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 			continue
 		}
 
-		// Check if this is a validation_failed issue - try to extract candidate digest and add --confirm-candidate
+		// Check if this is a validation_failed issue - extract candidate digest
+		// and update both provider_change_consent (plan_id from error details or
+		// original planResult) and confirm_candidate (--confirm-candidate regex).
 		if strings.Contains(body, "validation_failed") {
-			// Extract 64-hex digest strictly via regex
 			re := regexp.MustCompile(`--confirm-candidate\s+([0-9a-f]{64})`)
 			matches := re.FindStringSubmatch(body)
 			if len(matches) == 2 {
-				// Add confirm_candidate to args and retry
 				args["confirm_candidate"] = matches[1]
-				continue
 			}
+			// Try to refresh consent from error details if a new plan_id is present
+			var payload any
+			if err := json.Unmarshal([]byte(body), &payload); err == nil {
+				var walk func(any)
+				walk = func(v any) {
+					switch value := v.(type) {
+					case map[string]any:
+						if pid, ok := value["plan_id"].(string); ok && pid != "" {
+							args["provider_change_consent"] = map[string]any{
+								"plan_id": pid, "first": true, "second": true, "delete_data": false,
+							}
+						}
+						for _, child := range value {
+							walk(child)
+						}
+					case []any:
+						for _, child := range value {
+							walk(child)
+						}
+					}
+				}
+				walk(payload)
+			}
+			continue
 		}
 
 		// Any other error is fatal
