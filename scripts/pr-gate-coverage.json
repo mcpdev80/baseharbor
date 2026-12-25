@@ -340,6 +340,15 @@
       ]
     },
     {
+      "id": "source.internal_metrics_prometheus_integration_test_go",
+      "path": "internal/metrics/prometheus_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ]
+    },
+    {
       "id": "source.cmd_baha_environment_operations_go",
       "path": "cmd/baha/environment_operations.go",
       "runtime_specific": true,
@@ -1432,6 +1441,15 @@
       "surfaces": [
         "gate.perses-runtime-smoke",
         "source.gate.atomic.docker.observability"
+      ]
+    },
+    {
+      "id": "source.internal_telemetry_external_registered_test_go",
+      "path": "internal/telemetry/external_registered_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
       ]
     },
     {
@@ -3524,6 +3542,15 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "runtime_specific": false
+    },
+    {
+      "id": "source.internal_serviceaccess_http_gateway_go",
+      "path": "internal/serviceaccess/http_gateway.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
     },
     {
       "id": "source.internal_devgateway_gateway_go",

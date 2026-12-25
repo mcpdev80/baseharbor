@@ -108,6 +108,13 @@
       ]
     },
     {
+      "path": "internal/serviceaccess/http_gateway.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "path": "cmd/baha/app_secret.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
