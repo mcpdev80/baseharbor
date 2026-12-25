@@ -872,9 +872,13 @@ RECEIPT_CONTROL_PLANE_WORKFLOWS = frozenset({'.github/workflows/receipt-post-run
 CI_CHECKS = [
     # card 0428-253: test_pr_ci_fallback.py carries the deleted-source
     # advisory regressions; it runs with this check AND in ci-executor-tests.
+    # card 0429-069: test_pr_native_gate_plan.py carries the trusted-family
+    # reconciliation regressions for pr-native-gate-plan.py; an unregistered
+    # suite silently never runs (job 14144947258 precedent).
     {'id': 'pr-planner-tests', 'owner': 'scripts/test_pr_gate_plan.py',
      'command': ('python3 -m unittest scripts/test_pr_gate_plan.py '
                  'scripts/test_pr_gate_coverage.py '
+                 'scripts/test_pr_native_gate_plan.py '
                  'scripts/test_pr_ci_fallback.py '
                  'scripts/test_pre_release_runtime_reuse.py')},
     {'id': 'ci-policy', 'owner': 'scripts/ci-workflow-policy.sh',

@@ -17,6 +17,10 @@ ROOT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('planner', ROOT / 'pr-gate-plan.py')
 planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
+native_spec = importlib.util.spec_from_file_location(
+    'pr_native_gate_plan', ROOT / 'pr-native-gate-plan.py')
+native_planner = importlib.util.module_from_spec(native_spec)
+native_spec.loader.exec_module(native_planner)
 wizard_check = planner.wizard_check
 # The production gate map is loaded from the active release-catalog file. Its
 # release key is the live candidate release; tests that exercise the planner
@@ -5812,6 +5816,110 @@ class DenyOnlyCLIInventoryTests(unittest.TestCase):
         self.assertFalse(planner.trusted_workstation_exclusion_delta(value, {path: 'added'}, ROOT))
         self.assertFalse(planner.trusted_workstation_exclusion_delta({**value, 'broad_required': True},
                                                                     {path: 'modified'}, ROOT))
+
+
+class TrustedFamilyReplayTests(unittest.TestCase):
+    """Card 0429-069: read-only local plan & selector replay.
+
+    Replays the exact changed inventories of PR #2237 (card 0429-056) and
+    PR #2247 (card 0429-066) through the trusted planner and the native
+    selector. The replay is fully local and read-only with respect to the
+    real worktree: a synthetic fixture repository carries real commits and
+    real SHAs, and the fixture repository is a complete local repository
+    (no promisor, no lazy fetch, no network). GIT_NO_LAZY_FETCH=1 is set
+    only around the local test invocation, never exported globally and
+    never written into any Git configuration.
+    """
+
+    def _fixture_repo(self, root, head_paths):
+        """Create a fixture repo: base commit with all files, head commit modifies them."""
+        base_files = {
+            'cmd/baha/runtime_credential_rotation.go': 'package baha\n',
+            'cmd/baha/runtime_openbao_readiness_test.go': 'package baha\n',
+            'internal/serviceaccess/http_gateway.go': 'package serviceaccess\n',
+            'internal/serviceaccess/http_gateway_test.go': 'package serviceaccess\n',
+            'scripts/pr-gate-coverage.json': '{}\n',
+            'scripts/pr-native-source-minima.json': '{}\n',
+        }
+        for path, content in base_files.items():
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        git = ['git', '-C', str(root)]
+        subprocess.run(git + ['init', '-q'], check=True, capture_output=True)
+        subprocess.run(git + ['add', '-A'], check=True, capture_output=True)
+        subprocess.run(git + ['-c', 'user.email=fixture@example.invalid',
+                              '-c', 'user.name=fixture', 'commit', '-qm', 'base'],
+                       check=True, capture_output=True)
+        base_sha = subprocess.check_output(git + ['rev-parse', 'HEAD'],
+                                           text=True).strip()
+        for path in head_paths:
+            (root / path).write_text((root / path).read_text() + '\n// fixture replay\n')
+        subprocess.run(git + ['add', '-A'], check=True, capture_output=True)
+        subprocess.run(git + ['-c', 'user.email=fixture@example.invalid',
+                              '-c', 'user.name=fixture', 'commit', '-qm', 'head'],
+                       check=True, capture_output=True)
+        head_sha = subprocess.check_output(git + ['rev-parse', 'HEAD'],
+                                           text=True).strip()
+        return base_sha, head_sha
+
+    def _replay(self, root, head_paths):
+        base_sha, head_sha = self._fixture_repo(root, head_paths)
+        changes = [{'path': path, 'status': 'modified'} for path in head_paths]
+        plan_diff = {'target_base_sha': base_sha, 'head_sha': head_sha,
+                     'merge_base_sha': base_sha, 'integration_sha': head_sha,
+                     'broad_required': False, 'reasons': [], 'changes': changes}
+        catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        result = planner.plan(plan_diff, REQ_CURRENT, MAP, repository=str(root))
+        native = native_planner.plan_native_impact(
+            head_paths, catalog, REQ_CURRENT,
+            trusted_runtime_gates=set(result['selected_gates']))
+        return result, native
+
+    def test_pr_2237_credential_rotation_plan_and_selector_replay(self):
+        """Card 0429-069: exact #2237 (056) replay through planner + selector.
+
+        The credential-rotation source inherits exactly both atomic
+        control-plane-recovery gates; the native selector reconciles them
+        against the trusted plan artifact and keeps the (empty) native matrix,
+        because no native check owns the recovery seam.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            result, native = self._replay(
+                Path(tmp), ['cmd/baha/runtime_credential_rotation.go',
+                            'cmd/baha/runtime_openbao_readiness_test.go',
+                            'scripts/pr-gate-coverage.json'])
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/control-plane-recovery',
+                          'atomic/podman/control-plane-recovery'],
+                         result['selected_gates'])
+        self.assertEqual([], result['trusted_package_fallback_sources'])
+        self.assertEqual({'include': []}, native)
+
+    def test_pr_2247_http_gateway_plan_and_selector_replay(self):
+        """Card 0429-069: exact #2247 (066) replay through planner + selector.
+
+        The HTTP gateway source inherits all four reviewed pairs: the trusted
+        plan selects all six atomic gates (both data-capabilities, both
+        observability and both loki-runtime gates), and the native selector
+        reconciles them and keeps both data-capabilities checks.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            result, native = self._replay(
+                Path(tmp), ['internal/serviceaccess/http_gateway.go',
+                            'internal/serviceaccess/http_gateway_test.go',
+                            'scripts/pr-gate-coverage.json',
+                            'scripts/pr-native-source-minima.json'])
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/docker/loki-runtime',
+                          'atomic/docker/observability', 'atomic/podman/data-capabilities',
+                          'atomic/podman/loki-runtime', 'atomic/podman/observability'],
+                         result['selected_gates'])
+        self.assertEqual([], result['trusted_package_fallback_sources'])
+        self.assertEqual({'include': [
+            {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
+            {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
+        ]}, native)
 
 
 if __name__ == '__main__':
