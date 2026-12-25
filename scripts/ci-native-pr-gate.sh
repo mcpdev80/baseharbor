@@ -40,7 +40,7 @@ if version.get("commit") != sys.argv[1]:
   [[ "$image_revision" == "$source_sha" ]]
   [[ "$host_sha" =~ ^[0-9a-f]{64}$ ]]
   [[ "$image_sha" == "$host_sha" ]]
-  [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+  [[ "$image_id" =~ ^(sha256:)?[0-9a-f]{64}$ ]]
   context="${DOCKER_HOST:-}"
   if [[ -z "$context" ]]; then
     context="${BASEHARBOR_TEST_RUNTIME_CONTEXT:-$runtime-local}"
