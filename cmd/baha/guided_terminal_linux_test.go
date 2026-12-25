@@ -7,6 +7,7 @@ import (
 	"io"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
@@ -75,13 +76,30 @@ func TestGuidedHiddenTerminalLineRestoresSettings(t *testing.T) {
 				t.Fatal("original terminal settings were not restored")
 			}
 
-			events := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
-			n, err := unix.Poll(events, 50)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if n != 0 {
-				t.Fatal("unexpected output from the PTY during hidden input")
+			// A signal can interrupt the probe poll with EINTR (for example a
+			// late SIGCHLD or SIGURG on a loaded CI runner). Retry within the
+			// same finite window so the no-output assertion stays exact.
+			deadline := time.Now().Add(50 * time.Millisecond)
+			for {
+				remaining := time.Until(deadline)
+				if remaining <= 0 {
+					break
+				}
+				timeoutMS := int(remaining.Milliseconds())
+				if timeoutMS < 1 {
+					timeoutMS = 1
+				}
+				events := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
+				n, err := unix.Poll(events, timeoutMS)
+				if errors.Is(err, unix.EINTR) {
+					continue
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n != 0 {
+					t.Fatal("unexpected output from the PTY during hidden input")
+				}
 			}
 		})
 	}
