@@ -125,6 +125,19 @@
           "target": "candidate_installation_destroy_podman"
         }
       ]
+    },
+    {
+      "id": "atomic/podman/control-plane-recovery",
+      "runtime": "workflow_job",
+      "paths": [
+        "cmd/baha/runtime_restart_integration_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_podman_control_plane_recovery"
+        }
+      ]
     }
   ]
 }
