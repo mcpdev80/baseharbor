@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,77 @@ var developmentRuntimeExecutable = os.Executable
 var stampedRuntimeDevelopment = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?-(?:dev|hf[0-9]+)\+([0-9a-f]{7,40})$`)
 var fullRuntimeCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var managedDevelopmentImage = regexp.MustCompile(`^localhost/baseharbor-runtime:dev-[0-9a-f]{64}$`)
+var candidateRuntimeImage = regexp.MustCompile(`^localhost/baseharbor-runtime:(?:docker|ci-native-(?:docker|podman)|mcp)-[0-9a-f]{40}$`)
+
+const candidateRuntimeReceiptEnv = "BASEHARBOR_CANDIDATE_RUNTIME_RECEIPT"
+
+// candidateRuntimeReceipt is the narrow internal handoff for an exact image
+// already built and verified by a trusted candidate CI job. The producer and
+// the Go consumer bind the same source, binary and local image identity. A tag
+// alone is never evidence, and this type does not enable registry fallback.
+type candidateRuntimeReceipt struct {
+	SourceSHA    string `json:"source_sha"`
+	BinarySHA256 string `json:"binary_sha256"`
+	ImageRef     string `json:"image_ref"`
+	ImageID      string `json:"image_id"`
+	Runtime      string `json:"runtime"`
+	Context      string `json:"context"`
+}
+
+func (r candidateRuntimeReceipt) valid() bool {
+	return fullRuntimeCommit.MatchString(r.SourceSHA) &&
+		regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(r.BinarySHA256) &&
+		candidateRuntimeImage.MatchString(r.ImageRef) &&
+		regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(r.ImageID) &&
+		(r.Runtime == "docker" || r.Runtime == "podman") &&
+		r.Context != ""
+}
+
+func loadCandidateRuntimeReceipt() (candidateRuntimeReceipt, error) {
+	var receipt candidateRuntimeReceipt
+	path := strings.TrimSpace(os.Getenv(candidateRuntimeReceiptEnv))
+	if path == "" {
+		return receipt, errors.New("candidate runtime receipt is not configured")
+	}
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return receipt, fmt.Errorf("read candidate runtime receipt: %w", err)
+	}
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		return receipt, errors.New("candidate runtime receipt is invalid")
+	}
+	if !receipt.valid() {
+		return candidateRuntimeReceipt{}, errors.New("candidate runtime receipt is invalid")
+	}
+	return receipt, nil
+}
+
+// verifyCandidateRuntimeReceipt checks the exact receipt against the selected
+// engine. It deliberately performs no registry resolution and never mutates
+// the image reference; callers use it only after an unavailable resolve and
+// before returning without pulling a nonexistent localhost registry.
+func verifyCandidateRuntimeReceipt(ctx context.Context, provider bhruntime.RuntimeProvider, receipt candidateRuntimeReceipt, image string) error {
+	if !candidateRuntimeImage.MatchString(image) || image != receipt.ImageRef {
+		return errors.New("candidate runtime image does not match its receipt")
+	}
+	native, ok := provider.(interface {
+		Kind() bhruntime.ProviderKind
+		DirectOutput(context.Context, ...string) (string, error)
+	})
+	if !ok || bhruntime.ProviderKind(receipt.Runtime) != native.Kind() {
+		return errors.New("candidate runtime receipt does not match the selected runtime")
+	}
+	args := []string{"image", "inspect", "--format", "{{.Id}} {{index .Config.Labels \"org.opencontainers.image.revision\"}}", image}
+	output, err := native.DirectOutput(ctx, args...)
+	if err != nil {
+		return fmt.Errorf("inspect candidate runtime image: %w", err)
+	}
+	fields := strings.Fields(output)
+	if len(fields) != 2 || fields[0] != receipt.ImageID || fields[1] != receipt.SourceSHA {
+		return errors.New("candidate runtime image identity does not match its receipt")
+	}
+	return nil
+}
 
 // Development CLIs cannot consume an unrelated moving edge build. Package the
 // installed binary with the canonical glibc-compatible runtime recipe on the
@@ -33,7 +105,8 @@ func ensureMatchingDevelopmentRuntimeImage(ctx context.Context, provider bhrunti
 	requested := strings.TrimSpace(os.Getenv("BASEHARBOR_RUNTIME_IMAGE"))
 	defaultImage := defaultRuntimeImage(version)
 	stamp := stampedRuntimeDevelopment.FindStringSubmatch(strings.TrimSpace(version))
-	if requested != "" && requested != defaultImage && !managedDevelopmentImage.MatchString(requested) {
+	if requested != "" && requested != defaultImage &&
+		!managedDevelopmentImage.MatchString(requested) && !candidateRuntimeImage.MatchString(requested) {
 		return false, nil
 	}
 	if defaultImage == "" {

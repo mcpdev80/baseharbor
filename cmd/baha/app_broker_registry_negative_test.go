@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,12 +16,31 @@ import (
 // caller performs; the negative cells assert this record stays NULL.
 type callerRecordingCompose struct {
 	bhruntime.RuntimeProvider
-	pulled []string
+	pulled    []string
+	inspected []string
+	imageID   string
+	revision  string
+	runtime   bhruntime.ProviderKind
+}
+
+func (c *callerRecordingCompose) Kind() bhruntime.ProviderKind {
+	if c.runtime == "" {
+		return bhruntime.ProviderDocker
+	}
+	return c.runtime
 }
 
 func (c *callerRecordingCompose) PullImage(_ context.Context, image string) error {
 	c.pulled = append(c.pulled, image)
 	return nil
+}
+
+func (c *callerRecordingCompose) DirectOutput(_ context.Context, args ...string) (string, error) {
+	c.inspected = append(c.inspected, strings.Join(args, " "))
+	if c.imageID == "" {
+		return "", errors.New("candidate image is not present")
+	}
+	return c.imageID + " " + c.revision, nil
 }
 
 // installFailingNativeResolve replaces the native artifact-tool seam for the
@@ -29,7 +51,7 @@ func installFailingNativeResolve(t *testing.T, reason string) {
 	t.Helper()
 	prev := registrySourceExec
 	registrySourceExec = func(context.Context, string, ...string) (string, error) {
-		return "", errors.New(reason)
+		return "", fmt.Errorf("oras: %s", reason)
 	}
 	t.Cleanup(func() { registrySourceExec = prev })
 }
@@ -174,4 +196,104 @@ func TestUnavailableResolveWithoutOptInFailsClosed(t *testing.T) {
 	if len(compose.pulled) != 0 {
 		t.Fatalf("without opt-in must cause NULL pulls, got %d (%v)", len(compose.pulled), compose.pulled)
 	}
+}
+
+func TestCandidateRuntimeImageUsesVerifiedLocalReceiptWithoutPull(t *testing.T) {
+	image := "localhost/baseharbor-runtime:ci-native-docker-" + strings.Repeat("a", 40)
+	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), "sha256:"+strings.Repeat("c", 64), "docker")
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
+	t.Setenv(candidateRuntimeReceiptEnv, receipt)
+	installFailingNativeResolve(t, "registry is unavailable")
+
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("c", 64), revision: strings.Repeat("a", 40)}
+	if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err != nil {
+		t.Fatalf("verified candidate receipt must avoid registry pull: %v", err)
+	}
+	if len(compose.pulled) != 0 {
+		t.Fatalf("verified candidate must not pull localhost registry: %v", compose.pulled)
+	}
+	if len(compose.inspected) != 1 || !strings.Contains(compose.inspected[0], image) {
+		t.Fatalf("candidate receipt did not inspect exact engine image: %v", compose.inspected)
+	}
+}
+
+func TestCandidateRuntimeImageWithoutReceiptFailsClosedWithoutPull(t *testing.T) {
+	image := "localhost/baseharbor-runtime:docker-" + strings.Repeat("d", 40)
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "true")
+	t.Setenv(candidateRuntimeReceiptEnv, "")
+	installFailingNativeResolve(t, "registry is unavailable")
+
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("e", 64), revision: strings.Repeat("d", 40)}
+	err := pullResolvedRuntimeImage(context.Background(), compose, image, "")
+	if err == nil || !strings.Contains(err.Error(), "candidate runtime receipt is not configured") {
+		t.Fatalf("missing receipt must report the receipt contract, got %v", err)
+	}
+	if len(compose.pulled) != 0 || len(compose.inspected) != 0 {
+		t.Fatalf("missing receipt must fail before pull/inspection: pulls=%v inspected=%v", compose.pulled, compose.inspected)
+	}
+}
+
+func TestCandidateRuntimeImageWithMismatchedReceiptDoesNotPull(t *testing.T) {
+	image := "localhost/baseharbor-runtime:mcp-" + strings.Repeat("f", 40)
+	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), "sha256:"+strings.Repeat("c", 64), "podman")
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
+	t.Setenv(candidateRuntimeReceiptEnv, receipt)
+	installFailingNativeResolve(t, "registry is unavailable")
+
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("9", 64), revision: strings.Repeat("f", 40), runtime: bhruntime.ProviderPodman}
+	if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err == nil {
+		t.Fatal("mismatched candidate image ID must fail closed")
+	}
+	if len(compose.pulled) != 0 {
+		t.Fatalf("mismatched candidate must not pull: %v", compose.pulled)
+	}
+}
+
+func TestCandidateRuntimeImageWithWrongSourceReceiptDoesNotPull(t *testing.T) {
+	image := "localhost/baseharbor-runtime:docker-" + strings.Repeat("a", 40)
+	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("b", 40), strings.Repeat("c", 64), "sha256:"+strings.Repeat("d", 64), "docker")
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
+	t.Setenv(candidateRuntimeReceiptEnv, receipt)
+	installFailingNativeResolve(t, "registry is unavailable")
+
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("d", 64), revision: strings.Repeat("a", 40)}
+	if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err == nil || !strings.Contains(err.Error(), "image identity does not match") {
+		t.Fatalf("wrong receipt source must fail closed on image identity, got %v", err)
+	}
+	if len(compose.pulled) != 0 {
+		t.Fatalf("wrong receipt source must not pull: %v", compose.pulled)
+	}
+}
+
+func TestCandidateRuntimeImageDoesNotUseLegacyOptInWithoutReceipt(t *testing.T) {
+	image := "localhost/baseharbor-runtime:docker-" + strings.Repeat("e", 40)
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "true")
+	t.Setenv(candidateRuntimeReceiptEnv, "")
+	installFailingNativeResolve(t, "registry is unavailable")
+
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("f", 64), revision: strings.Repeat("e", 40)}
+	if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err == nil || !strings.Contains(err.Error(), "candidate runtime receipt is not configured") {
+		t.Fatalf("legacy opt-in must not replace candidate receipt, got %v", err)
+	}
+	if len(compose.pulled) != 0 || len(compose.inspected) != 0 {
+		t.Fatalf("candidate without receipt must not pull or inspect: pulls=%v inspected=%v", compose.pulled, compose.inspected)
+	}
+}
+
+func writeCandidateRuntimeReceipt(t *testing.T, image, source, binary, imageID, runtime string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "candidate-runtime-receipt.json")
+	content := `{
+  "source_sha": "` + source + `",
+  "binary_sha256": "` + binary + `",
+  "image_ref": "` + image + `",
+  "image_id": "` + imageID + `",
+  "runtime": "` + runtime + `",
+  "context": "unix:///candidate.sock"
+}
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
