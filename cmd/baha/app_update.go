@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,9 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/cli"
 	"github.com/mcpdev80/baseharbor/internal/credential/native"
+	"github.com/mcpdev80/baseharbor/internal/delivery"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/development"
 )
 
 type gitDirtyEntry struct {
@@ -63,8 +67,7 @@ func appUpdateCommand(store application.Store) *cli.Command {
 func executeApplicationUpdateLifecycle(ctx context.Context, store application.Store, args []string, out, errOut io.Writer) error {
 	// The operator/automation confirm digest rides the same context seam as the
 	// apply lifecycle, whether it arrives as a CLI flag or through the MCP
-	// update tool. It is only ever validated against the exact fetched target
-	// candidate below; an empty digest is a no-op.
+	// update tool; an empty digest is a no-op.
 	confirm, rawArgs := stripConfirmCandidateOverride(args)
 	ctx = withCandidateConsentDigest(ctx, confirm)
 	filtered, environment, err := extractApplicationEnvironment(rawArgs, "update")
@@ -108,8 +111,7 @@ func executeApplicationUpdateLifecycle(ctx context.Context, store application.St
 	}
 	// The fetched target revision is the candidate this update binds. Verify the
 	// operator's exact confirmation against the read-only target tree BEFORE any
-	// backup or fast-forward mutation: absent or stale confirmation must not
-	// advance Git or touch deployment state.
+	// backup or fast-forward mutation.
 	if err := requireApplicationUpdateCandidateConsent(ctx, resolved, state); err != nil {
 		return err
 	}
@@ -130,8 +132,7 @@ func executeApplicationUpdateLifecycle(ctx context.Context, store application.St
 	}
 
 	// Revalidate the exact preflight Git identity at the effect boundary: the
-	// fast-forward may only advance the checked-out branch to the exact fetched
-	// upstream target while HEAD and the working tree are unchanged.
+	// fast-forward may only advance to the exact fetched upstream target.
 	if err := revalidateApplicationUpdateGitState(ctx, state); err != nil {
 		return err
 	}
@@ -381,16 +382,10 @@ func describeGitDirtyStatus(code string) string {
 	return strings.Join(parts, ", ")
 }
 
-func fastForwardGitApplicationUpdate(ctx context.Context, state gitUpdateState) error {
-	if state.Dirty {
-		return errors.New("refusing Git fast-forward with a dirty working tree")
-	}
-	if state.Relation != "update-available" {
-		return fmt.Errorf("refusing Git fast-forward for relation %q", state.Relation)
-	}
-	if state.Current == "" || state.Target == "" {
-		return errors.New("refusing Git fast-forward without explicit current and target revisions")
-	}
+// verifyGitUpdatePreflightUnchanged re-checks the preflight HEAD and clean
+// tree immediately before an update effect; revalidation and fast-forward
+// both bind through this one check.
+func verifyGitUpdatePreflightUnchanged(ctx context.Context, state gitUpdateState) error {
 	current, err := gitOutput(ctx, state.RepositoryRoot, "rev-parse", "HEAD")
 	if err != nil {
 		return fmt.Errorf("verify current Git revision immediately before update: %w", err)
@@ -405,6 +400,22 @@ func fastForwardGitApplicationUpdate(ctx context.Context, state gitUpdateState) 
 	if strings.TrimSpace(status) != "" {
 		return errors.New("Git working tree changed after preflight; automatic update aborted")
 	}
+	return nil
+}
+
+func fastForwardGitApplicationUpdate(ctx context.Context, state gitUpdateState) error {
+	if state.Dirty {
+		return errors.New("refusing Git fast-forward with a dirty working tree")
+	}
+	if state.Relation != "update-available" {
+		return fmt.Errorf("refusing Git fast-forward for relation %q", state.Relation)
+	}
+	if state.Current == "" || state.Target == "" {
+		return errors.New("refusing Git fast-forward without explicit current and target revisions")
+	}
+	if err := verifyGitUpdatePreflightUnchanged(ctx, state); err != nil {
+		return err
+	}
 	if !gitIsAncestor(ctx, state.RepositoryRoot, state.Current, state.Target) {
 		return errors.New("fetched target is no longer a strict fast-forward descendant of the current revision")
 	}
@@ -418,7 +429,7 @@ func fastForwardGitApplicationUpdate(ctx context.Context, state gitUpdateState) 
 	if strings.TrimSpace(head) != state.Target {
 		return fmt.Errorf("Git fast-forward ended at unexpected revision %s; expected %s", strings.TrimSpace(head), state.Target)
 	}
-	status, err = gitOutput(ctx, state.RepositoryRoot, "status", "--porcelain=v1", "--untracked-files=normal")
+	status, err := gitOutput(ctx, state.RepositoryRoot, "status", "--porcelain=v1", "--untracked-files=normal")
 	if err != nil {
 		return fmt.Errorf("verify Git working tree after fast-forward: %w", err)
 	}
@@ -465,14 +476,22 @@ func formatGitApplicationUpdateCheck(out io.Writer, name, environment string, st
 	fmt.Fprintln(out, "No application source changes were made during preflight.")
 }
 
-func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
+// runGitOutput runs one Git command in dir with the given stdin (nil = empty)
+// and env (nil = inherit), returning raw stdout; errors carry stderr detail.
+func runGitOutput(ctx context.Context, dir string, stdin io.Reader, env []string, args ...string) (string, error) {
 	path, err := exec.LookPath("git")
 	if err != nil {
 		return "", errors.New("git executable not found")
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = dir
-	cmd.Stdin = strings.NewReader("")
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	cmd.Stdin = stdin
+	if env != nil {
+		cmd.Env = env
+	}
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -484,13 +503,19 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 		}
 		return "", errors.New(detail)
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.String(), nil
+}
+
+func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := runGitOutput(ctx, dir, nil, nil, args...)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
 }
 
 // withGitPromptDisabled returns a copy of env with GIT_TERMINAL_PROMPT=0 so the
-// git credential helper cannot trigger an interactive prompt. When a native
-// source services the host, git handles authentication; this only guarantees no
-// prompt is possible.
+// git credential helper cannot trigger an interactive prompt.
 func withGitPromptDisabled(env []string) []string {
 	clone := make([]string, len(env))
 	copy(clone, env)
@@ -498,39 +523,197 @@ func withGitPromptDisabled(env []string) []string {
 	return clone
 }
 
-// gitOutputDisabledPrompt runs the git command with GIT_TERMINAL_PROMPT=0 set so
-// no interactive credential prompt is possible when a native source can service
-// the upstream host. It is a found-only gate: a native hit (or any error
-// querying the native source) leaves git's own authentication decision intact.
+// gitOutputDisabledPrompt runs git with GIT_TERMINAL_PROMPT=0 so no interactive
+// credential prompt is possible. It is a found-only gate: a native hit (or any
+// query error) leaves git's own authentication decision intact.
 func gitOutputDisabledPrompt(ctx context.Context, dir string, args ...string) (string, error) {
-	path, err := exec.LookPath("git")
+	out, err := runGitOutput(ctx, dir, nil, withGitPromptDisabled(os.Environ()), args...)
 	if err != nil {
-		return "", errors.New("git executable not found")
+		return "", err
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Dir = dir
-	cmd.Env = withGitPromptDisabled(os.Environ())
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
-			detail = err.Error()
-		}
-		return "", errors.New(detail)
-	}
-	return strings.TrimSpace(stdout.String()), nil
+	return strings.TrimSpace(out), nil
 }
 
 func gitIsAncestor(ctx context.Context, dir, ancestor, descendant string) bool {
-	path, err := exec.LookPath("git")
+	_, err := runGitOutput(ctx, dir, nil, nil, "merge-base", "--is-ancestor", ancestor, descendant)
+	return err == nil
+}
+
+// requireApplicationUpdateCandidateConsent verifies the operator's exact
+// candidate confirmation against the FETCHED TARGET revision — the target
+// tree's canonical fingerprint, the same input the post-ff apply binds —
+// before any backup or fast-forward mutation. Absent confirmation is the
+// typed usage challenge carrying the target digest; a stale digest is
+// refused with the refreshed challenge. Nothing advances Git on refusal.
+func requireApplicationUpdateCandidateConsent(ctx context.Context, resolved resolvedApplication, state gitUpdateState) error {
+	fingerprint, err := applicationUpdateTargetFingerprint(ctx, resolved, state)
 	if err != nil {
-		return false
+		return err
 	}
-	cmd := exec.CommandContext(ctx, path, "merge-base", "--is-ancestor", ancestor, descendant)
-	cmd.Dir = dir
-	cmd.Stdin = strings.NewReader("")
-	return cmd.Run() == nil
+	submission := applicationUpdateTargetSubmission(resolved, fingerprint)
+	rawDigest := candidateConsentOverride(ctx)
+	if strings.TrimSpace(rawDigest) == "" {
+		return missingCandidateConsentError(submission)
+	}
+	consent, err := finalizeCandidateConsent(rawDigest, "operator", submission)
+	if err != nil {
+		if errors.Is(err, errCandidateConsentDigestMismatch) {
+			return staleCandidateConsentError(submission)
+		}
+		return err
+	}
+	return submission.Validate(consent)
+}
+
+// applicationUpdateTargetSubmission builds the candidate submission the
+// post-fast-forward apply will bind, with the source revision pinned to the
+// exact fetched target fingerprint; identity fields mirror
+// candidateSubmissionForResolvedApp so shown and bound digests are equal.
+func applicationUpdateTargetSubmission(resolved resolvedApplication, fingerprint string) delivery.CandidateSubmission {
+	identity := resolved.DeploymentRecord
+	if identity == nil {
+		identity = &deployment.DeploymentRecord{
+			Identity: resolved.DeploymentIdentity,
+			Source:   deployment.DeploymentSource{Kind: "repository", Repository: resolved.repositoryRoot()},
+		}
+	}
+	return delivery.CandidateSubmission{
+		ContractVersion:  delivery.CandidateContractVersion,
+		ApplicationID:    identity.Identity.ApplicationID,
+		TargetName:       identity.Identity.Target,
+		SourceRepository: resolved.repositoryRoot(),
+		SourceRevision:   fingerprint,
+		ImageDigest:      "",
+	}
+}
+
+// revalidateApplicationUpdateGitState re-checks the preflight HEAD and clean
+// tree and that the upstream still points at the exact fetched target.
+func revalidateApplicationUpdateGitState(ctx context.Context, state gitUpdateState) error {
+	if err := verifyGitUpdatePreflightUnchanged(ctx, state); err != nil {
+		return err
+	}
+	upstream, err := gitOutput(ctx, state.RepositoryRoot, "rev-parse", state.Upstream)
+	if err != nil {
+		return fmt.Errorf("revalidate fetched upstream %s: %w", state.Upstream, err)
+	}
+	if strings.TrimSpace(upstream) != state.Target {
+		return fmt.Errorf("fetched upstream %s changed after preflight; expected target %s, found %s", state.Upstream, state.Target, strings.TrimSpace(upstream))
+	}
+	return nil
+}
+
+// applicationUpdateTargetFingerprint derives the desired-state fingerprint of
+// the fetched target revision with the same canonical input sequence
+// repositoryDesiredStateFingerprint binds for the post-fast-forward apply: the
+// target tree without .baseharbor/, the workspace source model, the state
+// root's init.env and the target-tracked (or working-tree) .env. Every tracked
+// input is read from the immutable fetched Git objects, never the working tree.
+func applicationUpdateTargetFingerprint(ctx context.Context, resolved resolvedApplication, state gitUpdateState) (string, error) {
+	tree, err := loadRevisionTree(ctx, state.RepositoryRoot, state.Target)
+	if err != nil {
+		return "", err
+	}
+	// The target revision must carry the exact application identity this update
+	// resolved: the same manifest file the working tree declares at the current
+	// revision. A differently declared manifest upstream is refused before any
+	// mutation; a declared app.id still has to match the protected store's.
+	manifestRel := application.RepositoryManifestName
+	if resolved.ManifestPath != "" {
+		if rel, relErr := filepath.Rel(state.RepositoryRoot, resolved.ManifestPath); relErr == nil {
+			manifestRel = filepath.ToSlash(rel)
+		}
+	}
+	manifestData, ok := tree.blob(manifestRel)
+	if !ok {
+		return "", fmt.Errorf("fetched target revision %s has no application manifest %s; refusing the update", state.Target, manifestRel)
+	}
+	targetManifest, err := application.ParseYAML(string(manifestData))
+	if err != nil {
+		return "", fmt.Errorf("parse application manifest of fetched target revision %s: %w", state.Target, err)
+	}
+	currentManifestData, err := os.ReadFile(resolved.ManifestPath)
+	if err != nil {
+		return "", fmt.Errorf("read current application manifest %s: %w", resolved.ManifestPath, err)
+	}
+	currentManifest, err := application.ParseYAML(string(currentManifestData))
+	if err != nil {
+		return "", fmt.Errorf("parse current application manifest %s: %w", resolved.ManifestPath, err)
+	}
+	if targetManifest.Name != currentManifest.Name ||
+		targetManifest.Environment != currentManifest.Environment ||
+		targetManifest.ApplicationID != currentManifest.ApplicationID {
+		return "", fmt.Errorf("fetched target revision %s declares a different application identity (name %q, environment %q, app.id %q); refusing the update",
+			state.Target, targetManifest.Name, targetManifest.Environment, targetManifest.ApplicationID)
+	}
+
+	h, write := newCanonicalFingerprintHash()
+	for _, entry := range tree.entries {
+		if strings.HasPrefix(entry.Path, ".baseharbor/") {
+			continue
+		}
+		content, ok := tree.blobs[entry.SHA]
+		if !ok {
+			return "", fmt.Errorf("read fetched target revision blob %s:%s", state.Target, entry.Path)
+		}
+		label := "canonical/" + filepath.ToSlash(entry.Path)
+		switch entry.Mode {
+		case "120000":
+			// Hash the link itself, never a target outside the declared root.
+			write(label, []byte("symlink:"+string(content)))
+		case "100644", "100755":
+			write(label, append([]byte("file:"), content...))
+		default:
+			// Gitlinks and other non-file entries contribute nothing.
+		}
+	}
+	if err := fingerprintUpdateTargetWorkspace(ctx, resolved, write, tree); err != nil {
+		return "", fmt.Errorf("fingerprint multi-repository workspace: %w", err)
+	}
+	if data, err := os.ReadFile(repositoryInitEnvPathFromStateRoot(resolved.stateRoot())); err == nil {
+		write(".baseharbor/init.env", data)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("read repository deployment state: %w", err)
+	}
+	if content, ok := tree.blob(".env"); ok {
+		write(".env", content)
+	} else if data, err := os.ReadFile(filepath.Join(resolved.repositoryRoot(), ".env")); err == nil {
+		write(".env", data)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("read repository compose environment: %w", err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// fingerprintUpdateTargetWorkspace mirrors fingerprintResolvedWorkspace over
+// the fetched target revision: the source model is the target's tracked
+// .baseharbor/sources.yaml when present, otherwise the current on-disk model.
+func fingerprintUpdateTargetWorkspace(ctx context.Context, resolved resolvedApplication, write func(string, []byte), tree *revisionTree) error {
+	var (
+		model     development.SourceModel
+		modelData []byte
+	)
+	if data, ok := tree.blob(development.SourceModelRelativePath); ok {
+		loaded, err := loadRevisionSourceModel(tree)
+		if err != nil {
+			return err
+		}
+		model = loaded
+		modelData = data
+	} else {
+		loaded, sourceModelPath, err := development.LoadSourceModel(resolved.ManifestPath)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, development.ErrWorkspaceModelMissing) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		model = loaded
+		data, err := os.ReadFile(sourceModelPath)
+		if err != nil {
+			return fmt.Errorf("read canonical source model: %w", err)
+		}
+		modelData = data
+	}
+	return fingerprintWorkspaceSources(ctx, resolved, write, model, modelData)
 }
