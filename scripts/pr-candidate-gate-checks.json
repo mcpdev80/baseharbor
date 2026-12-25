@@ -131,6 +131,22 @@
           "target": "candidate_coreless_secrets_podman"
         }
       ]
+    },
+    {
+      "id": "deployment/local-owner-authorization",
+      "runtime": "go_test",
+      "paths": [
+        "internal/deployment/deployment_local_owner.go",
+        "internal/deployment/deployment_local_owner_test.go",
+        "internal/deployment/deployment_local_owner_new_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "go_test",
+          "target": "./internal/deployment",
+          "name": "TestExplicitLocalTargetOwnsCorelessDeploymentNamespace|TestCheckValidDeploymentJSON.*|TestCheckSelectiveTriplet.*"
+        }
+      ]
     }
   ]
 }

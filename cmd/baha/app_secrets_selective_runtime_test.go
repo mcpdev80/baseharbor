@@ -58,18 +58,15 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Seed a valid authenticated owner installation (without runtime artifacts) so the
-	// production deployment-owner binding passes, while keeping the host coreless.
-	// This exercises the exact initial case: a genuine, verified owned selected core
-	// runtime that is still completely absent of runtime artifacts.
-	root := seedProviderRuntimeOwner(t, ctx, target.Name, target.RuntimeProvider, false)
-	initialOwner, err := coreinstallation.Load(root)
-	if err != nil || !initialOwner.Ready || initialOwner.Spec.Target != target.Name {
-		t.Fatalf("load synthetic provider-registry owner: %+v %v", initialOwner, err)
+	// The host is genuinely coreless: no Core installation owner and no Core services.
+	// This exercises the initial case: a completely absent, verified owned selected core
+	// runtime. The lifecycle must materialize the owned provider runtime through the
+	// consent-checked selective materialization path.
+	assertCorelessHost(t, ctx, provider, target)
+	root, err := targetRuntimeStateRoot(target)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Positively prove the host is still coreless: no Core containers running, and the
-	// owner installation exactly matches the selected Target and its Runtime/Provider.
-	assertCorelessHostWithOwnedOwner(t, ctx, provider, target)
 	baselineContainers, err := provider.ListRuntimeContainers(ctx)
 	if err != nil {
 		t.Fatal("inventory isolated Secrets runtime baseline", err)
