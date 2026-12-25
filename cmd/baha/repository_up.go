@@ -198,18 +198,19 @@ func detectedApplicationProject(d appProjectDetection) bool {
 // isFreshCorelessSecretsAbsence detects a genuinely absent, verified owned
 // selected core runtime for a first application up requesting Secrets. It
 // returns true only when every control-plane runtime artifact is legitimately
-// absent (os.ErrNotExist) AND no installation.json exists, indicating a fresh
-// Coreless environment where the materialization lifecycle should handle provider
-// setup. Any existing, incomplete, damaged, foreign or unverifiable runtime state
-// returns false so the existing readiness probe keeps failing closed over it. A
-// bare ErrNotExist from the runtime reader cannot by itself prove freshness: the
-// same error also surfaces for incomplete metadata (for example a retained
-// compose.yaml without runtime.env, or a complete pair without its topology
-// profile). The artifact sweep below therefore positively proves the whole
-// control plane is absent, mirroring the fail-closed core-state inspection in
-// managedTrustCoreState. An installation.json record (even without runtime
-// artifacts) indicates a provisioned Core owner and prevents treating this as
-// fresh: the materialization lifecycle should not handle this case.
+// absent (os.ErrNotExist) AND the owned installation.json is a genuine, valid
+// owner installation that is Ready and bound to exactly the selected Target and
+// its Runtime: that verified owned selected core runtime with genuinely absent
+// artifacts is the exact initial case this function permits, and the
+// materialization lifecycle handles its provider setup. Any existing,
+// incomplete, damaged, foreign, non-ready or unverifiable runtime or owner
+// state returns false so the existing readiness probe keeps failing closed over
+// it. A bare ErrNotExist from the runtime reader cannot by itself prove
+// freshness: the same error also surfaces for incomplete metadata (for example
+// a retained compose.yaml without runtime.env, or a complete pair without its
+// topology profile). The artifact sweep below therefore positively proves the
+// whole control plane is absent, mirroring the fail-closed core-state inspection
+// in managedTrustCoreState.
 func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
 	target, err := effectiveTarget(ctx)
 	if err != nil {
@@ -236,42 +237,27 @@ func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
 			return false
 		}
 	}
-	// installation.json is the owner record. A genuine, authenticated, valid owner
-	// installation with still completely absent runtime artifacts is the exact initial
-	// case this function should permit. The owner exists, but the runtime is still
-	// absent, so the materialization lifecycle should handle provider setup.
-	// However, an installation.json without a complete runtime (no compose.yaml,
-	// runtime.env, topology.json) indicates a provisioned Core owner that lacks the
-	// required runtime artifacts, so it must fail closed (return false).
-	if _, statErr := os.Lstat(filepath.Join(root, "installation.json")); statErr == nil {
-		// installation.json exists; verify it is a genuine, authenticated, valid owner
-		// that exactly matches the selected Target and its Runtime/Provider.
-		state, loadErr := coreinstallation.Load(root)
-		if loadErr != nil {
-			// Damaged or unverifiable installation fails closed.
-			return false
-		}
-		if !state.Ready || state.Spec.Target == "" {
-			// Incomplete or invalid owner installation fails closed.
-			return false
-		}
-		// A foreign owner (different Target) is never fresh.
-		if state.Spec.Target != target.Name {
-			return false
-		}
-		// The owner's Runtime/Provider must match the exactly selected Target.
-		if state.Spec.Runtime != target.RuntimeProvider {
-			return false
-		}
-		// The owner exists and is valid, but installation.json without a complete
-		// runtime indicates a provisioned Core owner that lacks required artifacts.
-		// This fails closed: the materialization lifecycle should not handle this case.
-		return false
-	} else if !errors.Is(statErr, os.ErrNotExist) {
-		// An unreadable installation.json (permission, I/O, non-ENOENT) fails closed.
+	// installation.json is the owner record. Only a genuine, authenticated, valid
+	// owner installation that is Ready and bound to exactly the selected Target and
+	// its Runtime proves the "owned selected core runtime" whose artifacts are
+	// genuinely absent: that verified owned absence is the exact initial case this
+	// function permits, and the materialization lifecycle handles provider setup.
+	// A missing, damaged, foreign or non-ready installation.json fails closed.
+	state, loadErr := coreinstallation.Load(root)
+	if loadErr != nil {
+		// Missing (os.ErrNotExist), damaged or unverifiable installation fails closed.
 		return false
 	}
-	// No installation.json and no runtime artifacts: genuinely fresh Coreless absence.
+	if !state.Ready {
+		// An incomplete or non-ready owner installation fails closed.
+		return false
+	}
+	if state.Spec.Target != target.Name || state.Spec.Runtime != target.RuntimeProvider {
+		// A foreign owner (different Target or Runtime) is never fresh.
+		return false
+	}
+	// The owned selected core runtime is verified and genuinely absent: permit the
+	// consent-checked selective materialization lifecycle.
 	return true
 }
 

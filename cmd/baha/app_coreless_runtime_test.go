@@ -350,51 +350,6 @@ func assertCorelessHost(t *testing.T, ctx context.Context, runtime bhruntime.Run
 	t.Logf("live runtime inventory: Core containers=%d total containers=%d", coreCount, len(containers))
 }
 
-// assertCorelessHostWithOwnedOwner is a separate, narrowly scoped fixture assertion
-// for the owned coreless case: a genuine, authenticated, valid owner installation
-// exists (matching the exactly selected Target and its Runtime/Provider), but all
-// runtime artifacts are still completely absent. Only this exact case is permitted;
-// foreign, damaged, sealed, or unverifiable owner installations fail closed.
-func assertCorelessHostWithOwnedOwner(t *testing.T, ctx context.Context, runtime bhruntime.RuntimeProvider, target deployment.ResolvedTarget) {
-	t.Helper()
-	root, err := targetRuntimeStateRoot(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The owner installation must exist and exactly match the selected Target.
-	state, err := coreinstallation.Load(root)
-	if err != nil {
-		t.Fatalf("owned coreless fixture must have a Core installation owner: %v", err)
-	}
-	if !state.Ready || state.Spec.Target == "" {
-		t.Fatalf("unexpected incomplete or invalid Core installation state: %+v", state)
-	}
-	if state.Spec.Target != target.Name {
-		t.Fatalf("owned coreless fixture owner Target mismatch: got %q, want %q", state.Spec.Target, target.Name)
-	}
-	if state.Spec.Runtime != target.RuntimeProvider {
-		t.Fatalf("owned coreless fixture owner Runtime mismatch: got %q, want %q", state.Spec.Runtime, target.RuntimeProvider)
-	}
-	// No runtime artifacts may exist.
-	for _, name := range []string{"compose.yaml", "runtime.env", "topology.json"} {
-		if _, statErr := os.Lstat(filepath.Join(root, name)); statErr == nil {
-			t.Fatalf("owned coreless fixture must have no runtime artifact %s", name)
-		}
-	}
-	containers, err := runtime.ListRuntimeContainers(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	coreCount := 0
-	for _, container := range containers {
-		if container.Project == targetRuntimeProjectName(target) || container.Project == bhruntime.SharedProjectName(target.Name+"-core") {
-			coreCount++
-			t.Fatalf("unexpected Core container: %s (%s)", container.ID, container.Service)
-		}
-	}
-	t.Logf("owned coreless host inventory: Core containers=%d total containers=%d", coreCount, len(containers))
-}
-
 const corelessHTTPWorkload = `services:
   api:
     image: docker.io/library/python:3.13-alpine

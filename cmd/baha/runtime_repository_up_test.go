@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 )
 
 func TestRepositoryUpRejectsAuthoredIdentityBeforeManagementInitialization(t *testing.T) {
@@ -54,39 +55,140 @@ func writeCorelessRuntimeArtifact(t *testing.T, root, name, content string) {
 	}
 }
 
+// seedOwnedCoreInstallation writes a genuine, Ready owner installation bound to
+// the selected Target and its Runtime under the runtime root, mirroring the
+// production owner record the fresh-absence gate must verify. The no-op
+// lifecycle steps create state only; they boot no runtime container.
+func seedOwnedCoreInstallation(t *testing.T, root string, target deployment.ResolvedTarget) {
+	t.Helper()
+	if _, err := coreinstallation.Run(context.Background(), root, coreinstallation.Spec{
+		Target:      target.Name,
+		Runtime:     target.RuntimeProvider,
+		MachineRole: coreinstallation.Development,
+	}, coreinstallation.Steps{
+		Preflight: func(context.Context, coreinstallation.State) error { return nil },
+		SQL:       func(context.Context, coreinstallation.State) error { return nil },
+		Secrets:   func(context.Context, coreinstallation.State) error { return nil },
+		Identity: func(context.Context, coreinstallation.State) (string, error) {
+			return "https://identity.localhost:8443/realms/baseharbor", nil
+		},
+		Verify: func(context.Context, coreinstallation.State) error { return nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seedForeignCoreInstallation writes a valid owner installation bound to a
+// different Target name than the selected one, so the gate must reject it as
+// foreign.
+func seedForeignCoreInstallation(t *testing.T, root string, target deployment.ResolvedTarget) {
+	t.Helper()
+	foreign := target
+	foreign.Name = target.Name + "-foreign"
+	seedOwnedCoreInstallation(t, root, foreign)
+}
+
+// seedMismatchedRuntimeCoreInstallation writes a valid owner installation bound
+// to a different Runtime provider than the selected Target uses, so the gate
+// must reject it as a mismatched owner.
+func seedMismatchedRuntimeCoreInstallation(t *testing.T, root string, target deployment.ResolvedTarget) {
+	t.Helper()
+	mismatched := target
+	mismatched.RuntimeProvider = "podman"
+	seedOwnedCoreInstallation(t, root, mismatched)
+}
+
+// seedNonReadyCoreInstallation runs the owner lifecycle with a failing SQL step,
+// leaving a valid but non-ready owner installation behind.
+func seedNonReadyCoreInstallation(t *testing.T, root string, target deployment.ResolvedTarget) {
+	t.Helper()
+	_, err := coreinstallation.Run(context.Background(), root, coreinstallation.Spec{
+		Target:      target.Name,
+		Runtime:     target.RuntimeProvider,
+		MachineRole: coreinstallation.Development,
+	}, coreinstallation.Steps{
+		Preflight: func(context.Context, coreinstallation.State) error { return nil },
+		SQL:       func(context.Context, coreinstallation.State) error { return errors.New("fixture SQL failure") },
+		Secrets:   func(context.Context, coreinstallation.State) error { return nil },
+		Identity: func(context.Context, coreinstallation.State) (string, error) {
+			return "https://identity.localhost:8443/realms/baseharbor", nil
+		},
+		Verify: func(context.Context, coreinstallation.State) error { return nil },
+	})
+	if err == nil {
+		t.Fatal("expected the failing lifecycle to leave a non-ready owner installation")
+	}
+}
+
 // TestIsFreshCorelessSecretsAbsenceFailsClosedOnExistingOrIncompleteRuntime
-// proves the first-up Secrets gate only recognizes a genuinely absent runtime.
-// Any existing, incomplete, damaged or foreign control-plane artifact must fail
-// closed into the existing readiness probe instead of being mistaken for a
-// fresh Coreless absence (card 0429-060).
+// proves the first-up Secrets gate only recognizes a genuinely absent, verified
+// owned selected core runtime. Any existing, incomplete, damaged, foreign,
+// non-ready or ownerless control-plane state must fail closed into the existing
+// readiness probe instead of being mistaken for a fresh Coreless absence (card
+// 0429-060).
 func TestIsFreshCorelessSecretsAbsenceFailsClosedOnExistingOrIncompleteRuntime(t *testing.T) {
 	tests := []struct {
 		name string
-		seed func(t *testing.T, root string)
+		seed func(t *testing.T, root string, target deployment.ResolvedTarget)
 		want bool
 	}{
 		{
-			name: "genuinely absent runtime is fresh",
-			seed: func(t *testing.T, root string) {},
+			name: "genuinely absent owned runtime is fresh",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
+			},
 			want: true,
 		},
 		{
+			name: "absent runtime without owner installation fails closed",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {},
+			want: false,
+		},
+		{
+			name: "damaged owner installation fails closed",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
+				if err := os.WriteFile(filepath.Join(root, "installation.json"), []byte("{corrupt"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: false,
+		},
+		{
+			name: "foreign owner installation fails closed",
+			seed: seedForeignCoreInstallation,
+			want: false,
+		},
+		{
+			name: "mismatched runtime owner installation fails closed",
+			seed: seedMismatchedRuntimeCoreInstallation,
+			want: false,
+		},
+		{
+			name: "non-ready owner installation fails closed",
+			seed: seedNonReadyCoreInstallation,
+			want: false,
+		},
+		{
 			name: "compose-only incomplete metadata fails closed",
-			seed: func(t *testing.T, root string) {
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
 				writeCorelessRuntimeArtifact(t, root, "compose.yaml", "services: {}\n")
 			},
 			want: false,
 		},
 		{
 			name: "env-only incomplete metadata fails closed",
-			seed: func(t *testing.T, root string) {
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
 				writeCorelessRuntimeArtifact(t, root, "runtime.env", "BASEHARBOR_CORE_DEFAULT_NETWORK_EXTERNAL=false\n")
 			},
 			want: false,
 		},
 		{
 			name: "compose and env without topology fails closed",
-			seed: func(t *testing.T, root string) {
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
 				writeCorelessRuntimeArtifact(t, root, "compose.yaml", "services: {}\n")
 				writeCorelessRuntimeArtifact(t, root, "runtime.env", "BASEHARBOR_CORE_DEFAULT_NETWORK_EXTERNAL=false\n")
 			},
@@ -94,7 +196,8 @@ func TestIsFreshCorelessSecretsAbsenceFailsClosedOnExistingOrIncompleteRuntime(t
 		},
 		{
 			name: "complete existing runtime fails closed",
-			seed: func(t *testing.T, root string) {
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
 				writeCorelessRuntimeArtifact(t, root, "compose.yaml", "services: {}\n")
 				writeCorelessRuntimeArtifact(t, root, "runtime.env", "BASEHARBOR_CORE_DEFAULT_NETWORK_EXTERNAL=false\n")
 				writeCorelessRuntimeArtifact(t, root, "topology.json", "{\"version\":1,\"ha\":false}\n")
@@ -103,7 +206,8 @@ func TestIsFreshCorelessSecretsAbsenceFailsClosedOnExistingOrIncompleteRuntime(t
 		},
 		{
 			name: "damaged topology fails closed",
-			seed: func(t *testing.T, root string) {
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
 				writeCorelessRuntimeArtifact(t, root, "compose.yaml", "services: {}\n")
 				writeCorelessRuntimeArtifact(t, root, "runtime.env", "BASEHARBOR_CORE_DEFAULT_NETWORK_EXTERNAL=false\n")
 				writeCorelessRuntimeArtifact(t, root, "topology.json", "{corrupt")
@@ -112,7 +216,8 @@ func TestIsFreshCorelessSecretsAbsenceFailsClosedOnExistingOrIncompleteRuntime(t
 		},
 		{
 			name: "damaged protected network binding fails closed",
-			seed: func(t *testing.T, root string) {
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
 				writeCorelessRuntimeArtifact(t, root, "compose.yaml", "services: {}\n")
 				writeCorelessRuntimeArtifact(t, root, "runtime.env", "BASEHARBOR_CORE_DEFAULT_NETWORK_EXTERNAL=maybe\n")
 				writeCorelessRuntimeArtifact(t, root, "topology.json", "{\"version\":1,\"ha\":false}\n")
@@ -131,7 +236,7 @@ func TestIsFreshCorelessSecretsAbsenceFailsClosedOnExistingOrIncompleteRuntime(t
 			if err != nil {
 				t.Fatal(err)
 			}
-			tt.seed(t, root)
+			tt.seed(t, root, target)
 			if got := isFreshCorelessSecretsAbsence(context.Background()); got != tt.want {
 				t.Fatalf("isFreshCorelessSecretsAbsence = %v, want %v", got, tt.want)
 			}
@@ -147,6 +252,14 @@ func TestIsFreshCorelessSecretsAbsenceFailsClosedOnExistingOrIncompleteRuntime(t
 // materialization or runtime side effects.
 func TestRepositoryUpFreshSecretsAbsenceReachesConsentLifecycleWithoutMaterializing(t *testing.T) {
 	target := configureTestTargetEmpty(t)
+	runtimeRoot, err := targetRuntimeStateRoot(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The genuinely absent, verified owned selected core runtime requires the
+	// owned owner installation: seed the Ready owner record bound to this exact
+	// Target and its Runtime before the first up.
+	seedOwnedCoreInstallation(t, runtimeRoot, target)
 	repo := t.TempDir()
 	old, err := os.Getwd()
 	if err != nil {
@@ -180,7 +293,7 @@ func TestRepositoryUpFreshSecretsAbsenceReachesConsentLifecycleWithoutMaterializ
 	}
 	// No consent was granted, so no provider may be materialized: the control
 	// plane stays genuinely absent.
-	runtimeRoot, err := targetRuntimeStateRoot(target)
+	runtimeRoot, err = targetRuntimeStateRoot(target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,5 +314,8 @@ func TestRepositoryUpCoreOptionsCannotInitializeApplicationSource(t *testing.T) 
 	handled, err := routeRepositoryRuntimeUp(context.Background(), strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, runtimeUpOptions{Yes: true, HA: true})
 	if !handled || err == nil || !strings.Contains(err.Error(), "baha platform local up") {
 		t.Fatalf("management option silently changed application scope: %v", err)
+	}
+	if _, err := os.Stat("baseharbor.yaml"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected management option initialized authored source: %v", err)
 	}
 }
