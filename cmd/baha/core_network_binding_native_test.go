@@ -30,6 +30,13 @@ func TestCoreBootstrapRetainsApplicationSharedNetworkAndSQL(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(machineNoninteractiveContext(t.Context()), 15*time.Minute)
 	defer cancel()
+	// The fixture's CLI invocations already run as the canonical verified test
+	// operator (runWithIOAsTestOperator). Its direct in-process lifecycle calls
+	// (management bootstrap, retirement, recovery and the cleanup plan) are
+	// managed-environment machine operations that fail closed without an
+	// authenticated operator, so compose the same canonical identity once for
+	// the whole fixture instead of per call site.
+	ctx = testOperatorContext(ctx)
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv("BASEHARBOR_TARGET", "")
 	kind := os.Getenv("BASEHARBOR_TEST_RUNTIME")
@@ -75,7 +82,7 @@ func TestCoreBootstrapRetainsApplicationSharedNetworkAndSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(machineNoninteractiveContext(context.Background()), 3*time.Minute)
+		cleanup, cancel := context.WithTimeout(testOperatorContext(machineNoninteractiveContext(context.Background())), 3*time.Minute)
 		defer cancel()
 		// Acknowledge this isolated application's exact full-reset plan before
 		// the separate installation cleanup. Outer installation consent must
@@ -112,9 +119,24 @@ func TestCoreBootstrapRetainsApplicationSharedNetworkAndSQL(t *testing.T) {
 	// Capture only native network ID/labels, never container environment secrets.
 	network := func() string {
 		t.Helper()
-		output, err := exec.CommandContext(ctx, kind, "network", "inspect", shared.Files.Network).Output()
+		// Podman resolves networks from the host storage that BaseHarbor's own
+		// provider commands query: the provider filters the package-scoped
+		// XDG_CONFIG_HOME/XDG_DATA_HOME isolation from every Podman command
+		// (internal/providers/runtime/podman/command_env.go). The direct
+		// inspection must drop the same overrides instead of querying the
+		// application-scoped temporary roots, exactly like the foreign-network
+		// refusal fixture's native command helper.
+		command := exec.CommandContext(ctx, kind, "network", "inspect", shared.Files.Network)
+		if kind == "podman" {
+			for _, entry := range os.Environ() {
+				if !strings.HasPrefix(entry, "XDG_CONFIG_HOME=") && !strings.HasPrefix(entry, "XDG_DATA_HOME=") {
+					command.Env = append(command.Env, entry)
+				}
+			}
+		}
+		output, err := command.CombinedOutput()
 		if err != nil {
-			t.Fatal("native shared network inspection failed")
+			t.Fatalf("native shared network inspection failed: %v\n%s", err, output)
 		}
 		var records []struct {
 			ID     string            `json:"Id"`
