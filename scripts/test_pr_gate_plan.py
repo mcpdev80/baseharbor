@@ -17,6 +17,10 @@ ROOT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('planner', ROOT / 'pr-gate-plan.py')
 planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
+native_spec = importlib.util.spec_from_file_location(
+    'pr_native_gate_plan', ROOT / 'pr-native-gate-plan.py')
+native_planner = importlib.util.module_from_spec(native_spec)
+native_spec.loader.exec_module(native_planner)
 wizard_check = planner.wizard_check
 # The production gate map is loaded from the active release-catalog file. Its
 # release key is the live candidate release; tests that exercise the planner
@@ -69,6 +73,146 @@ class LocalStdioStartupScopeTests(unittest.TestCase):
                     diff(paths(path)), {path: 'modified'}, ROOT))
         self.assertFalse(planner.local_stdio_startup_only(
             diff(paths(path), broad=True), {path: 'modified'}, ROOT))
+
+
+class CandidateConsentAdapterScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        self.schema = b'package main\n' + b''.join(
+            b'type ' + schema.encode() + b' struct {\n\tTarget string `json:"target,omitempty"`\n}\n'
+            for schema in planner.CONSENT_FIELDS)
+        self.candidate_schema = self.schema.replace(
+            b'\n}\n', b'\n\t' + planner.CONSENT_FIELD + b'\n}\n')
+        self.tools = b'package main\n' + b''.join(
+            b'\tmcp.AddTool(server, machineMCPTool("' + tool.encode() +
+            b'", "existing description", true), func(ctx context.Context, req *mcp.CallToolRequest, input ' +
+            schema.encode() + b') (*mcp.CallToolResult, any, error) {\n'
+            b'\t\tctx = withTargetOverride(ctx, input.Target)\n'
+            b'\t\treturn guardedLifecycle(ctx)\n\t})\n'
+            for schema, tool in planner.CONSENT_FIELDS.items())
+        self.candidate_tools = self.tools.replace(
+            b'\t\tctx = withTargetOverride(ctx, input.Target)\n',
+            b'\t\tctx = withTargetOverride(ctx, input.Target)\n' + planner.FORWARD)
+        self.paths = [planner.CONSENT_SCHEMA_SOURCE, planner.CONSENT_TOOL_SOURCE,
+                      planner.CONSENT_ADAPTER_FIXTURE]
+        self.statuses = dict.fromkeys(self.paths, 'modified')
+
+    def check(self, schema=None, tools=None, *, statuses=None, coverage=None, broad=False):
+        with patch.object(planner.subprocess, 'check_output', side_effect=[
+                self.schema, self.candidate_schema if schema is None else schema,
+                self.tools, self.candidate_tools if tools is None else tools,
+                b'protected digest helper', b'protected digest helper']):
+            return planner.candidate_consent_adapter_only(
+                diff(paths(*self.paths), broad=broad), self.statuses if statuses is None else statuses,
+                ROOT, self.coverage if coverage is None else coverage)
+
+    def test_exact_typed_caller_digest_only(self):
+        self.assertTrue(self.check())
+        self.assertTrue(self.check(schema=self.candidate_schema.replace(
+            b'Target string', b'Target  string')))
+
+    def test_other_schema_auth_or_runtime_changes_fail_closed(self):
+        for schema in (self.candidate_schema.replace(b'Target string', b'Target int', 1),
+                       self.candidate_schema+b'func bypass() {}\n',
+                       self.candidate_schema.replace(b'ConfirmCandidate', b'Other', 1)):
+            self.assertFalse(self.check(schema=schema))
+        for tools in (self.candidate_tools.replace(b'ctx = withCandidateConsentDigest(ctx, digest)',
+                      b'ctx = withCandidateConsentDigest(ctx, "invented")', 1),
+                      self.candidate_tools.replace(b'guardedLifecycle(ctx)', b'ungatedLifecycle(ctx)', 1),
+                      self.candidate_tools.replace(b'", true)', b'", false)', 1),
+                      self.candidate_tools.replace(planner.FORWARD, b'', 1)):
+            self.assertFalse(self.check(tools=tools))
+        self.assertFalse(self.check(broad=True))
+        self.assertFalse(self.check(statuses={**self.statuses, 'cmd/baha/app_candidate_consent.go':'modified'}))
+        self.assertFalse(self.check(statuses={**self.statuses, planner.CONSENT_ADAPTER_FIXTURE:'deleted'}))
+
+    def test_single_operation_must_match_schema_and_forwarding(self):
+        # A future change can migrate only one operation in the same trusted
+        # semantic family; forwarding and schema changes must match exactly.
+        first_schema, first_tool = next(iter(planner.CONSENT_FIELDS.items()))
+        target = (b'type ' + first_schema.encode() +
+                  b' struct {\n\tTarget string `json:"target,omitempty"`\n')
+        single_schema = self.schema.replace(target, target + b'\t' + planner.CONSENT_FIELD + b'\n')
+        single_tools = self.tools.replace(
+            b'\t\tctx = withTargetOverride(ctx, input.Target)\n',
+            b'\t\tctx = withTargetOverride(ctx, input.Target)\n' + planner.FORWARD, 1)
+        self.assertTrue(self.check(schema=single_schema, tools=single_tools))
+        self.assertFalse(self.check(schema=single_schema, tools=self.candidate_tools))
+        self.assertFalse(self.check(schema=self.candidate_schema, tools=single_tools))
+        with patch.object(planner.subprocess, 'check_output', side_effect=[
+                self.schema, self.candidate_schema, self.tools, self.candidate_tools,
+                b'protected helper', b'changed helper']):
+            self.assertFalse(planner.candidate_consent_adapter_only(
+                diff(paths(*self.paths)), self.statuses, ROOT, self.coverage))
+
+    def test_complete_plan_and_native_selection_keeps_unrelated_mixed_source(self):
+        # Real temporary Git objects exercise the full planner/native selector,
+        # not merely a mocked assertion about the selected check IDs.
+        lifecycle = ['cmd/baha/app_update.go', 'cmd/baha/app_doctor_repair.go']
+        changed = self.paths + lifecycle
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
+            def put(path, data):
+                dest = repo / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+            git('init', '-q')
+            git('config', 'user.name', 'Test')
+            git('config', 'user.email', 'test@example.invalid')
+            put('scripts/pr-gate-coverage.json', json.dumps(self.coverage).encode())
+            put(planner.CONSENT_SCHEMA_SOURCE, self.schema)
+            put(planner.CONSENT_TOOL_SOURCE, self.tools)
+            put('cmd/baha/app_candidate_consent.go', b'protected helper')
+            for path in changed[2:]:
+                put(path, b'base')
+            git('add', '.')
+            git('commit', '-qm', 'base')
+            base = git('rev-parse', 'HEAD')
+            put(planner.CONSENT_SCHEMA_SOURCE, self.candidate_schema)
+            put(planner.CONSENT_TOOL_SOURCE, self.candidate_tools)
+            for path in changed[2:]:
+                put(path, b'changed')
+            git('add', '.')
+            git('commit', '-qm', 'candidate')
+            head = git('rev-parse', 'HEAD')
+            request = {**diff(paths(*changed)), 'target_base_sha': base,
+                       'merge_base_sha': base, 'head_sha': head, 'integration_sha': head}
+            result = planner.plan(request, REQ_CURRENT, MAP, repository=repo,
+                                  context_repository='mcpdev80/baseharbor', context_target_branch='develop',
+                                  conservative_fallback=True, candidate_coverage=self.coverage)
+            self.assertEqual('resolved', result['coverage_status'], result)
+            floor = set(planner.CONSENT_ADAPTER_GATE_FLOOR) | {
+                'atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+                'atomic/docker/backup-restore', 'atomic/podman/backup-restore'}
+            self.assertTrue(floor <= set(result['selected_gates']))
+            actual = native_planner.plan_native_impact(
+                changed, self.coverage, REQ_CURRENT, candidate=self.coverage,
+                trusted_runtime_gates=set(result['selected_gates']))
+            self.assertTrue(planner.CONSENT_ADAPTER_NATIVE_FLOOR <= {
+                row['id'] for row in actual['include']})
+            put(planner.CONSENT_TOOL_SOURCE, self.candidate_tools+b'\nfunc bypass() {}\n')
+            git('add', '.')
+            git('commit', '-qm', 'unrelated mixed code')
+            head = git('rev-parse', 'HEAD')
+            result = planner.plan({**request, 'head_sha':head, 'integration_sha':head},
+                                  REQ_CURRENT, MAP, repository=repo,
+                                  context_repository='mcpdev80/baseharbor', context_target_branch='develop',
+                                  conservative_fallback=True, candidate_coverage=self.coverage)
+            self.assertEqual('unresolved', result['coverage_status'])
+            self.assertIn(planner.MIXED_REGISTRATION_UNRESOLVED+planner.CONSENT_TOOL_SOURCE,
+                          result['unresolved_coverage'])
+
+    def test_protected_native_floor_not_candidate_owned(self):
+        broken = copy.deepcopy(self.coverage)
+        broken['native_checks'] = [row for row in broken['native_checks']
+                                   if row['id'] != 'native/podman/coreless-lifecycle']
+        self.assertFalse(self.check(coverage=broken))
+        broken = copy.deepcopy(self.coverage)
+        broken['gates'] = [row for row in broken['gates']
+                           if row['id'] != 'atomic/static/mcp']
+        self.assertFalse(self.check(coverage=broken))
 
 
 class AppListCLIScopeTests(unittest.TestCase):
@@ -5812,6 +5956,110 @@ class DenyOnlyCLIInventoryTests(unittest.TestCase):
         self.assertFalse(planner.trusted_workstation_exclusion_delta(value, {path: 'added'}, ROOT))
         self.assertFalse(planner.trusted_workstation_exclusion_delta({**value, 'broad_required': True},
                                                                     {path: 'modified'}, ROOT))
+
+
+class TrustedFamilyReplayTests(unittest.TestCase):
+    """Card 0429-069: read-only local plan & selector replay.
+
+    Replays the exact changed inventories of PR #2237 (card 0429-056) and
+    PR #2247 (card 0429-066) through the trusted planner and the native
+    selector. The replay is fully local and read-only with respect to the
+    real worktree: a synthetic fixture repository carries real commits and
+    real SHAs, and the fixture repository is a complete local repository
+    (no promisor, no lazy fetch, no network). GIT_NO_LAZY_FETCH=1 is set
+    only around the local test invocation, never exported globally and
+    never written into any Git configuration.
+    """
+
+    def _fixture_repo(self, root, head_paths):
+        """Create a fixture repo: base commit with all files, head commit modifies them."""
+        base_files = {
+            'cmd/baha/runtime_credential_rotation.go': 'package baha\n',
+            'cmd/baha/runtime_openbao_readiness_test.go': 'package baha\n',
+            'internal/serviceaccess/http_gateway.go': 'package serviceaccess\n',
+            'internal/serviceaccess/http_gateway_test.go': 'package serviceaccess\n',
+            'scripts/pr-gate-coverage.json': '{}\n',
+            'scripts/pr-native-source-minima.json': '{}\n',
+        }
+        for path, content in base_files.items():
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        git = ['git', '-C', str(root)]
+        subprocess.run(git + ['init', '-q'], check=True, capture_output=True)
+        subprocess.run(git + ['add', '-A'], check=True, capture_output=True)
+        subprocess.run(git + ['-c', 'user.email=fixture@example.invalid',
+                              '-c', 'user.name=fixture', 'commit', '-qm', 'base'],
+                       check=True, capture_output=True)
+        base_sha = subprocess.check_output(git + ['rev-parse', 'HEAD'],
+                                           text=True).strip()
+        for path in head_paths:
+            (root / path).write_text((root / path).read_text() + '\n// fixture replay\n')
+        subprocess.run(git + ['add', '-A'], check=True, capture_output=True)
+        subprocess.run(git + ['-c', 'user.email=fixture@example.invalid',
+                              '-c', 'user.name=fixture', 'commit', '-qm', 'head'],
+                       check=True, capture_output=True)
+        head_sha = subprocess.check_output(git + ['rev-parse', 'HEAD'],
+                                           text=True).strip()
+        return base_sha, head_sha
+
+    def _replay(self, root, head_paths):
+        base_sha, head_sha = self._fixture_repo(root, head_paths)
+        changes = [{'path': path, 'status': 'modified'} for path in head_paths]
+        plan_diff = {'target_base_sha': base_sha, 'head_sha': head_sha,
+                     'merge_base_sha': base_sha, 'integration_sha': head_sha,
+                     'broad_required': False, 'reasons': [], 'changes': changes}
+        catalog = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        result = planner.plan(plan_diff, REQ_CURRENT, MAP, repository=str(root))
+        native = native_planner.plan_native_impact(
+            head_paths, catalog, REQ_CURRENT,
+            trusted_runtime_gates=set(result['selected_gates']))
+        return result, native
+
+    def test_pr_2237_credential_rotation_plan_and_selector_replay(self):
+        """Card 0429-069: exact #2237 (056) replay through planner + selector.
+
+        The credential-rotation source inherits exactly both atomic
+        control-plane-recovery gates; the native selector reconciles them
+        against the trusted plan artifact and keeps the (empty) native matrix,
+        because no native check owns the recovery seam.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            result, native = self._replay(
+                Path(tmp), ['cmd/baha/runtime_credential_rotation.go',
+                            'cmd/baha/runtime_openbao_readiness_test.go',
+                            'scripts/pr-gate-coverage.json'])
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/control-plane-recovery',
+                          'atomic/podman/control-plane-recovery'],
+                         result['selected_gates'])
+        self.assertEqual([], result['trusted_package_fallback_sources'])
+        self.assertEqual({'include': []}, native)
+
+    def test_pr_2247_http_gateway_plan_and_selector_replay(self):
+        """Card 0429-069: exact #2247 (066) replay through planner + selector.
+
+        The HTTP gateway source inherits all four reviewed pairs: the trusted
+        plan selects all six atomic gates (both data-capabilities, both
+        observability and both loki-runtime gates), and the native selector
+        reconciles them and keeps both data-capabilities checks.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            result, native = self._replay(
+                Path(tmp), ['internal/serviceaccess/http_gateway.go',
+                            'internal/serviceaccess/http_gateway_test.go',
+                            'scripts/pr-gate-coverage.json',
+                            'scripts/pr-native-source-minima.json'])
+        self.assertEqual('resolved', result['coverage_status'])
+        self.assertEqual(['atomic/docker/data-capabilities', 'atomic/docker/loki-runtime',
+                          'atomic/docker/observability', 'atomic/podman/data-capabilities',
+                          'atomic/podman/loki-runtime', 'atomic/podman/observability'],
+                         result['selected_gates'])
+        self.assertEqual([], result['trusted_package_fallback_sources'])
+        self.assertEqual({'include': [
+            {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
+            {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
+        ]}, native)
 
 
 if __name__ == '__main__':

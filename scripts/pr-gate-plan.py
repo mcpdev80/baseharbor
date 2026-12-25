@@ -872,9 +872,13 @@ RECEIPT_CONTROL_PLANE_WORKFLOWS = frozenset({'.github/workflows/receipt-post-run
 CI_CHECKS = [
     # card 0428-253: test_pr_ci_fallback.py carries the deleted-source
     # advisory regressions; it runs with this check AND in ci-executor-tests.
+    # card 0429-069: test_pr_native_gate_plan.py carries the trusted-family
+    # reconciliation regressions for pr-native-gate-plan.py; an unregistered
+    # suite silently never runs (job 14144947258 precedent).
     {'id': 'pr-planner-tests', 'owner': 'scripts/test_pr_gate_plan.py',
      'command': ('python3 -m unittest scripts/test_pr_gate_plan.py '
                  'scripts/test_pr_gate_coverage.py '
+                 'scripts/test_pr_native_gate_plan.py '
                  'scripts/test_pr_ci_fallback.py '
                  'scripts/test_pre_release_runtime_reuse.py')},
     {'id': 'ci-policy', 'owner': 'scripts/ci-workflow-policy.sh',
@@ -2358,6 +2362,135 @@ def local_stdio_startup_only(diff, changed_statuses, repository):
     return outside[0] == outside[1]
 
 
+# Only the trusted semantic consent-propagation seam, never a general
+# registration-source exemption or a card-specific patch digest.
+CONSENT_SCHEMA_SOURCE = 'cmd/baha/mcp.go'
+CONSENT_TOOL_SOURCE = 'cmd/baha/mcp_tools.go'
+CONSENT_FIELDS = {
+    'machineUpdateInput': 'update',
+    'machineApplicationInput': 'repair',
+}
+CONSENT_FIELD = (b'ConfirmCandidate string '
+                 b'`json:"confirm_candidate,omitempty" '
+                 b'jsonschema:"operator-confirmed exact repository candidate content digest"`')
+FORWARD = (b'\t\tif digest := strings.TrimSpace(input.ConfirmCandidate); digest != "" {\n'
+           b'\t\t\tctx = withCandidateConsentDigest(ctx, digest)\n'
+           b'\t\t}\n')
+
+
+def _normalized_consent_schema(source):
+    """Normalize only gofmt field alignment inside known typed input blocks."""
+    fields_by_schema = {}
+    for schema in CONSENT_FIELDS:
+        pattern = (rb'(?m)^type ' + schema.encode() + rb' struct \{\n([^}]*?)^\}\n')
+        found = list(re.finditer(pattern, source))
+        if len(found) != 1:
+            return None, {}
+        match = found[0]
+        fields = []
+        for line in match.group(1).splitlines():
+            field = re.fullmatch(
+                rb'\t([A-Za-z][A-Za-z0-9_]*)[ \t]+([A-Za-z][A-Za-z0-9_]*)[ \t]+(`[^`\r\n]*`)', line)
+            if field is None:
+                return None, {}
+            fields.append(b' '.join(field.groups()))
+        fields_by_schema[schema] = fields
+        # The exact consent field may be appended, never replace/reorder any
+        # prior field, and never appear twice. Match the tool forwarding below.
+        count = fields.count(CONSENT_FIELD)
+        if count > 1 or (count == 1 and fields[-1] != CONSENT_FIELD):
+            return None, {}
+        canonical = (b'type ' + schema.encode() + b' struct {\n'
+                     + b'\n'.join(fields[:-1] if count else fields) + b'\n}\n')
+        source = source[:match.start()] + canonical + source[match.end():]
+    return source, fields_by_schema
+
+
+def _consent_forwarding_only(old, new, added):
+    transformed = new
+    for schema in sorted(added):
+        tool = CONSENT_FIELDS[schema]
+        # Require the exact existing handler header and target binding. A
+        # changed description, authority flag, guard, resolver or application
+        # call is NOT an eligible adapter delta.
+        pattern = (rb'(?m)^\tmcp\.AddTool\(server, machineMCPTool\("' + tool.encode()
+                   + rb'", "[^"\n]*", (?:true|false)\), func\(ctx context\.Context, '
+                     rb'req \*mcp\.CallToolRequest, input ' + schema.encode()
+                   + rb'\) \(\*mcp\.CallToolResult, any, error\) \{\n'
+                     rb'\t\tctx = withTargetOverride\(ctx, input\.Target\)\n')
+        before = list(re.finditer(pattern, old))
+        after = list(re.finditer(pattern, transformed))
+        if len(before) != 1 or len(after) != 1 or before[0].group() != after[0].group():
+            return False
+        end = after[0].end()
+        if transformed[end:end + len(FORWARD)] != FORWARD:
+            return False
+        transformed = transformed[:end] + transformed[end + len(FORWARD):]
+    return transformed == old
+
+
+def _consent_adapter_blobs_only(old_schema, new_schema, old_tools, new_tools):
+    old_normal, old_fields = _normalized_consent_schema(old_schema)
+    new_normal, new_fields = _normalized_consent_schema(new_schema)
+    if old_normal is None or old_normal != new_normal:
+        return False
+    added = set()
+    for schema in CONSENT_FIELDS:
+        before, after = old_fields[schema], new_fields[schema]
+        if before == after:
+            continue
+        if CONSENT_FIELD in before or after != before + [CONSENT_FIELD]:
+            return False
+        added.add(schema)
+    return bool(added) and _consent_forwarding_only(old_tools, new_tools, added)
+
+
+CONSENT_ADAPTER_FIXTURE = 'cmd/baha/app_mcp_lifecycle_acceptance_test.go'
+CONSENT_ADAPTER_GATE_FLOOR = {
+    'atomic/static/mcp',
+    'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+    'integration/docker/coreless-lifecycle', 'integration/podman/coreless-lifecycle',
+}
+CONSENT_ADAPTER_NATIVE_FLOOR = {
+    'native/docker/data-capabilities', 'native/podman/data-capabilities',
+    'native/docker/coreless-lifecycle', 'native/podman/coreless-lifecycle',
+}
+
+
+def candidate_consent_adapter_only(diff, changed_statuses, repository, trusted_coverage):
+    """Recognize only typed forwarding to an unchanged protected consent seam.
+
+    This is not a general mixed-file allowlist: exact base/integration blob
+    comparison rejects every additional token except formatter alignment in
+    the two known structs and the fixed caller-supplied forwarding statement.
+    The existing full native fixture must also change under its protected
+    route. Any other unresolved product source remains independently gated.
+    """
+    sources = (CONSENT_SCHEMA_SOURCE, CONSENT_TOOL_SOURCE)
+    paths = (*sources, CONSENT_ADAPTER_FIXTURE)
+    revisions = [diff.get(key) for key in ('target_base_sha', 'integration_sha')]
+    if (diff.get('broad_required') is not False
+            or any(changed_statuses.get(path) != 'modified' for path in paths)
+            or changed_statuses.get('cmd/baha/app_candidate_consent.go') is not None
+            or any(not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                   for sha in revisions)):
+        return False
+    validator = _coverage_module()
+    gates, unowned = validator.resolve_covered_gates(list(paths), trusted_coverage)
+    native = validator.resolve_native_checks(list(paths), trusted_coverage)
+    if (unowned or not CONSENT_ADAPTER_GATE_FLOOR <= set(gates)
+            or not CONSENT_ADAPTER_NATIVE_FLOOR <= set(native)):
+        return False
+    try:
+        blobs = [subprocess.check_output(
+            ['git', '-C', str(repository), 'show', f'{sha}:{path}'],
+            stderr=subprocess.DEVNULL, timeout=20)
+            for path in (*sources, 'cmd/baha/app_candidate_consent.go') for sha in revisions]
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return blobs[4] == blobs[5] and _consent_adapter_blobs_only(*blobs[:4])
+
+
 APP_LIST_CLI_SOURCE = 'cmd/baha/app_commands.go'
 APP_LIST_CLI_GATES = {
     'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
@@ -3384,6 +3517,22 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     'Exact remote attachment patch requires the public contract and both native onboarding checks.')
             base_target = diff.get('target_base_sha')
             base_coverage = _base_catalog_document(base_target, repository) if isinstance(base_target, str) else {}
+            if (context_repository == 'mcpdev80/baseharbor'
+                    and supported_pr_target_branch(context_target_branch)
+                    and candidate_consent_adapter_only(diff, changed_statuses,
+                                                       repository, base_coverage)
+                    and CONSENT_ADAPTER_GATE_FLOOR <= set(covered)
+                    and CONSENT_ADAPTER_NATIVE_FLOOR <= set(
+                        _coverage_module().resolve_native_checks(catalog_paths, coverage))):
+                legacy_path_reasons.update(MIXED_REGISTRATION_UNRESOLVED + path
+                                           for path in (CONSENT_SCHEMA_SOURCE, CONSENT_TOOL_SOURCE))
+                checks = {row['id'] for row in result['required_validation_checks']}
+                result['required_validation_checks'].extend(
+                    check for check in CODE_CHECKS + CLI_CHECKS + CLI_PACKAGE_CHECKS
+                    if check['id'] not in checks)
+                result['reasons'].append(
+                    'Exact typed candidate-consent adapter retains MCP and both trusted runtime checks; '
+                    'independent lifecycle qualification remains mandatory.')
             if (context_repository == 'mcpdev80/baseharbor'
                     and supported_pr_target_branch(context_target_branch)
                     and APP_LIST_CLI_GATES <= set(covered)
