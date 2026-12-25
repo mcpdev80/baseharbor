@@ -193,6 +193,24 @@
       ]
     },
     {
+      "id": "source.scripts.pr.candidate.gate.checks",
+      "path": "scripts/pr-candidate-gate-checks.json",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.scripts.pr.gate.coverage",
+      "path": "scripts/pr-gate-coverage.json",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.hf01.docs.de.cli.core",
       "path": "docs/de/cli/core.md",
       "surfaces": [
@@ -493,6 +511,23 @@
     {
       "id": "source.cmd.baha.app.coreless.runtime.test.go",
       "path": "cmd/baha/app_coreless_runtime_test.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "id": "source.cmd.baha.app.secrets.selective.runtime.test.go",
+      "path": "cmd/baha/app_secrets_selective_runtime_test.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd.baha.repository.up.go",
+      "path": "cmd/baha/repository_up.go",
       "surfaces": [
         "source.gate.integration.docker.coreless.lifecycle",
         "source.gate.integration.podman.coreless.lifecycle"
@@ -2306,6 +2341,15 @@
     {
       "id": "source.cmd.baha.unified.cli",
       "path": "cmd/baha/unified_cli.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.workflow.ci",
+      "path": ".github/workflows/ci.yml",
       "surfaces": [
         "source.gate.integration.docker.coreless.lifecycle",
         "source.gate.integration.podman.coreless.lifecycle"
