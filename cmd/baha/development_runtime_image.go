@@ -46,9 +46,44 @@ func (r candidateRuntimeReceipt) valid() bool {
 	return fullRuntimeCommit.MatchString(r.SourceSHA) &&
 		regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(r.BinarySHA256) &&
 		candidateRuntimeImage.MatchString(r.ImageRef) &&
-		regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(r.ImageID) &&
+		candidateImageID.MatchString(r.ImageID) &&
 		(r.Runtime == "docker" || r.Runtime == "podman") &&
 		r.Context != ""
+}
+
+// candidateImageID accepts the OCI image digest with or without its sha256:
+// prefix. Docker reports the prefixed digest; Podman reports the bare hex
+// digest. Both name the same image identity, so the receipt binds either form
+// and every comparison normalizes the prefix away.
+var candidateImageID = regexp.MustCompile(`^(?:sha256:)?[0-9a-f]{64}$`)
+
+func normalizeCandidateImageID(value string) string {
+	return strings.TrimPrefix(strings.TrimSpace(value), "sha256:")
+}
+
+// candidateRuntimeSelectedContext derives the context the selected engine
+// actually serves, so a receipt produced for a different engine or endpoint
+// fails closed instead of naming an image of another daemon. A Docker
+// provider carries its verified engine observation; Podman has no engine
+// object, so its trusted context is the same derivation the native gate
+// producer uses: an explicit DOCKER_HOST, an explicit test context, or the
+// local sentinel. Without a derivable context the receipt cannot be verified.
+func candidateRuntimeSelectedContext(provider bhruntime.RuntimeProvider, runtime string) (string, bool) {
+	if engine := bhruntime.DockerEngineForProvider(provider); engine != nil {
+		if endpoint := strings.TrimSpace(engine.Endpoint); endpoint != "" {
+			return endpoint, true
+		}
+	}
+	if runtime == "podman" {
+		if endpoint := strings.TrimSpace(os.Getenv("DOCKER_HOST")); endpoint != "" {
+			return endpoint, true
+		}
+		if context := strings.TrimSpace(os.Getenv("BASEHARBOR_TEST_RUNTIME_CONTEXT")); context != "" {
+			return context, true
+		}
+		return "podman-local", true
+	}
+	return "", false
 }
 
 func loadCandidateRuntimeReceipt() (candidateRuntimeReceipt, error) {
@@ -85,13 +120,17 @@ func verifyCandidateRuntimeReceipt(ctx context.Context, provider bhruntime.Runti
 	if !ok || bhruntime.ProviderKind(receipt.Runtime) != native.Kind() {
 		return errors.New("candidate runtime receipt does not match the selected runtime")
 	}
+	selectedContext, derivable := candidateRuntimeSelectedContext(provider, receipt.Runtime)
+	if !derivable || selectedContext != strings.TrimSpace(receipt.Context) {
+		return errors.New("candidate runtime receipt context does not match the selected engine")
+	}
 	args := []string{"image", "inspect", "--format", "{{.Id}} {{index .Config.Labels \"org.opencontainers.image.revision\"}}", image}
 	output, err := native.DirectOutput(ctx, args...)
 	if err != nil {
 		return fmt.Errorf("inspect candidate runtime image: %w", err)
 	}
 	fields := strings.Fields(output)
-	if len(fields) != 2 || fields[0] != receipt.ImageID || fields[1] != receipt.SourceSHA {
+	if len(fields) != 2 || normalizeCandidateImageID(fields[0]) != normalizeCandidateImageID(receipt.ImageID) || fields[1] != receipt.SourceSHA {
 		return errors.New("candidate runtime image identity does not match its receipt")
 	}
 	binaryOutput, err := native.DirectOutput(ctx, "run", "--rm", "--pull=never", "--network", "none",
@@ -114,8 +153,14 @@ func ensureMatchingDevelopmentRuntimeImage(ctx context.Context, provider bhrunti
 	requested := strings.TrimSpace(os.Getenv("BASEHARBOR_RUNTIME_IMAGE"))
 	defaultImage := defaultRuntimeImage(version)
 	stamp := stampedRuntimeDevelopment.FindStringSubmatch(strings.TrimSpace(version))
-	if requested != "" && requested != defaultImage &&
-		!managedDevelopmentImage.MatchString(requested) && !candidateRuntimeImage.MatchString(requested) {
+	if requested != "" && candidateRuntimeImage.MatchString(requested) {
+		// An exact CI candidate image is an explicit, receipt-bound selection.
+		// Preserve it: never rebuild a different development image over it.
+		// The pull path verifies the trusted candidate receipt against the
+		// selected engine instead of any registry lookup.
+		return false, nil
+	}
+	if requested != "" && requested != defaultImage && !managedDevelopmentImage.MatchString(requested) {
 		return false, nil
 	}
 	if defaultImage == "" {

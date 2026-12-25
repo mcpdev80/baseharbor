@@ -16,12 +16,23 @@ import (
 // caller performs; the negative cells assert this record stays NULL.
 type callerRecordingCompose struct {
 	bhruntime.RuntimeProvider
-	pulled       []string
-	inspected    []string
-	imageID      string
-	revision     string
-	binarySHA256 string
-	runtime      bhruntime.ProviderKind
+	pulled         []string
+	inspected      []string
+	imageID        string
+	revision       string
+	binarySHA256   string
+	runtime        bhruntime.ProviderKind
+	engineEndpoint string
+}
+
+// DockerEngine binds the verified engine observation the way the Docker
+// provider does, so the candidate receipt context check compares against the
+// exact selected endpoint instead of an ambient value.
+func (c *callerRecordingCompose) DockerEngine() *bhruntime.DockerEngineObservation {
+	if c.engineEndpoint == "" {
+		return nil
+	}
+	return &bhruntime.DockerEngineObservation{Endpoint: c.engineEndpoint, Verified: true}
 }
 
 func (c *callerRecordingCompose) Kind() bhruntime.ProviderKind {
@@ -207,20 +218,129 @@ func TestUnavailableResolveWithoutOptInFailsClosed(t *testing.T) {
 
 func TestCandidateRuntimeImageUsesVerifiedLocalReceiptWithoutPull(t *testing.T) {
 	image := "localhost/baseharbor-runtime:ci-native-docker-" + strings.Repeat("a", 40)
-	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), "sha256:"+strings.Repeat("c", 64), "docker")
+	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), "sha256:"+strings.Repeat("c", 64), "docker", "unix:///candidate.sock")
 	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
 	t.Setenv(candidateRuntimeReceiptEnv, receipt)
 	installFailingNativeResolve(t, "registry is unavailable")
 
-	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("c", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("b", 64)}
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("c", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("b", 64), engineEndpoint: "unix:///candidate.sock"}
 	if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err != nil {
 		t.Fatalf("verified candidate receipt must avoid registry pull: %v", err)
 	}
 	if len(compose.pulled) != 0 {
 		t.Fatalf("verified candidate must not pull localhost registry: %v", compose.pulled)
 	}
-	if len(compose.inspected) == 0 {
+	// Exactly the two receipt bindings run: the image identity inspect and the
+	// binary hash check, both against the exact engine image.
+	if len(compose.inspected) != 2 || !strings.Contains(compose.inspected[0], image) || !strings.HasPrefix(compose.inspected[1], "run ") {
 		t.Fatalf("candidate receipt did not inspect exact engine image: %v", compose.inspected)
+	}
+}
+
+// TestCandidateRuntimeReceiptAcceptsPodmanImageIDWithoutPrefix proves the
+// receipt contract accepts the bare hex digest Podman reports (no sha256:
+// prefix), both in the receipt itself and in the engine answer, and that the
+// prefix stays optional rather than mandatory.
+func TestCandidateRuntimeReceiptAcceptsPodmanImageIDWithoutPrefix(t *testing.T) {
+	image := "localhost/baseharbor-runtime:ci-native-podman-" + strings.Repeat("a", 40)
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
+	t.Setenv("DOCKER_HOST", "unix:///candidate.sock")
+	installFailingNativeResolve(t, "registry is unavailable")
+
+	t.Run("bare receipt and engine id", func(t *testing.T) {
+		receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), strings.Repeat("c", 64), "podman", "unix:///candidate.sock")
+		t.Setenv(candidateRuntimeReceiptEnv, receipt)
+		compose := &callerRecordingCompose{imageID: strings.Repeat("c", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("b", 64), runtime: bhruntime.ProviderPodman}
+		if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err != nil {
+			t.Fatalf("podman receipt without sha256 prefix must verify: %v", err)
+		}
+		if len(compose.pulled) != 0 {
+			t.Fatalf("verified podman candidate must not pull: %v", compose.pulled)
+		}
+	})
+	t.Run("prefixed engine id against bare receipt", func(t *testing.T) {
+		receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), strings.Repeat("c", 64), "podman", "unix:///candidate.sock")
+		t.Setenv(candidateRuntimeReceiptEnv, receipt)
+		compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("c", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("b", 64), runtime: bhruntime.ProviderPodman}
+		if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err != nil {
+			t.Fatalf("normalized image id comparison must accept both digest forms: %v", err)
+		}
+	})
+	t.Run("malformed ids stay invalid", func(t *testing.T) {
+		for _, imageID := range []string{
+			strings.Repeat("c", 63),                    // too short
+			strings.Repeat("c", 65),                    // too long
+			"sha256:" + strings.Repeat("c", 63),        // prefixed but truncated
+			strings.Repeat("z", 64),                    // not hex
+			"sha256:sha256:" + strings.Repeat("c", 64), // doubled prefix
+			"", // empty
+		} {
+			receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), imageID, "podman", "unix:///candidate.sock")
+			t.Setenv(candidateRuntimeReceiptEnv, receipt)
+			if _, err := loadCandidateRuntimeReceipt(); err == nil || !strings.Contains(err.Error(), "candidate runtime receipt is invalid") {
+				t.Fatalf("image id %q must be rejected by the receipt contract, got %v", imageID, err)
+			}
+		}
+	})
+}
+
+// TestCandidateRuntimeReceiptRejectsOtherContext proves a receipt produced for
+// a different engine context fails closed before any image inspection and
+// without pulling: the selected Docker endpoint and the Podman context
+// derivation each reject a foreign receipt context.
+func TestCandidateRuntimeReceiptRejectsOtherContext(t *testing.T) {
+	image := "localhost/baseharbor-runtime:ci-native-docker-" + strings.Repeat("a", 40)
+	installFailingNativeResolve(t, "registry is unavailable")
+
+	t.Run("foreign docker endpoint", func(t *testing.T) {
+		receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), "sha256:"+strings.Repeat("c", 64), "docker", "unix:///other.sock")
+		t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
+		t.Setenv(candidateRuntimeReceiptEnv, receipt)
+		compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("c", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("b", 64), engineEndpoint: "unix:///candidate.sock"}
+		err := pullResolvedRuntimeImage(context.Background(), compose, image, "")
+		if err == nil || !strings.Contains(err.Error(), "context does not match the selected engine") {
+			t.Fatalf("foreign docker context must fail closed, got %v", err)
+		}
+		if len(compose.pulled) != 0 || len(compose.inspected) != 0 {
+			t.Fatalf("foreign context must fail before pull/inspection: pulls=%v inspected=%v", compose.pulled, compose.inspected)
+		}
+	})
+
+	t.Run("foreign podman context", func(t *testing.T) {
+		podmanImage := "localhost/baseharbor-runtime:ci-native-podman-" + strings.Repeat("a", 40)
+		receipt := writeCandidateRuntimeReceipt(t, podmanImage, strings.Repeat("a", 40), strings.Repeat("b", 64), strings.Repeat("c", 64), "podman", "unix:///elsewhere.sock")
+		t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
+		t.Setenv(candidateRuntimeReceiptEnv, receipt)
+		t.Setenv("DOCKER_HOST", "")
+		t.Setenv("BASEHARBOR_TEST_RUNTIME_CONTEXT", "")
+		compose := &callerRecordingCompose{imageID: strings.Repeat("c", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("b", 64), runtime: bhruntime.ProviderPodman}
+		err := pullResolvedRuntimeImage(context.Background(), compose, podmanImage, "")
+		if err == nil || !strings.Contains(err.Error(), "context does not match the selected engine") {
+			t.Fatalf("foreign podman context must fail closed, got %v", err)
+		}
+		if len(compose.pulled) != 0 || len(compose.inspected) != 0 {
+			t.Fatalf("foreign context must fail before pull/inspection: pulls=%v inspected=%v", compose.pulled, compose.inspected)
+		}
+	})
+}
+
+// TestCandidateRuntimeReceiptRejectsBinaryHashMismatch proves the receipt
+// binary hash is verified against the exact image content: a mismatched
+// binary fails closed without pulling.
+func TestCandidateRuntimeReceiptRejectsBinaryHashMismatch(t *testing.T) {
+	image := "localhost/baseharbor-runtime:docker-" + strings.Repeat("a", 40)
+	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), "sha256:"+strings.Repeat("c", 64), "docker", "unix:///candidate.sock")
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
+	t.Setenv(candidateRuntimeReceiptEnv, receipt)
+	installFailingNativeResolve(t, "registry is unavailable")
+
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("c", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("0", 64), engineEndpoint: "unix:///candidate.sock"}
+	err := pullResolvedRuntimeImage(context.Background(), compose, image, "")
+	if err == nil || !strings.Contains(err.Error(), "binary does not match its receipt") {
+		t.Fatalf("mismatched candidate binary must fail closed, got %v", err)
+	}
+	if len(compose.pulled) != 0 {
+		t.Fatalf("mismatched binary must not pull: %v", compose.pulled)
 	}
 }
 
@@ -242,9 +362,10 @@ func TestCandidateRuntimeImageWithoutReceiptFailsClosedWithoutPull(t *testing.T)
 
 func TestCandidateRuntimeImageWithMismatchedReceiptDoesNotPull(t *testing.T) {
 	image := "localhost/baseharbor-runtime:mcp-" + strings.Repeat("f", 40)
-	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), "sha256:"+strings.Repeat("c", 64), "podman")
+	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), "sha256:"+strings.Repeat("c", 64), "podman", "unix:///candidate.sock")
 	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
 	t.Setenv(candidateRuntimeReceiptEnv, receipt)
+	t.Setenv("DOCKER_HOST", "unix:///candidate.sock")
 	installFailingNativeResolve(t, "registry is unavailable")
 
 	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("9", 64), revision: strings.Repeat("f", 40), binarySHA256: strings.Repeat("b", 64), runtime: bhruntime.ProviderPodman}
@@ -258,12 +379,12 @@ func TestCandidateRuntimeImageWithMismatchedReceiptDoesNotPull(t *testing.T) {
 
 func TestCandidateRuntimeImageWithWrongSourceReceiptDoesNotPull(t *testing.T) {
 	image := "localhost/baseharbor-runtime:docker-" + strings.Repeat("a", 40)
-	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("b", 40), strings.Repeat("c", 64), "sha256:"+strings.Repeat("d", 64), "docker")
+	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("b", 40), strings.Repeat("c", 64), "sha256:"+strings.Repeat("d", 64), "docker", "unix:///candidate.sock")
 	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
 	t.Setenv(candidateRuntimeReceiptEnv, receipt)
 	installFailingNativeResolve(t, "registry is unavailable")
 
-	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("d", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("c", 64)}
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("d", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("c", 64), engineEndpoint: "unix:///candidate.sock"}
 	if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err == nil || !strings.Contains(err.Error(), "image identity does not match") {
 		t.Fatalf("wrong receipt source must fail closed on image identity, got %v", err)
 	}
@@ -287,7 +408,7 @@ func TestCandidateRuntimeImageDoesNotUseLegacyOptInWithoutReceipt(t *testing.T) 
 	}
 }
 
-func writeCandidateRuntimeReceipt(t *testing.T, image, source, binary, imageID, runtime string) string {
+func writeCandidateRuntimeReceipt(t *testing.T, image, source, binary, imageID, runtime, context string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "candidate-runtime-receipt.json")
 	content := `{
@@ -296,7 +417,7 @@ func writeCandidateRuntimeReceipt(t *testing.T, image, source, binary, imageID, 
   "image_ref": "` + image + `",
   "image_id": "` + imageID + `",
   "runtime": "` + runtime + `",
-  "context": "unix:///candidate.sock"
+  "context": "` + context + `"
 }
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
