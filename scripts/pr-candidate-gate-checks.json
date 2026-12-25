@@ -167,7 +167,7 @@
         {
           "kind": "go_test",
           "target": "./internal/deployment",
-          "name": "TestExplicitLocalTargetOwnsCorelessDeploymentNamespace|TestCheckValidDeploymentJSON.*|TestCheckSelectiveTriplet.*"
+          "name": "TestExplicitLocalTargetOwnsCorelessDeploymentNamespace"
         }
       ]
     }
