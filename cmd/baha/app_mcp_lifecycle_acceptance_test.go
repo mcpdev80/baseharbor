@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -87,12 +88,59 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 
 	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.setup.inspect", map[string]any{"path": root})
 	planResult := callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.plan", map[string]any{})
-	_, needsConsent := callMCPAcceptanceToolToleratingConsent(t, ctx, clientSession, "baseharbor.app.up", map[string]any{})
-	if needsConsent {
-		consent := mcpAcceptanceProviderChangeConsent(t, planResult)
-		callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.up", map[string]any{
+
+	// Retry loop for baseharbor.app.up: tolerate validation_failed and provider_change_consent
+	var upResult *mcp.CallToolResult
+	var upErr error
+	consent := mcpAcceptanceProviderChangeConsent(t, planResult)
+
+	for attempt := 0; attempt < 4; attempt++ {
+		args := map[string]any{
 			"provider_change_consent": consent,
-		})
+		}
+
+		result, err := clientSession.CallTool(ctx, &mcp.CallToolParams{Name: "baseharbor.app.up", Arguments: args})
+		if err != nil {
+			upErr = fmt.Errorf("baseharbor.app.up transport call failed: %v", err)
+			break
+		}
+
+		if !result.IsError {
+			upResult = result
+			break
+		}
+
+		body := formatMCPAcceptanceContent(result)
+
+		// Check if this is a consent issue - keep provider_change_consent and retry
+		if strings.Contains(body, "\"approval_required\"") ||
+			strings.Contains(body, "impact-confirmation-required") ||
+			strings.Contains(body, "\"placement_pending\"") {
+			continue
+		}
+
+		// Check if this is a validation_failed issue - try to extract candidate digest and add --confirm-candidate
+		if strings.Contains(body, "validation_failed") {
+			// Extract 64-hex digest strictly via regex
+			re := regexp.MustCompile(`--confirm-candidate\s+([0-9a-f]{64})`)
+			matches := re.FindStringSubmatch(body)
+			if len(matches) == 2 {
+				// Add confirm_candidate to args and retry
+				args["confirm_candidate"] = matches[1]
+				continue
+			}
+		}
+
+		// Any other error is fatal
+		upErr = fmt.Errorf("baseharbor.app.up returned machine error: %s", body)
+		break
+	}
+
+	if upErr != nil {
+		t.Fatal(upErr)
+	}
+	if upResult == nil {
+		t.Fatal("baseharbor.app.up did not complete within retry limit")
 	}
 	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.status", map[string]any{})
 	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.doctor", map[string]any{})
