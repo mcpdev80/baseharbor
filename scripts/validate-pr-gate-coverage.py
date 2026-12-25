@@ -135,6 +135,21 @@ _TRUSTED_NATIVE_FAMILIES = (
       'atomic/docker/observability', 'atomic/podman/observability',
       'atomic/docker/loki-runtime', 'atomic/podman/loki-runtime'),
      ('native/docker/data-capabilities', 'native/podman/data-capabilities')),
+    # Exact shared Compose project resource inventory controls lifecycle and
+    # cleanup ownership on both engines. Inherit the existing lifecycle,
+    # connectivity and data-capability routes for this production seam and
+    # its specific resource-type/platform splits, not arbitrary runtime code.
+    (re.compile(r"internal/runtime/compose_resources"
+                r"(?:_(?:inventory|containers|networks|volumes))?"
+                r"(?:_(?:linux|darwin|windows))?\.go"),
+     ("atomic/docker/lifecycle", "atomic/podman/lifecycle",
+      "atomic/docker/connectivity", "atomic/podman/connectivity",
+      "atomic/docker/data-capabilities", "atomic/podman/data-capabilities",
+      "native/docker/data-capabilities", "native/podman/data-capabilities"),
+     ("atomic/docker/lifecycle", "atomic/podman/lifecycle",
+      "atomic/docker/connectivity", "atomic/podman/connectivity",
+      "atomic/docker/data-capabilities", "atomic/podman/data-capabilities"),
+     ("native/docker/data-capabilities", "native/podman/data-capabilities")),
     # Application update and guarded doctor repair both cross repository
     # candidate consent, runtime reconciliation and durable recovery. Keep
     # their production lifecycle seams on both engines, including the native
@@ -162,6 +177,8 @@ _TRUSTED_NATIVE_FAMILIES = (
 # surface plus capability.* surfaces, so a prefix filter would silently inherit
 # zero surfaces for them and drop the loki-runtime route.
 _FAMILY_PROTECTED_SURFACES = {
+    "atomic/docker/connectivity": ("source.gate.atomic.docker.connectivity",),
+    "atomic/podman/connectivity": ("source.gate.atomic.podman.connectivity",),
     'atomic/docker/lifecycle': ('source.gate.atomic.docker.lifecycle',),
     'atomic/podman/lifecycle': ('source.gate.atomic.podman.lifecycle',),
     'atomic/docker/backup-restore': ('source.gate.atomic.docker.backup.restore',),
