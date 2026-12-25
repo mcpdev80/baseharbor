@@ -288,7 +288,31 @@ jobs:
               raise SystemExit('Runtime image binary must match the tested commit and Go test dev build identity.')
           PYTHON
           printf '%s\n' "$image" > "$out/image-ref.txt"
+          python3 - "$out/runtime-image-receipt.json" "$candidate_sha" "$image" <<'PYTHON'
+          import json, os, pathlib, re, sys
+          path = pathlib.Path(sys.argv[1])
+          source = sys.argv[2]
+          image = sys.argv[3]
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 'docker-runtime-checks'
+          binary = (out / 'binary.sha256').read_text().split()[0]
+          image_id = (out / 'image-id.txt').read_text().strip()
+          receipt = {
+              'source_sha': source,
+              'binary_sha256': binary,
+              'image_ref': image,
+              'image_id': image_id,
+              'runtime': 'docker',
+              'context': os.environ['DOCKER_HOST'],
+          }
+          if (re.fullmatch(r'[0-9a-f]{40}', source) is None
+                  or re.fullmatch(r'[0-9a-f]{64}', binary) is None
+                  or re.fullmatch(r'sha256:[0-9a-f]{64}', image_id) is None
+                  or not receipt['context']):
+              raise SystemExit('Candidate runtime receipt is incomplete')
+          path.write_text(json.dumps(receipt, indent=2) + '\n')
+          PYTHON
           printf 'BASEHARBOR_RUNTIME_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+          printf 'BASEHARBOR_CANDIDATE_RUNTIME_RECEIPT=%s\n' "$out/runtime-image-receipt.json" >> "$GITHUB_ENV"
 
       - name: Reset isolated rootless runtime state
         id: reset
