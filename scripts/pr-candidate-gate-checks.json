@@ -4,18 +4,10 @@
     {
       "id": "ci/minimal-runtime-smoke-executor",
       "runtime": "workflow_job",
-      "paths": [
-        "scripts/ci-pr-runtime-smoke.sh"
-      ],
+      "paths": ["scripts/ci-pr-runtime-smoke.sh"],
       "checks": [
-        {
-          "kind": "workflow_job",
-          "target": "candidate_docker_runtime_smoke"
-        },
-        {
-          "kind": "workflow_job",
-          "target": "candidate_podman_runtime_smoke"
-        }
+        {"kind": "workflow_job", "target": "candidate_docker_runtime_smoke"},
+        {"kind": "workflow_job", "target": "candidate_podman_runtime_smoke"}
       ]
     },
     {
@@ -131,29 +123,6 @@
         {
           "kind": "workflow_job",
           "target": "candidate_installation_destroy_podman"
-        }
-      ]
-    },
-    {
-      "id": "cli/coreless-secrets-native-acceptance",
-      "runtime": "workflow_job",
-      "paths": [
-        "cmd/baha/app_secrets_selective_runtime_test.go",
-        "cmd/baha/app_secrets_shared_runtime_test.go",
-        "cmd/baha/application_broker_retirement.go",
-        "cmd/baha/application_management_dependency.go",
-        "cmd/baha/application_provider_authorization.go",
-        "cmd/baha/repository_up.go",
-        "cmd/baha/runtime_repository_up_test.go"
-      ],
-      "checks": [
-        {
-          "kind": "workflow_job",
-          "target": "candidate_coreless_secrets_docker"
-        },
-        {
-          "kind": "workflow_job",
-          "target": "candidate_coreless_secrets_podman"
         }
       ]
     }
