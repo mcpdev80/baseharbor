@@ -283,16 +283,50 @@ func waitForControlPlanePostgresCredential(ctx context.Context, runtime bhruntim
 }
 
 func waitForOpenBaoUnsealAfterCredentialRotation(ctx context.Context, runtime bhruntime.RuntimeProvider, files bhruntime.Files, recoveryFile string) error {
+	// The rotation phase bounds a single member's unseal by its own 60s window.
+	// A caller context can shorten this further, so every attempt and every
+	// retry sleep honors whichever ends first.
 	deadline := time.Now().Add(60 * time.Second)
 	var last error
-	for time.Now().Before(deadline) {
-		probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+rotation:
+	for {
+		// Each unseal of the HA trio (Inspect + unsealAllMembersWithKey over the
+		// three OpenBao members) needs its own per-member budget that can exceed
+		// a single short probe window. A fixed probe window smaller than the real
+		// per-member cost fires context.DeadlineExceeded mid-unseal while the
+		// members are still rolling, and every retry then restarts the whole
+		// 3-member unseal against the same wall. Deriving the inner deadline from
+		// the still-unspent outer deadline lets one unseal span its real
+		// per-member cost while the total stays bounded by the outer deadline.
+		// context.WithDeadline bounds each attempt strictly by the actual
+		// remaining window and by ctx, whichever is earlier. There is
+		// deliberately no fixed minimum floor: the earlier 6s minimum let an
+		// attempt started with less than 6s remaining run past the outer
+		// deadline, and the unbounded retry sleep could outlive caller
+		// cancellation.
+		if remaining := time.Until(deadline); remaining <= 0 || ctx.Err() != nil {
+			break
+		}
+		probeCtx, cancel := context.WithDeadline(ctx, deadline)
 		last = platformopenbao.Unseal(probeCtx, runtime, files, recoveryFile)
 		cancel()
 		if last == nil {
 			return nil
 		}
-		time.Sleep(time.Second)
+		// Bound the retry sleep by ctx as well, so cancellation ends the loop
+		// promptly instead of sleeping through the caller deadline.
+		retry := time.NewTimer(time.Second)
+		select {
+		case <-retry.C:
+		case <-ctx.Done():
+			retry.Stop()
+			break rotation
+		}
+	}
+	if last == nil {
+		// Reachable only when the caller context was already exhausted before
+		// the first attempt; report that cause instead of wrapping a nil error.
+		last = ctx.Err()
 	}
 	return fmt.Errorf("OpenBao HA members did not become unsealed after rolling credential change: %w", last)
 }
