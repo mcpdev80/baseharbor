@@ -344,6 +344,39 @@ func TestApplicationScopeDestroyFailsClosedOnDocumentDeletionFailure(t *testing.
 		}
 	})
 
+	t.Run("deadline context during document deletion classifies as timed out and stops", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+
+		dir := t.TempDir()
+		files := bhruntime.Files{Env: filepath.Join(dir, "runtime.env")}
+		if err := writeAdminCredentials(AdminCredentialsPath(files), AdminCredentials{RoleID: "manager", SecretID: "manager-secret"}); err != nil {
+			t.Fatal(err)
+		}
+		// The executor blocks the first document deletion until the context
+		// deadline actually expires, so the classified seam observes a real
+		// context.DeadlineExceeded without relying on a scheduling race.
+		executor := &destroyFailureExecutor{
+			fakeExecutor:  fakeExecutor{initialized: true},
+			onDeleteBegin: func() { <-ctx.Done() },
+		}
+		identity := ApplicationIdentity{Name: "demo", Environment: "dev"}
+
+		err := DestroyApplicationScope(ctx, executor, files, identity)
+		if !errors.Is(err, ErrApplicationScopeOperationTimedOut) {
+			t.Fatalf("deadline destroy classified as %v, want timed out", err)
+		}
+		if errors.Is(err, ErrApplicationScopeOperationCanceled) || errors.Is(err, ErrApplicationScopeDeleteUnknownError) {
+			t.Fatal("deadline destroy must not classify as canceled or unknown")
+		}
+		if executor.deleteAttempts != 1 {
+			t.Fatalf("destroy executed %d delete attempts, want exactly 1", executor.deleteAttempts)
+		}
+		if executor.roleDeleteAttempts > 0 || executor.policyDeleteAttempts > 0 {
+			t.Fatal("destroy executed role or policy deletion after document deletion failure")
+		}
+	})
+
 	t.Run("unknown deletion failure stops destroy and fails closed", func(t *testing.T) {
 		ctx := context.Background()
 
