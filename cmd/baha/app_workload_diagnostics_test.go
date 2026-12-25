@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
@@ -200,5 +201,48 @@ func TestStartFailureAttachesRuntimeDiagnostic(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "<redacted>") {
 		t.Fatalf("start failure diagnostic lost redaction: %v", err)
+	}
+}
+
+// TestClassifiedFailureVerboseCLIKeepsDiagnosticAndMasksSecret pins the last
+// lossy hop of the card 0429-052 bug-hunt: a workload failure classified by
+// classifyOperationalFailure becomes a *machine.Error whose Error() renders
+// only the canonical message — the attached Cause (with the sanitized
+// pre-cleanup runtime diagnostic) appears solely through the CLI verbose
+// channel (formatCLIErrorVerbose). The test-fixture channel must therefore
+// render that channel too, and the withFailureDiagnostic secret masking must
+// survive all the way into the rendered verbose output. contract.go is
+// untouched: this only pins the existing rendering contract.
+func TestClassifiedFailureVerboseCLIKeepsDiagnosticAndMasksSecret(t *testing.T) {
+	const secret = "synthetic-cli-verbose-secret"
+	runtime := &workloadDiagnosticRecordingRuntime{
+		diagnostics: "Quadlet status:\npg-probe\tfalse\nPodman health pg-probe: {\"Status\":\"unhealthy\"}\npassword=" + secret + "\n",
+	}
+	execution := diagnosticExecution(t, runtime, secret)
+	cause := errors.New("application workload did not reach readiness within 2m0s")
+	classified := classifyOperationalFailure(execution.withFailureDiagnostic(context.Background(), cause, nil), "repository workload")
+	var typed *machine.Error
+	if !errors.As(classified, &typed) || typed == nil || typed.Cause == nil {
+		t.Fatalf("classified failure lost its cause: %v", classified)
+	}
+	if strings.Contains(classified.Error(), "runtime diagnostic:") {
+		t.Fatal("machine.Error.Error() must not render the cause outside the verbose channel")
+	}
+	verbose := &bytes.Buffer{}
+	formatCLIErrorVerbose(verbose, classified, true)
+	rendered := verbose.String()
+	if !strings.Contains(rendered, "Details") || !strings.Contains(rendered, "runtime diagnostic:") || !strings.Contains(rendered, "unhealthy") {
+		t.Fatalf("verbose CLI output lost the classified pre-cleanup diagnostic:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "<redacted>") {
+		t.Fatalf("verbose CLI output lost diagnostic redaction:\n%s", rendered)
+	}
+	if strings.Contains(rendered, secret) {
+		t.Fatal("verbose CLI output leaked an environment secret")
+	}
+	plain := &bytes.Buffer{}
+	formatCLIErrorVerbose(plain, classified, false)
+	if strings.Contains(plain.String(), "Details") || strings.Contains(plain.String(), "runtime diagnostic:") {
+		t.Fatalf("non-verbose CLI output must keep the canonical error shape:\n%s", plain.String())
 	}
 }

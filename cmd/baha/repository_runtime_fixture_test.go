@@ -38,13 +38,21 @@ func runRepositoryFixtureApply(ctx context.Context, args []string, out *bytes.Bu
 		// it refuses, so re-run once with that exact digest bound: the apply
 		// computes it from its own resolved source, so re-binding it is exact.
 		// No other caller is affected — a fixture that fails for another reason
-		// (no printed digest) returns the original err.
+		// (no printed digest) keeps the original err.
 		if digest := extractCandidateConfirmDigest(out.String()); digest != "" {
-			return runRepositoryFixtureApplyCall(ctx, args, func(callCtx context.Context) error {
+			err = runRepositoryFixtureApplyCall(ctx, args, func(callCtx context.Context) error {
 				out.Reset()
 				return runWithIOAsTestOperator(withCandidateConsentDigest(callCtx, digest), args, out, out)
 			})
 		}
+	}
+	if err != nil {
+		// A classified *machine.Error renders its Cause only through the CLI
+		// verbose channel (main.go formatCLIErrorVerbose), and Error() omits it.
+		// Render that channel into the captured output — honoring the fixture's
+		// own --verbose argument — so the test runner keeps the pre-cleanup
+		// workload diagnostic instead of losing it with the returned error.
+		formatCLIErrorVerbose(out, err, hasVerboseArgument(args))
 	}
 	return err
 }
