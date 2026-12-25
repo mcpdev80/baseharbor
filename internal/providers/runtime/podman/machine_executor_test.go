@@ -510,16 +510,28 @@ func TestMachineExecutorStartProjectModeWithMissingUnitFiles(t *testing.T) {
 	}
 
 	unitDir := "/home/machine-user/.config/containers/systemd"
+	// The production start path reads the project files through a map
+	// iteration whose order Go randomizes; the contract is that exactly the
+	// two absent project files are read, not in which order.
+	wantReads := map[string]bool{
+		"read dir=" + unitDir + " file=flow-app.container": true,
+		"read dir=" + unitDir + " file=flow-app.env":       true,
+	}
 	var reads []string
 	for _, call := range transport.calls {
 		if call.Op == "read" {
 			reads = append(reads, call.String())
 		}
 	}
-	if len(reads) != 2 ||
-		reads[0] != "read dir="+unitDir+" file=flow-app.container" ||
-		reads[1] != "read dir="+unitDir+" file=flow-app.env" {
-		t.Errorf("missing-file reads = %v, want the two absent project files", reads)
+	if len(reads) != len(wantReads) {
+		t.Errorf("missing-file reads = %v, want exactly the two absent project files", reads)
+	} else {
+		for _, read := range reads {
+			if !wantReads[read] {
+				t.Errorf("missing-file reads = %v, want the two absent project files", reads)
+				break
+			}
+		}
 	}
 	// The install completed through the seam: the staging directory was
 	// created and removed again, and systemd was reloaded.
