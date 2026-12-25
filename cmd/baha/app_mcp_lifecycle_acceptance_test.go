@@ -178,7 +178,7 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 	mustGitUpdateTest(t, upstream, "add", "README.md")
 	mustGitUpdateTest(t, upstream, "commit", "-m", "upstream update")
 	mustGitUpdateTest(t, upstream, "push", "origin", "main")
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.update", map[string]any{"no_backup": true})
+	callMCPAcceptanceToolWithCandidateRetry(t, ctx, clientSession, "baseharbor.app.update", map[string]any{"no_backup": true})
 
 	resolved, err := resolveApplication(ctx, application.DefaultStore(), nil, "MCP lifecycle acceptance drift")
 	if err != nil {
@@ -199,7 +199,7 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 	if !stopped {
 		t.Fatal("expected repository workload to be stopped to create repairable drift")
 	}
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.repair", map[string]any{})
+	callMCPAcceptanceToolWithCandidateRetry(t, ctx, clientSession, "baseharbor.app.repair", map[string]any{})
 	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.doctor", map[string]any{})
 
 	passwordPath := filepath.Join(root, "backup-password")
@@ -313,6 +313,43 @@ func callMCPAcceptanceTool(t *testing.T, ctx context.Context, session *mcp.Clien
 		t.Fatalf("%s returned machine error: %s", name, formatMCPAcceptanceContent(result))
 	}
 	return result
+}
+
+// callMCPAcceptanceToolWithCandidateRetry calls the tool, and if it returns
+// validation_failed with a --confirm-candidate digest, retries with that
+// confirm_candidate argument. This covers operations that require operator
+// consent for candidate submissions (app.update, app.repair).
+func callMCPAcceptanceToolWithCandidateRetry(t *testing.T, ctx context.Context, session *mcp.ClientSession, name string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s transport call failed: %v", name, err)
+	}
+	if !result.IsError {
+		return result
+	}
+	body := formatMCPAcceptanceContent(result)
+	if strings.Contains(body, "validation_failed") && strings.Contains(body, "--confirm-candidate") {
+		re := regexp.MustCompile(`--confirm-candidate\s+([0-9a-f]{64})`)
+		matches := re.FindStringSubmatch(body)
+		if len(matches) == 2 {
+			retryArgs := make(map[string]any, len(args)+1)
+			for k, v := range args {
+				retryArgs[k] = v
+			}
+			retryArgs["confirm_candidate"] = matches[1]
+			result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: retryArgs})
+			if err != nil {
+				t.Fatalf("%s retry transport call failed: %v", name, err)
+			}
+			if result.IsError {
+				t.Fatalf("%s retry returned machine error: %s", name, formatMCPAcceptanceContent(result))
+			}
+			return result
+		}
+	}
+	t.Fatalf("%s returned machine error: %s", name, body)
+	return nil
 }
 
 func formatMCPAcceptanceContent(result *mcp.CallToolResult) string {
