@@ -330,24 +330,6 @@
       "surfaces": [
         "installation.second-target-conflict"
       ]
-    },
-    {
-      "path": "internal/runtime/compose_resources.go",
-      "surfaces": [
-        "source.gate.atomic.docker.connectivity",
-        "source.gate.atomic.podman.connectivity",
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "path": "internal/runtime/compose_resources_inventory.go",
-      "surfaces": [
-        "source.gate.atomic.docker.connectivity",
-        "source.gate.atomic.podman.connectivity",
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
     }
   ]
 }
