@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/application"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
@@ -426,40 +428,46 @@ func writeCandidateRuntimeReceipt(t *testing.T, image, source, binary, imageID, 
 	return path
 }
 
-// TestCandidateRuntimeImageInBrokerCallsPullResolved verifies that the
-// broker initialization path always invokes pullResolvedRuntimeImage for
-// candidate runtime images, ensuring fail-closed verification without receipt.
+// TestCandidateRuntimeImageInBrokerCallsPullResolved drives the real broker
+// initialization entry point (ensureAndStartRuntimeBrokerWithCoreReport) with
+// an exact CI candidate image and no receipt. The production caller must reach
+// the fail-closed verifyCandidateRuntimeImagePull path and fail before any
+// registry pull, proving the candidate image is verified through the trusted
+// runtime-image handoff rather than skipped on IsMutableDevelopmentImage.
 func TestCandidateRuntimeImageInBrokerCallsPullResolved(t *testing.T) {
-	// This test verifies that ensureAndStartRuntimeBrokerWithCoreReport
-	// calls pullResolvedRuntimeImage for candidate images (not mutable dev images).
-	// The function should invoke the fail-closed verification path regardless
-	// of whether IsMutableDevelopmentImage returns true or false.
 	image := "localhost/baseharbor-runtime:docker-" + strings.Repeat("a", 40)
 	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", image)
-	
-	// Without a receipt, pullResolvedRuntimeImage must fail closed.
-	// This proves the candidate image reaches the pull path.
-	receiptPath := t.TempDir() + "/nonexistent-receipt.json"
-	t.Setenv(candidateRuntimeReceiptEnv, receiptPath)
-	
+	// No receipt configured: the candidate pull path must fail closed.
+	t.Setenv(candidateRuntimeReceiptEnv, "")
+	// A non-mutable candidate so IsMutableDevelopmentImage stays false and the
+	// mutable refresh pull does not run; only the candidate verify path applies.
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
 	installFailingNativeResolve(t, "registry unavailable")
-	
+
 	compose := &callerRecordingCompose{
-		imageID:   "sha256:" + strings.Repeat("b", 64),
-		revision:  strings.Repeat("a", 40),
+		imageID:        "sha256:" + strings.Repeat("b", 64),
+		revision:       strings.Repeat("a", 40),
+		runtime:        bhruntime.ProviderDocker,
+		engineEndpoint: "unix:///candidate.sock",
 	}
-	
-	// The broker path should invoke pullResolvedRuntimeImage, which will
-	// fail because no receipt is configured. This proves the candidate
-	// image reaches the verification path.
-	err := pullResolvedRuntimeImage(context.Background(), compose, image, "")
-	if err == nil || (!strings.Contains(err.Error(), "candidate runtime receipt is not configured") &&
-		!strings.Contains(err.Error(), "read candidate runtime receipt")) {
-		t.Fatalf("broker path must invoke pullResolvedRuntimeImage for candidate images, got %v", err)
+	m := application.New("candidate-broker-discriminator", "dev", false, false, true)
+	if !application.RequiresRuntimeBroker(m) {
+		t.Fatal("fixture needs a runtime broker")
 	}
-	
-	// Verify no pulls occurred (fail-closed behavior)
+
+	err := ensureAndStartRuntimeBrokerWithCoreReport(
+		context.Background(), io.Discard, compose, compose, bhruntime.Files{}, m, application.RuntimeFiles{}, nil,
+	)
+	if err == nil {
+		t.Fatal("broker path must fail closed on a candidate image without a receipt")
+	}
+	if !strings.Contains(err.Error(), "candidate runtime receipt is not configured") &&
+		!strings.Contains(err.Error(), "read candidate runtime receipt") {
+		t.Fatalf("broker must route the candidate image through the fail-closed verify path, got %v", err)
+	}
+	// The fail-closed receipt failure blocks before any registry download:
+	// zero pulls prove the candidate image never falls back to a registry.
 	if len(compose.pulled) != 0 {
-		t.Fatalf("candidate image without receipt must not pull, got %v", compose.pulled)
+		t.Fatalf("candidate image without receipt must perform no registry pulls, got %v", compose.pulled)
 	}
 }

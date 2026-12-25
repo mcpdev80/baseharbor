@@ -109,6 +109,15 @@ func loadCandidateRuntimeReceipt() (candidateRuntimeReceipt, error) {
 // engine. It deliberately performs no registry resolution and never mutates
 // the image reference; callers use it only after an unavailable resolve and
 // before returning without pulling a nonexistent localhost registry.
+// verifyCandidateRuntimeImagePull resolves and fails-closed on the trusted
+// candidate receipt for an exact CI candidate image. It is the narrow helper
+// the broker entry point calls so app_broker.go stays under its line budget.
+// The image is only verified, never pulled from a registry: a verified local
+// identity satisfies the receipt, and any unavailable resolve fails closed.
+func verifyCandidateRuntimeImagePull(ctx context.Context, provider bhruntime.RuntimeProvider, image string) error {
+	return pullResolvedRuntimeImage(ctx, provider, image, "")
+}
+
 func verifyCandidateRuntimeReceipt(ctx context.Context, provider bhruntime.RuntimeProvider, receipt candidateRuntimeReceipt, image string) error {
 	if !candidateRuntimeImage.MatchString(image) || image != receipt.ImageRef {
 		return errors.New("candidate runtime image does not match its receipt")

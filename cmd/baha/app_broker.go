@@ -102,13 +102,11 @@ func ensureAndStartRuntimeBrokerWithCoreReport(ctx context.Context, progress io.
 			return fmt.Errorf("refresh development runtime image: %w", err)
 		}
 	}
-	// Candidate CI images must verify their trusted runtime receipt through the
-	// fail-closed pull path. This ensures native, docker+podman, and
-	// data-capabilities paths verify the candidate receipt live, never skipping
-	// verification based on IsMutableDevelopmentImage alone.
+	// Candidate CI images verify their trusted receipt through the fail-closed
+	// pull path, never skipping on IsMutableDevelopmentImage alone.
 	if candidateRuntimeImage.MatchString(runtimeImage) {
 		cli.ReportActivityDetail(progress, "verifying candidate runtime image")
-		if err := pullResolvedRuntimeImage(ctx, compose, runtimeImage, ""); err != nil {
+		if err := verifyCandidateRuntimeImagePull(ctx, compose, runtimeImage); err != nil {
 			return fmt.Errorf("verify candidate runtime image: %w", err)
 		}
 	}
