@@ -2,7 +2,7 @@ module github.com/mcpdev80/baseharbor
 
 go 1.25.0
 
-toolchain go1.26.9
+toolchain go1.27.5
 
 require (
 	charm.land/bubbletea/v2 v2.0.9
