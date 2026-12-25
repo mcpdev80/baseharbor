@@ -280,29 +280,64 @@ func cleanupInstallationDestroyNativeFixture(t *testing.T, runtime string) {
 		"baseharbor-installation-retry-native",
 		"baseharbor-identity-core-installation-retry-native",
 	}
+
+	// Collect all container IDs across all projects first, then remove all
+	// containers before touching networks. This prevents "network has active
+	// endpoints" errors when a network from one project is still referenced
+	// by containers in another project.
+	var allContainerIDs []string
+	var allNetworkIDs []string
+	var allVolumeIDs []string
+
 	for _, project := range projects {
 		label := "label=com.docker.compose.project=" + project
-		for _, resource := range []struct {
-			listArgs []string
-			remove   []string
-		}{
-			{listArgs: []string{"ps", "-aq", "--filter", label}, remove: []string{"rm", "--force"}},
-			{listArgs: []string{"network", "ls", "-q", "--filter", label}, remove: []string{"network", "rm"}},
-			{listArgs: []string{"volume", "ls", "-q", "--filter", label}, remove: []string{"volume", "rm"}},
-		} {
-			output, err := exec.Command(runtime, resource.listArgs...).Output()
-			if err != nil {
-				t.Errorf("list own native fixture resources for project %q: %v", project, err)
-				continue
-			}
-			ids := strings.Fields(string(output))
-			if len(ids) == 0 {
-				continue
-			}
-			removeArgs := append(append([]string(nil), resource.remove...), ids...)
-			if output, err := exec.Command(runtime, removeArgs...).CombinedOutput(); err != nil {
-				t.Errorf("remove own native fixture resources for project %q: %v: %s", project, err, strings.TrimSpace(string(output)))
-			}
+
+		// Collect containers
+		output, err := exec.Command(runtime, "ps", "-aq", "--filter", label).Output()
+		if err != nil {
+			t.Errorf("list containers for project %q: %v", project, err)
+		} else if ids := strings.Fields(string(output)); len(ids) > 0 {
+			allContainerIDs = append(allContainerIDs, ids...)
+		}
+
+		// Collect networks
+		output, err = exec.Command(runtime, "network", "ls", "-q", "--filter", label).Output()
+		if err != nil {
+			t.Errorf("list networks for project %q: %v", project, err)
+		} else if ids := strings.Fields(string(output)); len(ids) > 0 {
+			allNetworkIDs = append(allNetworkIDs, ids...)
+		}
+
+		// Collect volumes
+		output, err = exec.Command(runtime, "volume", "ls", "-q", "--filter", label).Output()
+		if err != nil {
+			t.Errorf("list volumes for project %q: %v", project, err)
+		} else if ids := strings.Fields(string(output)); len(ids) > 0 {
+			allVolumeIDs = append(allVolumeIDs, ids...)
+		}
+	}
+
+	// Remove all containers first
+	if len(allContainerIDs) > 0 {
+		args := append([]string{"rm", "--force"}, allContainerIDs...)
+		if output, err := exec.Command(runtime, args...).CombinedOutput(); err != nil {
+			t.Errorf("remove containers: %v: %s", err, strings.TrimSpace(string(output)))
+		}
+	}
+
+	// Then remove all networks
+	if len(allNetworkIDs) > 0 {
+		args := append([]string{"network", "rm"}, allNetworkIDs...)
+		if output, err := exec.Command(runtime, args...).CombinedOutput(); err != nil {
+			t.Errorf("remove networks: %v: %s", err, strings.TrimSpace(string(output)))
+		}
+	}
+
+	// Finally remove all volumes
+	if len(allVolumeIDs) > 0 {
+		args := append([]string{"volume", "rm"}, allVolumeIDs...)
+		if output, err := exec.Command(runtime, args...).CombinedOutput(); err != nil {
+			t.Errorf("remove volumes: %v: %s", err, strings.TrimSpace(string(output)))
 		}
 	}
 }
