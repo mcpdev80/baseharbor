@@ -59,7 +59,7 @@ receipt = {
 }
 if (re.fullmatch(r"[0-9a-f]{40}", source) is None
         or re.fullmatch(r"[0-9a-f]{64}", binary) is None
-        or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None
+        or re.fullmatch(r"(sha256:)?[0-9a-f]{64}", image_id) is None
         or runtime not in {"docker", "podman"}
         or not context):
     raise SystemExit("candidate runtime receipt is incomplete")
