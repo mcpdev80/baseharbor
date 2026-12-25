@@ -101,22 +101,21 @@ _TRUSTED_NATIVE_FAMILIES = (
                 r'internal/controlplaneruntime/workstation_(?:auth|only))'
                 r'(?:_(?:linux|darwin|windows|unix))?\.go'),
      ('native/docker/onboarding', 'native/podman/workstation-onboarding')),
-    # The reviewed atomic credential/pki/replication rotation seams are shared
-    # across Docker and Podman. New platform splits or reviewed extensions of
-    # these specific runtime-mutation files inherit both existing atomic
-    # control-plane-recovery gates; unrelated credential/auth/security sources
-    # remain subject to exact trusted ownership and minima.
-    (re.compile(r'cmd/baha/runtime_(?:credential|pki|replication)_rotation'
-                r'(?:_[a-z0-9_]+)?\.go'),
+    # The reviewed atomic credential-rotation seam is shared across Docker and
+    # Podman. Only the exact credential_rotation.go file and its specifically
+    # reviewed platform/semantic splits inherit both existing atomic
+    # control-plane-recovery gates. No broad credential substring, no pki or
+    # replication rotation, no arbitrary suffixes or test files.
+    (re.compile(r'cmd/baha/runtime_credential_rotation'
+                r'(?:_(?:linux|darwin|windows))?\.go'),
      ('atomic/docker/control-plane-recovery', 'atomic/podman/control-plane-recovery')),
     # The reviewed HTTP gateway service-access seam is shared across Docker and
-    # Podman. New platform splits or reviewed extensions of this specific
-    # service-access file inherit data-capabilities, observability, and
-    # loki-runtime gates for both engines; unrelated service-access or
-    # gateway filenames remain subject to exact trusted ownership and minima.
-    (re.compile(r'internal/serviceaccess/http_gateway(?:_[a-z0-9_]+)?\.go'),
+    # Podman. Only the exact http_gateway.go file and its specifically reviewed
+    # platform/semantic splits inherit the data-capabilities and loki-runtime
+    # gates for both engines. No arbitrary suffixes or unrelated gateway files.
+    (re.compile(r'internal/serviceaccess/http_gateway'
+                r'(?:_(?:linux|darwin|windows))?\.go'),
      ('atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
-      'atomic/docker/observability', 'atomic/podman/observability',
       'atomic/docker/loki-runtime', 'atomic/podman/loki-runtime')),
 )
 
@@ -155,13 +154,16 @@ def inherit_native_source_families(paths: list[str], coverage: dict) -> tuple[di
         if component_id in used_ids:
             raise ValueError('trusted native source family component ID collides: ' + path)
         used_ids.add(component_id)
-        # Collect surfaces from both native_checks and gates array
+        # Collect only the protected source.gate.* surfaces (not broad capability.* surfaces)
         surfaces = set()
         for check in ids:
             if check in native:
+                # For native_checks, use the exact covers (which are already source.gate.* surfaces)
                 surfaces.update(native[check].get('covers', []))
             elif check in gates_lookup:
-                surfaces.update(gates_lookup[check].get('covers', []))
+                # For gates array, filter to only source.gate.* surfaces (not capability.*)
+                gate_surfaces = gates_lookup[check].get('covers', [])
+                surfaces.update(s for s in gate_surfaces if s.startswith('source.gate.'))
         rows.append({'id': component_id, 'path': path, 'runtime_specific': True,
                      'surfaces': sorted(surfaces)})
         for check in ids:

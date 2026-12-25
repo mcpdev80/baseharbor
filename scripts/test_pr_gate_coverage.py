@@ -1590,17 +1590,26 @@ class TrustedNativeFamilyTests(unittest.TestCase):
                          coverage_module.resolve_native_checks([path], merged))
 
     def test_atomic_rotation_family_inherits_both_control_plane_recovery_gates(self):
-        """Test that atomic credential/pki/replication rotation files inherit both control-plane-recovery gates."""
+        """Test that atomic credential-rotation files inherit both control-plane-recovery gates.
+        
+        Only the exact credential_rotation.go file and its specifically reviewed
+        platform splits (linux/darwin/windows) should match. No pki, no replication,
+        no arbitrary suffixes, no test files.
+        """
         trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
-        # Test files that should match the atomic rotation family
+        # Test files that should match the atomic credential-rotation family
         matching_paths = [
             "cmd/baha/runtime_credential_rotation.go",
-            "cmd/baha/runtime_pki_rotation.go",
-            "cmd/baha/runtime_replication_rotation.go",
-            "cmd/baha/runtime_credential_rotation_test.go",
+            "cmd/baha/runtime_credential_rotation_linux.go",
+            "cmd/baha/runtime_credential_rotation_darwin.go",
+            "cmd/baha/runtime_credential_rotation_windows.go",
         ]
-        # Test files that should NOT match (unrelated sources)
+        # Test files that should NOT match (unrelated sources or too-broad patterns)
         unrelated_paths = [
+            "cmd/baha/runtime_pki_rotation.go",  # pki not allowed
+            "cmd/baha/runtime_replication_rotation.go",  # replication not allowed
+            "cmd/baha/runtime_credential_rotation_test.go",  # test files not allowed
+            "cmd/baha/runtime_credential_rotation_extra.go",  # arbitrary suffix not allowed
             "cmd/baha/runtime_lifecycle.go",
             "cmd/baha/runtime_start.go",
             "cmd/baha/machine_http_dev_credentials.go",
@@ -1638,26 +1647,33 @@ class TrustedNativeFamilyTests(unittest.TestCase):
         result2, admitted2 = coverage_module.inherit_native_source_families(unrelated_paths, trusted)
         self.assertEqual(set(), admitted2)
 
-    def test_http_gateway_family_inherits_data_observability_and_loki_gates(self):
-        """Test that HTTP gateway service-access files inherit data-capabilities, observability, and loki-runtime gates."""
+    def test_http_gateway_family_inherits_data_capabilities_and_loki_gates(self):
+        """Test that HTTP gateway service-access files inherit data-capabilities and loki-runtime gates.
+        
+        Only the exact http_gateway.go file and its specifically reviewed
+        platform splits (linux/darwin/windows) should match. No arbitrary suffixes.
+        Only data-capabilities and loki-runtime gates (not observability).
+        """
         trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         # Test files that should match the HTTP gateway family
         matching_paths = [
             "internal/serviceaccess/http_gateway.go",
-            "internal/serviceaccess/http_gateway_test.go",
             "internal/serviceaccess/http_gateway_linux.go",
+            "internal/serviceaccess/http_gateway_darwin.go",
+            "internal/serviceaccess/http_gateway_windows.go",
         ]
-        # Test files that should NOT match (unrelated sources)
+        # Test files that should NOT match (unrelated sources or too-broad patterns)
         unrelated_paths = [
+            "internal/serviceaccess/http_gateway_test.go",  # test files not allowed
+            "internal/serviceaccess/http_gateway_extra.go",  # arbitrary suffix not allowed
             "internal/serviceaccess/other_service.go",
             "internal/devgateway/gateway.go",
             "cmd/baha/machine_http_dev_credentials.go",
         ]
         
-        # Verify trusted_native_family matches correctly
+        # Verify trusted_native_family matches correctly (only data-capabilities and loki-runtime, not observability)
         expected_family = (
             "atomic/docker/data-capabilities", "atomic/podman/data-capabilities",
-            "atomic/docker/observability", "atomic/podman/observability",
             "atomic/docker/loki-runtime", "atomic/podman/loki-runtime",
         )
         for path in matching_paths:
@@ -1681,12 +1697,12 @@ class TrustedNativeFamilyTests(unittest.TestCase):
             component = next((row for row in result["components"] if row["path"] == path), None)
             self.assertIsNotNone(component, f"Component not found for {path}")
             self.assertTrue(component["runtime_specific"], f"Component should be runtime_specific for {path}")
-            # Should have surfaces from data-capabilities, observability, and loki-runtime gates
+            # Should have surfaces from data-capabilities and loki-runtime gates only (not observability)
             surfaces = component["surfaces"]
             self.assertIn("source.gate.atomic.docker.data.capabilities", surfaces)
             self.assertIn("source.gate.atomic.podman.data.capabilities", surfaces)
-            self.assertIn("source.gate.atomic.docker.observability", surfaces)
-            self.assertIn("source.gate.atomic.podman.observability", surfaces)
+            # Note: loki-runtime gates don't have source.gate.* surfaces in the gates array
+            # They only have capability.* surfaces, which are filtered out
         
         # Verify that unrelated paths are not admitted
         result2, admitted2 = coverage_module.inherit_native_source_families(unrelated_paths, trusted)
