@@ -1,4 +1,5 @@
 """Tests for declarative PR gate coverage validation and resolution."""
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -1647,12 +1648,14 @@ class TrustedNativeFamilyTests(unittest.TestCase):
         result2, admitted2 = coverage_module.inherit_native_source_families(unrelated_paths, trusted)
         self.assertEqual(set(), admitted2)
 
-    def test_http_gateway_family_inherits_data_capabilities_and_loki_gates(self):
-        """Test that HTTP gateway service-access files inherit data-capabilities and loki-runtime gates.
-        
+    def test_http_gateway_family_inherits_all_four_reviewed_pairs(self):
+        """Card 0429-069: the reviewed HTTP gateway seam binds all four pairs.
+
         Only the exact http_gateway.go file and its specifically reviewed
-        platform splits (linux/darwin/windows) should match. No arbitrary suffixes.
-        Only data-capabilities and loki-runtime gates (not observability).
+        platform splits (linux/darwin/windows) match; no arbitrary suffixes and
+        no test files. The family binds every reviewed pair: the atomic
+        data-capabilities, observability and loki-runtime gates for both
+        engines plus both native data-capabilities checks.
         """
         trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         # Test files that should match the HTTP gateway family
@@ -1670,12 +1673,25 @@ class TrustedNativeFamilyTests(unittest.TestCase):
             "internal/devgateway/gateway.go",
             "cmd/baha/machine_http_dev_credentials.go",
         ]
-        
-        # Verify trusted_native_family matches correctly (only data-capabilities and loki-runtime, not observability)
         expected_family = (
             "atomic/docker/data-capabilities", "atomic/podman/data-capabilities",
+            "atomic/docker/observability", "atomic/podman/observability",
             "atomic/docker/loki-runtime", "atomic/podman/loki-runtime",
+            "native/docker/data-capabilities", "native/podman/data-capabilities",
         )
+        expected_gates = [
+            "atomic/docker/data-capabilities", "atomic/docker/loki-runtime",
+            "atomic/docker/observability", "atomic/podman/data-capabilities",
+            "atomic/podman/loki-runtime", "atomic/podman/observability",
+        ]
+        expected_native = ["native/docker/data-capabilities", "native/podman/data-capabilities"]
+        expected_surfaces = {
+            "source.gate.atomic.docker.data.capabilities",
+            "source.gate.atomic.podman.data.capabilities",
+            "source.gate.atomic.docker.observability",
+            "source.gate.atomic.podman.observability",
+            "gate.loki-runtime",
+        }
         for path in matching_paths:
             family = coverage_module.trusted_native_family(path)
             self.assertEqual(
@@ -1683,26 +1699,37 @@ class TrustedNativeFamilyTests(unittest.TestCase):
                 family,
                 f"Expected HTTP gateway family for {path}, got {family}"
             )
-        
+
         for path in unrelated_paths:
             family = coverage_module.trusted_native_family(path)
             self.assertEqual((), family, f"Expected no family for {path}, got {family}")
-        
+
         # Test inherit_native_source_families with matching paths
         result, admitted = coverage_module.inherit_native_source_families(matching_paths, trusted)
         self.assertEqual(set(matching_paths), admitted)
-        
-        # Verify that the inherited components have the correct surfaces
+
+        # Verify that the inherited components carry exactly the explicit, narrow
+        # Gate->Surface map of the family: data-capabilities, observability and
+        # the shared gate.loki-runtime surface (never a blind source.gate.*
+        # prefix of unrelated catalog content).
+        component_id = "source.inherited.internal.serviceaccess.http_gateway"
         for path in matching_paths:
             component = next((row for row in result["components"] if row["path"] == path), None)
             self.assertIsNotNone(component, f"Component not found for {path}")
             self.assertTrue(component["runtime_specific"], f"Component should be runtime_specific for {path}")
-            # Should have surfaces from data-capabilities gates only (loki-runtime gates have no source.gate.* surfaces)
-            surfaces = component["surfaces"]
-            self.assertIn("source.gate.atomic.docker.data.capabilities", surfaces)
-            self.assertIn("source.gate.atomic.podman.data.capabilities", surfaces)
-        
-        # Verify that unrelated paths are not admitted
+            self.assertEqual(expected_surfaces, set(component["surfaces"]),
+                             f"Wrong inherited surfaces for {path}")
+            self.assertEqual(expected_gates, coverage_module.resolve_covered_gates([path], result)[0],
+                             f"Wrong atomic gate resolution for {path}")
+            self.assertEqual(expected_native, coverage_module.resolve_native_checks([path], result),
+                             f"Wrong native resolution for {path}")
+        # Both native data-capabilities checks must claim the inherited component.
+        for check_id in expected_native:
+            row = next(row for row in result["native_checks"] if row["id"] == check_id)
+            self.assertIn(component_id, row["source_components"],
+                          f"{check_id} must claim the inherited HTTP gateway component")
+
+        # Test unrelated paths are not admitted
         result2, admitted2 = coverage_module.inherit_native_source_families(unrelated_paths, trusted)
         self.assertEqual(set(), admitted2)
 
@@ -1763,6 +1790,251 @@ class TrustedNativeFamilyTests(unittest.TestCase):
         # Verify spoof paths are not admitted
         result, admitted = coverage_module.inherit_native_source_families(spoof_paths, trusted)
         self.assertEqual(set(), admitted, "Spoof paths should not be admitted")
+
+    def test_family_inheritance_rejects_duplicate_trusted_definitions(self):
+        """Card 0429-069 negative: duplicate gate or native definitions fail closed.
+
+        A family ID that resolves to more than one trusted definition (a stale
+        duplicate row) must not silently pick one; inheritance aborts.
+        """
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/serviceaccess/http_gateway.go"
+        for duplicate_id, array in (("atomic/podman/loki-runtime", "gates"),
+                                    ("native/podman/data-capabilities", "native_checks")):
+            broken = copy.deepcopy(trusted)
+            row = next(row for row in broken[array] if row["id"] == duplicate_id)
+            broken[array].append(dict(row))
+            with self.assertRaisesRegex(ValueError, "duplicate trusted definitions"):
+                coverage_module.inherit_native_source_families([path], broken)
+
+    def test_family_inheritance_rejects_wrong_runtime_and_scope(self):
+        """Card 0429-069 negative: wrong runtime and release-only scope fail closed."""
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/serviceaccess/http_gateway.go"
+        # Wrong runtime: the docker observability gate claims the podman runtime.
+        broken = copy.deepcopy(trusted)
+        row = next(row for row in broken["gates"] if row["id"] == "atomic/docker/observability")
+        row["runtime"] = "podman"
+        with self.assertRaisesRegex(ValueError, "wrong runtime"):
+            coverage_module.inherit_native_source_families([path], broken)
+        # Non-focused scope: a release-only family gate cannot back inheritance.
+        broken = copy.deepcopy(trusted)
+        row = next(row for row in broken["gates"] if row["id"] == "atomic/podman/loki-runtime")
+        row["selection_scope"] = "release-only"
+        with self.assertRaisesRegex(ValueError, "focused scope"):
+            coverage_module.inherit_native_source_families([path], broken)
+        # Missing family check: dropping one native data-capabilities check.
+        broken = copy.deepcopy(trusted)
+        broken["native_checks"] = [row for row in broken["native_checks"]
+                                   if row["id"] != "native/podman/data-capabilities"]
+        with self.assertRaisesRegex(ValueError, "missing a required check"):
+            coverage_module.inherit_native_source_families([path], broken)
+
+    def test_family_inheritance_rejects_drifted_protected_surfaces(self):
+        """Card 0429-069 negative: a stale catalog whose covers drift fails closed.
+
+        This is the stale-catalog guard: if a family gate no longer covers its
+        protected surface (including the shared gate.loki-runtime surface of
+        the loki-runtime gates, which a blind source.gate.* filter would drop),
+        inheritance must abort instead of emitting a partial route.
+        """
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/serviceaccess/http_gateway.go"
+        cases = (
+            ("gates", "atomic/docker/observability", "source.gate.atomic.docker.observability"),
+            ("gates", "atomic/podman/loki-runtime", "gate.loki-runtime"),
+        )
+        for array, check_id, surface in cases:
+            broken = copy.deepcopy(trusted)
+            row = next(row for row in broken[array] if row["id"] == check_id)
+            row["covers"] = [item for item in row["covers"] if item != surface]
+            with self.assertRaisesRegex(ValueError, "drifted covers"):
+                coverage_module.inherit_native_source_families([path], broken)
+        # A native check whose covers drift onto the wrong engine surface also
+        # fails closed with the drifted-covers guard.
+        broken = copy.deepcopy(trusted)
+        row = next(row for row in broken["native_checks"] if row["id"] == "native/podman/data-capabilities")
+        row["covers"] = ["source.gate.atomic.docker.data.capabilities"]
+        with self.assertRaisesRegex(ValueError, "drifted covers"):
+            coverage_module.inherit_native_source_families([path], broken)
+
+    def test_family_resolution_mismatch_fails_closed(self):
+        """Card 0429-069 negative: a divergent resolved route fails closed.
+
+        An extra catalog owner that also claims a family surface makes the
+        resolved route set diverge from the exact expected family IDs; the
+        inheritance verification against the policy constants must reject it.
+        """
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/serviceaccess/http_gateway.go"
+        broken = copy.deepcopy(trusted)
+        row = next(row for row in broken["gates"] if row["id"] == "ha/docker/observability")
+        row["covers"] = list(row["covers"]) + ["source.gate.atomic.docker.observability"]
+        with self.assertRaisesRegex(ValueError, "resolution mismatch"):
+            coverage_module.inherit_native_source_families([path], broken)
+
+    def test_candidate_cannot_shrink_or_replace_inherited_family_routes(self):
+        """Card 0429-069: a candidate bootstrap row can only merge additively.
+
+        The actual #2247 candidate bootstrap row for the HTTP gateway seam is
+        narrower than the reviewed family (data-capabilities only). Merging it
+        must not shrink the inherited surfaces or the exact family routes.
+        """
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        path = "internal/serviceaccess/http_gateway.go"
+        inherited, admitted = coverage_module.inherit_native_source_families([path], trusted)
+        self.assertEqual({path}, admitted)
+        candidate = copy.deepcopy(trusted)
+        candidate["components"].append({
+            "id": "candidate.http.gateway",
+            "path": path,
+            "surfaces": ["source.gate.atomic.docker.data.capabilities"],
+            "runtime_specific": True,
+        })
+        merged = coverage_module.additive_candidate_coverage(
+            inherited, candidate, [], requirements, [path])
+        component = next(row for row in merged["components"] if row["path"] == path)
+        self.assertEqual({
+            "source.gate.atomic.docker.data.capabilities",
+            "source.gate.atomic.podman.data.capabilities",
+            "source.gate.atomic.docker.observability",
+            "source.gate.atomic.podman.observability",
+            "gate.loki-runtime",
+        }, set(component["surfaces"]))
+        self.assertEqual([
+            "atomic/docker/data-capabilities", "atomic/docker/loki-runtime",
+            "atomic/docker/observability", "atomic/podman/data-capabilities",
+            "atomic/podman/loki-runtime", "atomic/podman/observability",
+        ], coverage_module.resolve_covered_gates([path], merged)[0])
+        self.assertEqual(["native/docker/data-capabilities", "native/podman/data-capabilities"],
+                         coverage_module.resolve_native_checks([path], merged))
+
+    def test_candidate_cannot_inject_minima_for_inherited_family_source(self):
+        """Card 0429-069 negative: minima cannot be injected for an inherited source.
+
+        An inherited family source is already trusted policy; an approved
+        minimum for it without a newly registered production mapping fails
+        closed instead of silently registering a new candidate source.
+        """
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        path = "internal/serviceaccess/http_gateway.go"
+        inherited, _ = coverage_module.inherit_native_source_families([path], trusted)
+        candidate = {"schema": trusted["schema"], "release": trusted["release"],
+                     "components": [], "native_checks": []}
+        with self.assertRaisesRegex(
+                ValueError, "approved minimum has no newly registered production mapping"):
+            coverage_module.additive_candidate_coverage(
+                inherited, candidate, [], requirements, [path],
+                approved_native_additions={path: [
+                    "source.gate.atomic.docker.data.capabilities"]})
+
+    def test_spoofed_family_lookalike_requires_trusted_minima(self):
+        """Card 0429-069 negative: a family look-alike never inherits and needs minima.
+
+        A production path that only looks like a reviewed family member stays
+        outside the family; registering it as a candidate source without a
+        trusted minima entry fails closed.
+        """
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        path = "cmd/baha/runtime_credential_rotation_backup.go"
+        self.assertEqual((), coverage_module.trusted_native_family(path))
+        candidate = {"schema": trusted["schema"], "release": trusted["release"],
+                     "components": [{
+                         "id": "candidate.spoof",
+                         "path": path,
+                         "surfaces": ["source.gate.atomic.docker.control.plane.recovery",
+                                      "source.gate.atomic.podman.control.plane.recovery"],
+                         "runtime_specific": True}],
+                     "native_checks": []}
+        with self.assertRaisesRegex(ValueError, "missing trusted native minimum mapping"):
+            coverage_module.additive_candidate_coverage(
+                trusted, candidate, [path], requirements, [path])
+
+    def test_pr_2237_credential_rotation_exact_replay(self):
+        """Card 0429-069: exact #2237 (card 0429-056) source inventory replay.
+
+        Replays the exact changed inventory of PR #2237 through the corrected
+        policy: the credential-rotation source inherits exactly both atomic
+        control-plane-recovery gates; its candidate bootstrap row merges
+        additively without changing the family routes.
+        """
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        paths = ["cmd/baha/runtime_credential_rotation.go",
+                 "cmd/baha/runtime_openbao_readiness_test.go",
+                 "scripts/pr-gate-coverage.json"]
+        result, admitted = coverage_module.inherit_native_source_families(paths, trusted)
+        self.assertEqual({"cmd/baha/runtime_credential_rotation.go"}, admitted)
+        expected_gates = ["atomic/docker/control-plane-recovery",
+                          "atomic/podman/control-plane-recovery"]
+        self.assertEqual(expected_gates,
+                         coverage_module.resolve_covered_gates(
+                             ["cmd/baha/runtime_credential_rotation.go"], result)[0])
+        self.assertEqual([], coverage_module.resolve_native_checks(
+            ["cmd/baha/runtime_credential_rotation.go"], result))
+        # The actual #2237 candidate bootstrap row (same two surfaces) merges
+        # additively; the family route stays exact.
+        candidate = {"schema": trusted["schema"], "release": trusted["release"],
+                     "components": [{
+                         "id": "source.cmd.baha.runtime_credential_rotation.go",
+                         "path": "cmd/baha/runtime_credential_rotation.go",
+                         "surfaces": ["source.gate.atomic.docker.control.plane.recovery",
+                                      "source.gate.atomic.podman.control.plane.recovery"],
+                         "runtime_specific": True}],
+                     "native_checks": []}
+        merged = coverage_module.additive_candidate_coverage(
+            result, candidate, [], requirements, paths)
+        self.assertEqual(expected_gates,
+                         coverage_module.resolve_covered_gates(
+                             ["cmd/baha/runtime_credential_rotation.go"], merged)[0])
+
+    def test_pr_2247_http_gateway_exact_replay(self):
+        """Card 0429-069: exact #2247 (card 0429-066) source inventory replay.
+
+        Replays the exact changed inventory of PR #2247 through the corrected
+        policy: the HTTP gateway source inherits all four reviewed pairs; its
+        narrower candidate bootstrap row merges additively without shrinking
+        the family routes.
+        """
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        paths = ["internal/serviceaccess/http_gateway.go",
+                 "internal/serviceaccess/http_gateway_test.go",
+                 "scripts/pr-gate-coverage.json",
+                 "scripts/pr-native-source-minima.json"]
+        result, admitted = coverage_module.inherit_native_source_families(paths, trusted)
+        self.assertEqual({"internal/serviceaccess/http_gateway.go"}, admitted)
+        expected_gates = [
+            "atomic/docker/data-capabilities", "atomic/docker/loki-runtime",
+            "atomic/docker/observability", "atomic/podman/data-capabilities",
+            "atomic/podman/loki-runtime", "atomic/podman/observability",
+        ]
+        self.assertEqual(expected_gates,
+                         coverage_module.resolve_covered_gates(
+                             ["internal/serviceaccess/http_gateway.go"], result)[0])
+        self.assertEqual(["native/docker/data-capabilities", "native/podman/data-capabilities"],
+                         coverage_module.resolve_native_checks(
+                             ["internal/serviceaccess/http_gateway.go"], result))
+        # The actual #2247 candidate bootstrap row (data-capabilities only)
+        # merges additively; the full family route survives.
+        candidate = {"schema": trusted["schema"], "release": trusted["release"],
+                     "components": [{
+                         "id": "source.internal_serviceaccess_http_gateway_go",
+                         "path": "internal/serviceaccess/http_gateway.go",
+                         "surfaces": ["source.gate.atomic.docker.data.capabilities"],
+                         "runtime_specific": True}],
+                     "native_checks": []}
+        merged = coverage_module.additive_candidate_coverage(
+            result, candidate, [], requirements, paths)
+        self.assertEqual(expected_gates,
+                         coverage_module.resolve_covered_gates(
+                             ["internal/serviceaccess/http_gateway.go"], merged)[0])
+        self.assertEqual(["native/docker/data-capabilities", "native/podman/data-capabilities"],
+                         coverage_module.resolve_native_checks(
+                             ["internal/serviceaccess/http_gateway.go"], merged))
 
 
 if __name__ == "__main__":
