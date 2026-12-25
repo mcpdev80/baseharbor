@@ -4658,6 +4658,15 @@
         "source.gate.atomic.docker.control.plane.recovery",
         "source.gate.atomic.podman.control.plane.recovery"
       ]
+    },
+    {
+      "id": "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go",
+      "path": "internal/serviceaccess/gatewayacceptance/gateway_acceptance_test.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
     }
   ],
   "gates": [
