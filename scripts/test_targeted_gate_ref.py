@@ -324,6 +324,9 @@ class WorkflowWiring(unittest.TestCase):
             source_validator = write_source_validator_fixture(root)
             (root / 'scripts').mkdir()
             (root / 'scripts/ci-runtime-reset.sh').write_text('printf "%s\\n" "$1" > "$RUNNER_TEMP/reset"\n')
+            (root / 'scripts/ci-local-oci-registry.sh').write_text(
+                'if [ "$#" -ne 3 ] || [ "$1" != publish ] || [ "$2" != localhost/baseharbor-runtime:pre-release ] || [ "$3" != localhost:5000/baseharbor-runtime:pre-release ]; then exit 9; fi\n'
+                'printf "%s\\n" "$*" >> "$RUNNER_TEMP/registry-publish"\n')
             bindir = root / 'bin'
             bindir.mkdir()
             git = bindir / 'git'
@@ -335,7 +338,7 @@ class WorkflowWiring(unittest.TestCase):
                            '  *) exit 2;;\nesac\n')
             git.chmod(0o755)
             go = bindir / 'go'
-            go.write_text('#!/bin/sh\nprintf "%s %s %s\\n" "$BASEHARBOR_OBSERVABILITY_ACCEPTANCE" "$BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE" "$BASEHARBOR_PROVIDER_VALKEY_SCOPE" > "$RUNNER_TEMP/test-env"\n'
+            go.write_text('#!/bin/sh\nprintf "%s %s %s %s\\n" "$BASEHARBOR_OBSERVABILITY_ACCEPTANCE" "$BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE" "$BASEHARBOR_PROVIDER_VALKEY_SCOPE" "$BASEHARBOR_TEST_RUNTIME" > "$RUNNER_TEMP/test-env"\n'
                           'case "$FAKE_RESULT" in\n'
                           '  pass) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 4 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
                           '  zero) printf "=== RUN   TestObservabilityFullStackAcceptanceInCI\\n    acceptance_test.go:100: [VERIFIED] logs 1 workload stream(s), 0 provider stream(s) ingested\\n--- PASS: TestObservabilityFullStackAcceptanceInCI (1s)\\n";;\n'
@@ -352,11 +355,14 @@ class WorkflowWiring(unittest.TestCase):
                        QUALIFICATION_BASE_SHA='', PR_BASE_SHA='c' * 40, EVENT_BASE_SHA='c' * 40)
             for result, expected in (('pass', 0), ('zero', 1), ('missing', 1), ('skip', 1), ('empty', 1), ('fail', 1)):
                 with self.subTest(result=result):
+                    (root / 'registry-publish').unlink(missing_ok=True)
                     execution = subprocess.run(['bash', '-c', block], env={**env, 'FAKE_RESULT': result},
                                                capture_output=True, text=True)
                     self.assertEqual(expected, execution.returncode, execution.stderr)
+                    self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
+                                     (root / 'registry-publish').read_text().strip())
             self.assertEqual('podman', (root / 'reset').read_text().strip())
-            self.assertEqual('1 application application', (root / 'test-env').read_text().strip())
+            self.assertEqual('1 application application podman', (root / 'test-env').read_text().strip())
             wrong_sha = subprocess.run(['bash', '-c', block],
                                        env={**env, 'FAKE_RESULT': 'pass', 'GIT_ACTUAL_SHA': 'b' * 40},
                                        capture_output=True, text=True)
@@ -367,11 +373,13 @@ class WorkflowWiring(unittest.TestCase):
                                         capture_output=True, text=True)
             self.assertEqual(0, other_gate.returncode, other_gate.stderr)
             self.assertFalse((root / 'reset').exists())
+            (root / 'registry-publish').unlink(missing_ok=True)
             unrelated = subprocess.run(['bash', '-c', block],
                                        env={**env, 'FAKE_RESULT': 'pass', 'DIFF_STATUS': '0'},
                                        capture_output=True, text=True)
             self.assertEqual(0, unrelated.returncode, unrelated.stderr)
             self.assertFalse((root / 'reset').exists())
+            self.assertFalse((root / 'registry-publish').exists())
             for override in ({'PR_BASE_SHA': ''}, {'EVENT_BASE_SHA': 'd' * 40},
                              {'FETCH_STATUS': '2'}, {'DIFF_STATUS': '2'}):
                 with self.subTest(override=override):
