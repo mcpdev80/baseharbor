@@ -162,7 +162,6 @@
       "runtime": "go_test",
       "paths": [
         "internal/deployment/deployment_local_owner.go",
-        "internal/deployment/deployment_local_owner_test.go",
         "internal/deployment/deployment_local_owner_new_test.go"
       ],
       "checks": [

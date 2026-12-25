@@ -1226,15 +1226,6 @@
       ]
     },
     {
-      "id": "source.internal.deployment.deployment.local.owner.test.go",
-      "path": "internal/deployment/deployment_local_owner_test.go",
-      "surfaces": [
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "source.internal.deployment.deployment.local.owner.new.test.go",
       "path": "internal/deployment/deployment_local_owner_new_test.go",
       "surfaces": [
