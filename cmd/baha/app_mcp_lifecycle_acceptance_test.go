@@ -215,7 +215,14 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 		t.Fatalf("MCP backup archive missing: %v", err)
 	}
 
-	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.setup.destroy", map[string]any{"approval": true})
+	_, needsFirstDestroyConsent := callMCPAcceptanceToolToleratingConsent(t, ctx, clientSession, "baseharbor.app.setup.destroy", map[string]any{"approval": true})
+	if needsFirstDestroyConsent {
+		destroyPlan := callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.plan", map[string]any{})
+		callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.setup.destroy", map[string]any{
+			"approval":                true,
+			"provider_change_consent": mcpAcceptanceProviderChangeConsent(t, destroyPlan),
+		})
+	}
 	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.data.restore", map[string]any{
 		"backup_path":   backupPath,
 		"password_file": passwordPath,
