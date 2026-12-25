@@ -108,6 +108,23 @@
           "target": "candidate_core_stop_podman"
         }
       ]
+    },
+    {
+      "id": "cli/installation-destroy-native-acceptance",
+      "runtime": "workflow_job",
+      "paths": [
+        "cmd/baha/installation_destroy_native_test.go"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_installation_destroy_docker"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_installation_destroy_podman"
+        }
+      ]
     }
   ]
 }
