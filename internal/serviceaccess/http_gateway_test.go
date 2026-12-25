@@ -98,9 +98,14 @@ func TestGatewayComposeRunsCaddyWithLeastPrivilege(t *testing.T) {
 	got := HTTPGatewayComposeService(files, HTTPGatewaySpec{ServiceName: "openbao-access", ContainerPort: 8443})
 	for _, want := range []string{
 		"user: \"65534:65534\"",
+		"read_only: true",
 		"cap_drop: [\"ALL\"]",
+		"security_opt: [\"no-new-privileges:true\"]",
 		"entrypoint: [\"/bin/sh\", \"-ec\"]",
+		"/tmp:rw,noexec,nosuid,nodev",
 		"/run/baseharbor:rw,exec,nosuid,nodev,mode=1777",
+		"/config:rw,noexec,nosuid,nodev,mode=1777",
+		"/data:rw,noexec,nosuid,nodev,mode=1777",
 		"cat /usr/bin/caddy > /run/baseharbor/caddy",
 		"chmod 0755 /run/baseharbor/caddy",
 		"exec /run/baseharbor/caddy run --watch --config /etc/caddy/Caddyfile --adapter caddyfile",
@@ -116,6 +121,10 @@ func TestGatewayComposeRunsCaddyWithLeastPrivilege(t *testing.T) {
 	privilegedPort := HTTPGatewayComposeService(files, HTTPGatewaySpec{ServiceName: "https-access", ContainerPort: 443})
 	if !strings.Contains(privilegedPort, "cap_add: [\"NET_BIND_SERVICE\"]") {
 		t.Fatalf("gateway on privileged port must add NET_BIND_SERVICE:\n%s", privilegedPort)
+	}
+	// Verify privileged port still runs as nonroot user 65534:65534.
+	if !strings.Contains(privilegedPort, "user: \"65534:65534\"") {
+		t.Fatalf("gateway on privileged port must still run as nonroot user 65534:65534:\n%s", privilegedPort)
 	}
 }
 
