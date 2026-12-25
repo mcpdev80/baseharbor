@@ -113,7 +113,7 @@ func TestProviderFilesUsePinnedPrometheusAndHardenedSharedNetwork(t *testing.T) 
 	}
 	configText := string(config)
 	if !strings.Contains(configText, "file_sd_configs:") ||
-		!strings.Contains(configText, "/etc/prometheus/targets/*--*--*.json") ||
+		!strings.Contains(configText, "/etc/prometheus/targets/application--*.json") ||
 		!strings.Contains(configText, "target_label: __metrics_path__") ||
 		!strings.Contains(configText, "target_label: __scheme__") {
 		t.Fatalf("Prometheus config does not use dynamic file discovery/path relabeling:\n%s", configText)
@@ -186,10 +186,11 @@ func TestBindWritesAttributedTargetAndPrunesOnlySameApplication(t *testing.T) {
 	labels := groups[0].Labels
 	if labels["baseharbor_application"] != "alpha" ||
 		labels["baseharbor_environment"] != "dev" ||
-		labels["baseharbor_service"] != "api" ||
 		labels["baseharbor_source"] != "application" ||
+		labels["baseharbor_source_class"] != "application" ||
 		labels["baseharbor_metrics_path"] != "/metrics" ||
-		labels["baseharbor_metrics_scheme"] != "https" {
+		labels["baseharbor_metrics_scheme"] != "https" ||
+		len(labels) != 7 {
 		t.Fatalf("labels = %#v", labels)
 	}
 	alphaSources, err := observability.ListApplicationMetrics(capability.ProviderPlacement{Scope: capability.ScopeApplication}, []string{"alpha"}, "dev")
@@ -375,7 +376,7 @@ func TestPrometheusConfigUsesExplicitRuntimeTargetDirectories(t *testing.T) {
 		{Application: "gamma", Environment: "dev", RuntimeVolume: "runtime-gamma"},
 	}, false)
 	for _, want := range []string{
-		"/etc/prometheus/targets/*--*--*.json",
+		"/etc/prometheus/targets/application--*.json",
 		"/etc/prometheus/runtime-targets/0/*.json",
 		"/etc/prometheus/runtime-targets/2/*.json",
 	} {
