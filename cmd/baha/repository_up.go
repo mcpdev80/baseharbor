@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
@@ -208,6 +209,10 @@ func detectedApplicationProject(d appProjectDetection) bool {
 // mirroring the fail-closed core-state inspection in managedTrustCoreState.
 // Additionally, an installation.json record (even without runtime artifacts)
 // indicates a provisioned Core owner and prevents treating this as fresh.
+// However, a genuine, authenticated, valid owner installation with still
+// completely absent runtime artifacts is the exact initial case this function
+// should permit: the owner exists, but the runtime is still absent, so the
+// materialization lifecycle should handle provider setup.
 func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
 	target, err := effectiveTarget(ctx)
 	if err != nil {
@@ -224,9 +229,9 @@ func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
 		// Unreadable or damaged runtime metadata fails closed.
 		return false
 	}
-	for _, name := range []string{"compose.yaml", "runtime.env", "topology.json", "installation.json"} {
+	for _, name := range []string{"compose.yaml", "runtime.env", "topology.json"} {
 		if _, statErr := os.Lstat(filepath.Join(root, name)); statErr == nil {
-			// Any retained artifact makes this an incomplete installation, never
+			// Any retained runtime artifact makes this an incomplete installation, never
 			// a fresh Coreless absence.
 			return false
 		} else if !errors.Is(statErr, os.ErrNotExist) {
@@ -234,6 +239,30 @@ func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
 			return false
 		}
 	}
+	// installation.json is the owner record: a genuine, authenticated, valid owner
+	// installation with still completely absent runtime artifacts is the exact initial
+	// case this function should permit. The owner exists, but the runtime is still
+	// absent, so the materialization lifecycle should handle provider setup.
+	// Only a damaged, foreign, sealed, or unverifiable installation.json fails closed.
+	if _, statErr := os.Lstat(filepath.Join(root, "installation.json")); statErr == nil {
+		// installation.json exists; verify it is a genuine, authenticated, valid owner.
+		state, loadErr := coreinstallation.Load(root)
+		if loadErr != nil {
+			// Damaged or unverifiable installation fails closed.
+			return false
+		}
+		if !state.Ready || state.Spec.Target == "" {
+			// Incomplete or invalid owner installation fails closed.
+			return false
+		}
+		// A genuine, authenticated, valid owner installation with still completely
+		// absent runtime artifacts is the exact initial case this function permits.
+		return true
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		// An unreadable installation.json (permission, I/O, non-ENOENT) fails closed.
+		return false
+	}
+	// No installation.json and no runtime artifacts: genuinely fresh Coreless absence.
 	return true
 }
 

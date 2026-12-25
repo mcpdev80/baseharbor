@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,16 +58,17 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Positively prove the genuinely absent, verified owned selected core runtime:
-	// no installation.json and no Core containers on the host.
+	// Seed a valid authenticated owner installation (without runtime artifacts) so the
+	// production deployment-owner binding passes, while keeping the host coreless.
+	// This exercises the exact initial case: a genuine, verified owned selected core
+	// runtime that is still completely absent of runtime artifacts.
+	root := seedProviderRuntimeOwner(t, ctx, target.Name, target.RuntimeProvider, false)
+	initialOwner, err := coreinstallation.Load(root)
+	if err != nil || !initialOwner.Ready || initialOwner.Spec.Target != target.Name {
+		t.Fatalf("load synthetic provider-registry owner: %+v %v", initialOwner, err)
+	}
+	// Positively prove the host is still coreless: no Core containers running.
 	assertCorelessHost(t, ctx, provider, target)
-	root, err := targetRuntimeStateRoot(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := coreinstallation.Load(root); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("coreless Secrets fixture must have no Core installation owner: %v", err)
-	}
 	baselineContainers, err := provider.ListRuntimeContainers(ctx)
 	if err != nil {
 		t.Fatal("inventory isolated Secrets runtime baseline", err)
