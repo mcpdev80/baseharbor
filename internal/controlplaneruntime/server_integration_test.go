@@ -104,6 +104,14 @@ func TestRunStartsTLSHealthReadinessAndProtectedAPI(t *testing.T) {
 	}
 	resp.Body.Close()
 
+	// Release the client's idle keep-alive connections before cancelling the run.
+	// The transport can leave a connection that the server has not seen a request
+	// on; the server tracks it as http.ConnStateNew, and server.Shutdown only
+	// reclaims such a connection after Go's 5s idle-connection grace period
+	// (net/http Issue 22682). Under load that grace period can outlast the
+	// shutdown wait below and make this test flake, so we close the client's
+	// connections first. See card 0429-045.
+	client.CloseIdleConnections()
 	cancel()
 	select {
 	case err := <-errCh:
