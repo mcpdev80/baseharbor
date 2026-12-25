@@ -112,8 +112,32 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 		}
 		if current, err := resolveApplication(cleanup, application.Store{}, nil, "status"); err == nil {
 			appFiles := application.RuntimeFilesFor(current.Store, current.Manifest)
-			if _, err := runtimebroker.RetireContainer(cleanup, provider, current.Manifest, appFiles); err != nil && !os.IsNotExist(err) {
-				t.Errorf("isolated Secrets broker retirement: %v", err)
+			brokerProject := runtimebroker.ProjectNameForRuntime(current.Manifest, appFiles)
+			brokerResource := bhruntime.ProjectResource{Kind: "container", Name: brokerProject + "-" + runtimebroker.ServiceName + "-1"}
+			retiredBroker := false
+			if containers, err := provider.ListRuntimeContainers(cleanup); err != nil {
+				t.Errorf("inspect isolated Secrets broker cleanup: %v", err)
+			} else {
+				for _, container := range containers {
+					if !bhruntime.ContainerMatchesProjectResource(provider.Kind(), container, brokerProject, brokerResource) {
+						continue
+					}
+					native, ok := provider.(bhruntime.RuntimeServiceRetirementProvider)
+					if !ok {
+						t.Error("native Secrets retirement unsupported")
+						break
+					}
+					if err := native.RetireOwnedProjectContainers(cleanup, brokerProject, []bhruntime.ProjectResource{brokerResource}); err != nil {
+						t.Errorf("isolated Secrets broker retirement: %v", err)
+					} else {
+						retiredBroker = true
+					}
+				}
+			}
+			if !retiredBroker {
+				if _, err := runtimebroker.RetireContainer(cleanup, provider, current.Manifest, appFiles); err != nil && !os.IsNotExist(err) && !strings.Contains(err.Error(), "previously declared application intent") {
+					t.Errorf("isolated Secrets broker retirement fallback: %v", err)
+				}
 			}
 		}
 		if err := destroySelectiveApplicationWithConsent(cleanup); err != nil {
