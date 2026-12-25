@@ -69,6 +69,26 @@ func TestDoctorEmptyHostExposesSelectedEngine(t *testing.T) {
 		t.Fatalf("empty-host doctor did not expose the selected engine contract")
 	}
 
+	// The acceptance workflow contract requires:
+	//   1. report.ready == false (Core is not deployed on an empty host)
+	//   2. checks contain at least {'os', 'Docker engine', 'core-deployment'}
+	//   3. all checks have ready == true (they are prerequisites, not the Core itself)
+	if report.Ready {
+		t.Fatalf("empty-host doctor must report ready=false (Core not deployed), got ready=true")
+	}
+	checkNames := make(map[string]bool)
+	for _, check := range report.Checks {
+		checkNames[check.Name] = true
+		if !check.Ready {
+			t.Fatalf("empty-host doctor check %q must be ready=true (prerequisite), got ready=false", check.Name)
+		}
+	}
+	for _, required := range []string{"os", "Docker engine", "core-deployment"} {
+		if !checkNames[required] {
+			t.Fatalf("empty-host doctor checks must contain %q, got %v", required, checkNames)
+		}
+	}
+
 	// When a verified rootless engine is actually reachable, the report must
 	// match it exactly, mirroring the acceptance preflight contract.
 	rootless, err := bhruntime.ResolveDockerEngine(context.Background(), "docker")

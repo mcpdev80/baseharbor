@@ -70,14 +70,32 @@ func doctorCommand(ctx context.Context, args []string, out, errOut io.Writer) er
 				return err
 			}
 			if format == outputJSON {
-				report := controlPlaneDoctorReport{Ready: result.Ready, CoreVersion: version, CoreCommit: commit,
-					Checks: []publicControlPlaneCheck{{Name: "Core readiness", Ready: result.Ready}}}
+				// On an empty host the acceptance workflow requires the full Doctor
+				// check set ({'os', 'Docker engine', 'core-deployment'}) with every
+				// check ready=true, but report.ready=false (Core not deployed yet).
+				// The limited path (inspectCoreBeforeOperatorSetup) only exposes
+				// "Core readiness", which fails the workflow contract. Instead,
+				// collect the full Doctor checks here, exactly as the full path does,
+				// and report ready=false because the Core is not deployed.
+				checks := collectControlPlaneDoctorChecks(ctx)
+				report := controlPlaneDoctorReport{
+					Ready:       false, // Core is not deployed on an empty host
+					CoreVersion: version,
+					CoreCommit:  commit,
+					Checks:      make([]publicControlPlaneCheck, 0, len(checks)),
+				}
 				// Expose the selected rootless engine on the empty-host preflight too.
 				// The acceptance workflow reads docker_engine before any Core is
 				// installed; the full inspectControlPlaneDoctor path only runs once a
 				// Core exists, so a not-deployed Doctor must still report the
 				// verified selected engine here.
 				report.DockerEngine, _ = inspectTargetDockerEngine(ctx, target)
+				for _, check := range checks {
+					report.Checks = append(report.Checks, publicControlPlaneCheck{
+						Name:  check.Name,
+						Ready: check.OK,
+					})
+				}
 				return writeJSON(out, report)
 			}
 			fmt.Fprintf(out, "Local Core %s: %s\n", target.Name, result.State)
