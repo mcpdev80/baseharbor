@@ -2213,6 +2213,66 @@ jobs:
           cache: false
       - name: Prepare isolated rootless runtime
         run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Build exact candidate runtime image
+        id: runtime_image
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_sha="$(git rev-parse HEAD)"
+          test "$source_sha" = "$GITHUB_SHA"
+          image="localhost/baseharbor-runtime:ci-native-docker-$source_sha"
+          build_dir="$RUNNER_TEMP/coreless-secrets-docker-image"
+          receipt="$RUNNER_TEMP/coreless-secrets-docker-runtime-image-receipt.json"
+          mkdir -p "$build_dir"
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags="-s -w -X main.version=dev -X main.commit=$source_sha -X main.date=unknown" \
+            -o "$build_dir/baha" ./cmd/baha
+          "$build_dir/baha" system version -o json | python3 -c '
+          import json, re, sys
+          version = json.load(sys.stdin)
+          if (version.get("version") != "dev"
+                  or not re.fullmatch(r"[0-9a-f]{40}", sys.argv[1])
+                  or version.get("commit") != sys.argv[1]):
+              raise SystemExit("candidate runtime binary does not match the exact source SHA")
+          ' "$source_sha"
+          binary_sha="$(sha256sum "$build_dir/baha" | awk '{print $1}')"
+          cp deploy/control-plane/Dockerfile.binary "$build_dir/Dockerfile"
+          docker build --pull \
+            --label "org.opencontainers.image.revision=$source_sha" \
+            --tag "$image" "$build_dir"
+          image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+          image_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")"
+          image_sha="$(docker run --rm --pull=never --network none --entrypoint sha256sum "$image" /usr/local/bin/baha | awk '{print $1}')"
+          docker run --rm --pull=never --network none "$image" system version -o json | python3 -c '
+          import json, re, sys
+          version = json.load(sys.stdin)
+          if (version.get("version") != "dev"
+                  or not re.fullmatch(r"[0-9a-f]{40}", sys.argv[1])
+                  or version.get("commit") != sys.argv[1]):
+              raise SystemExit("candidate runtime image does not match the exact source SHA")
+          ' "$source_sha"
+          test "$image_revision" = "$source_sha"
+          test "$image_sha" = "$binary_sha"
+          python3 - "$receipt" "$source_sha" "$binary_sha" "$image" "$image_id" "$source_sha" <<'PY'
+          import json, pathlib, re, sys
+          path, source, binary, image, image_id, expected_sha = sys.argv[1:]
+          if source != expected_sha:
+              raise SystemExit("candidate source SHA does not match the checked-out revision")
+          if (re.fullmatch(r"[0-9a-f]{40}", source) is None
+                  or re.fullmatch(r"[0-9a-f]{64}", binary) is None
+                  or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None):
+              raise SystemExit("candidate runtime receipt is incomplete")
+          pathlib.Path(path).write_text(json.dumps({
+              "source_sha": source,
+              "binary_sha256": binary,
+              "image_ref": image,
+              "image_id": image_id,
+              "runtime": "docker",
+              "context": "unix:///var/run/docker.sock",
+          }, indent=2) + "\n")
+          PY
+          printf 'BASEHARBOR_RUNTIME_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+          printf 'BASEHARBOR_CANDIDATE_RUNTIME_RECEIPT=%s\n' "$receipt" >> "$GITHUB_ENV"
       - name: Run candidate gate
         shell: bash
         run: |
@@ -2270,6 +2330,66 @@ jobs:
           cache: false
       - name: Prepare isolated rootless runtime
         run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Build exact candidate runtime image
+        id: runtime_image
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_sha="$(git rev-parse HEAD)"
+          test "$source_sha" = "$GITHUB_SHA"
+          image="localhost/baseharbor-runtime:ci-native-podman-$source_sha"
+          build_dir="$RUNNER_TEMP/coreless-secrets-podman-image"
+          receipt="$RUNNER_TEMP/coreless-secrets-podman-runtime-image-receipt.json"
+          mkdir -p "$build_dir"
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags="-s -w -X main.version=dev -X main.commit=$source_sha -X main.date=unknown" \
+            -o "$build_dir/baha" ./cmd/baha
+          "$build_dir/baha" system version -o json | python3 -c '
+          import json, re, sys
+          version = json.load(sys.stdin)
+          if (version.get("version") != "dev"
+                  or not re.fullmatch(r"[0-9a-f]{40}", sys.argv[1])
+                  or version.get("commit") != sys.argv[1]):
+              raise SystemExit("candidate runtime binary does not match the exact source SHA")
+          ' "$source_sha"
+          binary_sha="$(sha256sum "$build_dir/baha" | awk '{print $1}')"
+          cp deploy/control-plane/Dockerfile.binary "$build_dir/Dockerfile"
+          podman build --pull \
+            --label "org.opencontainers.image.revision=$source_sha" \
+            --tag "$image" "$build_dir"
+          image_id="$(podman image inspect --format '{{.Id}}' "$image")"
+          image_revision="$(podman image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")"
+          image_sha="$(podman run --rm --pull=never --network none --entrypoint sha256sum "$image" /usr/local/bin/baha | awk '{print $1}')"
+          podman run --rm --pull=never --network none "$image" system version -o json | python3 -c '
+          import json, re, sys
+          version = json.load(sys.stdin)
+          if (version.get("version") != "dev"
+                  or not re.fullmatch(r"[0-9a-f]{40}", sys.argv[1])
+                  or version.get("commit") != sys.argv[1]):
+              raise SystemExit("candidate runtime image does not match the exact source SHA")
+          ' "$source_sha"
+          test "$image_revision" = "$source_sha"
+          test "$image_sha" = "$binary_sha"
+          python3 - "$receipt" "$source_sha" "$binary_sha" "$image" "$image_id" "$source_sha" <<'PY'
+          import json, pathlib, re, sys
+          path, source, binary, image, image_id, expected_sha = sys.argv[1:]
+          if source != expected_sha:
+              raise SystemExit("candidate source SHA does not match the checked-out revision")
+          if (re.fullmatch(r"[0-9a-f]{40}", source) is None
+                  or re.fullmatch(r"[0-9a-f]{64}", binary) is None
+                  or re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", image_id) is None):
+              raise SystemExit("candidate runtime receipt is incomplete")
+          pathlib.Path(path).write_text(json.dumps({
+              "source_sha": source,
+              "binary_sha256": binary,
+              "image_ref": image,
+              "image_id": image_id,
+              "runtime": "podman",
+              "context": "podman-local",
+          }, indent=2) + "\n")
+          PY
+          printf 'BASEHARBOR_RUNTIME_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+          printf 'BASEHARBOR_CANDIDATE_RUNTIME_RECEIPT=%s\n' "$receipt" >> "$GITHUB_ENV"
       - name: Run candidate gate
         shell: bash
         run: |
