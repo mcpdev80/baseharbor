@@ -2374,14 +2374,19 @@ jobs:
           ' "$source_sha"
           test "$image_revision" = "$source_sha"
           test "$image_sha" = "$binary_sha"
-          python3 - "$receipt" "$source_sha" "$binary_sha" "$image" "$image_id" "$source_sha" <<'PY'
+          selected_context="${DOCKER_HOST:-}"
+          if [[ -z "$selected_context" ]]; then
+            selected_context="${BASEHARBOR_TEST_RUNTIME_CONTEXT:-podman-local}"
+          fi
+          python3 - "$receipt" "$source_sha" "$binary_sha" "$image" "$image_id" "$source_sha" "$selected_context" <<'PY'
           import json, pathlib, re, sys
-          path, source, binary, image, image_id, expected_sha = sys.argv[1:]
+          path, source, binary, image, image_id, expected_sha, context = sys.argv[1:]
           if source != expected_sha:
               raise SystemExit("candidate source SHA does not match the checked-out revision")
           if (re.fullmatch(r"[0-9a-f]{40}", source) is None
                   or re.fullmatch(r"[0-9a-f]{64}", binary) is None
-                  or re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", image_id) is None):
+                  or re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", image_id) is None
+                  or not context):
               raise SystemExit("candidate runtime receipt is incomplete")
           pathlib.Path(path).write_text(json.dumps({
               "source_sha": source,
@@ -2389,7 +2394,7 @@ jobs:
               "image_ref": image,
               "image_id": image_id,
               "runtime": "podman",
-              "context": "podman-local",
+              "context": context,
           }, indent=2) + "\n")
           PY
           printf 'BASEHARBOR_RUNTIME_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
