@@ -192,7 +192,7 @@ jobs:
         id: setup_go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.9'
+          go-version: '1.27.5'
           cache: false
 
       - name: Record exact source and toolchain
@@ -210,7 +210,7 @@ jobs:
           fi
           git diff --quiet
           go version | tee "$out/go-version.txt"
-          test "$(go env GOVERSION)" = go1.26.9
+          test "$(go env GOVERSION)" = go1.27.5
 
       - name: Prepare isolated hosted rootless Docker
         id: runtime_setup
@@ -545,7 +545,7 @@ jobs:
         id: setup_go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.9'
+          go-version: '1.27.5'
           cache: false
 
       - name: Reset Docker runtime
