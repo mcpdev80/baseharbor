@@ -82,7 +82,27 @@ def plan_native_impact(changed_paths: list[str], coverage: dict,
     qualification_members = validator.resolve_native_qualification_groups(coverage)
     trusted_package_sources = trusted_package_sources or set()
     native_paths = [path for path in changed_paths if path not in trusted_package_sources]
-    coverage, _ = validator.inherit_native_source_families(native_paths, coverage)
+    coverage, inherited_sources = validator.inherit_native_source_families(native_paths, coverage)
+    # Card 0429-069: inherited atomic routes are reconciled against the exact
+    # same-run trusted planner artifact (its base/head/integration binding is
+    # enforced by the trusted planner itself). The native selector never trusts
+    # a candidate-added gate list or minima; an inherited route that the
+    # trusted plan did not select - a stale artifact, a drifted catalog or a
+    # deleted source - fails closed instead of dispatching a divergent runtime
+    # route. Family sources without any atomic route (for example the native
+    # onboarding family) need no reconciliation beyond this selector.
+    inherited_gate_routes = set()
+    for path in sorted(inherited_sources):
+        routes, _ = validator.resolve_covered_gates([path], coverage)
+        inherited_gate_routes.update(routes)
+    if inherited_gate_routes and trusted_runtime_gates is None:
+        raise ValueError('inherited atomic routes require the exact trusted planner '
+                         'artifact: ' + ', '.join(sorted(inherited_gate_routes)))
+    if inherited_gate_routes:
+        missing = sorted(inherited_gate_routes - trusted_runtime_gates)
+        if missing:
+            raise ValueError('inherited atomic routes absent from the trusted planner '
+                             'selected_gates: ' + ', '.join(missing))
     _, unowned = validator.resolve_covered_gates(native_paths, coverage)
     new_sources = validator.runtime_unowned(unowned)
     if candidate is not None:
@@ -151,7 +171,7 @@ def main() -> int:
     try:
         trusted_package_sources = set()
         approved_native_additions = {}
-        trusted_runtime_gates = set()
+        trusted_runtime_gates = None
         if trusted_plan is not None:
             if not all((args.target_base_sha, args.head_sha, args.integration_sha)):
                 raise ValueError('trusted planner artifact requires exact base, head and integration SHAs')
