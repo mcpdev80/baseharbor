@@ -3665,20 +3665,22 @@ def plan(diff, requirements, mapping, repository='.', context_repository=None,
                     # CI policy inputs already carry their own trusted
                     # planner/executor validations. They do not need a
                     # product runtime owner merely because another changed
-                    # source selected a runtime gate.
+                    # source selected a runtime gate. Workflow files are CI
+                    # policy inputs too: they keep their own ci-policy,
+                    # ci-actionlint and workflow-syntax validations, so a
+                    # changed workflow must not force the whole PR into
+                    # "legacy runtime impact" merely because a classified
+                    # product source selected a runtime gate.
                     ci_routed = {
                         reason.rsplit(': ', 1)[0]
                         for reason in result['reasons']
-                        if reason.endswith((': ci-executor', ': ci-planner'))
+                        if reason.endswith((': ci-executor', ': ci-planner',
+                                            ': ci-workflow'))
                     }
                     if attachment_sources or unified_cli_patch or remote_attachment_patch:
                         ci_routed.add('scripts/pr-go-unit-shard.py')
                     if canonical_only_cli_patch:
                         ci_routed.update(CANONICAL_ONLY_CHECKED_NON_RUNTIME_PATHS)
-                        ci_routed.update(
-                            reason.rsplit(': ', 1)[0] for reason in result['reasons']
-                            if reason.endswith(': ci-workflow')
-                        )
                     validation_ids = {check['id'] for check in result['required_validation_checks']}
                     doc_check_ids = {check['id'] for check in DOC_CHECKS}
                     qualified_reference_docs = PRODUCT_REFERENCE_DOCS | PRODUCT_GUIDE_DOCS
