@@ -28,7 +28,7 @@ func TestApplicationFullResetRequiresNativeCurrentScopeAndDeletesSelectedData(t 
 	defer cancel()
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), "application")
-	target := configureTestTarget(t)
+	target := configureTestTargetEmpty(t)
 	if os.Getenv("BASEHARBOR_TEST_RUNTIME") == "podman" {
 		cfg, err := deployment.LoadConfig()
 		if err != nil {
@@ -84,7 +84,10 @@ func TestApplicationFullResetRequiresNativeCurrentScopeAndDeletesSelectedData(t 
 			t.Errorf("isolated reset fixture cleanup: %v", err)
 		}
 	})
-	p, err := buildApplicationDestructionPlan(ctx, r, true)
+	// Direct plan construction stands in for the CLI authorization path;
+	// managed-environment scopes require the same authenticated operator
+	// context the CLI invocations below already carry.
+	p, err := buildApplicationDestructionPlan(testOperatorContext(ctx), r, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +100,7 @@ func TestApplicationFullResetRequiresNativeCurrentScopeAndDeletesSelectedData(t 
 		qualifySelectedBackendData(t, ctx, provider, r, inventory, "sql", 2, &credentialDigest)
 	}
 	// A failed consent attempt cannot mutate the owner or invalidate its plan.
-	fresh, err := buildApplicationDestructionPlan(ctx, r, true)
+	fresh, err := buildApplicationDestructionPlan(testOperatorContext(ctx), r, true)
 	if err != nil || fresh.Scope.PlanID != p.Scope.PlanID {
 		if err == nil {
 			t.Logf("unchanged reset scope: owner revision changed=%t provider impact changed=%t", fresh.Scope.Owner.Revision != p.Scope.Owner.Revision, fresh.Providers.Impact.PlanID != p.Providers.Impact.PlanID)
