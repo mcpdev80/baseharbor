@@ -51,7 +51,7 @@ Find exact options with `baha COMMAND --help`. [Global options](global-options.m
 | `baha app data sql` | Open the managed SQL console for the current application | `baha app data sql [INSTANCE] [--app NAME]` | [↗](applications.md) |
 | `baha app data tls` | Inspect and maintain application TLS certificates | `baha app data tls <command>` | [↗](applications.md) |
 | `baha app data tls update` | Check for or install a newer existing TLS certificate | `baha app data tls update [--check]` | [↗](applications.md) |
-| `baha app doctor` | Diagnose and safely repair an application's runtime | `baha app doctor [NAME] [--fix --yes]` | [↗](applications.md) |
+| `baha app doctor` | Diagnose and safely repair an application's runtime | `baha app doctor [NAME] [--fix --yes] [--confirm-candidate DIGEST]` | [↗](applications.md) |
 | `baha app down` | Stop application runtimes while preserving data for reactivation | `baha app down [NAME] [--yes]` | [↗](applications.md) |
 | `baha app evidence` | Export secret-safe application lifecycle and verification evidence | `baha app evidence [NAME] [-e ENV\|--environment ENV] [-o json\|--output json]` | [↗](applications.md) |
 | `baha app exec` | Execute a command in an application workload service | `baha app exec [--app NAME] [-e ENV\|--environment ENV] [COMPONENT\|-c NAME] [--cmd CMD\|COMMAND [ARG...]]` | [↗](applications.md) |
@@ -98,7 +98,7 @@ Find exact options with `baha COMMAND --help`. [Global options](global-options.m
 | `baha app source update` | Safely fast-forward mapped Git repositories | `baha app source update [--manifest PATH] [--check] [-o json\|--output json]` | [↗](applications.md) |
 | `baha app status` | Show application runtime, readiness and version status | `baha app status [NAME] [-c COMPONENT[,COMPONENT]] [-o json\|--output json]` | [↗](applications.md) |
 | `baha app up` | Converge and verify an application's backend runtime | `baha app up [NAME] [-e ENV] [--yes] [--skip-memory-preflight] [--confirm-candidate <digest>] [--workload-port NAME=PORT] [-o json]` | [↗](applications.md) |
-| `baha app update` | Safely inspect or update a Git-backed application | `baha app update [--check] [--backup-password-file FILE \| --no-backup]` | [↗](applications.md) |
+| `baha app update` | Safely inspect or update a Git-backed application | `baha app update [--check] [--backup-password-file FILE \| --no-backup] [--confirm-candidate DIGEST]` | [↗](applications.md) |
 | `baha app urls` | List verified application and service GUI URLs with their accessibility | `baha app urls [NAME] [-c NAME]... [--print] [--json] [-e ENV\|--environment ENV]` | [↗](applications.md) |
 | `baha app version` | Show separated wanted/applied/observed release and component versions | `baha app version [NAME] [-c COMPONENT[,COMPONENT]] [-o json\|--output json]` | [↗](applications.md) |
 | `baha app versions` | Show readable wanted/applied/observed versions for recorded deployments | `baha app versions [--all-targets] [-c COMPONENT[,COMPONENT]] [-o json\|--output json]` | [↗](applications.md) |

@@ -7,12 +7,13 @@ report="$(mktemp "${RUNNER_TEMP:-/tmp}/baseharbor-native-pr-gate.XXXXXX.jsonl")"
 trap 'rm -f "$report"' EXIT
 
 prepare_exact_runtime_image() {
-  local source_sha image build_dir
+  local source_sha image build_dir receipt_dir image_id image_revision host_sha image_sha context
   source_sha="$(git rev-parse HEAD)"
   [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
   image="localhost/baseharbor-runtime:ci-native-${runtime}-${source_sha}"
   build_dir="${RUNNER_TEMP:-/tmp}/baseharbor-native-runtime-${runtime}-${source_sha}"
-  mkdir -p "$build_dir"
+  receipt_dir="${RUNNER_TEMP:-/tmp}/baseharbor-native-receipt-${runtime}-${source_sha}"
+  mkdir -p "$build_dir" "$receipt_dir"
   CGO_ENABLED=0 go build -trimpath \
     -ldflags="-s -w -X main.commit=${source_sha} -X main.date=unknown" \
     -o "$build_dir/baha" ./cmd/baha
@@ -22,16 +23,50 @@ version = json.load(sys.stdin)
 if version.get("commit") != sys.argv[1]:
     raise SystemExit("native runtime binary does not match the checked-out source SHA")
 ' "$source_sha"
+  host_sha="$(sha256sum "$build_dir/baha" | awk '{print $1}')"
   cp deploy/control-plane/Dockerfile.binary "$build_dir/Dockerfile"
-  "$runtime" build --pull --tag "$image" "$build_dir"
-  "$runtime" image inspect "$image" >/dev/null
-  "$runtime" run --rm "$image" system version -o json | python3 -c '
+  "$runtime" build --pull \
+    --label "org.opencontainers.image.revision=${source_sha}" \
+    --tag "$image" "$build_dir"
+  image_id="$("$runtime" image inspect --format '{{.Id}}' "$image")"
+  image_revision="$("$runtime" image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")"
+  image_sha="$("$runtime" run --rm --network none --entrypoint sha256sum "$image" /usr/local/bin/baha | awk '{print $1}')"
+  "$runtime" run --rm --network none "$image" system version -o json | python3 -c '
 import json, sys
 version = json.load(sys.stdin)
 if version.get("commit") != sys.argv[1]:
     raise SystemExit("native runtime image does not contain the checked-out source SHA")
 ' "$source_sha"
+  [[ "$image_revision" == "$source_sha" ]]
+  [[ "$host_sha" =~ ^[0-9a-f]{64}$ ]]
+  [[ "$image_sha" == "$host_sha" ]]
+  [[ "$image_id" =~ ^(sha256:)?[0-9a-f]{64}$ ]]
+  context="${DOCKER_HOST:-}"
+  if [[ -z "$context" ]]; then
+    context="${BASEHARBOR_TEST_RUNTIME_CONTEXT:-$runtime-local}"
+  fi
+  receipt="$receipt_dir/runtime-image-receipt.json"
+  python3 - "$receipt" "$source_sha" "$host_sha" "$image" "$image_id" "$runtime" "$context" <<'PY'
+import json, pathlib, re, sys
+path, source, binary, image, image_id, runtime, context = sys.argv[1:]
+receipt = {
+    "source_sha": source,
+    "binary_sha256": binary,
+    "image_ref": image,
+    "image_id": image_id,
+    "runtime": runtime,
+    "context": context,
+}
+if (re.fullmatch(r"[0-9a-f]{40}", source) is None
+        or re.fullmatch(r"[0-9a-f]{64}", binary) is None
+        or re.fullmatch(r"(sha256:)?[0-9a-f]{64}", image_id) is None
+        or runtime not in {"docker", "podman"}
+        or not context):
+    raise SystemExit("candidate runtime receipt is incomplete")
+pathlib.Path(path).write_text(json.dumps(receipt, indent=2) + "\n")
+PY
   export BASEHARBOR_RUNTIME_IMAGE="$image"
+  export BASEHARBOR_CANDIDATE_RUNTIME_RECEIPT="$receipt"
   printf 'Using exact native runtime image %s\n' "$image"
 }
 
