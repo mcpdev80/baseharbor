@@ -215,12 +215,11 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 		t.Fatalf("MCP backup archive missing: %v", err)
 	}
 
-	_, needsFirstDestroyConsent := callMCPAcceptanceToolToleratingConsent(t, ctx, clientSession, "baseharbor.app.setup.destroy", map[string]any{"approval": true})
+	firstDestroyResult, needsFirstDestroyConsent := callMCPAcceptanceToolToleratingConsent(t, ctx, clientSession, "baseharbor.app.setup.destroy", map[string]any{"approval": true})
 	if needsFirstDestroyConsent {
-		destroyPlan := callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.plan", map[string]any{})
 		callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.setup.destroy", map[string]any{
 			"approval":                true,
-			"provider_change_consent": mcpAcceptanceProviderChangeConsent(t, destroyPlan),
+			"provider_change_consent": mcpAcceptanceConsentFromError(t, firstDestroyResult),
 		})
 	}
 	callMCPAcceptanceTool(t, ctx, clientSession, "baseharbor.app.data.restore", map[string]any{
@@ -279,6 +278,41 @@ func mcpAcceptanceProviderChangeConsent(t *testing.T, planResult *mcp.CallToolRe
 	walk(payload)
 	if planID == "" {
 		t.Fatalf("plan result lacks a plan id for consent: %s", raw)
+	}
+	return map[string]any{"plan_id": planID, "first": true, "second": true, "delete_data": false}
+}
+
+// mcpAcceptanceConsentFromError extracts provider_change_consent from an
+// approval_required error's details.scope.plan_id field.
+func mcpAcceptanceConsentFromError(t *testing.T, errorResult *mcp.CallToolResult) map[string]any {
+	t.Helper()
+	raw := formatMCPAcceptanceContent(errorResult)
+	var payload any
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("error result is not JSON: %v\n%s", err, raw)
+	}
+	planID := ""
+	var walk func(any)
+	walk = func(v any) {
+		switch value := v.(type) {
+		case map[string]any:
+			for k, child := range value {
+				if k == "plan_id" {
+					if s, ok := child.(string); ok && s != "" && planID == "" {
+						planID = s
+					}
+				}
+				walk(child)
+			}
+		case []any:
+			for _, child := range value {
+				walk(child)
+			}
+		}
+	}
+	walk(payload)
+	if planID == "" {
+		t.Fatalf("error result lacks a plan_id for consent: %s", raw)
 	}
 	return map[string]any{"plan_id": planID, "first": true, "second": true, "delete_data": false}
 }
