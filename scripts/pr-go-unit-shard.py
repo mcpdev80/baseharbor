@@ -52,6 +52,7 @@ REQUIRED_CLIENT_TESTS = {
     "TestCandidateRuntimeReceiptRejectsOtherContext",
     "TestCandidateRuntimeReceiptRejectsBinaryHashMismatch",
     "TestDevelopmentRuntimeImagePreservesExactCandidateSelection",
+    "TestCandidateRuntimeImageInBrokerCallsPullResolved",
 }
 
 

@@ -102,6 +102,16 @@ func ensureAndStartRuntimeBrokerWithCoreReport(ctx context.Context, progress io.
 			return fmt.Errorf("refresh development runtime image: %w", err)
 		}
 	}
+	// Candidate CI images must verify their trusted runtime receipt through the
+	// fail-closed pull path. This ensures native, docker+podman, and
+	// data-capabilities paths verify the candidate receipt live, never skipping
+	// verification based on IsMutableDevelopmentImage alone.
+	if candidateRuntimeImage.MatchString(runtimeImage) {
+		cli.ReportActivityDetail(progress, "verifying candidate runtime image")
+		if err := pullResolvedRuntimeImage(ctx, compose, runtimeImage, ""); err != nil {
+			return fmt.Errorf("verify candidate runtime image: %w", err)
+		}
+	}
 	// Repository prerequisites already start and recover the selected trust
 	// plane. Reapplying its renderer here can restart and seal OpenBao after
 	// that verification; broker PKI consumes the existing installation only.

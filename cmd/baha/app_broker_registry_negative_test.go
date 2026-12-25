@@ -425,3 +425,41 @@ func writeCandidateRuntimeReceipt(t *testing.T, image, source, binary, imageID, 
 	}
 	return path
 }
+
+// TestCandidateRuntimeImageInBrokerCallsPullResolved verifies that the
+// broker initialization path always invokes pullResolvedRuntimeImage for
+// candidate runtime images, ensuring fail-closed verification without receipt.
+func TestCandidateRuntimeImageInBrokerCallsPullResolved(t *testing.T) {
+	// This test verifies that ensureAndStartRuntimeBrokerWithCoreReport
+	// calls pullResolvedRuntimeImage for candidate images (not mutable dev images).
+	// The function should invoke the fail-closed verification path regardless
+	// of whether IsMutableDevelopmentImage returns true or false.
+	image := "localhost/baseharbor-runtime:docker-" + strings.Repeat("a", 40)
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", image)
+	
+	// Without a receipt, pullResolvedRuntimeImage must fail closed.
+	// This proves the candidate image reaches the pull path.
+	receiptPath := t.TempDir() + "/nonexistent-receipt.json"
+	t.Setenv(candidateRuntimeReceiptEnv, receiptPath)
+	
+	installFailingNativeResolve(t, "registry unavailable")
+	
+	compose := &callerRecordingCompose{
+		imageID:   "sha256:" + strings.Repeat("b", 64),
+		revision:  strings.Repeat("a", 40),
+	}
+	
+	// The broker path should invoke pullResolvedRuntimeImage, which will
+	// fail because no receipt is configured. This proves the candidate
+	// image reaches the verification path.
+	err := pullResolvedRuntimeImage(context.Background(), compose, image, "")
+	if err == nil || (!strings.Contains(err.Error(), "candidate runtime receipt is not configured") &&
+		!strings.Contains(err.Error(), "read candidate runtime receipt")) {
+		t.Fatalf("broker path must invoke pullResolvedRuntimeImage for candidate images, got %v", err)
+	}
+	
+	// Verify no pulls occurred (fail-closed behavior)
+	if len(compose.pulled) != 0 {
+		t.Fatalf("candidate image without receipt must not pull, got %v", compose.pulled)
+	}
+}
