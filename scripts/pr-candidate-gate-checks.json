@@ -93,25 +93,19 @@
       ]
     },
     {
-      "id": "cli/coreless-secrets-native-acceptance",
+      "id": "cli/core-stop-native-acceptance",
       "runtime": "workflow_job",
       "paths": [
-        "cmd/baha/app_secrets_selective_runtime_test.go",
-        "cmd/baha/app_secrets_shared_runtime_test.go",
-        "cmd/baha/application_broker_retirement.go",
-        "cmd/baha/application_management_dependency.go",
-        "cmd/baha/application_provider_authorization.go",
-        "cmd/baha/repository_up.go",
-        "cmd/baha/runtime_repository_up.go"
+        "cmd/baha/control_plane_stop_native_test.go"
       ],
       "checks": [
         {
           "kind": "workflow_job",
-          "target": "candidate_coreless_secrets_docker"
+          "target": "candidate_core_stop_docker"
         },
         {
           "kind": "workflow_job",
-          "target": "candidate_coreless_secrets_podman"
+          "target": "candidate_core_stop_podman"
         }
       ]
     }
