@@ -489,22 +489,42 @@ func pullResolvedRuntimeImageProgress(ctx context.Context, compose bhruntime.Run
 			// this branch only names the resolve cause.
 			return fmt.Errorf("resolve BaseHarbor runtime image %q: %w", location, err)
 		}
-		if resolveUnavailable(err) && allowFallback {
-			// A reference explicitly under localhost may already name the exact
-			// candidate image loaded into this runtime (for example, a CI
-			// acceptance image). In the opt-in development fallback, reuse that
-			// local image instead of asking the runtime to pull the same localhost
-			// tag from a registry that is not running. Hard rejections above are
-			// never eligible for this path.
-			if localRuntimeImagePresent(ctx, compose, location) {
-				report("using the preloaded local development runtime image")
+		if resolveUnavailable(err) {
+			// A narrowly named CI candidate may already be present in the selected
+			// engine. Accept it only when the trusted candidate receipt binds the
+			// exact source, binary and image identity. Hard rejections above are
+			// never eligible for this path, and ordinary mutable tags still require
+			// the explicit legacy opt-in below.
+			if candidateRuntimeImage.MatchString(location) {
+				receipt, receiptErr := loadCandidateRuntimeReceipt()
+				if receiptErr != nil {
+					return fmt.Errorf("resolve BaseHarbor runtime image %q: %w", location, receiptErr)
+				}
+				if verifyErr := verifyCandidateRuntimeReceipt(ctx, compose, receipt, location); verifyErr != nil {
+					return fmt.Errorf("resolve BaseHarbor runtime image %q: %w", location, verifyErr)
+				}
+				report("using the verified preloaded CI candidate runtime image")
 				return nil
 			}
-			// Explicit legacy development opt-in: pull the original tag
-			// reference. Class-gated: a public-default rejection and an
-			// endpoint denial both fail closed above, so this fallback
-			// bypasses no rejection rule.
-			resolvedImage = location
+			if allowFallback {
+				// A reference explicitly under localhost may already name the exact
+				// candidate image loaded into this runtime (for example, a CI
+				// acceptance image). In the opt-in development fallback, reuse that
+				// local image instead of asking the runtime to pull the same localhost
+				// tag from a registry that is not running. Hard rejections above are
+				// never eligible for this path.
+				if localRuntimeImagePresent(ctx, compose, location) {
+					report("using the preloaded local development runtime image")
+					return nil
+				}
+				// Explicit legacy development opt-in: pull the original tag
+				// reference. Class-gated: a public-default rejection and an
+				// endpoint denial both fail closed above, so this fallback
+				// bypasses no rejection rule.
+				resolvedImage = location
+			} else {
+				return fmt.Errorf("resolve BaseHarbor runtime image %q: %w", location, err)
+			}
 		} else {
 			return fmt.Errorf("resolve BaseHarbor runtime image %q: %w", location, err)
 		}
