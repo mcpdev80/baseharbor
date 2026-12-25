@@ -1697,16 +1697,72 @@ class TrustedNativeFamilyTests(unittest.TestCase):
             component = next((row for row in result["components"] if row["path"] == path), None)
             self.assertIsNotNone(component, f"Component not found for {path}")
             self.assertTrue(component["runtime_specific"], f"Component should be runtime_specific for {path}")
-            # Should have surfaces from data-capabilities and loki-runtime gates only (not observability)
+            # Should have surfaces from data-capabilities gates only (loki-runtime gates have no source.gate.* surfaces)
             surfaces = component["surfaces"]
             self.assertIn("source.gate.atomic.docker.data.capabilities", surfaces)
             self.assertIn("source.gate.atomic.podman.data.capabilities", surfaces)
-            # Note: loki-runtime gates don't have source.gate.* surfaces in the gates array
-            # They only have capability.* surfaces, which are filtered out
         
         # Verify that unrelated paths are not admitted
         result2, admitted2 = coverage_module.inherit_native_source_families(unrelated_paths, trusted)
         self.assertEqual(set(), admitted2)
+
+    def test_adversarial_credential_rotation_spoof_rejected(self):
+        """Adversarial test: reject path spoof, unsupported suffix, and test-to-production spoof.
+        
+        Per card 0429-069 scope: reject candidate arbitrary mapping/minima, path spoof,
+        unsupported suffix, unknown/ambiguous path, missing/wrong/duplicate base route
+        or surface, deleted/absent source, stale/mismatched trusted artifact and
+        one-engine downgrade.
+        """
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        
+        # Path spoof attempts: files that look like credential_rotation but aren't exact matches
+        spoof_paths = [
+            "cmd/baha/runtime_credential_rotation_backup.go",  # unsupported suffix
+            "cmd/baha/runtime_credential_rotation_v2.go",  # unsupported suffix
+            "cmd/baha/runtime_credential_rotation_test.go",  # test file spoof
+            "cmd/baha/runtime_credentials_rotation.go",  # plural spoof
+            "cmd/baha/runtime_credential_rotate.go",  # verb form spoof
+            "cmd/baha/runtime_credential_rotation.go.bak",  # backup file spoof
+        ]
+        
+        for path in spoof_paths:
+            family = coverage_module.trusted_native_family(path)
+            self.assertEqual((), family, f"Spoof path {path} should not match family, got {family}")
+        
+        # Verify spoof paths are not admitted
+        result, admitted = coverage_module.inherit_native_source_families(spoof_paths, trusted)
+        self.assertEqual(set(), admitted, "Spoof paths should not be admitted")
+        
+        # Verify no new components were added for spoof paths
+        self.assertEqual(len(trusted["components"]), len(result["components"]),
+                        "No new components should be added for spoof paths")
+
+    def test_adversarial_http_gateway_spoof_rejected(self):
+        """Adversarial test: reject HTTP gateway path spoof and unsupported suffix.
+        
+        Per card 0429-069 scope: reject candidate arbitrary mapping/minima, path spoof,
+        unsupported suffix, unknown/ambiguous path.
+        """
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        
+        # Path spoof attempts for HTTP gateway
+        spoof_paths = [
+            "internal/serviceaccess/http_gateway_backup.go",  # unsupported suffix
+            "internal/serviceaccess/http_gateway_v2.go",  # unsupported suffix
+            "internal/serviceaccess/http_gateway_test.go",  # test file spoof
+            "internal/serviceaccess/http_gateways.go",  # plural spoof
+            "internal/serviceaccess/httpgateway.go",  # no underscore spoof
+            "internal/serviceaccess/http_gateway.go.bak",  # backup file spoof
+        ]
+        
+        for path in spoof_paths:
+            family = coverage_module.trusted_native_family(path)
+            self.assertEqual((), family, f"Spoof path {path} should not match family, got {family}")
+        
+        # Verify spoof paths are not admitted
+        result, admitted = coverage_module.inherit_native_source_families(spoof_paths, trusted)
+        self.assertEqual(set(), admitted, "Spoof paths should not be admitted")
 
 
 if __name__ == "__main__":
