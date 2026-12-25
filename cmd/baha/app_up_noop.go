@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -63,13 +65,7 @@ func repositoryControlStateFingerprint(resolved resolvedApplication) (string, er
 	if !resolved.FromRepository {
 		return "", nil
 	}
-	h := sha256.New()
-	write := func(name string, data []byte) {
-		_, _ = io.WriteString(h, name)
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(data)
-		_, _ = h.Write([]byte{0})
-	}
+	h, write := newCanonicalFingerprintHash()
 
 	manifestPath := strings.TrimSpace(resolved.ManifestPath)
 	if manifestPath == "" {
@@ -99,11 +95,10 @@ func repositoryControlStateFingerprint(resolved resolvedApplication) (string, er
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func repositoryDesiredStateFingerprint(ctx context.Context, resolved resolvedApplication) (string, error) {
-	if !resolved.FromRepository {
-		return "", nil
-	}
-	repoRoot := resolved.repositoryRoot()
+// newCanonicalFingerprintHash returns the SHA-256 hasher and its canonical
+// name/data writer shared by every desired-state fingerprint derivation, so
+// all fingerprint inputs are hashed with the exact same framing.
+func newCanonicalFingerprintHash() (hash.Hash, func(string, []byte)) {
 	h := sha256.New()
 	write := func(name string, data []byte) {
 		_, _ = io.WriteString(h, name)
@@ -111,6 +106,15 @@ func repositoryDesiredStateFingerprint(ctx context.Context, resolved resolvedApp
 		_, _ = h.Write(data)
 		_, _ = h.Write([]byte{0})
 	}
+	return h, write
+}
+
+func repositoryDesiredStateFingerprint(ctx context.Context, resolved resolvedApplication) (string, error) {
+	if !resolved.FromRepository {
+		return "", nil
+	}
+	repoRoot := resolved.repositoryRoot()
+	h, write := newCanonicalFingerprintHash()
 
 	if err := writeRepositoryTreeFingerprint(ctx, write, "canonical", repoRoot); err != nil {
 		return "", err
@@ -170,6 +174,130 @@ func writeRepositoryTreeFingerprint(ctx context.Context, write func(string, []by
 	return nil
 }
 
+// revisionTreeEntry is one blob entry of a fetched Git revision.
+type revisionTreeEntry struct {
+	Mode string
+	Path string
+	SHA  string
+}
+
+// revisionTree is the read-only blob view of one fetched Git revision.
+type revisionTree struct {
+	entries []revisionTreeEntry
+	byPath  map[string]revisionTreeEntry
+	blobs   map[string][]byte
+}
+
+// blob returns the content of one revision-tree path, if the revision tracks it.
+func (t *revisionTree) blob(path string) ([]byte, bool) {
+	entry, ok := t.byPath[path]
+	if !ok {
+		return nil, false
+	}
+	content, ok := t.blobs[entry.SHA]
+	return content, ok
+}
+
+// loadRevisionTree reads one fetched revision's blob view via ls-tree plus one batched cat-file.
+func loadRevisionTree(ctx context.Context, repoRoot, revision string) (*revisionTree, error) {
+	raw, err := runGitOutput(ctx, repoRoot, nil, nil, "ls-tree", "-r", "-z", revision)
+	if err != nil {
+		return nil, fmt.Errorf("read fetched target revision %s tree: %w", revision, err)
+	}
+	tree := &revisionTree{byPath: map[string]revisionTreeEntry{}, blobs: map[string][]byte{}}
+	seenSHA := map[string]bool{}
+	var shas []string
+	for _, chunk := range strings.Split(raw, "\x00") {
+		if chunk == "" {
+			continue
+		}
+		tab := strings.Index(chunk, "\t")
+		var fields []string
+		if tab >= 0 {
+			fields = strings.Fields(chunk[:tab])
+		}
+		if tab < 0 || len(fields) != 3 {
+			return nil, fmt.Errorf("parse fetched target revision %s tree entry", revision)
+		}
+		entry := revisionTreeEntry{Mode: fields[0], SHA: fields[2], Path: chunk[tab+1:]}
+		if entry.Path == "" || strings.HasPrefix(entry.Path, "/") {
+			return nil, errors.New("invalid path in fetched target revision tree")
+		}
+		tree.entries = append(tree.entries, entry)
+		tree.byPath[filepath.ToSlash(entry.Path)] = entry
+		if !seenSHA[entry.SHA] {
+			seenSHA[entry.SHA] = true
+			shas = append(shas, entry.SHA)
+		}
+	}
+	sort.Slice(tree.entries, func(i, j int) bool { return tree.entries[i].Path < tree.entries[j].Path })
+	blobs, err := gitRevisionBlobContents(ctx, repoRoot, shas)
+	if err != nil {
+		return nil, err
+	}
+	tree.blobs = blobs
+	return tree, nil
+}
+
+// gitRevisionBlobContents reads the requested blobs in one `git cat-file --batch` process.
+func gitRevisionBlobContents(ctx context.Context, repoRoot string, shas []string) (map[string][]byte, error) {
+	if len(shas) == 0 {
+		return map[string][]byte{}, nil
+	}
+	out, err := runGitOutput(ctx, repoRoot, strings.NewReader(strings.Join(shas, "\n")+"\n"), nil, "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	data := []byte(out)
+	contents := make(map[string][]byte, len(shas))
+	pos := 0
+	for _, sha := range shas {
+		nl := bytes.IndexByte(data[pos:], '\n')
+		if nl < 0 {
+			return nil, fmt.Errorf("read fetched target revision blob %s", sha)
+		}
+		header := string(data[pos : pos+nl])
+		pos += nl + 1
+		fields := strings.Fields(header)
+		if len(fields) == 2 && fields[1] == "missing" {
+			return nil, fmt.Errorf("fetched target revision blob %s is missing", sha)
+		}
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("parse fetched target revision blob header %q", header)
+		}
+		var size int
+		if _, err := fmt.Sscanf(fields[2], "%d", &size); err != nil {
+			return nil, fmt.Errorf("parse fetched target revision blob size %q", fields[2])
+		}
+		if pos+size > len(data) {
+			return nil, fmt.Errorf("read fetched target revision blob %s", sha)
+		}
+		contents[sha] = data[pos : pos+size]
+		pos += size + 1
+	}
+	return contents, nil
+}
+
+// loadRevisionSourceModel validates the fetched target revision's source model
+// through the same development loader, staged in a private temporary directory.
+func loadRevisionSourceModel(tree *revisionTree) (development.SourceModel, error) {
+	data, _ := tree.blob(development.SourceModelRelativePath)
+	dir, err := os.MkdirTemp("", "baseharbor-target-source-model")
+	if err != nil {
+		return development.SourceModel{}, err
+	}
+	defer os.RemoveAll(dir)
+	modelDir := filepath.Join(dir, ".baseharbor")
+	if err := os.MkdirAll(modelDir, 0o700); err != nil {
+		return development.SourceModel{}, err
+	}
+	if err := os.WriteFile(filepath.Join(modelDir, "sources.yaml"), data, 0o600); err != nil {
+		return development.SourceModel{}, err
+	}
+	model, _, err := development.LoadSourceModel(filepath.Join(dir, application.RepositoryManifestName))
+	return model, err
+}
+
 func fingerprintResolvedWorkspace(ctx context.Context, resolved resolvedApplication, write func(string, []byte)) error {
 	model, sourceModelPath, err := development.LoadSourceModel(resolved.ManifestPath)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, development.ErrWorkspaceModelMissing) {
@@ -178,14 +306,23 @@ func fingerprintResolvedWorkspace(ctx context.Context, resolved resolvedApplicat
 	if err != nil {
 		return err
 	}
-	if model.Application != resolved.Manifest.Name {
-		return fmt.Errorf("source model application %q does not match application manifest %q", model.Application, resolved.Manifest.Name)
-	}
 	data, err := os.ReadFile(sourceModelPath)
 	if err != nil {
 		return fmt.Errorf("read canonical source model: %w", err)
 	}
-	write("portable/.baseharbor/sources.yaml", data)
+	return fingerprintWorkspaceSources(ctx, resolved, write, model, data)
+}
+
+// fingerprintWorkspaceSources writes the canonical fingerprint of one resolved
+// workspace: the source model itself plus every component's source identity
+// and source tree. Both the working-tree desired-state fingerprint and the
+// read-only fetched-target candidate fingerprint bind through this one helper,
+// so the shown and bound digests can never diverge.
+func fingerprintWorkspaceSources(ctx context.Context, resolved resolvedApplication, write func(string, []byte), model development.SourceModel, modelData []byte) error {
+	if model.Application != resolved.Manifest.Name {
+		return fmt.Errorf("source model application %q does not match application manifest %q", model.Application, resolved.Manifest.Name)
+	}
+	write("portable/.baseharbor/sources.yaml", modelData)
 
 	mapping, _, err := development.LoadWorkspaceMapping(resolved.ManifestPath, resolved.Manifest.Name)
 	if err != nil {
@@ -196,33 +333,42 @@ func fingerprintResolvedWorkspace(ctx context.Context, resolved resolvedApplicat
 		return err
 	}
 	for _, component := range workspace.Components {
-		identity, err := json.Marshal(struct {
-			Component string                 `json:"component"`
-			Source    string                 `json:"source"`
-			Type      development.SourceKind `json:"type"`
-			Identity  string                 `json:"identity"`
-			Ref       string                 `json:"ref,omitempty"`
-			SubPath   string                 `json:"sub_path,omitempty"`
-			Image     string                 `json:"image,omitempty"`
-		}{
-			Component: component.Component,
-			Source:    component.Source,
-			Type:      component.Type,
-			Identity:  component.Identity,
-			Ref:       component.Ref,
-			SubPath:   component.SubPath,
-			Image:     component.Image,
-		})
-		if err != nil {
+		if err := writeComponentSourceIdentity(write, component); err != nil {
 			return err
 		}
-		write("component/"+component.Component+"/source-identity.json", identity)
 		if component.Type == development.SourceRepository || component.Type == development.SourceLocal {
 			if err := writeRepositoryTreeFingerprint(ctx, write, "component/"+component.Component+"/source", component.Root); err != nil {
 				return fmt.Errorf("fingerprint component %s source: %w", component.Component, err)
 			}
 		}
 	}
+	return nil
+}
+
+// writeComponentSourceIdentity writes one component's canonical source
+// identity JSON under its logical fingerprint label.
+func writeComponentSourceIdentity(write func(string, []byte), component development.ResolvedComponentSource) error {
+	identity, err := json.Marshal(struct {
+		Component string                 `json:"component"`
+		Source    string                 `json:"source"`
+		Type      development.SourceKind `json:"type"`
+		Identity  string                 `json:"identity"`
+		Ref       string                 `json:"ref,omitempty"`
+		SubPath   string                 `json:"sub_path,omitempty"`
+		Image     string                 `json:"image,omitempty"`
+	}{
+		Component: component.Component,
+		Source:    component.Source,
+		Type:      component.Type,
+		Identity:  component.Identity,
+		Ref:       component.Ref,
+		SubPath:   component.SubPath,
+		Image:     component.Image,
+	})
+	if err != nil {
+		return err
+	}
+	write("component/"+component.Component+"/source-identity.json", identity)
 	return nil
 }
 
