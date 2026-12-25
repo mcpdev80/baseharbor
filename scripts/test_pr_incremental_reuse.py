@@ -154,6 +154,11 @@ class EphemeralReuseTests(unittest.TestCase):
         result = self.decide(["internal/deployment/state.go"], demo=True)
         self.assertEqual("", result["runtime_matrix"]["include"][0]["reuse_from"])
 
+    def test_empty_diff_never_reuses_a_runtime_gate(self):
+        # A byte-identical candidate (empty diff) is not a proven unchanged-input reuse.
+        result = self.decide([])
+        self.assertEqual("", result["runtime_matrix"]["include"][0]["reuse_from"])
+
     def test_reused_runtime_job_does_not_extend_original_evidence_lifetime(self):
         self.jobs[-1] = job(self.jobs[-1]["name"].replace("Executed ", "Reused "))
         result = self.decide(["docs/guide.md"], demo=True)
