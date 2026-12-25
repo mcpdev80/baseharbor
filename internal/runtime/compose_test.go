@@ -132,61 +132,112 @@ func TestDestroyProjectRemoveOrphansRemovesOwnedResourcesOutsideCurrentComposeMo
 	}
 	script := `#!/bin/sh
 set -eu
-printf '%s
-' "$*" >> "$CALL_LOG"
+printf '%s\n' "$*" >> "$CALL_LOG"
 
-case "$1 $2" in
+sub="$1 $2"
+filter=""
+if [ "$2" = "ls" ]; then
+  shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --filter) filter="$2"; shift 2 ;;
+      --format) shift 2 ;;
+      -a) shift ;;
+      *) shift ;;
+    esac
+  done
+fi
+
+case "$sub" in
   "container ls")
+    if [ -n "$filter" ]; then
+      case "$filter" in
+        "label=com.docker.compose.project=bh-local-shared")
+          if [ ! -f "$STATE_DIR/containers-removed" ]; then
+            printf '%s\n' 'cid-current|current' 'cid-orphan|orphan'
+          fi
+          ;;
+      esac
+      exit 0
+    fi
     if [ ! -f "$STATE_DIR/containers-removed" ]; then
-      printf '%s
-' current orphan unrelated
+      printf '%s\n' current orphan unrelated
     else
-      printf '%s
-' unrelated
+      printf '%s\n' unrelated
     fi
     exit 0
     ;;
   "network ls")
+    if [ -n "$filter" ]; then
+      case "$filter" in
+        "label=com.docker.compose.project=bh-local-shared")
+          if [ ! -f "$STATE_DIR/network-removed" ]; then
+            printf '%s\n' 'cid-net|shared-net'
+          fi
+          ;;
+      esac
+      exit 0
+    fi
     if [ ! -f "$STATE_DIR/network-removed" ]; then
-      printf '%s
-' shared-net unrelated-net
+      printf '%s\n' shared-net unrelated-net
     else
-      printf '%s
-' unrelated-net
+      printf '%s\n' unrelated-net
     fi
     exit 0
     ;;
   "volume ls")
+    if [ -n "$filter" ]; then
+      case "$filter" in
+        "label=com.docker.compose.project=bh-local-shared")
+          if [ ! -f "$STATE_DIR/volume-removed" ]; then
+            printf '%s\n' 'shared-vol'
+          fi
+          ;;
+      esac
+      exit 0
+    fi
     if [ ! -f "$STATE_DIR/volume-removed" ]; then
-      printf '%s
-' shared-vol
+      printf '%s\n' shared-vol
     fi
     exit 0
     ;;
   "container inspect")
-    if [ ! -f "$STATE_DIR/containers-removed" ]; then
-      printf '%s
-'         '/current|bh-local-shared|<no value>'         '/orphan|bh-local-shared|<no value>'         '/unrelated|other-project|<no value>'
-    else
-      printf '%s
-' '/unrelated|other-project|<no value>'
-    fi
+    case "$4" in
+      *'{{.Id}}|{{.Name}}|'*)
+        if [ ! -f "$STATE_DIR/containers-removed" ]; then
+          printf '%s\n' 'cid-current-full|/current|bh-local-shared|<no value>' 'cid-orphan-full|/orphan|bh-local-shared|<no value>'
+        fi
+        ;;
+      *)
+        if [ ! -f "$STATE_DIR/containers-removed" ]; then
+          printf '%s\n' '/current|bh-local-shared|<no value>' '/orphan|bh-local-shared|<no value>' '/unrelated|other-project|<no value>'
+        else
+          printf '%s\n' '/unrelated|other-project|<no value>'
+        fi
+        ;;
+    esac
     exit 0
     ;;
   "network inspect")
-    if [ ! -f "$STATE_DIR/network-removed" ]; then
-      printf '%s
-'         'shared-net|bh-local-shared|<no value>'         'unrelated-net|other-project|<no value>'
-    else
-      printf '%s
-' 'unrelated-net|other-project|<no value>'
-    fi
+    case "$4" in
+      *'{{.Id}}|{{.Name}}|'*)
+        if [ ! -f "$STATE_DIR/network-removed" ]; then
+          printf '%s\n' 'cid-net-full|shared-net|bh-local-shared|<no value>'
+        fi
+        ;;
+      *)
+        if [ ! -f "$STATE_DIR/network-removed" ]; then
+          printf '%s\n' 'shared-net|bh-local-shared|<no value>' 'unrelated-net|other-project|<no value>'
+        else
+          printf '%s\n' 'unrelated-net|other-project|<no value>'
+        fi
+        ;;
+    esac
     exit 0
     ;;
   "volume inspect")
     if [ ! -f "$STATE_DIR/volume-removed" ]; then
-      printf '%s
-' 'shared-vol|bh-local-shared|<no value>'
+      printf '%s\n' 'shared-vol|bh-local-shared|<no value>'
     fi
     exit 0
     ;;
@@ -205,8 +256,7 @@ if [ "$1 $2" = "volume rm" ]; then
   exit 0
 fi
 
-printf 'unexpected arguments: %s
-' "$*" >&2
+printf 'unexpected arguments: %s\n' "$*" >&2
 exit 2
 `
 	if err := os.WriteFile(runtimePath, []byte(script), 0o755); err != nil {
@@ -226,6 +276,7 @@ exit 2
 	}
 	calls := string(raw)
 	for _, want := range []string{
+		"container ls -a --filter label=com.docker.compose.project=bh-local-shared",
 		"container rm -f -v current",
 		"container rm -f -v orphan",
 		"network rm shared-net",
