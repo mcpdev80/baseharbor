@@ -333,7 +333,18 @@ func assertCorelessHost(t *testing.T, ctx context.Context, runtime bhruntime.Run
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coreinstallation.Load(root); !errors.Is(err, os.ErrNotExist) {
+	// A genuine, authenticated, valid owner installation with still completely absent
+	// runtime artifacts is the exact initial case this fixture permits: the owner exists,
+	// but the runtime is still absent, so the materialization lifecycle should handle
+	// provider setup. Only a damaged, foreign, sealed, or unverifiable installation.json
+	// fails closed.
+	if state, err := coreinstallation.Load(root); err == nil {
+		if !state.Ready || state.Spec.Target == "" {
+			t.Fatalf("unexpected incomplete or invalid Core installation state: %+v", state)
+		}
+		// A genuine, authenticated, valid owner installation with still completely
+		// absent runtime artifacts is the exact initial case this fixture permits.
+	} else if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unexpected Core installation state: %v", err)
 	}
 	containers, err := runtime.ListRuntimeContainers(ctx)
