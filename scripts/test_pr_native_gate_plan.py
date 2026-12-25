@@ -485,6 +485,25 @@ class NativeGatePlanTests(unittest.TestCase):
         ]}, planner.plan_native_impact(
             ['cmd/baha/greenfield_isolated_core_native_test.go'], data, requirements))
 
+    def test_application_candidate_lifecycle_reconciles_exact_trusted_routes(self):
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        paths = ["cmd/baha/app_update.go", "cmd/baha/app_doctor_repair.go"]
+        gates = {f"{kind}/{engine}/{gate}" for engine in ("docker", "podman")
+                 for kind, gate in (("atomic", "lifecycle"), ("atomic", "backup-restore"),
+                                    ("atomic", "data-capabilities"), ("integration", "coreless-lifecycle"))}
+        matrix = planner.plan_native_impact(paths, coverage, requirements,
+                                            trusted_runtime_gates=gates)
+        expected = {f"native/{engine}/{gate}" for engine in ("docker", "podman")
+                    for gate in ("coreless-lifecycle", "data-capabilities")}
+        self.assertEqual(expected, {row["id"] for row in matrix["include"]})
+        for row in matrix["include"]:
+            self.assertEqual(row["id"].split("/")[1], row["runtime"])
+        with self.assertRaisesRegex(ValueError, "absent from the trusted planner selected_gates"):
+            planner.plan_native_impact(paths, coverage, requirements,
+                                       trusted_runtime_gates=gates - {"atomic/podman/backup-restore"})
+        with self.assertRaisesRegex(ValueError, "require the exact trusted planner artifact"):
+            planner.plan_native_impact(paths, coverage, requirements)
+
     def test_remote_workstation_native_family_requires_both_trusted_checks(self):
         requirements = json.loads((ROOT / "release-requirements.json").read_text())
         paths = ["cmd/baha/remote_offboard.go",
@@ -496,6 +515,110 @@ class NativeGatePlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "uncataloged source change"):
             planner.plan_native_impact(["internal/controlplaneruntime/unclassified_auth.go"],
                                        coverage, requirements)
+
+    def test_inherited_http_gateway_routes_reconcile_with_exact_trusted_plan(self):
+        """Card 0429-069: the inherited HTTP gateway routes reconcile exactly.
+
+        The exact #2247 (066) source inherits all four reviewed pairs; with
+        the matching trusted planner artifact (base/head/integration bound) the
+        native selector keeps both data-capabilities checks and rejects nothing.
+        """
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        paths = ['internal/serviceaccess/http_gateway.go']
+        trusted_gates = {'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+                         'atomic/docker/observability', 'atomic/podman/observability',
+                         'atomic/docker/loki-runtime', 'atomic/podman/loki-runtime'}
+        self.assertEqual({'include': [
+            {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
+            {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
+        ]}, planner.plan_native_impact(paths, coverage, requirements,
+                                       trusted_runtime_gates=set(trusted_gates)))
+
+    def test_inherited_atomic_routes_missing_from_trusted_plan_fail_closed(self):
+        """Card 0429-069 negative: stale or wrong gate lists fail closed.
+
+        A trusted plan artifact that did not select an inherited route - a
+        stale artifact, a drifted catalog or a wrong gate - must abort the
+        native selector instead of dispatching a divergent runtime route.
+        """
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        paths = ['internal/serviceaccess/http_gateway.go']
+        trusted_gates = {'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+                         'atomic/docker/observability', 'atomic/podman/observability',
+                         'atomic/docker/loki-runtime', 'atomic/podman/loki-runtime'}
+        for stale in (set(),
+                      trusted_gates - {'atomic/podman/loki-runtime'},
+                      {'atomic/docker/lifecycle'}):
+            with self.assertRaisesRegex(ValueError,
+                                        'absent from the trusted planner selected_gates'):
+                planner.plan_native_impact(paths, coverage, requirements,
+                                           trusted_runtime_gates=set(stale))
+
+    def test_inherited_atomic_routes_require_trusted_plan_artifact(self):
+        """Card 0429-069 negative: inherited atomic routes need the artifact.
+
+        Without the exact trusted planner artifact the inherited atomic routes
+        cannot be reconciled, so the selector fails closed; non-family paths
+        keep their existing artifact-free routing.
+        """
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        with self.assertRaisesRegex(ValueError,
+                                    'require the exact trusted planner artifact'):
+            planner.plan_native_impact(['internal/serviceaccess/http_gateway.go'],
+                                       coverage, requirements)
+        self.assertEqual({'include': []}, planner.plan_native_impact(
+            ['docs/README.md'], coverage, requirements))
+
+    def test_credential_rotation_replay_reconciles_both_recovery_gates(self):
+        """Card 0429-069: exact #2237 (056) source reconciles both recovery gates.
+
+        The credential-rotation source inherits both atomic
+        control-plane-recovery gates; with the matching artifact the native
+        matrix stays empty because no native check owns the recovery seam. A
+        wrong gate list fails closed.
+        """
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        paths = ['cmd/baha/runtime_credential_rotation.go']
+        trusted_gates = {'atomic/docker/control-plane-recovery',
+                         'atomic/podman/control-plane-recovery'}
+        self.assertEqual({'include': []}, planner.plan_native_impact(
+            paths, coverage, requirements, trusted_runtime_gates=set(trusted_gates)))
+        with self.assertRaisesRegex(ValueError,
+                                    'absent from the trusted planner selected_gates'):
+            planner.plan_native_impact(paths, coverage, requirements,
+                                       trusted_runtime_gates={'atomic/docker/lifecycle'})
+
+    def test_candidate_cannot_replace_inherited_family_routing(self):
+        """Card 0429-069 negative: a candidate cannot replace family routing.
+
+        The actual #2247 candidate bootstrap row (narrower, data-capabilities
+        only) merges additively without shrinking the inherited routes, and no
+        approved minima may be injected for an inherited family source.
+        """
+        requirements = json.loads((ROOT / 'release-requirements.json').read_text())
+        path = 'internal/serviceaccess/http_gateway.go'
+        trusted_gates = {'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+                         'atomic/docker/observability', 'atomic/podman/observability',
+                         'atomic/docker/loki-runtime', 'atomic/podman/loki-runtime'}
+        candidate = {'schema': coverage['schema'], 'release': coverage['release'],
+                     'components': [{'id': 'candidate.gateway', 'path': path,
+                                     'surfaces': ['source.gate.atomic.docker.data.capabilities'],
+                                     'runtime_specific': True}],
+                     'native_checks': [{'id': 'native/docker/data-capabilities',
+                                        'source_components': ['candidate.gateway']}]}
+        self.assertEqual({'include': [
+            {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
+            {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
+        ]}, planner.plan_native_impact([path], coverage, requirements,
+                                       candidate=candidate,
+                                       trusted_runtime_gates=set(trusted_gates)))
+        with self.assertRaisesRegex(ValueError,
+                                    'approved minimum has no newly registered production mapping'):
+            planner.plan_native_impact([path], coverage, requirements,
+                                       candidate=candidate,
+                                       approved_native_additions={
+                                           path: ['source.gate.atomic.docker.data.capabilities']},
+                                       trusted_runtime_gates=set(trusted_gates))
 
 
 if __name__ == '__main__':
