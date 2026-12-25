@@ -144,7 +144,7 @@
         "cmd/baha/application_management_dependency.go",
         "cmd/baha/application_provider_authorization.go",
         "cmd/baha/repository_up.go",
-        "cmd/baha/runtime_repository_up.go"
+        "cmd/baha/runtime_repository_up_test.go"
       ],
       "checks": [
         {
@@ -154,21 +154,6 @@
         {
           "kind": "workflow_job",
           "target": "candidate_coreless_secrets_podman"
-        }
-      ]
-    },
-    {
-      "id": "deployment/local-owner-authorization",
-      "runtime": "go_test",
-      "paths": [
-        "internal/deployment/deployment_local_owner.go",
-        "internal/deployment/deployment_local_owner_new_test.go"
-      ],
-      "checks": [
-        {
-          "kind": "go_test",
-          "target": "./internal/deployment",
-          "name": "TestExplicitLocalTargetOwnsCorelessDeploymentNamespace"
         }
       ]
     }

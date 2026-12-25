@@ -2293,6 +2293,129 @@ jobs:
         if: always()
         run: bash scripts/ci-runtime-reset.sh podman
 
+  candidate_coreless_secrets_docker:
+    name: Candidate gate · candidate_coreless_secrets_docker
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_coreless_secrets_docker')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: docker
+      BASEHARBOR_SECRETS_LIFECYCLE_ACCEPTANCE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/coreless-secrets-docker-test.jsonl"
+          set +e
+          go test -json -count=1 -timeout 25m ./cmd/baha -run '^(TestSelectiveSecretsRuntimeAddRemoveReAdd|TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer)$' > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          required = {'TestSelectiveSecretsRuntimeAddRemoveReAdd', 'TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer'}
+          actions = {}
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              test = event.get("Test")
+              if test in required:
+                  actions.setdefault(test, set()).add(event.get("Action"))
+          missing = required - set(actions)
+          if missing:
+              raise SystemExit(f"required tests did not run: {missing}")
+          for test, acts in actions.items():
+              if not {"run", "pass"} <= acts or "skip" in acts or "fail" in acts:
+                  raise SystemExit(f"test {test} did not run and pass without skipping: {acts}")
+          PY
+      - name: Cleanup Docker runtime
+        if: always()
+        run: bash scripts/ci-runtime-reset.sh docker
+
+  candidate_coreless_secrets_podman:
+    name: Candidate gate · candidate_coreless_secrets_podman
+    needs: pr_candidate_advisory
+    if: contains(fromJSON(needs.pr_candidate_advisory.outputs.workflow_jobs || '[]'), 'candidate_coreless_secrets_podman')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      BASEHARBOR_TEST_RUNTIME: podman
+      BASEHARBOR_SECRETS_LIFECYCLE_ACCEPTANCE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare isolated rootless runtime
+        run: bash scripts/ci-core-rootless-runtime.sh
+      - name: Run candidate gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/coreless-secrets-podman-test.jsonl"
+          set +e
+          go test -json -count=1 -timeout 25m ./cmd/baha -run '^(TestSelectiveSecretsRuntimeAddRemoveReAdd|TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer)$' > "$output" 2>&1
+          status=$?
+          set -e
+          cat "$output"
+          test "$status" -eq 0
+          python3 - "$output" <<'PY'
+          import json
+          import sys
+          required = {'TestSelectiveSecretsRuntimeAddRemoveReAdd', 'TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer'}
+          actions = {}
+          for line in open(sys.argv[1], encoding="utf-8"):
+              try:
+                  event = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              test = event.get("Test")
+              if test in required:
+                  actions.setdefault(test, set()).add(event.get("Action"))
+          missing = required - set(actions)
+          if missing:
+              raise SystemExit(f"required tests did not run: {missing}")
+          for test, acts in actions.items():
+              if not {"run", "pass"} <= acts or "skip" in acts or "fail" in acts:
+                  raise SystemExit(f"test {test} did not run and pass without skipping: {acts}")
+          PY
+      - name: Cleanup Podman runtime
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci-runtime-reset.sh podman
+          if [[ -d "$XDG_RUNTIME_DIR/containers/systemd" ]]; then
+            rmdir "$XDG_RUNTIME_DIR/containers/systemd"
+          fi
+          if [[ -d "$XDG_RUNTIME_DIR/containers" ]]; then
+            rmdir --ignore-fail-on-non-empty "$XDG_RUNTIME_DIR/containers"
+          fi
+
   pr_candidate_workflows:
     name: PR · Candidate workflow results
     needs: pr_candidate_advisory
