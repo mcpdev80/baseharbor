@@ -649,7 +649,6 @@
     {
       "id": "source.cmd.baha.app.observability.acceptance.test.go",
       "path": "cmd/baha/app_observability_acceptance_test.go",
-      "runtime_specific": true,
       "surfaces": [
         "source.gate.atomic.docker.observability",
         "source.gate.atomic.podman.observability"
