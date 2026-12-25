@@ -265,8 +265,11 @@ else:
                 if bad:
                     self.assertFalse(env_file.exists(), 'unverified image must not be selected')
                 else:
-                    self.assertEqual('BASEHARBOR_RUNTIME_IMAGE=localhost/baseharbor-runtime:docker-' + sha,
-                                     env_file.read_text().strip())
+                    expected_env = (
+                        'BASEHARBOR_RUNTIME_IMAGE=localhost/baseharbor-runtime:docker-' + sha + '\n'
+                        'BASEHARBOR_CANDIDATE_RUNTIME_RECEIPT=' + str(runner_temp / 'docker-runtime-checks/runtime-image-receipt.json') + '\n'
+                    )
+                    self.assertEqual(expected_env, env_file.read_text())
                     self.assertEqual(binary, (runner_temp / 'baha').read_bytes())
 
     def test_candidate_image_and_host_binary_survive_existing_reset_contract(self):
