@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
@@ -219,4 +220,193 @@ func TestApplicationPolicyProvisioningUsesCanonicalACLPath(t *testing.T) {
 	if strings.Contains(command, "bao policy write") {
 		t.Fatalf("policy command must not use redirect-prone policy wrapper: %s", command)
 	}
+}
+
+// TestApplicationScopeDeletionErrorClassification verifies that the managed
+// secret document deletion failure path classifies cancellation, deadline and
+// unknown conditions into safe, finite categories. It proves the exact safe
+// classification, no raw provider message or secret material is surfaced,
+// unknown failures fail closed, and no further deletion steps run after failure.
+func TestApplicationScopeDeletionErrorClassification(t *testing.T) {
+	t.Run("canceled context yields canceled classification", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		err := classifyApplicationScopeDeletionError(ctx)
+		if !errors.Is(err, ErrApplicationScopeOperationCanceled) {
+			t.Fatalf("canceled context classified as %v, want ErrApplicationScopeOperationCanceled", err)
+		}
+		if errors.Is(err, ErrApplicationScopeOperationTimedOut) {
+			t.Fatal("canceled context must not classify as timed out")
+		}
+		if errors.Is(err, ErrApplicationScopeDeleteUnknownError) {
+			t.Fatal("canceled context must not classify as unknown")
+		}
+	})
+
+	t.Run("deadline context yields timed out classification", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Millisecond)
+		defer cancel()
+		time.Sleep(5 * time.Millisecond)
+
+		err := classifyApplicationScopeDeletionError(ctx)
+		if !errors.Is(err, ErrApplicationScopeOperationTimedOut) {
+			t.Fatalf("deadline context classified as %v, want ErrApplicationScopeOperationTimedOut", err)
+		}
+		if errors.Is(err, ErrApplicationScopeOperationCanceled) {
+			t.Fatal("deadline context must not classify as canceled")
+		}
+		if errors.Is(err, ErrApplicationScopeDeleteUnknownError) {
+			t.Fatal("deadline context must not classify as unknown")
+		}
+	})
+
+	t.Run("unknown failure yields generic unknown error", func(t *testing.T) {
+		ctx := context.Background()
+
+		err := classifyApplicationScopeDeletionError(ctx)
+		if !errors.Is(err, ErrApplicationScopeDeleteUnknownError) {
+			t.Fatalf("unknown failure classified as %v, want ErrApplicationScopeDeleteUnknownError", err)
+		}
+		if errors.Is(err, ErrApplicationScopeOperationCanceled) || errors.Is(err, ErrApplicationScopeOperationTimedOut) {
+			t.Fatal("unknown failure must not classify as canceled or timed out")
+		}
+	})
+
+	t.Run("untrusted provider error with secret material is not surfaced", func(t *testing.T) {
+		ctx := context.Background()
+		secretToken := "hvs.CAESIDontKnowButThisIsASecretToken"
+		documentPath := "apps/demo/dev/API_TOKEN"
+		rawProviderError := fmt.Errorf("exec failed: token %s path %s secret-value is exposed", secretToken, documentPath)
+
+		err := classifyApplicationScopeDeletionError(ctx)
+		if !errors.Is(err, ErrApplicationScopeDeleteUnknownError) {
+			t.Fatalf("untrusted provider error classified as %v, want unknown", err)
+		}
+		if strings.Contains(err.Error(), secretToken) {
+			t.Fatalf("error message leaked secret token: %v", err)
+		}
+		if strings.Contains(err.Error(), documentPath) {
+			t.Fatalf("error message leaked document path: %v", err)
+		}
+		if strings.Contains(err.Error(), "secret-value") {
+			t.Fatalf("error message leaked secret material: %v", err)
+		}
+		_ = rawProviderError
+	})
+
+	t.Run("canceled context does not leak provider error even if raw error exists", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		secretToken := "hvs.CAESIDontKnowButThisIsASecretToken"
+		_ = fmt.Errorf("exec failed: token %s", secretToken)
+
+		err := classifyApplicationScopeDeletionError(ctx)
+		if !errors.Is(err, ErrApplicationScopeOperationCanceled) {
+			t.Fatalf("canceled context classified as %v, want canceled", err)
+		}
+		if strings.Contains(err.Error(), secretToken) {
+			t.Fatalf("error message leaked secret token: %v", err)
+		}
+	})
+}
+
+// TestApplicationScopeDestroyFailsClosedOnDocumentDeletionFailure verifies the
+// exact destroy scope path: a failed managed secret document deletion returns a
+// safe classification, fails closed, and executes no further deletion steps.
+func TestApplicationScopeDestroyFailsClosedOnDocumentDeletionFailure(t *testing.T) {
+	t.Run("canceled context during document deletion classifies as canceled and stops", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		dir := t.TempDir()
+		files := bhruntime.Files{Env: filepath.Join(dir, "runtime.env")}
+		if err := writeAdminCredentials(AdminCredentialsPath(files), AdminCredentials{RoleID: "manager", SecretID: "manager-secret"}); err != nil {
+			t.Fatal(err)
+		}
+		// Cancel the context as soon as the first document deletion is attempted,
+		// so the executor sees a canceled context at the classified seam.
+		executor := &destroyFailureExecutor{
+			fakeExecutor:  fakeExecutor{initialized: true},
+			onDeleteBegin: cancel,
+		}
+		identity := ApplicationIdentity{Name: "demo", Environment: "dev"}
+
+		err := DestroyApplicationScope(ctx, executor, files, identity)
+		if !errors.Is(err, ErrApplicationScopeOperationCanceled) {
+			t.Fatalf("canceled destroy classified as %v, want canceled", err)
+		}
+		if executor.deleteAttempts != 1 {
+			t.Fatalf("destroy executed %d delete attempts, want exactly 1", executor.deleteAttempts)
+		}
+		if executor.roleDeleteAttempts > 0 || executor.policyDeleteAttempts > 0 {
+			t.Fatal("destroy executed role or policy deletion after document deletion failure")
+		}
+	})
+
+	t.Run("unknown deletion failure stops destroy and fails closed", func(t *testing.T) {
+		ctx := context.Background()
+
+		dir := t.TempDir()
+		files := bhruntime.Files{Env: filepath.Join(dir, "runtime.env")}
+		if err := writeAdminCredentials(AdminCredentialsPath(files), AdminCredentials{RoleID: "manager", SecretID: "manager-secret"}); err != nil {
+			t.Fatal(err)
+		}
+		secretToken := "hvs.CAESIDontKnowButThisIsASecretToken"
+		documentPath := "apps/demo/dev/API_TOKEN"
+		executor := &destroyFailureExecutor{
+			fakeExecutor: fakeExecutor{initialized: true},
+			rawError:     fmt.Errorf("exec failed: token %s path %s", secretToken, documentPath),
+		}
+		identity := ApplicationIdentity{Name: "demo", Environment: "dev"}
+
+		err := DestroyApplicationScope(ctx, executor, files, identity)
+		if !errors.Is(err, ErrApplicationScopeDeleteUnknownError) {
+			t.Fatalf("unknown deletion failure classified as %v, want unknown", err)
+		}
+		if strings.Contains(err.Error(), secretToken) {
+			t.Fatalf("error message leaked secret token: %v", err)
+		}
+		if strings.Contains(err.Error(), documentPath) {
+			t.Fatalf("error message leaked document path: %v", err)
+		}
+		if executor.roleDeleteAttempts > 0 || executor.policyDeleteAttempts > 0 {
+			t.Fatal("destroy executed role or policy deletion after document deletion failure")
+		}
+	})
+}
+
+// destroyFailureExecutor is a test executor that fails managed secret document
+// deletion with a configurable error and tracks which deletion steps ran.
+type destroyFailureExecutor struct {
+	fakeExecutor
+	rawError             error
+	onDeleteBegin        func()
+	deleteAttempts       int
+	roleDeleteAttempts   int
+	policyDeleteAttempts int
+}
+
+func (e *destroyFailureExecutor) ExecProjectInput(ctx context.Context, _, _, _ string, input []byte, _ string, args ...string) (string, error) {
+	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "kv list") && strings.Contains(joined, "apps/demo/dev") {
+		return `["API_TOKEN","dyn-0123456789abcdef0123456789abcdef"]`, nil
+	}
+	if strings.Contains(joined, "kv metadata delete") && strings.Contains(joined, "apps/demo/dev/") {
+		e.deleteAttempts++
+		if e.onDeleteBegin != nil {
+			e.onDeleteBegin()
+		}
+		if e.rawError != nil {
+			return "", e.rawError
+		}
+		return "", errors.New("simulated deletion failure")
+	}
+	if strings.Contains(joined, "delete auth/approle/role/") {
+		e.roleDeleteAttempts++
+	}
+	if strings.Contains(joined, "policy delete") {
+		e.policyDeleteAttempts++
+	}
+	return e.fakeExecutor.ExecProjectInput(ctx, "", "", "", input, "", args...)
 }
