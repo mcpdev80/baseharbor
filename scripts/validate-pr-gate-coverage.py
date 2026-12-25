@@ -135,6 +135,24 @@ _TRUSTED_NATIVE_FAMILIES = (
       'atomic/docker/observability', 'atomic/podman/observability',
       'atomic/docker/loki-runtime', 'atomic/podman/loki-runtime'),
      ('native/docker/data-capabilities', 'native/podman/data-capabilities')),
+    # Application update and guarded doctor repair both cross repository
+    # candidate consent, runtime reconciliation and durable recovery. Keep
+    # their production lifecycle seams on both engines, including the native
+    # coreless/data-capability checks. No generic app_* or arbitrary suffix.
+    (re.compile(r'cmd/baha/(?:app_update|app_doctor_repair)'
+                r'(?:_(?:linux|darwin|windows))?\.go'),
+     ('atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+      'atomic/docker/backup-restore', 'atomic/podman/backup-restore',
+      'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+      'integration/docker/coreless-lifecycle', 'integration/podman/coreless-lifecycle',
+      'native/docker/coreless-lifecycle', 'native/podman/coreless-lifecycle',
+      'native/docker/data-capabilities', 'native/podman/data-capabilities'),
+     ('atomic/docker/lifecycle', 'atomic/podman/lifecycle',
+      'atomic/docker/backup-restore', 'atomic/podman/backup-restore',
+      'atomic/docker/data-capabilities', 'atomic/podman/data-capabilities',
+      'integration/docker/coreless-lifecycle', 'integration/podman/coreless-lifecycle'),
+     ('native/docker/coreless-lifecycle', 'native/podman/coreless-lifecycle',
+      'native/docker/data-capabilities', 'native/podman/data-capabilities')),
 )
 
 # Explicit, narrow Gate->Surface map (card 0429-069). Every family-bound gate
@@ -144,6 +162,14 @@ _TRUSTED_NATIVE_FAMILIES = (
 # surface plus capability.* surfaces, so a prefix filter would silently inherit
 # zero surfaces for them and drop the loki-runtime route.
 _FAMILY_PROTECTED_SURFACES = {
+    'atomic/docker/lifecycle': ('source.gate.atomic.docker.lifecycle',),
+    'atomic/podman/lifecycle': ('source.gate.atomic.podman.lifecycle',),
+    'atomic/docker/backup-restore': ('source.gate.atomic.docker.backup.restore',),
+    'atomic/podman/backup-restore': ('source.gate.atomic.podman.backup.restore',),
+    'integration/docker/coreless-lifecycle': ('source.gate.integration.docker.coreless.lifecycle',),
+    'integration/podman/coreless-lifecycle': ('source.gate.integration.podman.coreless.lifecycle',),
+    'native/docker/coreless-lifecycle': ('source.gate.integration.docker.coreless.lifecycle',),
+    'native/podman/coreless-lifecycle': ('source.gate.integration.podman.coreless.lifecycle',),
     'atomic/docker/data-capabilities': ('source.gate.atomic.docker.data.capabilities',),
     'atomic/podman/data-capabilities': ('source.gate.atomic.podman.data.capabilities',),
     'atomic/docker/observability': ('source.gate.atomic.docker.observability',),
