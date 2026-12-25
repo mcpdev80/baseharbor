@@ -70,8 +70,15 @@ func doctorCommand(ctx context.Context, args []string, out, errOut io.Writer) er
 				return err
 			}
 			if format == outputJSON {
-				return writeJSON(out, controlPlaneDoctorReport{Ready: result.Ready, CoreVersion: version, CoreCommit: commit,
-					Checks: []publicControlPlaneCheck{{Name: "Core readiness", Ready: result.Ready}}})
+				report := controlPlaneDoctorReport{Ready: result.Ready, CoreVersion: version, CoreCommit: commit,
+					Checks: []publicControlPlaneCheck{{Name: "Core readiness", Ready: result.Ready}}}
+				// Expose the selected rootless engine on the empty-host preflight too.
+				// The acceptance workflow reads docker_engine before any Core is
+				// installed; the full inspectControlPlaneDoctor path only runs once a
+				// Core exists, so a not-deployed Doctor must still report the
+				// verified selected engine here.
+				report.DockerEngine, _ = inspectTargetDockerEngine(ctx, target)
+				return writeJSON(out, report)
 			}
 			fmt.Fprintf(out, "Local Core %s: %s\n", target.Name, result.State)
 			if result.Ready {

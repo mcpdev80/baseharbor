@@ -169,8 +169,11 @@ class HostedRootlessDockerTests(unittest.TestCase):
         self.assertNotIn('Persistent', workflow)
         self.assertIn("go-version: '1.27.5'", workflow)
         setup = workflow.index('run: bash scripts/ci-core-rootless-runtime.sh')
-        for match in __import__('re').finditer('ci-runtime-reset.sh|baha\" doctor', workflow):
+        for match in __import__('re').finditer('ci-runtime-reset.sh|baha\" platform local doctor', workflow):
             self.assertLess(setup, match.start())
+        # The empty-host preflight must read the verified selected engine via the
+        # platform doctor, never `app doctor` (which fails rc2 without an app).
+        self.assertNotIn('app doctor', workflow)
         verify = workflow.split('      - name: Verify all eight executed runtime tests', 1)[1]
         # The eight-test verdict must stay scheduled even when an earlier
         # runtime step fails; the condition may gate on prior outcomes.
