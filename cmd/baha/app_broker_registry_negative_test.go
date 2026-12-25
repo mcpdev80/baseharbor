@@ -239,6 +239,29 @@ func TestCandidateRuntimeImageUsesVerifiedLocalReceiptWithoutPull(t *testing.T) 
 	}
 }
 
+// TestCandidateRuntimeImageUsesReceiptWithoutNativeTool proves that an exact,
+// receipt-bound CI candidate image is verified against the selected engine
+// without requiring a registry resolve tool on the host. Native acceptance
+// hosts that only need the local candidate must therefore not install ORAS
+// merely because the production registry resolver would otherwise use it.
+func TestCandidateRuntimeImageUsesReceiptWithoutNativeTool(t *testing.T) {
+	image := "localhost/baseharbor-runtime:ci-native-podman-" + strings.Repeat("a", 40)
+	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), strings.Repeat("c", 64), "podman", "podman-local")
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
+	t.Setenv(candidateRuntimeReceiptEnv, receipt)
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("BASEHARBOR_TEST_RUNTIME_CONTEXT", "")
+	t.Setenv("PATH", t.TempDir())
+
+	compose := &callerRecordingCompose{imageID: strings.Repeat("c", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("b", 64), runtime: bhruntime.ProviderPodman}
+	if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err != nil {
+		t.Fatalf("receipt-bound local candidate must verify without native resolve tool: %v", err)
+	}
+	if len(compose.pulled) != 0 || len(compose.inspected) != 2 {
+		t.Fatalf("receipt-bound candidate must inspect local engine without pulling: pulls=%v inspected=%v", compose.pulled, compose.inspected)
+	}
+}
+
 // TestCandidateRuntimeReceiptAcceptsPodmanImageIDWithoutPrefix proves the
 // receipt contract accepts the bare hex digest Podman reports (no sha256:
 // prefix), both in the receipt itself and in the engine answer, and that the
@@ -469,5 +492,43 @@ func TestCandidateRuntimeImageInBrokerCallsPullResolved(t *testing.T) {
 	// zero pulls prove the candidate image never falls back to a registry.
 	if len(compose.pulled) != 0 {
 		t.Fatalf("candidate image without receipt must perform no registry pulls, got %v", compose.pulled)
+	}
+}
+
+// TestCandidateRuntimeImageUsesReceiptWithoutNativeToolInBroker drives the
+// production broker path with an exact local candidate image and an empty PATH.
+// The full broker lifecycle is not exercised, but the exact candidate is
+// verified through the trusted receipt before the unrelated OpenBao
+// configuration check; this proves the local candidate path itself does not
+// depend on the registry tool merely because the ordinary resolver does.
+func TestCandidateRuntimeImageUsesReceiptWithoutNativeToolInBroker(t *testing.T) {
+	image := "localhost/baseharbor-runtime:ci-native-docker-" + strings.Repeat("a", 40)
+	receipt := writeCandidateRuntimeReceipt(t, image, strings.Repeat("a", 40), strings.Repeat("b", 64), "sha256:"+strings.Repeat("c", 64), "docker", "unix:///candidate.sock")
+	t.Setenv("BASEHARBOR_RUNTIME_IMAGE", image)
+	t.Setenv(candidateRuntimeReceiptEnv, receipt)
+	t.Setenv(envAllowMutableDevelopmentRuntimeImage, "")
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("BASEHARBOR_TEST_RUNTIME_CONTEXT", "")
+	t.Setenv("PATH", t.TempDir())
+
+	compose := &callerRecordingCompose{
+		imageID:        "sha256:" + strings.Repeat("c", 64),
+		revision:       strings.Repeat("a", 40),
+		binarySHA256:   strings.Repeat("b", 64),
+		runtime:        bhruntime.ProviderDocker,
+		engineEndpoint: "unix:///candidate.sock",
+	}
+	m := application.New("candidate-broker-no-native-tool", "dev", false, false, true)
+	if !application.RequiresRuntimeBroker(m) {
+		t.Fatal("fixture needs a runtime broker")
+	}
+	err := ensureAndStartRuntimeBrokerWithCoreReport(
+		context.Background(), io.Discard, compose, compose, bhruntime.Files{}, m, application.RuntimeFiles{}, nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), "OpenBao manager credentials are not configured") {
+		t.Fatalf("narrow broker fixture must reach unrelated OpenBao configuration after exact image verification, got %v", err)
+	}
+	if len(compose.pulled) != 0 || len(compose.inspected) != 2 {
+		t.Fatalf("broker candidate must inspect the exact local image without pulling: pulls=%v inspected=%v", compose.pulled, compose.inspected)
 	}
 }

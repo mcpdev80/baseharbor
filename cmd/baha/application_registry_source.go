@@ -479,6 +479,23 @@ func pullResolvedRuntimeImageProgress(ctx context.Context, compose bhruntime.Run
 		}
 	}
 	report("resolving and verifying the immutable OCI registry identity")
+	// An exact CI candidate is an explicit local, receipt-bound image.
+	// Verifying its exact source/binary/image identity through the selected
+	// engine is independent of enterprise registry resolution, so do not
+	// require or invoke ORAS merely to establish that the registry endpoint is
+	// unavailable. Hard policy errors still fail closed before inspection.
+	if candidateRuntimeImage.MatchString(location) {
+		receipt, receiptErr := loadCandidateRuntimeReceipt()
+		if receiptErr != nil {
+			return fmt.Errorf("resolve BaseHarbor runtime image %q: %w", location, receiptErr)
+		}
+		if verifyErr := verifyCandidateRuntimeReceipt(ctx, compose, receipt, location); verifyErr != nil {
+			return fmt.Errorf("resolve BaseHarbor runtime image %q: %w", location, verifyErr)
+		}
+		report("using the verified preloaded CI candidate runtime image")
+		return nil
+	}
+
 	resolvedImage, err := resolveRegistrySource(ctx, location, requested)
 	if err != nil {
 		if errors.Is(err, ErrRegistryNativeToolMissing) {
