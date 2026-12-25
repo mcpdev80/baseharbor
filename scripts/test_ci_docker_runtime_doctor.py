@@ -167,11 +167,19 @@ class HostedRootlessDockerTests(unittest.TestCase):
         self.assertIn('runs-on: ubuntu-latest', workflow)
         self.assertNotIn('self-hosted', workflow)
         self.assertNotIn('Persistent', workflow)
-        self.assertIn("go-version: '1.26.9'", workflow)
+        self.assertIn("go-version: '1.27.5'", workflow)
         setup = workflow.index('run: bash scripts/ci-core-rootless-runtime.sh')
         for match in __import__('re').finditer('ci-runtime-reset.sh|baha\" doctor', workflow):
             self.assertLess(setup, match.start())
-        self.assertIn('if: always()', workflow.split('      - name: Verify all eight executed runtime tests', 1)[1])
+        verify = workflow.split('      - name: Verify all eight executed runtime tests', 1)[1]
+        # The eight-test verdict must stay scheduled even when an earlier
+        # runtime step fails; the condition may gate on prior outcomes.
+        folded = __import__('re').search(
+            r'(?m)^        if: >-\n((?:^          [^\n]*\n)+)', verify)
+        plain = __import__('re').search(r'(?m)^        if: ([^\n]*)$', verify)
+        self.assertIsNotNone(folded or plain, 'verify step needs an explicit if: condition')
+        condition = ' '.join(folded.group(1).split()) if folded else plain.group(1)
+        self.assertIn('always()', condition)
         for name in self.required:
             self.assertIn('/tests/' + name + '.jsonl', workflow)
         for name in ['source-sha.txt', 'source-tree.txt', 'source-repository.txt',
