@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,10 +35,9 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 	ctx, cancel := context.WithTimeout(machineNoninteractiveContext(context.Background()), 15*time.Minute)
 	defer cancel()
 	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
-	// Secrets uses the managed provider registry, which requires a durable
-	// installation owner. Seed a synthetic owner for the exact selected runtime,
-	// but run no Core services on the host so this exercises the Coreless
-	// workload path.
+	// Coreless Secrets: the selected Target has no Core installation owner and
+	// no Core services. The lifecycle must materialize the owned provider
+	// runtime through the consent-checked selective materialization path.
 	target := configureTestTargetEmpty(t)
 	cfg, err := deployment.LoadConfig()
 	if err != nil {
@@ -47,8 +47,6 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 	if os.Getenv("BASEHARBOR_TEST_RUNTIME") == "podman" {
 		definition.Runtime.Provider = "podman"
 	}
-	// Keep the configured Target name so the installation owner remains bound
-	// to the Target used by the managed provider registry.
 	cfg.Targets[target.Name] = definition
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
@@ -57,14 +55,19 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := seedProviderRuntimeOwner(t, ctx, target.Name, target.RuntimeProvider, false)
 	provider, err := detectRuntimeForTarget(ctx, target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	initialOwner, err := coreinstallation.Load(root)
-	if err != nil || !initialOwner.Ready || initialOwner.Spec.Target != target.Name {
-		t.Fatalf("load synthetic provider-registry owner: %+v %v", initialOwner, err)
+	// Positively prove the genuinely absent, verified owned selected core runtime:
+	// no installation.json and no Core containers on the host.
+	assertCorelessHost(t, ctx, provider, target)
+	root, err := targetRuntimeStateRoot(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coreinstallation.Load(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("coreless Secrets fixture must have no Core installation owner: %v", err)
 	}
 	baselineContainers, err := provider.ListRuntimeContainers(ctx)
 	if err != nil {
@@ -140,6 +143,7 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 	var originalSecret, originalEnv [32]byte
 	var volumes []bhruntime.ProjectResource
 	var sibling *sharedSecretsRuntimeApplication
+	var materializedOwner coreinstallation.State
 	for phase, enabled := range []bool{true, false, true} {
 		if shared && phase == 1 {
 			sibling = createSharedSecretsRuntimeApplication(t, ctx, provider, root, initialized.Manifest.ApplicationID)
@@ -157,13 +161,20 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 		if current.DeploymentRecord == nil || !current.DeploymentRecord.Observed.Ready || current.DeploymentRecord.Applied.GeneratedState["previous_intent"] != "" {
 			t.Fatal("Secrets apply lacks verified converged deployment record")
 		}
-		// The first apply allocates the canonical deployment owner. Never use
-		// an earlier read's unpersisted deployment proposal for secret access,
-		// native inventory or cleanup.
+		// The first apply materializes the canonical installation owner through the
+		// consent-checked selective materialization path. Later phases must keep the
+		// same authoritative owner. Never use an earlier read's unpersisted deployment
+		// proposal for secret access, native inventory or cleanup.
 		appFiles := application.RuntimeFilesFor(current.Store, current.Manifest)
 		owner, err := coreinstallation.Load(root)
-		if err != nil || owner.ID != initialOwner.ID || owner.Spec != initialOwner.Spec {
-			t.Fatalf("Secrets capability changed its authoritative installation owner: before=%+v after=%+v err=%v", initialOwner, owner, err)
+		if err != nil {
+			t.Fatalf("load installation owner after Secrets phase %d: %v", phase, err)
+		}
+		if phase == 0 {
+			// Record the materialized owner for stability checks in later phases.
+			materializedOwner = owner
+		} else if owner.ID != materializedOwner.ID || owner.Spec != materializedOwner.Spec {
+			t.Fatalf("Secrets capability changed its authoritative installation owner: before=%+v after=%+v err=%v", materializedOwner, owner, err)
 		}
 		inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, bhruntime.SharedProjectName(target.Name))
 		if err != nil {
