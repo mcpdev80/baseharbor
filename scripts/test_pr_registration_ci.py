@@ -306,7 +306,7 @@ class NativeMCPWorkflowRoute(TestCase):
         steps = {step["id"]: step for step in job["steps"] if "id" in step}
         self.assertEqual("${{ github.sha }}", steps["checkout"]["with"]["ref"])
         self.assertFalse(steps["checkout"]["with"]["persist-credentials"])
-        self.assertEqual("1.26.9", steps["setup_go"]["with"]["go-version"])
+        self.assertEqual("1.27.5", steps["setup_go"]["with"]["go-version"])
         inventory = steps["inventory"]["run"]
         for receipt in ("source.txt", "tree.txt", "go-version.txt", "runtime-version.txt", "runtime-endpoint.txt", "daemon-id.txt"):
             self.assertIn(receipt, inventory)
