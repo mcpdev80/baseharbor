@@ -43,7 +43,6 @@
         "cmd/baha/app_broker.go",
         "cmd/baha/app_broker_compat_test.go",
         "cmd/baha/app_broker_diagnostics_test.go",
-        "cmd/baha/app_broker_surface_test.go",
         "cmd/baha/app_doctor_collect.go",
         "cmd/baha/app_up_lifecycle.go"
       ],
