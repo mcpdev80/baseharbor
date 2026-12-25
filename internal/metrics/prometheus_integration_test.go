@@ -202,7 +202,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 	}
 	for _, name := range apps {
 		m := application.New(name, "test", false, false, false)
-		target := filepath.Join(files.TargetsDir, targetFileName(m, "application"))
+		target := filepath.Join(files.TargetsDir, applicationTargetPrefix+targetFileName(m, "application"))
 		if _, err := os.Stat(target); err != nil {
 			t.Fatalf("%s target missing from shared provider state: %v", name, err)
 		}
