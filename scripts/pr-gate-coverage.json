@@ -4658,6 +4658,28 @@
         "source.gate.atomic.docker.control.plane.recovery",
         "source.gate.atomic.podman.control.plane.recovery"
       ]
+    },
+    {
+      "id": "source.internal.runtime.compose_resources_go",
+      "path": "internal/runtime/compose_resources.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.connectivity",
+        "source.gate.atomic.podman.connectivity",
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "id": "source.internal.runtime.compose_resources_inventory_go",
+      "path": "internal/runtime/compose_resources_inventory.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.connectivity",
+        "source.gate.atomic.podman.connectivity",
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ],
   "gates": [
