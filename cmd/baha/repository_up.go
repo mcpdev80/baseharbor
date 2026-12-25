@@ -206,6 +206,8 @@ func detectedApplicationProject(d appProjectDetection) bool {
 // runtime.env, or a complete pair without its topology profile). The artifact
 // sweep below therefore positively proves the whole control plane is absent,
 // mirroring the fail-closed core-state inspection in managedTrustCoreState.
+// Additionally, an installation.json record (even without runtime artifacts)
+// indicates a provisioned Core owner and prevents treating this as fresh.
 func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
 	target, err := effectiveTarget(ctx)
 	if err != nil {
@@ -222,7 +224,7 @@ func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
 		// Unreadable or damaged runtime metadata fails closed.
 		return false
 	}
-	for _, name := range []string{"compose.yaml", "runtime.env", "topology.json"} {
+	for _, name := range []string{"compose.yaml", "runtime.env", "topology.json", "installation.json"} {
 		if _, statErr := os.Lstat(filepath.Join(root, name)); statErr == nil {
 			// Any retained artifact makes this an incomplete installation, never
 			// a fresh Coreless absence.
