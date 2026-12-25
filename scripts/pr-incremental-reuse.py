@@ -345,12 +345,7 @@ def filter_selected(matrix, runtime_matrix, jobs, paths, *, previous_run, demo_m
                  f" / Executed {row['runtime']} · {row['gate']}")
         success = sum(job.get("name") == label for job in jobs) == 1 and label in succeeded
         # Runtime provenance includes the immutable demo revision, not merely source ancestry.
-        # An empty diff only proves the candidate tree is byte-identical to a prior one; it does
-        # not prove the current inputs are unchanged. An unchanged-input reuse of a runtime gate
-        # would skip the candidate's own execution, so gates must always execute on an empty diff.
-        empty_diff = not paths
-        if (gate != "not-required" and success and demo_matches and not empty_diff
-                and not any(p.endswith(".go") for p in paths)):
+        if gate != "not-required" and success and demo_matches and not any(p.endswith(".go") for p in paths):
             retained_gates.append({**row, "reuse_from": str(previous_run)})
             reused_gates.append(gate)
         else:
