@@ -1529,6 +1529,28 @@ class TrustedNativeQualificationGroupTests(unittest.TestCase):
 
 
 class TrustedNativeFamilyTests(unittest.TestCase):
+    def test_application_candidate_lifecycle_family_binds_both_engines_and_recovery(self):
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        paths = ["cmd/baha/app_update.go", "cmd/baha/app_doctor_repair.go"]
+        lookalikes = ["cmd/baha/app_update_unsafe.go", "cmd/baha/app_new.go",
+                      "cmd/baha/mcp_tools.go", "cmd/baha/app_doctor_repair_test.go"]
+        coverage, admitted = coverage_module.inherit_native_source_families(paths + lookalikes, trusted)
+        self.assertEqual(set(paths), admitted)
+        expected = sorted(f"{kind}/{engine}/{gate}" for engine in ("docker", "podman")
+                          for kind, gate in (("atomic", "lifecycle"), ("atomic", "backup-restore"),
+                                             ("atomic", "data-capabilities"), ("integration", "coreless-lifecycle")))
+        native = sorted(f"native/{engine}/{gate}" for engine in ("docker", "podman")
+                        for gate in ("coreless-lifecycle", "data-capabilities"))
+        for path in paths:
+            self.assertEqual((expected, []), coverage_module.resolve_covered_gates([path], coverage))
+            self.assertEqual(native, coverage_module.resolve_native_checks([path], coverage))
+        for gate in ("atomic/podman/backup-restore", "native/podman/coreless-lifecycle"):
+            broken = copy.deepcopy(trusted)
+            section = "native_checks" if gate.startswith("native/") else "gates"
+            broken[section] = [row for row in broken[section] if row["id"] != gate]
+            with self.assertRaises(ValueError):
+                coverage_module.inherit_native_source_families(paths, broken)
+
     def test_new_backup_source_inherits_both_runtimes_without_catalog_changes(self):
         trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
         backup = "internal/application/postgres_backup_recover.go"
