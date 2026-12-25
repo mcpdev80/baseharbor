@@ -16,11 +16,12 @@ import (
 // caller performs; the negative cells assert this record stays NULL.
 type callerRecordingCompose struct {
 	bhruntime.RuntimeProvider
-	pulled    []string
-	inspected []string
-	imageID   string
-	revision  string
-	runtime   bhruntime.ProviderKind
+	pulled       []string
+	inspected    []string
+	imageID      string
+	revision     string
+	binarySHA256 string
+	runtime      bhruntime.ProviderKind
 }
 
 func (c *callerRecordingCompose) Kind() bhruntime.ProviderKind {
@@ -37,6 +38,12 @@ func (c *callerRecordingCompose) PullImage(_ context.Context, image string) erro
 
 func (c *callerRecordingCompose) DirectOutput(_ context.Context, args ...string) (string, error) {
 	c.inspected = append(c.inspected, strings.Join(args, " "))
+	if len(args) >= 2 && args[0] == "run" {
+		if c.binarySHA256 == "" {
+			return "", errors.New("candidate binary is not present")
+		}
+		return c.binarySHA256 + "  /usr/local/bin/baha\n", nil
+	}
 	if c.imageID == "" {
 		return "", errors.New("candidate image is not present")
 	}
@@ -205,7 +212,7 @@ func TestCandidateRuntimeImageUsesVerifiedLocalReceiptWithoutPull(t *testing.T) 
 	t.Setenv(candidateRuntimeReceiptEnv, receipt)
 	installFailingNativeResolve(t, "registry is unavailable")
 
-	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("c", 64), revision: strings.Repeat("a", 40)}
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("c", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("b", 64)}
 	if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err != nil {
 		t.Fatalf("verified candidate receipt must avoid registry pull: %v", err)
 	}
@@ -240,7 +247,7 @@ func TestCandidateRuntimeImageWithMismatchedReceiptDoesNotPull(t *testing.T) {
 	t.Setenv(candidateRuntimeReceiptEnv, receipt)
 	installFailingNativeResolve(t, "registry is unavailable")
 
-	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("9", 64), revision: strings.Repeat("f", 40), runtime: bhruntime.ProviderPodman}
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("9", 64), revision: strings.Repeat("f", 40), binarySHA256: strings.Repeat("b", 64), runtime: bhruntime.ProviderPodman}
 	if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err == nil {
 		t.Fatal("mismatched candidate image ID must fail closed")
 	}
@@ -256,7 +263,7 @@ func TestCandidateRuntimeImageWithWrongSourceReceiptDoesNotPull(t *testing.T) {
 	t.Setenv(candidateRuntimeReceiptEnv, receipt)
 	installFailingNativeResolve(t, "registry is unavailable")
 
-	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("d", 64), revision: strings.Repeat("a", 40)}
+	compose := &callerRecordingCompose{imageID: "sha256:" + strings.Repeat("d", 64), revision: strings.Repeat("a", 40), binarySHA256: strings.Repeat("c", 64)}
 	if err := pullResolvedRuntimeImage(context.Background(), compose, image, ""); err == nil || !strings.Contains(err.Error(), "image identity does not match") {
 		t.Fatalf("wrong receipt source must fail closed on image identity, got %v", err)
 	}

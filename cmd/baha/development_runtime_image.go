@@ -94,6 +94,15 @@ func verifyCandidateRuntimeReceipt(ctx context.Context, provider bhruntime.Runti
 	if len(fields) != 2 || fields[0] != receipt.ImageID || fields[1] != receipt.SourceSHA {
 		return errors.New("candidate runtime image identity does not match its receipt")
 	}
+	binaryOutput, err := native.DirectOutput(ctx, "run", "--rm", "--pull=never", "--network", "none",
+		"--entrypoint", "sha256sum", image, "/usr/local/bin/baha")
+	if err != nil {
+		return fmt.Errorf("inspect candidate runtime binary: %w", err)
+	}
+	binaryFields := strings.Fields(binaryOutput)
+	if len(binaryFields) != 2 || binaryFields[0] != receipt.BinarySHA256 || binaryFields[1] != "/usr/local/bin/baha" {
+		return errors.New("candidate runtime binary does not match its receipt")
+	}
 	return nil
 }
 
