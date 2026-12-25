@@ -70,13 +70,17 @@ func doctorCommand(ctx context.Context, args []string, out, errOut io.Writer) er
 				return err
 			}
 			if format == outputJSON {
+				if result.State != "not_deployed" {
+					// A limited Doctor must not expose engine or provider diagnostics
+					// once a Core exists. Report readiness only.
+					return writeJSON(out, controlPlaneDoctorReport{Ready: result.Ready})
+				}
 				// On an empty host the acceptance workflow requires the full Doctor
 				// check set ({'os', 'Docker engine', 'core-deployment'}) with every
 				// check ready=true, but report.ready=false (Core not deployed yet).
-				// The limited path (inspectCoreBeforeOperatorSetup) only exposes
-				// "Core readiness", which fails the workflow contract. Instead,
-				// collect the full Doctor checks here, exactly as the full path does,
-				// and report ready=false because the Core is not deployed.
+				// The limited path only exposes "Core readiness", which fails the
+				// workflow contract. Collect the full Doctor checks here and report
+				// ready=false because the Core is not deployed.
 				checks := collectControlPlaneDoctorChecks(ctx)
 				report := controlPlaneDoctorReport{
 					Ready:       false, // Core is not deployed on an empty host
