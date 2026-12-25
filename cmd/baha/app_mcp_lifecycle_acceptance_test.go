@@ -22,7 +22,13 @@ func TestMCPGenericClientRealApplicationLifecycle(t *testing.T) {
 	if os.Getenv("BASEHARBOR_MCP_LIFECYCLE_ACCEPTANCE") != "true" {
 		t.Skip("MCP lifecycle acceptance is opt-in")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	// The full journey — cold trust-plane bootstrap, plan/up/update/repair,
+	// backup/restore/down and teardown — measured 370.76s end to end on a clean
+	// rootless Podman host. The previous 5-minute budget cut the journey off
+	// around app.repair, before the lifecycle could finish. Nine minutes leaves
+	// headroom over the measured run while staying inside the workflow's existing
+	// 10-minute `go test` default, so no CI workflow change is required.
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Minute)
 	defer cancel()
 	if _, err := testruntime.Resolve(ctx); err != nil {
 		t.Skipf("runtime unavailable: %v", err)
