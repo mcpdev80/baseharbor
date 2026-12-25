@@ -4,10 +4,18 @@
     {
       "id": "ci/minimal-runtime-smoke-executor",
       "runtime": "workflow_job",
-      "paths": ["scripts/ci-pr-runtime-smoke.sh"],
+      "paths": [
+        "scripts/ci-pr-runtime-smoke.sh"
+      ],
       "checks": [
-        {"kind": "workflow_job", "target": "candidate_docker_runtime_smoke"},
-        {"kind": "workflow_job", "target": "candidate_podman_runtime_smoke"}
+        {
+          "kind": "workflow_job",
+          "target": "candidate_docker_runtime_smoke"
+        },
+        {
+          "kind": "workflow_job",
+          "target": "candidate_podman_runtime_smoke"
+        }
       ]
     },
     {
@@ -89,6 +97,19 @@
         {
           "kind": "workflow_job",
           "target": "candidate_podman_data_capabilities"
+        }
+      ]
+    },
+    {
+      "id": "atomic/docker/data-capabilities",
+      "runtime": "workflow_job",
+      "paths": [
+        "scripts/ci-docker-data-capabilities.sh"
+      ],
+      "checks": [
+        {
+          "kind": "workflow_job",
+          "target": "candidate_docker_data_capabilities"
         }
       ]
     },
