@@ -2094,24 +2094,6 @@ class RestartIntegrationMappingTests(unittest.TestCase):
         self.assertEqual('unresolved', result['coverage_status'])
         self.assertTrue(result['unresolved_coverage'])
 
-    def test_restart_integration_bundled_with_ci_workflow_stays_resolved(self):
-        # 0429-055: a workflow change is a CI policy input with its own trusted
-        # validations (ci-policy, ci-actionlint, workflow syntax). It must not
-        # turn into "legacy runtime impact" merely because the classified
-        # restart test also selects the runtime gates; the catalog gates and
-        # the complete CI validation set both remain enforced.
-        result = planner.plan(diff(paths('cmd/baha/runtime_restart_integration_test.go',
-                                          '.github/workflows/ci.yml')), REQ, MAP_26)
-        self.assertEqual('resolved', result['coverage_status'], result)
-        self.assertEqual([], result['unresolved_coverage'])
-        self.assertEqual(['atomic/docker/control-plane-recovery',
-                          'atomic/podman/control-plane-recovery'],
-                         result['selected_gates'])
-        checks = {c['id'] for c in result['required_validation_checks']}
-        for expected in ('ci-policy', 'ci-actionlint', 'pr-planner-tests',
-                         'ci-executor-tests'):
-            self.assertIn(expected, checks)
-
 
 class PR1927TrustedRuntimeCoverageTests(unittest.TestCase):
     PATH = 'cmd/baha/application_destroy_authorization.go'

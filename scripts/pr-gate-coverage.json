@@ -821,8 +821,7 @@
       "surfaces": [
         "source.gate.atomic.docker.control.plane.recovery",
         "source.gate.atomic.podman.control.plane.recovery"
-      ],
-      "runtime_specific": true
+      ]
     },
     {
       "id": "podman.second-target-conflict-tests",
