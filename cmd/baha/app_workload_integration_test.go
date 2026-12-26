@@ -16,9 +16,12 @@ import (
 
 // Native readiness requires authenticated SQL SELECT 1 and TLS Valkey PING.
 // Sleeping alone is running-unverified under the production status contract.
+// Noninteractive Podman Quadlet preparation fails closed on unqualified short
+// names (no alias, no unqualified-search registries), so the fixture pins the
+// exact canonical fully qualified references at the same tags.
 const repositoryBackendProbeCompose = `services:
   pg-probe:
-    image: postgres:18-alpine
+    image: docker.io/library/postgres:18-alpine
     command: ["sh", "-ec", "sleep infinity"]
     healthcheck:
       test:
@@ -32,7 +35,7 @@ const repositoryBackendProbeCompose = `services:
     networks:
       - app-internal
   valkey-probe:
-    image: valkey/valkey:9.1.2-alpine
+    image: docker.io/valkey/valkey:9.1.2-alpine
     command: ["sh", "-ec", "sleep infinity"]
     healthcheck:
       test:
