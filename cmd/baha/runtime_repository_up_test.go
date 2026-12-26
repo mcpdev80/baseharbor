@@ -244,6 +244,122 @@ func TestIsFreshCorelessSecretsAbsenceFailsClosedOnExistingOrIncompleteRuntime(t
 	}
 }
 
+// TestIsRetiredCorelessSecretsRuntimeRecognizesOnlyVerifiedOwnedRetirement
+// proves the Secrets re-add gate defers the premature OpenBao readiness probe
+// only for a legitimately retired owned control plane: complete control-plane
+// files plus a genuine, Ready owner installation bound to the selected Target
+// and its Runtime. A fresh absence, missing owner, damaged, foreign,
+// mismatched-runtime, non-ready, incomplete or damaged-metadata control-plane
+// state must fail closed into the existing readiness probe instead, whose
+// apply-lifecycle counterpart still verifies bootstrap/sealed/manager state
+// fail-closed (card 0429-060).
+func TestIsRetiredCorelessSecretsRuntimeRecognizesOnlyVerifiedOwnedRetirement(t *testing.T) {
+	seedCompleteRetiredFiles := func(t *testing.T, root string) {
+		t.Helper()
+		writeCorelessRuntimeArtifact(t, root, "compose.yaml", "services: {}\n")
+		writeCorelessRuntimeArtifact(t, root, "runtime.env", "BASEHARBOR_CORE_DEFAULT_NETWORK_EXTERNAL=false\n")
+		writeCorelessRuntimeArtifact(t, root, "topology.json", "{\"version\":1,\"ha\":false}\n")
+	}
+	tests := []struct {
+		name string
+		seed func(t *testing.T, root string, target deployment.ResolvedTarget)
+		want bool
+	}{
+		{
+			name: "retired owned runtime with complete files is retired",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
+				seedCompleteRetiredFiles(t, root)
+			},
+			want: true,
+		},
+		{
+			name: "fresh absence without control-plane files is not retired",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
+			},
+			want: false,
+		},
+		{
+			name: "retired files without owner installation fail closed",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedCompleteRetiredFiles(t, root)
+			},
+			want: false,
+		},
+		{
+			name: "damaged owner installation fails closed",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
+				seedCompleteRetiredFiles(t, root)
+				if err := os.WriteFile(filepath.Join(root, "installation.json"), []byte("{corrupt"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: false,
+		},
+		{
+			name: "foreign owner installation fails closed",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedForeignCoreInstallation(t, root, target)
+				seedCompleteRetiredFiles(t, root)
+			},
+			want: false,
+		},
+		{
+			name: "mismatched runtime owner installation fails closed",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedMismatchedRuntimeCoreInstallation(t, root, target)
+				seedCompleteRetiredFiles(t, root)
+			},
+			want: false,
+		},
+		{
+			name: "non-ready owner installation fails closed",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedNonReadyCoreInstallation(t, root, target)
+				seedCompleteRetiredFiles(t, root)
+			},
+			want: false,
+		},
+		{
+			name: "incomplete control-plane metadata fails closed",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
+				writeCorelessRuntimeArtifact(t, root, "compose.yaml", "services: {}\n")
+			},
+			want: false,
+		},
+		{
+			name: "damaged control-plane metadata fails closed",
+			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
+				seedOwnedCoreInstallation(t, root, target)
+				writeCorelessRuntimeArtifact(t, root, "compose.yaml", "services: {}\n")
+				writeCorelessRuntimeArtifact(t, root, "runtime.env", "BASEHARBOR_CORE_DEFAULT_NETWORK_EXTERNAL=false\n")
+				writeCorelessRuntimeArtifact(t, root, "topology.json", "{corrupt")
+			},
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configureTestTargetEmpty(t)
+			target, err := effectiveTarget(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := targetRuntimeStateRoot(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.seed(t, root, target)
+			if got := isRetiredCorelessSecretsRuntime(context.Background()); got != tt.want {
+				t.Fatalf("isRetiredCorelessSecretsRuntime = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestRepositoryUpFreshSecretsAbsenceReachesConsentLifecycleWithoutMaterializing
 // proves the card 0429-060 positive case at the ordinary repository route: a
 // genuinely absent, owned selected core runtime with a first Secrets request
