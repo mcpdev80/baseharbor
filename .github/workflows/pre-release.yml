@@ -2577,15 +2577,23 @@ jobs:
           echo 'Pinned rootfs already has the payload path.' >&2
           exit 1
         fi
-        tiny_id="$(docker image inspect --format '{{.Id}}' "$TINY_IMAGE")"
-        [[ "$tiny_id" =~ ^sha256:[0-9a-f]{64}$ ]]
         tiny_tag="localhost/baseharbor-wsl-smoke:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-        docker tag "$tiny_id" "$tiny_tag"
+        docker tag "$TINY_IMAGE" "$tiny_tag"
         docker save --output "$payload/tiny.tar" "$tiny_tag"
+        # Docker's containerd and classic image stores can report different
+        # IDs for the same image. The guest uses the classic store with vfs,
+        # where the image ID is the digest of the exported image config.
+        config_path="$(tar -xOf "$payload/tiny.tar" manifest.json | jq -er --arg tag "$tiny_tag" '
+          if length == 1 and .[0].RepoTags == [$tag] then .[0].Config
+          else error("expected exactly one tagged smoke image") end')"
+        [[ "$config_path" =~ ^(blobs/sha256/[0-9a-f]{64}|[0-9a-f]{64}[.]json)$ ]]
+        config_digest="$(tar -xOf "$payload/tiny.tar" "$config_path" | sha256sum | cut -d' ' -f1)"
+        printf '%s\n' "$tiny_tag" > "$payload/tiny-tag"
+        printf 'sha256:%s\n' "$config_digest" > "$payload/tiny-id"
         docker image rm "$tiny_tag" >/dev/null
         tiny_tag=""
-        printf '%s\n' "$tiny_id" > "$payload/tiny-id"
-        printf 'DinD manifest: %s\nTiny manifest: %s\nTiny image ID: %s\n'           "$DIND_IMAGE" "$TINY_IMAGE" "$tiny_id"
+        printf 'DinD manifest: %s\nTiny manifest: %s\nTiny config digest: sha256:%s\n' \
+          "$DIND_IMAGE" "$TINY_IMAGE" "$config_digest"
         cat > "$payload/run.sh" <<'GUEST'
         #!/bin/sh
         set -eu
@@ -2662,9 +2670,11 @@ jobs:
         docker_local version --format '{{.Server.Os}}/{{.Server.Arch}} {{.Server.Version}}'
         test "$(docker_local version --format '{{.Server.Os}}/{{.Server.Arch}}')" = linux/amd64
         docker_local load -i tiny.tar
+        tiny_tag="$(cat tiny-tag)"
         tiny_id="$(cat tiny-id)"
-        test "$(docker_local image inspect --format '{{.Id}}' "$tiny_id")" = "$tiny_id"
-        actual="$(docker_local run --rm --name "$name" --pull never --network none "$tiny_id"           /bin/sh -c 'printf "%s\n" baha-wsl-dev-local-container-executed')"
+        test "$(docker_local image inspect --format '{{.Id}}' "$tiny_tag")" = "$tiny_id"
+        actual="$(docker_local run --rm --name "$name" --pull never --network none "$tiny_id" \
+          /bin/sh -c 'printf "%s\n" baha-wsl-dev-local-container-executed')"
         test "$actual" = baha-wsl-dev-local-container-executed
         remaining="$(docker_local ps -aq --filter "name=^/$name$")"
         test -z "$remaining"
@@ -2672,10 +2682,10 @@ jobs:
         daemon_id="$(docker_local info --format '{{.ID}}')"
         test -n "$daemon_id"
         printf '%s\n' "$daemon_id" > daemon-id
-        mkdir -m 700 "$work/home" "$work/state" "$work/config" "$work/data" "$work/cache"
+        mkdir -m 700 "$work/home" "$work/state" "$work/config" "$work/xdg-data" "$work/cache"
         with_clean_state() {
           env -i PATH="$PATH" HOME="$work/home" BASEHARBOR_STATE_DIR="$work/state" \
-            XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache" "$@"
+            XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/xdg-data" XDG_CACHE_HOME="$work/cache" "$@"
         }
         test "$(with_clean_state docker context show)" = default
         with_clean_state ./baha system version -o json > version.json
@@ -2684,7 +2694,7 @@ jobs:
         test -s doctor.json
         GUEST
         chmod 0755 "$payload/run.sh"
-        (cd "$payload" && sha256sum baha tiny.tar tiny-id > payload.sha256)
+        (cd "$payload" && sha256sum baha tiny.tar tiny-tag tiny-id > payload.sha256)
         tar --append --file "$scratch/rootfs.tar" --directory "$scratch"           --owner=0 --group=0 --numeric-owner opt/baseharbor-wsl-smoke
         gzip -1 -c "$scratch/rootfs.tar" > "$RUNNER_TEMP/wsl2-dev-local-rootfs.tar.gz"
         digest="$(sha256sum "$RUNNER_TEMP/wsl2-dev-local-rootfs.tar.gz" | cut -d' ' -f1)"
