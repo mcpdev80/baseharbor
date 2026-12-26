@@ -425,7 +425,7 @@ func assertKeycloakStableSurfacesError(ctx context.Context, driver *KeycloakDriv
 	if len(jwks.Keys) == 0 {
 		return fmt.Errorf("stable JWKS contains no keys")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(driver.instance.EndpointBaseURL, "/")+"/admin/master/console/", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(driver.instance.AdminBaseURL, "/")+"/admin/master/console/", nil)
 	if err != nil {
 		return err
 	}

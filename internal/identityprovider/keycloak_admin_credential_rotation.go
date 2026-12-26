@@ -67,7 +67,7 @@ func (d *KeycloakDriver) RotateAdminCredential(ctx context.Context) error {
 		}
 
 		oldAdmin := &keycloakAdmin{
-			endpoint: strings.TrimRight(d.instance.EndpointBaseURL, "/"),
+			endpoint: strings.TrimRight(d.instance.AdminBaseURL, "/"),
 			client:   d.instance.AdminHTTPClient,
 			user:     material.OldUsername,
 			password: material.OldPassword,
@@ -128,7 +128,7 @@ func (d *KeycloakDriver) RotateAdminCredential(ctx context.Context) error {
 
 	if phase == credential.RotationVerified {
 		newAdmin := &keycloakAdmin{
-			endpoint: strings.TrimRight(d.instance.EndpointBaseURL, "/"),
+			endpoint: strings.TrimRight(d.instance.AdminBaseURL, "/"),
 			client:   d.instance.AdminHTTPClient,
 			user:     material.NewUsername,
 			password: material.NewPassword,
@@ -167,7 +167,7 @@ func verifyKeycloakAdminCredential(ctx context.Context, instance KeycloakInstanc
 		return errors.New("Keycloak realization returned no admin HTTP client")
 	}
 	admin := &keycloakAdmin{
-		endpoint: strings.TrimRight(instance.EndpointBaseURL, "/"),
+		endpoint: strings.TrimRight(instance.AdminBaseURL, "/"),
 		client:   instance.AdminHTTPClient,
 		user:     strings.TrimSpace(username),
 		password: strings.TrimSpace(password),
