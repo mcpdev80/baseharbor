@@ -6,50 +6,46 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 )
-
-// This file holds the project-scoped runtime inventory: the label-filtered
-// listing, batched ownership inspection, typed missing-after-list race and the
-// bounded single resample behind Compose.ListOwnedProjectResources. It is kept
-// separate from compose_resources.go, which owns realization, destruction and
-// the broader runtime container views.
 
 const (
 	dockerComposeProjectLabel = "com.docker.compose.project"
 	podmanComposeProjectLabel = "io.podman.compose.project"
 )
 
-// errProjectResourceMissingAfterList reports that a resource returned by the
-// project-scoped listing disappeared before its ownership inspection
-// completed. It is the only inventory inconsistency that permits a bounded,
-// read-only resample of the complete inventory; every other inconsistency
-// fails closed immediately.
+// errProjectResourceMissingAfterList is issued only when every requested
+// object is accounted for by a verified inspection row or an exact native
+// missing-object diagnostic.
 type errProjectResourceMissingAfterList struct {
-	kind string
-	id   string
-	name string
+	kind      string
+	resources map[string]scopedProjectResource
 }
 
 func (e *errProjectResourceMissingAfterList) Error() string {
-	name := strings.TrimSpace(e.name)
-	id := strings.TrimSpace(e.id)
-	if name == "" && id == "" {
-		return fmt.Sprintf("runtime %s resource disappeared after project-scoped listing", e.kind)
+	names := make([]string, 0, len(e.resources))
+	for name := range e.resources {
+		names = append(names, name)
 	}
-	if name == "" {
-		name = id
-		id = ""
-	}
-	if id == "" || id == name {
-		return fmt.Sprintf("runtime %s %s disappeared after project-scoped listing", e.kind, name)
-	}
-	return fmt.Sprintf("runtime %s %s (%s) disappeared after project-scoped listing", e.kind, name, id)
+	sort.Strings(names)
+	return fmt.Sprintf("runtime %s resources disappeared after project-scoped listing: %s", e.kind, strings.Join(names, ", "))
 }
 
-// projectResourceInventorySpec describes the project-scoped listing and the
-// batched ownership inspection of one resource kind. The list template yields
-// the native identity (container/network ID+Name; a volume's native identity
-// is its name) and the inspect template appends both Compose project labels.
+func (e *errProjectResourceMissingAfterList) confirmAbsent(scoped []scopedProjectResource) error {
+	ids := make(map[string]bool, len(e.resources))
+	for _, resource := range e.resources {
+		if resource.id != "" {
+			ids[resource.id] = true
+		}
+	}
+	for _, resource := range scoped {
+		if _, sameName := e.resources[resource.name]; sameName || ids[resource.id] {
+			return fmt.Errorf("%s reappeared with ID %q: %w", resource.name, resource.id, e)
+		}
+	}
+	return nil
+}
+
 type projectResourceInventorySpec struct {
 	kind            string
 	listBaseArgs    []string
@@ -62,14 +58,14 @@ func projectResourceInventorySpecs() []projectResourceInventorySpec {
 	return []projectResourceInventorySpec{
 		{
 			kind:            "container",
-			listBaseArgs:    []string{"container", "ls", "-a"},
+			listBaseArgs:    []string{"container", "ls", "-a", "--no-trunc"},
 			listTemplate:    "{{.ID}}|{{.Names}}",
 			listHasID:       true,
 			inspectTemplate: `{{.Id}}|{{.Name}}|{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "io.podman.compose.project" }}`,
 		},
 		{
 			kind:            "network",
-			listBaseArgs:    []string{"network", "ls"},
+			listBaseArgs:    []string{"network", "ls", "--no-trunc"},
 			listTemplate:    "{{.ID}}|{{.Name}}",
 			listHasID:       true,
 			inspectTemplate: `{{.Id}}|{{.Name}}|{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "io.podman.compose.project" }}`,
@@ -83,35 +79,17 @@ func projectResourceInventorySpecs() []projectResourceInventorySpec {
 	}
 }
 
-// scopedProjectResource is one native identity returned by the project-scoped
-// listing. Volumes carry no runtime identity beyond their name.
+// A volume has no runtime identity beyond its name. For containers and
+// networks the full ID also has to agree between listing and inspection.
 type scopedProjectResource struct {
-	id   string
-	name string
+	id      string
+	name    string
+	filters uint8
 }
 
-// projectResourceInspection is one parsed ownership inspection line.
-type projectResourceInspection struct {
-	id          string
-	name        string
-	dockerOwner string
-	podmanOwner string
-	consumed    bool
-}
-
-// ListOwnedProjectResources inventories exactly the runtime resources owned
-// by one Compose project. The listing is scoped to the project with separate
-// label-filtered calls for both Compose ownership labels, unioned and
-// deduplicated by native identity, so unrelated project churn can never enter
-// the inventory. Only the scoped set is batch-inspected, and every extra,
-// malformed, duplicate or replaced line, conflicting or foreign owner label,
-// incomplete listing, context cancellation and runtime error fails closed.
-// A typed missing-after-list race earns at most one bounded, read-only
-// resample of the complete inventory with the same context. The race covers
-// both detection channels: an inspected line that no longer appears in a
-// successful batched inspection, and a non-zero batched inspection whose
-// engine error reports that a scoped object is gone (verified against the
-// real Docker and Podman CLIs; see scopedResourceMissingFromInspectError).
+// ListOwnedProjectResources inventories containers, networks and volumes using
+// both exact Compose label filters and a batched inspection per resource kind.
+// An exact native missing-object result allows one complete read-only resample.
 func (c Compose) ListOwnedProjectResources(ctx context.Context, project string) ([]ProjectResource, error) {
 	if c.command == "" {
 		return nil, ErrRuntimeNotFound
@@ -121,42 +99,38 @@ func (c Compose) ListOwnedProjectResources(ctx context.Context, project string) 
 		return nil, errors.New("project is required")
 	}
 
-	// One initial inventory plus at most one bounded resample. The resample
-	// reruns the complete scoped listing and identity verification from
-	// scratch; it is never a partial patch of the failed attempt.
-	const maxInventoryAttempts = 2
-	var lastErr error
-	for attempt := 0; attempt < maxInventoryAttempts; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		resources, err := c.collectOwnedProjectResources(ctx, project)
-		if err == nil {
-			return resources, nil
-		}
-		var missing *errProjectResourceMissingAfterList
-		if !errors.As(err, &missing) {
-			return nil, err
-		}
-		lastErr = err
+	resources, err := c.collectOwnedProjectResources(ctx, project, nil)
+	var missing *errProjectResourceMissingAfterList
+	if errors.As(err, &missing) {
+		return c.collectOwnedProjectResources(ctx, project, missing)
 	}
-	return nil, lastErr
+	return resources, err
 }
 
-func (c Compose) collectOwnedProjectResources(ctx context.Context, project string) ([]ProjectResource, error) {
+func (c Compose) collectOwnedProjectResources(ctx context.Context, project string, missing *errProjectResourceMissingAfterList) ([]ProjectResource, error) {
 	var resources []ProjectResource
 	for _, spec := range projectResourceInventorySpecs() {
 		scoped, err := c.listScopedProjectResources(ctx, spec, project)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list %s resources for project %s: %w", spec.kind, project, err)
 		}
+
+		if missing != nil && spec.kind == missing.kind {
+			if err := missing.confirmAbsent(scoped); err != nil {
+				return nil, fmt.Errorf("resample %s resources for project %s: %w", spec.kind, project, err)
+			}
+		}
+
 		owned, err := c.inspectScopedProjectResources(ctx, spec, project, scoped)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("inspect %s resources for project %s: %w", spec.kind, project, err)
 		}
 		resources = append(resources, owned...)
 	}
-	sort.SliceStable(resources, func(i, j int) bool {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	sort.Slice(resources, func(i, j int) bool {
 		if resources[i].Kind != resources[j].Kind {
 			return resources[i].Kind < resources[j].Kind
 		}
@@ -165,259 +139,260 @@ func (c Compose) collectOwnedProjectResources(ctx context.Context, project strin
 	return resources, nil
 }
 
-// listScopedProjectResources lists exactly one resource kind scoped to the
-// project with separate label-filtered calls for both Compose ownership
-// labels and unions the results. A resource carrying both labels appears in
-// both listings and collapses into one native identity. Unrelated resources
-// are never listed; malformed or incomplete listings fail closed.
 func (c Compose) listScopedProjectResources(ctx context.Context, spec projectResourceInventorySpec, project string) ([]scopedProjectResource, error) {
-	seen := map[string]struct{}{}
-	var scoped []scopedProjectResource
-	for _, label := range []string{dockerComposeProjectLabel, podmanComposeProjectLabel} {
+	byName := map[string]scopedProjectResource{}
+	namesByID := map[string]string{}
+	for i, label := range []string{dockerComposeProjectLabel, podmanComposeProjectLabel} {
+		filter := uint8(1 << i)
 		args := append([]string{}, spec.listBaseArgs...)
 		args = append(args, "--filter", "label="+label+"="+project, "--format", spec.listTemplate)
 		listed, err := c.directOutput(ctx, args...)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil {
-			return nil, fmt.Errorf("list %s resources for project %s (%s): %w", spec.kind, project, label, err)
+			return nil, fmt.Errorf("filter %s: %w", label, err)
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("list %s resources for project %s (%s): %w", spec.kind, project, label, err)
-		}
-		for _, line := range strings.Split(listed, "\n") {
-			identity, err := parseScopedProjectResourceListLine(spec, line)
+		for _, line := range inventoryLines(listed) {
+			resource, err := parseScopedProjectResourceListLine(spec, line)
 			if err != nil {
-				return nil, fmt.Errorf("list %s resources for project %s (%s): %w", spec.kind, project, label, err)
+				return nil, fmt.Errorf("filter %s: %w", label, err)
 			}
-			if identity.name == "" {
-				continue
+			if previous, ok := byName[resource.name]; ok {
+				if previous.id != resource.id {
+					return nil, fmt.Errorf("conflicting listing IDs for %s", resource.name)
+				}
+				if previous.filters&filter != 0 {
+					return nil, fmt.Errorf("duplicate listing for %s under %s", resource.name, label)
+				}
+				resource.filters = previous.filters
 			}
-			key := identity.id + "\x00" + identity.name
-			if _, ok := seen[key]; ok {
-				continue
+			if spec.listHasID {
+				if previous, ok := namesByID[resource.id]; ok && previous != resource.name {
+					return nil, fmt.Errorf("conflicting listing names for ID %s", resource.id)
+				}
+				namesByID[resource.id] = resource.name
 			}
-			seen[key] = struct{}{}
-			scoped = append(scoped, identity)
+			resource.filters |= filter
+			byName[resource.name] = resource
 		}
 	}
-	sort.Slice(scoped, func(i, j int) bool {
-		if scoped[i].name != scoped[j].name {
-			return scoped[i].name < scoped[j].name
-		}
-		return scoped[i].id < scoped[j].id
-	})
+	scoped := make([]scopedProjectResource, 0, len(byName))
+	for _, resource := range byName {
+		scoped = append(scoped, resource)
+	}
+	sort.Slice(scoped, func(i, j int) bool { return scoped[i].name < scoped[j].name })
 	return scoped, nil
 }
 
+func inventoryLines(output string) []string {
+	output = strings.TrimSuffix(output, "\n")
+	if output == "" {
+		return nil
+	}
+	return strings.Split(output, "\n")
+}
+
 func parseScopedProjectResourceListLine(spec projectResourceInventorySpec, line string) (scopedProjectResource, error) {
-	trimmed := strings.TrimSpace(line)
-	if trimmed == "" {
-		return scopedProjectResource{}, nil
-	}
+	var resource scopedProjectResource
+	resource.name = line
 	if spec.listHasID {
-		parts := strings.Split(trimmed, "|")
-		if len(parts) != 2 {
-			return scopedProjectResource{}, fmt.Errorf("malformed listing line %q", trimmed)
+		id, name, ok := strings.Cut(line, "|")
+		if !ok || !validScopedResourceID(id) {
+			return scopedProjectResource{}, fmt.Errorf("malformed listing identity %q", line)
 		}
-		id := strings.TrimSpace(parts[0])
-		name := strings.TrimSpace(parts[1])
-		if !validScopedIdentityField(id) || !validScopedIdentityField(name) {
-			return scopedProjectResource{}, fmt.Errorf("malformed listing line %q", trimmed)
+		resource.id, resource.name = id, name
+	}
+	if spec.kind == "container" {
+		var err error
+		resource.name, err = scopedContainerListName(resource.name)
+		if err != nil {
+			return scopedProjectResource{}, err
 		}
-		return scopedProjectResource{id: id, name: name}, nil
 	}
-	if !validScopedIdentityField(trimmed) {
-		return scopedProjectResource{}, fmt.Errorf("malformed listing line %q", trimmed)
+	if !validScopedResourceName(resource.name) {
+		return scopedProjectResource{}, fmt.Errorf("malformed listing name %q", line)
 	}
-	return scopedProjectResource{name: trimmed}, nil
+	return resource, nil
 }
 
-func validScopedIdentityField(value string) bool {
-	return value != "" && value != "<no value>" && !strings.Contains(value, "|")
+// With --no-trunc, Docker includes legacy link paths alongside the primary
+// name. A link path is not a container name and must not enter the inspect.
+func scopedContainerListName(names string) (string, error) {
+	var primary string
+	for _, name := range strings.Split(names, ",") {
+		parts := strings.Split(name, "/")
+		for _, part := range parts {
+			if !validScopedResourceName(part) {
+				return "", fmt.Errorf("malformed container listing names %q", names)
+			}
+		}
+		if len(parts) == 1 {
+			if primary != "" {
+				return "", fmt.Errorf("multiple primary container listing names %q", names)
+			}
+			primary = name
+		}
+	}
+	if primary == "" {
+		return "", fmt.Errorf("missing primary container listing name in %q", names)
+	}
+	return primary, nil
 }
 
-// inspectScopedProjectResources batch-inspects exactly the project-scoped set
-// and verifies ownership fail-closed. A missing line, or a failed inspection
-// whose engine error reports a gone scoped object, is reported as the typed
-// missing-after-list race; extra, duplicate, malformed or replaced lines and
-// conflicting or foreign owner labels fail closed without a resample.
+func validScopedResourceID(id string) bool {
+	return len(id) == 64 && strings.IndexFunc(id, func(r rune) bool {
+		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f')
+	}) < 0
+}
+
+func validScopedResourceName(name string) bool {
+	return name != "" && !strings.HasPrefix(name, "-") &&
+		strings.IndexFunc(name, func(r rune) bool {
+			return r == '|' || unicode.IsSpace(r) || unicode.IsControl(r)
+		}) < 0
+}
+
 func (c Compose) inspectScopedProjectResources(ctx context.Context, spec projectResourceInventorySpec, project string, scoped []scopedProjectResource) ([]ProjectResource, error) {
 	if len(scoped) == 0 {
 		return nil, nil
 	}
+	remaining := make(map[string]scopedProjectResource, len(scoped))
 	args := []string{spec.kind, "inspect", "--format", spec.inspectTemplate}
 	for _, resource := range scoped {
+		remaining[resource.name] = resource
 		args = append(args, resource.name)
 	}
-	inspected, err := c.directOutput(ctx, args...)
-	if err != nil {
-		if missing := scopedResourceMissingFromInspectError(spec, err, scoped); missing != nil {
-			return nil, missing
-		}
-		return nil, fmt.Errorf("inspect %s resources for project %s: %w", spec.kind, project, err)
-	}
+
+	output, inspectErr := c.directOutput(ctx, args...)
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("inspect %s resources for project %s: %w", spec.kind, project, err)
+		return nil, err
 	}
-
-	inspectedBy := map[string][]projectResourceInspection{}
-	for _, line := range strings.Split(inspected, "\n") {
-		inspection, err := parseProjectResourceInspection(spec, line)
-		if err != nil {
-			return nil, fmt.Errorf("inspect %s resources for project %s: %w", spec.kind, project, err)
-		}
-		if inspection == nil {
-			continue
-		}
-		inspectedBy[inspection.name] = append(inspectedBy[inspection.name], *inspection)
-	}
-
 	owned := make([]ProjectResource, 0, len(scoped))
-	for _, resource := range scoped {
-		candidates := inspectedBy[resource.name]
-		if len(candidates) == 0 {
-			return nil, &errProjectResourceMissingAfterList{kind: spec.kind, id: resource.id, name: resource.name}
+	seen := make(map[string]bool, len(scoped))
+	for _, line := range inventoryLines(output) {
+		resource, dockerOwner, podmanOwner, err := parseProjectResourceInspection(spec, line)
+		if err != nil {
+			return nil, err
 		}
-		if len(candidates) > 1 {
-			return nil, fmt.Errorf("inspect %s ownership for project %s returned duplicate lines for %s", spec.kind, project, resource.name)
+		if seen[resource.name] {
+			return nil, fmt.Errorf("duplicate lines for %s", resource.name)
 		}
-		inspection := &candidates[0]
-		if inspection.consumed {
-			return nil, fmt.Errorf("inspect %s ownership for project %s returned duplicate lines for %s", spec.kind, project, resource.name)
+		listed, found := remaining[resource.name]
+		if !found {
+			return nil, fmt.Errorf("unexpected resources: %s", resource.name)
 		}
-		if spec.listHasID {
-			if !validScopedIdentityField(inspection.id) {
-				return nil, fmt.Errorf("inspect %s ownership for project %s returned a malformed identity for %s", spec.kind, project, resource.name)
-			}
-			if !strings.HasPrefix(inspection.id, resource.id) {
-				return nil, fmt.Errorf("inspect %s ownership for project %s: %s identity %s replaced %s between listing and inspection", spec.kind, project, resource.name, inspection.id, resource.id)
-			}
+		if listed.id != resource.id {
+			return nil, fmt.Errorf("%s identity %s replaced %s between listing and inspection", resource.name, resource.id, listed.id)
 		}
-		owner, conflicting := projectResourceOwner(inspection.dockerOwner, inspection.podmanOwner)
-		if conflicting {
-			return nil, fmt.Errorf("inspect %s ownership for project %s: %s carries conflicting project labels (%s=%q, %s=%q)", spec.kind, project, resource.name, dockerComposeProjectLabel, inspection.dockerOwner, podmanComposeProjectLabel, inspection.podmanOwner)
+		if err := validateProjectResourceOwner(project, listed, dockerOwner, podmanOwner); err != nil {
+			return nil, err
 		}
-		if owner != project {
-			return nil, fmt.Errorf("%w: %s %s is not owned by project %s", ErrResourceOwnership, spec.kind, resource.name, project)
-		}
-		inspection.consumed = true
+		seen[resource.name] = true
+		delete(remaining, resource.name)
 		owned = append(owned, ProjectResource{Kind: spec.kind, Name: resource.name})
 	}
-	var extra []string
-	for name, candidates := range inspectedBy {
-		for i := range candidates {
-			if !candidates[i].consumed {
-				extra = append(extra, name)
-				break
-			}
+
+	if inspectErr != nil {
+		// directOutput prefixes the scrubbed stderr with the original command.
+		// Classify the diagnostic alone so an argument can never match it.
+		diagnostic, ok := strings.CutPrefix(inspectErr.Error(), "runtime "+strings.Join(args, " ")+": ")
+		if ok && coversMissingProjectResources(spec.kind, diagnostic, remaining) {
+			return nil, &errProjectResourceMissingAfterList{kind: spec.kind, resources: remaining}
 		}
+		return nil, inspectErr
 	}
-	if len(extra) > 0 {
-		sort.Strings(extra)
-		return nil, fmt.Errorf("inspect %s ownership for project %s returned unexpected resources: %s", spec.kind, project, strings.Join(extra, ", "))
+	if len(remaining) != 0 {
+		return nil, fmt.Errorf("incomplete ownership inspection: received %d of %d requested rows", len(owned), len(scoped))
 	}
 	return owned, nil
 }
 
-// scopedResourceMissingFromInspectError classifies a failed batched
-// ownership inspection as the typed missing-after-list race. Verified against
-// the real Docker and Podman CLIs: when a listed object disappears between
-// the scoped listing and the batched inspection, Docker exits non-zero with
-// "No such container: <name>", "network <name> not found" or
-// "get <name>: no such volume"; Podman exits non-zero with
-// `no such container "<name>"`, "no such volume <name>" or
-// "network <name>: unable to find network ... network not found". Only these
-// engine missing-object indicators for the inspected kind earn the bounded
-// resample; permission, daemon, cancellation and unknown failures stay hard
-// errors. The named resource is a best-effort diagnostic: the engine error
-// normally quotes the missing name, and the longest matching scoped name wins
-// so a prefix cannot shadow the actually missing resource.
-func scopedResourceMissingFromInspectError(spec projectResourceInventorySpec, err error, scoped []scopedProjectResource) *errProjectResourceMissingAfterList {
-	if err == nil {
-		return nil
-	}
-	message := strings.ToLower(err.Error())
-	if !inspectErrorIndicatesMissingKind(spec.kind, message) {
-		return nil
-	}
-	bestName := ""
-	bestID := ""
-	for _, resource := range scoped {
-		name := strings.ToLower(resource.name)
-		if name == "" || !strings.Contains(message, name) {
-			continue
-		}
-		if len(name) >= len(bestName) {
-			bestName = resource.name
-			bestID = resource.id
-		}
-	}
-	return &errProjectResourceMissingAfterList{kind: spec.kind, id: bestID, name: bestName}
-}
-
-func inspectErrorIndicatesMissingKind(kind, lowerMessage string) bool {
-	switch kind {
-	case "container":
-		return strings.Contains(lowerMessage, "no such container")
-	case "network":
-		// Docker: "network <name> not found". Podman: "network <name>: unable to
-		// find network with name or ID <name>: network not found". Require the
-		// word "network" so an unrelated "... not found" cannot earn a resample.
-		return strings.Contains(lowerMessage, "network") &&
-			(strings.Contains(lowerMessage, "not found") ||
-				strings.Contains(lowerMessage, "no such network") ||
-				strings.Contains(lowerMessage, "unable to find network"))
-	case "volume":
-		return strings.Contains(lowerMessage, "no such volume")
-	}
-	return false
-}
-
-func parseProjectResourceInspection(spec projectResourceInventorySpec, line string) (*projectResourceInspection, error) {
-	trimmed := strings.TrimSpace(line)
-	if trimmed == "" {
-		return nil, nil
-	}
-	parts := strings.Split(trimmed, "|")
-	var inspection projectResourceInspection
+func parseProjectResourceInspection(spec projectResourceInventorySpec, line string) (scopedProjectResource, string, string, error) {
+	fields := strings.Split(line, "|")
+	count := 3
+	var resource scopedProjectResource
 	if spec.listHasID {
-		if len(parts) != 4 {
-			return nil, fmt.Errorf("malformed ownership line %q", trimmed)
-		}
-		inspection.id = strings.TrimSpace(parts[0])
-		inspection.name = strings.TrimPrefix(strings.TrimSpace(parts[1]), "/")
-		inspection.dockerOwner = normalizeRuntimeOwnerLabel(parts[2])
-		inspection.podmanOwner = normalizeRuntimeOwnerLabel(parts[3])
-	} else {
-		if len(parts) != 3 {
-			return nil, fmt.Errorf("malformed ownership line %q", trimmed)
-		}
-		inspection.name = strings.TrimPrefix(strings.TrimSpace(parts[0]), "/")
-		inspection.dockerOwner = normalizeRuntimeOwnerLabel(parts[1])
-		inspection.podmanOwner = normalizeRuntimeOwnerLabel(parts[2])
+		count++
 	}
-	if !validScopedIdentityField(inspection.name) || (spec.listHasID && !validScopedIdentityField(inspection.id)) {
-		return nil, fmt.Errorf("malformed ownership line %q", trimmed)
+	if len(fields) != count {
+		return scopedProjectResource{}, "", "", fmt.Errorf("malformed ownership line %q", line)
 	}
-	return &inspection, nil
+	if spec.listHasID {
+		resource.id, fields = fields[0], fields[1:]
+		if !validScopedResourceID(resource.id) {
+			return scopedProjectResource{}, "", "", fmt.Errorf("malformed inspection identity %q", resource.id)
+		}
+	}
+	resource.name = fields[0]
+	if spec.kind == "container" {
+		resource.name = strings.TrimPrefix(resource.name, "/")
+	}
+	if !validScopedResourceName(resource.name) {
+		return scopedProjectResource{}, "", "", fmt.Errorf("malformed inspection name %q", resource.name)
+	}
+	return resource, fields[1], fields[2], nil
 }
 
-func normalizeRuntimeOwnerLabel(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "<no value>" {
-		return ""
+func validateProjectResourceOwner(project string, listed scopedProjectResource, dockerOwner, podmanOwner string) error {
+	var matched uint8
+	for i, owner := range []string{dockerOwner, podmanOwner} {
+		switch owner {
+		case "", "<no value>":
+		case project:
+			matched |= 1 << i
+		default:
+			if dockerOwner == project || podmanOwner == project {
+				return fmt.Errorf("%w: %s carries conflicting project labels", ErrResourceOwnership, listed.name)
+			}
+			return fmt.Errorf("%w: %s is not owned by project %s", ErrResourceOwnership, listed.name, project)
+		}
 	}
-	return value
+	if matched == 0 {
+		return fmt.Errorf("%w: %s is not owned by project %s", ErrResourceOwnership, listed.name, project)
+	}
+	if matched != listed.filters {
+		return fmt.Errorf("%w: %s project labels disagree with scoped listing filters", ErrResourceOwnership, listed.name)
+	}
+	return nil
 }
 
-func projectResourceOwner(dockerOwner, podmanOwner string) (owner string, conflicting bool) {
-	if dockerOwner != "" && podmanOwner != "" {
-		if dockerOwner != podmanOwner {
-			return "", true
+// Match complete engine diagnostics to the exact names still missing from
+// stdout. A missing row on success, unmatched diagnostic or additional error
+// never establishes disappearance.
+func coversMissingProjectResources(kind, diagnostic string, remaining map[string]scopedProjectResource) bool {
+	lines := strings.Split(diagnostic, "\n")
+	if len(remaining) == 0 || len(lines) != len(remaining) {
+		return false
+	}
+
+	expected := make(map[string]string, 3*len(remaining))
+	for name := range remaining {
+		var docker, podman string
+		switch kind {
+		case "container":
+			docker = "No such container: " + name
+			podman = fmt.Sprintf("no such container %q", name)
+		case "network":
+			docker = "network " + name + " not found"
+			podman = fmt.Sprintf("network %s: unable to find network with name or ID %s: network not found", name, name)
+		case "volume":
+			docker = "get " + name + ": no such volume"
+			podman = "no such volume " + name
+		default:
+			return false
 		}
-		return dockerOwner, false
+		expected["Error response from daemon: "+docker] = name
+		expected["Error: "+podman] = name
+		expected[podman] = name // Podman prints subsidiary errors without the prefix.
 	}
-	if dockerOwner != "" {
-		return dockerOwner, false
+	seen := make(map[string]bool, len(remaining))
+	for _, line := range lines {
+		name, found := expected[line]
+		if !found || seen[name] {
+			return false
+		}
+		seen[name] = true
 	}
-	return podmanOwner, false
+	return true
 }

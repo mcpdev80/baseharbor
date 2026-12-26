@@ -154,7 +154,7 @@ case "$sub" in
       case "$filter" in
         "label=com.docker.compose.project=bh-local-shared")
           if [ ! -f "$STATE_DIR/containers-removed" ]; then
-            printf '%s\n' 'cid-current|current' 'cid-orphan|orphan'
+            printf '%s\n' '%aID%|current' '%bID%|orphan'
           fi
           ;;
       esac
@@ -172,7 +172,7 @@ case "$sub" in
       case "$filter" in
         "label=com.docker.compose.project=bh-local-shared")
           if [ ! -f "$STATE_DIR/network-removed" ]; then
-            printf '%s\n' 'cid-net|shared-net'
+            printf '%s\n' '%aID%|shared-net'
           fi
           ;;
       esac
@@ -205,7 +205,7 @@ case "$sub" in
     case "$4" in
       *'{{.Id}}|{{.Name}}|'*)
         if [ ! -f "$STATE_DIR/containers-removed" ]; then
-          printf '%s\n' 'cid-current-full|/current|bh-local-shared|<no value>' 'cid-orphan-full|/orphan|bh-local-shared|<no value>'
+          printf '%s\n' '%aID%|/current|bh-local-shared|<no value>' '%bID%|/orphan|bh-local-shared|<no value>'
         fi
         ;;
       *)
@@ -222,7 +222,7 @@ case "$sub" in
     case "$4" in
       *'{{.Id}}|{{.Name}}|'*)
         if [ ! -f "$STATE_DIR/network-removed" ]; then
-          printf '%s\n' 'cid-net-full|shared-net|bh-local-shared|<no value>'
+          printf '%s\n' '%aID%|shared-net|bh-local-shared|<no value>'
         fi
         ;;
       *)
@@ -259,7 +259,7 @@ fi
 printf 'unexpected arguments: %s\n' "$*" >&2
 exit 2
 `
-	if err := os.WriteFile(runtimePath, []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(runtimePath, []byte(scopedFixtureIDs(script)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("STATE_DIR", stateDir)
@@ -276,7 +276,7 @@ exit 2
 	}
 	calls := string(raw)
 	for _, want := range []string{
-		"container ls -a --filter label=com.docker.compose.project=bh-local-shared",
+		"container ls -a --no-trunc --filter label=com.docker.compose.project=bh-local-shared",
 		"container rm -f -v current",
 		"container rm -f -v orphan",
 		"network rm shared-net",

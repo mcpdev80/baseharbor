@@ -90,7 +90,7 @@ func newScopedInventoryFake(t *testing.T, script string) (Compose, string) {
 	t.Helper()
 	dir := t.TempDir()
 	runtimePath := filepath.Join(dir, "runtime")
-	if err := os.WriteFile(runtimePath, []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(runtimePath, []byte(scopedFixtureIDs(script)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	stateDir := filepath.Join(dir, "state")
@@ -101,6 +101,16 @@ func newScopedInventoryFake(t *testing.T, script string) (Compose, string) {
 	t.Setenv("STATE_DIR", stateDir)
 	t.Setenv("CALL_LOG", logPath)
 	return Compose{command: runtimePath}, logPath
+}
+
+func scopedFixtureIDs(script string) string {
+	return strings.NewReplacer(
+		"%aID%", strings.Repeat("a", 64),
+		"%bID%", strings.Repeat("b", 64),
+		"%cID%", strings.Repeat("c", 64),
+		"%dID%", strings.Repeat("d", 64),
+		"%nearID%", strings.Repeat("a", 63)+"b",
+	).Replace(script)
 }
 
 func scopedInventoryCalls(t *testing.T, logPath string) []string {
@@ -142,10 +152,8 @@ const scopedInventoryContainerInspectPrefix = "container inspect --format {{.Id}
 const scopedInventoryNetworkInspectPrefix = "network inspect --format {{.Id}}|{{.Name}}|"
 const scopedInventoryVolumeInspectPrefix = "volume inspect --format {{.Name}}|"
 
-// scopedInventoryUnionScript lists one resource under the Docker ownership
-// label, one under both labels and one under the Podman label per kind, so the
-// inventory must union, deduplicate and sort the results. %MISSING% is the
-// engine-specific rendering of an absent ownership label.
+// Both filters contribute unique rows and shared rows in a different order
+// from the expected inventory. %MISSING% matches the engine's absent label.
 const scopedInventoryUnionScript = `#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "$CALL_LOG"
@@ -165,37 +173,38 @@ fi
 case "$sub" in
   "container ls")
     case "$filter" in
-      "label=com.docker.compose.project=bh-card-0429-test") printf '%s\n' 'cid-alpha|alpha' ;;
-      "label=io.podman.compose.project=bh-card-0429-test") printf '%s\n' 'cid-alpha|alpha' 'cid-beta|beta' ;;
+      "label=com.docker.compose.project=bh-card-0429-test") printf '%s\n' '%dID%|zeta' '%aID%|%ALPHA_NAMES%' ;;
+      "label=io.podman.compose.project=bh-card-0429-test") printf '%s\n' '%bID%|beta' '%aID%|%ALPHA_NAMES%' ;;
     esac
     exit 0
     ;;
   "network ls")
     case "$filter" in
-      "label=com.docker.compose.project=bh-card-0429-test") printf '%s\n' 'nid-net1|net-one' ;;
+      "label=com.docker.compose.project=bh-card-0429-test") printf '%s\n' '%aID%|net-one' ;;
     esac
     exit 0
     ;;
   "volume ls")
     case "$filter" in
       "label=com.docker.compose.project=bh-card-0429-test") printf '%s\n' 'vol-one' ;;
-      "label=io.podman.compose.project=bh-card-0429-test") printf '%s\n' 'vol-two' ;;
+      "label=io.podman.compose.project=bh-card-0429-test") printf '%s\n' 'vol-two' 'vol-one' ;;
     esac
     exit 0
     ;;
   "container inspect")
     printf '%s\n' \
-      'cid-alpha-full|/alpha|bh-card-0429-test|bh-card-0429-test' \
-      'cid-beta-full|/beta|%MISSING%|bh-card-0429-test'
+      '%aID%|/alpha|bh-card-0429-test|bh-card-0429-test' \
+      '%bID%|/beta|%MISSING%|bh-card-0429-test' \
+      '%dID%|/zeta|bh-card-0429-test|%MISSING%'
     exit 0
     ;;
   "network inspect")
-    printf '%s\n' 'nid-net1-full|/net-one|bh-card-0429-test|%MISSING%'
+    printf '%s\n' '%aID%|net-one|bh-card-0429-test|%MISSING%'
     exit 0
     ;;
   "volume inspect")
     printf '%s\n' \
-      'vol-one|bh-card-0429-test|%MISSING%' \
+      'vol-one|bh-card-0429-test|bh-card-0429-test' \
       'vol-two|%MISSING%|bh-card-0429-test'
     exit 0
     ;;
@@ -208,7 +217,11 @@ exit 2
 func TestListOwnedProjectResourcesUnionsDeduplicatesAndSorts(t *testing.T) {
 	for _, engine := range []fakeRuntimeEngine{dockerFakeEngine(), podmanFakeEngine()} {
 		t.Run(engine.name, func(t *testing.T) {
-			script := strings.ReplaceAll(scopedInventoryUnionScript, "%MISSING%", engine.missingLabel)
+			alphaNames := "alpha"
+			if engine.name == "docker" {
+				alphaNames = "linked-parent/alpha,alpha"
+			}
+			script := strings.NewReplacer("%MISSING%", engine.missingLabel, "%ALPHA_NAMES%", alphaNames).Replace(scopedInventoryUnionScript)
 			compose, logPath := newScopedInventoryFake(t, script)
 
 			resources, err := compose.ListOwnedProjectResources(context.Background(), scopedInventoryProject)
@@ -218,6 +231,7 @@ func TestListOwnedProjectResourcesUnionsDeduplicatesAndSorts(t *testing.T) {
 			want := []ProjectResource{
 				{Kind: "container", Name: "alpha"},
 				{Kind: "container", Name: "beta"},
+				{Kind: "container", Name: "zeta"},
 				{Kind: "network", Name: "net-one"},
 				{Kind: "volume", Name: "vol-one"},
 				{Kind: "volume", Name: "vol-two"},
@@ -230,9 +244,9 @@ func TestListOwnedProjectResourcesUnionsDeduplicatesAndSorts(t *testing.T) {
 			requireScopedInventoryCallCount(t, calls, "container ls", 2)
 			requireScopedInventoryCallCount(t, calls, "network ls", 2)
 			requireScopedInventoryCallCount(t, calls, "volume ls", 2)
-			for _, call := range calls {
-				if strings.Contains(call, " ls ") && !strings.Contains(call, "--filter") {
-					t.Fatalf("unfiltered listing leaked into scoped inventory: %q", call)
+			for _, prefix := range []string{"container ls -a --no-trunc", "network ls --no-trunc", "volume ls"} {
+				for _, label := range []string{"com.docker.compose.project", "io.podman.compose.project"} {
+					requireScopedInventoryCallCount(t, calls, prefix+" --filter label="+label+"="+scopedInventoryProject+" --format ", 1)
 				}
 			}
 			// Each batched inspection receives exactly the deduplicated,
@@ -241,7 +255,7 @@ func TestListOwnedProjectResourcesUnionsDeduplicatesAndSorts(t *testing.T) {
 			requireScopedInventoryCallCount(t, calls, scopedInventoryNetworkInspectPrefix, 1)
 			requireScopedInventoryCallCount(t, calls, scopedInventoryVolumeInspectPrefix, 1)
 			for _, want := range []string{
-				scopedInventoryContainerInspectPrefix + `{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "io.podman.compose.project" }} alpha beta`,
+				scopedInventoryContainerInspectPrefix + `{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "io.podman.compose.project" }} alpha beta zeta`,
 				scopedInventoryNetworkInspectPrefix + `{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "io.podman.compose.project" }} net-one`,
 				scopedInventoryVolumeInspectPrefix + `{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "io.podman.compose.project" }} vol-one vol-two`,
 			} {
@@ -284,21 +298,21 @@ fi
 case "$sub" in
   "container ls")
     if [ -z "$filter" ]; then
-      printf '%s\n' 'cid-proj|proj-c'
+      printf '%s\n' '%aID%|proj-c'
       if [ ! -f "$STATE_DIR/foreign-gone" ]; then
-        printf '%s\n' 'cid-foreign|foreign-c'
+        printf '%s\n' '%bID%|foreign-c'
       fi
       exit 0
     fi
     case "$filter" in
-      "label=com.docker.compose.project=bh-card-0429-test") printf '%s\n' 'cid-proj|proj-c' ;;
+      "label=com.docker.compose.project=bh-card-0429-test") printf '%s\n' '%aID%|proj-c' ;;
     esac
     exit 0
     ;;
   "network ls") exit 0 ;;
   "volume ls") exit 0 ;;
   "container inspect")
-    printf '%s\n' 'cid-proj-full|/proj-c|bh-card-0429-test|<no value>'
+    printf '%s\n' '%aID%|/proj-c|bh-card-0429-test|<no value>'
     exit 0
     ;;
 esac
@@ -353,9 +367,9 @@ func scopedInventoryDisappearanceScript(engine fakeRuntimeEngine, kind string) s
       "label=com.docker.compose.project=bh-card-0429-test")
         if [ ! -f "$STATE_DIR/listed" ]; then
           touch "$STATE_DIR/listed"
-          printf '%s\n' 'cid-gone|gone-c' 'cid-stay|stay-c'
+          printf '%s\n' '%cID%|gone-c' '%dID%|stay-c'
         else
-          printf '%s\n' 'cid-stay|stay-c'
+          printf '%s\n' '%dID%|stay-c'
         fi
         ;;
     esac
@@ -368,12 +382,12 @@ func scopedInventoryDisappearanceScript(engine fakeRuntimeEngine, kind string) s
     names="$*"
     case "$names" in
       *gone-c*)
-        printf '%s\n' 'cid-stay-full|/stay-c|bh-card-0429-test|%MISSING%'
+        printf '%s\n' '%dID%|/stay-c|bh-card-0429-test|%MISSING%'
         printf '%s\n' '` + engine.missingInspectError("container", "gone-c") + `' >&2
         exit ` + engine.exitCode + `
         ;;
     esac
-    printf '%s\n' 'cid-stay-full|/stay-c|bh-card-0429-test|%MISSING%'
+    printf '%s\n' '%dID%|/stay-c|bh-card-0429-test|%MISSING%'
     exit 0
     ;;`
 	case "network":
@@ -383,9 +397,9 @@ func scopedInventoryDisappearanceScript(engine fakeRuntimeEngine, kind string) s
       "label=com.docker.compose.project=bh-card-0429-test")
         if [ ! -f "$STATE_DIR/listed" ]; then
           touch "$STATE_DIR/listed"
-          printf '%s\n' 'nid-gone|gone-n' 'nid-stay|stay-n'
+          printf '%s\n' '%cID%|gone-n' '%dID%|stay-n'
         else
-          printf '%s\n' 'nid-stay|stay-n'
+          printf '%s\n' '%dID%|stay-n'
         fi
         ;;
     esac
@@ -397,12 +411,12 @@ func scopedInventoryDisappearanceScript(engine fakeRuntimeEngine, kind string) s
     names="$*"
     case "$names" in
       *gone-n*)
-        printf '%s\n' 'nid-stay-full|/stay-n|bh-card-0429-test|%MISSING%'
+        printf '%s\n' '%dID%|stay-n|bh-card-0429-test|%MISSING%'
         printf '%s\n' '` + engine.missingInspectError("network", "gone-n") + `' >&2
         exit ` + engine.exitCode + `
         ;;
     esac
-    printf '%s\n' 'nid-stay-full|/stay-n|bh-card-0429-test|%MISSING%'
+    printf '%s\n' '%dID%|stay-n|bh-card-0429-test|%MISSING%'
     exit 0
     ;;
   "container inspect") exit 0 ;;`
@@ -498,9 +512,9 @@ func TestListOwnedProjectResourcesDisappearanceResamplesCompleteInventoryOnce(t 
 	}
 }
 
-func TestListOwnedProjectResourcesPersistentDisappearanceStopsAfterOneResample(t *testing.T) {
+func TestListOwnedProjectResourcesResampleRejectsReappearance(t *testing.T) {
 	engine := dockerFakeEngine()
-	script := strings.ReplaceAll(`#!/bin/sh
+	script := `#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "$CALL_LOG"
 
@@ -519,48 +533,55 @@ fi
 case "$sub" in
   "container ls")
     case "$filter" in
-      "label=com.docker.compose.project=bh-card-0429-test") printf '%s\n' 'cid-gone|gone-c' ;;
+      "label=com.docker.compose.project=bh-card-0429-test")
+        if [ -f "$STATE_DIR/listed" ]; then
+          printf '%s\n' '%RESAMPLE%'
+        else
+          touch "$STATE_DIR/listed"
+          printf '%s\n' '%cID%|gone-c'
+        fi
+        ;;
     esac
     exit 0
     ;;
   "network ls") exit 0 ;;
   "volume ls") exit 0 ;;
   "container inspect")
-    printf '%s\n' '`+engine.missingInspectError("container", "gone-c")+`' >&2
-    exit `+engine.exitCode+`
+    printf '%s\n' '` + engine.missingInspectError("container", "gone-c") + `' >&2
+    exit ` + engine.exitCode + `
     ;;
 esac
 
 printf 'unexpected arguments: %s\n' "$*" >&2
 exit 2
-`, "%MISSING%", engine.missingLabel)
-	compose, logPath := newScopedInventoryFake(t, script)
+`
+	cases := map[string]string{
+		"original name and ID": "%cID%|gone-c",
+		"replacement ID":       "%dID%|gone-c",
+		"renamed original ID":  "%cID%|renamed-c",
+	}
+	for name, row := range cases {
+		t.Run(name, func(t *testing.T) {
+			compose, logPath := newScopedInventoryFake(t, strings.ReplaceAll(script, "%RESAMPLE%", row))
 
-	_, err := compose.ListOwnedProjectResources(context.Background(), scopedInventoryProject)
-	if err == nil {
-		t.Fatal("expected the persistent disappearance to fail closed after the bounded resample")
-	}
-	var missing *errProjectResourceMissingAfterList
-	if !errors.As(err, &missing) {
-		t.Fatalf("error = %v (%T), want *errProjectResourceMissingAfterList", err, err)
-	}
-	if missing.kind != "container" || missing.name != "gone-c" || missing.id != "cid-gone" {
-		t.Fatalf("typed missing evidence = %#v, want container gone-c (cid-gone)", missing)
-	}
-	if !strings.Contains(err.Error(), "disappeared after project-scoped listing") {
-		t.Fatalf("error message lost the missing-after-list evidence: %v", err)
-	}
+			resources, err := compose.ListOwnedProjectResources(context.Background(), scopedInventoryProject)
+			var missing *errProjectResourceMissingAfterList
+			if resources != nil || !errors.As(err, &missing) || !strings.Contains(err.Error(), "reappeared") {
+				t.Fatalf("resources = %v, error = %v, want a failed resample with original missing evidence", resources, err)
+			}
+			if missing.kind != "container" || missing.resources["gone-c"].id != scopedFixtureIDs("%cID%") {
+				t.Fatalf("typed missing evidence = %#v, want the original full ID of container gone-c", missing)
+			}
 
-	calls := scopedInventoryCalls(t, logPath)
-	// Two attempts, never three: each attempt lists both labels and inspects once.
-	requireScopedInventoryCallCount(t, calls, "container ls", 4)
-	requireScopedInventoryCallCount(t, calls, scopedInventoryContainerInspectPrefix, 2)
+			calls := scopedInventoryCalls(t, logPath)
+			requireScopedInventoryCallCount(t, calls, "container ls", 4)
+			requireScopedInventoryCallCount(t, calls, scopedInventoryContainerInspectPrefix, 1)
+		})
+	}
 }
 
-func TestListOwnedProjectResourcesMissingInspectLineResamplesOnce(t *testing.T) {
-	// The batched inspection succeeds but omits the line of one scoped object
-	// (incomplete inspection output). That is the typed missing-after-list
-	// race and earns exactly one complete resample.
+func TestListOwnedProjectResourcesMissingInspectLineFailsClosed(t *testing.T) {
+	// A successful command with an omitted row provides no native disappearance evidence.
 	script := `#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "$CALL_LOG"
@@ -583,9 +604,9 @@ case "$sub" in
       "label=com.docker.compose.project=bh-card-0429-test")
         if [ ! -f "$STATE_DIR/listed" ]; then
           touch "$STATE_DIR/listed"
-          printf '%s\n' 'cid-gone|gone-c' 'cid-stay|stay-c'
+          printf '%s\n' '%cID%|gone-c' '%dID%|stay-c'
         else
-          printf '%s\n' 'cid-stay|stay-c'
+          printf '%s\n' '%dID%|stay-c'
         fi
         ;;
     esac
@@ -595,7 +616,7 @@ case "$sub" in
   "volume ls") exit 0 ;;
   "container inspect")
     # The vanished object never appears in the inspection output.
-    printf '%s\n' 'cid-stay-full|/stay-c|bh-card-0429-test|<no value>'
+    printf '%s\n' '%dID%|/stay-c|bh-card-0429-test|<no value>'
     exit 0
     ;;
 esac
@@ -606,24 +627,20 @@ exit 2
 	compose, logPath := newScopedInventoryFake(t, script)
 
 	resources, err := compose.ListOwnedProjectResources(context.Background(), scopedInventoryProject)
-	if err != nil {
-		t.Fatalf("ListOwnedProjectResources: %v", err)
-	}
-	want := []ProjectResource{{Kind: "container", Name: "stay-c"}}
-	if !reflect.DeepEqual(resources, want) {
-		t.Fatalf("resources = %#v, want %#v", resources, want)
+	if err == nil || !strings.Contains(err.Error(), "incomplete ownership inspection") || resources != nil {
+		t.Fatalf("resources = %v, error = %v, want failed completeness proof", resources, err)
 	}
 
 	calls := scopedInventoryCalls(t, logPath)
-	requireScopedInventoryCallCount(t, calls, "container ls", 4)
-	requireScopedInventoryCallCount(t, calls, scopedInventoryContainerInspectPrefix, 2)
+	requireScopedInventoryCallCount(t, calls, "container ls", 2)
+	requireScopedInventoryCallCount(t, calls, scopedInventoryContainerInspectPrefix, 1)
 }
 
 func TestListOwnedProjectResourcesFailsClosedWithoutResample(t *testing.T) {
 	const (
-		defaultList     = `printf '%s\n' 'cid-a|a-c'`
+		defaultList     = `printf '%s\n' '%aID%|a-c'`
 		defaultPodmanLS = `exit 0`
-		defaultInspect  = `printf '%s\n' 'cid-a-full|/a-c|bh-card-0429-test|<no value>'`
+		defaultInspect  = `printf '%s\n' '%aID%|/a-c|bh-card-0429-test|<no value>'`
 	)
 	failClosedCases := []struct {
 		name            string
@@ -638,7 +655,7 @@ func TestListOwnedProjectResourcesFailsClosedWithoutResample(t *testing.T) {
 			name:            "duplicate inspect lines",
 			listBehavior:    defaultList,
 			podmanList:      defaultPodmanLS,
-			inspectBehavior: `printf '%s\n' 'cid-a-full|/a-c|bh-card-0429-test|<no value>' 'cid-a-full|/a-c|bh-card-0429-test|<no value>'`,
+			inspectBehavior: `printf '%s\n' '%aID%|/a-c|bh-card-0429-test|<no value>' '%aID%|/a-c|bh-card-0429-test|<no value>'`,
 			wantErr:         "duplicate lines",
 			wantTotalCalls:  3,
 		},
@@ -646,7 +663,7 @@ func TestListOwnedProjectResourcesFailsClosedWithoutResample(t *testing.T) {
 			name:            "malformed inspect line",
 			listBehavior:    defaultList,
 			podmanList:      defaultPodmanLS,
-			inspectBehavior: `printf '%s\n' 'cid-a-full|/a-c|bh-card-0429-test'`,
+			inspectBehavior: `printf '%s\n' '%aID%|/a-c|bh-card-0429-test'`,
 			wantErr:         "malformed ownership line",
 			wantTotalCalls:  3,
 		},
@@ -655,7 +672,7 @@ func TestListOwnedProjectResourcesFailsClosedWithoutResample(t *testing.T) {
 			listBehavior:    `printf '%s\n' 'a-c'`,
 			podmanList:      defaultPodmanLS,
 			inspectBehavior: defaultInspect,
-			wantErr:         "malformed listing line",
+			wantErr:         "malformed listing identity",
 			wantTotalCalls:  1,
 		},
 		{
@@ -663,14 +680,14 @@ func TestListOwnedProjectResourcesFailsClosedWithoutResample(t *testing.T) {
 			listBehavior:    `printf '%s\n' '<no value>|a-c'`,
 			podmanList:      defaultPodmanLS,
 			inspectBehavior: defaultInspect,
-			wantErr:         "malformed listing line",
+			wantErr:         "malformed listing identity",
 			wantTotalCalls:  1,
 		},
 		{
 			name:            "missing owner label",
 			listBehavior:    defaultList,
 			podmanList:      defaultPodmanLS,
-			inspectBehavior: `printf '%s\n' 'cid-a-full|/a-c|<no value>|<no value>'`,
+			inspectBehavior: `printf '%s\n' '%aID%|/a-c|<no value>|<no value>'`,
 			wantErr:         "not owned by project",
 			wantIs:          ErrResourceOwnership,
 			wantTotalCalls:  3,
@@ -679,7 +696,7 @@ func TestListOwnedProjectResourcesFailsClosedWithoutResample(t *testing.T) {
 			name:            "foreign owner label",
 			listBehavior:    defaultList,
 			podmanList:      defaultPodmanLS,
-			inspectBehavior: `printf '%s\n' 'cid-a-full|/a-c|other-project|<no value>'`,
+			inspectBehavior: `printf '%s\n' '%aID%|/a-c|other-project|<no value>'`,
 			wantErr:         "not owned by project",
 			wantIs:          ErrResourceOwnership,
 			wantTotalCalls:  3,
@@ -688,7 +705,7 @@ func TestListOwnedProjectResourcesFailsClosedWithoutResample(t *testing.T) {
 			name:            "conflicting owner labels",
 			listBehavior:    defaultList,
 			podmanList:      defaultPodmanLS,
-			inspectBehavior: `printf '%s\n' 'cid-a-full|/a-c|bh-card-0429-test|other-project'`,
+			inspectBehavior: `printf '%s\n' '%aID%|/a-c|bh-card-0429-test|other-project'`,
 			wantErr:         "conflicting project labels",
 			wantTotalCalls:  3,
 		},
@@ -696,7 +713,7 @@ func TestListOwnedProjectResourcesFailsClosedWithoutResample(t *testing.T) {
 			name:            "replaced identity",
 			listBehavior:    defaultList,
 			podmanList:      defaultPodmanLS,
-			inspectBehavior: `printf '%s\n' 'cid-other|/a-c|bh-card-0429-test|<no value>'`,
+			inspectBehavior: `printf '%s\n' '%bID%|/a-c|bh-card-0429-test|<no value>'`,
 			wantErr:         "replaced",
 			wantTotalCalls:  3,
 		},
@@ -704,8 +721,108 @@ func TestListOwnedProjectResourcesFailsClosedWithoutResample(t *testing.T) {
 			name:            "unexpected extra inspect line",
 			listBehavior:    defaultList,
 			podmanList:      defaultPodmanLS,
-			inspectBehavior: `printf '%s\n' 'cid-a-full|/a-c|bh-card-0429-test|<no value>' 'cid-x|/x-c|bh-card-0429-test|<no value>'`,
+			inspectBehavior: `printf '%s\n' '%aID%|/a-c|bh-card-0429-test|<no value>' '%bID%|/x-c|bh-card-0429-test|<no value>'`,
 			wantErr:         "unexpected resources: x-c",
+			wantTotalCalls:  3,
+		},
+		{
+			name:            "duplicate row within one filter",
+			listBehavior:    `printf '%s\n' '%aID%|a-c' '%aID%|a-c'`,
+			podmanList:      defaultPodmanLS,
+			inspectBehavior: defaultInspect,
+			wantErr:         "duplicate listing",
+			wantTotalCalls:  1,
+		},
+		{
+			name:            "same full ID with two names",
+			listBehavior:    defaultList,
+			podmanList:      `printf '%s\n' '%aID%|renamed-c'`,
+			inspectBehavior: defaultInspect,
+			wantErr:         "conflicting listing names",
+			wantTotalCalls:  2,
+		},
+		{
+			name:            "same name with two full IDs",
+			listBehavior:    defaultList,
+			podmanList:      `printf '%s\n' '%nearID%|a-c'`,
+			inspectBehavior: defaultInspect,
+			wantErr:         "conflicting listing IDs",
+			wantTotalCalls:  2,
+		},
+		{
+			name:            "multiple primary names in one container row",
+			listBehavior:    `printf '%s\n' '%aID%|a-c,sibling'`,
+			podmanList:      defaultPodmanLS,
+			inspectBehavior: defaultInspect,
+			wantErr:         "multiple primary container listing names",
+			wantTotalCalls:  1,
+		},
+		{
+			name:            "truncated listing ID even with valid inspect ID",
+			listBehavior:    `printf '%s\n' 'aaaaaaaaaaaa|a-c'`,
+			podmanList:      defaultPodmanLS,
+			inspectBehavior: defaultInspect,
+			wantErr:         "malformed listing identity",
+			wantTotalCalls:  1,
+		},
+		{
+			name:            "different full inspect ID with same displayed prefix",
+			listBehavior:    defaultList,
+			podmanList:      defaultPodmanLS,
+			inspectBehavior: `printf '%s\n' '%nearID%|/a-c|bh-card-0429-test|<no value>'`,
+			wantErr:         "replaced",
+			wantTotalCalls:  3,
+		},
+		{
+			name:            "inspect reports only the other filter label",
+			listBehavior:    defaultList,
+			podmanList:      defaultPodmanLS,
+			inspectBehavior: `printf '%s\n' '%aID%|/a-c|<no value>|bh-card-0429-test'`,
+			wantErr:         "disagree with scoped listing filters",
+			wantIs:          ErrResourceOwnership,
+			wantTotalCalls:  3,
+		},
+		{
+			name:            "inspect ownership label has trailing whitespace",
+			listBehavior:    defaultList,
+			podmanList:      defaultPodmanLS,
+			inspectBehavior: `printf '%s\n' '%aID%|/a-c|bh-card-0429-test |<no value>'`,
+			wantErr:         "not owned by project",
+			wantIs:          ErrResourceOwnership,
+			wantTotalCalls:  3,
+		},
+		{
+			name:            "extra successful row cannot mask an omitted row",
+			listBehavior:    defaultList,
+			podmanList:      defaultPodmanLS,
+			inspectBehavior: `printf '%s\n' '%bID%|/x-c|bh-card-0429-test|<no value>'`,
+			wantErr:         "unexpected resources",
+			wantTotalCalls:  3,
+		},
+		{
+			name:         "exact missing diagnostic cannot mask conflicting ownership in partial stdout",
+			listBehavior: `printf '%s\n' '%aID%|a-c' '%bID%|b-c'`,
+			podmanList:   defaultPodmanLS,
+			inspectBehavior: `printf '%s\n' '%aID%|/a-c|bh-card-0429-test|other-project'
+printf '%s\n' 'Error: no such container "b-c"' >&2; exit 125`,
+			wantErr:        "conflicting project labels",
+			wantIs:         ErrResourceOwnership,
+			wantTotalCalls: 3,
+		},
+		{
+			name:            "exact missing diagnostic does not account for unrelated missing stdout",
+			listBehavior:    `printf '%s\n' '%aID%|a-c' '%bID%|b-c'`,
+			podmanList:      defaultPodmanLS,
+			inspectBehavior: `printf '%s\n' 'Error: no such container "b-c"' >&2; exit 125`,
+			wantErr:         "no such container",
+			wantTotalCalls:  3,
+		},
+		{
+			name:            "native error names a foreign sibling with a scoped name prefix",
+			listBehavior:    defaultList,
+			podmanList:      defaultPodmanLS,
+			inspectBehavior: `printf '%s\n' 'Error response from daemon: No such container: a-c-sibling' >&2; exit 1`,
+			wantErr:         "No such container: a-c-sibling",
 			wantTotalCalls:  3,
 		},
 		{
@@ -746,9 +863,9 @@ func TestListOwnedProjectResourcesFailsClosedWithoutResample(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			compose, logPath := newScopedInventoryFake(t, scopedInventoryFailClosedScript(tc.listBehavior, tc.podmanList, tc.inspectBehavior))
 
-			_, err := compose.ListOwnedProjectResources(context.Background(), scopedInventoryProject)
-			if err == nil {
-				t.Fatal("expected a fail-closed error")
+			resources, err := compose.ListOwnedProjectResources(context.Background(), scopedInventoryProject)
+			if err == nil || resources != nil {
+				t.Fatalf("resources = %v, error = %v, want fail-closed result", resources, err)
 			}
 			if !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("error = %v, want it to contain %q", err, tc.wantErr)
@@ -859,8 +976,8 @@ exit 2
 
 		select {
 		case err := <-done:
-			if err == nil {
-				t.Fatal("expected an error after cancelling the in-flight listing")
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("error = %v, want context.Canceled", err)
 			}
 		case <-time.After(10 * time.Second):
 			t.Fatal("ListOwnedProjectResources did not return after cancellation")
@@ -878,8 +995,8 @@ exit 2
 		defer cancel()
 
 		_, err := compose.ListOwnedProjectResources(ctx, scopedInventoryProject)
-		if err == nil {
-			t.Fatal("expected an error after the deadline expired")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("error = %v, want context.DeadlineExceeded", err)
 		}
 		if calls := scopedInventoryCalls(t, logPath); len(calls) > 1 {
 			t.Fatalf("runtime calls = %d, want at most 1 (no resample); calls=%q", len(calls), calls)
@@ -897,142 +1014,45 @@ func TestListOwnedProjectResourcesRejectsInvalidInput(t *testing.T) {
 	}
 }
 
-func TestScopedResourceMissingFromInspectError(t *testing.T) {
-	scoped := []scopedProjectResource{
-		{id: "cid-a", name: "alpha"},
-		{id: "cid-b", name: "alpha-beta"},
-	}
-	cases := []struct {
-		name     string
-		kind     string
-		err      error
-		wantName string
-		wantNil  bool
-	}{
-		{
-			name:     "docker container names the missing resource",
-			kind:     "container",
-			err:      errors.New(`runtime container inspect --format tpl: Error response from daemon: No such container: alpha-beta`),
-			wantName: "alpha-beta",
-		},
-		{
-			name:     "podman container quotes the missing resource",
-			kind:     "container",
-			err:      errors.New(`runtime container inspect --format tpl: Error: no such container "alpha"`),
-			wantName: "alpha",
-		},
-		{
-			name:     "longest scoped name wins over a prefix",
-			kind:     "container",
-			err:      errors.New(`runtime container inspect --format tpl: Error response from daemon: No such container: alpha-beta`),
-			wantName: "alpha-beta",
-		},
-		{
-			name:     "docker network",
-			kind:     "network",
-			err:      errors.New(`runtime network inspect --format tpl: Error response from daemon: network alpha not found`),
-			wantName: "alpha",
-		},
-		{
-			name:     "podman network",
-			kind:     "network",
-			err:      errors.New(`runtime network inspect --format tpl: Error: network alpha-beta: unable to find network with name or ID alpha-beta: network not found`),
-			wantName: "alpha-beta",
-		},
-		{
-			name:     "docker volume",
-			kind:     "volume",
-			err:      errors.New(`runtime volume inspect --format tpl: Error response from daemon: get alpha: no such volume`),
-			wantName: "alpha",
-		},
-		{
-			name:     "podman volume",
-			kind:     "volume",
-			err:      errors.New(`runtime volume inspect --format tpl: Error: no such volume alpha-beta`),
-			wantName: "alpha-beta",
-		},
-		{
-			name:    "permission denied stays hard",
-			kind:    "container",
-			err:     errors.New(`runtime container inspect --format tpl: Error: permission denied`),
-			wantNil: true,
-		},
-		{
-			name:    "daemon unavailable stays hard",
-			kind:    "container",
-			err:     errors.New(`runtime container inspect --format tpl: Cannot connect to the Docker daemon`),
-			wantNil: true,
-		},
-		{
-			name:    "cancellation stays hard",
-			kind:    "network",
-			err:     errors.New(`runtime network inspect --format tpl: signal: killed`),
-			wantNil: true,
-		},
-		{
-			name:    "unknown failure stays hard",
-			kind:    "volume",
-			err:     errors.New(`runtime volume inspect --format tpl: boom`),
-			wantNil: true,
-		},
-		{
-			name:    "cross-kind phrase stays hard",
-			kind:    "container",
-			err:     errors.New(`runtime container inspect --format tpl: Error: no such volume alpha`),
-			wantNil: true,
-		},
-		{
-			name:    "nil error",
-			kind:    "volume",
-			err:     nil,
-			wantNil: true,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			spec := projectResourceInventorySpec{kind: tc.kind}
-			got := scopedResourceMissingFromInspectError(spec, tc.err, scoped)
-			if tc.wantNil {
-				if got != nil {
-					t.Fatalf("classified %#v, want nil", got)
+func TestCoversMissingProjectResources(t *testing.T) {
+	docker, podman := dockerFakeEngine(), podmanFakeEngine()
+	for _, engine := range []fakeRuntimeEngine{docker, podman} {
+		for _, kind := range []string{"container", "network", "volume"} {
+			t.Run(engine.name+"/"+kind, func(t *testing.T) {
+				missing := map[string]scopedProjectResource{"alpha-beta": {name: "alpha-beta"}}
+				diagnostic := engine.missingInspectError(kind, "alpha-beta")
+				if !coversMissingProjectResources(kind, diagnostic, missing) {
+					t.Fatalf("did not recognize exact native diagnostic %q", diagnostic)
 				}
-				return
-			}
-			if got == nil {
-				t.Fatal("classified nil, want a typed missing-after-list error")
-			}
-			if got.kind != tc.kind || got.name != tc.wantName {
-				t.Fatalf("typed evidence = %#v, want kind %s name %s", got, tc.kind, tc.wantName)
-			}
-		})
-	}
-}
-
-func TestErrProjectResourceMissingAfterListMessage(t *testing.T) {
-	cases := []struct {
-		err  *errProjectResourceMissingAfterList
-		want string
-	}{
-		{
-			err:  &errProjectResourceMissingAfterList{kind: "container", id: "cid", name: "web"},
-			want: "runtime container web (cid) disappeared after project-scoped listing",
-		},
-		{
-			err:  &errProjectResourceMissingAfterList{kind: "network", name: "net"},
-			want: "runtime network net disappeared after project-scoped listing",
-		},
-		{
-			err:  &errProjectResourceMissingAfterList{kind: "volume", id: "vol"},
-			want: "runtime volume vol disappeared after project-scoped listing",
-		},
-		{
-			err:  &errProjectResourceMissingAfterList{kind: "container"},
-			want: "runtime container resource disappeared after project-scoped listing",
-		},
-	}
-	for _, tc := range cases {
-		if got := tc.err.Error(); got != tc.want {
-			t.Fatalf("Error() = %q, want %q", got, tc.want)
+				for _, invalid := range []string{
+					engine.missingInspectError(kind, "alpha"),
+					engine.missingInspectError(kind, "alpha-beta-sibling"),
+					engine.missingInspectError(kind, "ALPHA-BETA"),
+					diagnostic + "\nError: permission denied",
+					diagnostic + " (permission denied)",
+					diagnostic + "\n" + diagnostic,
+					"",
+				} {
+					if coversMissingProjectResources(kind, invalid, missing) {
+						t.Errorf("accepted ambiguous disappearance %q", invalid)
+					}
+				}
+			})
 		}
+	}
+
+	missing := map[string]scopedProjectResource{
+		"alpha": {name: "alpha"}, "alpha-beta": {name: "alpha-beta"},
+	}
+	first := strings.TrimPrefix(podman.missingInspectError("container", "alpha"), "Error: ")
+	last := podman.missingInspectError("container", "alpha-beta")
+	if !coversMissingProjectResources("container", first+"\n"+last, missing) {
+		t.Fatal("expected one exact diagnostic for each missing Podman object")
+	}
+	if coversMissingProjectResources("container", last, missing) {
+		t.Fatal("missing diagnostic for another omitted inspection row")
+	}
+	if coversMissingProjectResources("network", first+"\n"+last, missing) {
+		t.Fatal("container diagnostics cannot account for missing networks")
 	}
 }
