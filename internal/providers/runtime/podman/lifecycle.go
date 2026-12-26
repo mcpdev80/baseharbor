@@ -119,7 +119,11 @@ func (p PodmanProvider) LogsProject(ctx context.Context, project, composeFile, e
 }
 
 func (p PodmanProvider) LogsProjectFilesEnv(ctx context.Context, project, workdir string, environment map[string]string, services []string, composeFiles ...string) (string, error) {
-	q, err := quadletRenderProjectFiles(composeFiles, environment, project, nil)
+	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
+	if err != nil {
+		return "", err
+	}
+	q, err := quadletRenderProjectFiles(resolved, environment, project, nil)
 	if err != nil {
 		return "", err
 	}
@@ -128,49 +132,7 @@ func (p PodmanProvider) LogsProjectFilesEnv(ctx context.Context, project, workdi
 
 func (p PodmanProvider) DiagnosticsProject(ctx context.Context, project, composeFile, envFile string) string {
 	q, renderErr := quadletRenderProject(composeFile, envFile, project)
-	status, statusErr := p.StatusProject(ctx, project, composeFile, envFile)
-	logs, logsErr := p.LogsProject(ctx, project, composeFile, envFile)
-	var b strings.Builder
-	if renderErr != nil {
-		fmt.Fprintf(&b, "Quadlet render failed: %v\n", renderErr)
-	}
-	if statusErr != nil {
-		fmt.Fprintf(&b, "Quadlet status failed: %v\n", statusErr)
-	} else {
-		fmt.Fprintf(&b, "Quadlet status:\n%s\n", status)
-	}
-	if renderErr == nil {
-		units := make([]string, 0, len(q.ServiceUnits))
-		for _, unit := range q.ServiceUnits {
-			units = append(units, unit)
-		}
-		sort.Strings(units)
-		for _, unit := range units {
-			unitStatus, _ := quadletSystemctlCombined(ctx, "status", "--no-pager", "--full", unit)
-			if strings.TrimSpace(unitStatus) != "" {
-				fmt.Fprintf(&b, "Quadlet unit %s:\n%s\n", unit, strings.TrimSpace(unitStatus))
-			}
-		}
-		services := make([]string, 0, len(q.Containers))
-		for service := range q.Containers {
-			services = append(services, service)
-		}
-		sort.Strings(services)
-		for _, service := range services {
-			container := q.Containers[service]
-			cmd := exec.CommandContext(ctx, p.CommandPath(), "inspect", "--format", "{{json .State.Health}}", container)
-			cmd.Env = runtimeCommandEnv(p.CommandPath())
-			if health, err := cmd.CombinedOutput(); err == nil && strings.TrimSpace(string(health)) != "" {
-				fmt.Fprintf(&b, "Podman health %s:\n%s\n", service, strings.TrimSpace(string(health)))
-			}
-		}
-	}
-	if logsErr != nil {
-		fmt.Fprintf(&b, "Quadlet logs failed: %v\n", logsErr)
-	} else {
-		fmt.Fprintf(&b, "Quadlet logs:\n%s\n", logs)
-	}
-	return strings.TrimSpace(b.String())
+	return p.quadletDiagnostics(ctx, project, q, renderErr)
 }
 
 func (p PodmanProvider) ConfigProject(ctx context.Context, project, composeFile, envFile string) error {
