@@ -307,15 +307,6 @@
       "runtime_specific": true
     },
     {
-      "id": "source.cmd.baha.core_installation_go",
-      "path": "cmd/baha/core_installation.go",
-      "surfaces": [
-        "source.gate.atomic.docker.guided",
-        "source.gate.atomic.podman.guided"
-      ],
-      "runtime_specific": true
-    },
-    {
       "id": "source.cmd.baha.app_memory_preflight_go",
       "path": "cmd/baha/app_memory_preflight.go",
       "surfaces": [
@@ -6568,7 +6559,6 @@
       "source_components": [
         "source.cmd.baha.app_memory_preflight_go",
         "source.cmd.baha.app_remote_capacity_go",
-        "source.cmd.baha.core_installation_go",
         "source.internal_hostresource_memory_go",
         "source.internal_runtime_compose_go",
         "source.internal_runtime_docker_engine_desktop_host_go",
@@ -6599,7 +6589,6 @@
       "source_components": [
         "source.cmd.baha.app_memory_preflight_go",
         "source.cmd.baha.app_remote_capacity_go",
-        "source.cmd.baha.core_installation_go",
         "source.internal_hostresource_memory_go",
         "source.internal_providers_runtime_podman_machine_files_darwin_go",
         "source.internal_providers_runtime_podman_machine_files_other_go",
