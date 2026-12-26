@@ -3181,10 +3181,11 @@ jobs:
         trap 'rm -rf "$work"' EXIT
         tar -xzf "$archives/baseharbor_linux_arm64.tar.gz" -C "$work" baha
         "$work/baha" system version -o json | jq -e --arg sha "$CANDIDATE_SHA" --arg version "${TAG#v}"   '.commit == $sha and .version == $version'
-        digest="$(tar -xOf "$archive" index.json | jq -er '
-          [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")]
-          | if length == 1 then .[0].digest else error("expected one Linux arm64 manifest") end')"
+        provenance="$(python3 scripts/verify-release-buildkit-provenance.py "$archive" "$CANDIDATE_SHA")"
+        digest="$(jq -er '.platforms.arm64' <<< "$provenance")"
         [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+        config_digest="$(tar -xOf "$archive" "blobs/sha256/${digest#sha256:}" | jq -er .config.digest)"
+        [[ "$config_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
         printf 'Qualified Linux arm64 image manifest: %s\n' "$digest"
         if ! command -v skopeo >/dev/null; then
           sudo apt-get update -qq
@@ -3192,6 +3193,11 @@ jobs:
         fi
         skopeo --override-os linux --override-arch arm64 copy --format v2s2 \
           "oci-archive:$archive" "docker-archive:$work/runtime.tar:$BASEHARBOR_RUNTIME_IMAGE"
+        config_path="$(tar -xOf "$work/runtime.tar" manifest.json | jq -er --arg tag "$BASEHARBOR_RUNTIME_IMAGE" '
+          if length == 1 and .[0].RepoTags == [$tag] then .[0].Config
+          else error("expected exactly one tagged arm64 runtime image") end')"
+        [[ "$config_path" =~ ^(blobs/sha256/[0-9a-f]{64}|[0-9a-f]{64}[.]json)$ ]]
+        test "sha256:$(tar -xOf "$work/runtime.tar" "$config_path" | sha256sum | cut -d' ' -f1)" = "$config_digest"
         docker load -i "$work/runtime.tar"
         docker image inspect "$BASEHARBOR_RUNTIME_IMAGE" | jq -e --arg sha "$CANDIDATE_SHA" --arg version "${TAG#v}" '
           length == 1 and .[0].Os == "linux" and .[0].Architecture == "arm64" and

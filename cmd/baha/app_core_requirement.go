@@ -16,8 +16,8 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
-	"github.com/mcpdev80/baseharbor/internal/providers/runtime/podman"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
+	runtimeresolver "github.com/mcpdev80/baseharbor/internal/runtime/resolver"
 )
 
 // Resolve only through the existing Target registry and native provider plan.
@@ -415,18 +415,12 @@ func verifyFreshAppControlPlaneProjection(ctx context.Context, provider bhruntim
 	if inventory.Files != files {
 		return errors.New("application control-plane preview differs from the planned runtime owner")
 	}
-	if provider.Kind() == bhruntime.ProviderPodman {
-		// Check the renderer's real Quadlet names as well as Compose aliases.
-		// A foreign container at the Quadlet name need not advertise our labels.
-		services := append(append([]string{}, inventory.SQLServices...), inventory.SecretsServices...)
-		project, err := podman.RenderComposeProjectQuadlets(files.Compose, files.Env, files.Project, services...)
-		if err != nil {
-			return err
-		}
-		for _, service := range services {
-			inventory.Resources = append(inventory.Resources, bhruntime.ProjectResource{Kind: "container", Name: project.Containers[service]})
-		}
+	services := append(append([]string{}, inventory.SQLServices...), inventory.SecretsServices...)
+	resources, err := runtimeresolver.AdditionalProjectContainerResources(provider.Kind(), files.Compose, files.Env, files.Project, services)
+	if err != nil {
+		return err
 	}
+	inventory.Resources = append(inventory.Resources, resources...)
 	absent, err := appControlPlaneProjectionAbsent(ctx, provider, inventory, identityProject)
 	if err != nil {
 		return err

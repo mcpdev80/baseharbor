@@ -55,6 +55,10 @@
       "atomic/docker/guided", "atomic/podman/guided",
       "atomic/docker/data-capabilities", "atomic/podman/data-capabilities"
     ],
+    "internal/runtime/resolver/resolver.go": [
+      "integration/docker/coreless-lifecycle", "integration/podman/coreless-lifecycle",
+      "atomic/docker/guided", "atomic/podman/guided"
+    ],
     "cmd/baha/app_edit_apply_test.go": [],
     "cmd/baha/app_local_stdio_runtime_test.go": [
       "integration/docker/coreless-lifecycle", "integration/podman/coreless-lifecycle"

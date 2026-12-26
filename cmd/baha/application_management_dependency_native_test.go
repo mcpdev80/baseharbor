@@ -59,8 +59,18 @@ func verifyIndependentManagementProviderUnion(t *testing.T, ctx context.Context,
 	}
 	for _, change := range plan.Changes {
 		fact := snapshot.Facts[change.InstanceID]
-		if snapshot.ProtectCoreForConnection && (change.Action != "reuse" || fact.State != application.ProviderRunning || fact.Containers.Value == nil || *fact.Containers.Value == 0 || len(change.Consumers) != 1 || change.Consumers[0] != "installation/"+state.ID) {
-			t.Fatalf("actual management module lacks owned running evidence: %+v %+v", change, fact)
+		if snapshot.ProtectCoreForConnection {
+			containers := fact.Containers.Value
+			if change.InstanceID == "openbao/control-plane" {
+				physicalID := managementSecretsDependency(target.Name).ID
+				if containers == nil || *containers != 0 || !slices.Equal(fact.Dependencies, []string{physicalID}) {
+					t.Fatalf("OpenBao registry reference must count containers only through its physical dependency: %+v", fact)
+				}
+				containers = snapshot.Facts[physicalID].Containers.Value
+			}
+			if change.Action != "reuse" || fact.State != application.ProviderRunning || containers == nil || *containers == 0 || len(change.Consumers) != 1 || change.Consumers[0] != "installation/"+state.ID {
+				t.Fatalf("actual management module lacks owned running evidence: %+v %+v", change, fact)
+			}
 		}
 		if !snapshot.ProtectCoreForConnection && change.Action != "stop" && change.Action != "preserve" {
 			t.Fatalf("unconsumed management module was not released: %+v", change)
