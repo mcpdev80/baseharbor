@@ -53,21 +53,18 @@ func appendManagementProviderDependencies(ctx context.Context, resolved resolved
 	// destroy can still remove the application while leaving uncertain Core
 	// runtime services untouched. Resolve the connection inventory before the
 	// management claims so an absent Core Identity runtime is only released when
-	// no enrolled client positively consumes its login surface.
+	// no enrolled client positively consumes its login surface. The resolution
+	// stays strictly conservative for the Core protection flag: an installation
+	// whose inventory cannot be resolved (including a tenantless Target whose
+	// enrollment probe is structurally unavailable) keeps its live management
+	// modules protected by the installation consumer. Only the identity claim
+	// below may use the positively-proven absence; ProtectCoreForConnection
+	// must never fall back to a negative from an unresolvable inventory, or a
+	// live control plane loses its consumer and the plan retires it (0429-060).
 	connected, known := false, false
 	if state.Ready {
-		if strings.TrimSpace(resolved.Target.TenantID) == "" {
-			// Connector and workstation enrollment is strictly tenant-scoped
-			// (Scope.Validate requires a tenant UUID), so a Ready installation
-			// without a tenant identity has no enrollment surface that could
-			// hold an active connection. That is a positive structural absence,
-			// not an unreadable inventory, and must not conservatively retain
-			// modules an application legitimately released (0429-060).
-			connected, known = false, true
-		} else {
-			connected, err = activeCoreConnectionProbe(ctx, resolved)
-			known = err == nil
-		}
+		connected, err = activeCoreConnectionProbe(ctx, resolved)
+		known = err == nil
 	}
 	if !known {
 		connected = true

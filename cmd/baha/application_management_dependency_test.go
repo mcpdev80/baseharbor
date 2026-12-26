@@ -239,22 +239,83 @@ func TestReadyOwnedInstallationWithActiveConnectionKeepsIdentityProtection(t *te
 	}
 }
 
-func TestReadyOwnedInstallationWithoutTenantHasNoConservativeCoreProtection(t *testing.T) {
+func TestReadyOwnedInstallationWithoutTenantRetainsConservativeCoreProtection(t *testing.T) {
 	// Connector and workstation enrollment is strictly tenant-scoped, so a
-	// Ready installation without a tenant identity has no enrollment surface
-	// that could hold an active connection. That structural absence must not
-	// conservatively retain modules an application legitimately released.
+	// tenantless Target's connection inventory is structurally unresolvable.
+	// An unresolvable inventory must fail closed for the Core protection flag:
+	// the live management modules keep their installation consumer, otherwise
+	// the provider plan retires a running control plane (0429-060 regression).
+	// The identity claim is the only consumer of the positive structural
+	// absence: the genuinely absent Core Identity runtime is still not claimed
+	// as an unverifiable module, because no enrolled client positively
+	// consumes its login surface.
 	resolved := readyOwnedInstallationWithoutCoreIdentityFixture(t, "", false)
 	snapshot, _, err := applicationLifecycleSnapshot(resolved, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.ProtectCoreForConnection {
-		t.Fatal("tenantless Ready installation conservatively retained Core modules")
+	if !snapshot.ProtectCoreForConnection {
+		t.Fatal("tenantless Ready installation lost conservative Core protection")
+	}
+	identity, _, err := identityprovider.CoreIdentityDependency(resolved.TargetStateRoot, resolved.Target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed := snapshot.Facts[identity.ID]; claimed {
+		t.Fatal("tenantless installation claimed the absent Core Identity module")
 	}
 	roots, err := managementProviderDependencyRoots(resolved, snapshot)
-	if err != nil || len(roots) != 0 {
-		t.Fatalf("tenantless Ready installation kept runtime roots: %v %v", roots, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{application.RuntimeStorageDependencyID(resolved.Target.Name), managementSecretsDependency(resolved.Target.Name).ID} {
+		if !slices.Contains(roots, id) {
+			t.Fatalf("protected management root lost: %s roots=%v", id, roots)
+		}
+	}
+	if slices.Contains(roots, identity.ID) {
+		t.Fatalf("absent Core Identity runtime became a management root: %v", roots)
+	}
+}
+
+func TestTenantlessReadyInstallationKeepsManagementConsumerInProviderPlan(t *testing.T) {
+	// Regression pin (0429-060): the installation consumer carries the
+	// management dependency roots into the provider plan. Dropping it for a
+	// tenantless Target leaves a genuinely running control plane without any
+	// consumer, so the plan resolves stop changes and retires live modules;
+	// an application sharing that Target then converges to DEGRADED.
+	resolved := readyOwnedInstallationWithoutCoreIdentityFixture(t, "", false)
+	snapshot, preferences, err := applicationLifecycleSnapshot(resolved, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := resolveApplicationProviderPlanFromSnapshot(resolved, snapshot, preferences)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := targetRuntimeStateRoot(resolved.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := coreinstallation.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snapshot.ProtectCoreForConnection {
+		t.Fatalf("tenantless Ready installation lost conservative Core protection: %+v", snapshot)
+	}
+	if _, ok := plan.Consumers["installation/"+state.ID]; !ok {
+		t.Fatalf("tenantless Ready installation lost its provider plan consumer; a live control plane would be retired: %+v", plan.Consumers)
+	}
+	for _, change := range plan.Changes {
+		if change.Action != "stop" && change.Action != "remove-runtime" && change.Action != "destroy" {
+			continue
+		}
+		for _, id := range []string{application.RuntimeStorageDependencyID(resolved.Target.Name), managementSecretsDependency(resolved.Target.Name).ID} {
+			if change.InstanceID == id {
+				t.Fatalf("plan retires a protected management module: %+v", change)
+			}
+		}
 	}
 }
 
