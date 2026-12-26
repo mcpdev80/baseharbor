@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -271,6 +272,70 @@ func TestResolveDockerEngineDesktopVMObservationGapWithdrawsVerified(t *testing.
 	}
 	if got.Verified {
 		t.Fatal("a failed Desktop VM observation must withdraw the verified claim")
+	}
+}
+
+func TestResolveDockerEngineMacOSDesktopWorkstation(t *testing.T) {
+	const desktopEndpoint = "unix:///fixture/docker-desktop.sock"
+	for _, tt := range []struct {
+		name            string
+		endpoint        string
+		contextName     string
+		mode            string
+		differentDaemon bool
+		ownedSocket     bool
+		wantVerified    bool
+		wantWorkstation bool
+	}{
+		{name: "canonical endpoint", endpoint: desktopEndpoint, ownedSocket: true, wantVerified: true, wantWorkstation: true},
+		{name: "canonical active context", endpoint: desktopEndpoint, contextName: "desktop-linux", ownedSocket: true, wantVerified: true, wantWorkstation: true},
+		{name: "macOS default context", endpoint: desktopEndpoint, contextName: "default", ownedSocket: true, wantVerified: true, wantWorkstation: true},
+		{name: "explicit rootless", endpoint: desktopEndpoint, mode: "rootless", ownedSocket: true},
+		{name: "explicit rootful maintenance", endpoint: desktopEndpoint, mode: "rootful", ownedSocket: true, wantVerified: true},
+		{name: "missing workstation socket", endpoint: desktopEndpoint},
+		{name: "arbitrary endpoint", endpoint: "unix:///fixture/other.sock", ownedSocket: true},
+		{name: "remote endpoint", endpoint: "ssh://example.invalid", ownedSocket: true},
+		{name: "different daemon identity", endpoint: desktopEndpoint, ownedSocket: true, differentDaemon: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			desktopVM := discoveryProbeTest(t, healthyFixture())
+			desktopVM.macOSWorkstationSocket = func() string {
+				if tt.ownedSocket {
+					return desktopEndpoint
+				}
+				return ""
+			}
+			run := func(_ context.Context, _ string, args []string, _ []string) ([]byte, error) {
+				switch {
+				case len(args) == 2 && args[0] == "context" && args[1] == "show":
+					return []byte(tt.contextName), nil
+				case len(args) == 5 && args[0] == "context" && args[1] == "inspect" && args[2] == tt.contextName:
+					if tt.contextName == "default" {
+						t.Fatalf("selected a Docker context endpoint instead of the native Desktop socket: %v", args)
+					}
+					return json.Marshal(tt.endpoint)
+				case len(args) == 5 && args[0] == "--host" && args[1] == tt.endpoint && args[2] == "info":
+					if tt.differentDaemon {
+						return []byte(`{"ID":"different-daemon","SecurityOptions":[]}`), nil
+					}
+					return []byte(`{"ID":"verified-daemon","SecurityOptions":[]}`), nil
+				default:
+					t.Fatalf("unexpected command: %v", args)
+					return nil, nil
+				}
+			}
+			getenv := func(key string) string {
+				if key == "DOCKER_HOST" && tt.contextName == "" {
+					return tt.endpoint
+				}
+				return ""
+			}
+			got, err := resolveDockerEngine(t.Context(), "docker", DockerEngineSelection{Mode: tt.mode}, run, getenv, 1000, desktopVM)
+			if (err == nil) != tt.wantVerified || got.Verified != tt.wantVerified ||
+				got.VerifiedMacOSDesktopWorkstation() != tt.wantWorkstation {
+				t.Fatalf("resolution = %+v, %v; want verified=%t, macOS workstation=%t", got, err, tt.wantVerified, tt.wantWorkstation)
+			}
+		})
 	}
 }
 
