@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -169,8 +168,8 @@ func (machine localMachine) verifyGuest(ctx context.Context) (localMachine, erro
 		return localMachine{}, machineAuthorityError("the Machine's guest home could not be verified")
 	}
 	native, err := readPodmanAuthority([]byte(guestJSON), false)
-	if err != nil {
-		return localMachine{}, machineAuthorityError("the Machine's guest Podman engine is not rootless Linux")
+	if err != nil || stripMachineUnixScheme(native.Host.RemoteSocket.Path) != "/run/user/"+uid+"/podman/podman.sock" {
+		return localMachine{}, machineAuthorityError("the Machine's guest engine does not use its rootless API socket")
 	}
 	data, err := localMachineCommand(ctx, machine.command, "info", "--format", "json")
 	if err != nil {
@@ -261,12 +260,11 @@ func discoverLocalMachine(ctx context.Context, command string) (localMachine, er
 	return machine, nil
 }
 
-func (machine localMachine) executor() (Executor, error) {
-	transport := machineSSHTransport{binding: machine.MachineEndpointBinding, command: machine.command}
-	result, err := NewMachineExecutor(machine.MachineEndpointBinding, machine.observe, transport)
-	if err != nil {
-		return nil, fmt.Errorf("construct verified Podman Machine executor: %w", err)
+func (machine localMachine) executor() Executor {
+	return &machineExecutor{
+		binding:   machine.MachineEndpointBinding,
+		observer:  machine.observe,
+		transport: machineSSHTransport{binding: machine.MachineEndpointBinding, command: machine.command},
+		unitDir:   filepath.Join(machine.guestHome, ".config", "containers", "systemd"),
 	}
-	result.(*machineExecutor).unitDir = filepath.Join(machine.guestHome, ".config", "containers", "systemd")
-	return result, nil
 }

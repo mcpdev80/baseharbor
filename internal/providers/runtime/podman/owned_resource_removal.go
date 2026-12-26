@@ -16,6 +16,9 @@ func (p PodmanProvider) DestroyOwnedProjectResources(ctx context.Context, projec
 // anonymous and named data volumes. It never passes a volume removal request.
 func (p PodmanProvider) RetireOwnedProjectContainers(ctx context.Context, project string, resources []ProjectResource) error {
 	ctx = p.quadletContext(ctx)
+	if p.machine != nil {
+		return p.retireMachineQuadletContainers(ctx, project, resources)
+	}
 	for _, resource := range resources {
 		if resource.Kind != "container" {
 			return errors.New("runtime retirement accepts only containers")

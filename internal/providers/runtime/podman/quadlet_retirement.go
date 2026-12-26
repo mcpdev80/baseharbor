@@ -20,14 +20,10 @@ type retiredQuadletDefinition struct {
 func plannedQuadletRetirement(dir, project string, resources []ProjectResource) ([]retiredQuadletDefinition, error) {
 	definitions := []retiredQuadletDefinition{}
 	for _, resource := range resources {
-		if resource.Kind != "container" || !strings.HasPrefix(resource.Name, project+"-") || !strings.HasSuffix(resource.Name, "-1") {
-			return nil, errors.New("Quadlet retirement requires canonical selected container names")
+		path, service, err := quadletRetirementPath(dir, project, resource)
+		if err != nil {
+			return nil, err
 		}
-		service := strings.TrimSuffix(strings.TrimPrefix(resource.Name, project+"-"), "-1")
-		if service == "" || sanitizeQuadletName(service) != service || sanitizeQuadletName(project) != project {
-			return nil, errors.New("Quadlet retirement has ambiguous native unit identity")
-		}
-		path := filepath.Join(dir, project+"-"+service+".container")
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -56,19 +52,44 @@ func plannedQuadletRetirement(dir, project string, resources []ProjectResource) 
 		if err != nil || len(data) > 1<<20 {
 			return nil, errors.New("Quadlet definition cannot be verified")
 		}
-		content := string(data)
-		for _, line := range []string{"Description=BaseHarbor Quadlet service " + project + "/" + service, "ContainerName=" + project + "-" + service, "Label=com.docker.compose.project=" + project, "Label=com.docker.compose.service=" + service, "Label=io.podman.compose.project=" + project, "Label=io.podman.compose.service=" + service} {
-			prefix := strings.SplitN(line, "=", 2)[0] + "="
-			if strings.HasPrefix(line, "Label=") {
-				prefix = strings.Join(strings.SplitN(line, "=", 3)[:2], "=") + "="
-			}
-			if !strings.Contains("\n"+content, "\n"+line+"\n") || strings.Count("\n"+content, "\n"+prefix) != 1 {
-				return nil, errors.New("Quadlet definition differs from selected container owner")
-			}
+		if err := verifyQuadletDefinitionOwner(data, project, service); err != nil {
+			return nil, err
 		}
 		definitions = append(definitions, retiredQuadletDefinition{path: path, owner: info, digest: sha256.Sum256(data)})
 	}
 	return definitions, nil
+}
+
+func quadletRetirementPath(dir, project string, resource ProjectResource) (path, service string, err error) {
+	if resource.Kind != "container" || !strings.HasPrefix(resource.Name, project+"-") || !strings.HasSuffix(resource.Name, "-1") {
+		return "", "", errors.New("Quadlet retirement requires canonical selected container names")
+	}
+	service = strings.TrimSuffix(strings.TrimPrefix(resource.Name, project+"-"), "-1")
+	if service == "" || sanitizeQuadletName(service) != service || sanitizeQuadletName(project) != project {
+		return "", "", errors.New("Quadlet retirement has ambiguous native unit identity")
+	}
+	return filepath.Join(dir, project+"-"+service+".container"), service, nil
+}
+
+func verifyQuadletDefinitionOwner(data []byte, project, service string) error {
+	content := string(data)
+	for _, line := range []string{
+		"Description=BaseHarbor Quadlet service " + project + "/" + service,
+		"ContainerName=" + project + "-" + service,
+		"Label=com.docker.compose.project=" + project,
+		"Label=com.docker.compose.service=" + service,
+		"Label=io.podman.compose.project=" + project,
+		"Label=io.podman.compose.service=" + service,
+	} {
+		prefix := strings.SplitN(line, "=", 2)[0] + "="
+		if strings.HasPrefix(line, "Label=") {
+			prefix = strings.Join(strings.SplitN(line, "=", 3)[:2], "=") + "="
+		}
+		if !strings.Contains("\n"+content, "\n"+line+"\n") || strings.Count("\n"+content, "\n"+prefix) != 1 {
+			return errors.New("Quadlet definition differs from selected container owner")
+		}
+	}
+	return nil
 }
 
 func removeRetiredQuadletDefinitions(ctx context.Context, definitions []retiredQuadletDefinition) error {

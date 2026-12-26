@@ -58,10 +58,7 @@ func New(ctx context.Context) (*Provider, error) {
 		if err != nil {
 			return nil, err
 		}
-		executor, err := machine.executor()
-		if err != nil {
-			return nil, err
-		}
+		executor := machine.executor()
 		if _, err := executor.QuadletGeneratorPath(ctx); err != nil {
 			return nil, err
 		}
@@ -258,3 +255,29 @@ func parsePodmanPublishedPorts(out string) ([]bhruntime.PublishedPort, error) {
 }
 
 var _ runtimecontract.RuntimeProvider = (*Provider)(nil)
+
+type machineRuntimeContextKey struct{}
+
+func (p Provider) quadletContext(ctx context.Context) context.Context {
+	if p.machine == nil {
+		return ctx
+	}
+	if current, _ := ctx.Value(machineRuntimeContextKey{}).(*Provider); current != nil && current.machine == p.machine {
+		return ctx
+	}
+	return context.WithValue(ctx, machineRuntimeContextKey{}, &p)
+}
+
+func quadletExecutor(ctx context.Context) Executor {
+	if p, _ := ctx.Value(machineRuntimeContextKey{}).(*Provider); p != nil {
+		return p.executor
+	}
+	return packageExecutor
+}
+
+func podmanRuntimeCommand(ctx context.Context, runtimeCommand string, args ...string) *exec.Cmd {
+	if p, _ := ctx.Value(machineRuntimeContextKey{}).(*Provider); p != nil {
+		return exec.CommandContext(ctx, p.CommandPath(), append([]string{"--url", "unix://" + p.machine.Socket}, args...)...)
+	}
+	return exec.CommandContext(ctx, runtimeCommand, args...)
+}
