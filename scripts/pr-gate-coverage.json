@@ -3980,6 +3980,17 @@
       ]
     },
     {
+      "id": "source.cmd_baha_application_broker_retirement_go",
+      "path": "cmd/baha/application_broker_retirement.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd_baha_app_destroy_provider_diagnostics_0428_293_test_go",
       "path": "cmd/baha/app_destroy_provider_diagnostics_0428_293_test.go",
       "surfaces": [
@@ -4703,6 +4714,34 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_application_management_dependency_native_test_go",
+      "path": "cmd/baha/application_management_dependency_native_test.go",
+      "surfaces": [
+        "control-plane.bootstrap"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_objectstorage_credential_rotation_go",
+      "path": "internal/objectstorage/credential_rotation.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtime_resolver_resolver_go",
+      "path": "internal/runtime/resolver/resolver.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided",
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
       ],
       "runtime_specific": true
     }
@@ -6148,6 +6187,7 @@
         "source.gate.atomic.docker.data.capabilities"
       ],
       "source_components": [
+        "source.internal_objectstorage_credential_rotation_go",
         "source.cmd_baha_app_secret_go",
         "source.cmd_baha_app_secret_tls_go",
         "source.cmd_baha_machine_http_application_secret_go",
@@ -6235,6 +6275,7 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "source_components": [
+        "source.internal_objectstorage_credential_rotation_go",
         "source.cmd_baha_app_secret_go",
         "source.cmd_baha_app_secret_tls_go",
         "source.cmd_baha_machine_http_application_secret_go",
@@ -6366,6 +6407,7 @@
         "source.gate.integration.docker.coreless.lifecycle"
       ],
       "source_components": [
+        "source.internal_runtime_resolver_resolver_go",
         "source.cmd.baha.mcp.environment.destroy",
         "source.cmd.baha.unified.cli",
         "cmd.baha.runtime_integration_test_support_test",
@@ -6390,6 +6432,7 @@
         "source.gate.integration.podman.coreless.lifecycle"
       ],
       "source_components": [
+        "source.internal_runtime_resolver_resolver_go",
         "source.cmd.baha.mcp.environment.destroy",
         "source.cmd.baha.unified.cli",
         "cmd.baha.runtime_integration_test_support_test",
@@ -6413,6 +6456,7 @@
         "source.gate.integration.docker.coreless.lifecycle"
       ],
       "source_components": [
+        "source.internal_runtime_resolver_resolver_go",
         "source.cmd.baha.mcp.environment.destroy",
         "source.cmd.baha.unified.cli",
         "source.cmd.baha.env.destroy.integration.test",
@@ -6432,6 +6476,7 @@
         "source.gate.integration.podman.coreless.lifecycle"
       ],
       "source_components": [
+        "source.internal_runtime_resolver_resolver_go",
         "source.cmd.baha.mcp.environment.destroy",
         "source.cmd.baha.unified.cli",
         "source.cmd.baha.env.destroy.integration.test",

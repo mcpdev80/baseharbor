@@ -6,8 +6,8 @@ Diese Anleitung zeigt, wie Sie BaseHarbor-Anwendungen in einer echten WSL2-Umgeb
 
 - Windows 10/11 mit WSL2-Unterstützung
 - Eine registrierte WSL2-Distribution (Ubuntu, Debian usw.)
-- Docker oder Podman innerhalb von WSL2 installiert
-- Systemd in WSL2 aktiviert (optional, aber empfohlen)
+- Rootless Docker Engine mit Compose V2 innerhalb der WSL2-Distribution
+- Systemd in der WSL2-Distribution aktiviert
 
 ## Installation in WSL2
 
@@ -26,7 +26,7 @@ wsl --list --online
 wsl --install -d <DistributionName>
 ```
 
-### 2. Systemd aktivieren (empfohlen)
+### 2. Systemd aktivieren
 
 Bearbeiten Sie in Ihrer WSL2-Distribution `/etc/wsl.conf`:
 
@@ -44,35 +44,26 @@ systemd=true
 Starten Sie WSL2 dann aus PowerShell neu:
 
 ```powershell
-wsl --shutdown
+wsl --terminate <DistributionName>
 ```
 
-### 3. Eine Container-Runtime installieren
+### 3. Rootless Docker Engine installieren
 
-**Option A: Docker innerhalb von WSL2**
+Wenn Sie Docker Desktop für andere Projekte verwenden, wählen Sie für diese Einrichtung eine WSL2-Distribution ohne Desktop-Integration. Installieren Sie Docker Engine mit Compose V2 in der Linux-Distribution und richten Sie nach der [Docker-Anleitung für Rootless](https://docs.docker.com/engine/security/rootless/) einen Daemon für Ihr Linux-Benutzerkonto ein. Führen Sie die folgenden Befehle im WSL2-Terminal als normaler Benutzer aus.
 
 ```bash
-curl -fsSL https://get.docker.com -o get-docker.sh
-sudo sh get-docker.sh
-sudo usermod -aG docker $USER
+systemctl --user start docker.service
+unset DOCKER_CONTEXT
+export DOCKER_HOST="unix://${XDG_RUNTIME_DIR:?Start a WSL2 user session}/docker.sock"
+socket="${DOCKER_HOST#unix://}"
+test -S "$socket" && test -O "$socket" && test ! -L "$socket"
+docker info --format '{{json .SecurityOptions}}'
+docker compose version
 ```
 
-Melden Sie sich ab und wieder an, damit die Gruppenänderungen wirksam werden.
+Die Sicherheitsoptionen von Docker müssen `name=rootless` enthalten. Behalten Sie diese Socket-Auswahl im Terminal auch für die BaseHarbor-Befehle bei. Wenn `systemctl --user` fehlschlägt, prüfen Sie zuerst [Systemd und die Benutzersitzung in WSL2](https://learn.microsoft.com/en-us/windows/wsl/systemd).
 
-**Option B: Docker Desktop-Integration**
-
-Wenn Sie Docker Desktop für Windows mit WSL2-Backend installiert haben, ist Docker innerhalb von WSL2 automatisch verfügbar. Überprüfen Sie:
-
-```bash
-docker --version
-```
-
-**Option C: Podman innerhalb von WSL2**
-
-```bash
-sudo apt-get update
-sudo apt-get install -y podman
-```
+Die übliche Docker-Desktop-Integration stellt einen rootful Daemon bereit. Der Erststart von BaseHarbor lehnt diesen Daemon ab, auch wenn `docker info` in WSL2 funktioniert. Für eine Verbindung aus WSL2 zu einem bereits eingerichteten Core verwenden Sie die [Workstation-Einrichtung](remote-workstation.md).
 
 ### 4. BaseHarbor CLI installieren
 
@@ -84,23 +75,34 @@ export PATH="$HOME/.local/bin:$PATH"
 baha system version
 ```
 
-## WSL2-Umgebung überprüfen
+## Runtime prüfen und den lokalen Core starten
 
-BaseHarbor erkennt WSL2-Umgebungen automatisch. Um die Erkennung zu überprüfen:
+Prüfen Sie in PowerShell mit `wsl --list --verbose`, ob die Distribution in WSL-Version 2 läuft. Verwenden Sie für die folgenden Befehle dieselbe WSL2-Sitzung und Socket-Auswahl wie oben.
 
 ```bash
-# Check that WSL2 is detected
-cat /proc/version | grep -i wsl
-
-# Check systemd (if enabled)
-ls /run/systemd/system
-
-# Check Docker availability
-docker info
-
-# Or check Podman
-podman info
+baha platform local doctor --json
+baha --no-input platform local up --yes
+baha platform local doctor --json
 ```
+
+Prüfen Sie vor dem Start, dass Doctor den gewählten Socket als verifiziert und den Docker-Modus als `rootless` ausweist. Bei einem Erststart meldet Doctor erst nach erfolgreichem Bootstrap einen betriebsbereiten Core. Für die Einrichtung des ersten Tenant-Owners folgen Sie der [Core-Einrichtung](../cli/core.md).
+
+### Entwicklungs-Hostnamen auflösen
+
+Prüfen Sie innerhalb der WSL2-Distribution, ob sich die Standardnamen für die Anmeldung und die Beispielanwendung zur Loopback-Adresse auflösen lassen:
+
+```bash
+getent ahostsv4 auth.baha.localhost
+getent ahostsv4 myapp.baha.localhost
+```
+
+Wenn die Distribution einen der Namen nicht auflöst, ergänzen Sie mit `sudoedit /etc/hosts` innerhalb dieser Distribution ausschließlich die fehlenden Namen unter `127.0.0.1`. Wenn beide fehlen, sieht der Eintrag so aus:
+
+```text
+127.0.0.1 auth.baha.localhost myapp.baha.localhost
+```
+
+Verwenden Sie für die Referenz-Demo `demo.baha.localhost` anstelle von `myapp.baha.localhost`. Prüfen Sie die Auflösung, bevor Sie den ersten Tenant-Owner einrichten. Entfernen Sie beim Rückbau der lokalen Umgebung nur Ihre eigenen Einträge. Folgen Sie für Browser und curl der [Einrichtung der verwalteten lokalen CA](../cli/security-trust.md).
 
 ## Eine Dev Local-Anwendung ausführen
 
@@ -120,11 +122,26 @@ baha app up -e dev
 baha app status
 ```
 
+### Laufende Container prüfen
+
+Verwenden Sie dasselbe WSL2-Terminal mit dem `DOCKER_HOST` aus Schritt 3. Diese Befehle zeigen die gewählte Rootless Engine, ihre Container und die BaseHarbor-Bindung:
+
+```bash
+docker info --format '{{json .SecurityOptions}}'
+docker ps
+docker compose ls
+baha platform local doctor --json
+```
+
+Docker meldet `name=rootless`. Doctor zeigt denselben benutzereigenen Socket. Die Oberfläche von Docker Desktop zeigt den Desktop-Daemon. Sie kann leer bleiben, während die separate Rootless Docker Engine in Ihrer WSL2-Distribution BaseHarbor ausführt.
+
+Nach der App-Bereinigung läuft Core weiter. Wenn der Daemon ausschließlich für diese Anleitung verwendet wurde, ist `docker ps -a` leer, nachdem die Anwendung und ihr lokaler Core entfernt wurden.
+
 ### Auf die Anwendung zugreifen
 
 ```bash
 url="$(baha app open --print)"
-curl -sS "${url%/}/healthz"
+curl -fsS "${url%/}/healthz"
 ```
 
 ## Nur die Ressourcen der Anwendung entfernen
@@ -211,30 +228,9 @@ ls /run/systemd/system
 # If missing, enable in /etc/wsl.conf and restart WSL2
 ```
 
-### Docker nicht verfügbar
+### Docker-Socket prüfen
 
-Wenn Docker nicht erkannt wird:
-
-```bash
-# Check Docker socket
-ls -la /var/run/docker.sock
-
-# Check DOCKER_HOST environment variable
-echo $DOCKER_HOST
-
-# For Docker Desktop integration, verify Windows Docker Desktop is running
-```
-
-### Zugriff verweigert
-
-Wenn Sie Berechtigungsfehler mit Docker erhalten:
-
-```bash
-# Add user to docker group
-sudo usermod -aG docker $USER
-
-# Log out and back in, or restart WSL2
-```
+Vergleichen Sie den Endpunkt und Modus aus `baha platform local doctor --json` mit dem Rootless-Socket aus Schritt 3. Falls Docker Desktop oder `/var/run/docker.sock` ausgewählt wurde, prüfen Sie, ob `DOCKER_CONTEXT` gesetzt ist oder der Target einen expliziten Docker-Endpunkt festlegt. Die [Docker-Target-Dokumentation](../cli/targets.md) beschreibt die Reihenfolge der Auswahl.
 
 ## Einschränkungen
 
@@ -245,10 +241,11 @@ sudo usermod -aG docker $USER
 
 ## Verifikationsstatus
 
+**Umfang der WSL2-Prüfung in CI:** Der Release-Workflow importiert einen echten WSL2-Gast, startet darin einen isolierten Docker-Daemon, führt einen Container aus und prüft, dass Doctor denselben Daemon erkennt. Dieser Test prüft Engine und Host-Erkennung. Der Rootless-Erststart und das Deployment einer Demo sind eigenständige Nachweise. Den aktuellen Stand finden Sie unter [Plattform-Support](../reference/platform-support.md).
+
 Die folgenden Aspekte sind dokumentiert, aber in echten WSL2-Umgebungen **nicht verifiziert**:
 
 - **Reale Windows/WSL2 Compose-Messwerte:** Performance-Metriken und Ressourcenverbrauch in tatsächlichen WSL2-Umgebungen wurden nicht systematisch gemessen. Benutzer sollten ihr spezifisches Setup benchmarken.
-- **WSL2-CI-Laufzeit:** Im Repository ist kein WSL2/Windows-Actions-Runner registriert (der einzige Self-Hosted-Runner ist der Linux-Runner `baha-k3s-runner-01`), und es wurde kein kompatibles Hosted-Image für echtes WSL2 mit echter Engine nachgewiesen. Gemäß den Release-Regeln von v0.4.29 bleibt dieser Runtime-Lane ausdrücklich **unverifiziert**; ein übersprungener Job oder eine native Windows-Compilation wird niemals als WSL2-Nachweis gewertet. Fokussierte Tests binden den Dev-Local-Check an den realen Host (`internal/hostplatform/wsl2_devlocal_test.go`): Außerhalb von echtem WSL2 muss er fail-closed mit typisierten Diagnosen scheitern und nie als WSL2 bestehen; der echte WSL2-Zweig läuft nur unter GOOS=linux mit echter Engine. Der exklusive Dev-Local-Cleanup mit Erhalt von Fremdressourcen ist durch fokussierte Ownership-Tests abgedeckt (`cmd/baha/app_devlocal_cleanup_ownership_test.go`); die breite Suite bleibt auf Linux.
 - **Kapazitätslimits:** Die oben gezeigten `.wslconfig`-Speicher-/Prozessorlimits sind Beispiele. Die tatsächlich verfügbare Kapazität hängt von Ihrer Windows-Host-Konfiguration und WSL2-Einstellungen ab.
 
 Für verifizierten Produktionseinsatz testen Sie Ihre spezifische WSL2-Distribution und Runtime-Kombination vor dem Deployment.

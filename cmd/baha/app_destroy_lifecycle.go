@@ -43,6 +43,7 @@ type applicationDestroyExecution struct {
 	incompleteInventory bool
 	compose             bhruntime.RuntimeProvider
 	existing            []bhruntime.ProjectResource
+	brokerNetworks      []bhruntime.ProjectResource
 	repositoryVolumes   []bhruntime.RepositoryVolume
 	coreRuntime         bhruntime.RuntimeProvider
 	platformFiles       bhruntime.Files
@@ -252,7 +253,7 @@ func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
 			"Application Target binding changed during execution.", "Resolve the selected Target again before retrying.", false)
 	}
 	m := e.manifest
-	composeRequired := devaccess.Enabled(m.Environment) || e.runtimeErr == nil || e.resolved.FromRepository || m.Services.Secrets || application.HasManagedRuntimeServices(m) || application.HasIdentity(m)
+	composeRequired := devaccess.Enabled(m.Environment) || e.runtimeErr == nil || e.resolved.FromRepository || m.Services.Secrets || application.RequiresRuntimeBroker(m) || application.HasManagedRuntimeServices(m) || application.HasIdentity(m)
 	checks := []preflight.Check{
 		{Name: "manifest", Run: func(context.Context) error { return m.Validate() }},
 		{Name: "connectivity policy", Run: func(context.Context) error {
@@ -307,6 +308,9 @@ func (e *applicationDestroyExecution) runPreflight(ctx context.Context) error {
 			e.existing, err = e.compose.InspectProjectResources(ctx, e.runtimeProject, application.ExpectedRuntimeResourcesForIdentity(m, e.runtimeProject, e.resourceProject))
 			return err
 		}})
+	}
+	if application.RequiresRuntimeBroker(m) {
+		checks = append(checks, preflight.Check{Name: "broker observability network ownership", Run: e.inventoryBrokerObservabilityNetwork})
 	}
 	if e.fullReset && m.Services.Secrets {
 		identity := openbao.ApplicationIdentity{Name: m.Name, Environment: m.Environment}
@@ -393,10 +397,13 @@ func (e *applicationDestroyExecution) renderDeletePlan() error {
 	if e.partialRuntime {
 		fmt.Fprintln(e.out, "  recovery:   generated runtime definition is incomplete; using ownership-verified cleanup")
 	}
-	if len(e.existing) == 0 {
+	if len(e.existing)+len(e.brokerNetworks) == 0 {
 		fmt.Fprintln(e.out, "  runtime resources: none currently present")
 	} else {
 		for _, resource := range e.existing {
+			fmt.Fprintf(e.out, "  %-10s %s\n", resource.Kind+":", resource.Name)
+		}
+		for _, resource := range e.brokerNetworks {
 			fmt.Fprintf(e.out, "  %-10s %s\n", resource.Kind+":", resource.Name)
 		}
 	}

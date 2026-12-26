@@ -99,7 +99,12 @@ func (d *Driver) RotateBucketCredentials(ctx context.Context, logicalBucket stri
 				"s3.configure -access_key=%s -secret_key=%s -buckets=%s -user=%s -actions=Read,Write,List,Tagging -apply",
 				state.New.AccessKeyID, state.New.SecretAccessKey, physical, state.NewUser,
 			)
-			return d.runSeaweedShell(ctx, command)
+			if err := d.runSeaweedShell(ctx, command); err != nil {
+				return err
+			}
+			// Acknowledging the IAM write does not mean the S3 gateway has
+			// loaded it. Keep the existing binding until the new key works.
+			return d.waitBucketIdentityReady(ctx, physical, state.New)
 		},
 		Reconcile: func(ctx context.Context) error {
 			var err error

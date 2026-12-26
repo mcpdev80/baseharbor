@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"fmt"
 
 	dockerprovider "github.com/mcpdev80/baseharbor/internal/providers/runtime/docker"
 	podmanprovider "github.com/mcpdev80/baseharbor/internal/providers/runtime/podman"
@@ -45,4 +46,26 @@ func RuntimeProvider(ctx context.Context, kind runtimecontract.ProviderKind) (ru
 
 func DefaultRuntimeProvider(ctx context.Context) (runtimecontract.RuntimeProvider, error) {
 	return RuntimeProvider(ctx, runtimecontract.ProviderDocker)
+}
+
+// AdditionalProjectContainerResources returns names added by the native
+// renderer beyond the canonical Compose inventory. A foreign container at
+// one of these names need not carry the project's ownership labels.
+func AdditionalProjectContainerResources(kind runtimecontract.ProviderKind, compose, env, project string, services []string) ([]runtimecontract.ProjectResource, error) {
+	if kind != runtimecontract.ProviderPodman {
+		return nil, nil
+	}
+	rendered, err := podmanprovider.RenderComposeProjectQuadlets(compose, env, project, services...)
+	if err != nil {
+		return nil, err
+	}
+	resources := make([]runtimecontract.ProjectResource, 0, len(services))
+	for _, service := range services {
+		name := rendered.Containers[service]
+		if name == "" {
+			return nil, fmt.Errorf("no native container was rendered for %q", service)
+		}
+		resources = append(resources, runtimecontract.ProjectResource{Kind: "container", Name: name})
+	}
+	return resources, nil
 }

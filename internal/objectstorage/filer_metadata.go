@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
-	"github.com/mcpdev80/baseharbor/internal/providertopology"
 	"strings"
 	"time"
+
+	"github.com/mcpdev80/baseharbor/internal/providertopology"
 )
 
 var filerMembers = []string{"seaweedfs-node-1", "seaweedfs-node-2", "seaweedfs-node-3"}
@@ -113,8 +115,21 @@ func filerMetadataReaderReady(ctx context.Context, runtime Runtime, files Provid
 	if err != nil {
 		return false
 	}
-	for _, source := range retainedFilerMembers(files) {
-		if !strings.Contains(out, `"name": "`+source+`"`) {
+	// weed shell emits a formatted JSON entry followed by a plain-text
+	// summary. Read the name field independently of the JSON indentation.
+	names := make(map[string]bool, len(members))
+	for line := range strings.SplitSeq(out, "\n") {
+		value, ok := strings.CutPrefix(strings.TrimSpace(line), `"name":`)
+		if !ok {
+			continue
+		}
+		var name string
+		if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimSpace(value), ",")), &name); err == nil {
+			names[name] = true
+		}
+	}
+	for _, source := range members {
+		if !names[source] {
 			return false
 		}
 	}

@@ -331,7 +331,10 @@ func (d *KeycloakDriver) adminClient(ctx context.Context) (*keycloakAdmin, error
 	if d.instance.AdminHTTPClient == nil {
 		return nil, errors.New("Keycloak realization returned no admin HTTP client")
 	}
-	endpoint := strings.TrimRight(d.instance.EndpointBaseURL, "/")
+	endpoint := strings.TrimRight(d.instance.AdminBaseURL, "/")
+	if endpoint == "" {
+		return nil, errors.New("Keycloak realization returned no admin endpoint")
+	}
 	if err := waitIdentityEndpoint(ctx, d.instance.AdminHTTPClient, endpoint+"/realms/master/.well-known/openid-configuration"); err != nil {
 		if diagnostics, ok := d.realization.(keycloakRealizationDiagnostics); ok {
 			if detail := strings.TrimSpace(diagnostics.Diagnostics(ctx)); detail != "" {

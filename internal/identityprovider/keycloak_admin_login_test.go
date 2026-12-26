@@ -27,7 +27,11 @@ func TestKeycloakAdminLoginRecoversFromDatabaseReloadErrors(t *testing.T) {
 				w.Write([]byte(`{"access_token":"ready"}`))
 			}))
 			defer server.Close()
-			driver := &KeycloakDriver{instance: KeycloakInstance{EndpointBaseURL: server.URL, AdminHTTPClient: server.Client()}}
+			driver := &KeycloakDriver{instance: KeycloakInstance{
+				EndpointBaseURL: "https://identity.invalid",
+				AdminBaseURL:    server.URL,
+				AdminHTTPClient: server.Client(),
+			}}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			admin, err := driver.adminClient(ctx)
@@ -49,7 +53,7 @@ func TestKeycloakAdminLoginDoesNotRetryRejectedCredentials(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer server.Close()
-	driver := &KeycloakDriver{instance: KeycloakInstance{EndpointBaseURL: server.URL, AdminHTTPClient: server.Client()}}
+	driver := &KeycloakDriver{instance: KeycloakInstance{AdminBaseURL: server.URL, AdminHTTPClient: server.Client()}}
 	_, err := driver.adminClient(context.Background())
 	var loginErr *keycloakAdminLoginError
 	if !errors.As(err, &loginErr) || loginErr.Status != http.StatusUnauthorized || attempts != 1 {

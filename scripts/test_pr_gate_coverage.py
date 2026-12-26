@@ -315,7 +315,8 @@ class CoverageCatalogTests(unittest.TestCase):
                    "source.cmd.baha.unified.cli",
                    "source.canonical-cli.internal.application.runtime.inspect",
                    "source.canonical-cli.cmd.baha.app.mcp.lifecycle.acceptance.test",
-                   "source.canonical-cli.cmd.baha.app.runtime.retirement.native.test"}
+                   "source.canonical-cli.cmd.baha.app.runtime.retirement.native.test",
+                   "source.internal_runtime_resolver_resolver_go"}
         expected = {
             "native/docker/coreless-lifecycle": {
                 "cmd.baha.runtime_integration_test_support_test",
