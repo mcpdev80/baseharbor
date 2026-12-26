@@ -307,6 +307,35 @@
       "runtime_specific": true
     },
     {
+      "id": "source.cmd.baha.core_installation_go",
+      "path": "cmd/baha/core_installation.go",
+      "surfaces": [
+        "control-plane.bootstrap",
+        "source.gate.atomic.docker.control.plane.recovery",
+        "source.gate.atomic.podman.control.plane.recovery"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd.baha.app_memory_preflight_go",
+      "path": "cmd/baha/app_memory_preflight.go",
+      "surfaces": [
+        "control-plane.bootstrap",
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd.baha.app_remote_capacity_go",
+      "path": "cmd/baha/app_remote_capacity.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.canonical-cli.connectivity-relay-compose",
       "path": "internal/connectivityrelay/compose.go",
       "surfaces": [
@@ -1952,6 +1981,24 @@
       "surfaces": [
         "source.gate.atomic.docker.lifecycle",
         "source.gate.atomic.podman.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtime_docker_engine_desktop_memory_go",
+      "path": "internal/runtime/docker_engine_desktop_memory.go",
+      "surfaces": [
+        "source.gate.atomic.docker.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_hostresource_memory_go",
+      "path": "internal/hostresource/memory.go",
+      "surfaces": [
+        "control-plane.bootstrap",
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
       ],
       "runtime_specific": true
     },
