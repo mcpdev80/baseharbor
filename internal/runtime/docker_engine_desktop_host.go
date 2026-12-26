@@ -4,15 +4,16 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 )
 
 func macOSDockerDesktopWorkstationSocket() string {
 	uid := os.Geteuid()
-	if runtime.GOOS != "darwin" || uid <= 0 || os.Getuid() != uid {
+	if !hostplatform.IsDarwin() || uid <= 0 || os.Getuid() != uid {
 		return ""
 	}
 	account, err := user.LookupId(strconv.Itoa(uid))
@@ -47,7 +48,7 @@ func hostDesktopVMUser() (string, error) {
 // desktopVMHostPaths resolves the Docker Desktop settings locations and the Desktop VM socket candidates the discovery probes, each in probe order; socket symlinks are resolved on both sides at match time.
 func desktopVMHostPaths() (settings, sockets []string, err error) {
 	home, err := os.UserHomeDir()
-	if runtime.GOOS == "darwin" {
+	if hostplatform.IsDarwin() {
 		var account *user.User
 		account, err = user.LookupId(strconv.Itoa(os.Geteuid()))
 		if err == nil {
@@ -62,7 +63,7 @@ func desktopVMHostPaths() (settings, sockets []string, err error) {
 		filepath.Join(home, ".docker", "desktop", "settings-store.json"),
 		filepath.Join(macSettings, "settings.json"),
 	}
-	if runtime.GOOS == "darwin" {
+	if hostplatform.IsDarwin() {
 		settings = []string{
 			filepath.Join(macSettings, "settings-store.json"),
 			filepath.Join(macSettings, "settings.json"),

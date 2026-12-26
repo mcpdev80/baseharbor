@@ -9,22 +9,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 )
 
 // Linux reference paths of the host memory collector. They stay in this
 // allowlisted collector file so capacity collection remains centralized.
 const (
-	linuxMeminfoPath   = "/proc/meminfo"
-	linuxPressurePath  = "/proc/pressure/memory"
-	cgroupV2Mount      = "/sys/fs/cgroup"
-	linuxMemoryDivider = "---baseharbor-memory-pressure---"
+	linuxMeminfoPath  = "/proc/meminfo"
+	linuxPressurePath = "/proc/pressure/memory"
+	cgroupV2Mount     = "/sys/fs/cgroup"
 )
-
-// LinuxMemoryProbeScript only reads guest Linux memory and optional pressure.
-// Run it inside the verified execution VM and parse its stdout as a single sample.
-const LinuxMemoryProbeScript = `cat ` + linuxMeminfoPath + ` || exit
-printf '%s\n' '' '` + linuxMemoryDivider + `'
-if [ -r ` + linuxPressurePath + ` ]; then cat ` + linuxPressurePath + `; fi`
 
 type Confidence string
 
@@ -189,9 +184,9 @@ func readLinuxFiles(meminfoPath, pressurePath string) (MemoryEvidence, error) {
 	return evidence, nil
 }
 
-// ParseLinuxMemoryProbe validates the current sample from LinuxMemoryProbeScript.
+// ParseLinuxMemoryProbe validates the current sample from the guest probe.
 func ParseLinuxMemoryProbe(output []byte) (MemoryEvidence, error) {
-	meminfo, pressure, ok := strings.Cut(string(output), "\n"+linuxMemoryDivider+"\n")
+	meminfo, pressure, ok := hostplatform.SplitLinuxGuestMemoryProbe(output)
 	if !ok {
 		return MemoryEvidence{}, errors.New("guest memory probe returned no complete sample")
 	}

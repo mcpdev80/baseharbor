@@ -5,6 +5,19 @@ import (
 	"time"
 )
 
+const linuxGuestMemoryDivider = "---baseharbor-memory-pressure---"
+
+// LinuxGuestMemoryProbeScript reads current memory and optional pressure in
+// the selected Linux execution VM. Run it only through a verified guest binding.
+const LinuxGuestMemoryProbeScript = `cat /proc/meminfo || exit
+printf '%s\n' '' '` + linuxGuestMemoryDivider + `'
+if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; fi`
+
+// SplitLinuxGuestMemoryProbe separates the memory and optional pressure records.
+func SplitLinuxGuestMemoryProbe(output []byte) (meminfo, pressure string, complete bool) {
+	return strings.Cut(string(output), "\n"+linuxGuestMemoryDivider+"\n")
+}
+
 // ObservationQuality describes how a resource value was obtained.
 type ObservationQuality string
 
