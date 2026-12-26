@@ -16,6 +16,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
+	"github.com/mcpdev80/baseharbor/internal/providers/runtime/podman"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
@@ -383,18 +384,50 @@ func appControlPlaneOriginBeforeCreation(ctx context.Context, resolved resolvedA
 
 type appControlPlaneCreationKey struct{}
 
-// This check runs after rendering canonical files and before the first native
-// start. The earlier protected absence check fenced pre-existing owner files.
-func verifyFreshAppControlPlaneProjection(ctx context.Context, target deployment.ResolvedTarget, root string, files bhruntime.Files) error {
-	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, files.Project)
+func ensureFreshAppControlPlaneFiles(ctx context.Context, provider bhruntime.RuntimeProvider, root string, planned bhruntime.Files, ports bhruntime.Ports, identityProject string) (bhruntime.Files, error) {
+	if err := verifyFreshAppControlPlaneProjection(ctx, provider, root, planned, ports, identityProject); err != nil {
+		return bhruntime.Files{}, err
+	}
+	return bhruntime.EnsureFilesForProjectAndResources(root, planned.Project, planned.ResourceProject, ports, planned.HA)
+}
+
+// Render under the Target's private state root so failed native inspection
+// never creates a canonical runtime owner. The caller holds the owner lock.
+func verifyFreshAppControlPlaneProjection(ctx context.Context, provider bhruntime.RuntimeProvider, root string, planned bhruntime.Files, ports bhruntime.Ports, identityProject string) (err error) {
+	stage, err := os.MkdirTemp(filepath.Dir(root), ".control-plane-preview-")
+	if err != nil {
+		return fmt.Errorf("create private application control-plane preview: %w", err)
+	}
+	defer func() {
+		if cleanupErr := os.RemoveAll(stage); cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove private application control-plane preview: %w", cleanupErr))
+		}
+	}()
+
+	files, err := bhruntime.EnsureFilesForProjectAndResources(stage, planned.Project, planned.ResourceProject, ports, planned.HA)
 	if err != nil {
 		return err
 	}
-	provider, err := detectRuntimeForTarget(ctx, target)
+	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(stage, planned.Project)
 	if err != nil {
 		return err
 	}
-	absent, err := appControlPlaneProjectionAbsent(ctx, provider, inventory, bhruntime.TargetInstallationProject(target.Name))
+	if inventory.Files != files {
+		return errors.New("application control-plane preview differs from the planned runtime owner")
+	}
+	if provider.Kind() == bhruntime.ProviderPodman {
+		// Check the renderer's real Quadlet names as well as Compose aliases.
+		// A foreign container at the Quadlet name need not advertise our labels.
+		services := append(append([]string{}, inventory.SQLServices...), inventory.SecretsServices...)
+		project, err := podman.RenderComposeProjectQuadlets(files.Compose, files.Env, files.Project, services...)
+		if err != nil {
+			return err
+		}
+		for _, service := range services {
+			inventory.Resources = append(inventory.Resources, bhruntime.ProjectResource{Kind: "container", Name: project.Containers[service]})
+		}
+	}
+	absent, err := appControlPlaneProjectionAbsent(ctx, provider, inventory, identityProject)
 	if err != nil {
 		return err
 	}

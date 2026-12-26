@@ -672,15 +672,23 @@ func ensureTargetRuntimeFiles(ctx context.Context, ports bhruntime.Ports, ha boo
 	if _, err := inspectCoreDefaultNetworkBinding(ctx, target, planned); err != nil {
 		return target, bhruntime.Files{}, err
 	}
-	files, err := bhruntime.EnsureFilesForProjectAndResources(root, targetRuntimeProjectName(target), bhruntime.SharedResourceProjectName(target.Name), ports, ha)
-	if err != nil {
-		return target, bhruntime.Files{}, err
-	}
 	if appCreation {
-		if err := verifyFreshAppControlPlaneProjection(ctx, target, root, files); err != nil {
+		provider, err := detectRuntimeForTarget(ctx, target)
+		if err != nil {
 			return target, bhruntime.Files{}, err
 		}
+		files, err := ensureFreshAppControlPlaneFiles(ctx, provider, root, planned, ports, bhruntime.TargetInstallationProject(target.Name))
+		if err != nil {
+			return target, bhruntime.Files{}, err
+		}
+		// The absence proof includes the default network, so there is no
+		// existing network to bind after writing the owner files.
 		origin.nativeAbsent = true
+		return target, files, nil
+	}
+	files, err := bhruntime.EnsureFilesForProjectAndResources(root, planned.Project, planned.ResourceProject, ports, planned.HA)
+	if err != nil {
+		return target, bhruntime.Files{}, err
 	}
 	files, err = prepareCoreDefaultNetworkBinding(ctx, target, files)
 	if err != nil {

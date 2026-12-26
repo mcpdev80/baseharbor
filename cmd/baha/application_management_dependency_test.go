@@ -504,10 +504,16 @@ func TestAppControlPlaneOriginInvalidationDoesNotAllocateFreshCore(t *testing.T)
 
 type controlPlaneOriginInventory struct {
 	bhruntime.RuntimeProvider
+	kind         bhruntime.ProviderKind
 	owned        map[string][]bhruntime.ProjectResource
 	resource     []bhruntime.ProjectResource
+	foreign      bhruntime.ProjectResource
 	inspectError error
 	inspected    []bhruntime.ProjectResource
+}
+
+func (runtime *controlPlaneOriginInventory) Kind() bhruntime.ProviderKind {
+	return runtime.kind
 }
 
 func (runtime *controlPlaneOriginInventory) ListOwnedProjectResources(_ context.Context, project string) ([]bhruntime.ProjectResource, error) {
@@ -516,30 +522,28 @@ func (runtime *controlPlaneOriginInventory) ListOwnedProjectResources(_ context.
 
 func (runtime *controlPlaneOriginInventory) InspectProjectResources(_ context.Context, _ string, expected []bhruntime.ProjectResource) ([]bhruntime.ProjectResource, error) {
 	runtime.inspected = expected
+	if runtime.foreign.Name != "" && !slices.Contains(expected, runtime.foreign) {
+		return nil, nil
+	}
 	return runtime.resource, runtime.inspectError
 }
 
 func TestAppControlPlaneOriginRequiresFreshNativeProjection(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "runtime")
-	files, err := bhruntime.EnsureFilesForProjectAndResources(root, "bh-example-shared", "baseharbor-example",
-		bhruntime.Ports{Postgres: 5432, OpenBao: 8200}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, files.Project)
-	if err != nil {
-		t.Fatal(err)
-	}
+	planned := bhruntime.Files{Project: "bh-example-shared", ResourceProject: "baseharbor-example"}
+	ports := bhruntime.Ports{Postgres: 15438, OpenBao: 18208}
 	identityProject := bhruntime.TargetInstallationProject("example")
 	volume := bhruntime.ProjectResource{Kind: "volume", Name: "old-data"}
+	unverifiable := errors.New("native ownership could not be verified")
 	for _, test := range []struct {
 		name      string
 		inventory controlPlaneOriginInventory
+		ha        bool
 		absent    bool
 	}{
-		{name: "fresh", absent: true},
+		{name: "fresh Docker", absent: true},
+		{name: "fresh Podman HA", ha: true, absent: true, inventory: controlPlaneOriginInventory{kind: bhruntime.ProviderPodman}},
 		{name: "old control-plane data", inventory: controlPlaneOriginInventory{
-			owned: map[string][]bhruntime.ProjectResource{files.Project: {volume}},
+			owned: map[string][]bhruntime.ProjectResource{planned.Project: {volume}},
 		}},
 		{name: "old Core Identity data", inventory: controlPlaneOriginInventory{
 			owned: map[string][]bhruntime.ProjectResource{identityProject: {volume}},
@@ -547,23 +551,44 @@ func TestAppControlPlaneOriginRequiresFreshNativeProjection(t *testing.T) {
 		{name: "pre-existing canonical resource", inventory: controlPlaneOriginInventory{
 			resource: []bhruntime.ProjectResource{volume},
 		}},
-		{name: "foreign resource or uncertain ownership", inventory: controlPlaneOriginInventory{
-			inspectError: errors.New("native ownership could not be verified"),
+		{name: "unverifiable native inventory", inventory: controlPlaneOriginInventory{
+			inspectError: unverifiable,
+		}},
+		{name: "foreign container at the exact Quadlet name", inventory: controlPlaneOriginInventory{
+			kind: bhruntime.ProviderPodman, inspectError: unverifiable,
+			foreign: bhruntime.ProjectResource{Kind: "container", Name: planned.Project + "-openbao"},
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			absent, err := appControlPlaneProjectionAbsent(t.Context(), &test.inventory, inventory, identityProject)
-			if absent != test.absent || !errors.Is(err, test.inventory.inspectError) {
-				t.Fatalf("native absence = %t, %v, want %t, %v", absent, err, test.absent, test.inventory.inspectError)
+			targetRoot := t.TempDir()
+			root := filepath.Join(targetRoot, "runtime")
+			if err := os.Mkdir(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			plan := planned
+			plan.HA = test.ha
+			files, err := ensureFreshAppControlPlaneFiles(t.Context(), &test.inventory, root, plan, ports, identityProject)
+			if (err == nil) != test.absent || (test.inventory.inspectError != nil && !errors.Is(err, test.inventory.inspectError)) {
+				t.Fatalf("canonical projection error = %v, want absence %t and inspection error %v", err, test.absent, test.inventory.inspectError)
+			}
+			targetEntries, err := os.ReadDir(targetRoot)
+			if err != nil || len(targetEntries) != 1 || targetEntries[0].Name() != "runtime" {
+				t.Fatalf("preview files remained under Target root: %v, %v", targetEntries, err)
 			}
 			if !test.absent {
+				entries, err := os.ReadDir(root)
+				if err != nil || len(entries) != 0 {
+					t.Fatalf("rejected native inventory wrote canonical runtime files: %v, %v", entries, err)
+				}
 				return
 			}
-			for _, kind := range []string{"container", "network", "volume"} {
-				if !slices.ContainsFunc(test.inventory.inspected, func(resource bhruntime.ProjectResource) bool {
-					return resource.Kind == kind
-				}) {
-					t.Fatalf("fresh probe did not inspect canonical %s names: %v", kind, test.inventory.inspected)
+			inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, plan.Project)
+			if err != nil || inventory.Files != files || files.HA != plan.HA {
+				t.Fatalf("canonical projection differs from the preview plan: %v", err)
+			}
+			for _, resource := range inventory.Resources {
+				if !slices.Contains(test.inventory.inspected, resource) {
+					t.Fatalf("preview missed canonical resource %s %s", resource.Kind, resource.Name)
 				}
 			}
 		})
