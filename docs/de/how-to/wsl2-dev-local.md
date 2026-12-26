@@ -87,6 +87,23 @@ baha platform local doctor --json
 
 Prüfen Sie vor dem Start, dass Doctor den gewählten Socket als verifiziert und den Docker-Modus als `rootless` ausweist. Bei einem Erststart meldet Doctor erst nach erfolgreichem Bootstrap einen betriebsbereiten Core. Für die Einrichtung des ersten Tenant-Owners folgen Sie der [Core-Einrichtung](../cli/core.md).
 
+### Entwicklungs-Hostnamen auflösen
+
+Prüfen Sie innerhalb der WSL2-Distribution, ob sich die Standardnamen für die Anmeldung und die Beispielanwendung zur Loopback-Adresse auflösen lassen:
+
+```bash
+getent ahostsv4 auth.baha.localhost
+getent ahostsv4 myapp.baha.localhost
+```
+
+Wenn die Distribution einen der Namen nicht auflöst, ergänzen Sie mit `sudoedit /etc/hosts` innerhalb dieser Distribution ausschließlich die fehlenden Namen unter `127.0.0.1`. Wenn beide fehlen, sieht der Eintrag so aus:
+
+```text
+127.0.0.1 auth.baha.localhost myapp.baha.localhost
+```
+
+Verwenden Sie für die Referenz-Demo `demo.baha.localhost` anstelle von `myapp.baha.localhost`. Prüfen Sie die Auflösung, bevor Sie den ersten Tenant-Owner einrichten. Entfernen Sie beim Rückbau der lokalen Umgebung nur Ihre eigenen Einträge. Folgen Sie für Browser und curl der [Einrichtung der verwalteten lokalen CA](../cli/security-trust.md).
+
 ## Eine Dev Local-Anwendung ausführen
 
 ### Eine neue Anwendung erstellen

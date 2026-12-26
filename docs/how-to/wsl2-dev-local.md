@@ -87,6 +87,23 @@ baha platform local doctor --json
 
 Before starting Core, check that Doctor reports the selected socket as verified and Docker mode as `rootless`. On a fresh installation, Docker can be ready before Core is ready. For first tenant owner enrollment, follow the [Core setup guide](../cli/core.md).
 
+### Resolve the development hostnames
+
+Inside the WSL2 distribution, confirm that the default identity and example application names resolve to loopback:
+
+```bash
+getent ahostsv4 auth.baha.localhost
+getent ahostsv4 myapp.baha.localhost
+```
+
+If the distro has no result for either name, use `sudoedit /etc/hosts` inside that distro to add only the missing names at `127.0.0.1`. For example, when both are missing:
+
+```text
+127.0.0.1 auth.baha.localhost myapp.baha.localhost
+```
+
+For the reference Demo, use `demo.baha.localhost` in place of `myapp.baha.localhost`. Verify resolution before enrolling the first tenant owner. Remove only the entries you added when you retire the local environment. For browser and curl trust, follow [managed local CA setup](../cli/security-trust.md).
+
 ## Run a Dev Local application
 
 ### Create a new application
