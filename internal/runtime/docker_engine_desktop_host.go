@@ -173,3 +173,54 @@ func directoryContains(parent, child string) bool {
 		child = ancestor
 	}
 }
+
+// dockerDesktopCredentialPath resolves the selected native CLI to its signed
+// Docker.app bundle. Never inherit registry helper search paths from callers.
+func dockerDesktopCredentialPath(ctx context.Context, command string) string {
+	executable, err := filepath.EvalSymlinks(command)
+	if err != nil || !filepath.IsAbs(executable) || filepath.Base(executable) != "docker" {
+		return ""
+	}
+	dir := filepath.Dir(executable)
+	const bundleBin = "/Docker.app/Contents/Resources/bin"
+	if !strings.HasSuffix(dir, bundleBin) || strings.ContainsRune(dir, os.PathListSeparator) {
+		return ""
+	}
+	for path := dir; ; path = filepath.Dir(path) {
+		if !trustedDockerBundlePath(path, true) {
+			return ""
+		}
+		if filepath.Base(path) == "Docker.app" {
+			break
+		}
+	}
+	const helper = "docker-credential-desktop"
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for _, name := range []string{"docker", helper} {
+		path := filepath.Join(dir, name)
+		if !trustedDockerBundlePath(path, false) {
+			return ""
+		}
+		const signer = `anchor apple generic and certificate leaf[subject.OU] = "9BNSXJN65R"`
+		requirement := signer + ` and identifier "` + name + `"`
+		cmd := exec.CommandContext(probeCtx, "/usr/bin/codesign", "--verify", "--strict", "-R="+requirement, path)
+		cmd.Env = []string{}
+		if err := cmd.Run(); err != nil {
+			return ""
+		}
+	}
+	return dir
+}
+
+func trustedDockerBundlePath(path string, directory bool) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Perm()&0o022 != 0 || info.IsDir() != directory {
+		return false
+	}
+	if !directory && (!info.Mode().IsRegular() || info.Mode().Perm()&0o100 == 0) {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && (stat.Uid == 0 || stat.Uid == uint32(os.Geteuid()))
+}

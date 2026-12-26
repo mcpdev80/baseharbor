@@ -103,13 +103,20 @@ func runLocalTargetMemoryPreflight(ctx context.Context, in io.Reader, out io.Wri
 			fmt.Fprintf(out, "[WARN] host memory: evidence unavailable: %v\n", err)
 			return nil
 		}
+		next := "Verify /proc/meminfo is available on the runtime host and retry."
+		if hostplatform.IsDarwin() {
+			next = "Verify the selected Podman Machine is running and retry."
+			if provider == bhruntime.ProviderDocker {
+				next = "Verify Docker Desktop is running and can pull the memory probe image from Docker Hub, then retry."
+			}
+		}
 		return &machine.Error{
 			Code:        machine.ErrorRuntimeUnavailable,
 			CauseCode:   "host_memory_evidence_unavailable",
 			Message:     "Host memory evidence is unavailable before runtime mutation.",
 			Resource:    "host memory",
 			Remediation: string(machine.RemediationRequiresOperatorAction),
-			Next:        "Verify memory observations are available on the selected runtime host and retry.",
+			Next:        next,
 			Cause:       err,
 		}
 	}

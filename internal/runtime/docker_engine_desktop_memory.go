@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -30,6 +31,12 @@ func (c Compose) LinuxMemoryProbe(ctx context.Context) (sample []byte, err error
 	if !current.VerifiedMacOSDesktopWorkstation() || current.DaemonID != engine.DaemonID {
 		return nil, errors.New("Docker Desktop VM binding changed before memory sampling")
 	}
+	if err := c.ensureMemoryProbeImage(probeCtx, current); err != nil {
+		return nil, err
+	}
+	if err := c.verifyMemoryProbeDaemon(probeCtx, engine.DaemonID); err != nil {
+		return nil, err
+	}
 
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -47,7 +54,7 @@ func (c Compose) LinuxMemoryProbe(ctx context.Context) (sample []byte, err error
 
 	// Use the runtime's existing digest-pinned helper image without inheriting
 	// mounts, networking, elevated privileges or credentials in the container.
-	id, err := c.directOutput(probeCtx, "container", "create", "--pull=missing", "--quiet",
+	id, err := c.directOutput(probeCtx, "container", "create", "--pull=never",
 		"--name", name, "--label", dockerMemoryProbeLabel+"="+name, "--network", "none",
 		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
 		"--user", "65534:65534", "--pids-limit", "16", "--memory", "32m",
@@ -66,13 +73,46 @@ func (c Compose) LinuxMemoryProbe(ctx context.Context) (sample []byte, err error
 	return []byte(output), err
 }
 
-func (c Compose) memoryProbeID(ctx context.Context, daemonID, name string) (string, error) {
+func (c Compose) ensureMemoryProbeImage(ctx context.Context, engine DockerEngineObservation) error {
+	if _, err := c.directOutput(ctx, "image", "inspect", "--format", "{{.Id}}", recoveryHelperImage); err == nil {
+		return nil
+	}
+	// Only the explicit digest pull can use the native client's credential
+	// configuration and helper search path. Container commands keep the
+	// existing restricted subprocess environment and never pull implicitly.
+	args := []string{"--host", engine.Endpoint, "image", "pull", "--quiet", recoveryHelperImage}
+	if _, err := dockerEngineOutput(ctx, c.command, args, dockerMemoryPullEnvironment(os.Environ(), engine)); err != nil {
+		return fmt.Errorf("fetch immutable Docker Desktop memory probe image: %w", err)
+	}
+	return nil
+}
+
+func dockerMemoryPullEnvironment(ambient []string, engine DockerEngineObservation) []string {
+	env := make([]string, 0, 4)
+	for _, entry := range ambient {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "HOME", "DOCKER_CONFIG":
+			env = append(env, entry)
+		}
+	}
+	return engine.boundCommandEnvironment(env)
+}
+
+func (c Compose) verifyMemoryProbeDaemon(ctx context.Context, daemonID string) error {
 	currentID, err := c.directOutput(ctx, "info", "--format", "{{.ID}}")
 	if err != nil {
-		return "", err
+		return err
 	}
 	if strings.TrimSpace(currentID) != daemonID {
-		return "", errors.New("Docker Desktop daemon changed during memory sampling")
+		return errors.New("Docker Desktop daemon changed during memory sampling")
+	}
+	return nil
+}
+
+func (c Compose) memoryProbeID(ctx context.Context, daemonID, name string) (string, error) {
+	if err := c.verifyMemoryProbeDaemon(ctx, daemonID); err != nil {
+		return "", err
 	}
 	output, err := c.directOutput(ctx, "container", "ls", "--all", "--no-trunc",
 		"--filter", "name=^/"+name+"$", "--filter", "label="+dockerMemoryProbeLabel+"="+name,

@@ -35,6 +35,7 @@ type DockerEngineObservation struct {
 	// DesktopVM carries the verified vm-isolation proof for an endpoint established by the Docker Desktop discovery/observation adapter. It is nil for a non-Desktop VM; only a discovered Desktop VM with a passing proof carries one.
 	DesktopVM            *DockerDesktopVMIsolation `json:"-"`
 	macOSDesktopEndpoint string
+	macOSDesktopBin      string
 }
 
 // VerifiedMacOSDesktopWorkstation reports whether the engine was resolved at
@@ -48,7 +49,11 @@ func (e DockerEngineObservation) VerifiedMacOSDesktopWorkstation() bool {
 // ResolveDockerEngine resolves once and probes that exact socket. It never probes another engine as a fallback after a failed selection.
 func ResolveDockerEngine(ctx context.Context, command string) (DockerEngineObservation, error) {
 	selection, _ := ctx.Value(dockerEngineSelectionKey{}).(DockerEngineSelection)
-	return resolveDockerEngine(ctx, command, selection, dockerEngineOutput, os.Getenv, os.Getuid(), NewDockerDesktopVMDiscovery(command))
+	engine, err := resolveDockerEngine(ctx, command, selection, dockerEngineOutput, os.Getenv, os.Getuid(), NewDockerDesktopVMDiscovery(command))
+	if err == nil && engine.VerifiedMacOSDesktopWorkstation() {
+		engine.macOSDesktopBin = dockerDesktopCredentialPath(ctx, command)
+	}
+	return engine, err
 }
 
 func dockerEngineOutput(ctx context.Context, command string, args []string, env []string) ([]byte, error) {
@@ -236,6 +241,20 @@ func dockerBoundEnvironment(env []string, endpoint string) []string {
 	return append(result, "DOCKER_HOST="+endpoint)
 }
 
+func (e DockerEngineObservation) boundCommandEnvironment(env []string) []string {
+	bound := dockerBoundEnvironment(env, e.Endpoint)
+	if e.macOSDesktopBin == "" || e.Endpoint != e.macOSDesktopEndpoint {
+		return bound
+	}
+	withHelper := make([]string, 0, len(bound)+1)
+	for _, entry := range bound {
+		if !strings.HasPrefix(entry, "PATH=") {
+			withHelper = append(withHelper, entry)
+		}
+	}
+	return append(withHelper, "PATH="+e.macOSDesktopBin)
+}
+
 func NewDockerCLIBackend(command string, engine DockerEngineObservation) Compose {
 	return Compose{command: command, prefix: []string{"--host", engine.Endpoint, "compose"}, engineArgs: []string{"--host", engine.Endpoint}, dockerEngine: &engine}
 }
@@ -284,7 +303,7 @@ func (c Compose) commandEnvironment(overrides map[string]string) ([]string, erro
 		}
 		result = append(result, key+"="+value)
 	}
-	return dockerBoundEnvironment(result, c.dockerEngine.Endpoint), nil
+	return c.dockerEngine.boundCommandEnvironment(result), nil
 }
 
 // composeChildEnvironment is the fail-closed environment for the Docker Compose EXPANSION SINK: it keeps only BaseHarbor's own XDG isolation knobs and the documented, explicitly supported runtime inputs, dropping every other ambient variable instead of expanding it into a rendered Compose value.
@@ -319,7 +338,7 @@ func (c Compose) composeChildEnvironment(environment map[string]string) ([]strin
 	}
 	if c.dockerEngine != nil {
 		// Pin DOCKER_HOST to the verified endpoint and strip any inherited ambient DOCKER_HOST/DOCKER_CONTEXT, so the compose child can never fall back to another daemon.
-		return dockerBoundEnvironment(merged, c.dockerEngine.Endpoint), nil
+		return c.dockerEngine.boundCommandEnvironment(merged), nil
 	}
 	return merged, nil
 }
