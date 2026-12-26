@@ -251,6 +251,9 @@ func qualifyCoreBackedSecretsLifecycle(t *testing.T, ctx context.Context, runtim
 	if err != nil {
 		t.Fatalf("inspect existing Core provider inventory: %v", err)
 	}
+	if isRetiredCorelessSecretsRuntime(ctx, initial) {
+		t.Fatal("active explicitly installed Core bypassed the repository Secrets readiness check")
+	}
 	actual, err := runtime.InspectProjectResources(ctx, inventory.Files.Project, inventory.Resources)
 	if err != nil {
 		t.Fatalf("inspect existing Core provider resources: %v", err)

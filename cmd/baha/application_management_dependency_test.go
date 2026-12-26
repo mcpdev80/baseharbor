@@ -3,15 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 func managementDependencyFixture(t *testing.T) (resolvedApplication, map[string]application.ProviderFact) {
@@ -285,15 +289,21 @@ func TestTenantlessReadyInstallationKeepsManagementConsumerInProviderPlan(t *tes
 	// consumer, so the plan resolves stop changes and retires live modules;
 	// an application sharing that Target then converges to DEGRADED.
 	resolved := readyOwnedInstallationWithoutCoreIdentityFixture(t, "", false)
-	snapshot, preferences, err := applicationLifecycleSnapshot(resolved, nil)
+	storage := application.RuntimeStorageDependencyID(resolved.Target.Name)
+	secrets := managementSecretsDependency(resolved.Target.Name).ID
+	root, err := targetRuntimeStateRoot(resolved.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := map[string]application.ProviderFact{
+		storage: {Target: resolved.Target.Name, State: application.ProviderRunning, Core: application.CoreRequired, Ancillary: true, OwnerReference: root, Dependencies: []string{}},
+		secrets: {Target: resolved.Target.Name, State: application.ProviderRunning, Core: application.CoreRequired, Ancillary: true, OwnerReference: root, Dependencies: []string{storage}},
+	}
+	snapshot, preferences, err := applicationLifecycleSnapshot(resolved, facts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	plan, err := resolveApplicationProviderPlanFromSnapshot(resolved, snapshot, preferences)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, err := targetRuntimeStateRoot(resolved.Target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,17 +314,18 @@ func TestTenantlessReadyInstallationKeepsManagementConsumerInProviderPlan(t *tes
 	if !snapshot.ProtectCoreForConnection {
 		t.Fatalf("tenantless Ready installation lost conservative Core protection: %+v", snapshot)
 	}
-	if _, ok := plan.Consumers["installation/"+state.ID]; !ok {
+	installation := "installation/" + state.ID
+	if _, ok := plan.Consumers[installation]; !ok {
 		t.Fatalf("tenantless Ready installation lost its provider plan consumer; a live control plane would be retired: %+v", plan.Consumers)
 	}
-	for _, change := range plan.Changes {
-		if change.Action != "stop" && change.Action != "remove-runtime" && change.Action != "destroy" {
-			continue
+	for _, id := range []string{storage, secrets} {
+		if !slices.Contains(plan.Required, id) {
+			t.Fatalf("running management module is no longer required: %s", id)
 		}
-		for _, id := range []string{application.RuntimeStorageDependencyID(resolved.Target.Name), managementSecretsDependency(resolved.Target.Name).ID} {
-			if change.InstanceID == id {
-				t.Fatalf("plan retires a protected management module: %+v", change)
-			}
+		if !slices.ContainsFunc(plan.Changes, func(change application.ProviderChange) bool {
+			return change.InstanceID == id && change.Action == "reuse" && slices.Contains(change.Consumers, installation)
+		}) {
+			t.Fatalf("plan does not reuse protected running module %s: %+v", id, plan.Changes)
 		}
 	}
 }
@@ -363,5 +374,198 @@ func TestPlainApplicationWithoutManagementAllocatesNoInstallationDependencies(t 
 	}
 	if _, err := os.Lstat(resolved.TargetStateRoot); !os.IsNotExist(err) {
 		t.Fatal("plain read wrote Target state")
+	}
+}
+
+func TestOnlyVerifiedAppProjectionReleasesUnknownManagementConsumer(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		mutate     func(*testing.T, *resolvedApplication, string)
+		keepCore   bool
+		skipOrigin bool
+	}{
+		{name: "verified application materialization"},
+		{name: "old state without origin", keepCore: true, skipOrigin: true},
+		{name: "Core takeover", keepCore: true, mutate: func(t *testing.T, _ *resolvedApplication, root string) {
+			t.Setenv("PATH", t.TempDir())
+			ctx := testOperatorContext(t.Context())
+			_, err := installCore(ctx, strings.NewReader(""), io.Discard, runtimeUpOptions{Yes: true})
+			if err == nil {
+				t.Fatal("expected unavailable runtime after Core takes ownership")
+			}
+		}},
+		{name: "changed Target binding", keepCore: true, mutate: func(t *testing.T, app *resolvedApplication, _ string) {
+			app.Target.UID = mustNewTargetUIDFixture(t)
+		}},
+		{name: "changed native owner", keepCore: true, mutate: func(t *testing.T, _ *resolvedApplication, root string) {
+			path := filepath.Join(root, "runtime.env")
+			file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := file.WriteString("\n# changed owner source\n"); err != nil {
+				t.Fatal(err)
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "damaged provenance", keepCore: true, mutate: func(t *testing.T, _ *resolvedApplication, root string) {
+			if err := os.WriteFile(filepath.Join(root, "topology.json"),
+				[]byte(`{"version":1,"ha":false,"application_materialization":{"installation_id":"invalid"}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "Core Identity present", keepCore: true, mutate: func(t *testing.T, app *resolvedApplication, _ string) {
+			_, dir, err := identityprovider.CoreIdentityDependency(app.TargetStateRoot, app.Target.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "positive client connection", keepCore: true, mutate: func(t *testing.T, _ *resolvedApplication, _ string) {
+			original := activeCoreConnectionProbe
+			activeCoreConnectionProbe = func(context.Context, resolvedApplication) (bool, error) { return true, nil }
+			t.Cleanup(func() { activeCoreConnectionProbe = original })
+		}},
+		{name: "tenant with unreadable connections", keepCore: true, mutate: func(t *testing.T, app *resolvedApplication, _ string) {
+			app.Target.TenantID = "11111111-1111-4111-8111-111111111111"
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app := readyOwnedInstallationWithoutCoreIdentityFixture(t, "", false)
+			root, err := targetRuntimeStateRoot(app.Target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner, err := coreinstallation.Load(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !test.skipOrigin {
+				origin := appControlPlaneOrigin{
+					InstallationID: owner.ID, TargetBinding: appControlPlaneTargetBinding(app.Target),
+					DeploymentID: application.MustNewApplicationID(), ConsentDigest: strings.Repeat("a", 64),
+				}
+				if err := recordAppControlPlaneOrigin(root, targetRuntimeProjectName(app.Target), origin); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.mutate != nil {
+				test.mutate(t, &app, root)
+			}
+			storage := application.RuntimeStorageDependencyID(app.Target.Name)
+			secrets := managementSecretsDependency(app.Target.Name).ID
+			facts := map[string]application.ProviderFact{
+				storage: {Target: app.Target.Name, State: application.ProviderRunning, Core: application.CoreRequired, Ancillary: true, OwnerReference: root, Dependencies: []string{}},
+				secrets: {Target: app.Target.Name, State: application.ProviderRunning, Core: application.CoreRequired, Ancillary: true, OwnerReference: root, Dependencies: []string{storage}},
+			}
+			snapshot, preferences, err := applicationLifecycleSnapshot(app, facts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snapshot.ProtectCoreForConnection != test.keepCore {
+				t.Fatalf("Core protection = %t, want %t", snapshot.ProtectCoreForConnection, test.keepCore)
+			}
+			plan, err := resolveApplicationProviderPlanFromSnapshot(app, snapshot, preferences)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, kept := plan.Consumers["installation/"+owner.ID]; kept != test.keepCore {
+				t.Fatalf("Core consumer present = %t, want %t", kept, test.keepCore)
+			}
+			if !test.keepCore {
+				if !plan.Complete {
+					t.Fatalf("verified application projection gave an incomplete retirement plan: %+v", plan.Changes)
+				}
+				for _, id := range []string{storage, secrets} {
+					if !slices.ContainsFunc(plan.Changes, func(change application.ProviderChange) bool {
+						return change.InstanceID == id && change.Action == "stop" && len(change.Consumers) == 0
+					}) {
+						t.Fatalf("last application release did not retire %s: %+v", id, plan.Changes)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestAppControlPlaneOriginInvalidationDoesNotAllocateFreshCore(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "runtime")
+	if err := clearAppControlPlaneOrigin(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("origin invalidation allocated fresh Core state: %v", err)
+	}
+}
+
+type controlPlaneOriginInventory struct {
+	bhruntime.RuntimeProvider
+	owned        map[string][]bhruntime.ProjectResource
+	resource     []bhruntime.ProjectResource
+	inspectError error
+	inspected    []bhruntime.ProjectResource
+}
+
+func (runtime *controlPlaneOriginInventory) ListOwnedProjectResources(_ context.Context, project string) ([]bhruntime.ProjectResource, error) {
+	return runtime.owned[project], nil
+}
+
+func (runtime *controlPlaneOriginInventory) InspectProjectResources(_ context.Context, _ string, expected []bhruntime.ProjectResource) ([]bhruntime.ProjectResource, error) {
+	runtime.inspected = expected
+	return runtime.resource, runtime.inspectError
+}
+
+func TestAppControlPlaneOriginRequiresFreshNativeProjection(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "runtime")
+	files, err := bhruntime.EnsureFilesForProjectAndResources(root, "bh-example-shared", "baseharbor-example",
+		bhruntime.Ports{Postgres: 5432, OpenBao: 8200}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, files.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityProject := bhruntime.TargetInstallationProject("example")
+	volume := bhruntime.ProjectResource{Kind: "volume", Name: "old-data"}
+	for _, test := range []struct {
+		name      string
+		inventory controlPlaneOriginInventory
+		absent    bool
+	}{
+		{name: "fresh", absent: true},
+		{name: "old control-plane data", inventory: controlPlaneOriginInventory{
+			owned: map[string][]bhruntime.ProjectResource{files.Project: {volume}},
+		}},
+		{name: "old Core Identity data", inventory: controlPlaneOriginInventory{
+			owned: map[string][]bhruntime.ProjectResource{identityProject: {volume}},
+		}},
+		{name: "pre-existing canonical resource", inventory: controlPlaneOriginInventory{
+			resource: []bhruntime.ProjectResource{volume},
+		}},
+		{name: "foreign resource or uncertain ownership", inventory: controlPlaneOriginInventory{
+			inspectError: errors.New("native ownership could not be verified"),
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			absent, err := appControlPlaneProjectionAbsent(t.Context(), &test.inventory, inventory, identityProject)
+			if absent != test.absent || !errors.Is(err, test.inventory.inspectError) {
+				t.Fatalf("native absence = %t, %v, want %t, %v", absent, err, test.absent, test.inventory.inspectError)
+			}
+			if !test.absent {
+				return
+			}
+			for _, kind := range []string{"container", "network", "volume"} {
+				if !slices.ContainsFunc(test.inventory.inspected, func(resource bhruntime.ProjectResource) bool {
+					return resource.Kind == kind
+				}) {
+					t.Fatalf("fresh probe did not inspect canonical %s names: %v", kind, test.inventory.inspected)
+				}
+			}
+		})
 	}
 }

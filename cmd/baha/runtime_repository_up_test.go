@@ -9,8 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 func TestRepositoryUpRejectsAuthoredIdentityBeforeManagementInitialization(t *testing.T) {
@@ -244,15 +246,6 @@ func TestIsFreshCorelessSecretsAbsenceFailsClosedOnExistingOrIncompleteRuntime(t
 	}
 }
 
-// TestIsRetiredCorelessSecretsRuntimeRecognizesOnlyVerifiedOwnedRetirement
-// proves the Secrets re-add gate defers the premature OpenBao readiness probe
-// only for a legitimately retired owned control plane: complete control-plane
-// files plus a genuine, Ready owner installation bound to the selected Target
-// and its Runtime. A fresh absence, missing owner, damaged, foreign,
-// mismatched-runtime, non-ready, incomplete or damaged-metadata control-plane
-// state must fail closed into the existing readiness probe instead, whose
-// apply-lifecycle counterpart still verifies bootstrap/sealed/manager state
-// fail-closed (card 0429-060).
 func TestIsRetiredCorelessSecretsRuntimeRecognizesOnlyVerifiedOwnedRetirement(t *testing.T) {
 	seedCompleteRetiredFiles := func(t *testing.T, root string) {
 		t.Helper()
@@ -266,12 +259,14 @@ func TestIsRetiredCorelessSecretsRuntimeRecognizesOnlyVerifiedOwnedRetirement(t 
 		want bool
 	}{
 		{
-			name: "retired owned runtime with complete files is retired",
+			name: "Ready installation and files alone do not prove retirement",
 			seed: func(t *testing.T, root string, target deployment.ResolvedTarget) {
 				seedOwnedCoreInstallation(t, root, target)
-				seedCompleteRetiredFiles(t, root)
+				if _, err := bhruntime.EnsureFilesForProjectAndResources(root, targetRuntimeProjectName(target),
+					bhruntime.SharedResourceProjectName(target.Name), bhruntime.Ports{Postgres: 5432, OpenBao: 8200}, false); err != nil {
+					t.Fatal(err)
+				}
 			},
-			want: true,
 		},
 		{
 			name: "fresh absence without control-plane files is not retired",
@@ -353,8 +348,83 @@ func TestIsRetiredCorelessSecretsRuntimeRecognizesOnlyVerifiedOwnedRetirement(t 
 				t.Fatal(err)
 			}
 			tt.seed(t, root, target)
-			if got := isRetiredCorelessSecretsRuntime(context.Background()); got != tt.want {
+			app := resolvedApplication{Target: target, TargetStateRoot: filepath.Dir(root)}
+			if got := isRetiredCorelessSecretsRuntime(context.Background(), app); got != tt.want {
 				t.Fatalf("isRetiredCorelessSecretsRuntime = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+type retiredSecretsRuntimeFixture struct {
+	bhruntime.RuntimeProvider
+	resources  []bhruntime.ProjectResource
+	containers []bhruntime.RuntimeContainer
+	inspectErr error
+}
+
+func (runtime retiredSecretsRuntimeFixture) Kind() bhruntime.ProviderKind {
+	return bhruntime.ProviderDocker
+}
+
+func (runtime retiredSecretsRuntimeFixture) InspectProjectResources(context.Context, string, []bhruntime.ProjectResource) ([]bhruntime.ProjectResource, error) {
+	return runtime.resources, runtime.inspectErr
+}
+
+func (runtime retiredSecretsRuntimeFixture) ListRuntimeContainers(context.Context) ([]bhruntime.RuntimeContainer, error) {
+	return runtime.containers, nil
+}
+
+func TestIsRetiredCorelessSecretsRuntimeRequiresMeasuredAbsence(t *testing.T) {
+	app := readyOwnedInstallationWithoutCoreIdentityFixture(t, "", false)
+	root, err := targetRuntimeStateRoot(app.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := coreinstallation.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := targetRuntimeProjectName(app.Target)
+	if err := recordAppControlPlaneOrigin(root, project, appControlPlaneOrigin{
+		InstallationID: state.ID, TargetBinding: appControlPlaneTargetBinding(app.Target),
+		DeploymentID: application.MustNewApplicationID(), ConsentDigest: strings.Repeat("a", 64),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var volumes, liveResources []bhruntime.ProjectResource
+	for _, resource := range inventory.Resources {
+		switch resource.Kind {
+		case "volume":
+			volumes = append(volumes, resource)
+		case "container":
+			liveResources = append(liveResources, resource)
+		}
+	}
+	for _, test := range []struct {
+		name    string
+		runtime retiredSecretsRuntimeFixture
+		want    bool
+	}{
+		{name: "retired runtime with retained owned data", want: true, runtime: retiredSecretsRuntimeFixture{resources: volumes}},
+		{name: "existing stopped or running container", runtime: retiredSecretsRuntimeFixture{resources: append(volumes, liveResources...)}},
+		{name: "unexpected runtime container", runtime: retiredSecretsRuntimeFixture{resources: volumes, containers: []bhruntime.RuntimeContainer{{Project: project, Service: "old-service"}}}},
+		{name: "live Core Identity", runtime: retiredSecretsRuntimeFixture{resources: volumes, containers: []bhruntime.RuntimeContainer{{Project: bhruntime.TargetInstallationProject(app.Target.Name), Service: "keycloak", Running: true}}}},
+		{name: "missing data"},
+		{name: "unverifiable ownership", runtime: retiredSecretsRuntimeFixture{inspectErr: errors.New("unverifiable")}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			original := openBaoRuntime
+			t.Cleanup(func() { openBaoRuntime = original })
+			openBaoRuntime = func(context.Context) (bhruntime.RuntimeProvider, bhruntime.Files, error) {
+				return test.runtime, inventory.Files, nil
+			}
+			if got := isRetiredCorelessSecretsRuntime(t.Context(), app); got != test.want {
+				t.Fatalf("retired projection = %t, want %t", got, test.want)
 			}
 		})
 	}

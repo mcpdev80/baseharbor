@@ -8,11 +8,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
+	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
@@ -75,23 +77,9 @@ func repositoryApplicationUp(ctx context.Context, in io.Reader, out, errOut io.W
 
 	reportRepositoryContractEvolution(ctx, out, errOut, resolved)
 
-	// For a first application up requesting Secrets on a genuinely absent, verified
-	// owned selected core runtime, skip the premature OpenBao readiness probe and let
-	// the existing authorized selective provider materialization lifecycle handle it.
-	// The materialization occurs in executeApplicationApplyLifecycle via
-	// materializeResolvedApplicationBroker, which performs the consent-checked selective
-	// SQL/OpenBao materialization. The same skip applies to a legitimately retired owned
-	// control plane whose containers were removed while its files and owner record
-	// remain (the Secrets re-add case): materializeResolvedApplicationBroker then routes
-	// through materializeControlPlaneProviders into runtimeUpExistingSelection, which
-	// restarts the retired OpenBao containers. That lifecycle is gated by the very same
-	// requiresManagedOpenBao condition and ends in the identical ensureRepositoryOpenBaoReady
-	// verification, so an uninitialized control plane is bootstrapped, a sealed one is
-	// unsealed only from operator recovery material, and an unverifiable or unauthenticated
-	// manager still fails closed; the premature probe is redundant for a verified owned
-	// control plane. A missing, damaged, foreign, non-ready or unverifiable owner state is
-	// not skipped and continues to fail closed under the existing readiness probe.
-	if requiresManagedOpenBao(resolved.Manifest) && !isFreshCorelessSecretsAbsence(ctx) && !isRetiredCorelessSecretsRuntime(ctx) {
+	// Only fresh owned absence or measured retirement of the app-created
+	// projection defers readiness to the consent-checked materialization.
+	if requiresManagedOpenBao(resolved.Manifest) && !isFreshCorelessSecretsAbsence(ctx) && !isRetiredCorelessSecretsRuntime(ctx, resolved) {
 		if err := ensureRepositoryOpenBaoReady(ctx, in, out, errOut, opts); err != nil {
 			return err
 		}
@@ -270,56 +258,59 @@ func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
 	return true
 }
 
-// isRetiredCorelessSecretsRuntime detects a legitimately retired owned control
-// plane whose containers were removed while its control-plane files and owner
-// installation remain. It is the mirror of isFreshCorelessSecretsAbsence for the
-// re-add Secrets case: the retired OpenBao runtime cannot be reached by the
-// premature readiness probe, but the authorized selective materialization
-// lifecycle can restart and verify it. It returns true only when the control
-// plane runtime files exist AND installation.json is a genuine, authenticated,
-// valid owner installation that is Ready and bound to exactly the selected
-// Target and its Runtime. In that verified-owned case the premature probe is
-// skipped and the apply lifecycle's materializeControlPlaneProviders routes into
-// runtimeUpExistingSelection, which restarts the retired containers and then
-// verifies them fail-closed (bootstrap when uninitialized, operator recovery
-// when sealed, manager authentication otherwise); the same skip is gated by
-// requiresManagedOpenBao, which is exactly the lifecycle's RequiresRuntimeBroker
-// condition, so the verification always runs. Any missing, damaged, foreign,
-// non-ready or unverifiable runtime or owner state returns false so the existing
-// readiness probe keeps failing closed over it.
-func isRetiredCorelessSecretsRuntime(ctx context.Context) bool {
+// A retired application projection retains its owned volumes but has no
+// native containers. Stopped, active and unverifiable runtimes keep the
+// existing early readiness check.
+func isRetiredCorelessSecretsRuntime(ctx context.Context, resolved resolvedApplication) bool {
+	if !appControlPlaneOriginEligible(resolved) {
+		return false
+	}
 	target, err := effectiveTarget(ctx)
-	if err != nil {
+	if err != nil || appControlPlaneTargetBinding(target) != appControlPlaneTargetBinding(resolved.Target) {
 		return false
 	}
 	root, err := targetRuntimeStateRoot(target)
+	if err != nil || filepath.Dir(root) != resolved.TargetStateRoot {
+		return false
+	}
+	state, err := coreinstallation.Load(root)
+	if err != nil || !state.Ready || state.Spec.Target != target.Name || state.Spec.Runtime != target.RuntimeProvider {
+		return false
+	}
+	project := targetRuntimeProjectName(target)
+	if !hasAppControlPlaneOrigin(root, project, state.ID, appControlPlaneTargetBinding(target)) {
+		return false
+	}
+	absent, err := identityprovider.CoreIdentityRuntimeAbsent(resolved.TargetStateRoot, target.Name)
+	if err != nil || !absent {
+		return false
+	}
+	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, project)
 	if err != nil {
 		return false
 	}
-	if _, err := existingTargetRuntimeFiles(ctx); err != nil {
-		// Missing control plane is the fresh Coreless absence (handled by
-		// isFreshCorelessSecretsAbsence); unreadable or damaged metadata fails
-		// closed into the readiness probe.
+	provider, files, err := openBaoRuntime(ctx)
+	if err != nil || provider == nil || files != inventory.Files || string(provider.Kind()) != target.RuntimeProvider {
 		return false
 	}
-	// installation.json is the owner record. Only a genuine, authenticated, valid
-	// owner installation that is Ready and bound to exactly the selected Target and
-	// its Runtime proves the owned control plane whose retired containers the
-	// materialization lifecycle may restart. A missing, damaged, foreign or
-	// non-ready installation.json fails closed.
-	state, loadErr := coreinstallation.Load(root)
-	if loadErr != nil {
+	actual, err := provider.InspectProjectResources(ctx, project, inventory.Resources)
+	if err != nil || slices.ContainsFunc(actual, func(resource bhruntime.ProjectResource) bool { return resource.Kind == "container" }) {
 		return false
 	}
-	if !state.Ready {
-		return false
+	volumes := 0
+	for _, resource := range inventory.Resources {
+		if resource.Kind == "volume" {
+			if !slices.Contains(actual, resource) {
+				return false
+			}
+			volumes++
+		}
 	}
-	if state.Spec.Target != target.Name || state.Spec.Runtime != target.RuntimeProvider {
-		return false
-	}
-	// The owned control plane is verified and its files remain; the retired
-	// containers are the lifecycle's to restart and verify fail-closed.
-	return true
+	containers, err := provider.ListRuntimeContainers(ctx)
+	identityProject := bhruntime.TargetInstallationProject(target.Name)
+	return volumes > 0 && err == nil && !slices.ContainsFunc(containers, func(container bhruntime.RuntimeContainer) bool {
+		return container.Project == project || container.Project == identityProject
+	})
 }
 
 func ensureRepositoryOpenBaoReady(ctx context.Context, in io.Reader, out, errOut io.Writer, opts runtimeUpOptions) error {

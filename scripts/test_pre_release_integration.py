@@ -147,7 +147,9 @@ class ContractCheckTests(unittest.TestCase):
                     '^TestSelectiveHTTPSRuntimeAddRemoveReAdd$',
                     '^TestManagedRegisteredOTLPNativeConsumerHandoff$',
                     '^TestRenovateVolumeRecoveryRuntimeAcceptance$',
-                    '^TestApplicationCapabilityLifecycleExistingCore$'}
+                    '^TestApplicationCapabilityLifecycleExistingCore$',
+                    '^TestSelectiveSecretsRuntimeAddRemoveReAdd$',
+                    '^TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer$'}
         for runtime in ['docker', 'podman']:
             selections = integration.CHECKS['integration/' + runtime + '/coreless-lifecycle']
             expressions = [args[args.index('-run') + 1] for args in selections]
@@ -161,6 +163,10 @@ class ContractCheckTests(unittest.TestCase):
                                     for p in sources.glob('*_test.go')), name)
 
     def test_coreless_shards_partition_every_runtime_test_exactly_once(self):
+        secrets_tests = {
+            'TestSelectiveSecretsRuntimeAddRemoveReAdd',
+            'TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer',
+        }
         expected = {
             'TestCorelessFreshWorkloadRuntimeLifecycle',
             'TestCorelessLocalProdRuntimeLifecycle',
@@ -172,7 +178,7 @@ class ContractCheckTests(unittest.TestCase):
             'TestRenovateVolumeRecoveryRuntimeAcceptance',
             'TestApplicationCapabilityLifecycleExistingCore',
         }
-        backend_source = pathlib.Path(__file__).resolve().parents[1] / 'cmd/baha/app_backend_selective_runtime_test.go'
+        expected.update(secrets_tests)
         expected.add('TestSelectiveBackendCleanupPreservesRuntimeBaseline')
         root = pathlib.Path(__file__).resolve().parents[1]
         if integration.optional_coreless_test_command(
@@ -188,6 +194,9 @@ class ContractCheckTests(unittest.TestCase):
             for shard in integration.CORELESS_SHARD_NAMES:
                 commands = integration.coreless_shard_checks(gate, shard)
                 self.assertTrue(commands)
+                shard_names = {command[command.index('-run') + 1][1:-1] for command in commands}
+                self.assertEqual(shard_names & secrets_tests,
+                                 secrets_tests if shard == 'application' else set())
                 for command in commands:
                     self.assertIn('-run', command)
                     go_command = integration.go_test_command(command)

@@ -107,9 +107,20 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 			t.Errorf("partial Secrets owner inspection: %v", inspectErr)
 		}
 		if current, err := resolveApplication(cleanup, application.Store{}, nil, "status"); err == nil {
-			appFiles := application.RuntimeFilesFor(current.Store, current.Manifest)
-			if _, err := runtimebroker.RetireContainer(cleanup, provider, current.Manifest, appFiles); err != nil && !os.IsNotExist(err) {
-				t.Errorf("isolated Secrets broker retirement: %v", err)
+			owners, err := applicationBrokerOwners(current)
+			if err != nil {
+				t.Errorf("inspect isolated Secrets broker intent: %v", err)
+			}
+			for _, owner := range owners {
+				if !owner.existing || owner.store.Root != current.Store.Root ||
+					owner.manifest.ApplicationID != current.Manifest.ApplicationID ||
+					owner.manifest.Environment != current.Manifest.Environment {
+					continue
+				}
+				appFiles := application.RuntimeFilesFor(owner.store, owner.manifest)
+				if _, err := runtimebroker.RetireContainer(cleanup, provider, owner.manifest, appFiles); err != nil && !os.IsNotExist(err) {
+					t.Errorf("isolated Secrets broker retirement: %v", err)
+				}
 			}
 		}
 		if err := destroySelectiveApplicationWithConsent(cleanup); err != nil {
@@ -145,6 +156,15 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 			sibling = createSharedSecretsRuntimeApplication(t, ctx, provider, root, initialized.Manifest.ApplicationID)
 		}
 		writeIntent(enabled)
+		if phase == 2 {
+			selected, err := resolveApplication(ctx, application.Store{}, nil, "apply")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !isRetiredCorelessSecretsRuntime(ctx, selected) {
+				t.Fatal("repository app up cannot prove retirement of the actual app-only provider projection")
+			}
+		}
 		applySelectiveIdentityIntent(t, ctx)
 		current, err := resolveApplication(ctx, application.Store{}, nil, "status")
 		if err != nil {
@@ -164,6 +184,9 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 		owner, err := coreinstallation.Load(root)
 		if err != nil || owner.ID != initialOwner.ID || owner.Spec != initialOwner.Spec {
 			t.Fatalf("Secrets capability changed its authoritative installation owner: before=%+v after=%+v err=%v", initialOwner, owner, err)
+		}
+		if !hasAppControlPlaneOrigin(root, targetRuntimeProjectName(target), owner.ID, appControlPlaneTargetBinding(current.Target)) {
+			t.Fatalf("Secrets phase=%d lost verified application-only control-plane origin", phase)
 		}
 		inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, bhruntime.SharedProjectName(target.Name))
 		if err != nil {

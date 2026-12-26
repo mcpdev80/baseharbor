@@ -108,18 +108,6 @@ CORELESS_OPTIONAL_TESTS = {
         'timeout': '30m',
         'acceptance_env': 'BASEHARBOR_CORELESS_ACCEPTANCE',
     },
-    'TestSelectiveSecretsRuntimeAddRemoveReAdd': {
-        'source': 'cmd/baha/app_secrets_selective_runtime_test.go',
-        'shard': 'application',
-        'timeout': '25m',
-        'acceptance_env': 'BASEHARBOR_SECRETS_LIFECYCLE_ACCEPTANCE',
-    },
-    'TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer': {
-        'source': 'cmd/baha/app_secrets_selective_runtime_test.go',
-        'shard': 'application',
-        'timeout': '25m',
-        'acceptance_env': 'BASEHARBOR_SECRETS_LIFECYCLE_ACCEPTANCE',
-    },
 }
 
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -658,6 +659,10 @@ func ensureTargetRuntimeFiles(ctx context.Context, ports bhruntime.Ports, ha boo
 	if err != nil {
 		return deployment.ResolvedTarget{}, bhruntime.Files{}, err
 	}
+	origin, appCreation := ctx.Value(appControlPlaneCreationKey{}).(*appControlPlaneOrigin)
+	if appCreation && origin.TargetBinding != appControlPlaneTargetBinding(target) {
+		return target, bhruntime.Files{}, errors.New("application control-plane creation Target binding changed")
+	}
 	if err := ensureTargetDockerBinding(ctx, target); err != nil {
 		return target, bhruntime.Files{}, err
 	}
@@ -670,6 +675,12 @@ func ensureTargetRuntimeFiles(ctx context.Context, ports bhruntime.Ports, ha boo
 	files, err := bhruntime.EnsureFilesForProjectAndResources(root, targetRuntimeProjectName(target), bhruntime.SharedResourceProjectName(target.Name), ports, ha)
 	if err != nil {
 		return target, bhruntime.Files{}, err
+	}
+	if appCreation {
+		if err := verifyFreshAppControlPlaneProjection(ctx, target, root, files); err != nil {
+			return target, bhruntime.Files{}, err
+		}
+		origin.nativeAbsent = true
 	}
 	files, err = prepareCoreDefaultNetworkBinding(ctx, target, files)
 	if err != nil {

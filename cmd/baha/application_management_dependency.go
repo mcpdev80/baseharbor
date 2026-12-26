@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -12,6 +15,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/database"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	ws "github.com/mcpdev80/baseharbor/internal/workstationenrollment"
@@ -48,19 +52,8 @@ func appendManagementProviderDependencies(ctx context.Context, resolved resolved
 	if err != nil {
 		return nil, invalidProviderConsumerInventory(err)
 	}
-	// A healthy but unused installation is not itself a consumer. An unreadable
-	// enrollment/revocation inventory is treated conservatively as live so a
-	// destroy can still remove the application while leaving uncertain Core
-	// runtime services untouched. Resolve the connection inventory before the
-	// management claims so an absent Core Identity runtime is only released when
-	// no enrolled client positively consumes its login surface. The resolution
-	// stays strictly conservative for the Core protection flag: an installation
-	// whose inventory cannot be resolved (including a tenantless Target whose
-	// enrollment probe is structurally unavailable) keeps its live management
-	// modules protected by the installation consumer. Only the identity claim
-	// below may use the positively-proven absence; ProtectCoreForConnection
-	// must never fall back to a negative from an unresolvable inventory, or a
-	// live control plane loses its consumer and the plan retires it (0429-060).
+	// Unknown enrollment protects Core unless the protected runtime records
+	// positive application-only creation and Core Identity is genuinely absent.
 	connected, known := false, false
 	if state.Ready {
 		connected, err = activeCoreConnectionProbe(ctx, resolved)
@@ -83,6 +76,10 @@ func appendManagementProviderDependencies(ctx context.Context, resolved resolved
 				return nil, invalidProviderConsumerInventory(absentErr)
 			}
 			if _, observed := observations[identity.ID]; absent && !observed && !positivelyConnected {
+				if !known && appControlPlaneOriginEligible(resolved) &&
+					hasAppControlPlaneOrigin(root, targetRuntimeProjectName(resolved.Target), state.ID, appControlPlaneTargetBinding(resolved.Target)) {
+					connected = false
+				}
 				// A verified Ready installation whose Core Identity runtime is
 				// genuinely absent and that no enrolled client positively
 				// consumes has no unverifiable identity module to protect.
@@ -106,6 +103,19 @@ func appendManagementProviderDependencies(ctx context.Context, resolved resolved
 	}
 	snapshot.ProtectCoreForConnection = connected
 	return managementProviderDependencyRoots(resolved, *snapshot)
+}
+
+func appControlPlaneOriginEligible(resolved resolvedApplication) bool {
+	target := resolved.Target
+	return target.UID != "" && target.TenantID == "" && !isRemoteApplication(resolved)
+}
+
+func appControlPlaneTargetBinding(target deployment.ResolvedTarget) string {
+	binding, _ := json.Marshal([]string{
+		target.UID, target.Name, target.RuntimeProvider, target.Scope, target.TenantID,
+		target.AccessProvider, target.AccessReference, target.DockerEndpoint, target.DockerContext, target.DockerMode,
+	})
+	return fmt.Sprintf("%x", sha256.Sum256(binding))
 }
 
 func managementProviderDependencyRoots(resolved resolvedApplication, snapshot application.ResolutionSnapshot) ([]string, error) {

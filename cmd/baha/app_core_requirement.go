@@ -5,12 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	"github.com/mcpdev80/baseharbor/internal/machine"
+	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
@@ -274,10 +279,131 @@ func materializeResolvedApplicationBroker(ctx context.Context, resolved resolved
 	// selected SQL storage. Identity is not a dependency of this realization.
 	selected := withTargetOverride(ctx, resolved.Target.Name)
 	options := runtimeUpOptions{Yes: true, HA: application.ComponentHA(resolved.Manifest, "secrets"), ControlPlaneOnly: true}
+	origin, root, unlock, err := prepareAppControlPlaneOrigin(selected, resolved)
+	defer unlock()
+	if err != nil {
+		return err
+	}
+	if origin != nil {
+		selected = context.WithValue(selected, appControlPlaneCreationKey{}, origin)
+	}
 	if err := materializeControlPlaneProviders(selected, in, out, options); err != nil {
 		return err
 	}
-	return ensureRepositoryOpenBaoReady(selected, in, out, io.Discard, options)
+	if err := ensureRepositoryOpenBaoReady(selected, in, out, io.Discard, options); err != nil || origin == nil || !origin.nativeAbsent {
+		return err
+	}
+	provider, files, err := openBaoRuntime(selected)
+	if err != nil {
+		return err
+	}
+	if err := platformopenbao.CheckManager(selected, provider, files); err != nil {
+		return fmt.Errorf("verify application control-plane manager: %w", err)
+	}
+	project := targetRuntimeProjectName(resolved.Target)
+	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, project)
+	if err != nil {
+		return err
+	}
+	if files != inventory.Files {
+		return errors.New("application control-plane projection differs from its runtime owner")
+	}
+	if _, err := provider.InspectProjectResources(selected, project, inventory.Resources); err != nil {
+		return fmt.Errorf("verify application control-plane resource ownership: %w", err)
+	}
+	return recordAppControlPlaneOrigin(root, project, *origin)
+}
+
+// Take the existing runtime owner lock across the absence check and creation.
+// The apply caller already holds its deployment lock and validated candidate.
+func prepareAppControlPlaneOrigin(ctx context.Context, resolved resolvedApplication) (*appControlPlaneOrigin, string, func(), error) {
+	noUnlock := func() {}
+	record := resolved.DeploymentRecord
+	if _, coreBound := ctx.Value(coreAuthorityContextKey{}).(deployment.ResolvedTarget); coreBound ||
+		!appControlPlaneOriginEligible(resolved) || record == nil || record.Consent == nil ||
+		record.Identity != resolved.DeploymentIdentity || record.Identity.Validate() != nil ||
+		record.Source.Kind != "repository" || record.Source.Digest == "" ||
+		record.Applied.RuntimeProvider != resolved.Target.RuntimeProvider || record.Observed.State != "applying" {
+		return nil, "", noUnlock, nil
+	}
+	root, err := targetRuntimeStateRoot(resolved.Target)
+	if err != nil {
+		return nil, "", noUnlock, err
+	}
+	if !isFreshCorelessSecretsAbsence(ctx) {
+		return nil, "", noUnlock, nil
+	}
+	unlock, err := coreinstallation.AcquireLifecycleLock(root)
+	if err != nil {
+		return nil, "", noUnlock, err
+	}
+	origin, err := appControlPlaneOriginBeforeCreation(ctx, resolved, root)
+	return origin, root, unlock, err
+}
+
+func appControlPlaneOriginBeforeCreation(ctx context.Context, resolved resolvedApplication, root string) (*appControlPlaneOrigin, error) {
+	target, err := effectiveTarget(ctx)
+	if err != nil || appControlPlaneTargetBinding(target) != appControlPlaneTargetBinding(resolved.Target) ||
+		filepath.Dir(root) != resolved.TargetStateRoot || !isFreshCorelessSecretsAbsence(ctx) {
+		return nil, err
+	}
+	state, err := coreinstallation.Load(root)
+	if err != nil || !state.Ready || state.Spec.Target != target.Name || state.Spec.Runtime != target.RuntimeProvider {
+		return nil, err
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		switch entry.Name() {
+		case "installation.json", ".installation.lock", "docker-engine.json":
+		default:
+			return nil, nil
+		}
+	}
+	absent, err := identityprovider.CoreIdentityRuntimeAbsent(resolved.TargetStateRoot, target.Name)
+	if err != nil || !absent {
+		return nil, err
+	}
+	return &appControlPlaneOrigin{
+		InstallationID: state.ID, TargetBinding: appControlPlaneTargetBinding(target),
+		DeploymentID: resolved.DeploymentIdentity.DeploymentID, ConsentDigest: resolved.DeploymentRecord.Consent.Digest,
+	}, nil
+}
+
+type appControlPlaneCreationKey struct{}
+
+// This check runs after rendering canonical files and before the first native
+// start. The earlier protected absence check fenced pre-existing owner files.
+func verifyFreshAppControlPlaneProjection(ctx context.Context, target deployment.ResolvedTarget, root string, files bhruntime.Files) error {
+	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, files.Project)
+	if err != nil {
+		return err
+	}
+	provider, err := detectRuntimeForTarget(ctx, target)
+	if err != nil {
+		return err
+	}
+	absent, err := appControlPlaneProjectionAbsent(ctx, provider, inventory, bhruntime.TargetInstallationProject(target.Name))
+	if err != nil {
+		return err
+	}
+	if !absent {
+		return errors.New("application control-plane creation found existing native resources")
+	}
+	return nil
+}
+
+func appControlPlaneProjectionAbsent(ctx context.Context, provider bhruntime.RuntimeProvider, inventory bhruntime.ControlPlaneRuntimeInventory, identityProject string) (bool, error) {
+	for _, project := range []string{inventory.Files.Project, identityProject} {
+		existing, err := provider.ListOwnedProjectResources(ctx, project)
+		if err != nil || len(existing) != 0 {
+			return false, err
+		}
+	}
+	existing, err := provider.InspectProjectResources(ctx, inventory.Files.Project, inventory.Resources)
+	return err == nil && len(existing) == 0, err
 }
 
 // All read surfaces share the same desired plan and Target resolver snapshot.

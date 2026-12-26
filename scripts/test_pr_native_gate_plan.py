@@ -621,5 +621,20 @@ class NativeGatePlanTests(unittest.TestCase):
                                        trusted_runtime_gates=set(trusted_gates))
 
 
+    def test_compose_resource_inventory_native_requires_exact_trusted_routes(self):
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        paths = ["internal/runtime/compose_resources.go", "internal/runtime/compose_resources_inventory.go"]
+        gates = {f"atomic/{engine}/{gate}" for engine in ("docker", "podman")
+                 for gate in ("lifecycle", "connectivity", "data-capabilities")}
+        self.assertEqual({"include": [{"id": f"native/{engine}/data-capabilities", "runtime": engine}
+                                      for engine in ("docker", "podman")]},
+                         planner.plan_native_impact(paths, coverage, requirements, trusted_runtime_gates=gates))
+        with self.assertRaisesRegex(ValueError, "require the exact trusted planner artifact"):
+            planner.plan_native_impact(paths, coverage, requirements)
+        for missing in gates:
+            with self.assertRaisesRegex(ValueError, "absent from the trusted planner selected_gates"):
+                planner.plan_native_impact(paths, coverage, requirements, trusted_runtime_gates=gates-{missing})
+
+
 if __name__ == '__main__':
     unittest.main()

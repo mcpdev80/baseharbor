@@ -234,7 +234,7 @@ jobs:
           set -euo pipefail
           test "$(id -u)" -gt 0
           test "$(id -u)" -le 65000
-          "$RUNNER_TEMP/baha" app doctor --json > /tmp/docker-engine-preflight.json
+          "$RUNNER_TEMP/baha" platform local doctor --json > /tmp/docker-engine-preflight.json
           endpoint="$(python3 - <<'PYTHON'
           import json, os
           from pathlib import Path
@@ -325,7 +325,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/baha" app doctor --json | tee /tmp/docker-doctor.json
+          "$RUNNER_TEMP/baha" platform local doctor --json | tee /tmp/docker-doctor.json
           python3 - <<'PYTHON'
           import json, os
           from pathlib import Path
