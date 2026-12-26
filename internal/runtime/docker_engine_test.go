@@ -284,6 +284,7 @@ func TestResolveDockerEngineMacOSDesktopWorkstation(t *testing.T) {
 		mode            string
 		differentDaemon bool
 		ownedSocket     bool
+		sharedAuthority bool
 		wantVerified    bool
 		wantWorkstation bool
 	}{
@@ -296,6 +297,7 @@ func TestResolveDockerEngineMacOSDesktopWorkstation(t *testing.T) {
 		{name: "arbitrary endpoint", endpoint: "unix:///fixture/other.sock", ownedSocket: true},
 		{name: "remote endpoint", endpoint: "ssh://example.invalid", ownedSocket: true},
 		{name: "different daemon identity", endpoint: desktopEndpoint, ownedSocket: true, differentDaemon: true},
+		{name: "shared authority directory", endpoint: desktopEndpoint, ownedSocket: true, sharedAuthority: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			desktopVM := discoveryProbeTest(t, healthyFixture())
@@ -304,6 +306,9 @@ func TestResolveDockerEngineMacOSDesktopWorkstation(t *testing.T) {
 					return desktopEndpoint
 				}
 				return ""
+			}
+			desktopVM.macOSWorkstationSharesSafe = func(string, []string) bool {
+				return !tt.sharedAuthority
 			}
 			run := func(_ context.Context, _ string, args []string, _ []string) ([]byte, error) {
 				switch {

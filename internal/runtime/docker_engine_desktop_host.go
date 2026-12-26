@@ -1,12 +1,15 @@
 package runtime
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 )
@@ -75,4 +78,98 @@ func desktopVMHostPaths() (settings, sockets []string, err error) {
 		filepath.Join(home, "Library", "Containers", "com.docker.docker", "Data", "docker.sock"),
 	}
 	return settings, sockets, nil
+}
+
+// dockerDesktopVMProbes is the injectable Docker Desktop discovery/observation probe surface behind the host-platform boundary.
+type dockerDesktopVMProbes struct {
+	// desktopVMHostPaths resolves the Docker Desktop settings locations and the Desktop VM socket candidates, each in probe order.
+	desktopVMHostPaths func() (settings, sockets []string, err error)
+	// readFile reads a Docker Desktop settings file.
+	readFile func(path string) ([]byte, error)
+	// stat probes a host filesystem path, e.g. the Desktop VM's run socket.
+	stat func(path string) (hostplatform.FileInfo, error)
+	// evalSymlinks resolves the symlinks of a host filesystem path.
+	evalSymlinks func(path string) (string, error)
+	// runCLI probes the Docker CLI bound to the verified endpoint.
+	runCLI func(ctx context.Context, endpoint string, args []string) ([]byte, error)
+	// hostUser reports the host user whose Docker Desktop installation owns the Desktop sockets.
+	hostUser func() (string, error)
+	// now is the capacity freshness clock.
+	now func() time.Time
+}
+
+// DockerDesktopVMDiscovery is the Docker Desktop discovery/observation adapter: it discovers a Desktop VM behind the verified endpoint and yields the proof, or fails closed on any evidence gap.
+type DockerDesktopVMDiscovery struct {
+	probes                     dockerDesktopVMProbes
+	macOSWorkstationSocket     func() string
+	macOSWorkstationSharesSafe func(string, []string) bool
+}
+
+// NewDockerDesktopVMDiscovery wires the production probes: real filesystem access, the endpoint-bound CLI and the host user.
+func NewDockerDesktopVMDiscovery(command string) *DockerDesktopVMDiscovery {
+	probes := dockerDesktopVMProbes{
+		desktopVMHostPaths: desktopVMHostPaths,
+		readFile:           os.ReadFile,
+		stat:               hostplatform.NewOSFilesystem().Stat,
+		evalSymlinks:       filepath.EvalSymlinks,
+		hostUser:           hostDesktopVMUser,
+		now:                time.Now,
+	}
+	probes.runCLI = func(ctx context.Context, endpoint string, args []string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, command, args...)
+		// Bound to exactly one endpoint: an ambient DOCKER_HOST/DOCKER_CONTEXT must never drift it to another daemon.
+		cmd.Env = dockerBoundEnvironment(os.Environ(), endpoint)
+		return cmd.Output()
+	}
+	return &DockerDesktopVMDiscovery{
+		probes:                     probes,
+		macOSWorkstationSocket:     macOSDockerDesktopWorkstationSocket,
+		macOSWorkstationSharesSafe: macOSDockerDesktopSharesSafe,
+	}
+}
+
+func (d *DockerDesktopVMDiscovery) filesharingConfined(engine DockerEngineObservation, dirs []string) bool {
+	if !filesharingConfined(dirs) {
+		return false
+	}
+	return engine.macOSDesktopEndpoint == "" ||
+		(d.macOSWorkstationSharesSafe != nil && d.macOSWorkstationSharesSafe(engine.macOSDesktopEndpoint, dirs))
+}
+
+func macOSDockerDesktopSharesSafe(endpoint string, dirs []string) bool {
+	socket := dockerEndpointSocketPath(endpoint)
+	if socket == "" {
+		return false
+	}
+	authorityDir := filepath.Dir(socket)
+	for _, path := range dirs {
+		if !filepath.IsAbs(path) {
+			return false
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil || directoryContains(resolved, authorityDir) || directoryContains(authorityDir, resolved) {
+			return false
+		}
+	}
+	return true
+}
+
+// Match native file identities so case and Unicode aliases cannot hide the
+// authority directory behind a different spelling. An inaccessible path cannot prove isolation.
+func directoryContains(parent, child string) bool {
+	parentInfo, err := os.Stat(parent)
+	if err != nil {
+		return true
+	}
+	for {
+		childInfo, err := os.Stat(child)
+		if err != nil || os.SameFile(parentInfo, childInfo) {
+			return true
+		}
+		ancestor := filepath.Dir(child)
+		if ancestor == child {
+			return false
+		}
+		child = ancestor
+	}
 }
