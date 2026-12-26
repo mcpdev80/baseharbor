@@ -78,8 +78,9 @@ VS Code fordert Sie auf, die WSL-Erweiterung zu installieren, falls sie noch nic
 ist. Dies verbindet VS Code mit Ihrer WSL2-Umgebung, sodass Sie Dateien direkt im WSL2-Dateisystem
 bearbeiten können.
 
-**Hinweis**: Die folgenden Abschnitte beschreiben den allgemeinen Workflow. Für WSL2-spezifisches
-Verhalten siehe [WSL2 Dev Local Reise](../how-to/wsl2-dev-local.md).
+Richten Sie vor dem lokalen Deployment die Rootless Docker Engine in der WSL2-Distribution
+ein. Die [Anleitung für WSL2 Dev Local](../how-to/wsl2-dev-local.md) beschreibt die Schritte.
+Für einen vorbereiteten Core folgen Sie der [Workstation-Einrichtung](../how-to/remote-workstation.md).
 
 ## Vorhandene Anwendung übernehmen
 

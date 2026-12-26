@@ -74,8 +74,9 @@ VS Code will prompt you to install the WSL extension if it is not already instal
 This connects VS Code to your WSL2 environment, allowing you to edit files directly
 in the WSL2 filesystem.
 
-**Note**: The following sections describe the general workflow. For WSL2-specific
-behavior, see the [WSL2 Dev Local journey](../how-to/wsl2-dev-local.md).
+Before deploying locally, follow the [WSL2 Dev Local guide](../how-to/wsl2-dev-local.md)
+to configure Rootless Docker Engine inside the WSL2 distribution. For a prepared
+Core, follow [workstation onboarding](../how-to/remote-workstation.md).
 
 ## Adopt an existing application
 
