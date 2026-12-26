@@ -310,9 +310,6 @@
       "id": "source.cmd.baha.core_installation_go",
       "path": "cmd/baha/core_installation.go",
       "surfaces": [
-        "control-plane.bootstrap",
-        "source.gate.atomic.docker.control.plane.recovery",
-        "source.gate.atomic.podman.control.plane.recovery",
         "source.gate.atomic.docker.guided",
         "source.gate.atomic.podman.guided"
       ],
@@ -322,7 +319,6 @@
       "id": "source.cmd.baha.app_memory_preflight_go",
       "path": "cmd/baha/app_memory_preflight.go",
       "surfaces": [
-        "control-plane.bootstrap",
         "source.gate.atomic.docker.guided",
         "source.gate.atomic.podman.guided"
       ],
@@ -2068,7 +2064,6 @@
       "id": "source.internal_hostresource_memory_go",
       "path": "internal/hostresource/memory.go",
       "surfaces": [
-        "control-plane.bootstrap",
         "source.gate.atomic.docker.guided",
         "source.gate.atomic.podman.guided"
       ],
