@@ -196,9 +196,7 @@
       "id": "source.v0429.macos.changelog.md",
       "path": "CHANGELOG.md",
       "surfaces": [
-        "source.gate.atomic.docker.guided",
-        "source.gate.atomic.podman.guided",
-        "source.gate.integration.static.public.contracts"
+        "workstation.onboarding"
       ],
       "runtime_specific": true
     },
@@ -206,9 +204,7 @@
       "id": "source.v0429.macos.docs.de.how.to.macos.dev.local.md",
       "path": "docs/de/how-to/macos-dev-local.md",
       "surfaces": [
-        "source.gate.atomic.docker.guided",
-        "source.gate.atomic.podman.guided",
-        "source.gate.integration.static.public.contracts"
+        "workstation.onboarding"
       ],
       "runtime_specific": true
     },
@@ -216,9 +212,7 @@
       "id": "source.v0429.macos.docs.de.releases.v0.4.29.md",
       "path": "docs/de/releases/v0.4.29.md",
       "surfaces": [
-        "source.gate.atomic.docker.guided",
-        "source.gate.atomic.podman.guided",
-        "source.gate.integration.static.public.contracts"
+        "workstation.onboarding"
       ],
       "runtime_specific": true
     },
@@ -226,9 +220,7 @@
       "id": "source.v0429.macos.docs.how.to.macos.dev.local.md",
       "path": "docs/how-to/macos-dev-local.md",
       "surfaces": [
-        "source.gate.atomic.docker.guided",
-        "source.gate.atomic.podman.guided",
-        "source.gate.integration.static.public.contracts"
+        "workstation.onboarding"
       ],
       "runtime_specific": true
     },
@@ -236,9 +228,7 @@
       "id": "source.v0429.macos.docs.releases.v0.4.29.md",
       "path": "docs/releases/v0.4.29.md",
       "surfaces": [
-        "source.gate.atomic.docker.guided",
-        "source.gate.atomic.podman.guided",
-        "source.gate.integration.static.public.contracts"
+        "workstation.onboarding"
       ],
       "runtime_specific": true
     },
@@ -246,9 +236,7 @@
       "id": "source.v0429.macos.mkdocs.de.yml",
       "path": "mkdocs.de.yml",
       "surfaces": [
-        "source.gate.atomic.docker.guided",
-        "source.gate.atomic.podman.guided",
-        "source.gate.integration.static.public.contracts"
+        "workstation.onboarding"
       ],
       "runtime_specific": true
     },
@@ -256,9 +244,7 @@
       "id": "source.v0429.macos.mkdocs.yml",
       "path": "mkdocs.yml",
       "surfaces": [
-        "source.gate.atomic.docker.guided",
-        "source.gate.atomic.podman.guided",
-        "source.gate.integration.static.public.contracts"
+        "workstation.onboarding"
       ],
       "runtime_specific": true
     },
@@ -6173,6 +6159,13 @@
         "workstation.onboarding"
       ],
       "source_components": [
+        "source.v0429.macos.changelog.md",
+        "source.v0429.macos.docs.de.how.to.macos.dev.local.md",
+        "source.v0429.macos.docs.de.releases.v0.4.29.md",
+        "source.v0429.macos.docs.how.to.macos.dev.local.md",
+        "source.v0429.macos.docs.releases.v0.4.29.md",
+        "source.v0429.macos.mkdocs.de.yml",
+        "source.v0429.macos.mkdocs.yml",
         "source.cmd.baha.core_bootstrap_authority_go",
         "source.internal.coreinstallation.installation_go",
         "source.internal.operatorauth.login_ca_integration_test_go",
@@ -6200,6 +6193,13 @@
         "workstation.onboarding"
       ],
       "source_components": [
+        "source.v0429.macos.changelog.md",
+        "source.v0429.macos.docs.de.how.to.macos.dev.local.md",
+        "source.v0429.macos.docs.de.releases.v0.4.29.md",
+        "source.v0429.macos.docs.how.to.macos.dev.local.md",
+        "source.v0429.macos.docs.releases.v0.4.29.md",
+        "source.v0429.macos.mkdocs.de.yml",
+        "source.v0429.macos.mkdocs.yml",
         "source.cmd.baha.core_bootstrap_authority_go",
         "source.internal.coreinstallation.installation_go",
         "source.internal.operatorauth.login_ca_integration_test_go",
