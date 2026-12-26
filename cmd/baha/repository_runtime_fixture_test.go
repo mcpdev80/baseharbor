@@ -739,6 +739,7 @@ func TestRepositoryFixtureStaleDiagnosticPreservesCauseAndOnlyHashIdentifiers(t 
 func TestRepositoryBackendProbeFixtureChecksAuthenticatedReadiness(t *testing.T) {
 	var model struct {
 		Services map[string]struct {
+			Image       string
 			Healthcheck struct {
 				Test     []string
 				Interval string
@@ -750,12 +751,20 @@ func TestRepositoryBackendProbeFixtureChecksAuthenticatedReadiness(t *testing.T)
 	if err := yaml.Unmarshal([]byte(repositoryBackendProbeCompose), &model); err != nil {
 		t.Fatal(err)
 	}
-	for _, probe := range []struct{ service, binary, expected, arguments string }{
-		{"pg-probe", "psql", "1", `[ "$#" = 3 ] && [ "$1" = "$DATABASE_URL" ] && [ "$2" = -tAc ] && [ "$3" = 'SELECT 1' ]`},
-		{"valkey-probe", "valkey-cli", "PONG", `[ "$#" = 5 ] && [ "$1" = -u ] && [ "$2" = "$REDIS_URL" ] && [ "$3" = --cacert ] && [ "$4" = "$REDIS_CA_FILE" ] && [ "$5" = ping ]`},
+	// Noninteractive Podman Quadlet image preparation fails closed on
+	// unqualified short names, so the fixture must keep the exact canonical
+	// fully qualified references. Assert them alongside every healthcheck
+	// assertion: a regression to the old short names fails this contract.
+	for _, probe := range []struct{ service, image, binary, expected, arguments string }{
+		{"pg-probe", "docker.io/library/postgres:18-alpine", "psql", "1", `[ "$#" = 3 ] && [ "$1" = "$DATABASE_URL" ] && [ "$2" = -tAc ] && [ "$3" = 'SELECT 1' ]`},
+		{"valkey-probe", "docker.io/valkey/valkey:9.1.2-alpine", "valkey-cli", "PONG", `[ "$#" = 5 ] && [ "$1" = -u ] && [ "$2" = "$REDIS_URL" ] && [ "$3" = --cacert ] && [ "$4" = "$REDIS_CA_FILE" ] && [ "$5" = ping ]`},
 	} {
 		t.Run(probe.service, func(t *testing.T) {
-			h := model.Services[probe.service].Healthcheck
+			service := model.Services[probe.service]
+			if service.Image != probe.image {
+				t.Fatalf("fixture image %q, want fully qualified %q at the unchanged tag", service.Image, probe.image)
+			}
+			h := service.Healthcheck
 			if len(h.Test) != 2 || h.Test[0] != "CMD-SHELL" || h.Interval != "1s" || h.Timeout != "5s" || h.Retries != 30 {
 				t.Fatalf("missing bounded container readiness probe: %#v", h)
 			}
