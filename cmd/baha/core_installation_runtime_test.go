@@ -466,7 +466,7 @@ func runManagedProviderOnlyReadinessRegression(t *testing.T, ctx context.Context
 		t.Fatal(err)
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		// Exercise default provider-only retirement with no runtime directory,
 		// then dispose of the isolated recovery owner before reusing its source.
@@ -546,7 +546,7 @@ func runManagedReadinessAndBackupRegression(t *testing.T, ctx context.Context) {
 		t.Fatal(err)
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
@@ -649,7 +649,7 @@ func runGeneratedSecretDeliveryRegression(t *testing.T, ctx context.Context) {
 	}
 	t.Chdir(root)
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()

@@ -166,6 +166,22 @@ func (d *Driver) RotateBucketCredentials(ctx context.Context, logicalBucket stri
 }
 
 func (d *Driver) waitBucketCredentialsRetired(ctx context.Context, physical string, old application.ObjectStorageCredentials) error {
+	return waitS3CredentialRetired(ctx, func(ctx context.Context) (int, error) {
+		instance, err := d.realization.Existing(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if instance.HTTPClient == nil {
+			return 0, errors.New("SeaweedFS realization did not provide an HTTP client")
+		}
+		defer instance.HTTPClient.CloseIdleConnections()
+		status, _, err := signedS3Request(ctx, instance.HTTPClient, instance.Endpoint, http.MethodGet, physical, "", old, nil)
+		return status, err
+	})
+}
+
+// Require stable denial as SeaweedFS identity changes propagate to S3 clients.
+func waitS3CredentialRetired(ctx context.Context, probe func(context.Context) (int, error)) error {
 	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
@@ -176,28 +192,20 @@ func (d *Driver) waitBucketCredentialsRetired(ctx context.Context, physical stri
 	consecutive := 0
 	var lastErr error
 	for {
-		instance, err := d.realization.Existing(waitCtx)
-		if err != nil {
+		status, err := probe(waitCtx)
+		switch {
+		case err != nil:
 			lastErr = err
-		} else if instance.HTTPClient == nil {
-			lastErr = errors.New("SeaweedFS realization did not provide an HTTP client")
-		} else {
-			status, _, requestErr := signedS3Request(waitCtx, instance.HTTPClient, instance.Endpoint, http.MethodGet, physical, "", old, nil)
-			instance.HTTPClient.CloseIdleConnections()
-			switch {
-			case requestErr != nil:
-				lastErr = requestErr
-				consecutive = 0
-			case status == http.StatusForbidden || status == http.StatusUnauthorized:
-				consecutive++
-				if consecutive >= requiredConsecutiveRejections {
-					return nil
-				}
-				lastErr = nil
-			default:
-				consecutive = 0
-				lastErr = fmt.Errorf("old SeaweedFS credentials remain valid after retirement: HTTP %d", status)
+			consecutive = 0
+		case status == http.StatusForbidden || status == http.StatusUnauthorized:
+			consecutive++
+			if consecutive >= requiredConsecutiveRejections {
+				return nil
 			}
+			lastErr = nil
+		default:
+			consecutive = 0
+			lastErr = fmt.Errorf("old SeaweedFS credentials remain valid after retirement: HTTP %d", status)
 		}
 
 		select {
