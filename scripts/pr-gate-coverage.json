@@ -720,6 +720,18 @@
       ]
     },
     {
+      "id": "source.internal_application_workload_security_go",
+      "path": "internal/application/workload_security.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.policy",
+        "source.gate.atomic.podman.policy",
+        "source.gate.integration.static.public.contracts"
+      ]
+    },
+    {
       "id": "source.cmd.baha.app.observability.acceptance.test.go",
       "path": "cmd/baha/app_observability_acceptance_test.go",
       "surfaces": [
@@ -1928,6 +1940,15 @@
     {
       "id": "source.internal_runtime_docker_engine_go",
       "path": "internal/runtime/docker_engine.go",
+      "surfaces": [
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtime_docker_engine_desktop_host_go",
+      "path": "internal/runtime/docker_engine_desktop_host.go",
       "surfaces": [
         "source.gate.atomic.docker.lifecycle",
         "source.gate.atomic.podman.lifecycle"
