@@ -9,12 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"golang.org/x/sys/unix"
 )
 
 // The hunt-916 defect I1 regression: the `app edit` partial-result path in
@@ -164,11 +164,11 @@ func TestAppEditDiagExecStdoutChild(t *testing.T) {
 	// line itself is written to the saved duplicate below. Every byte written
 	// through os.Stdout during the window — including a fmt.Printf on the
 	// inherited file — lands in the capture.
-	savedFd, _, fcntlErrno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(os.Stdout.Fd()), uintptr(syscall.F_DUPFD_CLOEXEC), 0)
-	if fcntlErrno != 0 {
-		t.Fatal(fcntlErrno)
+	savedFd, err := unix.FcntlInt(os.Stdout.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := syscall.Dup2(int(captureWriter.Fd()), int(os.Stdout.Fd())); err != nil {
+	if err := unix.Dup2(int(captureWriter.Fd()), int(os.Stdout.Fd())); err != nil {
 		t.Fatal(err)
 	}
 	captureDone := make(chan string, 1)
@@ -183,10 +183,10 @@ func TestAppEditDiagExecStdoutChild(t *testing.T) {
 	// Restore fd 1 to the saved original stdout, then close the pipe write
 	// end: the reader goroutine finishes with everything the production code
 	// path wrote to stdout during the window.
-	if err := syscall.Dup2(int(savedFd), int(os.Stdout.Fd())); err != nil {
+	if err := unix.Dup2(savedFd, int(os.Stdout.Fd())); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Close(int(savedFd)); err != nil {
+	if err := unix.Close(savedFd); err != nil {
 		t.Error(err)
 	}
 	if closeErr := captureWriter.Close(); closeErr != nil {

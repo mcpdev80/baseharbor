@@ -66,7 +66,8 @@ func TestLocalActivationAndEffectiveProvenance(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
-	t.Setenv(worldWritableCheckOptOutEnv, "skip")
+	t.Setenv("BASEHARBOR_STATE_DIR", "")
+	t.Setenv(worldWritableCheckOptOutEnv, "")
 	sourceDir := filepath.Join(root, "org")
 	if err := os.MkdirAll(sourceDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -144,7 +145,8 @@ func TestGitResolutionPinsRevisionAndCheckDoesNotActivate(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
-	t.Setenv(worldWritableCheckOptOutEnv, "skip")
+	t.Setenv("BASEHARBOR_STATE_DIR", "")
+	t.Setenv(worldWritableCheckOptOutEnv, "")
 	repo := filepath.Join(root, "repo")
 	if err := os.MkdirAll(repo, 0o700); err != nil {
 		t.Fatal(err)

@@ -177,10 +177,18 @@
         "internal/objectstorage/credential_rotation_test.go",
         "internal/objectstorage/filer_metadata.go",
         "internal/objectstorage/filer_metadata_test.go",
+        "internal/objectstorage/platform_bucket_rotation.go",
         "internal/objectstorage/seaweedfs.go"
       ],
       "gates": [
         "atomic/docker/data-capabilities", "atomic/podman/data-capabilities",
+        "ha/docker/data", "ha/podman/data"
+      ]
+    },
+    {
+      "paths": ["internal/application/runtime_environment.go"],
+      "gates": [
+        "atomic/docker/rabbitmq-runtime", "atomic/podman/rabbitmq-runtime",
         "ha/docker/data", "ha/podman/data"
       ]
     },
@@ -977,7 +985,9 @@
       "internal/logs/registration.go",
       "internal/logs/render.go",
       "internal/logs/rolling_rotation.go",
+      "internal/objectstorage/credential_rotation.go",
       "internal/objectstorage/filer_metadata.go",
+      "internal/objectstorage/platform_bucket_rotation.go",
       "internal/objectstorage/seaweedfs.go",
       "internal/testsupport/runtimeprovider/runtimeprovider.go"
     ],
@@ -986,7 +996,9 @@
       "internal/traces/tempo_ha*.go",
       "internal/traces/realization.go",
       "internal/traces/credential_rotation.go",
+      "internal/objectstorage/credential_rotation.go",
       "internal/objectstorage/filer_metadata.go",
+      "internal/objectstorage/platform_bucket_rotation.go",
       "internal/objectstorage/seaweedfs.go",
       "internal/testsupport/runtimeprovider/runtimeprovider.go"
     ],

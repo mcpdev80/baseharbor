@@ -168,6 +168,8 @@ func TestResolveAssignmentPersistsThroughCommit(t *testing.T) {
 // TestRevokePersistsThroughCommit proves Revoke mutates the Manager and the
 // batch caller commits the removal through CommitActive.
 func TestRevokePersistsThroughCommit(t *testing.T) {
+	t.Setenv("BASEHARBOR_STATE_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	m := orgconfig.NewManager("install-acme",
 		orgconfig.Profile{Name: "alice", Target: "dev", Operations: orgconfig.CanonicalOperations(orgconfig.OpRead)},
 	)
