@@ -428,6 +428,26 @@ func TestIsRetiredCorelessSecretsRuntimeRequiresMeasuredAbsence(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("Core takes over after the early retirement probe", func(t *testing.T) {
+		original := openBaoRuntime
+		t.Cleanup(func() { openBaoRuntime = original })
+		openBaoRuntime = func(context.Context) (bhruntime.RuntimeProvider, bhruntime.Files, error) {
+			return retiredSecretsRuntimeFixture{resources: volumes}, inventory.Files, nil
+		}
+		if !isRetiredCorelessSecretsRuntime(t.Context(), app) {
+			t.Fatal("expected the early probe to recognize retirement")
+		}
+		ctx, readinessErr := deferredOpenBaoReadinessFixture(t, app.Target, root, isRetiredCorelessSecretsRuntime)
+		if err := clearAppControlPlaneOrigin(root); err != nil {
+			t.Fatal(err)
+		}
+		_, _, unlock, err := prepareAppControlPlaneOrigin(ctx, app)
+		unlock()
+		if !errors.Is(err, readinessErr) {
+			t.Fatalf("retirement after Core takeover must use normal readiness: %v", err)
+		}
+	})
 }
 
 // TestRepositoryUpFreshSecretsAbsenceReachesConsentLifecycleWithoutMaterializing
@@ -490,6 +510,45 @@ func TestRepositoryUpFreshSecretsAbsenceReachesConsentLifecycleWithoutMaterializ
 			t.Fatalf("inspect %s after consent-less fresh up: %v", name, statErr)
 		}
 	}
+
+	t.Run("runtime appears after the early fresh probe", func(t *testing.T) {
+		ctx, readinessErr := deferredOpenBaoReadinessFixture(t, target, runtimeRoot, func(ctx context.Context, _ resolvedApplication) bool {
+			return isFreshCorelessSecretsAbsence(ctx)
+		})
+		app := resolvedApplication{Target: target, TargetStateRoot: filepath.Dir(runtimeRoot)}
+		_, _, unlock, err := prepareAppControlPlaneOrigin(ctx, app)
+		unlock()
+		if err != nil {
+			t.Fatalf("still-fresh runtime must keep readiness deferred: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(runtimeRoot, "compose.yaml"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, unlock, err = prepareAppControlPlaneOrigin(ctx, app)
+		unlock()
+		if !errors.Is(err, readinessErr) {
+			t.Fatalf("lost fresh absence must use normal readiness: %v", err)
+		}
+	})
+}
+
+func deferredOpenBaoReadinessFixture(t *testing.T, target deployment.ResolvedTarget, root string, absent func(context.Context, resolvedApplication) bool) (context.Context, error) {
+	t.Helper()
+	readinessErr := errors.New("OpenBao readiness failed")
+	original := openBaoRuntime
+	t.Cleanup(func() { openBaoRuntime = original })
+	openBaoRuntime = func(context.Context) (bhruntime.RuntimeProvider, bhruntime.Files, error) {
+		if unlock, err := coreinstallation.AcquireLifecycleLock(root); err == nil {
+			unlock()
+			t.Error("deferred OpenBao readiness ran outside the runtime owner lock")
+		}
+		return nil, bhruntime.Files{}, readinessErr
+	}
+	var out bytes.Buffer
+	ctx := withDeferredRepositoryOpenBaoReadiness(t.Context(), target, absent, func(ctx context.Context) error {
+		return ensureRepositoryOpenBaoReady(ctx, strings.NewReader(""), &out, &out, runtimeUpOptions{})
+	})
+	return ctx, readinessErr
 }
 
 func TestRepositoryUpCoreOptionsCannotInitializeApplicationSource(t *testing.T) {

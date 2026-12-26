@@ -14,6 +14,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
@@ -77,11 +78,25 @@ func repositoryApplicationUp(ctx context.Context, in io.Reader, out, errOut io.W
 
 	reportRepositoryContractEvolution(ctx, out, errOut, resolved)
 
-	// Only fresh owned absence or measured retirement of the app-created
-	// projection defers readiness to the consent-checked materialization.
-	if requiresManagedOpenBao(resolved.Manifest) && !isFreshCorelessSecretsAbsence(ctx) && !isRetiredCorelessSecretsRuntime(ctx, resolved) {
-		if err := ensureRepositoryOpenBaoReady(ctx, in, out, errOut, opts); err != nil {
-			return err
+	if requiresManagedOpenBao(resolved.Manifest) {
+		var absent func(context.Context, resolvedApplication) bool
+		switch {
+		case isFreshCorelessSecretsAbsence(ctx):
+			absent = func(ctx context.Context, _ resolvedApplication) bool {
+				return isFreshCorelessSecretsAbsence(ctx)
+			}
+		case isRetiredCorelessSecretsRuntime(ctx, resolved):
+			absent = isRetiredCorelessSecretsRuntime
+		}
+		checkReady := func(ctx context.Context) error {
+			return ensureRepositoryOpenBaoReady(ctx, in, out, errOut, opts)
+		}
+		if absent == nil {
+			if err := checkReady(ctx); err != nil {
+				return err
+			}
+		} else {
+			ctx = withDeferredRepositoryOpenBaoReadiness(ctx, resolved.Target, absent, checkReady)
 		}
 	}
 	if err := maybeOfferManagedHostTrustWhenReady(ctx, in, out, opts); err != nil {
@@ -311,6 +326,28 @@ func isRetiredCorelessSecretsRuntime(ctx context.Context, resolved resolvedAppli
 	return volumes > 0 && err == nil && !slices.ContainsFunc(containers, func(container bhruntime.RuntimeContainer) bool {
 		return container.Project == project || container.Project == identityProject
 	})
+}
+
+type deferredRepositoryOpenBaoReadinessKey struct{}
+
+type deferredRepositoryOpenBaoReadiness func(context.Context, resolvedApplication) error
+
+func withDeferredRepositoryOpenBaoReadiness(ctx context.Context, target deployment.ResolvedTarget, absent func(context.Context, resolvedApplication) bool, checkReady func(context.Context) error) context.Context {
+	binding := appControlPlaneTargetBinding(target)
+	recheck := func(ctx context.Context, resolved resolvedApplication) error {
+		selected, err := effectiveTarget(ctx)
+		if err != nil {
+			return err
+		}
+		if appControlPlaneTargetBinding(selected) != binding || appControlPlaneTargetBinding(resolved.Target) != binding {
+			return errors.New("application OpenBao readiness Target binding changed")
+		}
+		if absent(ctx, resolved) {
+			return nil
+		}
+		return checkReady(ctx)
+	}
+	return context.WithValue(ctx, deferredRepositoryOpenBaoReadinessKey{}, deferredRepositoryOpenBaoReadiness(recheck))
 }
 
 func ensureRepositoryOpenBaoReady(ctx context.Context, in io.Reader, out, errOut io.Writer, opts runtimeUpOptions) error {

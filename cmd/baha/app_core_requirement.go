@@ -314,28 +314,37 @@ func materializeResolvedApplicationBroker(ctx context.Context, resolved resolved
 	return recordAppControlPlaneOrigin(root, project, *origin)
 }
 
-// Take the existing runtime owner lock across the absence check and creation.
+// Hold the runtime owner lock across deferred readiness and potential creation.
 // The apply caller already holds its deployment lock and validated candidate.
 func prepareAppControlPlaneOrigin(ctx context.Context, resolved resolvedApplication) (*appControlPlaneOrigin, string, func(), error) {
 	noUnlock := func() {}
+	recheck, deferred := ctx.Value(deferredRepositoryOpenBaoReadinessKey{}).(deferredRepositoryOpenBaoReadiness)
 	record := resolved.DeploymentRecord
-	if _, coreBound := ctx.Value(coreAuthorityContextKey{}).(deployment.ResolvedTarget); coreBound ||
-		!appControlPlaneOriginEligible(resolved) || record == nil || record.Consent == nil ||
-		record.Identity != resolved.DeploymentIdentity || record.Identity.Validate() != nil ||
-		record.Source.Kind != "repository" || record.Source.Digest == "" ||
-		record.Applied.RuntimeProvider != resolved.Target.RuntimeProvider || record.Observed.State != "applying" {
+	_, coreBound := ctx.Value(coreAuthorityContextKey{}).(deployment.ResolvedTarget)
+	originEligible := !coreBound && appControlPlaneOriginEligible(resolved) && record != nil && record.Consent != nil &&
+		record.Identity == resolved.DeploymentIdentity && record.Identity.Validate() == nil &&
+		record.Source.Kind == "repository" && record.Source.Digest != "" &&
+		record.Applied.RuntimeProvider == resolved.Target.RuntimeProvider && record.Observed.State == "applying"
+	if !deferred && !(originEligible && isFreshCorelessSecretsAbsence(ctx)) {
 		return nil, "", noUnlock, nil
 	}
 	root, err := targetRuntimeStateRoot(resolved.Target)
 	if err != nil {
 		return nil, "", noUnlock, err
 	}
-	if !isFreshCorelessSecretsAbsence(ctx) {
-		return nil, "", noUnlock, nil
-	}
 	unlock, err := coreinstallation.AcquireLifecycleLock(root)
 	if err != nil {
 		return nil, "", noUnlock, err
+	}
+	// The early repository observation only deferred readiness. Recheck the
+	// same predicate under the runtime owner lock before starting providers.
+	if deferred {
+		if err := recheck(ctx, resolved); err != nil {
+			return nil, "", unlock, err
+		}
+	}
+	if !originEligible {
+		return nil, "", unlock, nil
 	}
 	origin, err := appControlPlaneOriginBeforeCreation(ctx, resolved, root)
 	return origin, root, unlock, err
