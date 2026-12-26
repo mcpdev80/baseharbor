@@ -73,6 +73,7 @@ CORELESS_COMMON = ("cmd/baha/runtime_integration_test_support_test.go", "cmd/bah
                    "internal/operatorauth/*", "internal/deployment/operator_auth*")
 BOOTSTRAP_INPUTS = {
     "installation": ("cmd/baha/core_installation*.go", "cmd/baha/core_network_binding*.go",
+                     "cmd/baha/application_management_dependency_native_test.go",
                      "cmd/baha/operator_core_network_binding_native_test.go", "cmd/baha/app_commands.go",
                      "cmd/baha/app_registration_921.go", "cmd/baha/client_commands_core_integration_test.go",
                      "cmd/baha/connectivity_integration_test.go", "cmd/baha/node_disconnect_client.go",

@@ -55,6 +55,9 @@
       "atomic/docker/guided", "atomic/podman/guided",
       "atomic/docker/data-capabilities", "atomic/podman/data-capabilities"
     ],
+    "cmd/baha/application_management_dependency_native_test.go": [
+      "integration/docker/core-bootstrap", "integration/podman/core-bootstrap"
+    ],
     "internal/runtime/resolver/resolver.go": [
       "integration/docker/coreless-lifecycle", "integration/podman/coreless-lifecycle",
       "atomic/docker/guided", "atomic/podman/guided"
