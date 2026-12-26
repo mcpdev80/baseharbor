@@ -23,6 +23,15 @@ INTEGRATION = adjacent_module("pre-release-integration")
 REUSE = adjacent_module("pre-release-runtime-reuse")
 RUNTIMES = ("docker", "podman")
 
+SECRETS_LIFECYCLE_INPUTS = (
+    "cmd/baha/app_secrets_selective_runtime_test.go",
+    "cmd/baha/application_management_dependency.go",
+    "cmd/baha/app_core_requirement.go",
+    "cmd/baha/core_installation.go",
+    "cmd/baha/repository_up.go",
+    "cmd/baha/target.go",
+    "internal/identityprovider/core.go",
+)
 CORELESS_INPUTS = {
     "TestCorelessFreshWorkloadRuntimeLifecycle": ("cmd/baha/app_coreless_runtime_test.go", "cmd/baha/app_core_requirement.go",
                                                 "internal/application/manifest*", "internal/deployment/runtime*"),
@@ -45,6 +54,9 @@ CORELESS_INPUTS = {
                                                             "internal/application/provider_change_*"),
     "TestSelectiveHTTPSRuntimeAddRemoveReAdd": ("cmd/baha/app_https_selective_runtime_test.go", "internal/application/*https*",
                                               "internal/devgateway/*", "internal/serviceaccess/pki.go"),
+    "TestSelectiveSecretsRuntimeAddRemoveReAdd": SECRETS_LIFECYCLE_INPUTS,
+    "TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer": (
+        *SECRETS_LIFECYCLE_INPUTS, "cmd/baha/app_secrets_shared_runtime_test.go"),
     "TestManagedRegisteredOTLPNativeConsumerHandoff": ("cmd/baha/application_otlp_handoff_runtime_test.go",
                                                      "internal/application/*otlp*", "internal/telemetry/realization*",
                                                      "internal/telemetry/registration*"),

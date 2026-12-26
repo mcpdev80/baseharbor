@@ -7,10 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
+	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
+	"github.com/mcpdev80/baseharbor/internal/identityprovider"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
@@ -74,8 +79,24 @@ func repositoryApplicationUp(ctx context.Context, in io.Reader, out, errOut io.W
 	reportRepositoryContractEvolution(ctx, out, errOut, resolved)
 
 	if requiresManagedOpenBao(resolved.Manifest) {
-		if err := ensureRepositoryOpenBaoReady(ctx, in, out, errOut, opts); err != nil {
-			return err
+		var absent func(context.Context, resolvedApplication) bool
+		switch {
+		case isFreshCorelessSecretsAbsence(ctx):
+			absent = func(ctx context.Context, _ resolvedApplication) bool {
+				return isFreshCorelessSecretsAbsence(ctx)
+			}
+		case isRetiredCorelessSecretsRuntime(ctx, resolved):
+			absent = isRetiredCorelessSecretsRuntime
+		}
+		checkReady := func(ctx context.Context) error {
+			return ensureRepositoryOpenBaoReady(ctx, in, out, errOut, opts)
+		}
+		if absent == nil {
+			if err := checkReady(ctx); err != nil {
+				return err
+			}
+		} else {
+			ctx = withDeferredRepositoryOpenBaoReadiness(ctx, resolved.Target, absent, checkReady)
 		}
 	}
 	if err := maybeOfferManagedHostTrustWhenReady(ctx, in, out, opts); err != nil {
@@ -184,6 +205,149 @@ func initializeRepositoryManifestForUp(ctx context.Context, in io.Reader, out, e
 
 func detectedApplicationProject(d appProjectDetection) bool {
 	return len(d.ComposeCandidates) > 0 || len(d.EnvFiles) > 0
+}
+
+// isFreshCorelessSecretsAbsence detects a genuinely absent, verified owned
+// selected core runtime for a first application up requesting Secrets. It
+// returns true only when every control-plane runtime artifact is legitimately
+// absent (os.ErrNotExist) AND the owned installation.json is a genuine, valid
+// owner installation that is Ready and bound to exactly the selected Target and
+// its Runtime: that verified owned selected core runtime with genuinely absent
+// artifacts is the exact initial case this function permits, and the
+// materialization lifecycle handles its provider setup. Any existing,
+// incomplete, damaged, foreign, non-ready or unverifiable runtime or owner
+// state returns false so the existing readiness probe keeps failing closed over
+// it. A bare ErrNotExist from the runtime reader cannot by itself prove
+// freshness: the same error also surfaces for incomplete metadata (for example
+// a retained compose.yaml without runtime.env, or a complete pair without its
+// topology profile). The artifact sweep below therefore positively proves the
+// whole control plane is absent, mirroring the fail-closed core-state inspection
+// in managedTrustCoreState.
+func isFreshCorelessSecretsAbsence(ctx context.Context) bool {
+	target, err := effectiveTarget(ctx)
+	if err != nil {
+		return false
+	}
+	root, err := targetRuntimeStateRoot(target)
+	if err != nil {
+		return false
+	}
+	if _, err := existingTargetRuntimeFiles(ctx); err == nil {
+		// A complete runtime exists; the readiness probe stays in charge.
+		return false
+	} else if !errors.Is(err, os.ErrNotExist) {
+		// Unreadable or damaged runtime metadata fails closed.
+		return false
+	}
+	for _, name := range []string{"compose.yaml", "runtime.env", "topology.json"} {
+		if _, statErr := os.Lstat(filepath.Join(root, name)); statErr == nil {
+			// Any retained runtime artifact makes this an incomplete installation, never
+			// a fresh Coreless absence.
+			return false
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			// An unreadable artifact (permission, I/O, non-ENOENT) fails closed.
+			return false
+		}
+	}
+	// installation.json is the owner record. Only a genuine, authenticated, valid
+	// owner installation that is Ready and bound to exactly the selected Target and
+	// its Runtime proves the "owned selected core runtime" whose artifacts are
+	// genuinely absent: that verified owned absence is the exact initial case this
+	// function permits, and the materialization lifecycle handles provider setup.
+	// A missing, damaged, foreign or non-ready installation.json fails closed.
+	state, loadErr := coreinstallation.Load(root)
+	if loadErr != nil {
+		// Missing (os.ErrNotExist), damaged or unverifiable installation fails closed.
+		return false
+	}
+	if !state.Ready {
+		// An incomplete or non-ready owner installation fails closed.
+		return false
+	}
+	if state.Spec.Target != target.Name || state.Spec.Runtime != target.RuntimeProvider {
+		// A foreign owner (different Target or Runtime) is never fresh.
+		return false
+	}
+	// The owned selected core runtime is verified and genuinely absent: permit the
+	// consent-checked selective materialization lifecycle.
+	return true
+}
+
+// A retired application projection retains its owned volumes but has no
+// native containers. Stopped, active and unverifiable runtimes keep the
+// existing early readiness check.
+func isRetiredCorelessSecretsRuntime(ctx context.Context, resolved resolvedApplication) bool {
+	if !appControlPlaneOriginEligible(resolved) {
+		return false
+	}
+	target, err := effectiveTarget(ctx)
+	if err != nil || appControlPlaneTargetBinding(target) != appControlPlaneTargetBinding(resolved.Target) {
+		return false
+	}
+	root, err := targetRuntimeStateRoot(target)
+	if err != nil || filepath.Dir(root) != resolved.TargetStateRoot {
+		return false
+	}
+	state, err := coreinstallation.Load(root)
+	if err != nil || !state.Ready || state.Spec.Target != target.Name || state.Spec.Runtime != target.RuntimeProvider {
+		return false
+	}
+	project := targetRuntimeProjectName(target)
+	if !hasAppControlPlaneOrigin(root, project, state.ID, appControlPlaneTargetBinding(target)) {
+		return false
+	}
+	absent, err := identityprovider.CoreIdentityRuntimeAbsent(resolved.TargetStateRoot, target.Name)
+	if err != nil || !absent {
+		return false
+	}
+	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, project)
+	if err != nil {
+		return false
+	}
+	provider, files, err := openBaoRuntime(ctx)
+	if err != nil || provider == nil || files != inventory.Files || string(provider.Kind()) != target.RuntimeProvider {
+		return false
+	}
+	actual, err := provider.InspectProjectResources(ctx, project, inventory.Resources)
+	if err != nil || slices.ContainsFunc(actual, func(resource bhruntime.ProjectResource) bool { return resource.Kind == "container" }) {
+		return false
+	}
+	volumes := 0
+	for _, resource := range inventory.Resources {
+		if resource.Kind == "volume" {
+			if !slices.Contains(actual, resource) {
+				return false
+			}
+			volumes++
+		}
+	}
+	containers, err := provider.ListRuntimeContainers(ctx)
+	identityProject := bhruntime.TargetInstallationProject(target.Name)
+	return volumes > 0 && err == nil && !slices.ContainsFunc(containers, func(container bhruntime.RuntimeContainer) bool {
+		return container.Project == project || container.Project == identityProject
+	})
+}
+
+type deferredRepositoryOpenBaoReadinessKey struct{}
+
+type deferredRepositoryOpenBaoReadiness func(context.Context, resolvedApplication) error
+
+func withDeferredRepositoryOpenBaoReadiness(ctx context.Context, target deployment.ResolvedTarget, absent func(context.Context, resolvedApplication) bool, checkReady func(context.Context) error) context.Context {
+	binding := appControlPlaneTargetBinding(target)
+	recheck := func(ctx context.Context, resolved resolvedApplication) error {
+		selected, err := effectiveTarget(ctx)
+		if err != nil {
+			return err
+		}
+		if appControlPlaneTargetBinding(selected) != binding || appControlPlaneTargetBinding(resolved.Target) != binding {
+			return errors.New("application OpenBao readiness Target binding changed")
+		}
+		if absent(ctx, resolved) {
+			return nil
+		}
+		return checkReady(ctx)
+	}
+	return context.WithValue(ctx, deferredRepositoryOpenBaoReadinessKey{}, deferredRepositoryOpenBaoReadiness(recheck))
 }
 
 func ensureRepositoryOpenBaoReady(ctx context.Context, in io.Reader, out, errOut io.Writer, opts runtimeUpOptions) error {

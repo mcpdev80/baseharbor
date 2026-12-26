@@ -499,6 +499,23 @@
       ]
     },
     {
+      "id": "source.cmd.baha.repository.up.go",
+      "path": "cmd/baha/repository_up.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "id": "source.cmd.baha.runtime.repository.up.test.go",
+      "path": "cmd/baha/runtime_repository_up_test.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd.baha.app.identity.selective.runtime.test.go",
       "path": "cmd/baha/app_identity_selective_runtime_test.go",
       "runtime_specific": true,

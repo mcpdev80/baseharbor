@@ -66,14 +66,11 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 	if err != nil || !initialOwner.Ready || initialOwner.Spec.Target != target.Name {
 		t.Fatalf("load synthetic provider-registry owner: %+v %v", initialOwner, err)
 	}
+	project := targetRuntimeProjectName(target)
+	assertSecretsFixtureProjectsEmpty(t, ctx, provider, target)
 	baselineContainers, err := provider.ListRuntimeContainers(ctx)
 	if err != nil {
 		t.Fatal("inventory isolated Secrets runtime baseline", err)
-	}
-	for _, container := range baselineContainers {
-		if container.Project == targetRuntimeProjectName(target) || container.Project == bhruntime.SharedProjectName(target.Name+"-core") {
-			t.Fatalf("unexpected Core runtime container before Secrets lifecycle: %s (%s)", container.ID, container.Service)
-		}
 	}
 	baselineIDs := runtimeContainerIDSet(baselineContainers)
 	baselineSnapshot := runtimeContainerSnapshotSet(baselineContainers)
@@ -102,39 +99,72 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(machineNoninteractiveContext(context.Background()), 3*time.Minute)
 		defer stop()
-		inventory, inspectErr := bhruntime.ExistingControlPlaneRuntimeInventory(root, bhruntime.SharedProjectName(target.Name))
-		if inspectErr != nil && !os.IsNotExist(inspectErr) {
-			t.Errorf("partial Secrets owner inspection: %v", inspectErr)
-		}
+		defer assertSecretsFixtureProjectsEmpty(t, cleanup, provider, target)
 		if current, err := resolveApplication(cleanup, application.Store{}, nil, "status"); err == nil {
-			appFiles := application.RuntimeFilesFor(current.Store, current.Manifest)
-			if _, err := runtimebroker.RetireContainer(cleanup, provider, current.Manifest, appFiles); err != nil && !os.IsNotExist(err) {
-				t.Errorf("isolated Secrets broker retirement: %v", err)
+			owners, err := applicationBrokerOwners(current)
+			if err != nil {
+				t.Errorf("inspect isolated Secrets broker intent: %v", err)
+			}
+			for _, owner := range owners {
+				if !owner.existing || owner.store.Root != current.Store.Root ||
+					owner.manifest.ApplicationID != current.Manifest.ApplicationID ||
+					owner.manifest.Environment != current.Manifest.Environment {
+					continue
+				}
+				appFiles := application.RuntimeFilesFor(owner.store, owner.manifest)
+				if _, err := runtimebroker.RetireContainer(cleanup, provider, owner.manifest, appFiles); err != nil && !os.IsNotExist(err) {
+					t.Errorf("isolated Secrets broker retirement: %v", err)
+				}
 			}
 		}
 		if err := destroySelectiveApplicationWithConsent(cleanup); err != nil {
 			t.Errorf("isolated Secrets workload cleanup: %v", err)
+			return
 		}
-		if inspectErr == nil {
-			native, ok := provider.(bhruntime.RuntimeServiceRetirementProvider)
-			if !ok {
-				t.Error("native Secrets retirement unsupported")
-				return
-			}
-			selected := []bhruntime.ProjectResource{}
-			for _, resource := range inventory.Resources {
-				if resource.Kind == "container" {
-					selected = append(selected, resource)
-				}
-			}
-			if _, err := bhruntime.RetireOwnedServices(cleanup, native, inventory.Files.Project, inventory.Resources, selected); err != nil {
-				t.Errorf("isolated Secrets module cleanup: %v", err)
+		inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, project)
+		if os.IsNotExist(err) {
+			return // The postcondition still checks for a partially created native project.
+		}
+		if err != nil {
+			t.Errorf("inspect isolated Secrets provider inventory: %v", err)
+			return
+		}
+		owner, err := coreinstallation.Load(root)
+		if err != nil || !owner.Ready || owner.ID != initialOwner.ID || owner.Spec != initialOwner.Spec ||
+			!hasAppControlPlaneOrigin(root, project, owner.ID, appControlPlaneTargetBinding(target)) {
+			t.Errorf("preserve Secrets provider resources without the original verified application-only owner: %v", err)
+			return
+		}
+		native, ok := provider.(bhruntime.RuntimeServiceRetirementProvider)
+		if !ok {
+			t.Error("native Secrets retirement unsupported")
+			return
+		}
+		var containers, retained []bhruntime.ProjectResource
+		for _, resource := range inventory.Resources {
+			if resource.Kind == "container" {
+				containers = append(containers, resource)
+			} else {
+				retained = append(retained, resource)
 			}
 		}
-		if containers, err := provider.ListRuntimeContainers(cleanup); err != nil {
+		if _, err := bhruntime.RetireOwnedServices(cleanup, native, project, inventory.Resources, containers); err != nil {
+			t.Errorf("isolated Secrets module retirement: %v", err)
+			return
+		}
+		observed, err := provider.ListRuntimeContainers(cleanup)
+		if err != nil {
 			t.Errorf("inspect isolated Secrets cleanup: %v", err)
-		} else if created, changed := runtimeContainerBaselineDiff(containers, baselineSnapshot); len(created) != 0 || len(changed) != 0 {
+			return
+		}
+		if created, changed := runtimeContainerBaselineDiff(observed, baselineSnapshot); len(created) != 0 || len(changed) != 0 {
 			t.Errorf("isolated Secrets cleanup did not preserve the runtime baseline: test-created=%v baseline-changed-or-removed=%v", created, changed)
+			return
+		}
+		// Retirement deliberately preserves persistent resources. Only the
+		// final fixture cleanup may delete the canonical application-only set.
+		if err := provider.DestroyOwnedProjectResources(cleanup, project, retained); err != nil {
+			t.Errorf("remove isolated Secrets provider networks and volumes: %v", err)
 		}
 	})
 	var originalSecret, originalEnv [32]byte
@@ -145,6 +175,15 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 			sibling = createSharedSecretsRuntimeApplication(t, ctx, provider, root, initialized.Manifest.ApplicationID)
 		}
 		writeIntent(enabled)
+		if phase == 2 {
+			selected, err := resolveApplication(ctx, application.Store{}, nil, "apply")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !isRetiredCorelessSecretsRuntime(ctx, selected) {
+				t.Fatal("repository app up cannot prove retirement of the actual app-only provider projection")
+			}
+		}
 		applySelectiveIdentityIntent(t, ctx)
 		current, err := resolveApplication(ctx, application.Store{}, nil, "status")
 		if err != nil {
@@ -164,6 +203,9 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 		owner, err := coreinstallation.Load(root)
 		if err != nil || owner.ID != initialOwner.ID || owner.Spec != initialOwner.Spec {
 			t.Fatalf("Secrets capability changed its authoritative installation owner: before=%+v after=%+v err=%v", initialOwner, owner, err)
+		}
+		if !hasAppControlPlaneOrigin(root, targetRuntimeProjectName(target), owner.ID, appControlPlaneTargetBinding(current.Target)) {
+			t.Fatalf("Secrets phase=%d lost verified application-only control-plane origin", phase)
 		}
 		inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, bhruntime.SharedProjectName(target.Name))
 		if err != nil {
@@ -276,7 +318,7 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 		}
 		if sibling != nil && phase == 1 {
 			sibling.verifySecret(t, ctx, provider, root)
-			sibling.removeLastConsumer(t, ctx, provider, root, volumes, originalEnv)
+			sibling.removeLastConsumer(t, ctx, provider, root, volumes, originalEnv, appFiles.Project, baselineSnapshot)
 		}
 		t.Logf("runtime=%s Secrets phase=%d need=%t actual provider=%d broker=%d total=%d retained owned data volumes=%d; stable system ID and verified deployment", provider.Kind(), phase, enabled, providerCount, brokerCount, len(containers), len(volumes))
 	}
@@ -286,4 +328,24 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 	}
 	qualifySecretsDefaultRuntimeRetirement(t, ctx, provider, root, current, originalSecret, originalEnv, volumes)
 	t.Log("generated app secret actually read before removal and after re-add: protected retained value unchanged, no plaintext output")
+}
+
+// Keep the same Target across the two named tests so a leaked project is visible.
+func assertSecretsFixtureProjectsEmpty(t *testing.T, ctx context.Context, provider bhruntime.RuntimeProvider, target deployment.ResolvedTarget) {
+	t.Helper()
+	project := targetRuntimeProjectName(target)
+	for _, name := range []string{project, bhruntime.TargetInstallationProject(target.Name)} {
+		resources, err := provider.ListOwnedProjectResources(ctx, name)
+		if err != nil || len(resources) != 0 {
+			t.Fatalf("Secrets fixture requires an empty native project %s: resources=%v err=%v", name, resources, err)
+		}
+	}
+	// The guard checks this physical name even if another project owns it.
+	network := bhruntime.ProjectResource{
+		Kind: "network", Name: bhruntime.ControlPlaneNetworkName(bhruntime.SharedResourceProjectName(target.Name)),
+	}
+	actual, err := provider.InspectProjectResources(ctx, project, []bhruntime.ProjectResource{network})
+	if err != nil || len(actual) != 0 {
+		t.Fatalf("Secrets fixture requires an absent Core default network: resources=%v err=%v", actual, err)
+	}
 }

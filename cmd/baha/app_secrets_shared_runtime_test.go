@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/applicationsecret"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/runtimebroker"
 )
@@ -94,7 +96,12 @@ func createSharedSecretsRuntimeApplication(t *testing.T, ctx context.Context, pr
 				}
 			}
 			if err := destroySelectiveApplicationWithConsent(cleanup); err != nil {
-				t.Errorf("isolated sibling workload cleanup: %v", err)
+				var failure *machine.Error
+				if errors.As(err, &failure) {
+					t.Errorf("isolated sibling workload cleanup: %v (cause=%s resource=%s)", err, failure.CauseCode, failure.Resource)
+				} else {
+					t.Errorf("isolated sibling workload cleanup: %v", err)
+				}
 			}
 		})
 	})
@@ -144,7 +151,7 @@ func (s *sharedSecretsRuntimeApplication) verifySecret(t *testing.T, ctx context
 	t.Log("two apps: first Secrets removal preserves actual sibling readiness, owned broker and readable unchanged secret")
 }
 
-func (s *sharedSecretsRuntimeApplication) removeLastConsumer(t *testing.T, ctx context.Context, provider bhruntime.RuntimeProvider, root string, volumes []bhruntime.ProjectResource, originalEnv [32]byte) {
+func (s *sharedSecretsRuntimeApplication) removeLastConsumer(t *testing.T, ctx context.Context, provider bhruntime.RuntimeProvider, root string, volumes []bhruntime.ProjectResource, originalEnv [32]byte, firstProject string, baseline map[string]bhruntime.RuntimeContainer) {
 	t.Helper()
 	writeSharedSecretsRuntimeIntent(t, s.root, false)
 	inSelectiveIdentityRepository(t, s.root, func() {
@@ -174,8 +181,79 @@ func (s *sharedSecretsRuntimeApplication) removeLastConsumer(t *testing.T, ctx c
 		t.Fatal("last Secrets consumer removal changed retained recovery/configuration material")
 	}
 	containers, err := provider.ListRuntimeContainers(ctx)
-	if err != nil || len(containers) != 2 {
-		t.Fatal("last Secrets removal must leave exactly the two requested workload containers")
+	if err != nil {
+		t.Fatalf("inspect native workload inventory after last Secrets removal: %v", err)
 	}
-	t.Logf("two apps: last Secrets removal converged total runtime to two workloads; retained owned data volumes=%d", len(volumes))
+	siblingProject := application.RuntimeFilesFor(s.resolved.Store, s.resolved.Manifest).Project
+	if err := verifySharedSecretsWorkloads(provider.Kind(), containers, baseline, firstProject, siblingProject); err != nil {
+		t.Fatalf("last Secrets removal did not preserve the two requested workloads and the native baseline: %v", err)
+	}
+	t.Logf("two apps: last Secrets removal left exactly two running workloads and the unchanged native baseline; retained owned data volumes=%d", len(volumes))
+}
+
+func verifySharedSecretsWorkloads(kind bhruntime.ProviderKind, containers []bhruntime.RuntimeContainer, baseline map[string]bhruntime.RuntimeContainer, firstProject, siblingProject string) error {
+	if firstProject == "" || siblingProject == "" || firstProject == siblingProject {
+		return fmt.Errorf("expected two distinct workload projects")
+	}
+	if _, changed := runtimeContainerBaselineDiff(containers, baseline); len(changed) != 0 {
+		return fmt.Errorf("pre-existing runtime containers changed: %v", changed)
+	}
+	counts := map[string]int{firstProject: 0, siblingProject: 0}
+	for _, container := range containers {
+		if _, existed := baseline[container.ID]; existed {
+			continue
+		}
+		project := container.Project
+		workload := bhruntime.ProjectResource{Kind: "container", Name: project + "-api-1"}
+		if _, expected := counts[project]; !expected || !container.Running ||
+			!bhruntime.ContainerMatchesProjectResource(kind, container, project, workload) {
+			return fmt.Errorf("unexpected native container after last removal: project=%s service=%s running=%t", project, container.Service, container.Running)
+		}
+		counts[project]++
+	}
+	if counts[firstProject] != 1 || counts[siblingProject] != 1 {
+		return fmt.Errorf("expected one running workload per project, observed %v", counts)
+	}
+	return nil
+}
+
+func TestSharedSecretsRetirementPreservesBaselineAndExactWorkloads(t *testing.T) {
+	registry := bhruntime.RuntimeContainer{ID: "registry-id", Name: "baseharbor-pre-release-registry", Running: true}
+	baseline := runtimeContainerSnapshotSet([]bhruntime.RuntimeContainer{registry})
+	for _, kind := range []bhruntime.ProviderKind{bhruntime.ProviderDocker, bhruntime.ProviderPodman} {
+		t.Run(string(kind), func(t *testing.T) {
+			suffix := "-api-1"
+			if kind == bhruntime.ProviderPodman {
+				suffix = "-api"
+			}
+			first := bhruntime.RuntimeContainer{ID: "first-id", Name: "first" + suffix, Project: "first", Service: "api", Running: true}
+			sibling := bhruntime.RuntimeContainer{ID: "sibling-id", Name: "sibling" + suffix, Project: "sibling", Service: "api", Running: true}
+			stopped := sibling
+			stopped.Running = false
+			changedRegistry := registry
+			changedRegistry.Running = false
+			duplicate := first
+			duplicate.ID = "different-id"
+			extra := bhruntime.RuntimeContainer{ID: "broker-id", Name: "sibling-broker-1", Project: "sibling", Service: "broker", Running: true}
+			for _, test := range []struct {
+				name       string
+				containers []bhruntime.RuntimeContainer
+				wantError  bool
+			}{
+				{"unchanged registry and both workloads", []bhruntime.RuntimeContainer{registry, first, sibling}, false},
+				{"missing baseline", []bhruntime.RuntimeContainer{first, sibling}, true},
+				{"changed baseline", []bhruntime.RuntimeContainer{changedRegistry, first, sibling}, true},
+				{"stopped sibling", []bhruntime.RuntimeContainer{registry, first, stopped}, true},
+				{"duplicate app instead of sibling", []bhruntime.RuntimeContainer{registry, first, duplicate}, true},
+				{"leftover broker", []bhruntime.RuntimeContainer{registry, first, sibling, extra}, true},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					err := verifySharedSecretsWorkloads(kind, test.containers, baseline, "first", "sibling")
+					if (err != nil) != test.wantError {
+						t.Fatalf("inventory verification returned %v, want error %t", err, test.wantError)
+					}
+				})
+			}
+		})
+	}
 }

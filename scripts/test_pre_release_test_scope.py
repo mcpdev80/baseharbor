@@ -44,6 +44,40 @@ class ProfileSelectionTests(unittest.TestCase):
             "coreless_docker", "identity-backend", ["TestSelectiveIdentityRuntimeAddRemoveReAdd"],
         ))
 
+    def test_coreless_secrets_profiles_remain_in_application_shard(self):
+        selective = "TestSelectiveSecretsRuntimeAddRemoveReAdd"
+        shared = "TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer"
+        management_path = "cmd/baha/application_management_dependency.go"
+        compose_path = "internal/runtime/compose_resources.go"
+        for runtime in ("docker", "podman"):
+            gate = f"integration/{runtime}/coreless-lifecycle"
+            for paths, expected in (
+                ([management_path, compose_path], [selective, shared]),
+                ([management_path], [selective, shared]),
+                (["cmd/baha/core_installation.go"], [selective, shared]),
+                (["cmd/baha/target.go"], [selective, shared]),
+                (["internal/identityprovider/core.go"], [selective, shared]),
+                (["cmd/baha/app_secrets_selective_runtime_test.go"], [selective, shared]),
+                (["cmd/baha/app_secrets_shared_runtime_test.go"], [shared]),
+            ):
+                with self.subTest(runtime=runtime, paths=paths):
+                    selected = SCOPE.select_scopes({gate}, paths, True, {})
+                    secrets = [(kind, shard, test) for kind, shard, tests, _ in selected
+                               for test in tests if test in (selective, shared)]
+                    self.assertEqual(secrets, [(f"coreless_{runtime}", "application", test)
+                                               for test in expected])
+                    if paths == [management_path, compose_path]:
+                        self.assertEqual(selected, SCOPE.select_scopes({gate}, [], False, {}))
+                    else:
+                        expected_profiles = [("application", expected)]
+                        if paths == ["internal/identityprovider/core.go"]:
+                            expected_profiles.insert(0, (
+                                "identity-backend", ["TestSelectiveIdentityRuntimeAddRemoveReAdd"],
+                            ))
+                        self.assertEqual([(shard, tests) for _, shard, tests, _ in selected],
+                                         expected_profiles)
+                        self.assertIn(paths[0], selected[-1][3])
+
     def test_ha_change_selects_only_matching_provider(self):
         selected = SCOPE.select_scopes(
             {"ha/docker/observability"}, ["internal/metrics/prometheus_ha_runtime_integration_test.go"], True, HA_INPUTS,

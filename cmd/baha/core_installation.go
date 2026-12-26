@@ -2,11 +2,16 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,6 +24,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/machine"
 	platformopenbao "github.com/mcpdev80/baseharbor/internal/openbao"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
+	"github.com/mcpdev80/baseharbor/internal/stableid"
 )
 
 func selectInstallationRole(reader *bufio.Reader, out io.Writer) (coreinstallation.MachineRole, error) {
@@ -176,6 +182,11 @@ func installCore(ctx context.Context, in io.Reader, out io.Writer, opts runtimeU
 				return identityprovider.VerifyCoreIdentity(ctx, dataDir, target.Name, state.ID, state.IdentityIssuer)
 			})
 		},
+	}
+	// Explicit Core takes precedence over an application-created projection.
+	// Invalidate its origin under the Target-wide lock before any provider mutation.
+	if err := clearAppControlPlaneOrigin(root); err != nil {
+		return coreinstallation.State{}, fmt.Errorf("clear application origin for Core takeover: %w", err)
 	}
 	if err := ensureTargetDockerBinding(ctx, target); err != nil {
 		return coreinstallation.State{}, err
@@ -335,4 +346,198 @@ func withApplicationInput(ctx context.Context, in io.Reader) context.Context {
 		return context.WithValue(ctx, applicationInputKey{}, bufio.NewReader(in))
 	}
 	return ctx
+}
+
+// appControlPlaneOrigin records the acknowledged application operation that
+// created the selected native projection. The installation remains its owner.
+type appControlPlaneOrigin struct {
+	InstallationID string `json:"installation_id"`
+	TargetBinding  string `json:"target_binding"`
+	DeploymentID   string `json:"deployment_id"`
+	ConsentDigest  string `json:"consent_digest"`
+	OwnerDigest    string `json:"owner_digest"`
+	nativeAbsent   bool
+}
+
+const appControlPlaneOriginKey = "application_materialization"
+
+// recordAppControlPlaneOrigin extends the existing protected topology after
+// authenticated readiness. The caller holds the installation lifecycle lock.
+func recordAppControlPlaneOrigin(root, project string, origin appControlPlaneOrigin) error {
+	path := filepath.Join(root, "topology.json")
+	profile, err := readControlPlaneTopology(path)
+	if err != nil {
+		return err
+	}
+	if _, found := profile[appControlPlaneOriginKey]; found {
+		return errors.New("control-plane topology already has application origin")
+	}
+	origin.OwnerDigest, err = controlPlaneOriginOwnerDigest(root, project, origin)
+	if err != nil {
+		return err
+	}
+	if !origin.valid() {
+		return errors.New("invalid application control-plane origin")
+	}
+	profile[appControlPlaneOriginKey], err = json.Marshal(origin)
+	if err != nil {
+		return err
+	}
+	return writeControlPlaneTopology(path, profile)
+}
+
+// hasAppControlPlaneOrigin verifies provenance and the current protected
+// projection. Old, incomplete and damaged records convey no authority.
+func hasAppControlPlaneOrigin(root, project, installationID, targetBinding string) bool {
+	profile, err := readControlPlaneTopology(filepath.Join(root, "topology.json"))
+	if err != nil {
+		return false
+	}
+	var origin appControlPlaneOrigin
+	decoder := json.NewDecoder(bytes.NewReader(profile[appControlPlaneOriginKey]))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&origin) != nil || decoder.Decode(new(any)) != io.EOF || !origin.valid() ||
+		origin.InstallationID != installationID || origin.TargetBinding != targetBinding {
+		return false
+	}
+	digest, err := controlPlaneOriginOwnerDigest(root, project, origin)
+	return err == nil && origin.OwnerDigest == digest
+}
+
+// clearAppControlPlaneOrigin makes the Core takeover durable before provider
+// mutation. Older topology files require no write.
+func clearAppControlPlaneOrigin(root string) error {
+	path := filepath.Join(root, "topology.json")
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	profile, err := readControlPlaneTopology(path)
+	if err != nil {
+		return err
+	}
+	if _, found := profile[appControlPlaneOriginKey]; !found {
+		return nil
+	}
+	delete(profile, appControlPlaneOriginKey)
+	return writeControlPlaneTopology(path, profile)
+}
+
+func (origin appControlPlaneOrigin) valid() bool {
+	if stableid.ValidateUUIDv4("installation", origin.InstallationID) != nil ||
+		stableid.ValidateUUIDv4("deployment", origin.DeploymentID) != nil {
+		return false
+	}
+	for _, digest := range []string{origin.TargetBinding, origin.ConsentDigest, origin.OwnerDigest} {
+		raw, err := hex.DecodeString(digest)
+		if err != nil || len(raw) != sha256.Size || digest != hex.EncodeToString(raw) {
+			return false
+		}
+	}
+	return true
+}
+
+func controlPlaneOriginOwnerDigest(root, project string, origin appControlPlaneOrigin) (string, error) {
+	inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(root, project)
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.New()
+	origin.OwnerDigest = ""
+	binding, err := json.Marshal(struct {
+		Files  bhruntime.Files
+		Origin appControlPlaneOrigin
+	}{inventory.Files, origin})
+	if err != nil {
+		return "", err
+	}
+	hash.Write(binding)
+	for _, path := range []string{filepath.Join(root, "installation.json"), inventory.Files.Compose, inventory.Files.Env} {
+		data, err := readAppControlPlaneOwnerFile(path)
+		if err != nil {
+			return "", err
+		}
+		sum := sha256.Sum256(data)
+		hash.Write(sum[:])
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func readControlPlaneTopology(path string) (map[string]json.RawMessage, error) {
+	raw, err := readAppControlPlaneOwnerFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var profile map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &profile); err != nil {
+		return nil, err
+	}
+	if profile == nil {
+		return nil, errors.New("invalid control-plane topology")
+	}
+	return profile, nil
+}
+
+func writeControlPlaneTopology(path string, profile map[string]json.RawMessage) error {
+	data, err := json.Marshal(profile)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	file, err := os.CreateTemp(dir, ".topology-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(append(data, '\n'))
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(file.Name(), path); err != nil {
+		return err
+	}
+	directory, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
+}
+
+// The canonical runtime inventory validates its Compose and ENV files before
+// the receipt is checked. Pin only exact protected file reads in its digest.
+func readAppControlPlaneOwnerFile(path string) ([]byte, error) {
+	for parent := filepath.Dir(path); parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
+		info, err := os.Lstat(parent)
+		if err != nil || !info.IsDir() {
+			return nil, errors.New("application control-plane origin requires a canonical owner directory")
+		}
+	}
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() || !bhruntime.ProtectedStateOwner(path, before) || before.Size() > 8<<20 {
+		return nil, errors.New("application control-plane origin requires a protected owner file")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(before, opened) {
+		return nil, errors.New("application control-plane owner changed during inspection")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, (8<<20)+1))
+	after, statErr := os.Lstat(path)
+	if err != nil || statErr != nil || len(data) > 8<<20 || !os.SameFile(before, after) ||
+		!after.Mode().IsRegular() || !bhruntime.ProtectedStateOwner(path, after) {
+		return nil, errors.New("application control-plane owner could not be verified")
+	}
+	return data, nil
 }

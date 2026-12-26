@@ -30,7 +30,9 @@ CHECKS = {
         ['./cmd/baha', '-run', '^TestSelectiveHTTPSRuntimeAddRemoveReAdd$', '-timeout', '15m'],
         ['./cmd/baha', '-run', '^TestManagedRegisteredOTLPNativeConsumerHandoff$', '-timeout', '15m'],
         ['./internal/runtime', '-run', '^TestRenovateVolumeRecoveryRuntimeAcceptance$', '-timeout', '15m'],
-        ['./cmd/baha', '-run', '^TestApplicationCapabilityLifecycleExistingCore$', '-timeout', '25m']],
+        ['./cmd/baha', '-run', '^TestApplicationCapabilityLifecycleExistingCore$', '-timeout', '25m'],
+        ['./cmd/baha', '-run', '^TestSelectiveSecretsRuntimeAddRemoveReAdd$', '-timeout', '25m'],
+        ['./cmd/baha', '-run', '^TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer$', '-timeout', '25m']],
     'integration/podman/coreless-lifecycle': [
         ['./cmd/baha', '-run', '^TestCorelessFreshWorkloadRuntimeLifecycle$', '-timeout', '15m'],
         ['./cmd/baha', '-run', '^TestCorelessLocalProdRuntimeLifecycle$', '-timeout', '15m'],
@@ -40,7 +42,9 @@ CHECKS = {
         ['./cmd/baha', '-run', '^TestSelectiveHTTPSRuntimeAddRemoveReAdd$', '-timeout', '15m'],
         ['./cmd/baha', '-run', '^TestManagedRegisteredOTLPNativeConsumerHandoff$', '-timeout', '15m'],
         ['./internal/runtime', '-run', '^TestRenovateVolumeRecoveryRuntimeAcceptance$', '-timeout', '15m'],
-        ['./cmd/baha', '-run', '^TestApplicationCapabilityLifecycleExistingCore$', '-timeout', '25m']],
+        ['./cmd/baha', '-run', '^TestApplicationCapabilityLifecycleExistingCore$', '-timeout', '25m'],
+        ['./cmd/baha', '-run', '^TestSelectiveSecretsRuntimeAddRemoveReAdd$', '-timeout', '25m'],
+        ['./cmd/baha', '-run', '^TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer$', '-timeout', '25m']],
     'integration/static/public-contracts': [
         ['./contracts/...', './internal/machine', './internal/machinereadmodels'],
         ['./cmd/baha', '-run', '^TestExternalProviderRemoval'],
@@ -75,6 +79,8 @@ CORELESS_SHARD_TESTS = {
         'TestSelectiveHTTPSRuntimeAddRemoveReAdd',
         'TestManagedRegisteredOTLPNativeConsumerHandoff',
         'TestEnvironmentDestroyNativeLifecycle',
+        'TestSelectiveSecretsRuntimeAddRemoveReAdd',
+        'TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer',
     ),
     'core-capability': (
         'TestApplicationCapabilityLifecycleExistingCore',

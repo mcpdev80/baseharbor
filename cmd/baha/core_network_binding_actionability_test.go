@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
@@ -167,7 +168,7 @@ func Test0428207CoreNetworkBindingGuardActivationPathReturnsGuardedError(t *test
 // point. A fake Docker CLI reports an already-existing native Core network but
 // no protected owner inventory. The preflight must stop before Compose config
 // or up can run.
-func Test0428207CoreActivationFailsBeforeComposeWhenOwnerInventoryMissing(t *testing.T) {
+func Test0428207CoreActivationChecksNativeNetworkOwner(t *testing.T) {
 	stateDir := t.TempDir()
 	t.Setenv("BASEHARBOR_STATE_DIR", stateDir)
 	target := configureTestTarget(t)
@@ -203,22 +204,60 @@ esac
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	// Keep the shared-backend owner absent, matching the reported new-install
-	// App Edit case. Runtime state has also never been materialized.
-	if _, err := os.Stat(filepath.Join(dataRoot, "providers", "shared-backends", "core")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("0428-207 fixture unexpectedly has shared backend owner: %v", err)
-	}
+	ctx := withTargetOverride(t.Context(), target.Name)
+	ports := bhruntime.Ports{Postgres: 15432, OpenBao: 18200}
+	t.Run("missing owner fails before Compose", func(t *testing.T) {
+		// Keep the shared-backend owner absent, matching the reported new-install
+		// App Edit case. Runtime state has also never been materialized.
+		if _, err := os.Stat(filepath.Join(dataRoot, "providers", "shared-backends", "core")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("0428-207 fixture unexpectedly has shared backend owner: %v", err)
+		}
 
-	_, _, err = startControlPlaneRuntime(withTargetOverride(context.Background(), target.Name), io.Discard, bhruntime.Ports{Postgres: 15432, OpenBao: 18200}, false)
-	if err == nil || !strings.Contains(err.Error(), "runtime inventory is missing") || !strings.Contains(err.Error(), "shared backend owner") {
-		calls, _ := os.ReadFile(callLog)
-		t.Fatalf("0428-207 Core activation must fail with actionable missing-owner refusal, got %v; Docker calls: %s", err, calls)
-	}
-	calls, readErr := os.ReadFile(callLog)
-	if readErr != nil {
-		t.Fatal(readErr)
-	}
-	if strings.Contains(string(calls), "compose config") || strings.Contains(string(calls), "compose up") {
-		t.Fatalf("0428-207 activation reached Compose after owner verification failed:\n%s", calls)
-	}
+		_, _, err := startControlPlaneRuntime(ctx, io.Discard, ports, false)
+		if err == nil || !strings.Contains(err.Error(), "runtime inventory is missing") || !strings.Contains(err.Error(), "shared backend owner") {
+			calls, _ := os.ReadFile(callLog)
+			t.Fatalf("0428-207 Core activation must fail with actionable missing-owner refusal, got %v; Docker calls: %s", err, calls)
+		}
+		calls, readErr := os.ReadFile(callLog)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if strings.Contains(string(calls), "compose config") || strings.Contains(string(calls), "compose up") {
+			t.Fatalf("0428-207 activation reached Compose after owner verification failed:\n%s", calls)
+		}
+	})
+	t.Run("app creation retains the authorized shared network", func(t *testing.T) {
+		shared := application.SharedBackendFilesAt(dataRoot, target.Name, "core")
+		if err := os.MkdirAll(shared.Dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		compose := "services: {}\nvolumes:\nnetworks:\n  shared-backend:\n    name: " + network + "\n"
+		for path, content := range map[string]string{
+			shared.State:   `{"version":3,"environment":"core","applications":{}}`,
+			shared.Env:     "",
+			shared.Compose: compose,
+		} {
+			if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		origin := &appControlPlaneOrigin{TargetBinding: appControlPlaneTargetBinding(target)}
+		appCtx := context.WithValue(ctx, appControlPlaneCreationKey{}, origin)
+		_, files, err := ensureTargetRuntimeFiles(appCtx, ports, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inventory, err := bhruntime.ExistingControlPlaneRuntimeInventory(filepath.Dir(files.Compose), files.Project)
+		if err != nil || !files.DefaultNetworkExternal || !inventory.Files.DefaultNetworkExternal {
+			t.Fatalf("canonical Core projection did not retain the external network: %v", err)
+		}
+		if origin.nativeAbsent {
+			t.Fatal("existing shared network was recorded as fresh app-only native absence")
+		}
+		after, err := os.ReadFile(shared.Compose)
+		if err != nil || string(after) != compose {
+			t.Fatalf("shared network owner changed: %v", err)
+		}
+	})
 }
