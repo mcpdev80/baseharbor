@@ -19,7 +19,7 @@ import (
 const (
 	ProviderProject = "baseharbor-metrics"
 	ProviderService = "prometheus"
-	ProviderImage   = "docker.io/prom/prometheus:v3.16.0"
+	ProviderImage   = "docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c"
 
 	providerReconcileTimeout = 60 * time.Second
 )

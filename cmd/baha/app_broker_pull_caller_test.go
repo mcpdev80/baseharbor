@@ -47,7 +47,7 @@ func (e *callerResolveRecordsExec) fn(_ context.Context, name string, args ...st
 	return callerDiscriminatorDigest, nil
 }
 
-const callerDiscriminatorImage = "ghcr.io/mcpdev80/baseharbor-runtime:edge"
+const callerDiscriminatorImage = "ghcr.io/mcpdev80/baseharbor-runtime:edge@sha256:8d27f80cfe8d44aea3efd796f8de53c60de776314be5d9634c87bbc24281ad69"
 
 const callerDiscriminatorDigest = "ghcr.io/mcpdev80/baseharbor-runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 

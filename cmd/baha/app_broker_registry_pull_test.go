@@ -44,7 +44,7 @@ func (e *resolveRegistrySourceExec) fn(_ context.Context, name string, args ...s
 // pulls the raw mutable tag makes this assertion fail (RED). Re-installing the
 // mutation-free path pulls the digest identity (GREEN) again.
 func TestPullResolvedRuntimeImagePinsImmutableDigest(t *testing.T) {
-	const edgeImage = "ghcr.io/mcpdev80/baseharbor-runtime:edge"
+	const edgeImage = "ghcr.io/mcpdev80/baseharbor-runtime:edge@sha256:8d27f80cfe8d44aea3efd796f8de53c60de776314be5d9634c87bbc24281ad69"
 	digest := "sha256:" + strings.Repeat("a", 64)
 	want := "ghcr.io/mcpdev80/baseharbor-runtime@" + digest
 

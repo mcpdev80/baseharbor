@@ -27,10 +27,10 @@ const (
 	MongoDBUIUserEnv      = "BASEHARBOR_MONGODB_UI_USER"
 	MongoDBUIPasswordEnv  = "BASEHARBOR_MONGODB_UI_PASSWORD"
 
-	PostgresUIImage = "docker.io/dpage/pgadmin4:9.18"
+	PostgresUIImage = "docker.io/dpage/pgadmin4:9.20@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077"
 	CacheUIImage    = "ghcr.io/joeferner/redis-commander:0.9.1"
-	MongoDBUIImage  = "docker.io/huggingface/mongoku:2.11.3"
-	UIProxyImage    = "docker.io/library/caddy:2.11.4-alpine"
+	MongoDBUIImage  = "docker.io/huggingface/mongoku:2.11.5@sha256:6ff83f0de8e82924eb3e4dd2d259ddcbce6b6700fdbf97e6e6ad5d60ca0bf053"
+	UIProxyImage    = "docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
 )
 
 func rabbitmqUIHostPortKey(instance string) string {
