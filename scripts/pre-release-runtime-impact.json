@@ -186,6 +186,13 @@
       ]
     },
     {
+      "paths": ["internal/application/runtime_environment.go"],
+      "gates": [
+        "atomic/docker/rabbitmq-runtime", "atomic/podman/rabbitmq-runtime",
+        "ha/docker/data", "ha/podman/data"
+      ]
+    },
+    {
       "paths": ["cmd/baha/openbao_operations.go"],
       "gates": [
         "integration/docker/core-bootstrap", "integration/podman/core-bootstrap",
