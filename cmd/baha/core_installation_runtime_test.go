@@ -477,7 +477,7 @@ func runManagedProviderOnlyReadinessRegression(t *testing.T, ctx context.Context
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
 	var output runtimeAcceptanceOutput
-	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(preparedCoreBootstrapFixtureConsent(t, ctx), []string{"app", "up"}, &output, &output); err != nil {
 		t.Fatalf("provider-only apply: %v\n%s", err, output.String())
 	}
 	resolved, err := resolveApplication(ctx, application.DefaultStore(), nil, "readiness regression")
@@ -551,7 +551,7 @@ func runManagedReadinessAndBackupRegression(t *testing.T, ctx context.Context) {
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
 	var output runtimeAcceptanceOutput
-	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(preparedCoreBootstrapFixtureConsent(t, ctx), []string{"app", "up"}, &output, &output); err != nil {
 		runtime, runtimeErr := detectRuntimeForTarget(ctx, mustEffectiveTestTarget(t, ctx))
 		if runtimeErr == nil {
 			containers, _ := runtime.ListRuntimeContainers(ctx)
@@ -654,7 +654,7 @@ func runGeneratedSecretDeliveryRegression(t *testing.T, ctx context.Context) {
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
 	var output runtimeAcceptanceOutput
-	err = runWithIOAsTestOperator(generatedCoreBootstrapFixtureConsent(t, ctx), []string{"platform", "local", "up", "--yes"}, &output, &output)
+	err = runWithIOAsTestOperator(preparedCoreBootstrapFixtureConsent(t, ctx), []string{"platform", "local", "up", "--yes"}, &output, &output)
 	var missing *machine.Error
 	if !errors.As(err, &missing) || missing.Code != machine.ErrorRequiredSecretMissing {
 		t.Fatalf("non-TTY first up must fail closed for missing secret: %v\n%s", err, output.String())
@@ -759,9 +759,23 @@ func TestGeneratedBootstrapConsentRetainsCurrentIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
+	verifyPreparedBootstrapFixtureConsent(t)
+}
+
+func TestProviderOnlyBootstrapConsentRetainsCurrentIntent(t *testing.T) {
+	configureTestTarget(t)
+	t.Setenv(application.ProviderScopeEnv(capability.ProviderPostgreSQL), string(capability.ScopeShared))
+	t.Chdir(t.TempDir())
+	manifest := application.New("provider-only-readiness", "dev", true, false, false)
+	mustWriteInitializedAuthoredManifest(t, application.RepositoryManifestName, manifest)
+	verifyPreparedBootstrapFixtureConsent(t)
+}
+
+func verifyPreparedBootstrapFixtureConsent(t *testing.T) {
+	t.Helper()
 	ctx := machineNoninteractiveContext(testOperatorContext(t.Context()))
 	beforeInitialization := coreBootstrapFixtureConsent(t, ctx)
-	consent := generatedCoreBootstrapFixtureConsent(t, ctx)
+	consent := preparedCoreBootstrapFixtureConsent(t, ctx)
 	resolved, err := resolveApplication(ctx, application.Store{}, nil, "apply")
 	if err != nil {
 		t.Fatal(err)
@@ -776,10 +790,10 @@ func TestGeneratedBootstrapConsentRetainsCurrentIntent(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := revalidateApplicationProviderIntent(ctx, resolved); err != nil {
-			t.Fatalf("unchanged generated intent: %v", err)
+			t.Fatalf("unchanged prepared intent: %v", err)
 		}
 		if err := authorizeApplicationProviderChanges(consent, resolved, nil, &bytes.Buffer{}); err != nil {
-			t.Fatalf("unchanged generated consent: %v", err)
+			t.Fatalf("unchanged prepared consent: %v", err)
 		}
 	}
 }
@@ -787,7 +801,7 @@ func TestGeneratedBootstrapConsentRetainsCurrentIntent(t *testing.T) {
 // Ordinary up resolves deployment inputs before entering application apply.
 // A fixture must acknowledge the resulting owner/input state, not the proposal
 // that existed before this normal preparation. It never retries stale consent.
-func generatedCoreBootstrapFixtureConsent(t *testing.T, ctx context.Context) context.Context {
+func preparedCoreBootstrapFixtureConsent(t *testing.T, ctx context.Context) context.Context {
 	t.Helper()
 	if err := ensureRepositoryDeploymentInputsForUp(ctx, strings.NewReader(""), &bytes.Buffer{}, runtimeUpOptions{Yes: true}); err != nil {
 		t.Fatal(err)
