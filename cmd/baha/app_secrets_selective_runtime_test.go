@@ -318,7 +318,7 @@ func runSelectiveSecretsRuntimeLifecycle(t *testing.T, shared bool) {
 		}
 		if sibling != nil && phase == 1 {
 			sibling.verifySecret(t, ctx, provider, root)
-			sibling.removeLastConsumer(t, ctx, provider, root, volumes, originalEnv)
+			sibling.removeLastConsumer(t, ctx, provider, root, volumes, originalEnv, appFiles.Project, baselineSnapshot)
 		}
 		t.Logf("runtime=%s Secrets phase=%d need=%t actual provider=%d broker=%d total=%d retained owned data volumes=%d; stable system ID and verified deployment", provider.Kind(), phase, enabled, providerCount, brokerCount, len(containers), len(volumes))
 	}
