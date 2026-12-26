@@ -332,6 +332,13 @@
       ]
     },
     {
+      "path": "internal/application/runtime_environment.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
       "path": "internal/objectstorage/credential_rotation.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",

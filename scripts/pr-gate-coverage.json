@@ -4908,6 +4908,16 @@
       "runtime_specific": true
     },
     {
+      "id": "source.internal_application_runtime_environment_go",
+      "path": "internal/application/runtime_environment.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "gate.rabbitmq-runtime"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal_objectstorage_credential_rotation_go",
       "path": "internal/objectstorage/credential_rotation.go",
       "surfaces": [
@@ -6384,6 +6394,7 @@
       ],
       "source_components": [
         "source.internal_application_workload_security_go",
+        "source.internal_application_runtime_environment_go",
         "source.internal_objectstorage_credential_rotation_go",
         "source.cmd_baha_app_secret_go",
         "source.cmd_baha_app_secret_tls_go",
@@ -6473,6 +6484,7 @@
       ],
       "source_components": [
         "source.internal_application_workload_security_go",
+        "source.internal_application_runtime_environment_go",
         "source.internal_objectstorage_credential_rotation_go",
         "source.cmd_baha_app_secret_go",
         "source.cmd_baha_app_secret_tls_go",
