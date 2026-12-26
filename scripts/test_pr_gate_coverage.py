@@ -2059,5 +2059,49 @@ class TrustedNativeFamilyTests(unittest.TestCase):
                              ["internal/serviceaccess/http_gateway.go"], merged))
 
 
+    def test_compose_resource_inventory_family_exact_and_future_splits(self):
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        requirements = json.loads((ROOT / "release-requirements.json").read_text())
+        paths = ["internal/runtime/compose_resources.go", "internal/runtime/compose_resources_inventory.go",
+                 "internal/runtime/compose_resources_networks_linux.go"]
+        gates = sorted(f"atomic/{engine}/{gate}" for engine in ("docker", "podman")
+                       for gate in ("lifecycle", "connectivity", "data-capabilities"))
+        native = ["native/docker/data-capabilities", "native/podman/data-capabilities"]
+        inherited, admitted = coverage_module.inherit_native_source_families(paths, trusted)
+        self.assertEqual(set(paths), admitted)
+        for path in paths:
+            self.assertEqual((gates, []), coverage_module.resolve_covered_gates([path], inherited))
+            self.assertEqual(native, coverage_module.resolve_native_checks([path], inherited))
+        rejected = ["internal/runtime/compose_resources_test.go", "internal/runtime/compose_resources_inventory_native_test.go",
+                    "internal/runtime/compose_resources_backup.go", "internal/runtime/compose_resources_inventory_bypass.go",
+                    "internal/runtime/compose_resources.go.bak", "internal/runtime/compose_files.go"]
+        self.assertTrue(all(not coverage_module.trusted_native_family(path) for path in rejected))
+        self.assertEqual(set(), coverage_module.inherit_native_source_families(rejected, trusted)[1])
+        candidate = {"schema": trusted["schema"], "release": trusted["release"],
+                     "components": [{"id": "candidate.compose.inventory", "path": paths[1],
+                                     "surfaces": ["source.gate.atomic.docker.data.capabilities"], "runtime_specific": False}],
+                     "native_checks": []}
+        merged = coverage_module.additive_candidate_coverage(inherited, candidate, [], requirements, paths)
+        self.assertEqual((gates, []), coverage_module.resolve_covered_gates(paths, merged))
+        self.assertEqual(native, coverage_module.resolve_native_checks(paths, merged))
+        with self.assertRaisesRegex(ValueError, "approved minimum has no newly registered production mapping"):
+            coverage_module.additive_candidate_coverage(inherited, candidate, [], requirements, paths,
+                approved_native_additions={paths[1]: ["source.gate.atomic.docker.data.capabilities"]})
+
+    def test_compose_resource_inventory_family_protected_connectivity_drift(self):
+        trusted = json.loads((ROOT / "pr-gate-coverage.json").read_text())
+        path = "internal/runtime/compose_resources_inventory.go"
+        for change in ("missing", "duplicate", "surface", "runtime", "scope"):
+            broken = copy.deepcopy(trusted)
+            row = next(r for r in broken["gates"] if r["id"] == "atomic/podman/connectivity")
+            if change == "missing": broken["gates"].remove(row)
+            elif change == "duplicate": broken["gates"].append(dict(row))
+            elif change == "surface": row["covers"].remove("source.gate.atomic.podman.connectivity")
+            elif change == "runtime": row["runtime"] = "docker"
+            elif change == "scope": row["selection_scope"] = "release-only"
+            with self.assertRaises(ValueError):
+                coverage_module.inherit_native_source_families([path], broken)
+
+
 if __name__ == "__main__":
     unittest.main()
