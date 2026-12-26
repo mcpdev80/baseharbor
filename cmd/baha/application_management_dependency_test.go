@@ -15,6 +15,7 @@ import (
 	"github.com/mcpdev80/baseharbor/internal/capability"
 	"github.com/mcpdev80/baseharbor/internal/coreinstallation"
 	"github.com/mcpdev80/baseharbor/internal/identityprovider"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
@@ -592,5 +593,117 @@ func TestAppControlPlaneOriginRequiresFreshNativeProjection(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCorelessSecretsWorkloadStopPreservesSharedPhysicalOpenBao(t *testing.T) {
+	resolved := readyOwnedInstallationWithoutCoreIdentityFixture(t, "", false)
+	root, err := targetRuntimeStateRoot(resolved.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := coreinstallation.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := appControlPlaneOrigin{
+		InstallationID: owner.ID, TargetBinding: appControlPlaneTargetBinding(resolved.Target),
+		DeploymentID: application.MustNewApplicationID(), ConsentDigest: strings.Repeat("a", 64),
+	}
+	if err := recordAppControlPlaneOrigin(root, targetRuntimeProjectName(resolved.Target), origin); err != nil {
+		t.Fatal(err)
+	}
+	active := application.WithWorkloadComponents(application.New("active-secrets-sibling", "dev", false, false, true), "api")
+	deploymentRecord := registerTestDeployment(t, resolved.Target, active, t.TempDir(), "baseharbor.yaml")
+	if err := application.ReconcileReferenceProviderRegistryAt(resolved.TargetStateRoot, active); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := (capability.RegistryStore{Path: filepath.Join(resolved.TargetStateRoot, "provider-registry.json")}).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := application.RuntimeDependencyRoots(active, registry)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("load active sibling OpenBao binding: %v %v", ids, err)
+	}
+	storage := application.RuntimeStorageDependencyID(resolved.Target.Name)
+	physical := managementSecretsDependency(resolved.Target.Name).ID
+	broker := application.RuntimeBrokerDependency(resolved.Target.Name, active).ID
+	running := int64(1)
+	fact := application.ProviderFact{
+		Target: resolved.Target.Name, State: application.ProviderRunning,
+		Core:        application.CoreRequired,
+		Containers:  application.Quantity{Value: &running, Classification: "measured", Source: "canonical native owner fixture"},
+		MemoryBytes: application.Quantity{Classification: "unknown"},
+	}
+	observed := map[string]application.ProviderFact{}
+	for id, deps := range map[string][]string{
+		ids[0]: {storage}, storage: {}, physical: {storage}, broker: ids,
+	} {
+		entry := fact
+		entry.Dependencies = deps
+		entry.Ancillary = id != ids[0]
+		if entry.Ancillary {
+			entry.OwnerReference = root
+		}
+		observed[id] = entry
+	}
+
+	// Select the plain application, while the other persisted deployment
+	// still actually consumes the target's OpenBao and its SQL dependency.
+	resolved.Manifest = applicationRuntimeRetirementIntent(resolved.Manifest)
+	snapshot, preferences, err := applicationLifecycleSnapshot(resolved, observed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := resolveApplicationProviderPlanFromSnapshot(resolved, snapshot, preferences)
+	if err != nil || !plan.Complete || snapshot.ProtectCoreForConnection {
+		t.Fatalf("expected complete app-only retirement plan: %+v %v", plan, err)
+	}
+	if err := verifyApplicationRuntimeRetirement(resolved, plan, observed); err != nil {
+		var failure *machine.Error
+		if errors.As(err, &failure) {
+			t.Fatalf("verified sibling provider reuse failed for %s (%s)", failure.Resource, failure.CauseCode)
+		}
+		t.Fatal(err)
+	}
+	for _, id := range []string{physical, ids[0], storage, broker} {
+		if !slices.ContainsFunc(plan.Changes, func(change application.ProviderChange) bool {
+			return change.InstanceID == id && change.Action == "reuse" && len(change.Consumers) == 1
+		}) {
+			t.Fatalf("active sibling did not retain %s: %+v", id, plan.Changes)
+		}
+	}
+	aliasCount := snapshot.Facts[ids[0]].Containers.Value
+	physicalCount := snapshot.Facts[physical].Containers.Value
+	if aliasCount == nil || *aliasCount != 0 || physicalCount == nil || *physicalCount != running {
+		t.Fatal("OpenBao logical offer double-counted the physical runtime")
+	}
+
+	// Selecting the final consumer must still plan the physical retirement.
+	resolved.Manifest = applicationRuntimeRetirementIntent(active)
+	resolved.DeploymentIdentity = deploymentRecord.Identity
+	snapshot, preferences, err = applicationLifecycleSnapshot(resolved, observed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := resolveApplicationProviderPlanFromSnapshot(resolved, snapshot, preferences)
+	if err != nil || !last.Complete {
+		t.Fatalf("expected complete last-consumer retirement: %+v %v", last, err)
+	}
+	zero := int64(0)
+	for _, id := range []string{physical, ids[0], storage, broker} {
+		if !slices.ContainsFunc(last.Changes, func(change application.ProviderChange) bool {
+			return change.InstanceID == id && change.Action == "stop" && len(change.Consumers) == 0
+		}) {
+			t.Fatalf("last consumer did not release %s: %+v", id, last.Changes)
+		}
+		fact := observed[id]
+		fact.State = application.ProviderStoppedOwned
+		fact.Containers.Value = &zero
+		observed[id] = fact
+	}
+	if err := verifyApplicationRuntimeRetirement(resolved, last, observed); err != nil {
+		t.Fatalf("verify measured retirement of the last consumer: %v", err)
 	}
 }

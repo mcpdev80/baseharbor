@@ -101,8 +101,30 @@ func appendManagementProviderDependencies(ctx context.Context, resolved resolved
 		snapshot.Ancillary = append(snapshot.Ancillary, item.instance)
 		snapshot.Facts[item.instance.ID] = fact
 	}
+	// A registered application OpenBao offer and the management projection
+	// use the same owned native module. Follow that physical dependency
+	// even without a Core connection so an active app protects both names.
+	physical := managementSecretsDependency(resolved.Target.Name).ID
+	for _, instance := range snapshot.Registry.Instances {
+		if !isCanonicalOwnedControlPlaneSecrets(instance) {
+			continue
+		}
+		fact := snapshot.Facts[instance.ID]
+		fact.Dependencies = []string{physical}
+		if fact.Containers.Classification == "measured" && fact.Containers.Value != nil {
+			zero := int64(0)
+			fact.Containers = application.Quantity{Value: &zero, Classification: "measured", Source: "physical container count belongs to the canonical OpenBao dependency"}
+		}
+		snapshot.Facts[instance.ID] = fact
+	}
 	snapshot.ProtectCoreForConnection = connected
 	return managementProviderDependencyRoots(resolved, *snapshot)
+}
+
+func isCanonicalOwnedControlPlaneSecrets(instance capability.ProviderInstance) bool {
+	return instance.Provider.Kind == capability.ProviderOpenBao &&
+		instance.Scope == capability.ScopeShared && instance.Ownership == capability.OwnershipBaseHarbor &&
+		instance.SharingBoundary == "" && instance.Reference == ""
 }
 
 func appControlPlaneOriginEligible(resolved resolvedApplication) bool {
@@ -142,7 +164,7 @@ func managementProviderDependencyRoots(resolved resolvedApplication, snapshot ap
 		if instance.Ownership != capability.OwnershipBaseHarbor || instance.Scope != capability.ScopeShared {
 			continue
 		}
-		if instance.Provider.Kind == capability.ProviderKeycloak || instance.Provider.Kind == capability.ProviderOpenBao && instance.SharingBoundary == "" && instance.Reference == "" {
+		if instance.Provider.Kind == capability.ProviderKeycloak || isCanonicalOwnedControlPlaneSecrets(instance) {
 			roots = append(roots, instance.ID)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/applicationsecret"
+	"github.com/mcpdev80/baseharbor/internal/machine"
 	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/runtimebroker"
 )
@@ -94,7 +96,12 @@ func createSharedSecretsRuntimeApplication(t *testing.T, ctx context.Context, pr
 				}
 			}
 			if err := destroySelectiveApplicationWithConsent(cleanup); err != nil {
-				t.Errorf("isolated sibling workload cleanup: %v", err)
+				var failure *machine.Error
+				if errors.As(err, &failure) {
+					t.Errorf("isolated sibling workload cleanup: %v (cause=%s resource=%s)", err, failure.CauseCode, failure.Resource)
+				} else {
+					t.Errorf("isolated sibling workload cleanup: %v", err)
+				}
 			}
 		})
 	})
