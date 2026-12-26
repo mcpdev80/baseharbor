@@ -51,6 +51,10 @@ jobs:
       integration_count: ${{ steps.runtime_reuse.outputs.integration_count }}
       console_ref: ${{ steps.release.outputs.console_ref }}
       changed_paths: ${{ steps.selection.outputs.changed_paths }}
+      platform_checks: ${{ steps.selection.outputs.platform_checks }}
+      native_checks: ${{ steps.selection.outputs.native_checks }}
+      release_native_matrix: ${{ steps.release_native.outputs.matrix }}
+      lifecycle_service_stop: ${{ steps.release_native.outputs.lifecycle_service_stop }}
       base_sha: ${{ steps.selection.outputs.base_sha }}
       format_required: ${{ steps.runtime_reuse.outputs.format_required }}
       tests_required: ${{ steps.runtime_reuse.outputs.tests_required }}
@@ -297,6 +301,52 @@ jobs:
           --only-gates "$ONLY_GATES" --changed-paths "$CHANGED_PATHS" \
           --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
           --ha-docker "$HA_DOCKER" --ha-podman "$HA_PODMAN" --output "$GITHUB_OUTPUT"
+    - name: Route selected v0.4.29 native obligations
+      id: release_native
+      if: ${{ inputs.qualify == true && steps.release.outputs.tag == 'v0.4.29' }}
+      shell: bash
+      env:
+        OBLIGATIONS: ${{ steps.selection.outputs.native_checks }}
+        CHANGED_PATHS: ${{ steps.selection.outputs.changed_paths }}
+        CORELESS_DOCKER: ${{ steps.profile_plan.outputs.coreless_docker }}
+        CORELESS_PODMAN: ${{ steps.profile_plan.outputs.coreless_podman }}
+      run: |
+        set -euo pipefail
+        python3 - <<'PY'
+        import json, os
+
+        selected = set(json.loads(os.environ['OBLIGATIONS']))
+        paths = set(json.loads(os.environ['CHANGED_PATHS']))
+        core_capability = {
+            'TestApplicationCapabilityLifecycleExistingCore',
+            'TestApplicationCapabilityLifecycleFootprintShowDigestConsent',
+        }
+        service_stop = bool(paths & {'internal/runtime/service_stop.go', 'internal/runtime/service_stop_test.go'})
+        matrix = []
+        for runtime in ('docker', 'podman'):
+            prefix = f'native/{runtime}/'
+            coreless = json.loads(os.environ[f'CORELESS_{runtime.upper()}'])
+            tests = {name for row in coreless for name in row['tests'].split(',')}
+            onboarding = [prefix + gate for gate in ('onboarding', 'workstation-onboarding', 'guided')
+                          if prefix + gate in selected]
+            if onboarding:
+                matrix.append({'runtime': runtime, 'id': onboarding[0], 'covers': ','.join(onboarding),
+                               'core_capability_tests_also_selected': 'false'})
+            gates = ['data-capabilities', 'installation-destroy', 'runtime-smoke']
+            if 'TestEnvironmentDestroyNativeLifecycle' not in tests:
+                gates.append('environment-destroy')
+            if runtime == 'podman' and not service_stop:
+                gates.append('service-stop')
+            for gate in gates:
+                key = prefix + gate
+                if key in selected:
+                    use_coreless = gate == 'data-capabilities' and core_capability <= tests
+                    matrix.append({'runtime': runtime, 'id': key, 'covers': key,
+                                   'core_capability_tests_also_selected': str(use_coreless).lower()})
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+            print('matrix=' + json.dumps(matrix, separators=(',', ':')), file=out)
+            print('lifecycle_service_stop=' + str(service_stop).lower(), file=out)
+        PY
     - name: Record qualification source binding
       id: qualification_binding
       env:
@@ -369,6 +419,12 @@ jobs:
       with:
         go-version-file: go.mod
         cache: false
+    - name: Install interactive shells for the shell-wrapper path
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y zsh fish
     - name: Test affected packages with isolated PostgreSQL
       env:
         CHANGED_PATHS: ${{ needs.source_prepare.outputs.changed_paths }}
@@ -586,6 +642,10 @@ jobs:
       console_ref: ${{ needs.source_prepare.outputs.console_ref }}
       develop_sha: ${{ needs.source_prepare.outputs.develop_sha }}
       qualification_base_sha: ${{ needs.source_prepare.outputs.base_sha }}
+      platform_checks: ${{ needs.source_prepare.outputs.platform_checks }}
+      native_checks: ${{ needs.source_prepare.outputs.native_checks }}
+      release_native_matrix: ${{ needs.source_prepare.outputs.release_native_matrix }}
+      lifecycle_service_stop: ${{ needs.source_prepare.outputs.lifecycle_service_stop }}
       format_required: ${{ needs.source_prepare.outputs.format_required }}
       tests_required: ${{ needs.source_prepare.outputs.tests_required }}
       docs_execute: ${{ needs.source_prepare.outputs.docs_execute }}
@@ -614,6 +674,7 @@ jobs:
     needs: source
     outputs:
       archive_sha256: ${{ steps.oci.outputs.archive_sha256 }}
+      index_digest: ${{ steps.oci.outputs.index_digest }}
     if: ${{ always() && !cancelled() && needs.source.result == 'success' && (inputs.qualify == true || needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count
       != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0') }}
     runs-on: ubuntu-latest
@@ -664,8 +725,8 @@ jobs:
         context: .
         file: deploy/control-plane/Dockerfile
         platforms: linux/amd64,linux/arm64
-        outputs: type=oci,dest=${{ runner.temp }}/release-runtime.oci.tar
-        provenance: false
+        outputs: type=oci,name=ghcr.io/${{ github.repository }}-runtime:${{ steps.metadata.outputs.version }},dest=${{ runner.temp }}/release-runtime.oci.tar
+        provenance: mode=max
         build-args: |
           VERSION=${{ steps.metadata.outputs.version }}
           COMMIT=${{ needs.source.outputs.candidate_sha }}
@@ -687,15 +748,17 @@ jobs:
         stage="$RUNNER_TEMP/release-runtime-oci"
         rm -rf "$stage"
         mkdir -p "$stage"
+        archive_sha256="$(sha256sum "$archive" | cut -d' ' -f1)"
+        provenance="$(python3 scripts/verify-release-buildkit-provenance.py "$archive" "$CANDIDATE_SHA")"
+        index_digest="$(jq -er .index_digest <<< "$provenance")"
+        [[ "$archive_sha256" =~ ^[0-9a-f]{64}$ && "$index_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
         tar -xf "$archive" -C "$stage"
-        index="$(sha256sum "$archive" | cut -d' ' -f1)"
-        [[ "$index" =~ ^[0-9a-f]{64}$ ]]
-        # The OCI layout index must resolve exactly linux/amd64 and linux/arm64.
-        platforms="$(jq -r '[.manifests[].platform | select(.os == "linux") |
-                             .architecture] | sort | join(",")' "$stage/index.json")"
-        test "$platforms" = "amd64,arm64" || {
-          echo "Release archive must resolve exactly linux/amd64 and linux/arm64, got: $platforms" >&2
-          exit 1; }
+        if [[ -f "$stage/blobs/sha256/${index_digest#sha256:}" ]]; then
+          cp "$stage/blobs/sha256/${index_digest#sha256:}" "$RUNNER_TEMP/qualified-oci-index.json"
+        else
+          cp "$stage/index.json" "$RUNNER_TEMP/qualified-oci-index.json"
+        fi
+        test "sha256:$(sha256sum "$RUNNER_TEMP/qualified-oci-index.json" | cut -d' ' -f1)" = "$index_digest"
         # Each platform manifest digest must resolve inside the archive and its
         # config must carry the candidate-bound OCI labels; the embedded baha
         # binary must report the same candidate commit. Fail closed on a
@@ -752,9 +815,8 @@ jobs:
           test "$found" = 1 || {
             echo "No layer for linux/$arch carries usr/local/bin/baha" >&2
             exit 1; }
-        done < <(jq -r '.manifests[] | select(.platform.os == "linux") |
-                        "\(.platform.architecture)\t\(.digest)"' "$stage/index.json")
-        printf 'archive_sha256=%s\n' "$index" >> "$GITHUB_OUTPUT"
+        done < <(jq -r '.platforms | to_entries[] | [.key, .value] | @tsv' <<< "$provenance")
+        printf 'archive_sha256=%s\nindex_digest=%s\n' "$archive_sha256" "$index_digest" >> "$GITHUB_OUTPUT"
     - name: Export the amd64 payload for selected runtime tests
       if: inputs.qualify == true && (needs.source.outputs.light_docker_execute_count != '0' || needs.source.outputs.light_podman_execute_count != '0' || needs.source.outputs.heavy_docker_execute_count != '0' || needs.source.outputs.heavy_podman_execute_count != '0' || needs.source.outputs.journey_count != '0')
       run: |
@@ -774,6 +836,14 @@ jobs:
         overwrite: true
         retention-days: 14
         compression-level: 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: inputs.qualify == true
+      with:
+        name: release-runtime-index-${{ needs.source.outputs.tag }}
+        path: ${{ runner.temp }}/qualified-oci-index.json
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 14
     - name: Build runtime image once
       if: inputs.qualify != true
       id: runtime_image
@@ -1266,6 +1336,8 @@ jobs:
       shell: bash
       env:
         CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+        QUALIFY: ${{ inputs.qualify }}
+        TAG: ${{ needs.source.outputs.tag }}
       run: |
         set -euo pipefail
         exec > >(tee "$RUNNER_TEMP/gate-output.log") 2>&1
@@ -1275,6 +1347,10 @@ jobs:
         export ARTIFACT_DIR="$RUNNER_TEMP/baseharbor-reference-artifacts"
         workdir="${{ steps.demo.outputs.workdir }}"
         cd "$workdir"
+        if [[ "$QUALIFY" == true && "$TAG" == v0.4.29 ]]; then
+          test -f tests/policy/reference-managed-owner.py
+          export BASEHARBOR_DEMO_REFERENCE_MANAGED_OWNER=1
+        fi
         started=$(date +%s)
         set +e
         BASEHARBOR_ALLOW_MUTABLE_DEVELOPMENT_IMAGE=1 \
@@ -2322,6 +2398,910 @@ jobs:
       if: always()
       run: bash scripts/ci-runtime-reset.sh docker
 
+  darwin_build_vet:
+    name: Platform · Darwin build and vet
+    needs:
+    - source_prepare
+    if: ${{ inputs.qualify == true && needs.source_prepare.outputs.tag == 'v0.4.29' && needs.source_prepare.result == 'success' && contains(fromJSON(needs.source_prepare.outputs.platform_checks
+      || '[]'), 'darwin-build-vet') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
+        persist-credentials: false
+    - name: Verify exact release source
+      shell: bash
+      env:
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        CANDIDATE_TREE: ${{ needs.source_prepare.outputs.candidate_tree }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        test "$(git rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Cross-build and vet Darwin arm64 and amd64
+      shell: bash
+      run: |
+        set -euo pipefail
+        for arch in arm64 amd64; do
+          CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build ./...
+          CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go vet ./...
+        done
+  darwin_native_conformance:
+    name: Platform · darwin native conformance
+    needs:
+    - source_prepare
+    if: ${{ inputs.qualify == true && needs.source_prepare.outputs.tag == 'v0.4.29' && needs.source_prepare.result == 'success' && contains(fromJSON(needs.source_prepare.outputs.platform_checks
+      || '[]'), 'darwin-native-conformance') }}
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
+        persist-credentials: false
+    - name: Verify exact release source
+      shell: bash
+      env:
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        CANDIDATE_TREE: ${{ needs.source_prepare.outputs.candidate_tree }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        test "$(git rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Run native platform conformance
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$(go env GOARCH)" = arm64
+        bash scripts/pr-platform-conformance-lane.sh --expected-goos darwin
+    - name: Run Darwin host adapter conformance on macOS
+      run: |
+        set -euo pipefail
+        go test ./internal/hostdarwin/... -v -count=1
+    - name: Run Darwin Docker Desktop adapter checks on macOS
+      run: |
+        set -euo pipefail
+        # Card 0429-005: qualify the Darwin Docker Desktop adapter behavior
+        # that hosted macOS CI can exercise without starting a runtime VM:
+        # command selection, endpoint parsing, fail-closed ownership and
+        # unavailable/insufficient VM diagnostics, all on deterministic
+        # injected fixtures. This never starts a real engine or VM and makes
+        # no end-to-end startup claim (deferred to core-884).
+        go test ./internal/runtime -run '^(TestBoundDocker|TestDockerDesktopVM|TestDockerEngine|TestFilesharingConfined|TestGHHosted|TestHostDefaultEndpoint|TestNewDockerDesktopVM|TestResolveDockerEngine|TestVerifyDockerDesktopVM)' -v -count=1
+  windows_boundary_conformance:
+    name: Platform · windows native conformance
+    needs:
+    - source_prepare
+    if: ${{ inputs.qualify == true && needs.source_prepare.outputs.tag == 'v0.4.29' && needs.source_prepare.result == 'success' && contains(fromJSON(needs.source_prepare.outputs.platform_checks
+      || '[]'), 'windows-boundary-conformance') }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
+        persist-credentials: false
+    - name: Verify exact release source
+      shell: bash
+      env:
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        CANDIDATE_TREE: ${{ needs.source_prepare.outputs.candidate_tree }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        test "$(git rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Run native platform conformance
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$(go env GOARCH)" = amd64
+        bash scripts/pr-platform-conformance-lane.sh --expected-goos windows
+  wsl2_dev_local_rootfs:
+    name: Platform · Prepare WSL2 Dev Local guest
+    needs: [source_prepare, release_snapshot]
+    if: ${{ inputs.qualify == true && needs.source_prepare.outputs.tag == 'v0.4.29'
+      && needs.source_prepare.result == 'success' && needs.release_snapshot.result == 'success'
+      && contains(fromJSON(needs.source_prepare.outputs.platform_checks || '[]'), 'wsl2-dev-local') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      rootfs_sha256: ${{ steps.rootfs.outputs.rootfs_sha256 }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release-archives-${{ needs.source_prepare.outputs.tag }}
+        path: ${{ runner.temp }}/wsl2-release-snapshot
+    - name: Export pinned Docker userland and stage the unmodified snapshot CLI
+      id: rootfs
+      shell: bash
+      env:
+        SNAPSHOT_SHA: ${{ needs.release_snapshot.outputs.checksum_sha256 }}
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        TAG: ${{ needs.source_prepare.outputs.tag }}
+        DIND_IMAGE: docker.io/library/docker@sha256:64d6ee47ea821c986467199baa162f5ac8cde3f57b719f18e23f3ed7a7444131
+        TINY_IMAGE: docker.io/library/alpine@sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332
+      run: |
+        set -euo pipefail
+        test "$(uname -s)/$(uname -m)" = Linux/x86_64
+        [[ "$SNAPSHOT_SHA" =~ ^[0-9a-f]{64}$ && "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+        snapshot="$RUNNER_TEMP/wsl2-release-snapshot"
+        scratch="$(mktemp -d "$RUNNER_TEMP/wsl2-rootfs.XXXXXX")"
+        payload="$scratch/opt/baseharbor-wsl-smoke"
+        mkdir -p "$payload"
+        source_container=""
+        tiny_tag=""
+        cleanup() {
+          local result=$?
+          if [[ -n "$source_container" ]]; then docker rm -v "$source_container" >/dev/null || result=1; fi
+          if [[ -n "$tiny_tag" ]]; then docker image rm "$tiny_tag" >/dev/null || result=1; fi
+          rm -rf "$scratch" || result=1
+          exit "$result"
+        }
+        trap cleanup EXIT
+        (
+          cd "$snapshot"
+          printf '%s  checksums.txt\n' "$SNAPSHOT_SHA" | sha256sum --strict -c
+          row="$(grep -Ex '[0-9a-f]{64}  baseharbor_linux_amd64[.]tar[.]gz' checksums.txt)"
+          printf '%s\n' "$row" | sha256sum --strict -c
+        )
+        tar -xzf "$snapshot/baseharbor_linux_amd64.tar.gz" -C "$payload" baha
+        test -x "$payload/baha"
+        "$payload/baha" system version -o json | jq -e --arg sha "$CANDIDATE_SHA" --arg version "${TAG#v}"           '.commit == $sha and .version == $version'
+        docker pull --platform linux/amd64 "$DIND_IMAGE"
+        docker pull --platform linux/amd64 "$TINY_IMAGE"
+        for image in "$DIND_IMAGE" "$TINY_IMAGE"; do
+          docker image inspect "$image" | jq -e --arg digest "${image#*@}"             'length == 1 and (.[0] | .Os == "linux" and .Architecture == "amd64" and
+             any(.RepoDigests[]; endswith("@" + $digest)))'
+        done
+        source_container="$(docker create --platform linux/amd64 "$DIND_IMAGE")"
+        docker export --output "$scratch/rootfs.tar" "$source_container"
+        docker rm -v "$source_container" >/dev/null
+        source_container=""
+        tar -tf "$scratch/rootfs.tar" > "$scratch/entries"
+        if grep -Eq '^([.]/)?opt/baseharbor-wsl-smoke(/|$)' "$scratch/entries"; then
+          echo 'Pinned rootfs already has the payload path.' >&2
+          exit 1
+        fi
+        tiny_id="$(docker image inspect --format '{{.Id}}' "$TINY_IMAGE")"
+        [[ "$tiny_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+        tiny_tag="localhost/baseharbor-wsl-smoke:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        docker tag "$tiny_id" "$tiny_tag"
+        docker save --output "$payload/tiny.tar" "$tiny_tag"
+        docker image rm "$tiny_tag" >/dev/null
+        tiny_tag=""
+        printf '%s\n' "$tiny_id" > "$payload/tiny-id"
+        printf 'DinD manifest: %s\nTiny manifest: %s\nTiny image ID: %s\n'           "$DIND_IMAGE" "$TINY_IMAGE" "$tiny_id"
+        cat > "$payload/run.sh" <<'GUEST'
+        #!/bin/sh
+        set -eu
+        export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        unset DOCKER_CONTEXT DOCKER_HOST
+        cd /opt/baseharbor-wsl-smoke
+        test "$(uname -s)/$(uname -m)" = Linux/x86_64
+        cat /proc/version
+        grep -Eiq 'microsoft.*wsl2|wsl2.*microsoft' /proc/version
+        sha256sum -c payload.sha256
+        command -v dockerd
+        command -v docker
+        test "$(id -u)" = 0
+        socket_path=/var/run/docker.sock
+        if [ -e "$socket_path" ] || [ -L "$socket_path" ]; then
+          echo "Refusing to replace an existing Docker socket: $socket_path" >&2
+          exit 1
+        fi
+        work="$(mktemp -d /tmp/baha-wsl-smoke.XXXXXX)"
+        socket="unix://$socket_path"
+        name=baseharbor-wsl-dev-local-smoke
+        daemon=""
+        docker_local() {
+          docker --host "$socket" "$@"
+        }
+        cleanup() {
+          status=$?
+          trap - EXIT INT TERM
+          if [ -n "$daemon" ]; then
+            if ! kill -0 "$daemon" 2>/dev/null; then
+              status=1
+            else
+              if remaining="$(timeout 5 docker --host "$socket" ps -aq --filter "name=^/$name$")"; then
+                if [ -n "$remaining" ]; then
+                  timeout 5 docker --host "$socket" rm -f "$name" >/dev/null || status=1
+                  remaining="$(timeout 5 docker --host "$socket" ps -aq --filter "name=^/$name$")" && \
+                    test -z "$remaining" || status=1
+                fi
+              else
+                status=1
+              fi
+              kill -TERM "$daemon" || status=1
+              for _ in $(seq 1 12); do
+                kill -0 "$daemon" 2>/dev/null || break
+                sleep 1
+              done
+              if kill -0 "$daemon" 2>/dev/null; then
+                kill -KILL "$daemon" || true
+                status=1
+              fi
+            fi
+            wait "$daemon" || status=1
+          fi
+          if [ "$status" -ne 0 ] && [ -f "$work/dockerd.log" ]; then
+            tail -n 120 "$work/dockerd.log" >&2
+          fi
+          rm -rf "$work" || status=1
+          exit "$status"
+        }
+        trap cleanup EXIT
+        trap 'exit 1' INT TERM
+        dockerd --host="$socket" --pidfile="$work/dockerd.pid" --exec-root="$work/exec"           --data-root="$work/data" --storage-driver=vfs --exec-opt native.cgroupdriver=cgroupfs           --iptables=false --ip6tables=false --ip-masq=false --bridge=none --userland-proxy=false           > "$work/dockerd.log" 2>&1 &
+        daemon=$!
+        ready=false
+        for _ in $(seq 1 35); do
+          kill -0 "$daemon"
+          if timeout 2 docker --host "$socket" info >/dev/null 2>&1; then
+            ready=true
+            break
+          fi
+          sleep 1
+        done
+        test "$ready" = true
+        docker_local version --format '{{.Server.Os}}/{{.Server.Arch}} {{.Server.Version}}'
+        test "$(docker_local version --format '{{.Server.Os}}/{{.Server.Arch}}')" = linux/amd64
+        docker_local load -i tiny.tar
+        tiny_id="$(cat tiny-id)"
+        test "$(docker_local image inspect --format '{{.Id}}' "$tiny_id")" = "$tiny_id"
+        actual="$(docker_local run --rm --name "$name" --pull never --network none "$tiny_id"           /bin/sh -c 'printf "%s\n" baha-wsl-dev-local-container-executed')"
+        test "$actual" = baha-wsl-dev-local-container-executed
+        remaining="$(docker_local ps -aq --filter "name=^/$name$")"
+        test -z "$remaining"
+        printf 'Container marker: %s\n' "$actual"
+        daemon_id="$(docker_local info --format '{{.ID}}')"
+        test -n "$daemon_id"
+        printf '%s\n' "$daemon_id" > daemon-id
+        mkdir -m 700 "$work/home" "$work/state" "$work/config" "$work/data" "$work/cache"
+        with_clean_state() {
+          env -i PATH="$PATH" HOME="$work/home" BASEHARBOR_STATE_DIR="$work/state" \
+            XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache" "$@"
+        }
+        test "$(with_clean_state docker context show)" = default
+        with_clean_state ./baha system version -o json > version.json
+        with_clean_state ./baha platform local doctor --json > doctor.json
+        test -s version.json
+        test -s doctor.json
+        GUEST
+        chmod 0755 "$payload/run.sh"
+        (cd "$payload" && sha256sum baha tiny.tar tiny-id > payload.sha256)
+        tar --append --file "$scratch/rootfs.tar" --directory "$scratch"           --owner=0 --group=0 --numeric-owner opt/baseharbor-wsl-smoke
+        gzip -1 -c "$scratch/rootfs.tar" > "$RUNNER_TEMP/wsl2-dev-local-rootfs.tar.gz"
+        digest="$(sha256sum "$RUNNER_TEMP/wsl2-dev-local-rootfs.tar.gz" | cut -d' ' -f1)"
+        printf 'rootfs_sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      id: upload
+      with:
+        name: wsl2-dev-local-rootfs-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/wsl2-dev-local-rootfs.tar.gz
+        if-no-files-found: error
+        compression-level: 0
+
+  wsl2_dev_local:
+    name: Platform · Genuine WSL2 Dev Local
+    needs: [source_prepare, wsl2_dev_local_rootfs]
+    if: ${{ inputs.qualify == true && needs.source_prepare.outputs.tag == 'v0.4.29'
+      && needs.source_prepare.result == 'success' && needs.wsl2_dev_local_rootfs.result == 'success'
+      && contains(fromJSON(needs.source_prepare.outputs.platform_checks || '[]'), 'wsl2-dev-local') }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        artifact-ids: ${{ needs.wsl2_dev_local_rootfs.outputs.artifact_id }}
+        path: ${{ runner.temp }}/wsl2-dev-local
+    - name: Start the genuine guest, run the isolated Docker smoke and remove the guest
+      shell: bash
+      env:
+        ROOTFS_SHA: ${{ needs.wsl2_dev_local_rootfs.outputs.rootfs_sha256 }}
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        TAG: ${{ needs.source_prepare.outputs.tag }}
+      run: |
+        set -euo pipefail
+        command -v wsl.exe
+        [[ "$ROOTFS_SHA" =~ ^[0-9a-f]{64}$ && "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+        export WSL_UTF8=1
+        distro="baha-dev-local-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        artifact="$(cygpath -u "$RUNNER_TEMP")/wsl2-dev-local/wsl2-dev-local-rootfs.tar.gz"
+        scratch="$(mktemp -d "$(cygpath -u "$RUNNER_TEMP")/baha-dev-local.XXXXXX")"
+        imported=false
+        import_started=false
+        cleanup() {
+          local result=$?
+          trap - EXIT INT TERM
+          if [[ "$imported" == true ]]; then
+            if ! timeout 30 wsl.exe --unregister "$distro"; then
+              timeout 8 wsl.exe --terminate "$distro" || true
+              timeout 20 wsl.exe --unregister "$distro" || true
+              result=1
+            fi
+            if [[ -e "$scratch/install/ext4.vhdx" ]]; then result=1; fi
+          elif [[ "$import_started" == true ]]; then
+            timeout 20 wsl.exe --unregister "$distro" || true
+          fi
+          rm -rf "$scratch" || result=1
+          exit "$result"
+        }
+        trap cleanup EXIT
+        trap 'exit 1' INT TERM
+        printf '%s  %s\n' "$ROOTFS_SHA" "$artifact" | sha256sum -c
+        mkdir "$scratch/install"
+        timeout 55 gzip -dc "$artifact" > "$scratch/rootfs.tar"
+        import_started=true
+        timeout 100 wsl.exe --import "$distro" "$scratch/install" "$scratch/rootfs.tar" --version 2
+        imported=true
+        rm "$scratch/rootfs.tar"
+        timeout 205 wsl.exe -d "$distro" --user root --exec //bin/sh //opt/baseharbor-wsl-smoke/run.sh
+        for receipt in version.json doctor.json daemon-id; do
+          timeout 12 wsl.exe -d "$distro" --user root --exec //bin/cat "//opt/baseharbor-wsl-smoke/$receipt" \
+            > "$scratch/$receipt"
+        done
+        python - "$scratch" <<'PY'
+        import json, os, pathlib, sys
+        path = pathlib.Path(sys.argv[1])
+        candidate = os.environ['CANDIDATE_SHA']
+        tag = os.environ['TAG'][1:]
+        version = json.loads((path / 'version.json').read_text(encoding='utf-8-sig'))
+        if version.get('commit') != candidate or version.get('version') != tag:
+            raise SystemExit('WSL2 CLI output does not match the release snapshot')
+        report = json.loads((path / 'doctor.json').read_text(encoding='utf-8-sig'))
+        daemon_id = (path / 'daemon-id').read_text(encoding='utf-8-sig').strip()
+        engine = report.get('docker_engine') or {}
+        if report.get('core_commit') != candidate or report.get('core_version') != tag:
+            raise SystemExit('WSL2 Doctor output does not match the release snapshot')
+        if (engine.get('verified') is not True or engine.get('endpoint') != 'unix:///var/run/docker.sock'
+                or engine.get('mode') != 'rootful' or engine.get('selection_origin') != 'active-default'
+                or not daemon_id or engine.get('daemon_id') != daemon_id):
+            raise SystemExit('WSL2 Doctor did not verify the same default Docker daemon that ran the container')
+        for name in ('os', 'Docker engine'):
+            checks = [check for check in report.get('checks', []) if check.get('name') == name]
+            if len(checks) != 1 or checks[0].get('ready') is not True:
+                raise SystemExit('WSL2 Doctor prerequisite failed: ' + name)
+        print(json.dumps({'version': version, 'docker_engine': engine, 'core_ready': report.get('ready')}))
+        PY
+        timeout 30 wsl.exe --unregister "$distro"
+        test ! -e "$scratch/install/ext4.vhdx"
+        imported=false
+        import_started=false
+        printf 'Verified WSL2 guest removal: %s\n' "$distro"
+
+  wsl2_dev_remote:
+    name: Platform · Genuine WSL2 Dev Remote
+    needs:
+    - source_prepare
+    if: ${{ inputs.qualify == true && needs.source_prepare.outputs.tag == 'v0.4.29' && needs.source_prepare.result == 'success' && contains(fromJSON(needs.source_prepare.outputs.platform_checks
+      || '[]'), 'wsl2-dev-remote') }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
+        persist-credentials: false
+    - name: Verify exact release source
+      shell: bash
+      env:
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        CANDIDATE_TREE: ${{ needs.source_prepare.outputs.candidate_tree }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        test "$(git rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Prove the genuine WSL2 guest and the first authorized mTLS request
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v wsl.exe >/dev/null 2>&1; then
+          echo "wsl.exe not found on this runner; genuine WSL2 cannot be proven; failing loud." >&2
+          exit 1
+        fi
+        DISTRO="baha-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        STAGING="$GITHUB_WORKSPACE/baha-rootfs"
+        rm -rf "$STAGING"
+        mkdir -p "$STAGING/etc" "$STAGING/root" "$STAGING/bin" "$STAGING/usr/bin" "$STAGING/tmp"
+        printf '%s' 'TkFNRT0iQmFzZUhhcmJvcldTTDIiClZFUlNJT05fSUQ9IjI0IgpWRVJTSU9OPSJXU0wyICgwNDI5LTAyMCkiCg==' | base64 -d > "$STAGING/etc/os-release"
+        printf 'root:x:0:0:root:/root:/bin/sh\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n' > "$STAGING/etc/passwd"
+        curl -fsSL --max-time 120 -o "$STAGING/bin/busybox" "https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox" || {
+          echo "could not fetch a static busybox for the minimal rootfs; failing loud" >&2
+          exit 1
+        }
+        printf '6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348  bin/busybox\n' > "$STAGING/.busybox.sha256"
+        (cd "$STAGING" && sha256sum -c .busybox.sha256) || {
+          echo "busybox SHA-256 mismatch; failing loud" >&2
+          exit 1
+        }
+        cp "$STAGING/bin/busybox" "$STAGING/bin/sh"
+        printf 'nameserver 127.0.0.1\n' > "$STAGING/etc/nsswitch.conf"
+        echo "$DISTRO" > "$STAGING/etc/hostname"
+        echo "Building static linux/amd64 WSL2 journey test binaries" >&2
+        BUILD_LOG="$RUNNER_TEMP/go-build.log"
+        : > "$BUILD_LOG"
+        if ! CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/hostplatform.test" ./internal/hostplatform/ >> "$BUILD_LOG" 2>&1; then
+          echo "hostplatform test build FAILED:" >&2
+          cat "$BUILD_LOG" >&2
+          exit 1
+        fi
+        if ! CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/onboardingbundle.test" ./internal/onboardingbundle/ >> "$BUILD_LOG" 2>&1; then
+          echo "onboardingbundle test build FAILED:" >&2
+          cat "$BUILD_LOG" >&2
+          exit 1
+        fi
+        if ! CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$STAGING/baha.test" ./cmd/baha/ >> "$BUILD_LOG" 2>&1; then
+          echo "cmd/baha test build FAILED:" >&2
+          cat "$BUILD_LOG" >&2
+          exit 1
+        fi
+        if [ -f cmd/baha/remote_offboard.go ]; then
+          printf '%s\n' required > "$STAGING/require-workstation-offboard"
+        fi
+        echo "Test binaries built successfully" >&2
+        export WSL_UTF8=1
+        WSL_INSTALL="$GITHUB_WORKSPACE/baha-wsl-install"
+        rm -rf "$WSL_INSTALL"
+        mkdir -p "$WSL_INSTALL"
+        cleanup() {
+          wsl.exe --unregister "$DISTRO"
+        }
+        trap 'cleanup || true' EXIT
+        ( cd "$GITHUB_WORKSPACE/.github/workflows/run-genuine" && GO111MODULE=off go test -v -count=1 . ) 2>&1 | sed 's/^/[run-genuine] /' >&2
+        ( cd "$GITHUB_WORKSPACE/.github/workflows/run-genuine" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GO111MODULE=off go build -ldflags="-s -w" -o "$STAGING/run-genuine.tmp" . ) 2>&1 | sed 's/^/[run-genuine] /' >&2
+        mv "$STAGING/run-genuine.tmp" "$STAGING/run-genuine"
+        chmod +x "$STAGING/run-genuine"
+        ROOTFS_TAR="$GITHUB_WORKSPACE/baha-rootfs.tar"
+        WSL_INSTALL_POSIX="$(cygpath -u "$WSL_INSTALL")"
+        ( cd "$STAGING" && tar --force-local --mode='u+x,go+x' -caf "$ROOTFS_TAR" . )
+        echo "Archived rootfs with run-genuine to $ROOTFS_TAR" >&2
+        echo "Importing distro $DISTRO from $ROOTFS_TAR into $WSL_INSTALL_POSIX" >&2
+        wsl.exe --import "$DISTRO" "$WSL_INSTALL_POSIX" "$ROOTFS_TAR" --version 2
+        echo "Distro imported successfully" >&2
+        echo "Probe: verify import wrote an executable /run-genuine" >&2
+        if ! timeout 60 wsl.exe -d "$DISTRO" --exec //bin/busybox test -x //run-genuine; then
+          echo "imported rootfs is not executable or guest probe failed; failing loud" >&2
+          exit 1
+        fi
+        echo "Probed: /run-genuine is executable in the guest" >&2
+        echo "Run: execute the static genuine-WSL2 journey runner inside the guest" >&2
+        if ! timeout 300 wsl.exe -d "$DISTRO" --exec //run-genuine; then
+          timeout 30 wsl.exe -d "$DISTRO" --exec //bin/busybox cat //run-genuine.out > "$GITHUB_WORKSPACE/run-genuine.out" || true
+          exit 1
+        fi
+        timeout 30 wsl.exe -d "$DISTRO" --exec //bin/busybox cat //run-genuine.out > "$GITHUB_WORKSPACE/run-genuine.out"
+        test -s "$GITHUB_WORKSPACE/run-genuine.out"
+        cleanup
+        trap - EXIT
+        remaining="$(wsl.exe --list --quiet 2>&1)" || remaining=""
+        if grep -Fxq "$DISTRO" <<< "$remaining"; then exit 1; fi
+    - name: Upload genuine-WSL2 report artifact
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: genuine-wsl2-report
+        path: $GITHUB_WORKSPACE/run-genuine.out
+        if-no-files-found: warn
+  host_trust_owned_e2e:
+    name: Platform · Owned host trust E2E
+    needs:
+    - source_prepare
+    if: ${{ inputs.qualify == true && needs.source_prepare.outputs.tag == 'v0.4.29' && needs.source_prepare.result == 'success' && contains(fromJSON(needs.source_prepare.outputs.platform_checks
+      || '[]'), 'host-trust-owned-e2e') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
+        persist-credentials: false
+    - name: Verify exact release source
+      shell: bash
+      env:
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        CANDIDATE_TREE: ${{ needs.source_prepare.outputs.candidate_tree }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        test "$(git rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Check ownership and symlink safety
+      run: go test ./internal/hosttrust
+    - name: Compile host-trust E2E
+      run: go test -c -o /tmp/baseharbor-host-trust-e2e ./internal/hosttrust
+    - name: Require actual privileged trust-store assertions
+      shell: bash
+      run: |
+        set -euo pipefail
+        test=TestPrivilegedSystemHostTrustInstallUninstallE2E
+        log="$RUNNER_TEMP/host-trust-e2e.log"
+        sudo env BASEHARBOR_HOST_TRUST_E2E=1 /tmp/baseharbor-host-trust-e2e -test.run "^${test}$" -test.v | tee "$log"
+        grep -Fxq "=== RUN   ${test}" "$log"
+        grep -Eq "^--- PASS: ${test}([[:space:]]|$)" "$log"
+  darwin_candidate_archive_install_update:
+    name: Platform · Darwin candidate archive install and update
+    needs:
+    - source_prepare
+    - release_snapshot
+    if: ${{ inputs.qualify == true && needs.source_prepare.outputs.tag == 'v0.4.29' && needs.source_prepare.result == 'success' && needs.release_snapshot.result
+      == 'success' && contains(fromJSON(needs.source_prepare.outputs.platform_checks || '[]'), 'darwin-candidate-archive-install-update') }}
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
+        persist-credentials: false
+    - name: Verify exact release source
+      shell: bash
+      env:
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        CANDIDATE_TREE: ${{ needs.source_prepare.outputs.candidate_tree }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        test "$(git rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release-archives-${{ needs.source_prepare.outputs.tag }}
+        path: ${{ runner.temp }}/release-archives
+    - name: Install and update from the exact native archive
+      shell: bash
+      env:
+        SNAPSHOT_SHA: ${{ needs.release_snapshot.outputs.checksum_sha256 }}
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        TAG: ${{ needs.source_prepare.outputs.tag }}
+      run: |
+        set -euo pipefail
+        test "$(uname -s)/$(uname -m)" = Darwin/arm64
+        export SNAPSHOT="$RUNNER_TEMP/release-archives"
+        export ASSET=baseharbor_darwin_arm64.tar.gz
+        test "$(shasum -a 256 "$SNAPSHOT/checksums.txt" | cut -d' ' -f1)" = "$SNAPSHOT_SHA"
+        (
+          cd "$SNAPSHOT"
+          grep -E '  baseharbor_darwin_(arm64|amd64)[.]tar[.]gz$' checksums.txt > darwin-checksums.txt
+          test "$(wc -l < darwin-checksums.txt)" -eq 2
+          shasum -a 256 -c darwin-checksums.txt
+        )
+        work="$(mktemp -d "$RUNNER_TEMP/darwin-distribution.XXXXXX")"
+        trap 'rm -rf "$work"' EXIT
+        export BASEHARBOR_INSTALL_DIR="$work/install/bin"
+        export XDG_CONFIG_HOME="$work/home/config" XDG_DATA_HOME="$work/home/data" XDG_CACHE_HOME="$work/home/cache"
+        mkdir -p "$work/transport" "$work/home"
+        cat > "$work/transport/curl" <<'SH'
+        #!/bin/bash
+        set -euo pipefail
+        while [[ "$1" != -o ]]; do shift; done
+        test "$#" -eq 3
+        case "$3" in
+          "https://github.com/mcpdev80/baseharbor/releases/download/$TAG/$ASSET")
+            cp "$SNAPSHOT/$ASSET" "$2" ;;
+          "https://github.com/mcpdev80/baseharbor/releases/download/$TAG/checksums.txt")
+            cp "$SNAPSHOT/checksums.txt" "$2" ;;
+          *) exit 2 ;;
+        esac
+        SH
+        chmod +x "$work/transport/curl"
+        HOME="$work/home" PATH="$work/transport:$PATH" bash scripts/install.sh "$TAG"
+        export SNAPSHOT_BINARY="$BASEHARBOR_INSTALL_DIR/baha"
+        tar -xOzf "$SNAPSHOT/$ASSET" baha | cmp - "$SNAPSHOT_BINARY"
+        "$SNAPSHOT_BINARY" system version -o json | jq -e --arg sha "$CANDIDATE_SHA" --arg version "${TAG#v}"   '.commit == $sha and .version == $version'
+        export UPDATE_SOURCE="$work/baha-from-development"
+        CGO_ENABLED=0 go build -trimpath -o "$UPDATE_SOURCE" ./cmd/baha
+        "$UPDATE_SOURCE" system version -o json | jq -e '.version == "dev"'
+        cat > "$work/snapshot_update_test.go" <<'GO'
+        package main
+
+        import (
+            "bytes"
+            "context"
+            "crypto/sha256"
+            "fmt"
+            "net/http"
+            "net/http/httptest"
+            "os"
+            "path/filepath"
+            "testing"
+        )
+
+        func TestReleaseSnapshotSelfUpdate(t *testing.T) {
+            read := func(path string) []byte {
+                t.Helper()
+                data, err := os.ReadFile(path)
+                if err != nil {
+                    t.Fatal(err)
+                }
+                return data
+            }
+            asset := os.Getenv("ASSET")
+            tag := os.Getenv("TAG")
+            snapshot := os.Getenv("SNAPSHOT")
+            manifest := read(filepath.Join(snapshot, "checksums.txt"))
+            archive := read(filepath.Join(snapshot, asset))
+            previous := read(os.Getenv("UPDATE_SOURCE"))
+            expected := read(os.Getenv("SNAPSHOT_BINARY"))
+            if bytes.Equal(previous, expected) {
+                t.Fatal("the predecessor and the candidate have identical bytes")
+            }
+            cwd := t.TempDir()
+            t.Chdir(cwd)
+            executable := filepath.Join(cwd, "baha")
+            if err := os.WriteFile(executable, previous, 0700); err != nil {
+                t.Fatal(err)
+            }
+            server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+                switch r.URL.Path {
+                case "/releases/tags/" + tag:
+                    release := testRelease(tag, false)
+                    release.Assets[0].BrowserDownloadURL = "http://" + r.Host + "/" + asset
+                    release.Assets[0].Digest = fmt.Sprintf("sha256:%x", sha256.Sum256(archive))
+                    release.Assets[1].BrowserDownloadURL = "http://" + r.Host + "/checksums.txt"
+                    release.Assets[1].Digest = fmt.Sprintf("sha256:%x", sha256.Sum256(manifest))
+                    writeReleaseTestJSON(t, w, release)
+                case "/" + asset:
+                    _, _ = w.Write(archive)
+                case "/checksums.txt":
+                    _, _ = w.Write(manifest)
+                default:
+                    http.NotFound(w, r)
+                }
+            }))
+            defer server.Close()
+            withReleaseTestServer(t, server)
+            withSelfUpdateMutationFixture(t, executable, server)
+            var output bytes.Buffer
+            if err := updateCommand().Run(context.Background(), []string{"--version", tag, "--yes"}, &output, &output); err != nil {
+                t.Fatalf("release snapshot update: %v\n%s", err, output.String())
+            }
+            if !bytes.Equal(read(executable), expected) {
+                t.Fatal("installed executable differs from the verified release archive")
+            }
+            if !bytes.Equal(read(executable + ".previous"), previous) {
+                t.Fatal("recovery executable differs from the development predecessor")
+            }
+        }
+        GO
+        python3 - "$work" <<'PY'
+        import json, pathlib, sys
+        work = pathlib.Path(sys.argv[1])
+        (work / 'overlay.json').write_text(json.dumps({'Replace': {
+            str(pathlib.Path.cwd() / 'cmd/baha/snapshot_update_test.go'): str(work / 'snapshot_update_test.go'),
+        }}))
+        PY
+        go test -overlay="$work/overlay.json" ./cmd/baha -count=1 -v -run '^TestReleaseSnapshotSelfUpdate$' | tee "$work/update.log"
+        grep -Fxq '=== RUN   TestReleaseSnapshotSelfUpdate' "$work/update.log"
+        grep -Eq '^--- PASS: TestReleaseSnapshotSelfUpdate([[:space:]]|$)' "$work/update.log"
+  linux_arm64_runtime:
+    name: Platform · Linux arm64 Docker stack
+    needs:
+    - source_prepare
+    - release_snapshot
+    - runtime_candidate
+    if: ${{ inputs.qualify == true && needs.source_prepare.outputs.tag == 'v0.4.29' && needs.source_prepare.result == 'success' && needs.release_snapshot.result
+      == 'success' && needs.runtime_candidate.result == 'success' && contains(fromJSON(needs.source_prepare.outputs.platform_checks || '[]'), 'linux-arm64-runtime')
+      }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    env:
+      BASEHARBOR_TEST_RUNTIME: docker
+      BASEHARBOR_RUNTIME_IMAGE: localhost/baseharbor-runtime:pre-release
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source_prepare.outputs.candidate_sha }}
+        persist-credentials: false
+    - name: Verify exact release source
+      shell: bash
+      env:
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        CANDIDATE_TREE: ${{ needs.source_prepare.outputs.candidate_tree }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        test "$(git rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release-archives-${{ needs.source_prepare.outputs.tag }}
+        path: ${{ runner.temp }}/release-archives
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release-runtime-${{ needs.source_prepare.outputs.tag }}
+        path: ${{ runner.temp }}/release-runtime
+    - name: Prepare verified rootless Docker
+      shell: bash
+      run: |
+        bash scripts/ci-core-rootless-runtime.sh
+    - name: Install verified ORAS for native Core bootstrap
+      shell: bash
+      run: |
+        bash scripts/ci-install-oras.sh
+    - name: Start the native Core stack with the qualified arm64 image
+      shell: bash
+      env:
+        SNAPSHOT_SHA: ${{ needs.release_snapshot.outputs.checksum_sha256 }}
+        CANDIDATE_SHA: ${{ needs.source_prepare.outputs.candidate_sha }}
+        TAG: ${{ needs.source_prepare.outputs.tag }}
+        OCI_SHA: ${{ needs.runtime_candidate.outputs.archive_sha256 }}
+      run: |
+        set -euo pipefail
+        test "$(uname -s)/$(uname -m)" = Linux/aarch64
+        docker info --format '{{json .SecurityOptions}}' | jq -e 'any(.[]; contains("rootless"))'
+        docker version --format '{{.Server.Os}}/{{.Server.Arch}} {{.Server.Version}}'
+        test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = linux/arm64
+        archives="$RUNNER_TEMP/release-archives"
+        archive="$RUNNER_TEMP/release-runtime/release-runtime.oci.tar"
+        test "$(sha256sum "$archives/checksums.txt" | cut -d' ' -f1)" = "$SNAPSHOT_SHA"
+        test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$OCI_SHA"
+        (
+          cd "$archives"
+          grep -E '  baseharbor_linux_arm64[.]tar[.]gz$' checksums.txt | sha256sum -c
+        )
+        work="$(mktemp -d "$RUNNER_TEMP/arm64-stack.XXXXXX")"
+        trap 'rm -rf "$work"' EXIT
+        tar -xzf "$archives/baseharbor_linux_arm64.tar.gz" -C "$work" baha
+        "$work/baha" system version -o json | jq -e --arg sha "$CANDIDATE_SHA" --arg version "${TAG#v}"   '.commit == $sha and .version == $version'
+        digest="$(tar -xOf "$archive" index.json | jq -er '
+          [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")]
+          | if length == 1 then .[0].digest else error("expected one Linux arm64 manifest") end')"
+        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+        printf 'Qualified Linux arm64 image manifest: %s\n' "$digest"
+        if ! command -v skopeo >/dev/null; then
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+        fi
+        skopeo --override-os linux --override-arch arm64 copy --format v2s2 \
+          "oci-archive:$archive" "docker-archive:$work/runtime.tar:$BASEHARBOR_RUNTIME_IMAGE"
+        docker load -i "$work/runtime.tar"
+        docker image inspect "$BASEHARBOR_RUNTIME_IMAGE" | jq -e --arg sha "$CANDIDATE_SHA" --arg version "${TAG#v}" '
+          length == 1 and .[0].Os == "linux" and .[0].Architecture == "arm64" and
+          .[0].Config.Labels["org.opencontainers.image.revision"] == $sha and
+          .[0].Config.Labels["org.opencontainers.image.version"] == $version'
+        image_id="$(docker image inspect --format '{{.Id}}' "$BASEHARBOR_RUNTIME_IMAGE")"
+        docker run --rm --network none "$image_id" system version -o json | jq -e   --arg sha "$CANDIDATE_SHA" --arg version "${TAG#v}" '.commit == $sha and .version == $version'
+        registry_image=localhost:5000/baseharbor-runtime:pre-release
+        bash scripts/ci-local-oci-registry.sh publish "$BASEHARBOR_RUNTIME_IMAGE" "$registry_image"
+        test "$(docker image inspect --format '{{.Id}}' "$registry_image")" = "$image_id"
+        export BASEHARBOR_RUNTIME_IMAGE="$registry_image"
+        export BASEHARBOR_CORE_BOOTSTRAP_ACCEPTANCE=1 BASEHARBOR_FINAL_BUG_ACCEPTANCE=1
+        name=TestCoreOnlyBootstrapRuntimeAcceptance
+        go test ./cmd/baha -run "^${name}$/^development$" -count=1 -timeout 6m -v | tee "$work/bootstrap.log"
+        grep -Fxq "=== RUN   ${name}/development" "$work/bootstrap.log"
+        grep -Eq "^[[:space:]]*--- PASS: ${name}/development([[:space:]]|$)" "$work/bootstrap.log"
+        grep -Eq "^--- PASS: ${name}([[:space:]]|$)" "$work/bootstrap.log"
+    - name: Clean isolated ARM runtime
+      shell: bash
+      if: ${{ always() }}
+      run: |
+        bash scripts/ci-runtime-reset.sh docker
+  release_native_selected:
+    name: Release · Native · ${{ matrix.id }}
+    needs:
+    - source
+    if: ${{ inputs.qualify == true && needs.source.result == 'success' && needs.source.outputs.tag == 'v0.4.29' && needs.source.outputs.release_native_matrix
+      != '' && needs.source.outputs.release_native_matrix != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.source.outputs.release_native_matrix) }}
+    runs-on: ${{ matrix.runtime == 'podman' && 'ubuntu-26.04' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    env:
+      BASEHARBOR_TEST_RUNTIME: ${{ matrix.runtime }}
+      NATIVE_GATE_ID: ${{ matrix.id }}
+    steps:
+    - name: Checkout exact release candidate
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.source.outputs.candidate_sha }}
+        persist-credentials: false
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Prepare isolated rootless runtime
+      run: bash scripts/ci-core-rootless-runtime.sh
+    - name: Install verified ORAS for native Core bootstrap
+      if: '!endsWith(matrix.id, ''/runtime-smoke'')'
+      run: bash scripts/ci-install-oras.sh
+    - name: Run selected native gate
+      shell: bash
+      env:
+        CORE_CAPABILITY_TESTS_ALSO_SELECTED: ${{ matrix.core_capability_tests_also_selected || 'false' }}
+        CANDIDATE_SHA: ${{ needs.source.outputs.candidate_sha }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        if [[ "$NATIVE_GATE_ID" == "native/$BASEHARBOR_TEST_RUNTIME/runtime-smoke" ]]; then
+          bash scripts/ci-pr-runtime-smoke.sh "$CANDIDATE_SHA"
+        else
+          bash scripts/ci-native-pr-gate.sh "$NATIVE_GATE_ID"
+        fi
+    - name: Cleanup native runtime
+      if: always()
+      run: bash scripts/ci-runtime-reset.sh "${{ matrix.runtime }}"
+
+  runtime_attestation:
+    name: Candidate · Runtime Image Signature
+    needs: [source, runtime_candidate]
+    if: inputs.qualify == true && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: release-runtime-index-${{ needs.source.outputs.tag }}
+        path: ${{ runner.temp }}/qualified-runtime
+    - name: Check the prepared index against the runtime build
+      env:
+        DIGEST: ${{ needs.runtime_candidate.outputs.index_digest }}
+      run: |
+        set -euo pipefail
+        index="$RUNNER_TEMP/qualified-runtime/qualified-oci-index.json"
+        [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+        test "sha256:$(sha256sum "$index" | cut -d' ' -f1)" = "$DIGEST"
+    - name: Attest the qualified runtime index
+      id: runtime_attestation
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ghcr.io/${{ github.repository }}-runtime
+        subject-digest: ${{ needs.runtime_candidate.outputs.index_digest }}
+        push-to-registry: false
+    - name: Verify the candidate runtime index signature
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BUNDLE: ${{ steps.runtime_attestation.outputs.bundle-path }}
+      run: |
+        set -euo pipefail
+        gh attestation verify "$RUNNER_TEMP/qualified-runtime/qualified-oci-index.json" \
+          --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/pre-release.yml" \
+          --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --format json \
+          | jq -e 'length == 1' > /dev/null
+        cp "$BUNDLE" "$RUNNER_TEMP/runtime-index-attestation.jsonl"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-runtime-attestation-${{ needs.source.outputs.tag }}
+        path: ${{ runner.temp }}/runtime-index-attestation.jsonl
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 14
+
   checks:
     name: Pre-Release Checks
     needs:
@@ -2333,6 +3313,7 @@ jobs:
     - demo_reporting
     - perses_runtime
     - runtime_candidate
+    - runtime_attestation
     - adoption
     - static_gates
     - runtime_light_gates_docker
@@ -2355,6 +3336,16 @@ jobs:
     - integration_remote_target_docker
     - integration_remote_target_podman
     - integration_live_console
+    - darwin_build_vet
+    - darwin_native_conformance
+    - windows_boundary_conformance
+    - wsl2_dev_local_rootfs
+    - wsl2_dev_local
+    - wsl2_dev_remote
+    - host_trust_owned_e2e
+    - darwin_candidate_archive_install_update
+    - linux_arm64_runtime
+    - release_native_selected
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -2385,6 +3376,8 @@ jobs:
             if value: required.add(key)
         if '${{ inputs.qualify }}' == 'true' or any(int(out[key]) for key in ['light_docker_execute_count','light_podman_execute_count','heavy_docker_execute_count','heavy_podman_execute_count','journey_count']):
             required.add('runtime_candidate')
+        if '${{ inputs.qualify }}' == 'true':
+            required.add('runtime_attestation')
         for gate in json.loads(out['integration']):
             _, runtime, name = gate.split('/')
             if name == 'core-bootstrap':
@@ -2395,6 +3388,84 @@ jobs:
                 continue
             key = {'coreless-lifecycle':'coreless', 'remote-target':'remote_target'}.get(name)
             required.add('integration_' + key + '_' + runtime if key else 'integration_' + name.replace('-','_'))
+        if '${{ inputs.qualify }}' == 'true' and out['tag'] == 'v0.4.29':
+            def obligation_ids(key):
+                items = json.loads(out[key])
+                assert isinstance(items, list) and all(isinstance(item, str) for item in items)
+                assert len(items) == len(set(items)), 'duplicate release obligations: ' + key
+                return set(items)
+
+            for runtime in ('docker', 'podman'):
+                lifecycle = [(group, row)
+                             for group in ('light', 'heavy')
+                             for row in json.loads(out[f'{group}_{runtime}'])
+                             if row.get('gate') == 'lifecycle' and row.get('runtime') == runtime]
+                assert len(lifecycle) == 1, 'missing or duplicate lifecycle gate: ' + runtime
+                group, row = lifecycle[0]
+                assert not row.get('reuse_from'), 'lifecycle gate requires actual execution: ' + runtime
+                assert f'runtime_{group}_gates_{runtime}' in required, 'unrouted lifecycle gate: ' + runtime
+            platform = obligation_ids('platform_checks')
+            platform_jobs = {
+                'darwin-build-vet': 'darwin_build_vet',
+                'darwin-native-conformance': 'darwin_native_conformance',
+                'darwin-candidate-archive-install-update': 'darwin_candidate_archive_install_update',
+                'windows-boundary-conformance': 'windows_boundary_conformance',
+                'wsl2-dev-local': 'wsl2_dev_local',
+                'wsl2-dev-remote': 'wsl2_dev_remote',
+                'host-trust-owned-e2e': 'host_trust_owned_e2e',
+                'linux-arm64-runtime': 'linux_arm64_runtime',
+            }
+            mandatory_platform = {
+                'darwin-build-vet', 'darwin-native-conformance',
+                'darwin-candidate-archive-install-update', 'windows-boundary-conformance',
+                'wsl2-dev-local', 'wsl2-dev-remote', 'linux-arm64-runtime',
+            }
+            assert mandatory_platform <= platform, 'missing v0.4.29 platform obligations'
+            required.update(platform_jobs[key] for key in platform & platform_jobs.keys())
+            if 'wsl2-dev-local' in platform:
+                required.add('wsl2_dev_local_rootfs')
+            native = obligation_ids('native_checks')
+            if 'native/docker/perses-runtime-smoke' in native:
+                assert 'perses_runtime' in required, 'missing existing Perses obligation'
+                native.remove('native/docker/perses-runtime-smoke')
+            coreless_tests = {
+                'TestSelectiveBackendCleanupPreservesRuntimeBaseline',
+                'TestSelectiveApplicationBackendRuntimeAddRemoveReAdd',
+                'TestApplicationCapabilityLifecycleExistingCore',
+                'TestApplicationCapabilityLifecycleFootprintShowDigestConsent',
+                'TestSelectiveHTTPSRuntimeAddRemoveReAdd',
+                'TestManagedRegisteredOTLPNativeConsumerHandoff',
+            }
+            scope = {}
+            for runtime in ('docker', 'podman'):
+                rows = json.loads(out[f'coreless_{runtime}'])
+                names = [name for row in rows for name in row['tests'].split(',')]
+                assert len(names) == len(set(names)), 'duplicate Coreless tests: ' + runtime
+                scope[runtime] = set(names) if f'integration_coreless_{runtime}' in required else set()
+                for gate, tests in [('coreless-lifecycle', coreless_tests),
+                                    ('environment-destroy', {'TestEnvironmentDestroyNativeLifecycle'})]:
+                    key = f'native/{runtime}/{gate}'
+                    if key in native and tests <= scope[runtime]:
+                        native.remove(key)
+            native_matrix = json.loads(out['release_native_matrix'])
+            native_jobs = set()
+            for row in native_matrix:
+                native_jobs.update(row['covers'].split(','))
+                if row['core_capability_tests_also_selected'] == 'true':
+                    assert {
+                        'TestApplicationCapabilityLifecycleExistingCore',
+                        'TestApplicationCapabilityLifecycleFootprintShowDigestConsent',
+                    } <= scope[row['runtime']], 'missing equivalent Coreless capability cases'
+            assert native_jobs <= native, 'native matrix lists a duplicate or unselected obligation'
+            if native_jobs:
+                required.add('release_native_selected')
+            native -= native_jobs
+            if 'native/podman/service-stop' in native and out['lifecycle_service_stop'] == 'true':
+                assert 'runtime_light_gates_podman' in required or 'runtime_heavy_gates_podman' in required
+                native.remove('native/podman/service-stop')
+            assert not native, 'missing executable native obligations: ' + ', '.join(sorted(native))
+            unresolved_platform = platform - platform_jobs.keys()
+            assert not unresolved_platform, 'missing executable platform obligations: ' + ', '.join(sorted(unresolved_platform))
         assert required <= jobs.keys(), 'selected check has no job'
         for key, job in jobs.items():
             expected = 'success' if key in required else 'skipped'
@@ -2421,12 +3492,15 @@ jobs:
         TARGET_BRANCH: ${{ github.base_ref }}
         ARCHIVES: ${{ needs.release_snapshot.outputs.checksum_sha256 }}
         RUNTIME: ${{ needs.runtime_candidate.outputs.archive_sha256 }}
+        RUNTIME_INDEX: ${{ needs.runtime_candidate.outputs.index_digest }}
       run: |
         set -euo pipefail
-        [[ "$ARCHIVES" =~ ^[0-9a-f]{64}$ && "$RUNTIME" =~ ^[0-9a-f]{64}$ ]]
+        [[ "$ARCHIVES" =~ ^[0-9a-f]{64}$ && "$RUNTIME" =~ ^[0-9a-f]{64}$ &&
+           "$RUNTIME_INDEX" =~ ^sha256:[0-9a-f]{64}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
         jq -n --arg tag "$TAG" --arg candidate "$CANDIDATE" --arg tree "$TREE" --arg demo "$DEMO" --arg pr "$PR" \
           --arg target "$TARGET_BRANCH" --arg archives "$ARCHIVES" --arg runtime "$RUNTIME" \
-          '{tag:$tag,candidate:$candidate,tree:$tree,demo:$demo,pr:$pr,target:$target,archives:$archives,runtime:$runtime}' > qualified-release.json
+          --arg index "$RUNTIME_INDEX" --arg integration "$GITHUB_SHA" \
+          '{tag:$tag,candidate:$candidate,tree:$tree,demo:$demo,pr:$pr,target:$target,archives:$archives,runtime:$runtime,runtime_index:$index,integration:$integration}' > qualified-release.json
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       id: qualification_upload
       with:

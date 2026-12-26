@@ -1,6 +1,6 @@
 # Plattformunterstützung
 
-Unterstützung ist immer an ein bestimmtes Betriebssystem, eine Architektur und eine Runtime gebunden. Ein erfolgreicher Cross-Build oder ein veröffentlichtes Binary **beweist keinen erfolgreichen Runtime-Betrieb**. Die folgende Tabelle dokumentiert die v0.4.29-Qualifizierung des eingefrorenen Kandidaten [`0e8e1d7896017f2761071ae6151d2cfa7e88d2d1`](https://github.com/mcpdev80/baseharbor/commit/0e8e1d7896017f2761071ae6151d2cfa7e88d2d1) auf `develop` (2026-12-23). Jedes Etikett folgt exakt quellgebundenen Nachweisen der vorhandenen GitHub-Actions-Lanes; das [Qualifizierungsprotokoll v0.4.29](#qualifizierungsprotokoll-v0429) bindet jeden Nachweis an den exakten Kandidaten, das Betriebssystem, die Architektur, die Engine, den Runner, die Job-URL und die Laufzeit. Ein echter Smoke-Test qualifiziert nur seine tatsächlich ausgeführte Teilmenge; ein Build, Mock oder Cross-Build erreicht damit nie TESTED oder SUPPORTED.
+Unterstützung gilt je Betriebssystem, Architektur und Laufzeit. Die Matrix unten zeigt die Plattformnachweise aus der Entwicklung vom 23. Dezember 2026 und ihren jeweiligen Umfang. Die [Release-Abnahme v0.4.29](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261017-release-0-4-29-qualify.md) dokumentiert die Ergebnisse für den endgültigen Quellstand und den zugehörigen Demo-Pin.
 
 | Host / Ausführungsumgebung | Runtime | amd64 | arm64 | Nachweis / Einschränkung |
 | --- | --- | --- | --- | --- |
@@ -11,16 +11,14 @@ Unterstützung ist immer an ein bestimmtes Betriebssystem, eine Architektur und 
 | Natives macOS | Client für Remote-/VM-Target | Veröffentlichtes Binary; Cross-Build/Vet und Packaging verifiziert; kein nativer Nachweis | Veröffentlichtes Binary; PORTABILITY-VERIFIED (native Konformität, Installer und Updater auf macos-15 arm64) | Gehostete Darwin-Lanes (Protokollzeilen 5–10). Core-Runtime auf macOS ist NOT RUN / vertagt unter [core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md); macOS Docker Desktop und Podman Machine sind weder TESTED noch SUPPORTED |
 | Linux | Kubernetes / K3s | Architektur-/Adoption-Nachweis | Nicht nachgewiesen | Quellcode-/Adoption-Tests stellen keinen unterstützten Runtime-Provider bereit |
 | Linux | OpenShift / OKD | Geplant | Nicht nachgewiesen | Namespace-Design allein begründet keine Runtime-Unterstützung |
-| Remote-Linux-Node | [Node-Connector](https://github.com/mcpdev80/baseharbor-node-connector) → Docker / Podman | Integrationsstand ist separat nachzuweisen | Nicht nachgewiesen | Connector-Tests ersetzen keine an exakte SHAs gebundenen Core→Connector→Runtime-Nachweise |
-| Browser | [Console](https://github.com/mcpdev80/baseharbor-console) → HTTPS-Core | Teilbereiche live nachgewiesen | UI hostunabhängig, Browsernachweise separat | Authentifizierung, Inventar, Terminal und Logs sind Teilbereiche; finale Integrations-Pins müssen separat geprüft werden |
 
-Die Linux-amd64/-arm64-Artefakte sind in `.goreleaser.yaml` definiert. Die Runtime-Abnahme muss ihre ursprüngliche Runner-/Host-Identität und Eingabeverweise behalten. Neue Architekturen und Hosts werden erst nach eigenen Lifecycle-, Security-, Ownership-, Recovery- und Cleanup-Nachweisen unterstützt. Browser-Versionen benötigen eigene UI- und Authentifizierungsnachweise.
+Die Release-Artefakte für Linux und Darwin sind für amd64 und arm64 in `.goreleaser.yaml` definiert. Die Runtime-Abnahme muss ihre ursprüngliche Runner-/Host-Identität und Eingabeverweise behalten. Neue Architekturen und Hosts werden erst nach eigenen Lifecycle-, Security-, Ownership-, Recovery- und Cleanup-Nachweisen unterstützt. Browser-Versionen benötigen eigene UI- und Authentifizierungsnachweise.
 
 Für Lifecycle-Befehle wird unter Linux amd64 ein eingebetteter Test für prozessübergreifende Sperren verwendet. Auf anderen Plattformen wird der Test bei Bedarf gebaut. Dazu muss Go in der Laufzeitumgebung von `baha` über `PATH` erreichbar sein. Befehle, die den Test benötigen, brechen ab, wenn er sich nicht bauen oder ausführen lässt.
 
-## Qualifizierungsprotokoll v0.4.29
+## Entwicklungsnachweise vom 23. Dezember 2026
 
-Ein eingefrorener Kandidat qualifiziert diese Matrix: `0e8e1d7896017f2761071ae6151d2cfa7e88d2d1` (`develop`, 2026-12-23), der alle gemergten Plattform-Lanes enthält. Die Abhängigkeits-Lanes liefen auf ihren exakten PR-Heads, die dieses Repository per Squash-Merge in den Kandidaten überführt; jede Zeile unten bindet ihren Nachweis an die exakte Quell-SHA, das Betriebssystem, die Architektur, die Engine, den Runner, die Job-URL und die Laufzeit. Für dieses Protokoll wurde keine Lane wiederholt.
+Der damalige Plattformstand war `0e8e1d7896017f2761071ae6151d2cfa7e88d2d1` (`develop`, 2026-12-23), der alle gemergten Plattform-Lanes enthält. Die Abhängigkeits-Lanes liefen auf ihren exakten PR-Heads, die dieses Repository per Squash-Merge in den Kandidaten überführt; jede Zeile unten bindet ihren Nachweis an die exakte Quell-SHA, das Betriebssystem, die Architektur, die Engine, den Runner, die Job-URL und die Laufzeit. Für dieses Protokoll wurde keine Lane wiederholt.
 
 | # | Lane | Exakte Quelle | Betriebssystem / Architektur | Engine | Runner | Job | Laufzeit | Ergebnis |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -39,10 +37,10 @@ Darwin-arm64/-amd64-Release-Archive werden mit Checksummen und Provenance-Subjec
 
 ## macOS und Docker Desktop
 
-Die gehostete macOS-CI qualifiziert den Darwin-Docker-Desktop-Adapter ohne Start einer Runtime-VM: Darwin-seitige Kommandoselektion, Endpoint-Parsing, fail-closed Endpoint-Eigentümerschaft sowie Diagnosen für nicht verfügbare oder unzureichende VMs laufen gegen deterministische Inject-Fixtures (Protokollzeile 8). Das ist nur ein Nachweis des Adapterverhaltens. Er ist kein End-to-End-Startnachweis und begründet keinen Dev-Local-Runtime-Support; der Live-Engine-Smoke und die Verifikation von HTTPS und der Bereinigung eigens erzeugter Ressourcen sind an die separate Qualifizierung auf einem echten Mac-Runner vertagt ([core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md)). Natives macOS bleibt ein nicht unterstütztes Core-Release-Binary und keine qualifizierte Runtime.
+Die gehostete macOS-CI qualifiziert den Darwin-Docker-Desktop-Adapter ohne Start einer Runtime-VM: Darwin-seitige Kommandoselektion, Endpoint-Parsing, fail-closed Endpoint-Eigentümerschaft sowie Diagnosen für nicht verfügbare oder unzureichende VMs laufen gegen deterministische Inject-Fixtures (Protokollzeile 8). Das ist nur ein Nachweis des Adapterverhaltens. Er ist kein End-to-End-Startnachweis und begründet keinen Dev-Local-Runtime-Support; der Live-Engine-Smoke und die Verifikation von HTTPS und der Bereinigung eigens erzeugter Ressourcen sind an die separate Qualifizierung auf einem echten Mac-Runner vertagt ([core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md)). Die macOS-CLI wird separat ausgeliefert. Die echte Core-Laufzeitabnahme unter macOS bleibt zurückgestellt.
 
 ## Doctor-Unterstützungsaussagen
 
 Der Doctor meldet seine Host-OS-Aussage aus derselben Matrix: Linux ist der unterstützte Runtime-Host; Darwin ist ein veröffentlichter, portabilitätsgeprüfter Client-Host; natives Windows und andere unveröffentlichte Plattformen verhalten sich fail-closed und verweisen auf einen WSL2-Linux-Gast, statt Unterstützung zu behaupten.
 
-Die Companion-Repositories bleiben optionale Implementierungen hinter den Core-eigenen Verträgen: Die Console greift niemals direkt auf eine Runtime oder den Node-Connector zu. Der Connector führt ausschließlich begrenzte, durch den Core ausgewählte und autorisierte Operationen aus. Gewünschter Zustand, Autorisierung, Platzierung und Reconciliation verbleiben im Core. Eigene Repository-CI genügt daher nicht als Freigabe für BaseHarbor: Die aktuelle Release-Linie verlangt exakte Ref-übergreifende Nachweise über die Release-Anforderungen.
+Console und Node Connector sind archivierte Begleitrepositories. BaseHarbor und die Referenz-Demo bilden den aktiven Release-Umfang.

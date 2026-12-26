@@ -106,6 +106,7 @@
     "internal/openbao/service_pki_test.go": ["atomic/docker/control-plane-recovery", "atomic/podman/control-plane-recovery"]
   },
   "demo": {
+    "baseharbor-core.ref": ["journey/docker", "journey/podman"],
     "tests/test_fixture_consent.py": ["atomic/docker/policy", "atomic/podman/policy"],
     "tests/fixture-consent.py": ["atomic/docker/guided", "atomic/podman/guided", "atomic/docker/policy", "atomic/podman/policy", "atomic/docker/reconciliation", "atomic/podman/reconciliation"],
     "scripts/report.sh": [],
@@ -683,6 +684,210 @@
       ]
     }
   ],
+  "release_impact": {
+    "v0.4.29": {
+      "required_gates": [
+        "journey/docker",
+        "journey/podman",
+        "atomic/docker/lifecycle",
+        "atomic/podman/lifecycle"
+      ],
+      "required_platform_checks": [
+        "linux-arm64-runtime"
+      ],
+      "core_routes": [
+        {
+          "paths": [
+            "cmd/baha/app_backup_metadata.go",
+            "cmd/baha/app_recovery_metadata.go"
+          ],
+          "gates": [
+            "atomic/docker/backup-restore",
+            "atomic/podman/backup-restore"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "cmd/baha/app_up_lifecycle.go",
+            "cmd/baha/app_workload_apply.go"
+          ],
+          "gates": [
+            "atomic/docker/guided",
+            "atomic/docker/lifecycle",
+            "atomic/docker/data-capabilities",
+            "atomic/podman/guided",
+            "atomic/podman/lifecycle",
+            "atomic/podman/data-capabilities"
+          ]
+        },
+        {
+          "paths": [
+            "cmd/baha/machine_navigation.go",
+            "cmd/baha/operator_operations.go"
+          ],
+          "gates": [
+            "atomic/docker/guided",
+            "atomic/docker/identity",
+            "atomic/podman/guided",
+            "atomic/podman/identity",
+            "integration/docker/core-bootstrap",
+            "integration/podman/core-bootstrap"
+          ],
+          "platform_checks": [
+            "wsl2-dev-remote"
+          ]
+        },
+        {
+          "paths": [
+            "cmd/baha/path_prompt_context.go"
+          ],
+          "gates": [
+            "atomic/static/shell-ux"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "cmd/baha/path_prompt_linux.go"
+          ],
+          "gates": [
+            "atomic/static/shell-ux"
+          ]
+        },
+        {
+          "paths": [
+            "internal/diskstat/diskstat.go",
+            "internal/diskstat/diskstat_unix.go",
+            "internal/hostresource/capacity.go",
+            "internal/hostresource/memory.go"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance",
+            "wsl2-dev-local"
+          ]
+        },
+        {
+          "paths": [
+            "internal/diskstat/diskstat_windows.go"
+          ],
+          "platform_checks": [
+            "windows-boundary-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "internal/hostdarwin/browser_darwin.go",
+            "internal/hostdarwin/darwin_darwin.go",
+            "internal/hostdarwin/ephemeral_darwin.go",
+            "internal/hostdarwin/filesystem_darwin.go",
+            "internal/hostdarwin/hostdarwin.go",
+            "internal/hostdarwin/hostdarwin_portable.go",
+            "internal/hostdarwin/platform_darwin.go",
+            "internal/hostdarwin/terminal_darwin.go"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "internal/hostplatform/browser.go",
+            "internal/hostplatform/statepath.go"
+          ],
+          "gates": [
+            "atomic/static/shell-ux"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "internal/hostplatform/hostplatformtest/evidence.go"
+          ],
+          "platform_checks": [
+            "darwin-native-conformance",
+            "windows-boundary-conformance"
+          ]
+        },
+        {
+          "paths": [
+            "internal/hostplatform/osfs.go",
+            "internal/hostplatform/wsl2.go"
+          ],
+          "platform_checks": [
+            "wsl2-dev-local",
+            "wsl2-dev-remote"
+          ]
+        },
+        {
+          "paths": [
+            "internal/hosttrust/hostboundary.go"
+          ],
+          "gates": [
+            "atomic/docker/data-capabilities",
+            "atomic/podman/data-capabilities"
+          ],
+          "platform_checks": [
+            "darwin-build-vet",
+            "darwin-native-conformance",
+            "host-trust-owned-e2e"
+          ]
+        },
+        {
+          "paths": [
+            "internal/objectstorage/seaweedfs.go"
+          ],
+          "gates": [
+            "atomic/docker/data-capabilities",
+            "atomic/podman/data-capabilities"
+          ]
+        },
+        {
+          "paths": [
+            "internal/workstationenrollment/http/device_revoke.go"
+          ],
+          "native_checks": [
+            "native/docker/onboarding",
+            "native/podman/workstation-onboarding"
+          ],
+          "platform_checks": [
+            "wsl2-dev-remote"
+          ]
+        },
+        {
+          "paths": [
+            "cmd/baha/application_broker_observation.go",
+            "cmd/baha/application_management_dependency.go"
+          ],
+          "gates": [
+            "integration/docker/coreless-lifecycle",
+            "integration/podman/coreless-lifecycle"
+          ]
+        },
+        {
+          "paths": [
+            "scripts/install.sh",
+            "cmd/baha/update.go",
+            ".goreleaser.yaml"
+          ],
+          "platform_checks": [
+            "darwin-candidate-archive-install-update"
+          ]
+        }
+      ]
+    }
+  },
   "reviewed_demo_changes": {
     "scripts/acceptance.sh": {
       "from_blob": "626aac60cbfc1347715e86efebc4f33afb6a4e79",

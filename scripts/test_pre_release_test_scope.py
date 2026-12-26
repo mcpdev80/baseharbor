@@ -54,6 +54,7 @@ class ProfileSelectionTests(unittest.TestCase):
             for paths, expected in (
                 ([management_path, compose_path], [selective, shared]),
                 ([management_path], [selective, shared]),
+                (["cmd/baha/application_broker_observation.go"], [selective, shared]),
                 (["cmd/baha/core_installation.go"], [selective, shared]),
                 (["cmd/baha/target.go"], [selective, shared]),
                 (["internal/identityprovider/core.go"], [selective, shared]),

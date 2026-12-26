@@ -6,6 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.29]
+
+### Added
+
+- Darwin CLI archives for arm64 and amd64, architecture-aware installation and self-update, and separate hosted Darwin host conformance checks.
+- Shared host/platform adapters, Linux engine-capacity diagnostics and scoped WSL2 developer guidance for local applications and prepared remote Core Targets.
+- Scoped PostgreSQL backup authority for bound shared databases and isolated restore coverage for supported contract upgrades.
+
+### Fixed
+
+- Retire verified application-only Secrets projections after the last consumer without disturbing active Core installations or sibling consumers.
+- Include the verified development gateway port in the URL from `baha app open`.
+- Reconcile native Compose inventory when an owned resource disappears during cleanup while keeping strict identity and ownership checks on Docker and Podman.
+- Preserve backend readiness diagnostics before workload cleanup and restore Docker engine preflight on an empty host.
+- Use qualified image references for noninteractive Podman Valkey and repository workload probes.
+
+### Security
+
+- Keep runtime-only application credentials out of image-build environments and run the shared HTTP gateway as a non-root user.
+
+## [0.4.28.1]
+
+### Fixed
+
+- Start a fresh local Core before enrolling its first operator. The first verified managed tenant owner can then use the local Target. Podman-only hosts receive an explicit local Podman Target command.
+- Preserve access to native Keycloak TLS and PostgreSQL CA projections when starting Core with a restrictive umask. Retry transient OpenBao member-status failures within a fixed time budget.
+- Report actionable errors for invalid Compose input, inaccessible project paths, ambiguous sources, scaffold options and missing authentication. Repository inspection keeps unresolved Compose ports visible and omits devcontainer files from automatic workload selection.
+- Restore human output for `baha env show` and preserve its v1 JSON output. Scaffolded Go profiles can be reused with `--stack-profile`.
+- Use the exact locally built runtime image in stamped developer builds.
+- Return an authentication error promptly when unattended application or installation cleanup needs an operator session.
+- Use both the mutual TLS identity and management credentials for Prometheus readiness checks when the development UI is enabled.
+- Collect Keycloak metrics over verified HTTPS on a dedicated internal network.
+- Support explicit managed Keycloak setup on a host without a browser and wait for the callback file from the live PKCE challenge.
+- Show a reconciled default capability once in plain repository inspection and retain ambiguous or distinct instances.
+- Bound development gateway requests and retry the routes that have yet to pass verification.
+- Authenticate the Prometheus browser route over mutual TLS and retain the management login. Report optional Perses alert evaluation independently of application readiness.
+- Use the same verified local runtime and managed operator authority for local MCP and CLI Footprint reads.
+- Restore application secrets through the verified OpenBao scope without repeated sign-ins. Keep the scope verification bounded on slower native runtimes.
+- Complete shared Valkey isolation checks on slower Podman hosts and use the exact source build context for generated Quadlet builds.
+
 ## [0.4.28]
 
 ### Changed
@@ -1193,7 +1233,8 @@ rather than a mid-development commit date.
 - This release candidate validates the real GitHub publishing path before `v0.1.0`.
 - It is intentionally not marked as the latest stable release.
 
-[Unreleased]: https://github.com/mcpdev80/baseharbor/compare/v0.4.25...develop
+[Unreleased]: https://github.com/mcpdev80/baseharbor/compare/v0.4.29...develop
+[0.4.29]: https://github.com/mcpdev80/baseharbor/compare/v0.4.28.1...v0.4.29
 [0.4.26]: https://github.com/mcpdev80/baseharbor/compare/v0.4.25...develop
 [0.4.24]: https://github.com/mcpdev80/baseharbor/compare/v0.4.23...v0.4.24
 [0.4.23]: https://github.com/mcpdev80/baseharbor/compare/v0.4.22...v0.4.23

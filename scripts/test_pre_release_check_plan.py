@@ -1,9 +1,11 @@
 """Normal release selection preserves every required check and rejects unknown ones."""
 import fnmatch
 import importlib.util
+import io
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import unittest
@@ -32,12 +34,96 @@ class ReleaseCheckPlanTests(unittest.TestCase):
 
     def test_new_release_can_inherit_affected_gate_catalog_without_own_gates(self):
         inventory = json.loads((ROOT / 'release-requirements.json').read_text())
-        inventory['releases'].append('v0.4.29')
-        inventory.setdefault('inherit_affected_gate_coverage', {})['v0.4.29'] = 'v0.4.28'
-        self.assertFalse(any('v0.4.29' in row.get('required_for', [])
+        inventory['releases'].append('v0.4.30')
+        inventory.setdefault('inherit_affected_gate_coverage', {})['v0.4.30'] = 'v0.4.28'
+        self.assertFalse(any('v0.4.30' in row.get('required_for', [])
                              for row in inventory['gates']))
-        selected = plan.select(inventory, 'v0.4.29', 'atomic/docker/failure')
+        selected = plan.select(inventory, 'v0.4.30', 'atomic/docker/failure')
         self.assertEqual(['failure'], selected['light_docker'])
+
+    def test_v0429_inherits_only_added_or_modified_sources(self):
+        compose = 'internal/runtime/compose_resources_inventory.go'
+        onboarding = 'cmd/baha/remote_offboard.go'
+        deleted = 'internal/application/postgres_backup.go'
+        resolver = plan.load_coverage_resolver()
+        with patch.object(plan, 'git', return_value=f'{compose}\0{onboarding}\0'.encode()) as git:
+            coverage, inherited = plan.candidate_coverage(resolver, self.coverage, 'base', 'head')
+        git.assert_called_once_with('diff', '--no-renames', '--diff-filter=AM',
+                                    '--name-only', '-z', 'base', 'head')
+        self.assertEqual({compose, onboarding}, inherited)
+        gates, unresolved = resolver.resolve_covered_gates([compose, onboarding, deleted], coverage)
+        self.assertEqual([deleted], unresolved)
+        self.assertEqual({f'atomic/{engine}/{gate}' for engine in ('docker', 'podman')
+                          for gate in ('lifecycle', 'connectivity', 'data-capabilities')}, set(gates))
+        self.assertEqual(['native/docker/onboarding', 'native/podman/workstation-onboarding'],
+                         resolver.resolve_native_checks([onboarding], coverage))
+
+    def test_v0429_requires_native_only_and_platform_routes(self):
+        paths = ['internal/hostdarwin/browser_darwin.go',
+                 'internal/workstationenrollment/http/device_revoke.go']
+        resolver = plan.load_coverage_resolver()
+        policy = self.impact['release_impact']['v0.4.29']
+        routes, required, obligations = plan.release_obligations(
+            resolver, paths, set(), self.coverage, policy)
+        self.assertEqual({'journey/docker', 'journey/podman', 'atomic/docker/lifecycle',
+                          'atomic/podman/lifecycle'}, required)
+        self.assertEqual(['native/docker/onboarding', 'native/podman/workstation-onboarding'],
+                         obligations['native_checks'])
+        self.assertEqual(['darwin-build-vet', 'darwin-native-conformance', 'linux-arm64-runtime',
+                          'wsl2-dev-remote'], obligations['platform_checks'])
+        self.assertEqual([], plan.affected_gates(
+            paths, [], self.inventory, 'v0.4.29', self.coverage, self.impact,
+            required_core_routes=routes))
+        paths.append('internal/hostdarwin/unmapped_darwin.go')
+        with self.assertRaisesRegex(ValueError, 'unmapped_darwin.go'):
+            plan.affected_gates(paths, [], self.inventory, 'v0.4.29', self.coverage, self.impact,
+                                required_core_routes=routes)
+        self.coverage['native_checks'] = [row for row in self.coverage['native_checks']
+                                          if row['id'] != 'native/podman/workstation-onboarding']
+        with self.assertRaisesRegex(ValueError, 'missing release native check definition'):
+            plan.release_obligations(resolver, paths, set(), self.coverage, policy)
+
+    def test_v0429_openbao_observation_routes_both_coreless_engines(self):
+        path = 'cmd/baha/application_broker_observation.go'
+        resolver = plan.load_coverage_resolver()
+        policy = self.impact['release_impact']['v0.4.29']
+        routes, required, _ = plan.release_obligations(
+            resolver, [path], set(), self.coverage, policy)
+        expected = {'integration/docker/coreless-lifecycle', 'integration/podman/coreless-lifecycle'}
+        self.assertEqual(expected, set(routes[path]))
+        self.assertTrue(expected <= required)
+
+    def test_v0429_demo_core_pin_and_lifecycle_select_both_reference_engines(self):
+        self.assertEqual([
+            'atomic/docker/lifecycle', 'atomic/podman/lifecycle', 'atomic/static/config-matrix',
+            'journey/docker', 'journey/podman',
+        ], plan.affected_gates(
+            [], ['README.md', 'baseharbor-core.ref', 'tests/config-matrix/run.sh', 'tests/lifecycle/run.sh'],
+            self.inventory, 'v0.4.29', self.coverage, self.impact,
+        ))
+
+    def test_v0429_missing_selected_gate_fails_before_intersection(self):
+        self.inventory['gates'] = [row for row in self.inventory['gates']
+                                   if row['id'] != 'journey/podman']
+        with (patch.object(plan, 'git', side_effect=[b'base', b'a' * 40, b'']),
+              patch.object(plan, 'changed_paths', return_value=[]),
+              self.assertRaisesRegex(ValueError, 'required release gates absent.*journey/podman')):
+            plan.plan_release(self.inventory, 'v0.4.29', 'v0.4.28.1', 'a' * 40)
+
+    def test_v0429_passes_typed_obligations_to_bounded_executor(self):
+        with (patch.object(sys, 'argv', ['planner', '--tag', 'v0.4.29',
+                                         '--base-tag', 'v0.4.28.1']),
+              patch.object(plan, 'plan_release', return_value={
+                  'gates': ['journey/docker'],
+                  'native_checks': ['native/docker/onboarding'],
+                  'platform_checks': ['darwin-native-conformance'],
+              }),
+              patch('sys.stdout', new_callable=io.StringIO) as stdout):
+            plan.main()
+        rows = dict(line.split('=', 1) for line in stdout.getvalue().splitlines())
+        self.assertEqual('journey/docker', rows['selected_gates'])
+        self.assertEqual(['native/docker/onboarding'], json.loads(rows['native_checks']))
+        self.assertEqual(['darwin-native-conformance'], json.loads(rows['platform_checks']))
 
     def test_release_docs_change_does_not_select_runtime(self):
         coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())

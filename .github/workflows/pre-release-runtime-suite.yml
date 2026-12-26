@@ -12,6 +12,20 @@ jobs:
       BASEHARBOR_RUNTIME_IMAGE: localhost/baseharbor-runtime:pre-release
       ARTIFACT_DIR: /tmp/baseharbor-atomic-${{ inputs.runtime }}-${{ inputs.gate }}
     steps:
+    - name: Require actual v0.4.29 lifecycle qualification
+      if: inputs.tag == 'v0.4.29' && inputs.gate == 'lifecycle' && inputs.qualification_base_sha != ''
+      env:
+        REUSED_RUN: ${{ inputs.reuse_from }}
+        CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        test -z "$REUSED_RUN"
+        test "$CANDIDATE_ARTIFACT" = pre-release-runtime-candidate
+        case "$BASEHARBOR_TEST_RUNTIME" in
+          docker|podman) ;;
+          *) exit 1 ;;
+        esac
     - name: Download prior gate evidence before reuse
       if: inputs.evidence_reuse && inputs.reuse_from != ''
       uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
@@ -315,6 +329,11 @@ jobs:
           mcp) bash "$workdir/tests/mcp/run.sh" ;;
           agent) bash "$workdir/tests/agent/run.sh" ;;
           shell-ux)
+            if [ -n "${{ inputs.candidate_artifact }}" ]; then
+              shell_binary="$RUNNER_TEMP/pre-release-candidate/baha"
+              chmod 0755 "$shell_binary"
+              "$shell_binary" system version | grep -F "$CANDIDATE_SHA"
+            fi
             export BASEHARBOR_DEMO_OPERATOR_GATE=shell-ux DEMO_ATOMIC_GATE=1
             bash "$workdir/tests/shell-ux/run.sh"
             ;;
@@ -335,6 +354,7 @@ jobs:
         CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
         PR_BASE_SHA: ${{ inputs.trusted_base_sha }}
         QUALIFICATION_BASE_SHA: ${{ inputs.qualification_base_sha }}
+        QUALIFICATION_TAG: ${{ inputs.tag }}
         EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GATE: ${{ inputs.gate }}
@@ -359,6 +379,7 @@ jobs:
         # Ordinary PRs test the synthetic integration commit. A promotion
         # checks the immutable release head from the last published tag instead.
         follow_up_base=
+        native_test_linker=()
         case "$GATE" in
           backup-restore|lifecycle|observability|data-capabilities)
             if [[ -n "$QUALIFICATION_BASE_SHA" ]]; then
@@ -366,6 +387,14 @@ jobs:
                  ( "$GITHUB_BASE_REF" == main || "$GITHUB_BASE_REF" == maintenance/v* ) &&
                  "$PR_HEAD_SHA" == "$CANDIDATE_SHA" ]]
               follow_up_base="$QUALIFICATION_BASE_SHA"
+              if [[ "$GATE" != data-capabilities ]]; then
+                [[ "$QUALIFICATION_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+|-[0-9A-Za-z.-]+)?$ &&
+                   "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+                # Go test links cmd/baha by its import path into the test program.
+                native_test_linker=(
+                  -ldflags "-X github.com/mcpdev80/baseharbor/cmd/baha.version=$QUALIFICATION_TAG -X github.com/mcpdev80/baseharbor/cmd/baha.commit=$CANDIDATE_SHA"
+                )
+              fi
             elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
               [[ "$GITHUB_BASE_REF" != main && "$GITHUB_BASE_REF" != maintenance/v* ]]
               follow_up_base="$PR_BASE_SHA"
@@ -413,7 +442,7 @@ jobs:
             export XDG_DATA_HOME="$RUNNER_TEMP/baseharbor-backup-cli-xdg/data"
             export XDG_CACHE_HOME="$RUNNER_TEMP/baseharbor-backup-cli-xdg/cache"
             BASEHARBOR_APP_BACKUP_ACCEPTANCE=true \
-              go test ./cmd/baha -run '^TestAppBackupRestoreCLIRealDisasterRecovery$' \
+              go test "${native_test_linker[@]}" ./cmd/baha -run '^TestAppBackupRestoreCLIRealDisasterRecovery$' \
                 -count=1 -timeout 35m -v | tee "$RUNNER_TEMP/backup-cli-follow-up.log"
             grep -Eq '^=== RUN +TestAppBackupRestoreCLIRealDisasterRecovery$' "$RUNNER_TEMP/backup-cli-follow-up.log"
             grep -Eq '^--- PASS: TestAppBackupRestoreCLIRealDisasterRecovery([[:space:]]|$)' "$RUNNER_TEMP/backup-cli-follow-up.log"
@@ -421,6 +450,10 @@ jobs:
         fi
         if [ "$GATE" = lifecycle ] && [ -n "$follow_up_base" ]; then
           cd "$GITHUB_WORKSPACE"
+          mandatory_lifecycle=false
+          if [[ "$QUALIFICATION_TAG" == v0.4.29 && -n "$QUALIFICATION_BASE_SHA" ]]; then
+            mandatory_lifecycle=true
+          fi
           changed="$RUNNER_TEMP/native-integration-changed.txt"
           git diff --no-renames --name-only "$follow_up_base" "$CANDIDATE_SHA" -- \
             cmd/baha/app_repository_integration_test.go \
@@ -429,7 +462,7 @@ jobs:
             internal/application/runtime_multi_integration_test.go \
             internal/runtime/service_stop.go \
             internal/runtime/service_stop_test.go > "$changed"
-          if [ -s "$changed" ]; then
+          if [[ "$mandatory_lifecycle" == true || -s "$changed" ]]; then
             bash scripts/ci-runtime-reset.sh "$RUNTIME"
             if ! "$RUNTIME" image inspect localhost/baseharbor-runtime:pre-release >/dev/null 2>&1; then
               archive="$RUNNER_TEMP/pre-release-candidate/baseharbor-runtime-pre-release.tar"
@@ -452,19 +485,19 @@ jobs:
             export BASEHARBOR_PROVIDER_OPENBAO_SCOPE=application
             run_native_test() {
               local package="$1" name="$2" output="$RUNNER_TEMP/${2}.log"
-              go test -p 1 "$package" -run "^${name}$" -count=1 -v | tee "$output"
-              grep -Fq "=== RUN   ${name}" "$output"
+              go test "${native_test_linker[@]}" -p 1 "$package" -run "^${name}$" -count=1 -v | tee "$output"
+              grep -Fxq "=== RUN   ${name}" "$output"
               grep -Eq "^--- PASS: ${name}([[:space:]]|$)" "$output"
             }
-            if grep -Fxq 'cmd/baha/app_repository_integration_test.go' "$changed"; then
+            if [[ "$mandatory_lifecycle" == true ]] || grep -Fxq 'cmd/baha/app_repository_integration_test.go' "$changed"; then
               run_native_test ./cmd/baha TestRepositoryWorkflowRealLifecycle
             fi
-            if grep -Fxq 'cmd/baha/app_workload_integration_test.go' "$changed"; then
+            if [[ "$mandatory_lifecycle" == true ]] || grep -Fxq 'cmd/baha/app_workload_integration_test.go' "$changed"; then
               run_native_test ./cmd/baha TestRepositoryComposeWorkloadUsesBaseHarborBackendsInCI
               run_native_test ./cmd/baha TestRepositoryComposeWorkloadOnlyLifecycleInCI
               run_native_test ./cmd/baha TestRepositoryBuildWorkloadRebuildsSourceChangesInCI
             fi
-            if grep -Fxq 'internal/application/runtime_multi_integration_test.go' "$changed"; then
+            if [[ "$mandatory_lifecycle" == true ]] || grep -Fxq 'internal/application/runtime_multi_integration_test.go' "$changed"; then
               run_native_test ./internal/application TestMultiInstanceComposeLifecycleInCI
             fi
             if grep -Fxq 'internal/runtime/service_stop.go' "$changed" || \
@@ -611,7 +644,7 @@ jobs:
             env BASEHARBOR_OBSERVABILITY_ACCEPTANCE=1 \
                 BASEHARBOR_PROVIDER_POSTGRESQL_SCOPE=application \
                 BASEHARBOR_PROVIDER_VALKEY_SCOPE=application \
-                go test -p 1 ./cmd/baha -run '^TestObservabilityFullStackAcceptanceInCI$' -count=1 -v \
+                go test "${native_test_linker[@]}" -p 1 ./cmd/baha -run '^TestObservabilityFullStackAcceptanceInCI$' -count=1 -v \
                 | tee "$RUNNER_TEMP/observability-fullstack.log"
             grep -Eq '^=== RUN +TestObservabilityFullStackAcceptanceInCI$' "$RUNNER_TEMP/observability-fullstack.log"
             grep -Eq '^--- PASS: TestObservabilityFullStackAcceptanceInCI( |$)' "$RUNNER_TEMP/observability-fullstack.log"

@@ -249,6 +249,30 @@ class WorkflowWiring(unittest.TestCase):
         for upload in evidence_uploads:
             self.assertIn('inputs.evidence_reuse', upload.get('if', ''))
 
+    def test_shell_ux_executes_the_packaged_cli_from_path(self):
+        step = next(s for s in self.suite['jobs']['gate']['steps'] if s.get('id') == 'static_gate')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            artifact = root / 'pre-release-candidate'
+            artifact.mkdir()
+            demo = root / 'demo'
+            script_dir = demo / 'tests' / 'shell-ux'
+            script_dir.mkdir(parents=True)
+            for name in ('baha', 'baha-ci-operator-testonly'):
+                binary = artifact / name
+                binary.write_text('#!/bin/sh\nprintf "%s\\n" "$CANDIDATE_SHA"\n')
+                binary.chmod(0o644)
+            (script_dir / 'run.sh').write_text(
+                'set -eu\n'
+                'test "$BAHA" = "$RUNNER_TEMP/pre-release-candidate/baha-ci-operator-testonly"\n'
+                'PATH="$RUNNER_TEMP/pre-release-candidate:$PATH" baha system version\n')
+            run = step['run'].replace('${{ steps.demo.outputs.workdir }}', str(demo))
+            run = run.replace('${{ inputs.candidate_artifact }}', 'pre-release-source-candidate')
+            env = dict(os.environ, GATE='shell-ux', RUNNER_TEMP=tmp, CANDIDATE_SHA=FULL_A,
+                       GOFLAGS='-tags=baseharbor_ci_operator_testonly', ARTIFACT_DIR=str(root / 'out'))
+            completed = subprocess.run(['bash', '-c', run], env=env, text=True, capture_output=True)
+            self.assertEqual(0, completed.returncode, completed.stderr + completed.stdout)
+
     def test_targeted_full_destroy_passes_one_exact_candidate_to_the_runtime_suite(self):
         candidate = self.targeted['jobs']['runtime_candidate']
         selected = self.targeted['jobs']['selected_gate']
@@ -428,7 +452,8 @@ class WorkflowWiring(unittest.TestCase):
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA='a' * 40,
                        PR_HEAD_SHA='f' * 40, FAKE_SOURCE_VALIDATOR=str(source_validator),
                        RUNTIME='podman', GATE='lifecycle', GITHUB_EVENT_NAME='pull_request', GITHUB_BASE_REF='feature/native',
-                       QUALIFICATION_BASE_SHA='', PR_BASE_SHA='c' * 40, EVENT_BASE_SHA='c' * 40, FAKE_OUTCOME='pass')
+                       QUALIFICATION_BASE_SHA='', QUALIFICATION_TAG='', PR_BASE_SHA='c' * 40,
+                       EVENT_BASE_SHA='c' * 40, FAKE_OUTCOME='pass')
             for path, expected in mapping.items():
                 with self.subTest(path=path):
                     calls = root / 'calls'
@@ -439,6 +464,19 @@ class WorkflowWiring(unittest.TestCase):
                     self.assertEqual(expected, calls.read_text().splitlines())
                     self.assertEqual('publish localhost/baseharbor-runtime:pre-release localhost:5000/baseharbor-runtime:pre-release',
                                      (root / 'registry-publish').read_text().strip())
+            expected_release_cases = [name for cases in mapping.values() for name in cases]
+            for runtime in ('docker', 'podman'):
+                with self.subTest(qualification=runtime):
+                    calls = root / 'calls'
+                    calls.unlink(missing_ok=True)
+                    promotion = dict(env, RUNTIME=runtime, QUALIFICATION_TAG='v0.4.29',
+                                     QUALIFICATION_BASE_SHA='d' * 40, CHANGED_PATH='',
+                                     PR_BASE_SHA='', PR_HEAD_SHA=env['CANDIDATE_SHA'],
+                                     GITHUB_BASE_REF='main')
+                    result = subprocess.run(['bash', '-c', block], env=promotion,
+                                            capture_output=True, text=True)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertEqual(expected_release_cases, calls.read_text().splitlines())
             bad = {**env, 'CHANGED_PATH': next(iter(mapping)), 'FAKE_OUTCOME': 'skip'}
             self.assertNotEqual(0, subprocess.run(['bash', '-c', block], env=bad, capture_output=True).returncode)
             bad = {**env, 'CHANGED_PATH': next(iter(mapping)), 'DIFF_ERROR': '1'}
@@ -606,7 +644,7 @@ esac
                        GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, CANDIDATE_SHA=candidate,
                        PR_HEAD_SHA=candidate, EVENT_BASE_SHA=pr_base, PR_BASE_SHA='',
                        QUALIFICATION_BASE_SHA=qualification, GITHUB_EVENT_NAME='pull_request',
-                       GITHUB_BASE_REF='main', GATE='lifecycle',
+                       GITHUB_BASE_REF='main', GATE='lifecycle', QUALIFICATION_TAG='v0.4.28',
                        FAKE_SOURCE_VALIDATOR=str(source_validator))
             promotion = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected], env=env,
                                         capture_output=True, text=True)

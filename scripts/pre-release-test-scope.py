@@ -25,6 +25,7 @@ RUNTIMES = ("docker", "podman")
 
 SECRETS_LIFECYCLE_INPUTS = (
     "cmd/baha/app_secrets_selective_runtime_test.go",
+    "cmd/baha/application_broker_observation.go",
     "cmd/baha/application_management_dependency.go",
     "cmd/baha/app_core_requirement.go",
     "cmd/baha/core_installation.go",
@@ -262,7 +263,7 @@ def main():
             for matrix, scope, tests, inputs in scopes]
     green = set()
     token = os.environ.get("GH_TOKEN", "")
-    if qualified and rows and token:
+    if qualified and args.tag != "v0.4.29" and rows and token:
         try:
             green = previous_profiles(args.repo, args.run_id, args.tag, token, [row for _, row in rows])
         except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError) as error:
