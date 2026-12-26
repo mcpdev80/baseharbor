@@ -37,11 +37,11 @@ func quadletSystemctlMode(ctx context.Context, input []byte, noBlock bool, crede
 	if noBlock && len(args) > 0 && (args[0] == "start" || args[0] == "restart") {
 		full = append([]string{"--user", "--no-block"}, args...)
 	}
-	env, err := packageExecutor.RuntimeEnv()
+	env, err := quadletExecutor(ctx).RuntimeEnv()
 	if err != nil {
 		return "", err
 	}
-	output, err := packageExecutor.RunCommand(ctx, "systemctl", full, env, input)
+	output, err := quadletExecutor(ctx).RunCommand(ctx, "systemctl", full, env, input)
 	if err != nil {
 		message := strings.TrimSpace(scrubQuadletStderr(err.Error(), credentialValues...))
 		if message == "" {
@@ -113,7 +113,7 @@ func credentialsReferenceValue(key string) bool {
 // os.WriteFile/os.MkdirAll path remains between the install and validate
 // paths and their unit directory.
 func WriteQuadletProject(ctx context.Context, dir string, project QuadletProject) error {
-	if err := packageExecutor.EnsureUnitDir(ctx, dir, 0o700); err != nil {
+	if err := quadletExecutor(ctx).EnsureUnitDir(ctx, dir, 0o700); err != nil {
 		return err
 	}
 	names := make([]string, 0, len(project.Files))
@@ -126,7 +126,7 @@ func WriteQuadletProject(ctx context.Context, dir string, project QuadletProject
 		if strings.HasSuffix(name, ".network") || strings.HasSuffix(name, ".volume") || strings.HasSuffix(name, ".container") || strings.HasSuffix(name, ".build") {
 			mode = 0o644
 		}
-		if err := packageExecutor.WriteUnitFile(ctx, dir, name, []byte(project.Files[name]), mode); err != nil {
+		if err := quadletExecutor(ctx).WriteUnitFile(ctx, dir, name, []byte(project.Files[name]), mode); err != nil {
 			return err
 		}
 	}
@@ -143,27 +143,27 @@ func quadletValidateProjectMode(ctx context.Context, project QuadletProject, cre
 	// through the Executor seam: the local executor stages it on the host,
 	// the machine executor inside the verified machine VM. No host temporary
 	// directory is created and no VM staging directory is left behind.
-	dir, err := packageExecutor.MakeTempUnitDir(ctx)
+	dir, err := quadletExecutor(ctx).MakeTempUnitDir(ctx)
 	if err != nil {
 		return err
 	}
-	defer packageExecutor.RemoveUnitDir(context.WithoutCancel(ctx), dir)
+	defer quadletExecutor(ctx).RemoveUnitDir(context.WithoutCancel(ctx), dir)
 	if err := WriteQuadletProject(ctx, dir, project); err != nil {
 		return err
 	}
-	generator, err := packageExecutor.QuadletGeneratorPath(ctx)
+	generator, err := quadletExecutor(ctx).QuadletGeneratorPath(ctx)
 	if err != nil {
 		return err
 	}
 	// Only the executor's runtime environment plus the staging directory
 	// reaches the generator: the host ambient environment must not leak into
 	// a machine VM session (machineExecutor.RuntimeEnv reports none).
-	env, err := packageExecutor.RuntimeEnv()
+	env, err := quadletExecutor(ctx).RuntimeEnv()
 	if err != nil {
 		return err
 	}
 	env = append(env, "QUADLET_UNIT_DIRS="+dir)
-	_, err = packageExecutor.RunCommand(ctx, generator, []string{"--user", "--dryrun"}, env, nil)
+	_, err = quadletExecutor(ctx).RunCommand(ctx, generator, []string{"--user", "--dryrun"}, env, nil)
 	if err != nil {
 		return fmt.Errorf("validate Quadlet project %s: %s", project.Project, scrubQuadletStderr(strings.TrimSpace(err.Error()), credentialValues...))
 	}
@@ -174,11 +174,11 @@ func quadletValidateProjectMode(ctx context.Context, project QuadletProject, cre
 // credential values for defense-in-depth scrubbing of the generator and
 // daemon-reload error paths.
 func quadletInstallProjectMode(ctx context.Context, project QuadletProject, credentialValues []string) error {
-	dir, err := packageExecutor.UnitDir()
+	dir, err := quadletExecutor(ctx).UnitDir()
 	if err != nil {
 		return err
 	}
-	if err := packageExecutor.EnsureUnitDir(ctx, dir, 0o700); err != nil {
+	if err := quadletExecutor(ctx).EnsureUnitDir(ctx, dir, 0o700); err != nil {
 		return err
 	}
 
@@ -213,7 +213,7 @@ func quadletInstallProjectMode(ctx context.Context, project QuadletProject, cred
 			if unit := quadletUnitForFile(name); unit != "" && strings.HasSuffix(name, ".container") {
 				_, _ = quadletSystemctl(ctx, nil, "stop", unit)
 			}
-			if err := packageExecutor.RemoveUnitFile(ctx, dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := quadletExecutor(ctx).RemoveUnitFile(ctx, dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 		}
@@ -240,7 +240,7 @@ func quadletSystemctlScrubbed(ctx context.Context, input []byte, credentialValue
 // no stale unit definitions behind. It is best-effort and returns no error:
 // callers keep their original outcome.
 func quadletRemoveInstalledProjectFiles(ctx context.Context, project QuadletProject, credentialValues []string) {
-	dir, err := packageExecutor.UnitDir()
+	dir, err := quadletExecutor(ctx).UnitDir()
 	if err != nil {
 		return
 	}
@@ -255,7 +255,7 @@ func quadletRemoveInstalledProjectFiles(ctx context.Context, project QuadletProj
 		_, _ = quadletSystemctlScrubbed(ctx, nil, credentialValues, stop...)
 	}
 	for name := range project.Files {
-		if err := packageExecutor.RemoveUnitFile(ctx, dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := quadletExecutor(ctx).RemoveUnitFile(ctx, dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 	}

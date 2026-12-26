@@ -29,6 +29,10 @@ func quadletGeneratorPath() (string, error) {
 
 // QuadletAvailable reports whether this host can run rootless Podman Quadlet units.
 func QuadletAvailable(ctx context.Context) bool {
+	if localMachinePlatform {
+		_, err := New(ctx)
+		return err == nil
+	}
 	if _, err := quadletGeneratorPath(); err != nil {
 		return false
 	}
@@ -71,7 +75,7 @@ func quadletInstalledProjectFiles(ctx context.Context, dir, project string) ([]s
 	// The installed unit listing reads through the Executor seam, so the
 	// install, remove and completion paths observe the same unit directory the
 	// active executor realizes.
-	entries, err := packageExecutor.ListUnitFiles(ctx, dir)
+	entries, err := quadletExecutor(ctx).ListUnitFiles(ctx, dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -158,7 +162,7 @@ func quadletInstallProject(ctx context.Context, project QuadletProject) error {
 }
 
 func quadletChangedServiceUnits(ctx context.Context, project QuadletProject) ([]string, error) {
-	dir, err := packageExecutor.UnitDir()
+	dir, err := quadletExecutor(ctx).UnitDir()
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +173,7 @@ func quadletChangedServiceUnits(ctx context.Context, project QuadletProject) ([]
 		if ext != ".container" && ext != ".env" {
 			continue
 		}
-		actual, err := packageExecutor.ReadUnitFile(ctx, dir, name)
+		actual, err := quadletExecutor(ctx).ReadUnitFile(ctx, dir, name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -210,7 +214,7 @@ func quadletProjectInstalledUnchanged(ctx context.Context, dir string, project Q
 	}
 
 	for name, desired := range project.Files {
-		actual, err := packageExecutor.ReadUnitFile(ctx, dir, name)
+		actual, err := quadletExecutor(ctx).ReadUnitFile(ctx, dir, name)
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
@@ -425,11 +429,11 @@ func quadletEnsureServiceContainersExist(ctx context.Context, project QuadletPro
 		if !ok {
 			return fmt.Errorf("Quadlet service %q has no expected container name", service)
 		}
-		env, err := packageExecutor.RuntimeEnv()
+		env, err := quadletExecutor(ctx).RuntimeEnv()
 		if err != nil {
 			return err
 		}
-		_, err = packageExecutor.RunCommand(ctx, "podman", []string{"container", "exists", container}, env, nil)
+		_, err = quadletExecutor(ctx).RunCommand(ctx, "podman", []string{"container", "exists", container}, env, nil)
 		if err == nil {
 			continue
 		}
@@ -441,11 +445,11 @@ func quadletEnsureServiceContainersExist(ctx context.Context, project QuadletPro
 
 func quadletSystemctlCombined(ctx context.Context, args ...string) (string, error) {
 	full := append([]string{"--user"}, args...)
-	env, err := packageExecutor.RuntimeEnv()
+	env, err := quadletExecutor(ctx).RuntimeEnv()
 	if err != nil {
 		return "", err
 	}
-	output, err := packageExecutor.RunCommand(ctx, "systemctl", full, env, nil)
+	output, err := quadletExecutor(ctx).RunCommand(ctx, "systemctl", full, env, nil)
 	if err != nil {
 		return output, fmt.Errorf("systemctl --user %s: %w", strings.Join(args, " "), err)
 	}
@@ -473,11 +477,11 @@ func quadletServiceDiagnostic(ctx context.Context, unit string) string {
 }
 
 func quadletJournalctlCombined(ctx context.Context, args ...string) (string, error) {
-	env, err := packageExecutor.RuntimeEnv()
+	env, err := quadletExecutor(ctx).RuntimeEnv()
 	if err != nil {
 		return "", err
 	}
-	output, err := packageExecutor.RunCommand(ctx, "journalctl", args, env, nil)
+	output, err := quadletExecutor(ctx).RunCommand(ctx, "journalctl", args, env, nil)
 	if err != nil {
 		return output, fmt.Errorf("journalctl %s: %w", strings.Join(args, " "), err)
 	}
@@ -553,11 +557,11 @@ func quadletFileForUnit(project QuadletProject, unit, kind string) string {
 }
 
 func quadletRuntimeResourceExists(ctx context.Context, kind, name string) (bool, error) {
-	env, err := packageExecutor.RuntimeEnv()
+	env, err := quadletExecutor(ctx).RuntimeEnv()
 	if err != nil {
 		return false, err
 	}
-	_, err = packageExecutor.RunCommand(ctx, "podman", []string{kind, "exists", name}, env, nil)
+	_, err = quadletExecutor(ctx).RunCommand(ctx, "podman", []string{kind, "exists", name}, env, nil)
 	if err == nil {
 		return true, nil
 	}
@@ -617,7 +621,7 @@ func quadletRemoveProject(ctx context.Context, project QuadletProject, destroyVo
 		return err
 	}
 
-	dir, err := packageExecutor.UnitDir()
+	dir, err := quadletExecutor(ctx).UnitDir()
 	if err != nil {
 		return err
 	}
@@ -677,7 +681,7 @@ func quadletRemoveProject(ctx context.Context, project QuadletProject, destroyVo
 		if !destroyVolumes && strings.HasSuffix(name, ".volume") {
 			continue
 		}
-		if err := packageExecutor.RemoveUnitFile(ctx, dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := quadletExecutor(ctx).RemoveUnitFile(ctx, dir, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

@@ -1,14 +1,16 @@
 # Plattformunterstützung
 
-Unterstützung gilt je Betriebssystem, Architektur und Laufzeit. Die Matrix unten zeigt die Plattformnachweise aus der Entwicklung vom 23. Dezember 2026 und ihren jeweiligen Umfang. Die [Release-Abnahme v0.4.29](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261017-release-0-4-29-qualify.md) dokumentiert die Ergebnisse für den endgültigen Quellstand und den zugehörigen Demo-Pin.
+Unterstützung gilt je Betriebssystem, Architektur und Laufzeit. Unter der Matrix findest du frühere Entwicklungsnachweise. Die [Release-Abnahme v0.4.29](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261017-release-0-4-29-qualify.md) ordnet jede erforderliche Prüfung dem endgültigen Quellstand und dem zugehörigen Demo-Pin zu.
 
 | Host / Ausführungsumgebung | Runtime | amd64 | arm64 | Nachweis / Einschränkung |
 | --- | --- | --- | --- | --- |
 | Natives Linux | Docker / Compose | TESTED (Runtime) | Build und Artefakt veröffentlicht, Runtime unbewiesen | [Kandidaten-Runtime-Abnahme](https://github.com/mcpdev80/baseharbor/actions/runs/51461412758/job/159027585586): ubuntu-latest, Docker-Engine, 9m39s, success; plus die breite Linux-Unit-Suite (Protokollzeile 3) |
 | Natives Linux mit User-systemd | Rootless Podman / Quadlet | TESTED (Runtime) | Build und Artefakt veröffentlicht, Runtime unbewiesen | [Kandidaten-Runtime-Abnahme](https://github.com/mcpdev80/baseharbor/actions/runs/51461413224/job/159027592997): ubuntu-latest, rootless Podman + Quadlet, 9m42s, success; User-systemd ist erforderlich |
-| WSL2-Linux-Gast | Vorbereitetes TLS/mTLS-Target (Dev Remote; kein Container-Engine-Anspruch) | TESTED (ausgeführte Teilmenge) | Nicht nachgewiesen | [Echte WSL2-Dev-Remote-Journey](https://github.com/mcpdev80/baseharbor/actions/runs/51454249359/job/159003377763): windows-2025 mit echtem importiertem WSL2-Gast, GOOS=linux amd64 im Gast, 2m35s, success. Dev Local bleibt Anleitung plus fail-closed Echthost-Bindung; siehe [WSL2 Dev Local Anleitung](../how-to/wsl2-dev-local.md). Ein Linux-Binary belegt weder WSL-Dienstbetrieb noch Netzwerk- oder Terminalverhalten |
+| WSL2-Linux-Gast | Vorbereitetes TLS/mTLS-Target (Dev Remote; kein Container-Engine-Anspruch) | TESTED (ausgeführte Teilmenge) | Nicht nachgewiesen | [Echte WSL2-Dev-Remote-Journey](https://github.com/mcpdev80/baseharbor/actions/runs/51454249359/job/159003377763): windows-2025 mit echtem importiertem WSL2-Gast, GOOS=linux amd64 im Gast, 2m35s, success. |
+| WSL2-Linux-Gast | Rootless Docker / Compose (Dev Local) | Qualifizierter Pfad | Nicht nachgewiesen | [WSL2-Einrichtung](../how-to/wsl2-dev-local.md) und [Release-Abnahme](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261017-release-0-4-29-qualify.md) |
 | Natives Windows | Beliebig | Kein unterstütztes Release-Binary und keine qualifizierte Runtime | Nicht unterstützt | Kein natives Windows-Core-Artefakt oder nachgewiesener Lifecycle. Der Doctor verhält sich auf nativem Windows fail-closed und verweist auf einen WSL2-Linux-Gast |
-| Natives macOS | Client für Remote-/VM-Target | Veröffentlichtes Binary; Cross-Build/Vet und Packaging verifiziert; kein nativer Nachweis | Veröffentlichtes Binary; PORTABILITY-VERIFIED (native Konformität, Installer und Updater auf macos-15 arm64) | Gehostete Darwin-Lanes (Protokollzeilen 5–10). Core-Runtime auf macOS ist NOT RUN / vertagt unter [core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md); macOS Docker Desktop und Podman Machine sind weder TESTED noch SUPPORTED |
+| Natives macOS | Darwin-CLI | Intel-Archiv mit Cross-Build und Paketprüfung | arm64-Archiv mit nativer Portabilitäts-, Installer- und Updater-Prüfung | Gehostete Darwin-Prüfungen (Protokollzeilen 5–10) |
+| Natives macOS | Docker Desktop und Rootless Podman Machine (Dev Local) | Runtime nicht nachgewiesen | Qualifizierter Pfad auf Apple Silicon | [Dev-Local-Einrichtung](../how-to/macos-dev-local.md) und [native Runtime-Abnahme](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md) |
 | Linux | Kubernetes / K3s | Architektur-/Adoption-Nachweis | Nicht nachgewiesen | Quellcode-/Adoption-Tests stellen keinen unterstützten Runtime-Provider bereit |
 | Linux | OpenShift / OKD | Geplant | Nicht nachgewiesen | Namespace-Design allein begründet keine Runtime-Unterstützung |
 
@@ -33,14 +35,21 @@ Der damalige Plattformstand war `0e8e1d7896017f2761071ae6151d2cfa7e88d2d1` (`dev
 | 9 | Darwin-Installer-Verifizierung (Archivauswahl + Checksummen-Ablehnung) | `f06398723` (PR #2197 Head) | darwin/arm64 | lokales Kandidaten-Archiv via Stub (kein veröffentlichtes Artefakt) | macos-15 | [Job 156457644608](https://github.com/mcpdev80/baseharbor/actions/runs/50703488069/job/156457644608) | 8s | success |
 | 10 | Darwin-Self-Update-Tests | `4c49bf989` (PR #2196 Head) | darwin/arm64 | — | macos-15 | [Job 156611060457](https://github.com/mcpdev80/baseharbor/actions/runs/50752036928/job/156611060457) | 1m30s | success |
 
-Darwin-arm64/-amd64-Release-Archive werden mit Checksummen und Provenance-Subjects veröffentlicht (gemergt als [`020155e182144757169038c2fa9cba4fb28dd829`](https://github.com/mcpdev80/baseharbor/commit/020155e182144757169038c2fa9cba4fb28dd829)). Der Release-Source-Preflight-Flow verifiziert den Release-Snapshot und behauptet beide Darwin-Archive samt Checksummen bei der Release-Quellen-Qualifizierung; die Verifizierung veröffentlichter Darwin-Artefakte folgt der autorisierten v0.4.29-Veröffentlichung. macOS Docker Desktop und Podman Machine Runtime-Nachweise sind NOT RUN und unter core-884 vertagt; weder ein Mock noch ein Build erreicht dort TESTED oder SUPPORTED.
+Darwin-arm64/-amd64-Release-Archive werden mit Checksummen und Provenance-Subjects veröffentlicht (gemergt als [`020155e182144757169038c2fa9cba4fb28dd829`](https://github.com/mcpdev80/baseharbor/commit/020155e182144757169038c2fa9cba4fb28dd829)). Der Release-Source-Preflight-Flow verifiziert den Release-Snapshot und behauptet beide Darwin-Archive samt Checksummen bei der Release-Quellen-Qualifizierung. Die veröffentlichten Darwin-Artefakte werden nach der Freigabe von v0.4.29 verifiziert.
 
-## macOS und Docker Desktop
+## macOS Dev Local
 
-Die gehostete macOS-CI qualifiziert den Darwin-Docker-Desktop-Adapter ohne Start einer Runtime-VM: Darwin-seitige Kommandoselektion, Endpoint-Parsing, fail-closed Endpoint-Eigentümerschaft sowie Diagnosen für nicht verfügbare oder unzureichende VMs laufen gegen deterministische Inject-Fixtures (Protokollzeile 8). Das ist nur ein Nachweis des Adapterverhaltens. Er ist kein End-to-End-Startnachweis und begründet keinen Dev-Local-Runtime-Support; der Live-Engine-Smoke und die Verifikation von HTTPS und der Bereinigung eigens erzeugter Ressourcen sind an die separate Qualifizierung auf einem echten Mac-Runner vertagt ([core-884](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md)). Die macOS-CLI wird separat ausgeliefert. Die echte Core-Laufzeitabnahme unter macOS bleibt zurückgestellt.
+Die gehostete macOS-CI prüft den Docker-Desktop-Adapter mit kontrollierten
+Testdaten sowie die native Darwin-Portabilität und die Archive. Die
+Dev-Local-Abnahme verwendet das native Apple-Silicon-CLI und beide echten
+lokalen Engines. Die [Mac-Abnahmekarte](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/core-884-tests-macos-runtime-real-mac.md) dokumentiert die
+Engine-Nachweise. Die [Release-Abnahme](https://github.com/mcpdev80/baseharbor-plan/blob/main/tasks/t-20261017-release-0-4-29-qualify.md) ordnet sie dem eingefrorenen
+Kandidaten zu.
 
 ## Doctor-Unterstützungsaussagen
 
-Der Doctor meldet seine Host-OS-Aussage aus derselben Matrix: Linux ist der unterstützte Runtime-Host; Darwin ist ein veröffentlichter, portabilitätsgeprüfter Client-Host; natives Windows und andere unveröffentlichte Plattformen verhalten sich fail-closed und verweisen auf einen WSL2-Linux-Gast, statt Unterstützung zu behaupten.
+Der Doctor meldet das Betriebssystem des Entwicklungsrechners und prüft die
+gewählte Laufzeit separat. Folge der Anleitung für die verifizierte lokale
+Engine. Unter nativem Windows verweist der Doctor auf einen WSL2-Linux-Gast.
 
 Console und Node Connector sind archivierte Begleitrepositories. BaseHarbor und die Referenz-Demo bilden den aktiven Release-Umfang.

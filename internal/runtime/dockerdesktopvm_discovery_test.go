@@ -104,6 +104,31 @@ func healthyFixture() discoveryFixture {
 // strPtr is a small fixture helper for pointer-valued store strings.
 func strPtr(s string) *string { return &s }
 
+func TestMacOSDockerDesktopRejectsSharingItsAuthorityDirectory(t *testing.T) {
+	home := t.TempDir()
+	authority := filepath.Join(home, ".docker", "run")
+	child := filepath.Join(authority, "child")
+	project := filepath.Join(home, "project")
+	for _, path := range []string{child, project} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(home, "authority-alias")
+	if err := os.Symlink(authority, alias); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "unix://" + filepath.Join(authority, "docker.sock")
+	if !macOSDockerDesktopSharesSafe(endpoint, []string{project}) {
+		t.Fatal("unrelated project root should remain available for sharing")
+	}
+	for _, path := range []string{home, authority, child, alias, filepath.Join(home, "unresolved")} {
+		if macOSDockerDesktopSharesSafe(endpoint, []string{project, path}) {
+			t.Errorf("shared authority or unresolved path %q was accepted", path)
+		}
+	}
+}
+
 // TestDockerDesktopVMDiscoveryNotDiscoveredWithoutDesktopEvidence verifies an
 // endpoint on a host without Desktop socket match and without the daemon's
 // Docker Desktop answer carries no vm-isolated claim and no failure: the

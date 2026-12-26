@@ -191,8 +191,12 @@ func verifyLocalBootstrapRuntime(ctx context.Context, target deployment.Resolved
 	}
 	if engine := bhruntime.DockerEngineForProvider(provider); engine != nil {
 		info, err := os.Lstat(strings.TrimPrefix(engine.Endpoint, "unix://"))
-		if err != nil || engine.Mode != "rootless" || info.Mode()&os.ModeSocket == 0 || !ownedByEffectiveUser(info) {
-			return errors.New("Core bootstrap requires a rootless Docker socket owned by the local OS user")
+		if err != nil || info.Mode()&os.ModeSocket == 0 || !ownedByEffectiveUser(info) {
+			return errors.New("Core bootstrap requires a Docker socket owned by the local OS user")
+		}
+		implicitDocker := target.DockerEndpoint == "" && target.DockerContext == "" && target.DockerMode == ""
+		if engine.Mode != "rootless" && !(implicitDocker && engine.VerifiedMacOSDesktopWorkstation()) {
+			return errors.New("Core bootstrap requires rootless Docker or the verified native macOS Docker Desktop workstation")
 		}
 	}
 	if err := verifyLocalRuntimeBinding(ctx, target, provider); err != nil {

@@ -324,7 +324,8 @@ func isRuntimeSocket(source string) bool {
 	case "/var/run/docker.sock", "/run/docker.sock", "/run/podman/podman.sock":
 		return true
 	}
-	return strings.HasSuffix(source, "/podman/podman.sock")
+	return strings.HasSuffix(source, "/podman/podman.sock") ||
+		strings.HasSuffix(source, "/.docker/run/docker.sock")
 }
 
 func criticalHostMount(source string) bool {

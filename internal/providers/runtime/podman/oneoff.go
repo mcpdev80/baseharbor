@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"sort"
 	"strings"
 )
@@ -177,6 +176,7 @@ func nativeOneOffArgs(project, composePath string, model quadletComposeProject, 
 }
 
 func (p PodmanProvider) runNativeComposeOneOff(ctx context.Context, project string, files []string, environment map[string]string, stdin io.Reader, stdout, stderr io.Writer, command []string) error {
+	ctx = p.quadletContext(ctx)
 	r, err := parseNativeOneOff(command)
 	if err != nil {
 		return err
@@ -230,7 +230,7 @@ func (p PodmanProvider) runNativeComposeOneOff(ctx context.Context, project stri
 		}
 		args = append([]string{args[0], "--env-file", file.Name()}, args[1:]...)
 	}
-	cmd := exec.CommandContext(ctx, p.CommandPath(), args...)
+	cmd := podmanRuntimeCommand(ctx, p.CommandPath(), args...)
 	cmd.Env = runtimeCommandEnv(p.CommandPath())
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	if err := cmd.Run(); err != nil {

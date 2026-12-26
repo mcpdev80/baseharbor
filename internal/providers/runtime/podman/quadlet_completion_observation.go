@@ -2,6 +2,7 @@ package podman
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 // authority when Podman has removed the one-shot container. It never starts or
 // repairs a unit, synthesizes a container, or changes stored completion state.
 func (p PodmanProvider) ObserveProjectServiceCompletion(ctx context.Context, project, compose, env, service string) (bool, error) {
+	ctx = p.quadletContext(ctx)
 	q, err := quadletRenderProject(compose, env, project)
 	if err != nil {
 		return false, err
@@ -22,11 +24,11 @@ func (p PodmanProvider) ObserveProjectServiceCompletion(ctx context.Context, pro
 	if !exists || !q.CompletedServices[service] {
 		return false, nil
 	}
-	dir, err := quadletUserUnitDir()
+	dir, err := quadletExecutor(ctx).UnitDir()
 	if err != nil {
 		return false, err
 	}
-	if !quadletCompletionFilesOwned(dir, q) {
+	if !p.completionFilesOwned(ctx, dir, q) {
 		return false, nil
 	}
 	unchanged, err := quadletProjectInstalledUnchanged(ctx, dir, q)
@@ -46,6 +48,9 @@ func (p PodmanProvider) ObserveProjectServiceCompletion(ctx context.Context, pro
 			}
 		}
 	}
+	if p.machine != nil {
+		runtimeDir = fmt.Sprintf("/run/user/%d", p.machine.guestUID)
+	}
 	if !quadletCompletionUnitOwned(properties, dir, runtimeDir, unit) {
 		return false, nil
 	}
@@ -53,9 +58,36 @@ func (p PodmanProvider) ObserveProjectServiceCompletion(ctx context.Context, pro
 	// observer stays read-only and an incomplete task remains unverified.
 	probe, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
+	if p.machine != nil {
+		_, err := p.executor.RunCommand(probe, "/bin/sh", []string{"-ec", quadletCompletedDependencyScript(unit)}, nil, nil)
+		return err == nil, nil
+	}
 	command := exec.CommandContext(probe, "/bin/sh", "-ec", quadletCompletedDependencyScript(unit))
 	command.Env = quadletUserRuntimeEnv()
 	return command.Run() == nil, nil
+}
+
+// Match the native owner, non-symlink, mode and hard-link checks in the
+// guest. Paths cross the SSH boundary as separate quoted arguments.
+func (p PodmanProvider) completionFilesOwned(ctx context.Context, dir string, project QuadletProject) bool {
+	if p.machine == nil {
+		return quadletCompletionFilesOwned(dir, project)
+	}
+	const script = `dir=$1; shift
+verify_owner() {
+	[ ! -L "$1" ] && [ "$(stat -c %u -- "$1")" = "$(id -u)" ] &&
+	[ -z "$(find "$1" -maxdepth 0 -perm /022 -print)" ]
+}
+[ -d "$dir" ] && verify_owner "$dir" || exit 1
+for unit do
+	[ -f "$unit" ] && verify_owner "$unit" && [ "$(stat -c %h -- "$unit")" = 1 ] || exit 1
+done`
+	args := []string{"-ec", script, "baha-verify-unit-ownership", dir}
+	for name := range project.Files {
+		args = append(args, filepath.Join(dir, name))
+	}
+	_, err := p.executor.RunCommand(ctx, "/bin/sh", args, nil, nil)
+	return err == nil
 }
 
 func quadletCompletionFilesOwned(dir string, project QuadletProject) bool {

@@ -4,9 +4,9 @@ import (
 	"context"
 	"io"
 
+	"github.com/mcpdev80/baseharbor/internal/hostplatform"
 	"github.com/mcpdev80/baseharbor/internal/hostresource"
 	"github.com/mcpdev80/baseharbor/internal/machine"
-	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 	"github.com/mcpdev80/baseharbor/internal/targetsession"
 )
 
@@ -19,8 +19,9 @@ func remoteApplicationProjectRuntime(ctx context.Context, resolved resolvedAppli
 }
 
 func runApplicationMemoryPreflight(ctx context.Context, in io.Reader, out io.Writer, resolved resolvedApplication, estimate hostresource.MemoryEstimate, mutating bool) error {
-	if resolved.Target.AccessProvider == "" || resolved.Target.AccessProvider == "local" {
-		return runHostMemoryPreflight(ctx, in, out, bhruntime.ProviderKind(resolved.Target.RuntimeProvider), estimate, mutating)
+	if resolved.Target.AccessProvider == "" || resolved.Target.AccessProvider == "local" ||
+		(hostplatform.IsDarwin() && isLocalRuntimeAccessProvider(resolved.Target.AccessProvider)) {
+		return runLocalTargetMemoryPreflight(ctx, in, out, resolved.Target, estimate, mutating)
 	}
 	runtime, err := remoteApplicationProjectRuntime(ctx, resolved)
 	if err != nil {

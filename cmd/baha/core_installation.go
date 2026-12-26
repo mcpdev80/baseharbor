@@ -131,7 +131,7 @@ func installCore(ctx context.Context, in io.Reader, out io.Writer, opts runtimeU
 				}
 				opts.RecoveryFile = path
 			}
-			return runHostMemoryPreflight(ctx, in, out, bhruntime.ProviderKind(target.RuntimeProvider), estimate, true)
+			return runLocalTargetMemoryPreflight(ctx, in, out, target, estimate, true)
 		},
 		SQL: func(ctx context.Context, state coreinstallation.State) error {
 			// Existing provider lifecycle already performs ownership, config and TLS checks.

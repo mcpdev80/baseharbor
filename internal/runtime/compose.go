@@ -27,6 +27,16 @@ func NewCLIBackend(command string, prefix ...string) Compose {
 	return Compose{command: command, prefix: append([]string(nil), prefix...)}
 }
 
+// NewCLIBackendWithEngineArgs applies the runtime's endpoint selection to
+// direct engine calls as well as Compose invocations.
+func NewCLIBackendWithEngineArgs(command string, engineArgs []string, composeCommand string) Compose {
+	return Compose{
+		command:    command,
+		engineArgs: append([]string(nil), engineArgs...),
+		prefix:     append(append([]string(nil), engineArgs...), composeCommand),
+	}
+}
+
 func (c Compose) CommandPath() string {
 	return c.command
 }

@@ -151,3 +151,16 @@ func TestComposeSecurityAcceptsShortSyntaxMounts(t *testing.T) {
 		t.Fatalf("unexpected finding: %#v", got)
 	}
 }
+
+func TestComposeSecurityDeniesDockerDesktopSocketMount(t *testing.T) {
+	m := New("demo", "development", false, false, false)
+	rendered := []byte(`{"services":{"api":{"volumes":[{"type":"bind","source":"/Users/developer/.docker/run/docker.sock","target":"/workspace/api.sock","read_only":true}]}}}`)
+	report, err := AnalyzeRenderedComposeSecurity(m, rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].Code != "runtime-socket" ||
+		report.Findings[0].Decision != WorkloadSecurityDeny {
+		t.Fatalf("Docker Desktop control socket should be denied: %#v", report.Findings)
+	}
+}

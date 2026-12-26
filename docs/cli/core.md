@@ -46,8 +46,10 @@ These commands form the shortest normal BaseHarbor workflow.
 The implicit `local` Target uses Docker. On a Podman-only host, register rootless Podman first with `baha target new podman-local --runtime-provider podman --access local-podman --reference local --default`, then run `baha platform local up`.
 
 Use `baha platform local up` to start a fresh Core from the CLI on the owning
-host with a verified rootless Docker or Podman runtime. The first start uses the
-local OS and runtime ownership and can resume its own incomplete installation.
+host. Use a verified rootless Docker or Podman engine on Linux, or follow the
+[Apple Silicon Dev Local guide](../how-to/macos-dev-local.md) to prepare Docker
+Desktop or a rootless Podman Machine on macOS. The first start uses local OS and
+runtime ownership and can resume its own incomplete installation.
 Once the Core reports `READY`, run `baha access tenant init -e dev`, choose
 **Managed/shared Keycloak**, and complete the browser sign-in. Existing Core
 operations use an authenticated operator. If you have already configured external

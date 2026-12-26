@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/hostplatform"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 // machineCall records one transport call with its exact arguments.
@@ -672,9 +673,9 @@ func TestMachineSSHTransportCommandArgv(t *testing.T) {
 	if output != "ok" {
 		t.Errorf("RunCommand() output = %q, want %q", output, "ok")
 	}
-	want := []string{"machine", "ssh", "vm-01", "--", "systemctl", "--user", "start", "x.service"}
+	want := []string{"machine", "ssh", "vm-01", "--", "'systemctl' '--user' 'start' 'x.service'"}
 	got := readFakePodmanArgv(t, record)
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("ssh argv = %q, want %q", got, want)
 	}
 }
@@ -686,9 +687,9 @@ func TestMachineSSHTransportCommandCarriesExplicitEnvironment(t *testing.T) {
 	if _, err := transport.RunCommand(context.Background(), "systemctl", []string{"--user", "daemon-reload"}, []string{"FLOW_KEY=value"}, nil); err != nil {
 		t.Fatalf("RunCommand() error = %v", err)
 	}
-	want := []string{"machine", "ssh", "vm-01", "--", "env", "FLOW_KEY=value", "systemctl", "--user", "daemon-reload"}
+	want := []string{"machine", "ssh", "vm-01", "--", "'env' 'FLOW_KEY=value' 'systemctl' '--user' 'daemon-reload'"}
 	got := readFakePodmanArgv(t, record)
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("ssh argv = %q, want %q", got, want)
 	}
 }
@@ -701,9 +702,9 @@ func TestMachineSSHTransportFileOperations(t *testing.T) {
 	if err := transport.EnsureUnitDir(context.Background(), unitDir, 0o700); err != nil {
 		t.Fatalf("EnsureUnitDir() error = %v", err)
 	}
-	want := []string{"machine", "ssh", "vm-01", "--", "sh", "-c", "mkdir -p -- '" + unitDir + "' && chmod 0700 -- '" + unitDir + "'"}
+	want := []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote("mkdir -p -- '"+unitDir+"' && chmod 0700 -- '"+unitDir+"'")}
 	got := readFakePodmanArgv(t, record)
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("EnsureUnitDir argv = %q, want %q", got, want)
 	}
 
@@ -713,8 +714,8 @@ func TestMachineSSHTransportFileOperations(t *testing.T) {
 	}
 	got = readFakePodmanArgv(t, record)
 	scriptWant := "umask 077; cat > '" + unitDir + "/flow-app.container' && chmod 0644 -- '" + unitDir + "/flow-app.container'"
-	want = []string{"machine", "ssh", "vm-01", "--", "sh", "-c", scriptWant}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want = []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote(scriptWant)}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("WriteUnitFile argv = %q, want %q", got, want)
 	}
 	// The unit content travels as stdin, never as a shell argument.
@@ -727,8 +728,8 @@ func TestMachineSSHTransportFileOperations(t *testing.T) {
 	}
 	got = readFakePodmanArgv(t, record)
 	scriptWant = "[ ! -e '" + unitDir + "/flow-app.container' ] || rm -- '" + unitDir + "/flow-app.container'"
-	want = []string{"machine", "ssh", "vm-01", "--", "sh", "-c", scriptWant}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want = []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote(scriptWant)}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("RemoveUnitFile argv = %q, want %q", got, want)
 	}
 }
@@ -756,8 +757,8 @@ func TestMachineSSHTransportReadAndList(t *testing.T) {
 	got := readFakePodmanArgv(t, record)
 	unitPath := "/home/machine-user/.config/containers/systemd/flow-app.container"
 	scriptWant := "[ -e '" + unitPath + "' ] || exit 44; cat -- '" + unitPath + "'"
-	want := []string{"machine", "ssh", "vm-01", "--", "sh", "-c", scriptWant}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want := []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote(scriptWant)}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("ReadUnitFile argv = %q, want %q", got, want)
 	}
 }
@@ -787,8 +788,8 @@ func TestMachineSSHTransportReadUnitFileMissingReportsNotExist(t *testing.T) {
 	got := readFakePodmanArgv(t, record)
 	unitPath := "/home/machine-user/.config/containers/systemd/gone.container"
 	scriptWant := "[ -e '" + unitPath + "' ] || exit 44; cat -- '" + unitPath + "'"
-	want := []string{"machine", "ssh", "vm-01", "--", "sh", "-c", scriptWant}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want := []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote(scriptWant)}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("ReadUnitFile argv = %q, want %q", got, want)
 	}
 }
@@ -829,8 +830,8 @@ func TestMachineSSHTransportTempDirAndGeneratorRouting(t *testing.T) {
 		t.Errorf("MakeTempUnitDir() = %q", dir)
 	}
 	got := readFakePodmanArgv(t, record)
-	want := []string{"machine", "ssh", "vm-01", "--", "sh", "-c", "mktemp -d /tmp/baseharbor-quadlet-validate-XXXXXX"}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want := []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' 'mktemp -d /tmp/baseharbor-quadlet-validate-XXXXXX'"}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("MakeTempUnitDir argv = %q, want %q", got, want)
 	}
 
@@ -839,8 +840,8 @@ func TestMachineSSHTransportTempDirAndGeneratorRouting(t *testing.T) {
 	}
 	got = readFakePodmanArgv(t, record)
 	quoted := "'/tmp/baseharbor-quadlet-validate-abc123'"
-	want = []string{"machine", "ssh", "vm-01", "--", "sh", "-c", "[ ! -e " + quoted + " ] || rm -rf -- " + quoted}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want = []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote("[ ! -e "+quoted+" ] || rm -rf -- "+quoted)}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("RemoveUnitDir argv = %q, want %q", got, want)
 	}
 }
@@ -860,7 +861,7 @@ func TestMachineSSHTransportGeneratorPathResolvesInsideVM(t *testing.T) {
 		t.Errorf("GeneratorPath() = %q", path)
 	}
 	got := readFakePodmanArgv(t, record)
-	if len(got) < 6 || got[4] != "sh" || got[5] != "-c" || !strings.Contains(got[6], "podman-system-generator") {
+	if len(got) != 5 || !strings.HasPrefix(got[4], "'sh' '-c' ") || !strings.Contains(got[4], "podman-system-generator") {
 		t.Errorf("GeneratorPath argv = %q", got)
 	}
 
@@ -885,7 +886,7 @@ func TestMachineSSHTransportListParsesFileNames(t *testing.T) {
 		t.Errorf("ListUnitFiles() = %v", names)
 	}
 	got := readFakePodmanArgv(t, record)
-	if len(got) < 6 || got[4] != "sh" || got[5] != "-c" || !strings.HasPrefix(got[6], "[ -d ") {
+	if len(got) != 5 || !strings.HasPrefix(got[4], "'sh' '-c' '[ -d ") {
 		t.Errorf("ListUnitFiles argv = %q", got)
 	}
 }
@@ -911,4 +912,161 @@ func TestMachineSSHTransportReportsCommandFailures(t *testing.T) {
 	if !strings.Contains(commandErr.Stderr, "machine-ssh-failed") {
 		t.Errorf("CommandError.Stderr = %q", commandErr.Stderr)
 	}
+}
+
+func TestMachineDestroyRetiresOwnedBootDefinitionsWithoutNativeObjects(t *testing.T) {
+	for _, project := range []string{"bh-fixture-demo-dev", "bh-fixture-shared"} {
+		t.Run(project, func(t *testing.T) {
+			testMachineDestroyOwnedBootDefinitions(t, project, project == "bh-fixture-demo-dev")
+		})
+	}
+}
+
+func testMachineDestroyOwnedBootDefinitions(t *testing.T, project string, stableImage bool) {
+	t.Helper()
+	provider, dir := machineDestroyFixture(t)
+	network := project + "-observability"
+	volume := project + "_state"
+	kept := project + "_kept"
+	broker := project + "-broker"
+	image := "Image=" + broker + ".build\n"
+	if stableImage {
+		image = "Image=localhost/" + broker + ":quadlet\nPull=never\n"
+	}
+	container := "[Unit]\nDescription=BaseHarbor Quadlet service " + project + "/broker\n\n[Container]\n" +
+		image + "ContainerName=" + broker + "\nEnvironmentFile=./" + broker + ".env\n" +
+		"Label=com.docker.compose.project=" + project + "\nLabel=io.podman.compose.project=" + project + "\n" +
+		"Label=com.docker.compose.service=broker\nLabel=io.podman.compose.service=broker\n"
+	labels := "Label=com.docker.compose.project=" + project + "\nLabel=io.podman.compose.project=" + project + "\n"
+	files := map[string]string{
+		broker + ".container": container,
+		broker + ".env":       "BROKER_BINDING=fixture\n",
+		broker + ".build":     "[Unit]\nDescription=BaseHarbor Quadlet build for " + project + "/broker\n[Build]\nImageTag=localhost/" + broker + ":quadlet\n",
+		quadletResourceUnitBase(project, "", network) + ".network": "[Network]\nNetworkName=" + network + "\n" + labels,
+		quadletResourceUnitBase(project, "", volume) + ".volume":   "[Volume]\nVolumeName=" + volume + "\n" + labels,
+		quadletResourceUnitBase(project, "", kept) + ".volume":     "[Volume]\nVolumeName=" + kept + "\n" + labels,
+		project + "-foreign.container":                             "[Container]\nContainerName=unrelated\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	listed, err := provider.ListProjectResourcesForDestroy(ctx, project)
+	if err != nil || len(listed) != 4 {
+		t.Fatalf("destruction owner inventory = %v, %v", listed, err)
+	}
+	workload := []ProjectResource{{Kind: "container", Name: broker + "-1"}, {Kind: "network", Name: network}}
+	if err := provider.DestroyOwnedProjectResources(ctx, project, workload); err != nil {
+		t.Fatalf("remove selected workload materials: %v", err)
+	}
+	for _, name := range []string{broker + ".container", broker + ".env", broker + ".build", quadletResourceUnitBase(project, "", network) + ".network"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("destroy left selected guest boot owner %s: %v", name, err)
+		}
+	}
+	if err := provider.DestroyOwnedProjectResources(ctx, project, []ProjectResource{{Kind: "volume", Name: volume}}); err != nil {
+		t.Fatalf("remove separately selected data volume boot owner: %v", err)
+	}
+	listed, err = provider.ListProjectResourcesForDestroy(ctx, project)
+	if err != nil || len(listed) != 1 || listed[0] != (ProjectResource{Kind: "volume", Name: kept}) {
+		t.Fatalf("remaining destructive inventory = %v, %v", listed, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, project+"-foreign.container")); err != nil {
+		t.Fatalf("foreign colonamed Quadlet must be preserved: %v", err)
+	}
+}
+
+func TestMachineDestroyRejectsConflictingRewrittenBuildOwner(t *testing.T) {
+	provider, dir := machineDestroyFixture(t)
+	project, service := "bh-fixture-demo-dev", "demo-app"
+	base := project + "-" + service
+	tag := "localhost/" + base + ":quadlet"
+	primary := "[Unit]\nDescription=BaseHarbor Quadlet service " + project + "/" + service + "\n\n[Container]\n" +
+		"Image=" + tag + "\nPull=never\nContainerName=" + base + "\n" +
+		"Label=com.docker.compose.project=" + project + "\nLabel=io.podman.compose.project=" + project + "\n" +
+		"Label=com.docker.compose.service=" + service + "\nLabel=io.podman.compose.service=" + service + "\n"
+	companion := "[Unit]\nDescription=BaseHarbor Quadlet build for bh-foreign/demo-app\n[Build]\nImageTag=" + tag + "\n"
+	for filename, content := range map[string]string{base + ".container": primary, base + ".build": companion} {
+		if err := os.WriteFile(filepath.Join(dir, filename), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := provider.DestroyOwnedProjectResources(context.Background(), project, []ProjectResource{{Kind: "container", Name: base}})
+	if !errors.Is(err, ErrResourceOwnership) {
+		t.Fatalf("conflicting companion owner: %v", err)
+	}
+	for filename, content := range map[string]string{base + ".container": primary, base + ".build": companion} {
+		got, err := os.ReadFile(filepath.Join(dir, filename))
+		if err != nil || string(got) != content {
+			t.Fatalf("changed or removed %s after conflicting owner: %v", filename, err)
+		}
+	}
+}
+
+func TestMachineDestroyRejectsChangedGuestDefinition(t *testing.T) {
+	provider, dir := machineDestroyFixture(t)
+	path := filepath.Join(dir, "owned.network")
+	original := []byte("[Network]\nNetworkName=owned\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	snapshots, err := provider.machineQuadletSnapshots(ctx, dir, []string{"owned.network"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(dir, "replacement.network")
+	if err := os.WriteFile(replacement, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.removeMachineQuadletDefinition(ctx, snapshots["owned.network"].definition); err == nil {
+		t.Fatal("same-content replacement inode was retired")
+	}
+	snapshots, err = provider.machineQuadletSnapshots(ctx, dir, []string{"owned.network"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := []byte("[Network]\nNetworkName=foreign\n")
+	if err := os.WriteFile(path, changed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.removeMachineQuadletDefinition(ctx, snapshots["owned.network"].definition); err == nil {
+		t.Fatal("changed content on the same inode was retired")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(changed) {
+		t.Fatalf("replacement definition was not preserved: %q, %v", got, err)
+	}
+}
+
+func machineDestroyFixture(t *testing.T) (Provider, string) {
+	t.Helper()
+	if hostplatform.IsDarwin() {
+		t.Skip("the local transport fixture runs the Linux guest stat and procfs checks")
+	}
+	writeFakeCommand(t, "systemctl", `case "$*" in
+	"--user daemon-reload") exit 0 ;;
+	*) exit 12 ;;
+esac`)
+	bin := writeFakeCommand(t, "podman", `
+if [ "$1" = machine ] && [ "$2" = ssh ] && [ "$4" = -- ]; then
+	exec /bin/sh -c "$5"
+fi
+case "$1" in
+	ps|container|network|volume) exit 0 ;;
+	*) exit 12 ;;
+esac
+`)
+	binding := machineTestBinding()
+	executor := newTestMachineExecutor(t, binding, machineObserverFor(machineTestState()), NewMachineSSHTransport(binding)).(*machineExecutor)
+	dir := t.TempDir()
+	executor.unitDir = dir
+	return Provider{
+		Compose: bhruntime.NewCLIBackend(filepath.Join(bin, "podman")),
+		machine: &localMachine{MachineEndpointBinding: binding}, executor: executor,
+	}, dir
 }

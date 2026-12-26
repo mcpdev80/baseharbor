@@ -9,12 +9,43 @@ import (
 )
 
 func (p PodmanProvider) DestroyOwnedProjectResources(ctx context.Context, project string, resources []ProjectResource) error {
+	if p.machine != nil && len(resources) > 0 {
+		return p.destroyMachineOwnedProjectResources(p.quadletContext(ctx), project, resources)
+	}
 	return p.removeOwnedProjectResources(ctx, project, resources, true)
+}
+
+// ListProjectResourcesForDestroy includes verified guest boot owners even
+// when their native objects are already absent after an interrupted destroy.
+func (p PodmanProvider) ListProjectResourcesForDestroy(ctx context.Context, project string) ([]ProjectResource, error) {
+	resources, err := p.ListOwnedProjectResources(ctx, project)
+	if err != nil || p.machine == nil {
+		return resources, err
+	}
+	definitions, err := p.machineResourceDefinitions(p.quadletContext(ctx), project)
+	if err != nil {
+		return nil, err
+	}
+	inventory := make(map[ProjectResource]bool, len(resources))
+	for _, resource := range resources {
+		inventory[resource] = true
+	}
+	for _, definition := range definitions {
+		if !inventory[definition.resource] {
+			inventory[definition.resource] = true
+			resources = append(resources, definition.resource)
+		}
+	}
+	return resources, nil
 }
 
 // RetireOwnedProjectContainers stops owned Quadlet units and preserves all
 // anonymous and named data volumes. It never passes a volume removal request.
 func (p PodmanProvider) RetireOwnedProjectContainers(ctx context.Context, project string, resources []ProjectResource) error {
+	ctx = p.quadletContext(ctx)
+	if p.machine != nil {
+		return p.retireMachineQuadletContainers(ctx, project, resources)
+	}
 	for _, resource := range resources {
 		if resource.Kind != "container" {
 			return errors.New("runtime retirement accepts only containers")
@@ -49,6 +80,11 @@ func (p PodmanProvider) RetireOwnedProjectContainers(ctx context.Context, projec
 }
 
 func (p PodmanProvider) removeOwnedProjectResources(ctx context.Context, project string, resources []ProjectResource, deleteAnonymousVolumes bool) error {
+	return p.removeOwnedProjectResourcesWithUnits(ctx, project, resources, deleteAnonymousVolumes, nil)
+}
+
+func (p PodmanProvider) removeOwnedProjectResourcesWithUnits(ctx context.Context, project string, resources []ProjectResource, deleteAnonymousVolumes bool, expectedUnits map[string]string) error {
+	ctx = p.quadletContext(ctx)
 	existing, err := p.InspectProjectResources(ctx, project, resources)
 	if err != nil {
 		return err
@@ -78,6 +114,9 @@ func (p PodmanProvider) removeOwnedProjectResources(ctx context.Context, project
 		unit := podmanSystemdUnitLabel(unitOut)
 		if unit == "" {
 			continue
+		}
+		if expectedUnits != nil && expectedUnits[resource.Name] != unit {
+			return errors.New("selected container claims an unverified Podman Machine Quadlet service unit")
 		}
 		if !deleteAnonymousVolumes {
 			expected := strings.TrimSuffix(resource.Name, "-1") + ".service"
