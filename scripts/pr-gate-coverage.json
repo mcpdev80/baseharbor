@@ -312,7 +312,9 @@
       "surfaces": [
         "control-plane.bootstrap",
         "source.gate.atomic.docker.control.plane.recovery",
-        "source.gate.atomic.podman.control.plane.recovery"
+        "source.gate.atomic.podman.control.plane.recovery",
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
       ],
       "runtime_specific": true
     },
@@ -1697,6 +1699,63 @@
       ]
     },
     {
+      "id": "source.internal_providers_runtime_podman_machine_files_darwin_go",
+      "path": "internal/providers/runtime/podman/machine_files_darwin.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providers_runtime_podman_machine_files_other_go",
+      "path": "internal/providers/runtime/podman/machine_files_other.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providers_runtime_podman_machine_local_go",
+      "path": "internal/providers/runtime/podman/machine_local.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.connectivity",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providers_runtime_podman_machine_memory_go",
+      "path": "internal/providers/runtime/podman/machine_memory.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providers_runtime_podman_machine_retirement_go",
+      "path": "internal/providers/runtime/podman/machine_retirement.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.full.destroy",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providers_runtime_podman_machine_ssh_go",
+      "path": "internal/providers/runtime/podman/machine_ssh.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.connectivity",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal.providers.runtime.podman.oneoff.go",
       "path": "internal/providers/runtime/podman/oneoff.go",
       "surfaces": [
@@ -1967,6 +2026,17 @@
       ]
     },
     {
+      "id": "source.internal_runtime_compose_go",
+      "path": "internal/runtime/compose.go",
+      "surfaces": [
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal_runtime_docker_engine_go",
       "path": "internal/runtime/docker_engine.go",
       "surfaces": [
@@ -1980,7 +2050,8 @@
       "path": "internal/runtime/docker_engine_desktop_host.go",
       "surfaces": [
         "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle"
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.docker.guided"
       ],
       "runtime_specific": true
     },
@@ -1988,7 +2059,8 @@
       "id": "source.internal_runtime_docker_engine_desktop_memory_go",
       "path": "internal/runtime/docker_engine_desktop_memory.go",
       "surfaces": [
-        "source.gate.atomic.docker.lifecycle"
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.docker.guided"
       ],
       "runtime_specific": true
     },
@@ -6325,6 +6397,7 @@
         "source.gate.atomic.docker.data.capabilities"
       ],
       "source_components": [
+        "source.internal_application_workload_security_go",
         "source.internal_objectstorage_credential_rotation_go",
         "source.cmd_baha_app_secret_go",
         "source.cmd_baha_app_secret_tls_go",
@@ -6413,6 +6486,7 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "source_components": [
+        "source.internal_application_workload_security_go",
         "source.internal_objectstorage_credential_rotation_go",
         "source.cmd_baha_app_secret_go",
         "source.cmd_baha_app_secret_tls_go",
@@ -6497,6 +6571,13 @@
         "source.gate.atomic.docker.guided"
       ],
       "source_components": [
+        "source.cmd.baha.app_memory_preflight_go",
+        "source.cmd.baha.app_remote_capacity_go",
+        "source.cmd.baha.core_installation_go",
+        "source.internal_hostresource_memory_go",
+        "source.internal_runtime_compose_go",
+        "source.internal_runtime_docker_engine_desktop_host_go",
+        "source.internal_runtime_docker_engine_desktop_memory_go",
         "cmd.baha.app_init_source_neutral_test",
         "cmd.baha.app_init_wizard_test",
         "cmd.baha.app_perses_host_containers_cli_test",
@@ -6521,6 +6602,17 @@
         "source.gate.atomic.podman.guided"
       ],
       "source_components": [
+        "source.cmd.baha.app_memory_preflight_go",
+        "source.cmd.baha.app_remote_capacity_go",
+        "source.cmd.baha.core_installation_go",
+        "source.internal_hostresource_memory_go",
+        "source.internal_providers_runtime_podman_machine_files_darwin_go",
+        "source.internal_providers_runtime_podman_machine_files_other_go",
+        "source.internal_providers_runtime_podman_machine_local_go",
+        "source.internal_providers_runtime_podman_machine_memory_go",
+        "source.internal_providers_runtime_podman_machine_retirement_go",
+        "source.internal_providers_runtime_podman_machine_ssh_go",
+        "source.internal_runtime_compose_go",
         "cmd.baha.app_init_source_neutral_test",
         "cmd.baha.app_init_wizard_test",
         "cmd.baha.app_perses_host_containers_cli_test",
@@ -6657,6 +6749,12 @@
         "source.gate.atomic.podman.lifecycle"
       ],
       "source_components": [
+        "source.internal_providers_runtime_podman_machine_files_darwin_go",
+        "source.internal_providers_runtime_podman_machine_files_other_go",
+        "source.internal_providers_runtime_podman_machine_local_go",
+        "source.internal_providers_runtime_podman_machine_memory_go",
+        "source.internal_providers_runtime_podman_machine_retirement_go",
+        "source.internal_providers_runtime_podman_machine_ssh_go",
         "runtime.podman-service-stop",
         "runtime.podman-service-stop-tests",
         "source.canonical-cli.cmd.baha.control.plane.stop.native.test"
