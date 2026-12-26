@@ -2164,6 +2164,19 @@
       ]
     },
     {
+      "id": "source.internal.metrics.prometheus.integration.test.go",
+      "path": "internal/metrics/prometheus_integration_test.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "required_test_names": [
+        "TestManagedPrometheusScrapesTwoIsolatedApplications",
+        "TestMetricsFixtureCommandMatchesPodmanStorageContract"
+      ]
+    },
+    {
       "id": "source.internal.metrics.realization.go",
       "path": "internal/metrics/realization.go",
       "surfaces": [
@@ -4668,26 +4681,13 @@
       ]
     },
     {
-      "id": "source.internal.runtime.compose_resources_go",
-      "path": "internal/runtime/compose_resources.go",
-      "runtime_specific": true,
+      "id": "source.internal_serviceaccess_gatewayacceptance_gateway_acceptance_test_go",
+      "path": "internal/serviceaccess/gatewayacceptance/gateway_acceptance_test.go",
       "surfaces": [
-        "source.gate.atomic.docker.connectivity",
-        "source.gate.atomic.podman.connectivity",
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
-      ]
-    },
-    {
-      "id": "source.internal.runtime.compose_resources_inventory_go",
-      "path": "internal/runtime/compose_resources_inventory.go",
-      "runtime_specific": true,
-      "surfaces": [
-        "source.gate.atomic.docker.connectivity",
-        "source.gate.atomic.podman.connectivity",
-        "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
-      ]
+      ],
+      "runtime_specific": true
     }
   ],
   "gates": [
@@ -6173,8 +6173,6 @@
         "source.internal.runtime.compose_command_go",
         "source.internal.runtime.compose_files_go",
         "source.internal.runtime.repository_volume_inventory_go",
-        "source.internal.runtime.compose_resources_go",
-        "source.internal.runtime.compose_resources_inventory_go",
         "source.cmd_baha_app_status_collect_go",
         "source.cmd_baha_app_status_perses_alert_evaluator_0428_152_test_go",
         "source.cmd_baha_perses_lifecycle_go",
@@ -6262,8 +6260,6 @@
         "source.internal.runtime.compose_command_go",
         "source.internal.runtime.compose_files_go",
         "source.internal.runtime.repository_volume_inventory_go",
-        "source.internal.runtime.compose_resources_go",
-        "source.internal.runtime.compose_resources_inventory_go",
         "source.cmd_baha_app_status_collect_go",
         "source.cmd_baha_app_status_perses_alert_evaluator_0428_152_test_go",
         "source.cmd_baha_perses_lifecycle_go",

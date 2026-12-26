@@ -5971,13 +5971,16 @@ class TrustedFamilyReplayTests(unittest.TestCase):
     never written into any Git configuration.
     """
 
-    def _fixture_repo(self, root, head_paths):
+    def _fixture_repo(self, root, head_paths, added_paths=()):
         """Create a fixture repo: base commit with all files, head commit modifies them."""
         base_files = {
             'cmd/baha/runtime_credential_rotation.go': 'package baha\n',
             'cmd/baha/runtime_openbao_readiness_test.go': 'package baha\n',
             'internal/serviceaccess/http_gateway.go': 'package serviceaccess\n',
             'internal/serviceaccess/http_gateway_test.go': 'package serviceaccess\n',
+            'internal/runtime/compose_resources.go': 'package runtime\n',
+            'internal/runtime/compose_resources_test.go': 'package runtime\n',
+            'internal/runtime/compose_test.go': 'package runtime\n',
             'scripts/pr-gate-coverage.json': '{}\n',
             'scripts/pr-native-source-minima.json': '{}\n',
         }
@@ -5994,7 +5997,11 @@ class TrustedFamilyReplayTests(unittest.TestCase):
         base_sha = subprocess.check_output(git + ['rev-parse', 'HEAD'],
                                            text=True).strip()
         for path in head_paths:
-            (root / path).write_text((root / path).read_text() + '\n// fixture replay\n')
+            target = root / path
+            if path in added_paths:
+                target.write_text('package runtime\n')
+            else:
+                target.write_text(target.read_text() + '\n// fixture replay\n')
         subprocess.run(git + ['add', '-A'], check=True, capture_output=True)
         subprocess.run(git + ['-c', 'user.email=fixture@example.invalid',
                               '-c', 'user.name=fixture', 'commit', '-qm', 'head'],
@@ -6003,9 +6010,9 @@ class TrustedFamilyReplayTests(unittest.TestCase):
                                            text=True).strip()
         return base_sha, head_sha
 
-    def _replay(self, root, head_paths):
-        base_sha, head_sha = self._fixture_repo(root, head_paths)
-        changes = [{'path': path, 'status': 'modified'} for path in head_paths]
+    def _replay(self, root, head_paths, added_paths=()):
+        base_sha, head_sha = self._fixture_repo(root, head_paths, added_paths)
+        changes = [{'path': path, 'status': 'added' if path in added_paths else 'modified'} for path in head_paths]
         plan_diff = {'target_base_sha': base_sha, 'head_sha': head_sha,
                      'merge_base_sha': base_sha, 'integration_sha': head_sha,
                      'broad_required': False, 'reasons': [], 'changes': changes}
@@ -6060,6 +6067,19 @@ class TrustedFamilyReplayTests(unittest.TestCase):
             {'id': 'native/docker/data-capabilities', 'runtime': 'docker'},
             {'id': 'native/podman/data-capabilities', 'runtime': 'podman'},
         ]}, native)
+
+
+    def test_compose_resource_inventory_modified_and_added_plan_replay(self):
+        paths = ["internal/runtime/compose_resources.go", "internal/runtime/compose_resources_inventory.go",
+                 "internal/runtime/compose_resources_test.go", "internal/runtime/compose_test.go"]
+        with tempfile.TemporaryDirectory() as tmp:
+            result, native = self._replay(Path(tmp), paths, added_paths={paths[1]})
+        self.assertEqual("resolved", result["coverage_status"])
+        self.assertEqual(sorted(f"atomic/{engine}/{gate}" for engine in ("docker", "podman")
+                                for gate in ("lifecycle", "connectivity", "data-capabilities")), result["selected_gates"])
+        self.assertEqual([], result["trusted_package_fallback_sources"])
+        self.assertEqual({"include": [{"id": f"native/{engine}/data-capabilities", "runtime": engine}
+                                      for engine in ("docker", "podman")]}, native)
 
 
 if __name__ == '__main__':

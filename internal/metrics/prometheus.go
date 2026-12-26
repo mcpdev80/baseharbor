@@ -427,16 +427,27 @@ func pruneApplicationTargetsFromFiles(files ProviderFiles, m application.Manifes
 	if err != nil {
 		return err
 	}
-	prefix := targetFilePrefix(m)
+	// The application-class identity owns exactly two filename rooms for this
+	// application/environment: the canonical application-- room written by
+	// registration and registry projection, and the legacy unprefixed room the
+	// earlier registration writer produced. Desired-set retirement removes only
+	// files inside these owned rooms; provider--/provider-secure-- files and
+	// runtime-target files belong to other writers and are never touched.
+	canonicalPrefix := applicationTargetPrefix + targetFilePrefix(m)
+	legacyPrefix := targetFilePrefix(m)
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".json") {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		if _, keep := desired[entry.Name()]; keep {
+		name := entry.Name()
+		if !strings.HasPrefix(name, canonicalPrefix) && !strings.HasPrefix(name, legacyPrefix) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(files.TargetsDir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove stale Prometheus target %s: %w", entry.Name(), err)
+		if _, keep := desired[name]; keep {
+			continue
+		}
+		if err := os.Remove(filepath.Join(files.TargetsDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove stale Prometheus target %s: %w", name, err)
 		}
 	}
 	keep := make(map[string]struct{}, len(m.Metrics.Sources))

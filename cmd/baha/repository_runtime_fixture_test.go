@@ -38,13 +38,21 @@ func runRepositoryFixtureApply(ctx context.Context, args []string, out *bytes.Bu
 		// it refuses, so re-run once with that exact digest bound: the apply
 		// computes it from its own resolved source, so re-binding it is exact.
 		// No other caller is affected — a fixture that fails for another reason
-		// (no printed digest) returns the original err.
+		// (no printed digest) keeps the original err.
 		if digest := extractCandidateConfirmDigest(out.String()); digest != "" {
-			return runRepositoryFixtureApplyCall(ctx, args, func(callCtx context.Context) error {
+			err = runRepositoryFixtureApplyCall(ctx, args, func(callCtx context.Context) error {
 				out.Reset()
 				return runWithIOAsTestOperator(withCandidateConsentDigest(callCtx, digest), args, out, out)
 			})
 		}
+	}
+	if err != nil {
+		// A classified *machine.Error renders its Cause only through the CLI
+		// verbose channel (main.go formatCLIErrorVerbose), and Error() omits it.
+		// Render that channel into the captured output — honoring the fixture's
+		// own --verbose argument — so the test runner keeps the pre-cleanup
+		// workload diagnostic instead of losing it with the returned error.
+		formatCLIErrorVerbose(out, err, hasVerboseArgument(args))
 	}
 	return err
 }
@@ -731,6 +739,7 @@ func TestRepositoryFixtureStaleDiagnosticPreservesCauseAndOnlyHashIdentifiers(t 
 func TestRepositoryBackendProbeFixtureChecksAuthenticatedReadiness(t *testing.T) {
 	var model struct {
 		Services map[string]struct {
+			Image       string
 			Healthcheck struct {
 				Test     []string
 				Interval string
@@ -742,12 +751,20 @@ func TestRepositoryBackendProbeFixtureChecksAuthenticatedReadiness(t *testing.T)
 	if err := yaml.Unmarshal([]byte(repositoryBackendProbeCompose), &model); err != nil {
 		t.Fatal(err)
 	}
-	for _, probe := range []struct{ service, binary, expected, arguments string }{
-		{"pg-probe", "psql", "1", `[ "$#" = 3 ] && [ "$1" = "$DATABASE_URL" ] && [ "$2" = -tAc ] && [ "$3" = 'SELECT 1' ]`},
-		{"valkey-probe", "valkey-cli", "PONG", `[ "$#" = 5 ] && [ "$1" = -u ] && [ "$2" = "$REDIS_URL" ] && [ "$3" = --cacert ] && [ "$4" = "$REDIS_CA_FILE" ] && [ "$5" = ping ]`},
+	// Noninteractive Podman Quadlet image preparation fails closed on
+	// unqualified short names, so the fixture must keep the exact canonical
+	// fully qualified references. Assert them alongside every healthcheck
+	// assertion: a regression to the old short names fails this contract.
+	for _, probe := range []struct{ service, image, binary, expected, arguments string }{
+		{"pg-probe", "docker.io/library/postgres:18-alpine", "psql", "1", `[ "$#" = 3 ] && [ "$1" = "$DATABASE_URL" ] && [ "$2" = -tAc ] && [ "$3" = 'SELECT 1' ]`},
+		{"valkey-probe", "docker.io/valkey/valkey:9.1.2-alpine", "valkey-cli", "PONG", `[ "$#" = 5 ] && [ "$1" = -u ] && [ "$2" = "$REDIS_URL" ] && [ "$3" = --cacert ] && [ "$4" = "$REDIS_CA_FILE" ] && [ "$5" = ping ]`},
 	} {
 		t.Run(probe.service, func(t *testing.T) {
-			h := model.Services[probe.service].Healthcheck
+			service := model.Services[probe.service]
+			if service.Image != probe.image {
+				t.Fatalf("fixture image %q, want fully qualified %q at the unchanged tag", service.Image, probe.image)
+			}
+			h := service.Healthcheck
 			if len(h.Test) != 2 || h.Test[0] != "CMD-SHELL" || h.Interval != "1s" || h.Timeout != "5s" || h.Retries != 30 {
 				t.Fatalf("missing bounded container readiness probe: %#v", h)
 			}

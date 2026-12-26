@@ -413,6 +413,35 @@ func (c Compose) LogsProjectFilesEnv(ctx context.Context, project, workdir strin
 	return c.outputProjectFilesEnv(ctx, project, workdir, environment, composeFiles, args...)
 }
 
+// DiagnosticsProjectFilesEnv is the multi-file / workload-environment
+// counterpart of DiagnosticsProject: it captures container state and recent
+// logs from several compose files and an explicit workload environment.
+// The workload readiness failure path (card 0429-052) uses it before a
+// fail-closed rollback removes provider resources, so a readiness timeout
+// reports observed state instead of failing without diagnosis.
+func (c Compose) DiagnosticsProjectFilesEnv(ctx context.Context, project, workdir string, environment map[string]string, composeFiles ...string) string {
+	status, statusErr := c.outputProjectFilesEnv(ctx, project, workdir, environment, composeFiles, "ps", "-a")
+	logs, logsErr := c.outputProjectFilesEnv(ctx, project, workdir, environment, composeFiles, "logs", "--no-color", "--tail", "1000")
+	var b strings.Builder
+	if statusErr != nil {
+		fmt.Fprintf(&b, "compose ps -a failed: %v\n", statusErr)
+	} else {
+		fmt.Fprintf(&b, "compose ps -a:\n%s", status)
+		if status != "" && !strings.HasSuffix(status, "\n") {
+			b.WriteByte('\n')
+		}
+	}
+	if logsErr != nil {
+		fmt.Fprintf(&b, "compose logs failed: %v\n", logsErr)
+	} else {
+		fmt.Fprintf(&b, "compose logs:\n%s", logs)
+		if logs != "" && !strings.HasSuffix(logs, "\n") {
+			b.WriteByte('\n')
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // outputProjectFilesEnvProgressWithEnv is like outputProjectFilesEnvProgress but
 // takes a pre-built environment slice instead of a map. Used by the build path
 // to pass the filtered build environment. credentialValues carries the
