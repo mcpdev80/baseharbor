@@ -630,11 +630,26 @@ esac
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             source_validator = write_source_validator_fixture(root)
+            release_validator = root / 'release-validator.py'
+            release_validator.write_text(
+                'import argparse, json, os\n'
+                'p=argparse.ArgumentParser()\n'
+                'for name in ("repository", "target-base", "head", "integration", "base-tip"): '
+                'p.add_argument("--"+name, required=True)\n'
+                'a=p.parse_args()\n'
+                'assert a.base_tip == os.environ["FAKE_RELEASE_TIP"]\n'
+                'print(json.dumps(dict(broad_required=False, target_base_sha=a.target_base, '
+                'head_sha=a.head, integration_sha=a.integration)))\n')
             fake_git = root / 'git'
             fake_git.write_text('#!/bin/sh\ncase "$1" in\n'
-                                '  rev-parse) printf "%s\n" "$CANDIDATE_SHA";;\n'
-                                '  fetch) printf "%s\n" "$4" > "$RUNNER_TEMP/fetched-base";;\n'
-                                '  show) printf "%s\n" "$2" > "$RUNNER_TEMP/source-validator-ref"; cat "$FAKE_SOURCE_VALIDATOR";;\n'
+                                '  rev-parse) if [ "$2" = HEAD ]; then printf "%s\n" "$CANDIDATE_SHA"; '
+                                'else printf "%s\n" "$FAKE_RELEASE_TIP"; fi;;\n'
+                                '  fetch) printf "%s\n" "$4" > "$RUNNER_TEMP/fetched-base"; '
+                                'printf "%s\n" "$@" > "$RUNNER_TEMP/fetch-args";;\n'
+                                '  merge-base) [ "${FAKE_DIVERGENT:-0}" = 0 ];;\n'
+                                '  show) printf "%s\n" "$2" > "$RUNNER_TEMP/source-validator-ref"; '
+                                'case "$2" in *:scripts/pr-diff-base.py) cat "$FAKE_RELEASE_VALIDATOR";; '
+                                '*) cat "$FAKE_SOURCE_VALIDATOR";; esac;;\n'
                                 '  *) exit 2;;\nesac\n')
             fake_git.chmod(0o755)
             candidate = 'a' * 40
@@ -645,7 +660,8 @@ esac
                        PR_HEAD_SHA=candidate, EVENT_BASE_SHA=pr_base, PR_BASE_SHA='',
                        QUALIFICATION_BASE_SHA=qualification, GITHUB_EVENT_NAME='pull_request',
                        GITHUB_BASE_REF='main', GATE='lifecycle', QUALIFICATION_TAG='v0.4.28',
-                       FAKE_SOURCE_VALIDATOR=str(source_validator))
+                       FAKE_SOURCE_VALIDATOR=str(source_validator), FAKE_RELEASE_VALIDATOR=str(release_validator),
+                       FAKE_RELEASE_TIP='e' * 40)
             promotion = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected], env=env,
                                         capture_output=True, text=True)
             self.assertEqual(0, promotion.returncode, promotion.stdout + promotion.stderr)
@@ -664,6 +680,19 @@ esac
             self.assertEqual(pr_base, (root / 'fetched-base').read_text().strip())
             self.assertEqual(f'{pr_base}:scripts/pr-runtime-source.py',
                              (root / 'source-validator-ref').read_text().strip())
+
+            release_env = {**pr_env, 'GITHUB_BASE_REF': 'release/v0.4.29'}
+            release_pr = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected],
+                                        env=release_env, capture_output=True, text=True)
+            self.assertEqual(0, release_pr.returncode, release_pr.stdout + release_pr.stderr)
+            self.assertEqual(f'{pr_base}:scripts/pr-diff-base.py',
+                             (root / 'source-validator-ref').read_text().strip())
+            self.assertIn('+refs/heads/release/v0.4.29:refs/remotes/origin/runtime-target-tip',
+                          (root / 'fetch-args').read_text().splitlines())
+            divergent = subprocess.run(['bash', '-euo', 'pipefail', '-c', selected],
+                                       env={**release_env, 'FAKE_DIVERGENT': '1'},
+                                       capture_output=True, text=True)
+            self.assertNotEqual(0, divergent.returncode)
 
             (root / 'selected-base').unlink()
             (root / 'fetched-base').unlink()
