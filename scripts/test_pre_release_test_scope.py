@@ -54,6 +54,9 @@ class ProfileSelectionTests(unittest.TestCase):
             for paths, expected in (
                 ([management_path, compose_path], [selective, shared]),
                 ([management_path], [selective, shared]),
+                (["cmd/baha/core_installation.go"], [selective, shared]),
+                (["cmd/baha/target.go"], [selective, shared]),
+                (["internal/identityprovider/core.go"], [selective, shared]),
                 (["cmd/baha/app_secrets_selective_runtime_test.go"], [selective, shared]),
                 (["cmd/baha/app_secrets_shared_runtime_test.go"], [shared]),
             ):
@@ -66,9 +69,14 @@ class ProfileSelectionTests(unittest.TestCase):
                     if paths == [management_path, compose_path]:
                         self.assertEqual(selected, SCOPE.select_scopes({gate}, [], False, {}))
                     else:
-                        self.assertEqual(len(selected), 1)
-                        self.assertEqual(selected[0][2], expected)
-                        self.assertIn(paths[0], selected[0][3])
+                        expected_profiles = [("application", expected)]
+                        if paths == ["internal/identityprovider/core.go"]:
+                            expected_profiles.insert(0, (
+                                "identity-backend", ["TestSelectiveIdentityRuntimeAddRemoveReAdd"],
+                            ))
+                        self.assertEqual([(shard, tests) for _, shard, tests, _ in selected],
+                                         expected_profiles)
+                        self.assertIn(paths[0], selected[-1][3])
 
     def test_ha_change_selects_only_matching_provider(self):
         selected = SCOPE.select_scopes(

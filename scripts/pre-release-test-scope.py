@@ -27,7 +27,10 @@ SECRETS_LIFECYCLE_INPUTS = (
     "cmd/baha/app_secrets_selective_runtime_test.go",
     "cmd/baha/application_management_dependency.go",
     "cmd/baha/app_core_requirement.go",
+    "cmd/baha/core_installation.go",
     "cmd/baha/repository_up.go",
+    "cmd/baha/target.go",
+    "internal/identityprovider/core.go",
 )
 CORELESS_INPUTS = {
     "TestCorelessFreshWorkloadRuntimeLifecycle": ("cmd/baha/app_coreless_runtime_test.go", "cmd/baha/app_core_requirement.go",
