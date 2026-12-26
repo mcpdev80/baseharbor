@@ -2164,7 +2164,7 @@
       ]
     },
     {
-      "id": "source.internal_metrics_prometheus_integration_test_go",
+      "id": "source.internal.metrics.prometheus.integration.test.go",
       "path": "internal/metrics/prometheus_integration_test.go",
       "runtime_specific": true,
       "surfaces": [
