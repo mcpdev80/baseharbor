@@ -3980,6 +3980,17 @@
       ]
     },
     {
+      "id": "source.cmd_baha_application_broker_retirement_go",
+      "path": "cmd/baha/application_broker_retirement.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd_baha_app_destroy_provider_diagnostics_0428_293_test_go",
       "path": "cmd/baha/app_destroy_provider_diagnostics_0428_293_test.go",
       "surfaces": [
