@@ -135,6 +135,13 @@ func runCoreOnlyBootstrapRuntimeWithHA(t *testing.T, role coreinstallation.Machi
 	if _, err := installCore(firstStart, strings.NewReader(""), io.Discard, opts); err == nil {
 		t.Fatal("an established Core accepted bootstrap authority without an operator")
 	}
+	preEnrollment, err := inspectControlPlane(firstStart)
+	if err != nil || !preEnrollment.Ready || preEnrollment.Installation != nil || len(preEnrollment.Running) != 0 {
+		t.Fatalf("local pre-enrollment inspection must expose only Core readiness: %+v %v", preEnrollment, err)
+	}
+	// The remaining runtime checks use the standard managed-operation test
+	// actor after proving the independent local bootstrap boundary above.
+	ctx = testOperatorContext(withTargetOverride(ctx, target.Name))
 	report, err := inspectControlPlane(ctx)
 	if err != nil || !report.Ready || report.Installation == nil || report.Installation.ID != first.ID {
 		t.Fatalf("independent inspection failed: %+v %v", report, err)
