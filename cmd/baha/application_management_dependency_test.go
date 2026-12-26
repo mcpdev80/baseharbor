@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -108,6 +109,152 @@ func TestManagementProtectsPhysicalSharedIdentityAliasesButNotIndependentProvide
 		if slices.Contains(roots, id) {
 			t.Fatalf("unrelated provider became management root: %s", id)
 		}
+	}
+}
+
+// readyOwnedInstallationWithoutCoreIdentityFixture rewrites the fixture
+// installation as a verified Ready owner for the exact selected Target. The
+// fixture never materializes the Core Identity runtime directory, so a
+// caller observes a genuine ENOENT absence for the installation's identity
+// module. materializeIdentity optionally creates that state directory.
+func readyOwnedInstallationWithoutCoreIdentityFixture(t *testing.T, tenantID string, materializeIdentity bool) resolvedApplication {
+	t.Helper()
+	resolved, _ := managementDependencyFixture(t)
+	resolved.Target.TenantID = tenantID
+	root, err := targetRuntimeStateRoot(resolved.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := coreinstallation.Spec{Target: resolved.Target.Name, Runtime: resolved.Target.RuntimeProvider, MachineRole: coreinstallation.Development}
+	state := coreinstallation.State{Version: "baseharbor.core-installation/v1", ID: application.MustNewApplicationID(), Owner: "baseharbor", Spec: spec, Defaults: spec.MachineRole.Defaults(), Placement: "shared", Phase: "ready", Ready: true, Capabilities: map[string]bool{"sql": true, "secrets": true, "identity": true}, IdentityIssuer: "https://identity.localhost:8443/realms/baseharbor"}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "installation.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if materializeIdentity {
+		_, dir, err := identityprovider.CoreIdentityDependency(resolved.TargetStateRoot, resolved.Target.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return resolved
+}
+
+func TestReadyOwnedInstallationWithoutCoreIdentityRuntimeClaimsNoIdentityModule(t *testing.T) {
+	// A tenant-bearing Target keeps the unreadable connection inventory
+	// conservatively protected, but the genuinely absent Core Identity module
+	// must not become an unverifiable management root (0429-060).
+	resolved := readyOwnedInstallationWithoutCoreIdentityFixture(t, "11111111-1111-4111-8111-111111111111", false)
+	snapshot, _, err := applicationLifecycleSnapshot(resolved, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snapshot.ProtectCoreForConnection {
+		t.Fatal("unreadable connection inventory lost conservative Core protection")
+	}
+	identity, _, err := identityprovider.CoreIdentityDependency(resolved.TargetStateRoot, resolved.Target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed := snapshot.Facts[identity.ID]; claimed {
+		t.Fatal("absent Core Identity runtime claimed as an unverifiable module")
+	}
+	if _, claimed := snapshot.Facts[managementSecretsDependency(resolved.Target.Name).ID]; !claimed {
+		t.Fatal("management Secrets module lost its fail-closed fact")
+	}
+	roots, err := managementProviderDependencyRoots(resolved, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{application.RuntimeStorageDependencyID(resolved.Target.Name), managementSecretsDependency(resolved.Target.Name).ID} {
+		if !slices.Contains(roots, id) {
+			t.Fatalf("protected management root lost: %s roots=%v", id, roots)
+		}
+	}
+	if slices.Contains(roots, identity.ID) {
+		t.Fatalf("absent Core Identity runtime became a management root: %v", roots)
+	}
+}
+
+func TestReadyOwnedInstallationWithPresentCoreIdentityRuntimeClaimsIdentityModule(t *testing.T) {
+	resolved := readyOwnedInstallationWithoutCoreIdentityFixture(t, "11111111-1111-4111-8111-111111111111", true)
+	snapshot, _, err := applicationLifecycleSnapshot(resolved, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, _, err := identityprovider.CoreIdentityDependency(resolved.TargetStateRoot, resolved.Target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fact, claimed := snapshot.Facts[identity.ID]
+	if !claimed || fact.State != application.ProviderUnverifiable {
+		t.Fatalf("present Core Identity runtime not fail-closed claimed: %+v %t", fact, claimed)
+	}
+	roots, err := managementProviderDependencyRoots(resolved, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(roots, identity.ID) {
+		t.Fatalf("present Core Identity runtime lost its management root: %v", roots)
+	}
+}
+
+func TestReadyOwnedInstallationWithActiveConnectionKeepsIdentityProtection(t *testing.T) {
+	// A positively enrolled client consumes the Core Identity login surface, so
+	// an absent-looking Core Identity runtime must keep its unverifiable
+	// protection and management root instead of being released (0429-060
+	// architect condition). Only the conservative !known fallback must not
+	// suppress the claim; a positive connection does.
+	resolved := readyOwnedInstallationWithoutCoreIdentityFixture(t, "11111111-1111-4111-8111-111111111111", false)
+	original := activeCoreConnectionProbe
+	activeCoreConnectionProbe = func(context.Context, resolvedApplication) (bool, error) { return true, nil }
+	defer func() { activeCoreConnectionProbe = original }()
+	snapshot, _, err := applicationLifecycleSnapshot(resolved, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snapshot.ProtectCoreForConnection {
+		t.Fatal("active connection lost Core protection")
+	}
+	identity, _, err := identityprovider.CoreIdentityDependency(resolved.TargetStateRoot, resolved.Target.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fact, claimed := snapshot.Facts[identity.ID]
+	if !claimed || fact.State != application.ProviderUnverifiable {
+		t.Fatalf("absent Core Identity runtime with active connection not protected: %+v %t", fact, claimed)
+	}
+	roots, err := managementProviderDependencyRoots(resolved, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(roots, identity.ID) {
+		t.Fatalf("active connection lost the Core Identity management root: %v", roots)
+	}
+}
+
+func TestReadyOwnedInstallationWithoutTenantHasNoConservativeCoreProtection(t *testing.T) {
+	// Connector and workstation enrollment is strictly tenant-scoped, so a
+	// Ready installation without a tenant identity has no enrollment surface
+	// that could hold an active connection. That structural absence must not
+	// conservatively retain modules an application legitimately released.
+	resolved := readyOwnedInstallationWithoutCoreIdentityFixture(t, "", false)
+	snapshot, _, err := applicationLifecycleSnapshot(resolved, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.ProtectCoreForConnection {
+		t.Fatal("tenantless Ready installation conservatively retained Core modules")
+	}
+	roots, err := managementProviderDependencyRoots(resolved, snapshot)
+	if err != nil || len(roots) != 0 {
+		t.Fatalf("tenantless Ready installation kept runtime roots: %v %v", roots, err)
 	}
 }
 

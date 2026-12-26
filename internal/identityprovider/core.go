@@ -24,6 +24,27 @@ func CoreIdentityDependency(dataDir, namespace string) (capability.ProviderInsta
 	return capability.ProviderInstance{ID: "runtime/" + project + "/keycloak", Provider: capability.Provider{Kind: capability.ProviderKeycloak}, Scope: placement.Scope, Ownership: placement.Ownership, SharingBoundary: placement.SharingBoundary}, dir, err
 }
 
+// CoreIdentityRuntimeAbsent reports whether the installation-owned Core
+// Identity state directory is genuinely absent. Only a positive ENOENT proves
+// absence; a present, symlinked, damaged or unreadable directory is not
+// absent, so callers keep their fail-closed verification path. The Core
+// placement resolves independently of any application manifest.
+func CoreIdentityRuntimeAbsent(dataDir, namespace string) (bool, error) {
+	placement := capability.ProviderPlacement{Scope: capability.ScopeShared, Ownership: capability.OwnershipBaseHarbor, SharingBoundary: "core"}
+	dir, _, err := keycloakStateIdentity(application.Manifest{}, placement, dataDir, namespace)
+	if err != nil {
+		return false, err
+	}
+	_, statErr := os.Lstat(dir)
+	if statErr == nil {
+		return false, nil
+	}
+	if errors.Is(statErr, os.ErrNotExist) {
+		return true, nil
+	}
+	return false, statErr
+}
+
 // ExistingCoreRuntimeFiles resolves the installation-owned Keycloak Compose and
 // backing SQL without regenerating secrets or changing provider topology.
 func ExistingCoreRuntimeFiles(dataDir, namespace string) (KeycloakFiles, error) {

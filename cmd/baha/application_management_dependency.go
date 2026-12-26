@@ -21,6 +21,11 @@ func managementSecretsDependency(target string) capability.ProviderInstance {
 	return capability.ProviderInstance{ID: "runtime/" + bhruntime.SharedProjectName(target) + "/control-plane/openbao", Provider: capability.Provider{Kind: capability.ProviderOpenBao}, Scope: capability.ScopeShared, Ownership: capability.OwnershipBaseHarbor}
 }
 
+// activeCoreConnectionProbe resolves whether an enrolled client currently
+// consumes the Core Identity login surface. Production always uses
+// activeCoreConnections; the variable is a seam for focused unit tests.
+var activeCoreConnectionProbe = activeCoreConnections
+
 // A Core installation record owns recovery material, not an unconditional
 // runtime lease. Only currently valid enrolled clients keep the Core API's SQL
 // and certificate authority modules as independent consumers.
@@ -43,10 +48,56 @@ func appendManagementProviderDependencies(ctx context.Context, resolved resolved
 	if err != nil {
 		return nil, invalidProviderConsumerInventory(err)
 	}
+	// A healthy but unused installation is not itself a consumer. An unreadable
+	// enrollment/revocation inventory is treated conservatively as live so a
+	// destroy can still remove the application while leaving uncertain Core
+	// runtime services untouched. Resolve the connection inventory before the
+	// management claims so an absent Core Identity runtime is only released when
+	// no enrolled client positively consumes its login surface.
+	connected, known := false, false
+	if state.Ready {
+		if strings.TrimSpace(resolved.Target.TenantID) == "" {
+			// Connector and workstation enrollment is strictly tenant-scoped
+			// (Scope.Validate requires a tenant UUID), so a Ready installation
+			// without a tenant identity has no enrollment surface that could
+			// hold an active connection. That is a positive structural absence,
+			// not an unreadable inventory, and must not conservatively retain
+			// modules an application legitimately released (0429-060).
+			connected, known = false, true
+		} else {
+			connected, err = activeCoreConnectionProbe(ctx, resolved)
+			known = err == nil
+		}
+	}
+	if !known {
+		connected = true
+	}
+	// positivelyConnected is true only when the inventory positively proves an
+	// enrolled client. The conservative !known fallback is not a positive
+	// consumer, so it never suppresses an unverifiable identity claim alone.
+	positivelyConnected := known && connected
 	for _, item := range []struct {
 		instance capability.ProviderInstance
 		owner    string
 	}{{managementSecretsDependency(resolved.Target.Name), root}, {identity, identityOwner}} {
+		if item.instance.ID == identity.ID && state.Ready {
+			absent, absentErr := identityprovider.CoreIdentityRuntimeAbsent(resolved.TargetStateRoot, resolved.Target.Name)
+			if absentErr != nil {
+				return nil, invalidProviderConsumerInventory(absentErr)
+			}
+			if _, observed := observations[identity.ID]; absent && !observed && !positivelyConnected {
+				// A verified Ready installation whose Core Identity runtime is
+				// genuinely absent and that no enrolled client positively
+				// consumes has no unverifiable identity module to protect.
+				// Claiming one would block retiring an application's released
+				// Secrets runtime on a fresh coreless Target. Every other
+				// management dependency stays fail-closed; any observed identity
+				// runtime keeps its verified fact below, and a positively
+				// connected installation keeps its unverifiable protection
+				// because a verified client consumes the login surface (0429-060).
+				continue
+			}
+		}
 		fact := application.ProviderFact{Target: resolved.Target.Name, State: application.ProviderUnverifiable, Core: application.CoreRequired, Ancillary: true, OwnerReference: item.owner, Dependencies: []string{application.RuntimeStorageDependencyID(resolved.Target.Name)}}
 		if observed, ok := observations[item.instance.ID]; ok && len(observed.Dependencies) == 1 && observed.Dependencies[0] == application.RuntimeStorageDependencyID(resolved.Target.Name) {
 			fact = observed
@@ -55,18 +106,6 @@ func appendManagementProviderDependencies(ctx context.Context, resolved resolved
 		}
 		snapshot.Ancillary = append(snapshot.Ancillary, item.instance)
 		snapshot.Facts[item.instance.ID] = fact
-	}
-	// A healthy but unused installation is not itself a consumer. An unreadable
-	// enrollment/revocation inventory is treated conservatively as live so a
-	// destroy can still remove the application while leaving uncertain Core
-	// runtime services untouched.
-	connected, known := false, false
-	if state.Ready {
-		connected, err = activeCoreConnections(ctx, resolved)
-		known = err == nil
-	}
-	if !known {
-		connected = true
 	}
 	snapshot.ProtectCoreForConnection = connected
 	return managementProviderDependencyRoots(resolved, *snapshot)
@@ -84,7 +123,14 @@ func managementProviderDependencyRoots(resolved resolvedApplication, snapshot ap
 	if err != nil {
 		return nil, invalidProviderConsumerInventory(err)
 	}
-	roots := []string{application.RuntimeStorageDependencyID(resolved.Target.Name), managementSecretsDependency(resolved.Target.Name).ID, identity.ID}
+	roots := []string{application.RuntimeStorageDependencyID(resolved.Target.Name), managementSecretsDependency(resolved.Target.Name).ID}
+	// The installation consumer protects exactly the modules the authoritative
+	// inventory claimed. A verified Ready installation whose Core Identity
+	// runtime is genuinely absent claims no identity module, so it also
+	// protects none; a claimed (present or unverifiable) module stays rooted.
+	if _, claimed := snapshot.Facts[identity.ID]; claimed {
+		roots = append(roots, identity.ID)
+	}
 	for _, instance := range snapshot.Registry.Instances {
 		if instance.Ownership != capability.OwnershipBaseHarbor || instance.Scope != capability.ScopeShared {
 			continue
