@@ -276,11 +276,14 @@ networks:
 		if capAdd != "[]" && capAdd != "<nil>" && capAdd != "" {
 			t.Errorf("expected no capabilities added on port 8443, got: %q", capAdd)
 		}
-		// Live proof: the running gateway process carries no effective
-		// capabilities (the unprivileged port 8443 needs none).
-		status := execIn(t, ctx, cli, container, "cat", "/proc/self/status")
-		if !strings.Contains(status, "CapEff:\t0000000000000000") {
-			t.Errorf("expected effective capability set 0, got:\n%s", status)
+		// Read the live Caddy process status inside the Linux container.
+		const caddyCapabilities = `awk '
+FNR == 1 { caddy = ($1 == "Name:" && $2 == "caddy") }
+caddy && $1 == "CapEff:" { seen = 1; if ($2 !~ /^0+$/) nonzero = 1 }
+END { exit (!seen || nonzero) }
+' /proc/[0-9]*/status`
+		if output, err := cli.run(ctx, "exec", container, "sh", "-ec", caddyCapabilities); err != nil {
+			t.Errorf("Caddy must be running with zero effective capabilities: %v\n%s", err, output)
 		}
 	})
 

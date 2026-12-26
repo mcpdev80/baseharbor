@@ -66,6 +66,7 @@ func TestRotateBucketCredentialsUsesOverlapVerifyThenRetire(t *testing.T) {
 	var mu sync.Mutex
 	objects := map[string][]byte{}
 	retiredOldRequests := 0
+	pendingNewRequests := 2
 	var realization *rotationTestRealization
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		auth := req.Header.Get("Authorization")
@@ -90,6 +91,22 @@ func TestRotateBucketCredentialsUsesOverlapVerifyThenRetire(t *testing.T) {
 		path := req.URL.EscapedPath()
 		switch req.Method {
 		case http.MethodPut:
+			if !usesOld && strings.Contains(path, "/.baseharbor/identity-ready-") {
+				current, err := application.LoadObjectStorageCredentials(files, "default")
+				if err != nil || current != old || retired {
+					t.Error("rotation changed the active binding or retired the old identity before readiness")
+				}
+				mu.Lock()
+				pending := pendingNewRequests > 0
+				if pending {
+					pendingNewRequests--
+				}
+				mu.Unlock()
+				if pending {
+					http.Error(w, "identity propagating", http.StatusForbidden)
+					return
+				}
+			}
 			body, _ := io.ReadAll(req.Body)
 			mu.Lock()
 			objects[path] = append([]byte(nil), body...)
@@ -167,7 +184,11 @@ func TestRotateBucketCredentialsUsesOverlapVerifyThenRetire(t *testing.T) {
 	}
 	mu.Lock()
 	retirementProbes := retiredOldRequests
+	pending := pendingNewRequests
 	mu.Unlock()
+	if pending != 0 {
+		t.Fatal("rotation did not verify the new identity through temporary S3 rejection")
+	}
 	if retirementProbes < 8 {
 		t.Fatalf("credential retirement convergence was not proven across repeated probes: %d", retirementProbes)
 	}
