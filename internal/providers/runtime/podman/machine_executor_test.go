@@ -916,19 +916,25 @@ func TestMachineSSHTransportReportsCommandFailures(t *testing.T) {
 
 func TestMachineDestroyRetiresOwnedBootDefinitionsWithoutNativeObjects(t *testing.T) {
 	for _, project := range []string{"bh-fixture-demo-dev", "bh-fixture-shared"} {
-		t.Run(project, func(t *testing.T) { testMachineDestroyOwnedBootDefinitions(t, project) })
+		t.Run(project, func(t *testing.T) {
+			testMachineDestroyOwnedBootDefinitions(t, project, project == "bh-fixture-demo-dev")
+		})
 	}
 }
 
-func testMachineDestroyOwnedBootDefinitions(t *testing.T, project string) {
+func testMachineDestroyOwnedBootDefinitions(t *testing.T, project string, stableImage bool) {
 	t.Helper()
 	provider, dir := machineDestroyFixture(t)
 	network := project + "-observability"
 	volume := project + "_state"
 	kept := project + "_kept"
 	broker := project + "-broker"
+	image := "Image=" + broker + ".build\n"
+	if stableImage {
+		image = "Image=localhost/" + broker + ":quadlet\nPull=never\n"
+	}
 	container := "[Unit]\nDescription=BaseHarbor Quadlet service " + project + "/broker\n\n[Container]\n" +
-		"Image=" + broker + ".build\nContainerName=" + broker + "\nEnvironmentFile=./" + broker + ".env\n" +
+		image + "ContainerName=" + broker + "\nEnvironmentFile=./" + broker + ".env\n" +
 		"Label=com.docker.compose.project=" + project + "\nLabel=io.podman.compose.project=" + project + "\n" +
 		"Label=com.docker.compose.service=broker\nLabel=io.podman.compose.service=broker\n"
 	labels := "Label=com.docker.compose.project=" + project + "\nLabel=io.podman.compose.project=" + project + "\n"
@@ -969,6 +975,33 @@ func testMachineDestroyOwnedBootDefinitions(t *testing.T, project string) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, project+"-foreign.container")); err != nil {
 		t.Fatalf("foreign colonamed Quadlet must be preserved: %v", err)
+	}
+}
+
+func TestMachineDestroyRejectsConflictingRewrittenBuildOwner(t *testing.T) {
+	provider, dir := machineDestroyFixture(t)
+	project, service := "bh-fixture-demo-dev", "demo-app"
+	base := project + "-" + service
+	tag := "localhost/" + base + ":quadlet"
+	primary := "[Unit]\nDescription=BaseHarbor Quadlet service " + project + "/" + service + "\n\n[Container]\n" +
+		"Image=" + tag + "\nPull=never\nContainerName=" + base + "\n" +
+		"Label=com.docker.compose.project=" + project + "\nLabel=io.podman.compose.project=" + project + "\n" +
+		"Label=com.docker.compose.service=" + service + "\nLabel=io.podman.compose.service=" + service + "\n"
+	companion := "[Unit]\nDescription=BaseHarbor Quadlet build for bh-foreign/demo-app\n[Build]\nImageTag=" + tag + "\n"
+	for filename, content := range map[string]string{base + ".container": primary, base + ".build": companion} {
+		if err := os.WriteFile(filepath.Join(dir, filename), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := provider.DestroyOwnedProjectResources(context.Background(), project, []ProjectResource{{Kind: "container", Name: base}})
+	if !errors.Is(err, ErrResourceOwnership) {
+		t.Fatalf("conflicting companion owner: %v", err)
+	}
+	for filename, content := range map[string]string{base + ".container": primary, base + ".build": companion} {
+		got, err := os.ReadFile(filepath.Join(dir, filename))
+		if err != nil || string(got) != content {
+			t.Fatalf("changed or removed %s after conflicting owner: %v", filename, err)
+		}
 	}
 }
 

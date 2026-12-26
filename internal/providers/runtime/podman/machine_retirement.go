@@ -210,7 +210,7 @@ func (p Provider) machineResourceDefinitions(ctx context.Context, project string
 		name := filepath.Base(definition.unit.path)
 		base := strings.TrimSuffix(name, ".container")
 		content := snapshots[name].content
-		if quadletDirectiveValue(content, "Image") == base+".build" {
+		if machineQuadletReferencesBuild(content, base) {
 			ancillary = append(ancillary, base+".build")
 		}
 		if quadletDirectiveValue(content, "EnvironmentFile") == "./"+base+".env" {
@@ -233,14 +233,27 @@ func (p Provider) machineResourceDefinitions(ctx context.Context, project string
 				continue
 			}
 			if strings.HasSuffix(name, ".build") &&
-				(quadletDirectiveValue(snapshot.content, "Description") != "BaseHarbor Quadlet build for "+project+"/"+definition.service ||
-					quadletDirectiveValue(snapshot.content, "ImageTag") != "localhost/"+base+":quadlet") {
+				(!machineQuadletDirectiveMatches(snapshot.content, "Description", "BaseHarbor Quadlet build for "+project+"/"+definition.service) ||
+					!machineQuadletDirectiveMatches(snapshot.content, "ImageTag", "localhost/"+base+":quadlet")) {
 				return nil, ErrResourceOwnership
 			}
 			definition.dependents = append(definition.dependents, snapshot.definition)
 		}
 	}
 	return definitions, nil
+}
+
+// Starting a built service replaces Image=unit.build with the exact local
+// image tag and Pull=never. Its original companion build unit remains owned
+// by the same service through that stable image reference.
+func machineQuadletReferencesBuild(content, base string) bool {
+	return machineQuadletDirectiveMatches(content, "Image", base+".build") ||
+		machineQuadletDirectiveMatches(content, "Image", "localhost/"+base+":quadlet") &&
+			machineQuadletDirectiveMatches(content, "Pull", "never")
+}
+
+func machineQuadletDirectiveMatches(content, key, value string) bool {
+	return quadletDirectiveValue(content, key) == value && strings.Count("\n"+content, "\n"+key+"=") == 1
 }
 
 func machineResourceOwner(project, filename, content string) (machineResourceDefinition, error) {
