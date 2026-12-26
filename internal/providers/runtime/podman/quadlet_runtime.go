@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -30,7 +29,7 @@ func quadletGeneratorPath() (string, error) {
 
 // QuadletAvailable reports whether this host can run rootless Podman Quadlet units.
 func QuadletAvailable(ctx context.Context) bool {
-	if runtime.GOOS == "darwin" {
+	if localMachinePlatform {
 		_, err := New(ctx)
 		return err == nil
 	}

@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -24,7 +23,7 @@ func (p Provider) VerifyLocalRuntimeAuthority(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if runtime.GOOS == "darwin" {
+	if localMachinePlatform {
 		if p.machine != nil {
 			_, err := p.machine.observe(ctx)
 			return err

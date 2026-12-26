@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,7 +52,7 @@ func New(ctx context.Context) (*Provider, error) {
 	if err != nil {
 		return nil, ErrRuntimeNotFound
 	}
-	if runtime.GOOS == "darwin" {
+	if localMachinePlatform {
 		machine, err := discoverLocalMachine(ctx, path)
 		if err != nil {
 			return nil, err

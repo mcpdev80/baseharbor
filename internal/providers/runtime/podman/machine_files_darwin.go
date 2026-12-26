@@ -7,6 +7,8 @@ import (
 	"syscall"
 )
 
+const localMachinePlatform = true
+
 func verifyMachineFiles(home string, uid int, name, config, identity, socket string) ([3]os.FileInfo, error) {
 	var witness [3]os.FileInfo
 	temporary := filepath.Clean(os.TempDir())
