@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mcpdev80/baseharbor/internal/hostplatform"
+	bhruntime "github.com/mcpdev80/baseharbor/internal/runtime"
 )
 
 // machineCall records one transport call with its exact arguments.
@@ -911,4 +912,128 @@ func TestMachineSSHTransportReportsCommandFailures(t *testing.T) {
 	if !strings.Contains(commandErr.Stderr, "machine-ssh-failed") {
 		t.Errorf("CommandError.Stderr = %q", commandErr.Stderr)
 	}
+}
+
+func TestMachineDestroyRetiresOwnedBootDefinitionsWithoutNativeObjects(t *testing.T) {
+	for _, project := range []string{"bh-fixture-demo-dev", "bh-fixture-shared"} {
+		t.Run(project, func(t *testing.T) { testMachineDestroyOwnedBootDefinitions(t, project) })
+	}
+}
+
+func testMachineDestroyOwnedBootDefinitions(t *testing.T, project string) {
+	t.Helper()
+	provider, dir := machineDestroyFixture(t)
+	network := project + "-observability"
+	volume := project + "_state"
+	kept := project + "_kept"
+	broker := project + "-broker"
+	container := "[Unit]\nDescription=BaseHarbor Quadlet service " + project + "/broker\n\n[Container]\n" +
+		"Image=" + broker + ".build\nContainerName=" + broker + "\nEnvironmentFile=./" + broker + ".env\n" +
+		"Label=com.docker.compose.project=" + project + "\nLabel=io.podman.compose.project=" + project + "\n" +
+		"Label=com.docker.compose.service=broker\nLabel=io.podman.compose.service=broker\n"
+	labels := "Label=com.docker.compose.project=" + project + "\nLabel=io.podman.compose.project=" + project + "\n"
+	files := map[string]string{
+		broker + ".container": container,
+		broker + ".env":       "BROKER_BINDING=fixture\n",
+		broker + ".build":     "[Unit]\nDescription=BaseHarbor Quadlet build for " + project + "/broker\n[Build]\nImageTag=localhost/" + broker + ":quadlet\n",
+		quadletResourceUnitBase(project, "", network) + ".network": "[Network]\nNetworkName=" + network + "\n" + labels,
+		quadletResourceUnitBase(project, "", volume) + ".volume":   "[Volume]\nVolumeName=" + volume + "\n" + labels,
+		quadletResourceUnitBase(project, "", kept) + ".volume":     "[Volume]\nVolumeName=" + kept + "\n" + labels,
+		project + "-foreign.container":                             "[Container]\nContainerName=unrelated\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	listed, err := provider.ListProjectResourcesForDestroy(ctx, project)
+	if err != nil || len(listed) != 4 {
+		t.Fatalf("destruction owner inventory = %v, %v", listed, err)
+	}
+	workload := []ProjectResource{{Kind: "container", Name: broker + "-1"}, {Kind: "network", Name: network}}
+	if err := provider.DestroyOwnedProjectResources(ctx, project, workload); err != nil {
+		t.Fatalf("remove selected workload materials: %v", err)
+	}
+	for _, name := range []string{broker + ".container", broker + ".env", broker + ".build", quadletResourceUnitBase(project, "", network) + ".network"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("destroy left selected guest boot owner %s: %v", name, err)
+		}
+	}
+	if err := provider.DestroyOwnedProjectResources(ctx, project, []ProjectResource{{Kind: "volume", Name: volume}}); err != nil {
+		t.Fatalf("remove separately selected data volume boot owner: %v", err)
+	}
+	listed, err = provider.ListProjectResourcesForDestroy(ctx, project)
+	if err != nil || len(listed) != 1 || listed[0] != (ProjectResource{Kind: "volume", Name: kept}) {
+		t.Fatalf("remaining destructive inventory = %v, %v", listed, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, project+"-foreign.container")); err != nil {
+		t.Fatalf("foreign colonamed Quadlet must be preserved: %v", err)
+	}
+}
+
+func TestMachineDestroyRejectsChangedGuestDefinition(t *testing.T) {
+	provider, dir := machineDestroyFixture(t)
+	path := filepath.Join(dir, "owned.network")
+	original := []byte("[Network]\nNetworkName=owned\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	snapshots, err := provider.machineQuadletSnapshots(ctx, dir, []string{"owned.network"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(dir, "replacement.network")
+	if err := os.WriteFile(replacement, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.removeMachineQuadletDefinition(ctx, snapshots["owned.network"].definition); err == nil {
+		t.Fatal("same-content replacement inode was retired")
+	}
+	snapshots, err = provider.machineQuadletSnapshots(ctx, dir, []string{"owned.network"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := []byte("[Network]\nNetworkName=foreign\n")
+	if err := os.WriteFile(path, changed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.removeMachineQuadletDefinition(ctx, snapshots["owned.network"].definition); err == nil {
+		t.Fatal("changed content on the same inode was retired")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(changed) {
+		t.Fatalf("replacement definition was not preserved: %q, %v", got, err)
+	}
+}
+
+func machineDestroyFixture(t *testing.T) (Provider, string) {
+	t.Helper()
+	if hostplatform.IsDarwin() {
+		t.Skip("the local transport fixture runs the Linux guest stat and procfs checks")
+	}
+	writeFakeCommand(t, "systemctl", `case "$*" in
+	"--user daemon-reload") exit 0 ;;
+	*) exit 12 ;;
+esac`)
+	bin := writeFakeCommand(t, "podman", `
+if [ "$1" = machine ] && [ "$2" = ssh ] && [ "$4" = -- ]; then
+	exec /bin/sh -c "$5"
+fi
+case "$1" in
+	ps|container|network|volume) exit 0 ;;
+	*) exit 12 ;;
+esac
+`)
+	binding := machineTestBinding()
+	executor := newTestMachineExecutor(t, binding, machineObserverFor(machineTestState()), NewMachineSSHTransport(binding)).(*machineExecutor)
+	dir := t.TempDir()
+	executor.unitDir = dir
+	return Provider{
+		Compose: bhruntime.NewCLIBackend(filepath.Join(bin, "podman")),
+		machine: &localMachine{MachineEndpointBinding: binding}, executor: executor,
+	}, dir
 }

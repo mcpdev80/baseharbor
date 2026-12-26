@@ -3,9 +3,11 @@ package podman
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -37,83 +39,368 @@ type machineQuadletDefinition struct {
 	digest        [32]byte
 }
 
-func (p Provider) machineQuadletDefinition(ctx context.Context, path string) (machineQuadletDefinition, []byte, error) {
-	const read = machineQuadletFileWitness + `
-printf '%s/%s\n' "$dir_id" "$identity"
-head -c 1048577 <&3
-verify_witness
-`
-	out, err := p.executor.RunCommand(ctx, "/bin/sh", []string{"-ec", read, "baha-read-unit-owner", path}, nil, nil)
-	if err != nil {
-		var command *CommandError
-		if errors.As(err, &command) && command.ExitCode == machineUnitMissingExitCode {
-			return machineQuadletDefinition{}, nil, nil
-		}
-		return machineQuadletDefinition{}, nil, fmt.Errorf("observe Podman Machine unit owner: %w", err)
-	}
-	witness, data, ok := strings.Cut(out, "\n")
-	if !ok || witness == "" || len(data) > 1<<20 {
-		return machineQuadletDefinition{}, nil, ErrResourceOwnership
-	}
-	return machineQuadletDefinition{path: path, witness: witness, digest: sha256.Sum256([]byte(data))}, []byte(data), nil
-}
-
 func (p Provider) retireMachineQuadletContainers(ctx context.Context, project string, resources []ProjectResource) error {
 	dir, err := p.executor.UnitDir()
 	if err != nil {
 		return err
 	}
-	definitions := make([]machineQuadletDefinition, 0, len(resources))
-	units := []string{"stop"}
 	for _, resource := range resources {
-		path, service, err := quadletRetirementPath(dir, project, resource)
-		if err != nil {
+		if _, _, err := quadletRetirementPath(dir, project, resource); err != nil {
 			return err
 		}
-		definition, data, err := p.machineQuadletDefinition(ctx, path)
-		if err != nil {
-			return err
-		}
-		if data == nil {
-			continue
-		}
-		if err := verifyQuadletDefinitionOwner(data, project, service); err != nil {
-			return err
-		}
-		definitions = append(definitions, definition)
-		units = append(units, quadletUnitForFile(filepath.Base(path)))
+	}
+	definitions, err := p.machineResourceDefinitions(ctx, project)
+	if err != nil {
+		return err
+	}
+	selected, err := selectMachineResourceDefinitions(project, definitions, resources)
+	if err != nil {
+		return err
 	}
 	if err := p.removeOwnedProjectResources(ctx, project, resources, false); err != nil {
 		return err
 	}
-	for _, definition := range definitions {
-		current, _, err := p.machineQuadletDefinition(ctx, definition.path)
-		if err != nil || current != definition {
-			return ErrResourceOwnership
+	var units []string
+	for _, resource := range resources {
+		if definition, ok := selected[resource]; ok {
+			units = append(units, quadletUnitForFile(filepath.Base(definition.unit.path)))
 		}
 	}
-	if len(definitions) > 0 {
-		// Stop the known units even when the previous apply already removed
-		// their containers. Keep files intact if systemd rejects the stop.
-		if _, err := quadletSystemctlBlocking(ctx, nil, units...); err != nil {
+	if len(units) > 0 {
+		// Stop known units even when a previous apply already removed their
+		// containers. Leave every associated file if systemd rejects stop.
+		if _, err := quadletSystemctlBlocking(ctx, nil, append([]string{"stop"}, units...)...); err != nil {
 			return err
 		}
 	}
+	return p.removeSelectedMachineDefinitions(ctx, resources, selected, len(resources) > 0)
+}
+
+func (p Provider) removeMachineQuadletDefinition(ctx context.Context, definition machineQuadletDefinition) error {
 	const remove = machineQuadletFileWitness + `
 [ "$dir_id/$identity" = "$2" ] || exit 45
 digest=$(sha256sum <&3)
 [ "${digest%% *}" = "$3" ] && verify_witness || exit 45
 rm -- "$unit"
 `
-	for _, definition := range definitions {
-		_, err := p.executor.RunCommand(ctx, "/bin/sh", []string{"-ec", remove, "baha-retire-unit-owner", definition.path, definition.witness, fmt.Sprintf("%x", definition.digest)}, nil, nil)
+	_, err := p.executor.RunCommand(ctx, "/bin/sh", []string{"-ec", remove, "baha-retire-unit-owner", definition.path, definition.witness, fmt.Sprintf("%x", definition.digest)}, nil, nil)
+	if err != nil {
+		var command *CommandError
+		if errors.As(err, &command) && (command.ExitCode == machineUnitMissingExitCode || command.ExitCode == 45) {
+			return fmt.Errorf("Podman Machine unit owner changed before removal: %w", ErrResourceOwnership)
+		}
+		return fmt.Errorf("retire owned Podman Machine unit: %w", err)
+	}
+	return nil
+}
+
+// machineResourceDefinition is a primary guest unit and its ancillary files.
+// The ancillary files can be removed only through the verified primary unit.
+type machineResourceDefinition struct {
+	resource   ProjectResource
+	service    string
+	unit       machineQuadletDefinition
+	dependents []machineQuadletDefinition
+}
+
+type machineQuadletSnapshot struct {
+	definition machineQuadletDefinition
+	content    string
+}
+
+// machineQuadletSnapshots observes a directory in batches so an installation
+// destroy can complete its read-only inventory inside the existing timeout.
+func (p Provider) machineQuadletSnapshots(ctx context.Context, dir string, filenames []string) (map[string]machineQuadletSnapshot, error) {
+	const readOne = machineQuadletFileWitness + `
+printf '%s/%s\t' "$dir_id" "$identity"
+head -c 1048577 <&3 | base64 -w0
+verify_witness
+`
+	const readBatch = `reader=$1; shift
+for unit do
+	if output=$(/bin/sh -ec "$reader" baha-observe-unit "$unit"); then
+		printf '%s\n' "$output"
+	else
+		status=$?
+		[ "$status" = 44 ] || exit "$status"
+		printf '%s\n' -
+	fi
+done
+`
+	out := make(map[string]machineQuadletSnapshot, len(filenames))
+	for batch := range slices.Chunk(filenames, 16) {
+		args := []string{"-ec", readBatch, "baha-observe-unit-files", readOne}
+		for _, name := range batch {
+			if name != filepath.Base(name) || name == "." || name == ".." {
+				return nil, ErrResourceOwnership
+			}
+			args = append(args, filepath.Join(dir, name))
+		}
+		response, err := p.executor.RunCommand(ctx, "/bin/sh", args, nil, nil)
 		if err != nil {
-			return fmt.Errorf("retire owned Podman Machine unit: %w", err)
+			return nil, fmt.Errorf("observe Podman Machine unit files: %w", err)
+		}
+		rows := strings.Split(strings.TrimSuffix(response, "\n"), "\n")
+		if len(rows) != len(batch) {
+			return nil, ErrResourceOwnership
+		}
+		for i, row := range rows {
+			if row == "-" {
+				continue
+			}
+			witness, encoded, ok := strings.Cut(row, "\t")
+			data, err := base64.StdEncoding.DecodeString(encoded)
+			if !ok || witness == "" || err != nil || len(data) > 1<<20 {
+				return nil, ErrResourceOwnership
+			}
+			name := batch[i]
+			out[name] = machineQuadletSnapshot{
+				definition: machineQuadletDefinition{path: filepath.Join(dir, name), witness: witness, digest: sha256.Sum256(data)},
+				content:    string(data),
+			}
 		}
 	}
-	if len(resources) > 0 {
+	return out, nil
+}
+
+func (p Provider) machineResourceDefinitions(ctx context.Context, project string) ([]machineResourceDefinition, error) {
+	if project == "" || sanitizeQuadletName(project) != project {
+		return nil, ErrResourceOwnership
+	}
+	dir, err := p.executor.UnitDir()
+	if err != nil {
+		return nil, err
+	}
+	files, err := quadletInstalledProjectFiles(ctx, dir, project)
+	if err != nil {
+		return nil, err
+	}
+	var primary []string
+	for _, name := range files {
+		switch filepath.Ext(name) {
+		case ".container", ".network", ".volume":
+			primary = append(primary, name)
+		}
+	}
+	snapshots, err := p.machineQuadletSnapshots(ctx, dir, primary)
+	if err != nil {
+		return nil, err
+	}
+	var definitions []machineResourceDefinition
+	for _, name := range primary {
+		snapshot, found := snapshots[name]
+		if !found {
+			continue
+		}
+		owner, err := machineResourceOwner(project, name, snapshot.content)
+		if err != nil {
+			return nil, err
+		}
+		if owner.resource.Kind == "" {
+			continue
+		}
+		owner.unit = snapshot.definition
+		definitions = append(definitions, owner)
+	}
+	var ancillary []string
+	for _, definition := range definitions {
+		if definition.service == "" {
+			continue
+		}
+		name := filepath.Base(definition.unit.path)
+		base := strings.TrimSuffix(name, ".container")
+		content := snapshots[name].content
+		if quadletDirectiveValue(content, "Image") == base+".build" {
+			ancillary = append(ancillary, base+".build")
+		}
+		if quadletDirectiveValue(content, "EnvironmentFile") == "./"+base+".env" {
+			ancillary = append(ancillary, base+".env")
+		}
+	}
+	dependents, err := p.machineQuadletSnapshots(ctx, dir, ancillary)
+	if err != nil {
+		return nil, err
+	}
+	for i := range definitions {
+		definition := &definitions[i]
+		if definition.service == "" {
+			continue
+		}
+		base := strings.TrimSuffix(filepath.Base(definition.unit.path), ".container")
+		for _, name := range []string{base + ".build", base + ".env"} {
+			snapshot, found := dependents[name]
+			if !found {
+				continue
+			}
+			if strings.HasSuffix(name, ".build") &&
+				(quadletDirectiveValue(snapshot.content, "Description") != "BaseHarbor Quadlet build for "+project+"/"+definition.service ||
+					quadletDirectiveValue(snapshot.content, "ImageTag") != "localhost/"+base+":quadlet") {
+				return nil, ErrResourceOwnership
+			}
+			definition.dependents = append(definition.dependents, snapshot.definition)
+		}
+	}
+	return definitions, nil
+}
+
+func machineResourceOwner(project, filename, content string) (machineResourceDefinition, error) {
+	ext := filepath.Ext(filename)
+	kind, directive := "", ""
+	switch ext {
+	case ".container":
+		kind, directive = "container", "ContainerName"
+	case ".network":
+		kind, directive = "network", "NetworkName"
+	case ".volume":
+		kind, directive = "volume", "VolumeName"
+	default:
+		return machineResourceDefinition{}, nil
+	}
+	lines := "\n" + content
+	dockerLabel, podmanLabel := "\nLabel=com.docker.compose.project=", "\nLabel=io.podman.compose.project="
+	if !strings.Contains(lines, dockerLabel+project+"\n") || !strings.Contains(lines, podmanLabel+project+"\n") {
+		return machineResourceDefinition{}, nil
+	}
+	name := quadletDirectiveValue(content, directive)
+	if name == "" || strings.Count(lines, "\n"+directive+"=") != 1 ||
+		strings.Count(lines, dockerLabel) != 1 || strings.Count(lines, podmanLabel) != 1 {
+		return machineResourceDefinition{}, ErrResourceOwnership
+	}
+	definition := machineResourceDefinition{resource: ProjectResource{Kind: kind, Name: name}}
+	if kind == "container" {
+		service, ok := strings.CutPrefix(quadletDirectiveValue(content, "Description"), "BaseHarbor Quadlet service "+project+"/")
+		if !ok || service == "" || !machineIdentifier.MatchString(service) ||
+			filename != project+"-"+sanitizeQuadletName(service)+ext {
+			return machineResourceDefinition{}, ErrResourceOwnership
+		}
+		if err := verifyQuadletDefinitionOwnerWithName([]byte(content), project, service, name); err != nil {
+			return machineResourceDefinition{}, err
+		}
+		definition.service = service
+	} else if consolidatedProject(project) && filename != quadletResourceUnitBase(project, "", name)+ext {
+		return machineResourceDefinition{}, ErrResourceOwnership
+	}
+	return definition, nil
+}
+
+func selectMachineResourceDefinitions(project string, definitions []machineResourceDefinition, wanted []ProjectResource) (map[ProjectResource]machineResourceDefinition, error) {
+	selected := make(map[ProjectResource]machineResourceDefinition, len(wanted))
+	for _, resource := range wanted {
+		for _, definition := range definitions {
+			ordinal := definition.service != "" && resource.Kind == "container" && resource.Name == project+"-"+definition.service+"-1"
+			if resource != definition.resource && !ordinal {
+				continue
+			}
+			if previous, found := selected[resource]; found && previous.unit != definition.unit {
+				return nil, ErrResourceOwnership
+			}
+			selected[resource] = definition
+		}
+	}
+	return selected, nil
+}
+
+func (p Provider) destroyMachineOwnedProjectResources(ctx context.Context, project string, resources []ProjectResource) error {
+	definitions, err := p.machineResourceDefinitions(ctx, project)
+	if err != nil {
+		return err
+	}
+	selected, err := selectMachineResourceDefinitions(project, definitions, resources)
+	if err != nil {
+		return err
+	}
+	units := make(map[string]string, len(selected))
+	for resource, definition := range selected {
+		if resource.Kind == "container" {
+			units[resource.Name] = quadletUnitForFile(filepath.Base(definition.unit.path))
+		}
+	}
+	if err := p.removeOwnedProjectResourcesWithUnits(ctx, project, resources, true, units); err != nil {
+		return err
+	}
+	remaining, err := p.InspectProjectResources(ctx, project, resources)
+	if err != nil {
+		return err
+	}
+	for _, resource := range remaining {
+		if resource.Kind != "network" {
+			return fmt.Errorf("verify destroyed Podman Machine resource %s %s: %w", resource.Kind, resource.Name, ErrResourceOwnership)
+		}
+		delete(selected, resource)
+	}
+	return p.removeSelectedMachineDefinitions(ctx, resources, selected, len(resources) != 0)
+}
+
+func (p Provider) removeSelectedMachineDefinitions(ctx context.Context, resources []ProjectResource, selected map[ProjectResource]machineResourceDefinition, reload bool) error {
+	removed := map[string]bool{}
+	for _, resource := range resources {
+		definition, ok := selected[resource]
+		if !ok || removed[definition.unit.path] {
+			continue
+		}
+		if err := p.removeMachineResourceDefinition(ctx, definition); err != nil {
+			return err
+		}
+		removed[definition.unit.path] = true
+	}
+	if reload {
 		_, err := quadletSystemctlBlocking(ctx, nil, "daemon-reload")
 		return err
 	}
 	return nil
+}
+
+func (p Provider) removeMachineResourceDefinition(ctx context.Context, definition machineResourceDefinition) error {
+	// Verify all owner receipts before any file is lost. Keep the primary
+	// receipt available for retry until every ancillary file is gone.
+	files := append(slices.Clone(definition.dependents), definition.unit)
+	names := make([]string, 0, len(files))
+	for _, file := range files {
+		names = append(names, filepath.Base(file.path))
+	}
+	current, err := p.machineQuadletSnapshots(ctx, filepath.Dir(definition.unit.path), names)
+	if err != nil {
+		return err
+	}
+	for i, file := range files {
+		if current[names[i]].definition != file {
+			return ErrResourceOwnership
+		}
+	}
+	for _, file := range files {
+		if err := p.removeMachineQuadletDefinition(ctx, file); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RemoveAbsentOwnedProjectUnitFiles closes a destroy attempt after all
+// application modules have detached. A live resource or a foreign collision
+// cannot be removed by this file-only sweep.
+func (p Provider) RemoveAbsentOwnedProjectUnitFiles(ctx context.Context, project string) error {
+	if p.machine == nil {
+		return nil
+	}
+	ctx = p.quadletContext(ctx)
+	definitions, err := p.machineResourceDefinitions(ctx, project)
+	if err != nil || len(definitions) == 0 {
+		return err
+	}
+	resources := make([]ProjectResource, 0, len(definitions))
+	for _, definition := range definitions {
+		resources = append(resources, definition.resource)
+	}
+	selected, err := selectMachineResourceDefinitions(project, definitions, resources)
+	if err != nil {
+		return err
+	}
+	live, err := p.InspectProjectResources(ctx, project, resources)
+	if err != nil {
+		return err
+	}
+	for _, resource := range live {
+		delete(selected, resource)
+	}
+	return p.removeSelectedMachineDefinitions(ctx, resources, selected, len(selected) != 0)
 }

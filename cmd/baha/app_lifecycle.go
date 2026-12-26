@@ -531,7 +531,7 @@ func executeApplicationDestroyLifecycle(ctx context.Context, store application.S
 	if err := execution.removeBrokerObservabilityNetwork(ctx); err != nil {
 		return err
 	}
-	if err := execution.removeApplicationState(); err != nil {
+	if err := execution.removeApplicationStateAfterRuntime(ctx); err != nil {
 		return err
 	}
 	if !execution.incompleteInventory && retireProviders {

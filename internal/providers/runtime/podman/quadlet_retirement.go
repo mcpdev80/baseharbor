@@ -72,10 +72,14 @@ func quadletRetirementPath(dir, project string, resource ProjectResource) (path,
 }
 
 func verifyQuadletDefinitionOwner(data []byte, project, service string) error {
+	return verifyQuadletDefinitionOwnerWithName(data, project, service, project+"-"+service)
+}
+
+func verifyQuadletDefinitionOwnerWithName(data []byte, project, service, container string) error {
 	content := string(data)
 	for _, line := range []string{
 		"Description=BaseHarbor Quadlet service " + project + "/" + service,
-		"ContainerName=" + project + "-" + service,
+		"ContainerName=" + container,
 		"Label=com.docker.compose.project=" + project,
 		"Label=com.docker.compose.service=" + service,
 		"Label=io.podman.compose.project=" + project,
