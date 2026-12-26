@@ -3,6 +3,7 @@ package podman
 import (
 	"context"
 	"os/exec"
+	"runtime"
 	"time"
 )
 
@@ -25,7 +26,10 @@ func podmanEngineDoctorCheck(ctx context.Context) DoctorCheck {
 		return DoctorCheck{Name: "podman", OK: false, Message: "podman executable not found: " + err.Error()}
 	}
 	if err := (Provider{}).VerifyLocalRuntimeAuthority(ctx); err != nil {
-		return DoctorCheck{Name: "podman", OK: false, Message: "selected Podman engine is not a verified native rootless Linux authority: " + err.Error()}
+		return DoctorCheck{Name: "podman", OK: false, Message: "selected Podman authority could not be verified: " + err.Error()}
+	}
+	if runtime.GOOS == "darwin" {
+		return DoctorCheck{Name: "podman", OK: true, Message: "local rootless Podman Machine reachable"}
 	}
 	return DoctorCheck{Name: "podman", OK: true, Message: "native rootless Podman engine reachable"}
 }

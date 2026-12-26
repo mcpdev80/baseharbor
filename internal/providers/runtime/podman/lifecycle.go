@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"sort"
 	"strings"
 )
@@ -16,6 +15,7 @@ import (
 
 func (p PodmanProvider) LogCollectionMode() LogCollectionMode { return LogCollectionJournald }
 func (p PodmanProvider) VerifyProjectServiceLogCollection(ctx context.Context, project, service, expectedTag string) error {
+	ctx = p.quadletContext(ctx)
 	driver, err := p.ProjectServiceLogDriver(ctx, project, service)
 	if err != nil {
 		return err
@@ -47,6 +47,7 @@ func (p PodmanProvider) UpProject(ctx context.Context, project, composeFile, env
 }
 
 func (p PodmanProvider) UpProjectProgress(ctx context.Context, project, composeFile, envFile string, onProgress func(string)) error {
+	ctx = p.quadletContext(ctx)
 	q, err := quadletRenderProject(composeFile, envFile, project)
 	if err != nil {
 		return err
@@ -64,6 +65,7 @@ func (p PodmanProvider) UpProjectProgress(ctx context.Context, project, composeF
 }
 
 func (p PodmanProvider) DownProject(ctx context.Context, project, composeFile, envFile string) error {
+	ctx = p.quadletContext(ctx)
 	q, err := quadletRenderProject(composeFile, envFile, project)
 	if err != nil {
 		return err
@@ -72,6 +74,7 @@ func (p PodmanProvider) DownProject(ctx context.Context, project, composeFile, e
 }
 
 func (p PodmanProvider) StopProject(ctx context.Context, project, composeFile, envFile string) error {
+	ctx = p.quadletContext(ctx)
 	q, err := quadletRenderProject(composeFile, envFile, project)
 	if err != nil {
 		return err
@@ -84,6 +87,7 @@ func (p PodmanProvider) DownProjectRemoveOrphans(ctx context.Context, project, c
 }
 
 func (p PodmanProvider) DestroyProject(ctx context.Context, project, composeFile, envFile string) error {
+	ctx = p.quadletContext(ctx)
 	q, err := quadletRenderProject(composeFile, envFile, project)
 	if err != nil {
 		return err
@@ -111,6 +115,7 @@ func (p PodmanProvider) StatusProject(ctx context.Context, project, composeFile,
 }
 
 func (p PodmanProvider) LogsProject(ctx context.Context, project, composeFile, envFile string, services ...string) (string, error) {
+	ctx = p.quadletContext(ctx)
 	q, err := quadletRenderProject(composeFile, envFile, project)
 	if err != nil {
 		return "", err
@@ -119,6 +124,7 @@ func (p PodmanProvider) LogsProject(ctx context.Context, project, composeFile, e
 }
 
 func (p PodmanProvider) LogsProjectFilesEnv(ctx context.Context, project, workdir string, environment map[string]string, services []string, composeFiles ...string) (string, error) {
+	ctx = p.quadletContext(ctx)
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return "", err
@@ -136,6 +142,7 @@ func (p PodmanProvider) DiagnosticsProject(ctx context.Context, project, compose
 }
 
 func (p PodmanProvider) ConfigProject(ctx context.Context, project, composeFile, envFile string) error {
+	ctx = p.quadletContext(ctx)
 	q, err := quadletRenderProject(composeFile, envFile, project)
 	if err != nil {
 		return err
@@ -150,6 +157,7 @@ func (p PodmanProvider) ExecProject(ctx context.Context, project, composeFile, e
 // ExecProjectAs runs a command in the generated container as a named user.
 // Passing the user to podman exec avoids shell-based privilege switching.
 func (p PodmanProvider) ExecProjectAs(ctx context.Context, project, composeFile, envFile, service, user string, args ...string) (string, error) {
+	ctx = p.quadletContext(ctx)
 	if strings.TrimSpace(user) == "" {
 		return "", errors.New("Podman exec user is required")
 	}
@@ -173,6 +181,7 @@ func (p PodmanProvider) ConfigProjectFiles(ctx context.Context, project, workdir
 }
 
 func (p PodmanProvider) ConfigProjectFilesEnv(ctx context.Context, project, workdir string, environment map[string]string, composeFiles ...string) error {
+	ctx = p.quadletContext(ctx)
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return err
@@ -205,6 +214,7 @@ func (p PodmanProvider) UpProjectFilesSelected(ctx context.Context, project, wor
 }
 
 func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
+	ctx = p.quadletContext(ctx)
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return err
@@ -232,6 +242,7 @@ func (p PodmanProvider) BuildProjectFilesSelectedProgress(ctx context.Context, p
 }
 
 func (p PodmanProvider) UpProjectFilesSelectedForceRecreateNoBuild(ctx context.Context, project, workdir string, environment map[string]string, services []string, composeFiles ...string) error {
+	ctx = p.quadletContext(ctx)
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return err
@@ -248,6 +259,7 @@ func (p PodmanProvider) UpProjectFilesSelectedForceRecreateNoBuild(ctx context.C
 }
 
 func (p PodmanProvider) UpProjectFilesSelectedNoBuildProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
+	ctx = p.quadletContext(ctx)
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return err
@@ -270,6 +282,7 @@ func (p PodmanProvider) UpProjectFilesSelectedNoBuildProgress(ctx context.Contex
 }
 
 func (p PodmanProvider) UpProjectFilesSelectedProgress(ctx context.Context, project, workdir string, environment map[string]string, services []string, onProgress func(string), composeFiles ...string) error {
+	ctx = p.quadletContext(ctx)
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return err
@@ -298,6 +311,7 @@ func (p PodmanProvider) DownProjectFiles(ctx context.Context, project, workdir s
 }
 
 func (p PodmanProvider) DownProjectFilesEnv(ctx context.Context, project, workdir string, environment map[string]string, composeFiles ...string) error {
+	ctx = p.quadletContext(ctx)
 	defer clearProjectEnvironment(project)
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
@@ -311,6 +325,7 @@ func (p PodmanProvider) DownProjectFilesEnv(ctx context.Context, project, workdi
 }
 
 func (p PodmanProvider) StopProjectFilesSelected(ctx context.Context, project, workdir string, environment map[string]string, services []string, composeFiles ...string) error {
+	ctx = p.quadletContext(ctx)
 	if len(services) == 0 {
 		return nil
 	}
@@ -330,6 +345,7 @@ func (p PodmanProvider) StatusProjectFiles(ctx context.Context, project, workdir
 }
 
 func (p PodmanProvider) ExecProjectFiles(ctx context.Context, project, workdir, service string, composeFiles []string, args ...string) (string, error) {
+	ctx = p.quadletContext(ctx)
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return "", err
@@ -346,6 +362,7 @@ func (p PodmanProvider) ExecProjectFiles(ctx context.Context, project, workdir, 
 }
 
 func (p PodmanProvider) ExecProjectFilesInput(ctx context.Context, project, workdir, service string, composeFiles []string, input []byte, args ...string) (string, error) {
+	ctx = p.quadletContext(ctx)
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return "", err
@@ -405,6 +422,7 @@ func (p PodmanProvider) ServiceStatesProjectFilesEnv(ctx context.Context, projec
 }
 
 func (p PodmanProvider) RunProjectFilesEnv(ctx context.Context, project, workdir string, environment map[string]string, stdin io.Reader, stdout, stderr io.Writer, composeFiles []string, args ...string) error {
+	ctx = p.quadletContext(ctx)
 	if p.CommandPath() == "" {
 		return ErrRuntimeNotFound
 	}
@@ -461,7 +479,7 @@ func (p PodmanProvider) RunProjectFilesEnv(ctx context.Context, project, workdir
 				logArgs = append(logArgs, "--tail", "120")
 			}
 			logArgs = append(logArgs, container)
-			cmd := exec.CommandContext(ctx, p.CommandPath(), logArgs...)
+			cmd := podmanRuntimeCommand(ctx, p.CommandPath(), logArgs...)
 			cmd.Env = runtimeCommandEnv(p.CommandPath())
 			cmd.Stdin = stdin
 			cmd.Stdout = stdout
@@ -486,7 +504,7 @@ func (p PodmanProvider) RunProjectFilesEnv(ctx context.Context, project, workdir
 		}
 		cmdArgs := []string{"exec", "-i", container}
 		cmdArgs = append(cmdArgs, execArgs[1:]...)
-		cmd := exec.CommandContext(ctx, p.CommandPath(), cmdArgs...)
+		cmd := podmanRuntimeCommand(ctx, p.CommandPath(), cmdArgs...)
 		cmd.Env = runtimeCommandEnv(p.CommandPath())
 		cmd.Stdin = stdin
 		cmd.Stdout = stdout
@@ -559,6 +577,7 @@ func composeContainerServiceFromExpectedName(project, name string) (string, bool
 }
 
 func (p PodmanProvider) resolveOwnedContainerResourceName(ctx context.Context, project, requested string) (string, bool, error) {
+	ctx = p.quadletContext(ctx)
 	requested = strings.TrimSpace(requested)
 	exists, err := quadletRuntimeResourceExists(ctx, "container", requested)
 	if err != nil {
@@ -729,6 +748,7 @@ func parsePodmanContainerUnits(output string, owned []RuntimeContainer) (map[str
 }
 
 func (p PodmanProvider) StopOwnedProjectContainers(ctx context.Context, project string) error {
+	ctx = p.quadletContext(ctx)
 	project = strings.TrimSpace(project)
 	if project == "" {
 		return errors.New("project is required")
@@ -813,6 +833,7 @@ func (p PodmanProvider) BuildProjectFilesSelectedProgressWithCredentialValues(
 	credentialValues []string,
 	composeFiles ...string,
 ) error {
+	ctx = p.quadletContext(ctx)
 	resolved, err := quadletResolveComposeFiles(workdir, composeFiles)
 	if err != nil {
 		return err

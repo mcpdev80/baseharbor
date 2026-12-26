@@ -42,7 +42,7 @@ func quadletRemoveRuntimeResources(ctx context.Context, kind string, names []str
 	sort.Strings(names)
 	for _, name := range names {
 		args := quadletRemoveRuntimeResourceArgs(kind, name)
-		cmd := exec.CommandContext(ctx, path, args...)
+		cmd := podmanRuntimeCommand(ctx, path, args...)
 		cmd.Env = runtimeCommandEnv(path)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout

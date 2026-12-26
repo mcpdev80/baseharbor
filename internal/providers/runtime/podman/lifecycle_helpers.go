@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -74,6 +73,7 @@ func (p PodmanProvider) DiagnosticsProjectFilesEnv(ctx context.Context, project,
 // DiagnosticsProjectFilesEnv both funnel through it so the single-file and
 // multi-file workload paths report identical structure.
 func (p PodmanProvider) quadletDiagnostics(ctx context.Context, project string, q QuadletProject, renderErr error) string {
+	ctx = p.quadletContext(ctx)
 	status, statusErr := p.StatusProject(ctx, project, "", "")
 	var b strings.Builder
 	if renderErr != nil {
@@ -103,7 +103,7 @@ func (p PodmanProvider) quadletDiagnostics(ctx context.Context, project string, 
 		sort.Strings(services)
 		for _, service := range services {
 			container := q.Containers[service]
-			cmd := exec.CommandContext(ctx, p.CommandPath(), "inspect", "--format", "{{json .State.Health}}", container)
+			cmd := podmanRuntimeCommand(ctx, p.CommandPath(), "inspect", "--format", "{{json .State.Health}}", container)
 			cmd.Env = runtimeCommandEnv(p.CommandPath())
 			if health, err := cmd.CombinedOutput(); err == nil && strings.TrimSpace(string(health)) != "" {
 				fmt.Fprintf(&b, "Podman health %s:\n%s\n", service, strings.TrimSpace(string(health)))

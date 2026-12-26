@@ -15,6 +15,7 @@ func (p PodmanProvider) DestroyOwnedProjectResources(ctx context.Context, projec
 // RetireOwnedProjectContainers stops owned Quadlet units and preserves all
 // anonymous and named data volumes. It never passes a volume removal request.
 func (p PodmanProvider) RetireOwnedProjectContainers(ctx context.Context, project string, resources []ProjectResource) error {
+	ctx = p.quadletContext(ctx)
 	for _, resource := range resources {
 		if resource.Kind != "container" {
 			return errors.New("runtime retirement accepts only containers")
@@ -49,6 +50,7 @@ func (p PodmanProvider) RetireOwnedProjectContainers(ctx context.Context, projec
 }
 
 func (p PodmanProvider) removeOwnedProjectResources(ctx context.Context, project string, resources []ProjectResource, deleteAnonymousVolumes bool) error {
+	ctx = p.quadletContext(ctx)
 	existing, err := p.InspectProjectResources(ctx, project, resources)
 	if err != nil {
 		return err

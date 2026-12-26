@@ -17,6 +17,7 @@ import (
 )
 
 func (p PodmanProvider) execQuadletProject(ctx context.Context, project, composeFile, envFile, service string, input []byte, args ...string) (string, error) {
+	ctx = p.quadletContext(ctx)
 	quadlets, err := quadletRenderProject(composeFile, envFile, project)
 	if err != nil {
 		return "", err
@@ -60,7 +61,7 @@ func runQuadletExec(ctx context.Context, runtimeCommand, container, user string,
 	}
 	full = append(full, container)
 	full = append(full, args...)
-	cmd := exec.CommandContext(ctx, runtimeCommand, full...)
+	cmd := podmanRuntimeCommand(ctx, runtimeCommand, full...)
 	cmd.Env = runtimeCommandEnv(runtimeCommand)
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
@@ -189,6 +190,7 @@ func (p PodmanProvider) inspectOpenBaoIdentity(ctx context.Context, project, ser
 // execOpenBaoUserFallback keeps image/owner proof and numeric-user
 // execution private to the Podman adapter.
 func (p PodmanProvider) execOpenBaoUserFallback(ctx context.Context, project, service, container string, input []byte, args ...string) (output string, attempted bool, err error) {
+	ctx = p.quadletContext(ctx)
 	first, err := p.inspectOpenBaoIdentity(ctx, project, service, container)
 	if err != nil || !first.verified() {
 		return "", false, nil
@@ -452,6 +454,7 @@ type machineExecutor struct {
 	binding   MachineEndpointBinding
 	observer  MachineObserver
 	transport MachineTransport
+	unitDir   string
 }
 
 // validate is the single acceptance point before every VM operation. It
@@ -495,6 +498,9 @@ func (e *machineExecutor) RunCommand(ctx context.Context, name string, args []st
 }
 
 func (e *machineExecutor) UnitDir() (string, error) {
+	if e.unitDir != "" {
+		return e.unitDir, nil
+	}
 	owner := strings.TrimSpace(e.binding.Owner)
 	if owner == "" {
 		return "", errors.New("the machine executor has no machine owner")
@@ -575,6 +581,7 @@ func (e *machineExecutor) RuntimeEnv() ([]string, error) {
 // environment as the engine authority check.
 type machineSSHTransport struct {
 	binding MachineEndpointBinding
+	command string
 }
 
 // NewMachineSSHTransport returns the production transport for a machine
@@ -586,13 +593,29 @@ func NewMachineSSHTransport(binding MachineEndpointBinding) MachineTransport {
 }
 
 func (t machineSSHTransport) ssh(ctx context.Context, argv []string, input []byte) (string, error) {
-	path, err := exec.LookPath("podman")
-	if err != nil {
-		return "", err
+	command := t.command
+	if command == "" {
+		var err error
+		command, err = exec.LookPath("podman")
+		if err != nil {
+			return "", err
+		}
 	}
-	full := append([]string{"machine", "ssh", t.binding.MachineName, "--"}, argv...)
-	cmd := exec.CommandContext(ctx, path, full...)
-	cmd.Env = runtimeCommandEnv(path)
+	// The native SSH client joins all arguments into a shell command for
+	// the guest. Quote each argument before that boundary, including the
+	// complete script argument of sh -c.
+	quoted := make([]string, len(argv))
+	for i, arg := range argv {
+		quoted[i] = machineShellQuote(arg)
+	}
+	full := []string{"machine", "ssh", t.binding.MachineName, "--", strings.Join(quoted, " ")}
+	cmd := exec.CommandContext(ctx, command, full...)
+	cmd.Env = runtimeCommandEnv(command)
+	if t.command != "" {
+		// Machine discovery and the native controller use the same host
+		// config. The selected XDG roots were verified before transport.
+		cmd.Env = os.Environ()
+	}
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}
@@ -603,7 +626,7 @@ func (t machineSSHTransport) ssh(ctx context.Context, argv []string, input []byt
 	if runErr != nil {
 		commandErr := &CommandError{
 			Name:   "podman",
-			Args:   full,
+			Args:   full[:4],
 			Stderr: stderr.String(),
 			Err:    runErr,
 		}
@@ -770,3 +793,29 @@ func (e *CommandError) Unwrap() error {
 // packageExecutor is the default executor for Quadlet operations.
 // It can be replaced in tests to capture or mock command execution.
 var packageExecutor Executor = newLocalExecutor()
+
+type machineRuntimeContextKey struct{}
+
+func (p Provider) quadletContext(ctx context.Context) context.Context {
+	if p.machine == nil {
+		return ctx
+	}
+	if current, _ := ctx.Value(machineRuntimeContextKey{}).(*Provider); current != nil && current.machine == p.machine {
+		return ctx
+	}
+	return context.WithValue(ctx, machineRuntimeContextKey{}, &p)
+}
+
+func quadletExecutor(ctx context.Context) Executor {
+	if p, _ := ctx.Value(machineRuntimeContextKey{}).(*Provider); p != nil {
+		return p.executor
+	}
+	return packageExecutor
+}
+
+func podmanRuntimeCommand(ctx context.Context, runtimeCommand string, args ...string) *exec.Cmd {
+	if p, _ := ctx.Value(machineRuntimeContextKey{}).(*Provider); p != nil {
+		return exec.CommandContext(ctx, p.CommandPath(), append([]string{"--url", "unix://" + p.machine.Socket}, args...)...)
+	}
+	return exec.CommandContext(ctx, runtimeCommand, args...)
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,7 +20,11 @@ import (
 var ErrRuntimeNotFound = bhruntime.ErrRuntimeNotFound
 var ErrResourceOwnership = bhruntime.ErrResourceOwnership
 
-type Provider struct{ bhruntime.Compose }
+type Provider struct {
+	bhruntime.Compose
+	machine  *localMachine
+	executor Executor
+}
 type PodmanProvider = Provider
 
 type ProjectResource = runtimecontract.ProjectResource
@@ -47,6 +52,20 @@ func New(ctx context.Context) (*Provider, error) {
 	path, err := exec.LookPath("podman")
 	if err != nil {
 		return nil, ErrRuntimeNotFound
+	}
+	if runtime.GOOS == "darwin" {
+		machine, err := discoverLocalMachine(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		executor, err := machine.executor()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := executor.QuadletGeneratorPath(ctx); err != nil {
+			return nil, err
+		}
+		return &Provider{Compose: bhruntime.NewCLIBackendWithEngineArgs(path, []string{"--url", "unix://" + machine.Socket}, "compose"), machine: &machine, executor: executor}, nil
 	}
 	if !QuadletAvailable(ctx) {
 		return nil, ErrRuntimeNotFound

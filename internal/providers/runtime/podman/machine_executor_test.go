@@ -672,9 +672,9 @@ func TestMachineSSHTransportCommandArgv(t *testing.T) {
 	if output != "ok" {
 		t.Errorf("RunCommand() output = %q, want %q", output, "ok")
 	}
-	want := []string{"machine", "ssh", "vm-01", "--", "systemctl", "--user", "start", "x.service"}
+	want := []string{"machine", "ssh", "vm-01", "--", "'systemctl' '--user' 'start' 'x.service'"}
 	got := readFakePodmanArgv(t, record)
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("ssh argv = %q, want %q", got, want)
 	}
 }
@@ -686,9 +686,9 @@ func TestMachineSSHTransportCommandCarriesExplicitEnvironment(t *testing.T) {
 	if _, err := transport.RunCommand(context.Background(), "systemctl", []string{"--user", "daemon-reload"}, []string{"FLOW_KEY=value"}, nil); err != nil {
 		t.Fatalf("RunCommand() error = %v", err)
 	}
-	want := []string{"machine", "ssh", "vm-01", "--", "env", "FLOW_KEY=value", "systemctl", "--user", "daemon-reload"}
+	want := []string{"machine", "ssh", "vm-01", "--", "'env' 'FLOW_KEY=value' 'systemctl' '--user' 'daemon-reload'"}
 	got := readFakePodmanArgv(t, record)
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("ssh argv = %q, want %q", got, want)
 	}
 }
@@ -701,9 +701,9 @@ func TestMachineSSHTransportFileOperations(t *testing.T) {
 	if err := transport.EnsureUnitDir(context.Background(), unitDir, 0o700); err != nil {
 		t.Fatalf("EnsureUnitDir() error = %v", err)
 	}
-	want := []string{"machine", "ssh", "vm-01", "--", "sh", "-c", "mkdir -p -- '" + unitDir + "' && chmod 0700 -- '" + unitDir + "'"}
+	want := []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote("mkdir -p -- '"+unitDir+"' && chmod 0700 -- '"+unitDir+"'")}
 	got := readFakePodmanArgv(t, record)
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("EnsureUnitDir argv = %q, want %q", got, want)
 	}
 
@@ -713,8 +713,8 @@ func TestMachineSSHTransportFileOperations(t *testing.T) {
 	}
 	got = readFakePodmanArgv(t, record)
 	scriptWant := "umask 077; cat > '" + unitDir + "/flow-app.container' && chmod 0644 -- '" + unitDir + "/flow-app.container'"
-	want = []string{"machine", "ssh", "vm-01", "--", "sh", "-c", scriptWant}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want = []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote(scriptWant)}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("WriteUnitFile argv = %q, want %q", got, want)
 	}
 	// The unit content travels as stdin, never as a shell argument.
@@ -727,8 +727,8 @@ func TestMachineSSHTransportFileOperations(t *testing.T) {
 	}
 	got = readFakePodmanArgv(t, record)
 	scriptWant = "[ ! -e '" + unitDir + "/flow-app.container' ] || rm -- '" + unitDir + "/flow-app.container'"
-	want = []string{"machine", "ssh", "vm-01", "--", "sh", "-c", scriptWant}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want = []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote(scriptWant)}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("RemoveUnitFile argv = %q, want %q", got, want)
 	}
 }
@@ -756,8 +756,8 @@ func TestMachineSSHTransportReadAndList(t *testing.T) {
 	got := readFakePodmanArgv(t, record)
 	unitPath := "/home/machine-user/.config/containers/systemd/flow-app.container"
 	scriptWant := "[ -e '" + unitPath + "' ] || exit 44; cat -- '" + unitPath + "'"
-	want := []string{"machine", "ssh", "vm-01", "--", "sh", "-c", scriptWant}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want := []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote(scriptWant)}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("ReadUnitFile argv = %q, want %q", got, want)
 	}
 }
@@ -787,8 +787,8 @@ func TestMachineSSHTransportReadUnitFileMissingReportsNotExist(t *testing.T) {
 	got := readFakePodmanArgv(t, record)
 	unitPath := "/home/machine-user/.config/containers/systemd/gone.container"
 	scriptWant := "[ -e '" + unitPath + "' ] || exit 44; cat -- '" + unitPath + "'"
-	want := []string{"machine", "ssh", "vm-01", "--", "sh", "-c", scriptWant}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want := []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote(scriptWant)}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("ReadUnitFile argv = %q, want %q", got, want)
 	}
 }
@@ -829,8 +829,8 @@ func TestMachineSSHTransportTempDirAndGeneratorRouting(t *testing.T) {
 		t.Errorf("MakeTempUnitDir() = %q", dir)
 	}
 	got := readFakePodmanArgv(t, record)
-	want := []string{"machine", "ssh", "vm-01", "--", "sh", "-c", "mktemp -d /tmp/baseharbor-quadlet-validate-XXXXXX"}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want := []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' 'mktemp -d /tmp/baseharbor-quadlet-validate-XXXXXX'"}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("MakeTempUnitDir argv = %q, want %q", got, want)
 	}
 
@@ -839,8 +839,8 @@ func TestMachineSSHTransportTempDirAndGeneratorRouting(t *testing.T) {
 	}
 	got = readFakePodmanArgv(t, record)
 	quoted := "'/tmp/baseharbor-quadlet-validate-abc123'"
-	want = []string{"machine", "ssh", "vm-01", "--", "sh", "-c", "[ ! -e " + quoted + " ] || rm -rf -- " + quoted}
-	if strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
+	want = []string{"machine", "ssh", "vm-01", "--", "'sh' '-c' " + machineShellQuote("[ ! -e "+quoted+" ] || rm -rf -- "+quoted)}
+	if len(got) < len(want) || strings.Join(got[:len(want)], " ") != strings.Join(want, " ") {
 		t.Errorf("RemoveUnitDir argv = %q, want %q", got, want)
 	}
 }
@@ -860,7 +860,7 @@ func TestMachineSSHTransportGeneratorPathResolvesInsideVM(t *testing.T) {
 		t.Errorf("GeneratorPath() = %q", path)
 	}
 	got := readFakePodmanArgv(t, record)
-	if len(got) < 6 || got[4] != "sh" || got[5] != "-c" || !strings.Contains(got[6], "podman-system-generator") {
+	if len(got) != 5 || !strings.HasPrefix(got[4], "'sh' '-c' ") || !strings.Contains(got[4], "podman-system-generator") {
 		t.Errorf("GeneratorPath argv = %q", got)
 	}
 
@@ -885,7 +885,7 @@ func TestMachineSSHTransportListParsesFileNames(t *testing.T) {
 		t.Errorf("ListUnitFiles() = %v", names)
 	}
 	got := readFakePodmanArgv(t, record)
-	if len(got) < 6 || got[4] != "sh" || got[5] != "-c" || !strings.HasPrefix(got[6], "[ -d ") {
+	if len(got) != 5 || !strings.HasPrefix(got[4], "'sh' '-c' '[ -d ") {
 		t.Errorf("ListUnitFiles argv = %q", got)
 	}
 }
