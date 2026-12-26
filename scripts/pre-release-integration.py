@@ -30,7 +30,9 @@ CHECKS = {
         ['./cmd/baha', '-run', '^TestSelectiveHTTPSRuntimeAddRemoveReAdd$', '-timeout', '15m'],
         ['./cmd/baha', '-run', '^TestManagedRegisteredOTLPNativeConsumerHandoff$', '-timeout', '15m'],
         ['./internal/runtime', '-run', '^TestRenovateVolumeRecoveryRuntimeAcceptance$', '-timeout', '15m'],
-        ['./cmd/baha', '-run', '^TestApplicationCapabilityLifecycleExistingCore$', '-timeout', '25m']],
+        ['./cmd/baha', '-run', '^TestApplicationCapabilityLifecycleExistingCore$', '-timeout', '25m'],
+        ['./cmd/baha', '-run', '^TestSelectiveSecretsRuntimeAddRemoveReAdd$', '-timeout', '25m'],
+        ['./cmd/baha', '-run', '^TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer$', '-timeout', '25m']],
     'integration/podman/coreless-lifecycle': [
         ['./cmd/baha', '-run', '^TestCorelessFreshWorkloadRuntimeLifecycle$', '-timeout', '15m'],
         ['./cmd/baha', '-run', '^TestCorelessLocalProdRuntimeLifecycle$', '-timeout', '15m'],
@@ -40,7 +42,9 @@ CHECKS = {
         ['./cmd/baha', '-run', '^TestSelectiveHTTPSRuntimeAddRemoveReAdd$', '-timeout', '15m'],
         ['./cmd/baha', '-run', '^TestManagedRegisteredOTLPNativeConsumerHandoff$', '-timeout', '15m'],
         ['./internal/runtime', '-run', '^TestRenovateVolumeRecoveryRuntimeAcceptance$', '-timeout', '15m'],
-        ['./cmd/baha', '-run', '^TestApplicationCapabilityLifecycleExistingCore$', '-timeout', '25m']],
+        ['./cmd/baha', '-run', '^TestApplicationCapabilityLifecycleExistingCore$', '-timeout', '25m'],
+        ['./cmd/baha', '-run', '^TestSelectiveSecretsRuntimeAddRemoveReAdd$', '-timeout', '25m'],
+        ['./cmd/baha', '-run', '^TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer$', '-timeout', '25m']],
     'integration/static/public-contracts': [
         ['./contracts/...', './internal/machine', './internal/machinereadmodels'],
         ['./cmd/baha', '-run', '^TestExternalProviderRemoval'],
@@ -75,6 +79,8 @@ CORELESS_SHARD_TESTS = {
         'TestSelectiveHTTPSRuntimeAddRemoveReAdd',
         'TestManagedRegisteredOTLPNativeConsumerHandoff',
         'TestEnvironmentDestroyNativeLifecycle',
+        'TestSelectiveSecretsRuntimeAddRemoveReAdd',
+        'TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer',
     ),
     'core-capability': (
         'TestApplicationCapabilityLifecycleExistingCore',
@@ -101,6 +107,18 @@ CORELESS_OPTIONAL_TESTS = {
         'shard': 'core-capability',
         'timeout': '30m',
         'acceptance_env': 'BASEHARBOR_CORELESS_ACCEPTANCE',
+    },
+    'TestSelectiveSecretsRuntimeAddRemoveReAdd': {
+        'source': 'cmd/baha/app_secrets_selective_runtime_test.go',
+        'shard': 'application',
+        'timeout': '25m',
+        'acceptance_env': 'BASEHARBOR_SECRETS_LIFECYCLE_ACCEPTANCE',
+    },
+    'TestSharedSecretsRuntimePreservesSiblingAndRetiresLastConsumer': {
+        'source': 'cmd/baha/app_secrets_selective_runtime_test.go',
+        'shard': 'application',
+        'timeout': '25m',
+        'acceptance_env': 'BASEHARBOR_SECRETS_LIFECYCLE_ACCEPTANCE',
     },
 }
 
