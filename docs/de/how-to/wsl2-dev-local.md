@@ -122,6 +122,21 @@ baha app up -e dev
 baha app status
 ```
 
+### Laufende Container prüfen
+
+Verwenden Sie dasselbe WSL2-Terminal mit dem `DOCKER_HOST` aus Schritt 3. Diese Befehle zeigen die gewählte Rootless Engine, ihre Container und die BaseHarbor-Bindung:
+
+```bash
+docker info --format '{{json .SecurityOptions}}'
+docker ps
+docker compose ls
+baha platform local doctor --json
+```
+
+Docker meldet `name=rootless`. Doctor zeigt denselben benutzereigenen Socket. Die Oberfläche von Docker Desktop zeigt den Desktop-Daemon. Sie kann leer bleiben, während die separate Rootless Docker Engine in Ihrer WSL2-Distribution BaseHarbor ausführt.
+
+Nach der App-Bereinigung läuft Core weiter. Wenn der Daemon ausschließlich für diese Anleitung verwendet wurde, ist `docker ps -a` leer, nachdem die Anwendung und ihr lokaler Core entfernt wurden.
+
 ### Auf die Anwendung zugreifen
 
 ```bash
