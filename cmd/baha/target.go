@@ -669,10 +669,11 @@ func ensureTargetRuntimeFiles(ctx context.Context, ports bhruntime.Ports, ha boo
 	// Verify any pre-existing native network before creating this Core owner.
 	// Generating a matching Compose file cannot manufacture prior authority.
 	planned := bhruntime.Files{Project: targetRuntimeProjectName(target), ResourceProject: bhruntime.SharedResourceProjectName(target.Name), HA: ha}
-	if _, err := inspectCoreDefaultNetworkBinding(ctx, target, planned); err != nil {
+	sharedNetwork, err := inspectCoreDefaultNetworkBinding(ctx, target, planned)
+	if err != nil {
 		return target, bhruntime.Files{}, err
 	}
-	if appCreation {
+	if appCreation && !sharedNetwork {
 		provider, err := detectRuntimeForTarget(ctx, target)
 		if err != nil {
 			return target, bhruntime.Files{}, err
