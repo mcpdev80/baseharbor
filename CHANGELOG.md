@@ -11,7 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Darwin CLI archives for arm64 and amd64, architecture-aware installation and self-update, and separate hosted Darwin host conformance checks.
-- Shared host/platform adapters, Linux engine-capacity diagnostics and scoped WSL2 developer guidance for local applications and prepared remote Core Targets.
+- Dev Local on Apple Silicon with Docker Desktop and rootless Podman Machine, including verified engine selection and guest memory checks.
+- WSL2 Dev Local with rootless Docker inside the Linux distribution, plus onboarding to prepared remote Core Targets.
 - Scoped PostgreSQL backup authority for bound shared databases and isolated restore coverage for supported contract upgrades.
 
 ### Fixed
