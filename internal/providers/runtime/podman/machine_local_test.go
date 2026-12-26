@@ -3,6 +3,7 @@ package podman
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +102,36 @@ func TestMachineProviderPinsDirectCommandArguments(t *testing.T) {
 	cmd := podmanRuntimeCommand(ctx, "other-podman", "volume", "ls")
 	if got := strings.Join(cmd.Args[1:], " "); got != "--url unix:///owned/machine.sock volume ls" {
 		t.Fatalf("direct arguments = %q", got)
+	}
+}
+
+func TestObserveLocalMachineUsesDefaultInspectJSON(t *testing.T) {
+	for _, name := range []string{
+		"CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_SSHKEY",
+		"PODMAN_CONNECTIONS_CONF", "CONTAINERS_CONF", "CONTAINERS_CONF_OVERRIDE",
+		"CONTAINERS_MACHINE_PROVIDER", "PODMAN_MACHINE_PROVIDER",
+	} {
+		t.Setenv(name, "")
+	}
+	const fakePodman = `case "$*" in
+	"system connection list --format json")
+		printf '%s\n' '[{"Name":"baseharbor-qa","Default":true,"IsMachine":true,"ReadWrite":true}]'
+		;;
+	"machine inspect baseharbor-qa")
+		printf '%s\n' '[{"Name":"baseharbor-qa","State":"stopped","Rootful":false}]'
+		;;
+	"machine inspect --format json baseharbor-qa")
+		printf '%s\n' json
+		;;
+	*) exit 12 ;;
+esac`
+	writeFakeCommand(t, "podman", fakePodman)
+	command, err := exec.LookPath("podman")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = observeLocalMachine(context.Background(), command)
+	if err == nil || !strings.Contains(err.Error(), "not a running rootless machine") {
+		t.Fatalf("default JSON should reach stopped-Machine validation, got %v", err)
 	}
 }

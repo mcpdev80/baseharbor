@@ -127,7 +127,9 @@ func observeLocalMachine(ctx context.Context, command string) (localMachine, err
 	if err != nil {
 		return localMachine{}, err
 	}
-	data, err = localMachineCommand(ctx, command, "machine", "inspect", "--format", "json", selected.Name)
+	// Machine inspect emits JSON by default. Its --format flag interprets
+	// the value as a Go template, including the literal string "json".
+	data, err = localMachineCommand(ctx, command, "machine", "inspect", selected.Name)
 	var rows []localMachineInspect
 	if err != nil || len(data) > 1<<20 || json.Unmarshal(data, &rows) != nil || len(rows) != 1 {
 		return localMachine{}, machineAuthorityError("the default connection has no unique local Machine")
