@@ -20,9 +20,15 @@ func ExistingRuntimeInventoryAt(dataDir, namespace, traceNetwork string) (Provid
 	if err != nil {
 		return files, nil, err
 	}
-	dir := filepath.Join(files.Dir, "service-access")
-	access := serviceaccess.HTTPGatewayFiles{Dir: dir, Caddyfile: filepath.Join(dir, "config", "Caddyfile"), Material: serviceaccess.TLSMaterial{ServerName: "otel-collector", ServerCertificate: filepath.Join(dir, "runtime", "server.pem")}}
-	canonical := providerComposeYAMLWithTraceNetworkAndAccessForNetwork(traceNetwork, access, files.Network, members)
+	// Reconstruct member TLS material path for native TLS inventory.
+	memberTLS := serviceaccess.NativeTLSFiles{
+		Dir: filepath.Join(files.Dir, "members", "service-access"),
+		Material: serviceaccess.TLSMaterial{
+			ServerName:        "otel-collector",
+			ServerCertificate: filepath.Join(files.Dir, "members", "service-access", "runtime", "server.pem"),
+		},
+	}
+	canonical := providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork, memberTLS, files.Network, members, true)
 	resources, err := bhruntime.ExistingCanonicalProjectInventory(files.Project, files.Compose, canonical, files.Env)
 	return files, resources, err
 }

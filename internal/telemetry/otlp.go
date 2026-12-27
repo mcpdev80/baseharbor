@@ -442,10 +442,8 @@ func EnsureProviderFilesWithTraceBackendForEnvironmentAt(ctx context.Context, is
 	if err := os.Chmod(files.Config, 0o644); err != nil {
 		return ProviderFiles{}, err
 	}
-	// Keep the public/workload service identity stable at "otel-collector".
-	// HA members use the same server identity behind the authenticated frontend;
-	// the frontend terminates the client-authenticated mTLS contract and verifies
-	// each member with the provider CA.
+	// Native TLS: OTel Collector terminates TLS directly with producer authentication.
+	// Each collector member uses its own identity; no gateway proxy is needed.
 	accessPolicy.ServerName = "otel-collector"
 	memberPolicy := accessPolicy
 	memberPolicy.AuthenticationRequired = true
@@ -454,24 +452,7 @@ func EnsureProviderFilesWithTraceBackendForEnvironmentAt(ctx context.Context, is
 	if err != nil {
 		return ProviderFiles{}, err
 	}
-	accessSpec := serviceaccess.HTTPGatewaySpec{
-		ServiceName:               "otel-collector-access",
-		Upstreams:                 collectorUpstreams(members),
-		UpstreamTrustFile:         memberTLS.Material.CA,
-		UpstreamServerName:        "otel-collector",
-		UpstreamClientCertificate: memberTLS.Material.ClientCertificate,
-		UpstreamClientKey:         memberTLS.Material.ClientKey,
-		PublishedPortEnv:          "BASEHARBOR_OTLP_PORT",
-		ContainerPort:             4318,
-		Networks:                  []string{"telemetry"},
-		NetworkAliases:            []string{"otel-collector"},
-		RequireClient:             requireClientCertificate,
-	}
-	accessFiles, err := serviceaccess.EnsureHTTPGateway(ctx, issuer, accessPolicy, files.Dir, accessSpec)
-	if err != nil {
-		return ProviderFiles{}, err
-	}
-	if err := os.WriteFile(files.Compose, []byte(providerComposeYAMLWithTraceNetworkAndAccessForNetwork(traceNetwork, accessFiles, files.Network, members)), 0o600); err != nil {
+	if err := os.WriteFile(files.Compose, []byte(providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork, memberTLS, files.Network, members, requireClientCertificate)), 0o600); err != nil {
 		return ProviderFiles{}, err
 	}
 	return files, nil
@@ -593,6 +574,51 @@ func providerComposeYAMLWithTraceNetworkAndAccessForNetwork(traceNetwork string,
 		UpstreamClientKey:         "./members/service-access/runtime/client-key.pem",
 	}
 	b.WriteString(serviceaccess.HTTPGatewayComposeService(access, spec))
+	b.WriteString("networks:\n")
+	fmt.Fprintf(&b, "  telemetry:\n    name: %q\n", telemetryNetwork)
+	b.WriteString(networkDecl)
+	return b.String()
+}
+
+// providerComposeYAMLWithTraceNetworkAndNativeTLS generates compose configuration
+// for OTel Collector with native TLS termination. No gateway proxy is used.
+func providerComposeYAMLWithTraceNetworkAndNativeTLS(traceNetwork string, memberTLS serviceaccess.NativeTLSFiles, telemetryNetwork string, members int, requireClientCertificate bool) string {
+	var memberNetworks = "      telemetry:\n        aliases:\n          - otel-collector-metrics\n"
+	var networkDecl string
+	if strings.TrimSpace(traceNetwork) != "" {
+		memberNetworks += "      traces: {}\n"
+		networkDecl = fmt.Sprintf("  traces:\n    external: true\n    name: %q\n", strings.TrimSpace(traceNetwork))
+	}
+
+	// For HA with multiple members, each member gets its own port mapping.
+	// The first member (otel-collector) gets the published port.
+	member := func(name string, publishedPort bool) string {
+		ports := ""
+		if publishedPort {
+			ports = fmt.Sprintf("    ports:\n      - \"127.0.0.1:${BASEHARBOR_OTLP_PORT}:4318\"\n")
+		}
+		return fmt.Sprintf(`  %s:
+    image: %s
+    restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+%s    volumes:
+      - ./collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ./members/service-access/runtime:/run/baseharbor/tls:ro
+    networks:
+%s`, name, ProviderImage, ports, memberNetworks)
+	}
+
+	var b strings.Builder
+	b.WriteString("services:\n")
+	memberNames := providertopology.Names("otel-collector", members)
+	for i, name := range memberNames {
+		b.WriteString(member(name, i == 0)) // Only first member gets published port
+	}
 	b.WriteString("networks:\n")
 	fmt.Fprintf(&b, "  telemetry:\n    name: %q\n", telemetryNetwork)
 	b.WriteString(networkDecl)
