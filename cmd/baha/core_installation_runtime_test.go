@@ -656,7 +656,7 @@ func runGeneratedSecretDeliveryRegression(t *testing.T, ctx context.Context) {
 		resetCoreBootstrapFixtureApplication(t, cleanup)
 	}()
 	var output runtimeAcceptanceOutput
-	err = runWithIOAsTestOperator(preparedCoreBootstrapFixtureConsent(t, ctx), []string{"platform", "local", "up", "--yes"}, &output, &output)
+	err = runWithIOAsTestOperator(preparedCoreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--yes"}, &output, &output)
 	var missing *machine.Error
 	if !errors.As(err, &missing) || missing.Code != machine.ErrorRequiredSecretMissing {
 		t.Fatalf("non-TTY first up must fail closed for missing secret: %v\n%s", err, output.String())
@@ -669,7 +669,7 @@ func runGeneratedSecretDeliveryRegression(t *testing.T, ctx context.Context) {
 	if err := runWithIOAsTestOperator(ctx, []string{"app", "data", "secrets", "set", "API_TOKEN", "--file", secretPath}, &output, &output); err != nil {
 		t.Fatalf("supply required managed secret: %v\n%s", err, output.String())
 	}
-	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"platform", "local", "up", "--yes"}, &output, &output); err != nil {
+	if err := runWithIOAsTestOperator(coreBootstrapFixtureConsent(t, ctx), []string{"app", "up", "--yes"}, &output, &output); err != nil {
 		t.Fatalf("resume generated application: %v\n%s", err, output.String())
 	}
 	status, err := collectApplicationStatus(ctx, application.DefaultStore(), nil)
