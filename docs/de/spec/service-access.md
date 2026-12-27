@@ -39,6 +39,40 @@ Diese Werte sind Deployment/Operator Zustand, nicht Felder in `baseharbor.yaml`.
 
 Menschliche Management-Oberflächen folgen zusätzlich[Management surface access v1](management-access-v1.md): natives OIDC/OAuth2 zuerst, dann ein vorhandener Standard-basierter Adapter, dann provider-native Anmeldeinformationen, ansonsten explizit nicht unterstützt. BaseHarbor erstellt dafür keinen proprietären Auth-Proxy.
 
+## Native-TLS- und begründete-Proxy-Regel
+
+Anbieter MÜSSEN natives TLS/mTLS bevorzugen, sofern der Anbieter die
+erforderlichen Transportsicherheit, Identitäts-/SAN-Validierung, sichere
+Schlüsselprojektion und Zertifikatsrotation durchsetzen kann. Natives TLS
+ist der Standard; ein Proxy ist eine Ausnahme.
+
+Ein Proxy ist nur zulässig, wenn er eine konkret identifizierte Funktion
+hinzufügt, die der native Endpunkt nicht sicher bereitstellen kann: Routing,
+HA/Primärselektion oder zusätzlicher Zugriffsschutz, den der Anbieter nicht
+nativ durchsetzt. Jede Proxy-Ausnahme MUSS Folgendes dokumentieren:
+
+- die spezifische nicht erfüllte Funktion (Routing, HA, Auth-Brücke,
+  Protokolladapter);
+- den Ausnahmeeigentümer (welche Schicht/ist für den Proxy verantwortlich);
+- den Nachweis, dass der native Pfad die Anforderung nicht erfüllen kann;
+- den Konformitätsverweis, der beweist, dass der Proxy TLS oder einen
+  stärkeren Transport bewahrt.
+
+Ein geeigneter HTTP-Gateway pro Ziel-/Sicherheitsgrenze ist das gemeinsame
+Proxy-Muster. BaseHarbor DARF nicht alle internen Netzwerke,
+Admin-Zugriffe und Anmeldeinformationen pauschal in einen Gateway
+zusammenführen. Unter HA darf die Gateway-Schicht keinen unqualifizierten
+Single Point of Failure verbergen.
+
+Kein Proxy darf durch Klartext- oder Authentifizierungs-Degradation entfernt
+oder ersetzt werden. Der Schutz vor Angriffen für Proxy-Pfade folgt den
+selben Sicherheitsinvarianten wie native TLS-Pfade.
+
+Diese Regel ist normativ. Das [Inventar des verwalteten Service-Zugriffs](service-access-inventory.md)
+ergibt das aktuelle Mapping pro Dienst von nativ gegenüber begründetem
+Proxy, und der [Anbietervertrag v1](provider-contract-v1.md) verweist dafür
+auf die Anbieterkonformität.
+
 ## Verzeichnis verwalteter Netzwerkdienste
 
 Das folgende Inventar beschreibt die aktuelle Compose-Umsetzung. Es ist ein Beleg für das aktuelle Provider/Laufzeit-Mapping, nicht für portable Anwendungsabsichten.
