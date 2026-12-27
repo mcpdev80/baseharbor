@@ -42,7 +42,10 @@ func registerMCPAdditionalReadTools(server *mcp.Server, store application.Store)
 		if err != nil {
 			return machineMCPFailure(err)
 		}
-		return &mcp.CallToolResult{IsError: result.Status != capability.ConformancePass}, result, nil
+		if result.Status != capability.ConformancePass {
+			return machineMCPResultError(result)
+		}
+		return nil, result, nil
 	})
 	mcp.AddTool(server, machineMCPTool("workspace.show", "Inspect canonical source identity and this application's local checkout mapping.", false), func(ctx context.Context, req *mcp.CallToolRequest, input machineWorkspaceShowInput) (*mcp.CallToolResult, any, error) {
 		result, err := inspectApplicationWorkspace(ctx, input.Manifest)

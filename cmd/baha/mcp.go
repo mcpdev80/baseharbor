@@ -495,13 +495,17 @@ func machineLifecycleContext(ctx context.Context) (context.Context, context.Canc
 }
 func machineMCPFailure(err error) (*mcp.CallToolResult, any, error) {
 	classified := machine.Classify(classifyMachineCLIError(err))
-	payload := machineToolError{ContractVersion: machine.ContractVersion, Error: classified}
+	return machineMCPResultError(machineToolError{ContractVersion: machine.ContractVersion, Error: classified})
+}
+
+func machineMCPResultError(payload any) (*mcp.CallToolResult, any, error) {
 	data, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
 		return nil, nil, marshalErr
 	}
 	return &mcp.CallToolResult{
-		IsError: true,
+		IsError:           true,
+		StructuredContent: json.RawMessage(data),
 		Content: []mcp.Content{
 			&mcp.TextContent{Text: string(data)},
 		},

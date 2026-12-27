@@ -2483,6 +2483,16 @@
       "runtime_specific": true
     },
     {
+      "id": "source.cmd_baha_mcp_additional_read_tools_go",
+      "path": "cmd/baha/mcp_additional_read_tools.go",
+      "surfaces": [
+        "gate.mcp",
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd.baha.mcp.lifecycle.extra.go",
       "path": "cmd/baha/mcp_lifecycle_extra.go",
       "surfaces": [
@@ -6836,6 +6846,7 @@
       ],
       "source_components": [
         "source.internal_runtime_resolver_resolver_go",
+        "source.cmd_baha_mcp_additional_read_tools_go",
         "source.cmd.baha.mcp.environment.destroy",
         "source.cmd.baha.unified.cli",
         "cmd.baha.runtime_integration_test_support_test",
@@ -6861,6 +6872,7 @@
       ],
       "source_components": [
         "source.internal_runtime_resolver_resolver_go",
+        "source.cmd_baha_mcp_additional_read_tools_go",
         "source.cmd.baha.mcp.environment.destroy",
         "source.cmd.baha.unified.cli",
         "cmd.baha.runtime_integration_test_support_test",
