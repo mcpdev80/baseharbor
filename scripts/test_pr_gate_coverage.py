@@ -319,6 +319,7 @@ class CoverageCatalogTests(unittest.TestCase):
                    "source.internal_runtime_resolver_resolver_go"}
         expected = {
             "native/docker/coreless-lifecycle": {
+                "source.cmd_baha_mcp_additional_read_tools_go",
                 "cmd.baha.runtime_integration_test_support_test",
                 "source.cmd.baha.app.backend.selective.runtime.test.go",
                 "source.cmd.baha.app.application.backend.runtime.test.go",
@@ -328,6 +329,7 @@ class CoverageCatalogTests(unittest.TestCase):
                 "source.internal_application_external_provider_resolution_go",
             } | new_ids,
             "native/podman/coreless-lifecycle": {
+                "source.cmd_baha_mcp_additional_read_tools_go",
                 "cmd.baha.runtime_integration_test_support_test",
                 "source.cmd.baha.app.backend.selective.runtime.test.go",
                 "source.cmd.baha.app.application.backend.runtime.test.go",
