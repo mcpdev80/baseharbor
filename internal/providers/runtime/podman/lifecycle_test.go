@@ -134,7 +134,7 @@ if [ "$1" = container ] && [ "$2" = inspect ]; then
 		printf '"%s"\n' "/$CONTAINER_NAME"
 		printf '"%s"\n' docker.io/openbao/openbao:2.7.3
 		printf '"%s"\n' docker.io/openbao/openbao:2.7.3
-		printf '"%s"\n' sha256:8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5
+		printf '"%s"\n' sha256:b9418c63e2185157d8ee8689a8a93265d5aadad677d6320156172bd42ad3b10b
 		printf '"%s"\n' "$IMAGE_DIGEST"
 		printf '"%s"\n' openbao
 		printf '"%s"\n' /run/secrets/openbao
