@@ -274,7 +274,7 @@ services:
         done
 
   openbao-member-1:
-    image: docker.io/openbao/openbao:2.7.1
+    image: docker.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
     restart: unless-stopped
     read_only: true
     cap_drop: ["ALL"]
@@ -302,7 +302,7 @@ services:
       - secrets
 
   openbao-member-2:
-    image: docker.io/openbao/openbao:2.7.1
+    image: docker.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
     restart: unless-stopped
     read_only: true
     cap_drop: ["ALL"]
@@ -330,7 +330,7 @@ services:
       - secrets
 
   openbao-member-3:
-    image: docker.io/openbao/openbao:2.7.1
+    image: docker.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
     restart: unless-stopped
     read_only: true
     cap_drop: ["ALL"]
@@ -384,7 +384,7 @@ services:
           - openbao
 
   openbao-admin:
-    image: docker.io/openbao/openbao:2.7.1
+    image: docker.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
     restart: unless-stopped
     read_only: true
     cap_drop: ["ALL"]
