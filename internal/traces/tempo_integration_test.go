@@ -1,5 +1,8 @@
 package traces_test
 
+// Card 0430-017: Tempo access protection requires native test execution.
+// This test is registered in pr-gate-coverage.json to route to tempo-runtime gates.
+
 import (
 	"bytes"
 	"context"
