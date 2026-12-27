@@ -917,14 +917,65 @@ func TestMachineSSHTransportReportsCommandFailures(t *testing.T) {
 func TestMachineDestroyRetiresOwnedBootDefinitionsWithoutNativeObjects(t *testing.T) {
 	for _, project := range []string{"bh-fixture-demo-dev", "bh-fixture-shared"} {
 		t.Run(project, func(t *testing.T) {
-			testMachineDestroyOwnedBootDefinitions(t, project, project == "bh-fixture-demo-dev")
+			provider, dir := machineDestroyFixture(t)
+			testDestroyOwnedBootDefinitions(t, provider, dir, project, project == "bh-fixture-demo-dev")
 		})
 	}
 }
 
-func testMachineDestroyOwnedBootDefinitions(t *testing.T, project string, stableImage bool) {
+func TestLocalDestroyRetiresOwnedBootDefinitionsWithoutNativeObjects(t *testing.T) {
+	if hostplatform.IsDarwin() {
+		t.Skip("the local Quadlet witness requires Linux stat and procfs")
+	}
+	t.Setenv("HOME", t.TempDir())
+	dir, err := quadletUserUnitDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	commands := filepath.Join(t.TempDir(), "systemctl.log")
+	t.Setenv("QUADLET_TEST_COMMANDS", commands)
+	writeFakeCommand(t, "systemctl", `
+printf '%s\n' "$*" >> "$QUADLET_TEST_COMMANDS"
+case "$*" in
+"--user show --property=LoadState --property=SourcePath bh-fixture-demo-dev-broker.service")
+  printf 'LoadState=loaded\nSourcePath=%s/.config/containers/systemd/bh-fixture-demo-dev-broker.container\n' "$HOME" ;;
+"--user stop bh-fixture-demo-dev-broker.service"|"--user daemon-reload") exit 0 ;;
+*) exit 12 ;;
+esac`)
+	bin := writeFakeCommand(t, "podman", `case "$1" in
+ps|container|network|volume) exit 0 ;;
+*) exit 12 ;;
+esac`)
+	provider := Provider{Compose: bhruntime.NewCLIBackend(filepath.Join(bin, "podman"))}
+	testDestroyOwnedBootDefinitions(t, provider, dir, "bh-fixture-demo-dev", true)
+	log, err := os.ReadFile(commands)
+	if err != nil || !strings.Contains(string(log), "--user stop bh-fixture-demo-dev-broker.service\n--user daemon-reload\n") {
+		t.Fatalf("verified local boot unit was not stopped and reloaded: %s (%v)", log, err)
+	}
+}
+
+func TestLocalDestroyRefusesDifferentSystemdUnitSource(t *testing.T) {
+	commands := filepath.Join(t.TempDir(), "systemctl.log")
+	t.Setenv("QUADLET_TEST_COMMANDS", commands)
+	writeFakeCommand(t, "systemctl", `
+printf '%s\n' "$*" >> "$QUADLET_TEST_COMMANDS"
+printf 'LoadState=loaded\nSourcePath=/external/manual.container\n'
+`)
+	path := filepath.Join(t.TempDir(), "bh-fixture-demo-dev-broker.container")
+	if err := stopLocalQuadletOwner(context.Background(), path); !errors.Is(err, ErrResourceOwnership) {
+		t.Fatalf("different effective unit owner must fail closed: %v", err)
+	}
+	log, err := os.ReadFile(commands)
+	if err != nil || strings.Contains(string(log), " stop ") {
+		t.Fatalf("foreign effective unit was sent a stop: %s (%v)", log, err)
+	}
+}
+
+func testDestroyOwnedBootDefinitions(t *testing.T, provider Provider, dir, project string, stableImage bool) {
 	t.Helper()
-	provider, dir := machineDestroyFixture(t)
 	network := project + "-observability"
 	volume := project + "_state"
 	kept := project + "_kept"
@@ -963,7 +1014,7 @@ func testMachineDestroyOwnedBootDefinitions(t *testing.T, project string, stable
 	}
 	for _, name := range []string{broker + ".container", broker + ".env", broker + ".build", quadletResourceUnitBase(project, "", network) + ".network"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("destroy left selected guest boot owner %s: %v", name, err)
+			t.Fatalf("destroy left selected Quadlet boot owner %s: %v", name, err)
 		}
 	}
 	if err := provider.DestroyOwnedProjectResources(ctx, project, []ProjectResource{{Kind: "volume", Name: volume}}); err != nil {
