@@ -111,7 +111,7 @@ func TestExecProjectOpenBaoUserLookupFallbackIsExactAndOwnerBound(t *testing.T) 
 				if !hasCanonicalOpenBaoAdminOwner("baseharbor", compose, envFile) {
 					t.Fatal("canonical fixture does not establish admin ownership")
 				}
-			} else if err := os.WriteFile(compose, []byte("services:\n  "+service+":\n    image: docker.io/openbao/openbao:2.7.1\n"), 0600); err != nil {
+			} else if err := os.WriteFile(compose, []byte("services:\n  "+service+":\n    image: docker.io/openbao/openbao:2.7.3\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			script := `#!/bin/sh
@@ -132,8 +132,8 @@ if [ "$1" = container ] && [ "$2" = inspect ]; then
 	if [ "$4" = "$IDENTITY_FORMAT" ]; then
 		printf '"%s"\n' "$5"
 		printf '"%s"\n' "/$CONTAINER_NAME"
-		printf '"%s"\n' docker.io/openbao/openbao:2.7.1
-		printf '"%s"\n' docker.io/openbao/openbao:2.7.1
+		printf '"%s"\n' docker.io/openbao/openbao:2.7.3
+		printf '"%s"\n' docker.io/openbao/openbao:2.7.3
 		printf '"%s"\n' sha256:8b664b4dd46db74a327e373f7b9581e39a1447b7d788b9b69f664896683c14d5
 		printf '"%s"\n' "$IMAGE_DIGEST"
 		printf '"%s"\n' openbao
@@ -172,7 +172,7 @@ exit 2
 			if tc.swapContainer {
 				t.Setenv("SWAP_CONTAINER", "1")
 			}
-			digest := "sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf"
+			digest := "sha256:b9418c63e2185157d8ee8689a8a93265d5aadad677d6320156172bd42ad3b10b"
 			if tc.imageDigest != "" {
 				digest = tc.imageDigest
 			}

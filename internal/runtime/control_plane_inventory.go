@@ -174,7 +174,7 @@ func legacyControlPlaneUserForImage(image string) (string, bool) {
 		return "70:70", true
 	case "docker.io/library/haproxy:3.2.23-alpine":
 		return "99:99", true
-	case "docker.io/openbao/openbao:2.7.1":
+	case "docker.io/openbao/openbao:2.7.3":
 		return "100", true
 	default:
 		return "", false

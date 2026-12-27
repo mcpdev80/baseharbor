@@ -54,7 +54,7 @@ func TestBoundOpenBaoUsesDurableCoreJournal(t *testing.T) {
 	}
 	a := &mockBoundAdapter{}
 	txn := BoundProviderTransaction{Registry: mockBoundRegistry{adapter: a}, BackupDirectory: dir, RecordExternal: func(context.Context, Delta, string) error { return nil }}
-	delta := Delta{Installed: Realization{Kind: Secrets, Installation: "core", Scope: "shared", Instance: "openbao", Owner: "baseharbor", Version: "2.7.0", Image: "openbao:old", Digest: digestA}, Desired: Desired{Kind: Secrets, Version: "2.7.1", Image: "openbao:new", Digest: digestB}, Classification: BackupRequired}
+	delta := Delta{Installed: Realization{Kind: Secrets, Installation: "core", Scope: "shared", Instance: "openbao", Owner: "baseharbor", Version: "2.7.0", Image: "openbao:old", Digest: digestA}, Desired: Desired{Kind: Secrets, Version: "2.7.3", Image: "openbao:new", Digest: digestB}, Classification: BackupRequired}
 	plan := Plan{Release: "0.4.24", Deltas: []Delta{delta}}
 	journal := filepath.Join(dir, "journal.json")
 	if err := ExecuteJournaled(context.Background(), plan, journal, txn.Hooks()); err != nil {
@@ -101,7 +101,7 @@ func TestProviderRecoveryPointReusesOriginalBackup(t *testing.T) {
 	}
 	adapter := &mockBoundAdapter{}
 	txn := BoundProviderTransaction{Registry: mockBoundRegistry{adapter: adapter}, BackupDirectory: dir, RecordExternal: func(context.Context, Delta, string) error { return nil }}
-	delta := Delta{Installed: Realization{Kind: Secrets, Installation: "core", Scope: "shared", Instance: "openbao", Owner: "baseharbor", Version: "2.7.0", Digest: digestA}, Desired: Desired{Kind: Secrets, Version: "2.7.1", Image: "openbao:new", Digest: digestB}, Classification: BackupRequired}
+	delta := Delta{Installed: Realization{Kind: Secrets, Installation: "core", Scope: "shared", Instance: "openbao", Owner: "baseharbor", Version: "2.7.0", Digest: digestA}, Desired: Desired{Kind: Secrets, Version: "2.7.3", Image: "openbao:new", Digest: digestB}, Classification: BackupRequired}
 	hook := txn.Hooks()
 	if err := hook.RecoveryPoint(context.Background(), delta); err != nil {
 		t.Fatal(err)

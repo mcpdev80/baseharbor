@@ -422,7 +422,7 @@ func TestRenderComposeForProfileDefaultsSingleAndHAAboveOptIn(t *testing.T) {
 			t.Fatalf("default (ha=false) compose must not contain HA element %q", forbidden)
 		}
 	}
-	for _, required := range []string{"openbao-member-1:", "postgres-member-1:", "docker.io/library/postgres:18-alpine", "docker.io/openbao/openbao:2.7.1"} {
+	for _, required := range []string{"openbao-member-1:", "postgres-member-1:", "docker.io/library/postgres:18-alpine", "docker.io/openbao/openbao:2.7.3"} {
 		if !strings.Contains(single, required) {
 			t.Fatalf("default (ha=false) compose must contain single element %q", required)
 		}
@@ -440,7 +440,7 @@ func TestRenderComposeForProfileDefaultsSingleAndHAAboveOptIn(t *testing.T) {
 func TestEmbeddedComposeUsesOpenBaoPostgreSQLStorage(t *testing.T) {
 	text := string(composeYAML)
 	for _, wanted := range []string{
-		"docker.io/openbao/openbao:2.7.1",
+		"docker.io/openbao/openbao:2.7.3",
 		"command: [\"server\", \"-config=/run/baseharbor/openbao/openbao.hcl\"]",
 		"BASEHARBOR_OPENBAO_DB_PASSWORD",
 		"./providers/postgresql/runtime/openbao-init.sh:/run/baseharbor/openbao-init.sh:ro",

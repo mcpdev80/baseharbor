@@ -581,7 +581,7 @@ func TestRenderComposeProjectQuadletsLiteralWithAmbientCollisionPreservesLiteral
 	compose := filepath.Join(root, "compose.yaml")
 	if err := os.WriteFile(compose, []byte(`services:
   openbao:
-    image: docker.io/openbao/openbao:2.7.1
+    image: docker.io/openbao/openbao:2.7.3
     environment:
       SKIP_CHOWN: "1"
       OTHER: "1"
