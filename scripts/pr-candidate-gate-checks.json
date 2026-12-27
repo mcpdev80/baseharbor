@@ -127,7 +127,7 @@
       ]
     },
     {
-      "id": "integration-static-public-contracts",
+      "id": "integration/static/public-contracts",
       "runtime": "go_test",
       "paths": [
         "internal/controlplaneruntime/resource_bounds.go",
