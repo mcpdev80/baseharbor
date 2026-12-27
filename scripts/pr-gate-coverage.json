@@ -5125,50 +5125,6 @@
         "source.gate.atomic.docker.backup.restore",
         "source.gate.atomic.podman.backup.restore"
       ]
-    },
-    {
-      "id": "source.internal.devgateway.gateway_runtime_integration_test",
-      "path": "internal/devgateway/gateway_runtime_integration_test.go",
-      "surfaces": [
-        "source.package.atomic.docker.lifecycle",
-        "source.package.atomic.podman.lifecycle"
-      ]
-    },
-    {
-      "id": "source.cmd.baha.application_gateway_retirement",
-      "path": "cmd/baha/application_gateway_retirement.go",
-      "surfaces": [
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd.baha.application_backend_gateway_retirement",
-      "path": "cmd/baha/application_backend_gateway_retirement.go",
-      "surfaces": [
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd.baha.application_identity_gateway_retirement",
-      "path": "cmd/baha/application_identity_gateway_retirement.go",
-      "surfaces": [
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle"
-      ],
-      "runtime_specific": true
-    },
-    {
-      "id": "source.cmd.baha.application_metrics_gateway_retirement",
-      "path": "cmd/baha/application_metrics_gateway_retirement.go",
-      "surfaces": [
-        "source.gate.atomic.docker.lifecycle",
-        "source.gate.atomic.podman.lifecycle"
-      ],
-      "runtime_specific": true
     }
   ],
   "gates": [

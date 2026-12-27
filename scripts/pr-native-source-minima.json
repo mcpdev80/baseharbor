@@ -447,34 +447,6 @@
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
       ]
-    },
-    {
-      "path": "cmd/baha/application_gateway_retirement.go",
-      "surfaces": [
-        "source.gate.integration.docker.lifecycle",
-        "source.gate.integration.podman.lifecycle"
-      ]
-    },
-    {
-      "path": "cmd/baha/application_backend_gateway_retirement.go",
-      "surfaces": [
-        "source.gate.integration.docker.lifecycle",
-        "source.gate.integration.podman.lifecycle"
-      ]
-    },
-    {
-      "path": "cmd/baha/application_identity_gateway_retirement.go",
-      "surfaces": [
-        "source.gate.integration.docker.lifecycle",
-        "source.gate.integration.podman.lifecycle"
-      ]
-    },
-    {
-      "path": "cmd/baha/application_metrics_gateway_retirement.go",
-      "surfaces": [
-        "source.gate.integration.docker.lifecycle",
-        "source.gate.integration.podman.lifecycle"
-      ]
     }
   ]
 }
