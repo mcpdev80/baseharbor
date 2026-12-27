@@ -162,7 +162,7 @@ func TestComposePublicAndInternalBindings(t *testing.T) {
 }
 
 func TestCaddyReferenceImageIsPinned(t *testing.T) {
-	if caddyImage != "docker.io/library/caddy:2.11.9-alpine" {
+	if caddyImage != "docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0" {
 		t.Fatalf("unexpected Caddy reference image %q", caddyImage)
 	}
 }
