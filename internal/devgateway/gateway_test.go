@@ -477,6 +477,7 @@ func TestUpsertOwnerRoutesPreservesOtherOwners(t *testing.T) {
 
 	// Setup: Create initial state with owner-a route
 	target := "gateway-owner-isolation-" + strings.ToLower(t.Name())
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	runtime := &testRuntime{}
 	issuer := serviceissuer.New(t)
 
@@ -555,6 +556,7 @@ func TestRemoveOwnersPreservesRemainingOwners(t *testing.T) {
 	// affecting other isolated applications sharing the gateway.
 
 	target := "gateway-retirement-" + strings.ToLower(t.Name())
+	t.Setenv("BASEHARBOR_STATE_DIR", t.TempDir())
 	runtime := &testRuntime{}
 	issuer := serviceissuer.New(t)
 
