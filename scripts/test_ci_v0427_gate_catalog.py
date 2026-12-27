@@ -10,8 +10,10 @@ The release boundary is not launched.
 """
 import importlib.util
 import json
+import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 REQUIREMENTS = ROOT / 'release-requirements.json'
@@ -113,12 +115,21 @@ class V0427PrGateDedupRegression(unittest.TestCase):
 
     def _plan(self, mapping_release, diff):
         mapping = dict(self.mapping, release=mapping_release)
-        return load('pr-gate-plan').plan(
-            diff, self.inventory, mapping,
-            context_repository='mcpdev80/baseharbor',
-            context_target_branch='develop',
-            conservative_fallback=True,
-        )
+        planner = load('pr-gate-plan')
+        coverage = json.loads((ROOT / 'pr-gate-coverage.json').read_text())
+        coverage['release'] = mapping_release
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'pr-gate-coverage.json').write_text(json.dumps(coverage))
+            (root / 'validate-pr-gate-coverage.py').write_bytes(
+                (ROOT / 'validate-pr-gate-coverage.py').read_bytes())
+            with patch.object(planner, 'ROOT', root):
+                return planner.plan(
+                    diff, self.inventory, mapping,
+                    context_repository='mcpdev80/baseharbor',
+                    context_target_branch='develop',
+                    conservative_fallback=True,
+                )
 
     def _valid_diff(self, changes, release):
         return {
@@ -137,21 +148,11 @@ class V0427PrGateDedupRegression(unittest.TestCase):
         # guard (card 0428-242) rejects uncataloged sources, so this uses a
         # cataloged OpenBao source (bootstrap_auth.go) that maps to a declared
         # runtime gate owner rather than an unowned legacy hint.
-        self.mapping  # noqa: B018 - mapping loaded in setUp
-        load('pr-gate-plan')  # noqa: F841 - module side effects
         diff = self._valid_diff(
-            [
-                {'path': 'internal/openbao/bootstrap_auth.go', 'status': 'modified'},
-            ],
+            [{'path': 'internal/openbao/bootstrap_auth.go', 'status': 'modified'}],
             'v0.4.27',
         )
-        mapping = dict(self.mapping, release='v0.4.27')
-        result = load('pr-gate-plan').plan(
-            diff, self.inventory, mapping,
-            context_repository='mcpdev80/baseharbor',
-            context_target_branch='develop',
-            conservative_fallback=True,
-        )
+        result = self._plan('v0.4.27', diff)
         # The reviewed OpenBao candidate resolves with the mandatory package
         # check, source-contracts, and its declared control-plane-recovery gate.
         # The fail-loud catalog guard (card 0428-242) rejects uncataloged
@@ -168,13 +169,7 @@ class V0427PrGateDedupRegression(unittest.TestCase):
             [{'path': 'internal/identityprovider/keycloak_files.go', 'status': 'modified'}],
             'v0.4.27',
         )
-        mapping = dict(self.mapping, release='v0.4.27')
-        result = load('pr-gate-plan').plan(
-            diff, self.inventory, mapping,
-            context_repository='mcpdev80/baseharbor',
-            context_target_branch='develop',
-            conservative_fallback=True,
-        )
+        result = self._plan('v0.4.27', diff)
         # The identityprovider package has its own exact-path branch: it selects
         # the Identity package owner plus the focused CLI checks, never the
         # conservative full Go fallback for a test-only Keycloak change.
