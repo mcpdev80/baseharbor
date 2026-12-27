@@ -3118,7 +3118,7 @@ jobs:
       == 'success' && needs.runtime_candidate.result == 'success' && contains(fromJSON(needs.source_prepare.outputs.platform_checks || '[]'), 'linux-arm64-runtime')
       }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       BASEHARBOR_TEST_RUNTIME: docker
       BASEHARBOR_RUNTIME_IMAGE: localhost/baseharbor-runtime:pre-release
@@ -3211,7 +3211,8 @@ jobs:
         export BASEHARBOR_RUNTIME_IMAGE="$registry_image"
         export BASEHARBOR_CORE_BOOTSTRAP_ACCEPTANCE=1 BASEHARBOR_FINAL_BUG_ACCEPTANCE=1
         name=TestCoreOnlyBootstrapRuntimeAcceptance
-        go test ./cmd/baha -run "^${name}$/^development$" -count=1 -timeout 6m -v | tee "$work/bootstrap.log"
+        # Allow the fixture's 12-minute acceptance context and separate 3-minute cleanup.
+        go test ./cmd/baha -run "^${name}$/^development$" -count=1 -timeout 16m -v | tee "$work/bootstrap.log"
         grep -Fxq "=== RUN   ${name}/development" "$work/bootstrap.log"
         grep -Eq "^[[:space:]]*--- PASS: ${name}/development([[:space:]]|$)" "$work/bootstrap.log"
         grep -Eq "^--- PASS: ${name}([[:space:]]|$)" "$work/bootstrap.log"
