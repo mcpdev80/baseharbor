@@ -104,6 +104,14 @@
       "atomic/docker/identity", "atomic/podman/identity",
       "ha/docker/identity", "ha/podman/identity"
     ],
+    "internal/identityprovider/keycloak_driver.go": [
+      "atomic/docker/identity", "atomic/podman/identity",
+      "ha/docker/identity", "ha/podman/identity"
+    ],
+    "internal/identityprovider/keycloak_admin_login_test.go": [
+      "atomic/docker/identity", "atomic/podman/identity",
+      "ha/docker/identity", "ha/podman/identity"
+    ],
     "internal/identityprovider/keycloak_ha_runtime_integration_test.go": [],
     "internal/openbao/application_scope.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/backup-restore"],
     "internal/openbao/application_scope_ownership.go": ["atomic/docker/data-capabilities", "atomic/podman/data-capabilities", "atomic/docker/backup-restore", "atomic/podman/backup-restore"],
