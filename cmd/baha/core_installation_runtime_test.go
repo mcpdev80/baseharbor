@@ -510,11 +510,34 @@ func runManagedProviderOnlyReadinessRegression(t *testing.T, ctx context.Context
 	if err := json.Unmarshal([]byte(output.String()), &overview); err != nil || !overview.Ready {
 		t.Fatalf("provider-only app show disagrees with READY: %+v %v", overview, err)
 	}
-	output.Reset()
-	if err := runWithIOAsTestOperator(ctx, []string{"app", "doctor"}, &output, &output); err != nil {
-		t.Fatalf("provider-only doctor: %v\n%s", err, output.String())
+	verifyUnenrolledBootstrapApplicationDoctor(t, ctx, resolved)
+	t.Log("Provider-only shared SQL: app show/status and Doctor runtime checks agree without any application-project container")
+}
+
+func verifyUnenrolledBootstrapApplicationDoctor(t *testing.T, ctx context.Context, resolved resolvedApplication) {
+	t.Helper()
+	// This Core bootstrap fixture uses the managed-operation test actor without
+	// enrolling OIDC. Doctor must report that missing configuration independently
+	// of successful provider, workload and other runtime checks.
+	var output, stderr runtimeAcceptanceOutput
+	err := runWithIOAsTestOperator(ctx, []string{"app", "doctor", "--output", "json"}, &output, &stderr)
+	var result applicationDoctorResult
+	if decodeErr := json.Unmarshal([]byte(output.String()), &result); decodeErr != nil {
+		t.Fatalf("app doctor JSON: %v (command: %v)\n%s\n%s", decodeErr, err, output.String(), stderr.String())
 	}
-	t.Log("Provider-only shared SQL: app show/status/doctor agree without any application-project container")
+	if err == nil || result.Healthy || result.OperatorAuth.Status != "NOT_CONFIGURED" ||
+		result.Target != resolved.Target.Name || result.ApplicationID != resolved.Manifest.ApplicationID {
+		t.Fatalf("app doctor did not report the fixture's unenrolled operator: %v\n%s", err, output.String())
+	}
+	var failures []string
+	for _, check := range result.Checks {
+		if !check.OK {
+			failures = append(failures, check.Name)
+		}
+	}
+	if len(failures) != 1 || failures[0] != "operator authentication" {
+		t.Fatalf("app doctor runtime checks failed: %v\n%s", failures, output.String())
+	}
 }
 
 func runManagedReadinessAndBackupRegression(t *testing.T, ctx context.Context) {
@@ -599,10 +622,7 @@ func runManagedReadinessAndBackupRegression(t *testing.T, ctx context.Context) {
 		if err != nil || !overview.Ready {
 			t.Fatalf("overview disagrees with READY: %+v %v", overview, err)
 		}
-		var doctor runtimeAcceptanceOutput
-		if err := runWithIOAsTestOperator(ctx, []string{"app", "doctor"}, &doctor, &doctor); err != nil {
-			t.Fatalf("doctor after backup: %v\n%s", err, doctor.String())
-		}
+		verifyUnenrolledBootstrapApplicationDoctor(t, ctx, resolved)
 	}
 	check()
 	password := filepath.Join(t.TempDir(), "password")

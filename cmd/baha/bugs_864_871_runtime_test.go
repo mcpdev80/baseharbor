@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/deployment"
@@ -53,13 +53,42 @@ func runFinalBugRuntimeRegression(t *testing.T, ctx context.Context, target depl
 			if err := os.WriteFile("compose.yaml", []byte(compose), 0600); err != nil {
 				t.Fatal(err)
 			}
+			var output runtimeAcceptanceOutput
+			runWithConsent := func(callCtx context.Context, operation string, args ...string) error {
+				return runBackupFixtureWithConsent(callCtx, operation, func(approvedCtx context.Context) error {
+					output.Reset()
+					return runWithIOAsTestOperator(approvedCtx, args, &output, &output)
+				})
+			}
+			destroy := func(callCtx context.Context) error {
+				return runWithConsent(callCtx, "destroy", "app", "setup", "destroy", "--yes")
+			}
 			t.Cleanup(func() {
-				var b bytes.Buffer
-				if err := runWithIOAsTestOperator(context.Background(), []string{"app", "setup", "destroy", "--yes"}, &b, &b); err != nil {
-					t.Errorf("application cleanup: %v", err)
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+				defer cancel()
+				_, found, err := deployment.FindDeployment(target.Name, m.ApplicationID, m.Environment)
+				if err == nil && found {
+					err = destroy(cleanupCtx)
+				}
+				if err != nil {
+					t.Errorf("application cleanup: %s", finalBugDiagnostic(target, err, output.String()))
 				}
 			})
-			var output runtimeAcceptanceOutput
+			up := func() error {
+				return runWithConsent(ctx, "apply", "--plain", "app", "up", "--yes")
+			}
+			requireUp := func() {
+				t.Helper()
+				if err := up(); err != nil {
+					t.Fatalf("app up: %s", finalBugDiagnostic(target, err, output.String()))
+				}
+			}
+			requireDestroy := func() {
+				t.Helper()
+				if err := destroy(ctx); err != nil {
+					t.Fatalf("app destroy: %s", finalBugDiagnostic(target, err, output.String()))
+				}
+			}
 			command := func(args ...string) {
 				t.Helper()
 				output.Reset()
@@ -68,19 +97,21 @@ func runFinalBugRuntimeRegression(t *testing.T, ctx context.Context, target depl
 				}
 			}
 			if managed {
-				broken := strings.Replace(compose, commandText, "echo intentional-startup-failure; exit 7", 1)
+				const failureMarker = "intentional-startup-failure"
+				broken := strings.Replace(compose, commandText, "echo "+failureMarker+"; exit 7", 1)
 				if err := os.WriteFile("compose.yaml", []byte(broken), 0600); err != nil {
 					t.Fatal(err)
 				}
-				output.Reset()
-				if err := runWithIOAsTestOperator(ctx, []string{"--plain", "app", "up", "--yes"}, &output, &output); err == nil {
-					t.Fatal("failed workload accepted")
+				err := up()
+				diagnostic := finalBugDiagnostic(target, err, output.String())
+				if err == nil || !strings.Contains(diagnostic, failureMarker) {
+					t.Fatalf("expected the intentional workload exit to prevent readiness: %s", diagnostic)
 				}
 				rec, found, err := deployment.FindDeployment(target.Name, m.ApplicationID, m.Environment)
 				if err != nil || !found || rec.Observed.Ready {
 					t.Fatal("failed workload marked ready", err)
 				}
-				command("app", "setup", "destroy", "--yes")
+				requireDestroy()
 				if _, found, err := deployment.FindDeployment(target.Name, m.ApplicationID, m.Environment); err != nil || found {
 					t.Fatal("failed candidate retained deployment", err)
 				}
@@ -89,7 +120,7 @@ func runFinalBugRuntimeRegression(t *testing.T, ctx context.Context, target depl
 				}
 				t.Log("failed initial workload retained provider ownership; owned cleanup completed before retry")
 			}
-			command("--plain", "app", "up", "--yes")
+			requireUp()
 			if strings.Contains(output.String(), "application and requested infrastructure verified") != managed {
 				t.Fatalf("up reported false readiness: %s", output.String())
 			}
@@ -119,14 +150,17 @@ func runFinalBugRuntimeRegression(t *testing.T, ctx context.Context, target depl
 				}
 			}
 			verify()
-			command("app", "down")
+			output.Reset()
+			if err := stopSelectiveApplicationWithConsent(ctx, &output); err != nil {
+				t.Fatalf("app down: %s", finalBugDiagnostic(target, err, output.String()))
+			}
 			rec, found, err := deployment.FindDeployment(target.Name, m.ApplicationID, m.Environment)
 			if err != nil || !found || rec.Observed.Ready || rec.Observed.State != "runtime-retired" {
 				t.Fatal("down observation stale", err)
 			}
-			command("--plain", "app", "up", "--yes")
+			requireUp()
 			verify()
-			command("--plain", "app", "up", "--yes")
+			requireUp()
 			verify()
 			command("app", "logs")
 			if strings.Contains(output.String(), "variable is not set") || !strings.Contains(output.String(), "application-started") {
@@ -147,7 +181,7 @@ func runFinalBugRuntimeRegression(t *testing.T, ctx context.Context, target depl
 					}
 				}
 			}
-			command("app", "setup", "destroy", "--yes")
+			requireDestroy()
 			t.Logf("native lifecycle accepted: managed=%t, observed ready=%t; resume/noop, XDG isolation, logs and owned cleanup", managed, managed)
 		})
 	}
