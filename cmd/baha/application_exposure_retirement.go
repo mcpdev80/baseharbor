@@ -11,6 +11,7 @@ import (
 
 	"github.com/mcpdev80/baseharbor/internal/application"
 	"github.com/mcpdev80/baseharbor/internal/capability"
+	"github.com/mcpdev80/baseharbor/internal/deployment"
 	"github.com/mcpdev80/baseharbor/internal/devaccess"
 	"github.com/mcpdev80/baseharbor/internal/devgateway"
 	"github.com/mcpdev80/baseharbor/internal/exposure"
@@ -19,6 +20,59 @@ import (
 
 func applicationExposureInstance(instance capability.ProviderInstance, m application.Manifest) bool {
 	return instance.Provider.Kind == capability.ProviderCaddy && instance.Scope == capability.ScopeApplication && instance.Ownership == capability.OwnershipBaseHarbor && instance.OwnerApplicationID == m.ApplicationID && instance.OwnerEnvironment == m.Environment
+}
+
+// An apply can install backends before it creates the development route.
+// Verify the exposure's own absence without treating its live sibling
+// backends as evidence that the exposure was materialized.
+func interruptedDevelopmentExposureVerifiedAbsent(ctx context.Context, resolved resolvedApplication) (bool, error) {
+	if isRemoteApplication(resolved) || !devaccess.Enabled(resolved.Manifest.Environment) {
+		return false, nil
+	}
+	record, err := deployment.LoadDeploymentRecord(resolved.DeploymentIdentity)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || record.Observed.Ready || !unfinishedApplyState(record.Observed.State) {
+		return false, err
+	}
+	files := application.RuntimeFilesFor(resolved.Store, resolved.Manifest)
+	missing, err := missingExposureProjection(files.Dir, exposure.FilesFor(files).Dir)
+	if err != nil || !missing {
+		return false, err
+	}
+	runtime, err := retainedProviderRuntimeForApplication(ctx, resolved)
+	if err != nil {
+		return false, err
+	}
+	owner := "app/" + resolved.Manifest.Name + "/" + resolved.Manifest.Environment
+	present, err := devgateway.OwnerRoutesPresent(ctx, runtime, resolved.Target.Name, owner)
+	if err != nil || present {
+		return false, err
+	}
+	project := exposure.ProjectNameForRuntime(resolved.Manifest, files)
+	prefix := project + "-baseharbor-internal-exposure-"
+	var expected []bhruntime.ProjectResource
+	for _, route := range resolved.Manifest.Exposures {
+		expected = append(expected, bhruntime.ProjectResource{Kind: "container", Name: prefix + route.Name + "-1"})
+		if runtime.Kind() == "podman" {
+			expected = append(expected, bhruntime.ProjectResource{Kind: "container", Name: prefix + route.Name})
+		}
+	}
+	existing, err := runtime.InspectProjectResources(ctx, project, expected)
+	if err != nil || len(existing) != 0 {
+		return false, err
+	}
+	resources, err := listProjectResourcesForDestroy(ctx, runtime, project)
+	if err != nil {
+		return false, err
+	}
+	for _, resource := range resources {
+		if strings.HasPrefix(resource.Name, prefix) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func observeApplicationExposureFacts(ctx context.Context, resolved resolvedApplication, facts map[string]application.ProviderFact) {

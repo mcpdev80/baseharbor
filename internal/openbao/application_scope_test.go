@@ -42,6 +42,45 @@ func TestEnsureApplicationScopeReusesVerifiedApplicationSession(t *testing.T) {
 	}
 }
 
+func TestCheckApplicationReadinessUsesOneVerifiedScopeAndLogin(t *testing.T) {
+	dir := t.TempDir()
+	files := bhruntime.Files{Env: filepath.Join(dir, "runtime.env")}
+	if err := writeAdminCredentials(AdminCredentialsPath(files), AdminCredentials{RoleID: "manager", SecretID: "manager-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	credentials := ApplicationCredentialsPath(dir)
+	if err := writeApplicationCredentials(credentials, ApplicationCredentials{RoleID: "role-id", SecretID: "app-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	identity := ApplicationIdentity{Name: "demo", Environment: "dev"}
+	required := []string{"APP_SECRET", "MISSING"}
+	executor := &applicationScopeSessionExecutor{fakeExecutor: fakeExecutor{initialized: true}}
+	statuses, err := CheckApplicationScopeAndRequiredSecrets(t.Context(), executor, files, identity, credentials, required)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses) != 2 || !statuses[0].Present || !statuses[0].Usable || statuses[1].Present {
+		t.Fatalf("unexpected required-secret readiness: %+v", statuses)
+	}
+	statusProbes := 0
+	for _, command := range executor.args {
+		if strings.Contains(command, "bao status -format=json") {
+			statusProbes++
+		}
+	}
+	if statusProbes != 1 || executor.appLogins != 1 || executor.probeOperations != 3 || executor.ownershipReads != 2 || executor.secretLookups != 2 {
+		t.Fatalf("status=%d app login=%d probe=%d ownership=%d required lookups=%d",
+			statusProbes, executor.appLogins, executor.probeOperations, executor.ownershipReads, executor.secretLookups)
+	}
+	foreign := &applicationScopeSessionExecutor{fakeExecutor: fakeExecutor{initialized: true}, foreignPolicy: true}
+	if _, err := CheckApplicationScopeAndRequiredSecrets(t.Context(), foreign, files, identity, credentials, required); err == nil || !strings.Contains(err.Error(), "policy differs") {
+		t.Fatalf("expected refusal of unverified ownership, got %v", err)
+	}
+	if foreign.secretLookups != 0 {
+		t.Fatal("looked up required secrets despite a foreign policy")
+	}
+}
+
 type applicationScopeSessionExecutor struct {
 	fakeExecutor
 	ownershipReads  int
@@ -50,6 +89,7 @@ type applicationScopeSessionExecutor struct {
 	markerReads     int
 	markerWritten   bool
 	foreignPolicy   bool
+	secretLookups   int
 }
 
 func (e *applicationScopeSessionExecutor) ExecProjectInput(ctx context.Context, project, compose, env string, input []byte, service string, args ...string) (string, error) {
@@ -74,6 +114,20 @@ func (e *applicationScopeSessionExecutor) ExecProjectInput(ctx context.Context, 
 		if string(input) != "application-token\n" {
 			return "", errors.New("verification used credentials outside the application scope")
 		}
+	}
+	if strings.Contains(command, "kv list -format=json -mount=baseharbor apps/demo/dev") {
+		e.secretLookups++
+		if string(input) != "application-token\n" {
+			return "", errors.New("list used credentials outside the application scope")
+		}
+		return `["APP_SECRET"]`, nil
+	}
+	if strings.Contains(command, "kv get -format=json -mount=baseharbor apps/demo/dev/APP_SECRET") {
+		e.secretLookups++
+		if string(input) != "application-token\n" {
+			return "", errors.New("read used credentials outside the application scope")
+		}
+		return "{\"data\":{\"data\":{\"value\":\"fixture\"}}}\x1e", nil
 	}
 	if strings.Contains(command, "apps/demo/dev/_baseharbor") {
 		if !strings.HasPrefix(string(input), "application-token\n") {

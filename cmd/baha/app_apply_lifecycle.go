@@ -366,11 +366,7 @@ func (e *applicationApplyExecution) verifyManagedRuntime(ctx context.Context) er
 				)
 			}
 			if verifyErr == nil && e.manifest.Services.Secrets {
-				identity := openbao.ApplicationIdentity{Name: e.manifest.Name, Environment: e.manifest.Environment}
-				verifyErr = openbao.CheckApplicationScope(verifyCtx, e.coreRuntime, e.platformFiles, identity, openbao.ApplicationCredentialsPath(e.files.Dir))
-				if verifyErr == nil {
-					verifyErr = checkRequiredApplicationSecrets(verifyCtx, e.coreRuntime, e.platformFiles, e.manifest, e.files)
-				}
+				verifyErr = verifyManagedApplicationSecrets(verifyCtx, e.coreRuntime, e.platformFiles, e.manifest, e.files)
 			}
 			if verifyErr == nil {
 				cli.ReportActivityDetail(progress, "managed services ready")
