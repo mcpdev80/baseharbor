@@ -1571,6 +1571,10 @@
       "surfaces": [
         "capability.tempo",
         "gate.tempo-runtime"
+      ],
+      "required_test_names": [
+        "TestTempoContainerProjectionOverridesRestrictiveUmask",
+        "TestTempoConfigUsesExplicitOTLPAndLocalStorage"
       ]
     },
     {
@@ -1589,6 +1593,10 @@
       "surfaces": [
         "capability.tempo",
         "gate.tempo-runtime"
+      ],
+      "required_test_names": [
+        "TestTempoHARuntimeFailoverAcceptanceInCI",
+        "TestTempoComponentOverrideRuntimeAcceptanceInCI"
       ]
     },
     {
@@ -1598,6 +1606,9 @@
       "surfaces": [
         "capability.tempo",
         "gate.tempo-runtime"
+      ],
+      "required_test_names": [
+        "TestTempoPKIRotationReloadsNativeGatewayTrust"
       ]
     },
     {
