@@ -84,7 +84,7 @@ services:
     image: docker.io/library/postgres:18-alpine
     restart: 'no'
     depends_on:
-      postgres:
+      postgres-member-1:
         condition: service_started
     read_only: true
     cap_drop:
@@ -95,7 +95,7 @@ services:
       POSTGRES_USER: ${BASEHARBOR_POSTGRES_INTERNAL_USER:-postgres}
       POSTGRES_DB: postgres
       PGPASSWORD: ${BASEHARBOR_POSTGRES_INTERNAL_PASSWORD}
-      PGHOST: postgres
+      PGHOST: postgres-member-1
       PGPORT: '5432'
       PGSSLMODE: verify-full
       PGSSLROOTCERT: /run/baseharbor/postgres-ca/ca.pem
