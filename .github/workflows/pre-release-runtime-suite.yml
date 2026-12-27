@@ -769,6 +769,13 @@ jobs:
             # Run PKI rotation test separately (needs Caddy binary from install step)
             go test -p 1 ./internal/traces -count=1 -run '^TestTempoPKIRotationReloadsNativeGatewayTrust$' -v | tee "$RUNNER_TEMP/pki-rotation.log"
             grep -Eq "^--- PASS: TestTempoPKIRotationReloadsNativeGatewayTrust([[:space:]]|$)" "$RUNNER_TEMP/pki-rotation.log"
+            # Run negative security tests
+            go test -p 1 ./internal/traces -count=1 -run '^TestTempoWrongIdentityDenied$' -v | tee "$RUNNER_TEMP/negative-identity.log"
+            grep -Eq "^--- PASS: TestTempoWrongIdentityDenied([[:space:]]|$)" "$RUNNER_TEMP/negative-identity.log"
+            go test -p 1 ./internal/traces -count=1 -run '^TestTempoWrongCADenied$' -v | tee "$RUNNER_TEMP/negative-ca.log"
+            grep -Eq "^--- PASS: TestTempoWrongCADenied([[:space:]]|$)" "$RUNNER_TEMP/negative-ca.log"
+            go test -p 1 ./internal/traces -count=1 -run '^TestTempoCrossProjectAccessDenied$' -v | tee "$RUNNER_TEMP/cross-project.log"
+            grep -Eq "^--- PASS: TestTempoCrossProjectAccessDenied([[:space:]]|$)" "$RUNNER_TEMP/cross-project.log"
             ;;
           *)
             echo "Unsupported provider integration gate: $GATE" >&2
