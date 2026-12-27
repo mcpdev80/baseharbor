@@ -19,3 +19,7 @@ Use `provider.RunFull(ctx, target)` for `suite=full`. In addition to the unchang
 `provider.Run` remains an explicitly labeled `suite=lifecycle` diagnostic run. Its pass result does not claim the full fault and ownership suite. Both suites redact provider error text and emit deterministic named checks.
 
 Public discovery metadata is `contracts/conformance/provider/v1/profile.json`. The provider contract spec, discovery metadata and executable public Go package share the repository revision. External implementers pin the released module version or immutable tested commit; no private infrastructure is required.
+
+## Transport-security conformance reference
+
+Conformance checks reference the [Native TLS and justified proxy rule](service-access.md#native-tls-and-justified-proxy-rule). A provider that ships a proxy in front of a service MUST demonstrate during conformance that the proxy adds a concretely identified function (routing, HA, auth bridge, protocol adapter) that the native path cannot satisfy, and that the proxy preserves TLS or stronger transport. The exception owner and evidence requirement are part of the provider descriptor contract.

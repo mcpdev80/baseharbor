@@ -19,3 +19,7 @@ Verwendung `provider.RunFull(ctx, target)` für `suite=full`. Neben dem unverän
 `provider.Run ` bleibt ein explizit beschrifteter`suite=lifecycle` Diagnoselauf. Sein Pass-Ergebnis beansprucht nicht die volle Fehler-und Eigentums-Suite. Beide Suiten Redact Provider error text und emittieren deterministisch benannte Kontrollen.
 
 Metadaten zur öffentlichen Entdeckung `contracts/conformance/provider/v1/profile.json`. Das Provider Contract Spec, Discovery Metadaten und ausführbare öffentliche Go-Paket teilen die Repository-Revision. Externe Implementer pin die freigegebene Modulversion oder unwandelbar getestet Commit; keine private Infrastruktur ist erforderlich.
+
+## Transportsicherheits-Konformitätsverweis
+
+Konformitätsprüfungen verweisen auf die [Native-TLS- und begründete-Proxy-Regel](service-access.md#native-tls-und-begrundete-proxy-regel). Ein Anbieter, der einen Proxy vor einem Dienst einsetzt, MUSS während der Konformität nachweisen, dass der Proxy eine konkret identifizierte Funktion (Routing, HA, Auth-Brücke, Protokolladapter) hinzufügt, die der native Pfad nicht erfüllen kann, und dass der Proxy TLS oder einen stärkeren Transport bewahrt. Der Ausnahmeeigentümer und die Nachweisanforderung sind Teil des Anbieter-Deskriptor-Vertrags.
