@@ -54,7 +54,7 @@ func registerMCPAdditionalLifecycleTools(server *mcp.Server, store application.S
 			if len(result.Checks) == 0 {
 				return machineMCPFailure(err)
 			}
-			return &mcp.CallToolResult{IsError: true}, result, nil
+			return machineMCPResultError(result)
 		}
 		return nil, result, nil
 	})
