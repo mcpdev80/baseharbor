@@ -35,7 +35,7 @@ func TestTempoWrongIdentityDenied(t *testing.T) {
 	namespace := "tempo-negative-identity"
 	t.Setenv(application.TracesEnabledEnv, "true")
 
-	m := application.New("tempo-wrong-identity", "test", false, false, false)
+	m := application.WithOTLPTelemetry(application.New("tempo-wrong-identity", "test", false, false, false), "traces")
 	issuer := serviceissuer.New(t)
 
 	traceResource := capability.Resource{
@@ -103,7 +103,7 @@ func TestTempoWrongCADenied(t *testing.T) {
 	namespace := "tempo-negative-ca"
 	t.Setenv(application.TracesEnabledEnv, "true")
 
-	m := application.New("tempo-wrong-ca", "test", false, false, false)
+	m := application.WithOTLPTelemetry(application.New("tempo-wrong-ca", "test", false, false, false), "traces")
 	issuer := serviceissuer.New(t)
 
 	traceResource := capability.Resource{
@@ -200,7 +200,7 @@ func TestTempoCrossProjectAccessDenied(t *testing.T) {
 	}
 
 	// Provision Tempo for application A
-	appA := application.New("tempo-cross-a", "test", false, false, false)
+	appA := application.WithOTLPTelemetry(application.New("tempo-cross-a", "test", false, false, false), "traces")
 	dataDirA := filepath.Join(t.TempDir(), "data-a")
 	namespaceA := "tempo-cross-project-a"
 	t.Setenv(application.TracesEnabledEnv, "true")
@@ -235,7 +235,7 @@ func TestTempoCrossProjectAccessDenied(t *testing.T) {
 	}
 
 	// Provision Tempo for application B (different project)
-	appB := application.New("tempo-cross-b", "test", false, false, false)
+	appB := application.WithOTLPTelemetry(application.New("tempo-cross-b", "test", false, false, false), "traces")
 	dataDirB := filepath.Join(t.TempDir(), "data-b")
 	namespaceB := "tempo-cross-project-b"
 

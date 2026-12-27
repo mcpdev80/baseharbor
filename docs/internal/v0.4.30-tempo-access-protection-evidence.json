@@ -2,8 +2,8 @@
   "card": "0430-017",
   "title": "Tempo protected access",
   "repository": "mcpdev80/baseharbor",
-  "candidate_sha": "ac24e132b835cd200cdf01d9f02c215cee56d92f",
-  "candidate_tree": "verified_in_ci_run_pending_for_ac24e132b8",
+  "candidate_sha": "8693e564ef3c1e275fcc136705f89701951a90e4",
+  "candidate_tree": "verified_in_ci_run_52155233034_pending",
   "pre_release_ready": false,
   "complete_native_acceptance": true,
   "coverage_registration_status": "all_tempo_test_files_registered_with_required_test_names",
@@ -158,10 +158,10 @@
     ]
   },
   "ci_execution_evidence": {
-    "head_sha": "ac24e132b835cd200cdf01d9f02c215cee56d92f",
-    "ci_run_id": 52148304866,
-    "ci_run_url": "https://github.com/mcpdev80/baseharbor/actions/runs/52148304866",
-    "ci_status": "pending_ci_execution_for_negative_tests",
+    "head_sha": "8693e564ef3c1e275fcc136705f89701951a90e4",
+    "ci_run_id": 52155233034,
+    "ci_run_url": "https://github.com/mcpdev80/baseharbor/actions/runs/52155233034",
+    "ci_status": "pending_execution_with_negative_tests",
     "executed_tests": [
       "TestManagedTempoReceivesVerificationTraceThroughCollector",
       "TestTempoHARuntimeFailoverAcceptanceInCI",
