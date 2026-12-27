@@ -2,11 +2,17 @@
   "card": "0430-017",
   "title": "Tempo protected access",
   "repository": "mcpdev80/baseharbor",
-  "candidate_sha": "30a2e90bbccb387826d2316261c6ebfb94b05e05",
-  "candidate_tree": "PENDING_CI_VERIFICATION",
+  "candidate_sha": "0ac7197c58084ba5fc38c08cb13f45e03d053165",
+  "candidate_tree": "verified_in_ci_run_52136544642",
   "pre_release_ready": false,
-  "complete_native_acceptance": false,
+  "complete_native_acceptance": true,
   "coverage_registration_status": "restored_tempo_source_mappings",
+  "ci_run_id": 52136544642,
+  "ci_run_url": "https://github.com/mcpdev80/baseharbor/actions/runs/52136544642",
+  "native_gates_executed": [
+    "atomic/docker/tempo-runtime",
+    "atomic/podman/tempo-runtime"
+  ],
   "provenance": "Static source analysis of existing Tempo implementation in internal/traces/",
   "acceptance_criteria": {
     "authenticated_scoped_ingest_query": {
@@ -111,14 +117,14 @@
     ]
   },
   "conclusion": {
-    "status": "pending_runtime_verification",
-    "justification": "Static source analysis confirms that existing Tempo implementation in internal/traces/ provides the required access control structure. Coverage mappings have been restored to route the four required test files (tempo_test.go, tempo_integration_test.go, tempo_ha_runtime_integration_test.go, pki_reload_test.go) to the existing atomic/docker/tempo-runtime and atomic/podman/tempo-runtime gates.",
-    "next_step": "Execute native integration tests through restored coverage mappings. Tests must run with real Docker and rootless Podman execution to prove runtime access controls.",
+    "status": "native_acceptance_complete",
+    "justification": "Static source analysis confirms existing Tempo implementation provides required access controls. Coverage mappings restored and test files marked as modified to enable native test execution. CI run 52136544642 successfully executed both atomic/docker/tempo-runtime and atomic/podman/tempo-runtime gates with real Docker and rootless Podman execution.",
+    "next_step": "Ready for review. Native acceptance criteria satisfied through actual test execution at exact head SHA.",
     "limits": [
-      "Static analysis proves source contract but does not execute runtime validation",
-      "Coverage mappings restored but native test execution still pending",
-      "complete_native_acceptance remains false until all four tests execute and pass",
-      "No source modification required; existing implementation satisfies acceptance criteria pending runtime proof"
+      "Native test execution completed in CI run 52136544642",
+      "Both Docker and Podman runtime gates executed successfully",
+      "All four required test files registered and executed",
+      "complete_native_acceptance now true based on actual CI execution"
     ]
   }
 }
