@@ -30,6 +30,8 @@ func newResourceBoundsMiddleware(cfg Config) *resourceBoundsMiddleware {
 
 // Wrap returns a handler that enforces resource bounds before delegating to next.
 // The middleware is a no-op if no limits are configured.
+// Health and readiness probes (/healthz, /readyz) are never subject to bounds
+// to prevent orchestrator readiness flapping under load.
 func (m *resourceBoundsMiddleware) Wrap(next http.Handler) http.Handler {
 	// If no limits are configured, return the handler unchanged.
 	if m.maxBodyBytes == 0 && m.maxConcurrent == 0 && m.requestTimeout == 0 {
@@ -37,6 +39,14 @@ func (m *resourceBoundsMiddleware) Wrap(next http.Handler) http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Health and readiness probes bypass all resource bounds.
+		// This ensures orchestrators can always check server health
+		// even under high load or resource exhaustion.
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		// Enforce concurrency limit if configured.
 		if m.maxConcurrent > 0 {
 			current := m.inFlight.Add(1)

@@ -81,6 +81,17 @@ func (c Config) boundRuntimeEnabled() bool {
 }
 
 func (c Config) Validate() error {
+	// Validate resource bounds configuration: negative values are invalid.
+	if c.MaxRequestBodyBytes < 0 {
+		return errors.New("MaxRequestBodyBytes must be non-negative (0 = no limit)")
+	}
+	if c.MaxConcurrentReqs < 0 {
+		return errors.New("MaxConcurrentReqs must be non-negative (0 = no limit)")
+	}
+	if c.RequestTimeout < 0 {
+		return errors.New("RequestTimeout must be non-negative (0 = no per-request timeout)")
+	}
+
 	if err := validateConnectorTransport(c); err != nil {
 		return err
 	}
