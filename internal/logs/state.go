@@ -162,7 +162,13 @@ func ensureProviderFilesForModeAt(ctx context.Context, issuer serviceaccess.Issu
 	if req.Instances > 0 && ((req.HA && req.Instances != 3) || (!req.HA && req.Instances != 1)) {
 		return ProviderFiles{}, errors.New("Loki native topology cannot satisfy the requested instance override")
 	}
-	registrations, err := reconcileRegistrationAt(files.Registrations, m, namespace, true)
+	var reservedPorts []int
+	for _, key := range []string{"BASEHARBOR_LOKI_PORT", "BASEHARBOR_PLATFORM_PROVIDER_SYSLOG_PORT"} {
+		if port, err := persistedPort(files.Env, key); err == nil {
+			reservedPorts = append(reservedPorts, port)
+		}
+	}
+	registrations, err := reconcileRegistrationAt(files.Registrations, m, namespace, true, reservedPorts...)
 	if err != nil {
 		return ProviderFiles{}, err
 	}
@@ -170,13 +176,14 @@ func ensureProviderFilesForModeAt(ctx context.Context, issuer serviceaccess.Issu
 	if err != nil {
 		return ProviderFiles{}, err
 	}
-	lokiPort, err := persistedOrAllocatedPort(files.Env, "BASEHARBOR_LOKI_PORT")
+	allocatedPorts := append(syslogPorts(registrations), reservedPorts...)
+	lokiPort, err := persistedOrAllocatedPort(files.Env, "BASEHARBOR_LOKI_PORT", allocatedPorts...)
 	if err != nil {
 		return ProviderFiles{}, err
 	}
 	platformSyslogPort := 0
 	if mode == bhruntime.LogCollectionSyslog && hasPlatformProviderLogs(providerSources) {
-		platformSyslogPort, err = persistedOrAllocatedUDPPort(files.Env, "BASEHARBOR_PLATFORM_PROVIDER_SYSLOG_PORT")
+		platformSyslogPort, err = persistedOrAllocatedPort(files.Env, "BASEHARBOR_PLATFORM_PROVIDER_SYSLOG_PORT", append(allocatedPorts, lokiPort)...)
 		if err != nil {
 			return ProviderFiles{}, err
 		}
