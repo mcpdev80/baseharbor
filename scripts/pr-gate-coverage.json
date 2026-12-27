@@ -193,6 +193,62 @@
       ]
     },
     {
+      "id": "source.v0429.macos.changelog.md",
+      "path": "CHANGELOG.md",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.v0429.macos.docs.de.how.to.macos.dev.local.md",
+      "path": "docs/de/how-to/macos-dev-local.md",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.v0429.macos.docs.de.releases.v0.4.29.md",
+      "path": "docs/de/releases/v0.4.29.md",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.v0429.macos.docs.how.to.macos.dev.local.md",
+      "path": "docs/how-to/macos-dev-local.md",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.v0429.macos.docs.releases.v0.4.29.md",
+      "path": "docs/releases/v0.4.29.md",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.v0429.macos.mkdocs.de.yml",
+      "path": "mkdocs.de.yml",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.v0429.macos.mkdocs.yml",
+      "path": "mkdocs.yml",
+      "surfaces": [
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.hf01.docs.de.cli.core",
       "path": "docs/de/cli/core.md",
       "surfaces": [
@@ -247,6 +303,24 @@
       "path": "cmd/baha/core_bootstrap_authority.go",
       "surfaces": [
         "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd.baha.app_memory_preflight_go",
+      "path": "cmd/baha/app_memory_preflight.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd.baha.app_remote_capacity_go",
+      "path": "cmd/baha/app_remote_capacity.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
       ],
       "runtime_specific": true
     },
@@ -661,6 +735,18 @@
       "surfaces": [
         "source.gate.integration.docker.coreless.lifecycle",
         "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "id": "source.internal_application_workload_security_go",
+      "path": "internal/application/workload_security.go",
+      "runtime_specific": true,
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.policy",
+        "source.gate.atomic.podman.policy",
+        "source.gate.integration.static.public.contracts"
       ]
     },
     {
@@ -1600,6 +1686,63 @@
       ]
     },
     {
+      "id": "source.internal_providers_runtime_podman_machine_files_darwin_go",
+      "path": "internal/providers/runtime/podman/machine_files_darwin.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providers_runtime_podman_machine_files_other_go",
+      "path": "internal/providers/runtime/podman/machine_files_other.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providers_runtime_podman_machine_local_go",
+      "path": "internal/providers/runtime/podman/machine_local.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.connectivity",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providers_runtime_podman_machine_memory_go",
+      "path": "internal/providers/runtime/podman/machine_memory.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providers_runtime_podman_machine_retirement_go",
+      "path": "internal/providers/runtime/podman/machine_retirement.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.full.destroy",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providers_runtime_podman_machine_ssh_go",
+      "path": "internal/providers/runtime/podman/machine_ssh.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.connectivity",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal.providers.runtime.podman.oneoff.go",
       "path": "internal/providers/runtime/podman/oneoff.go",
       "surfaces": [
@@ -1870,11 +2013,50 @@
       ]
     },
     {
+      "id": "source.internal_runtime_compose_go",
+      "path": "internal/runtime/compose.go",
+      "surfaces": [
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.internal_runtime_docker_engine_go",
       "path": "internal/runtime/docker_engine.go",
       "surfaces": [
         "source.gate.atomic.docker.lifecycle",
         "source.gate.atomic.podman.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtime_docker_engine_desktop_host_go",
+      "path": "internal/runtime/docker_engine_desktop_host.go",
+      "surfaces": [
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.docker.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtime_docker_engine_desktop_memory_go",
+      "path": "internal/runtime/docker_engine_desktop_memory.go",
+      "surfaces": [
+        "source.gate.atomic.docker.lifecycle",
+        "source.gate.atomic.docker.guided"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_hostresource_memory_go",
+      "path": "internal/hostresource/memory.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
       ],
       "runtime_specific": true
     },
@@ -3980,6 +4162,30 @@
       ]
     },
     {
+      "id": "source.cmd_baha_application_broker_retirement_go",
+      "path": "cmd/baha/application_broker_retirement.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_application_exposure_retirement_go",
+      "path": "cmd/baha/application_exposure_retirement.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.docker.failure",
+        "source.gate.atomic.docker.full.destroy",
+        "source.gate.atomic.podman.guided",
+        "source.gate.atomic.podman.failure",
+        "source.gate.atomic.podman.full.destroy"
+      ],
+      "runtime_specific": true
+    },
+    {
       "id": "source.cmd_baha_app_destroy_provider_diagnostics_0428_293_test_go",
       "path": "cmd/baha/app_destroy_provider_diagnostics_0428_293_test.go",
       "surfaces": [
@@ -4127,7 +4333,9 @@
       "path": "internal/openbao/application_required_secrets.go",
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
-        "source.gate.atomic.podman.data.capabilities"
+        "source.gate.atomic.podman.data.capabilities",
+        "source.gate.atomic.docker.backup.restore",
+        "source.gate.atomic.podman.backup.restore"
       ],
       "runtime_specific": true
     },
@@ -4703,6 +4911,198 @@
       "surfaces": [
         "source.gate.atomic.docker.data.capabilities",
         "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.cmd_baha_application_management_dependency_native_test_go",
+      "path": "cmd/baha/application_management_dependency_native_test.go",
+      "surfaces": [
+        "control-plane.bootstrap"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_application_runtime_environment_go",
+      "path": "internal/application/runtime_environment.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "gate.rabbitmq-runtime"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_objectstorage_credential_rotation_go",
+      "path": "internal/objectstorage/credential_rotation.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtime_resolver_resolver_go",
+      "path": "internal/runtime/resolver/resolver.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided",
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_application_assets_valkey-image_dockerfile",
+      "path": "internal/application/assets/valkey-image/Dockerfile",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "gate.durable-key-value"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_application_management_ui_go",
+      "path": "internal/application/management_ui.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities",
+        "gate.mongodb-runtime"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_providerui_application_go",
+      "path": "internal/providerui/application.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtime_assets_compose-single_yaml",
+      "path": "internal/runtime/assets/compose-single.yaml",
+      "surfaces": [
+        "control-plane.bootstrap"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.internal_runtime_assets_compose_yaml",
+      "path": "internal/runtime/assets/compose.yaml",
+      "surfaces": [
+        "control-plane.bootstrap",
+        "ha.data"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_artifact-gc_yml",
+      "path": ".github/workflows/artifact-gc.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_ci_yml",
+      "path": ".github/workflows/ci.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_docker-runtime-acceptance_yml",
+      "path": ".github/workflows/docker-runtime-acceptance.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check",
+        "gate.docker-runtime-smoke"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_host-trust-owned-e2e_yml",
+      "path": ".github/workflows/host-trust-owned-e2e.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check",
+        "workstation.onboarding"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_mcp-lifecycle-acceptance_yml",
+      "path": ".github/workflows/mcp-lifecycle-acceptance.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check",
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_nextjs-greenfield-e2e_yml",
+      "path": ".github/workflows/nextjs-greenfield-e2e.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check",
+        "core.greenfield"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_observability-acceptance_yml",
+      "path": ".github/workflows/observability-acceptance.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check",
+        "source.gate.atomic.docker.observability",
+        "source.gate.atomic.podman.observability"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_pages_yml",
+      "path": ".github/workflows/pages.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_podman-acceptance_yml",
+      "path": ".github/workflows/podman-acceptance.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check",
+        "gate.podman-runtime-smoke"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_runtime-broker_yml",
+      "path": ".github/workflows/runtime-broker.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check",
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_runtime-s3-acceptance_yml",
+      "path": ".github/workflows/runtime-s3-acceptance.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check",
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ],
+      "runtime_specific": true
+    },
+    {
+      "id": "source.github_workflows_targeted-demo-acceptance_yml",
+      "path": ".github/workflows/targeted-demo-acceptance.yml",
+      "surfaces": [
+        "source.gate.atomic.static.ci.fast.check"
       ],
       "runtime_specific": true
     }
@@ -6017,7 +6417,8 @@
       ],
       "source_components": [
         "source.scripts.ci.fast.check",
-        "source.canonical-cli.cmd.baha.core.network.binding.native.test"
+        "source.canonical-cli.cmd.baha.core.network.binding.native.test",
+        "source.github_workflows_docker-runtime-acceptance_yml"
       ],
       "selection_scope": "focused"
     },
@@ -6029,7 +6430,8 @@
       ],
       "source_components": [
         "source.scripts.ci.fast.check",
-        "source.canonical-cli.cmd.baha.core.network.binding.native.test"
+        "source.canonical-cli.cmd.baha.core.network.binding.native.test",
+        "source.github_workflows_podman-acceptance_yml"
       ],
       "selection_scope": "focused"
     },
@@ -6053,7 +6455,8 @@
         "core.greenfield"
       ],
       "source_components": [
-        "core.greenfield-tests"
+        "core.greenfield-tests",
+        "source.github_workflows_nextjs-greenfield-e2e_yml"
       ],
       "selection_scope": "focused"
     },
@@ -6064,6 +6467,13 @@
         "workstation.onboarding"
       ],
       "source_components": [
+        "source.v0429.macos.changelog.md",
+        "source.v0429.macos.docs.de.how.to.macos.dev.local.md",
+        "source.v0429.macos.docs.de.releases.v0.4.29.md",
+        "source.v0429.macos.docs.how.to.macos.dev.local.md",
+        "source.v0429.macos.docs.releases.v0.4.29.md",
+        "source.v0429.macos.mkdocs.de.yml",
+        "source.v0429.macos.mkdocs.yml",
         "source.cmd.baha.core_bootstrap_authority_go",
         "source.internal.coreinstallation.installation_go",
         "source.internal.operatorauth.login_ca_integration_test_go",
@@ -6080,7 +6490,8 @@
         "source.canonical-cli.cmd.baha.trust",
         "source.canonical-cli.cmd.baha.trust.operations",
         "source.canonical-cli.cmd.baha.client.commands.core.integration.test",
-        "source.canonical-cli.managed-core-service"
+        "source.canonical-cli.managed-core-service",
+        "source.github_workflows_host-trust-owned-e2e_yml"
       ],
       "selection_scope": "focused"
     },
@@ -6091,6 +6502,13 @@
         "workstation.onboarding"
       ],
       "source_components": [
+        "source.v0429.macos.changelog.md",
+        "source.v0429.macos.docs.de.how.to.macos.dev.local.md",
+        "source.v0429.macos.docs.de.releases.v0.4.29.md",
+        "source.v0429.macos.docs.how.to.macos.dev.local.md",
+        "source.v0429.macos.docs.releases.v0.4.29.md",
+        "source.v0429.macos.mkdocs.de.yml",
+        "source.v0429.macos.mkdocs.yml",
         "source.cmd.baha.core_bootstrap_authority_go",
         "source.internal.coreinstallation.installation_go",
         "source.internal.operatorauth.login_ca_integration_test_go",
@@ -6107,7 +6525,8 @@
         "source.canonical-cli.cmd.baha.trust",
         "source.canonical-cli.cmd.baha.trust.operations",
         "source.canonical-cli.cmd.baha.client.commands.core.integration.test",
-        "source.canonical-cli.managed-core-service"
+        "source.canonical-cli.managed-core-service",
+        "source.github_workflows_host-trust-owned-e2e_yml"
       ],
       "selection_scope": "focused"
     },
@@ -6148,6 +6567,9 @@
         "source.gate.atomic.docker.data.capabilities"
       ],
       "source_components": [
+        "source.internal_application_workload_security_go",
+        "source.internal_application_runtime_environment_go",
+        "source.internal_objectstorage_credential_rotation_go",
         "source.cmd_baha_app_secret_go",
         "source.cmd_baha_app_secret_tls_go",
         "source.cmd_baha_machine_http_application_secret_go",
@@ -6224,7 +6646,10 @@
         "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
         "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
-        "source.canonical-cli.cmd.baha.target.definition.native.test"
+        "source.canonical-cli.cmd.baha.target.definition.native.test",
+        "source.internal_application_assets_valkey-image_dockerfile",
+        "source.internal_application_management_ui_go",
+        "source.internal_providerui_application_go"
       ],
       "selection_scope": "focused"
     },
@@ -6235,6 +6660,9 @@
         "source.gate.atomic.podman.data.capabilities"
       ],
       "source_components": [
+        "source.internal_application_workload_security_go",
+        "source.internal_application_runtime_environment_go",
+        "source.internal_objectstorage_credential_rotation_go",
         "source.cmd_baha_app_secret_go",
         "source.cmd_baha_app_secret_tls_go",
         "source.cmd_baha_machine_http_application_secret_go",
@@ -6307,7 +6735,10 @@
         "source.canonical-cli.cmd.baha.app.registry.poison.native.acceptance.test",
         "source.canonical-cli.cmd.baha.app.registry.poison.subprocess.acceptance.test",
         "source.canonical-cli.cmd.baha.application.full.reset.native.test",
-        "source.canonical-cli.cmd.baha.target.definition.native.test"
+        "source.canonical-cli.cmd.baha.target.definition.native.test",
+        "source.internal_application_assets_valkey-image_dockerfile",
+        "source.internal_application_management_ui_go",
+        "source.internal_providerui_application_go"
       ],
       "selection_scope": "focused"
     },
@@ -6318,6 +6749,12 @@
         "source.gate.atomic.docker.guided"
       ],
       "source_components": [
+        "source.cmd.baha.app_memory_preflight_go",
+        "source.cmd.baha.app_remote_capacity_go",
+        "source.internal_hostresource_memory_go",
+        "source.internal_runtime_compose_go",
+        "source.internal_runtime_docker_engine_desktop_host_go",
+        "source.internal_runtime_docker_engine_desktop_memory_go",
         "cmd.baha.app_init_source_neutral_test",
         "cmd.baha.app_init_wizard_test",
         "cmd.baha.app_perses_host_containers_cli_test",
@@ -6342,6 +6779,16 @@
         "source.gate.atomic.podman.guided"
       ],
       "source_components": [
+        "source.cmd.baha.app_memory_preflight_go",
+        "source.cmd.baha.app_remote_capacity_go",
+        "source.internal_hostresource_memory_go",
+        "source.internal_providers_runtime_podman_machine_files_darwin_go",
+        "source.internal_providers_runtime_podman_machine_files_other_go",
+        "source.internal_providers_runtime_podman_machine_local_go",
+        "source.internal_providers_runtime_podman_machine_memory_go",
+        "source.internal_providers_runtime_podman_machine_retirement_go",
+        "source.internal_providers_runtime_podman_machine_ssh_go",
+        "source.internal_runtime_compose_go",
         "cmd.baha.app_init_source_neutral_test",
         "cmd.baha.app_init_wizard_test",
         "cmd.baha.app_perses_host_containers_cli_test",
@@ -6366,6 +6813,7 @@
         "source.gate.integration.docker.coreless.lifecycle"
       ],
       "source_components": [
+        "source.internal_runtime_resolver_resolver_go",
         "source.cmd.baha.mcp.environment.destroy",
         "source.cmd.baha.unified.cli",
         "cmd.baha.runtime_integration_test_support_test",
@@ -6390,6 +6838,7 @@
         "source.gate.integration.podman.coreless.lifecycle"
       ],
       "source_components": [
+        "source.internal_runtime_resolver_resolver_go",
         "source.cmd.baha.mcp.environment.destroy",
         "source.cmd.baha.unified.cli",
         "cmd.baha.runtime_integration_test_support_test",
@@ -6413,6 +6862,7 @@
         "source.gate.integration.docker.coreless.lifecycle"
       ],
       "source_components": [
+        "source.internal_runtime_resolver_resolver_go",
         "source.cmd.baha.mcp.environment.destroy",
         "source.cmd.baha.unified.cli",
         "source.cmd.baha.env.destroy.integration.test",
@@ -6432,6 +6882,7 @@
         "source.gate.integration.podman.coreless.lifecycle"
       ],
       "source_components": [
+        "source.internal_runtime_resolver_resolver_go",
         "source.cmd.baha.mcp.environment.destroy",
         "source.cmd.baha.unified.cli",
         "source.cmd.baha.env.destroy.integration.test",
@@ -6474,6 +6925,12 @@
         "source.gate.atomic.podman.lifecycle"
       ],
       "source_components": [
+        "source.internal_providers_runtime_podman_machine_files_darwin_go",
+        "source.internal_providers_runtime_podman_machine_files_other_go",
+        "source.internal_providers_runtime_podman_machine_local_go",
+        "source.internal_providers_runtime_podman_machine_memory_go",
+        "source.internal_providers_runtime_podman_machine_retirement_go",
+        "source.internal_providers_runtime_podman_machine_ssh_go",
         "runtime.podman-service-stop",
         "runtime.podman-service-stop-tests",
         "source.canonical-cli.cmd.baha.control.plane.stop.native.test"

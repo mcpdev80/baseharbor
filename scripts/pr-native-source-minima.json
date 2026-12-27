@@ -330,6 +330,116 @@
       "surfaces": [
         "installation.second-target-conflict"
       ]
+    },
+    {
+      "path": "internal/application/runtime_environment.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/objectstorage/credential_rotation.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/runtime/resolver/resolver.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
+      "path": "internal/application/workload_security.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/providers/runtime/podman/machine_files_darwin.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ]
+    },
+    {
+      "path": "internal/providers/runtime/podman/machine_files_other.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ]
+    },
+    {
+      "path": "internal/providers/runtime/podman/machine_local.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ]
+    },
+    {
+      "path": "internal/providers/runtime/podman/machine_memory.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ]
+    },
+    {
+      "path": "internal/providers/runtime/podman/machine_retirement.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ]
+    },
+    {
+      "path": "internal/providers/runtime/podman/machine_ssh.go",
+      "surfaces": [
+        "source.gate.atomic.podman.lifecycle",
+        "source.gate.atomic.podman.guided"
+      ]
+    },
+    {
+      "path": "internal/runtime/compose.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided",
+        "source.gate.atomic.podman.guided"
+      ]
+    },
+    {
+      "path": "internal/runtime/docker_engine_desktop_host.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided"
+      ]
+    },
+    {
+      "path": "internal/runtime/docker_engine_desktop_memory.go",
+      "surfaces": [
+        "source.gate.atomic.docker.guided"
+      ]
+    },
+    {
+      "path": "internal/application/assets/valkey-image/Dockerfile",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/application/management_ui.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
+    },
+    {
+      "path": "internal/providerui/application.go",
+      "surfaces": [
+        "source.gate.atomic.docker.data.capabilities",
+        "source.gate.atomic.podman.data.capabilities"
+      ]
     }
   ]
 }
