@@ -190,6 +190,7 @@ def execute_validation(check, repository):
             required_tests=(
                 'TestKeycloakSingleComposeHasNoHAResources',
                 'TestKeycloakSinglePostgresStartsWithoutPrivilegedEntrypoint',
+                'TestKeycloakLifecycleHidesComposeVocabularyFromDriver',
             ),
         )
     if check == 'cli-package-tests':
