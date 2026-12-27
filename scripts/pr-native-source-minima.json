@@ -14,6 +14,13 @@
       ]
     },
     {
+      "path": "cmd/baha/mcp_additional_read_tools.go",
+      "surfaces": [
+        "source.gate.integration.docker.coreless.lifecycle",
+        "source.gate.integration.podman.coreless.lifecycle"
+      ]
+    },
+    {
       "path": "cmd/baha/mcp_environment_destroy.go",
       "surfaces": [
         "source.gate.integration.docker.coreless.lifecycle",
