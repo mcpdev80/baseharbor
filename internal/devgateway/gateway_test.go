@@ -465,3 +465,198 @@ func TestGatewayLANBindingIsExplicitAndFailsClosed(t *testing.T) {
 		t.Fatalf("LAN listener was not bound to the selected interface:\n%s", compose)
 	}
 }
+
+// Card 0430-018: Target gateway ownership boundary tests
+// These tests validate multi-owner isolation where multiple isolated owners
+// can safely share one gateway without affecting each other's routes.
+
+func TestUpsertOwnerRoutesPreservesOtherOwners(t *testing.T) {
+	// This test verifies that UpsertOwnerRoutes for one owner does not
+	// affect routes owned by other owners. This is critical for the shared
+	// gateway ownership boundary where isolated applications can coexist.
+
+	// Setup: Create initial state with owner-a route
+	target := "gateway-owner-isolation-" + strings.ToLower(t.Name())
+	runtime := &testRuntime{}
+	issuer := serviceissuer.New(t)
+
+	ownerARoutes := []Route{
+		{
+			Owner:    "owner-a",
+			Key:      "app-a:api",
+			Host:     "app-a.baseharbor.localhost",
+			Upstream: "http://app-a:8080",
+			Network:  "network-a",
+		},
+	}
+	ownerBRoutes := []Route{
+		{
+			Owner:    "owner-b",
+			Key:      "app-b:api",
+			Host:     "app-b.baseharbor.localhost",
+			Upstream: "http://app-b:8080",
+			Network:  "network-b",
+		},
+	}
+
+	// Add owner-a routes
+	if err := UpsertOwnerRoutes(context.Background(), runtime, issuer, target, "owner-a", ownerARoutes); err != nil {
+		t.Fatalf("failed to add owner-a routes: %v", err)
+	}
+
+	// Verify owner-a routes exist
+	files, err := FilesFor(target)
+	if err != nil {
+		t.Fatalf("failed to get files: %v", err)
+	}
+	state, err := loadState(files.State)
+	if err != nil {
+		t.Fatalf("failed to load state: %v", err)
+	}
+
+	if len(state.Routes) != 1 {
+		t.Fatalf("expected 1 route after owner-a upsert, got %d", len(state.Routes))
+	}
+	if state.Routes[0].Owner != "owner-a" {
+		t.Fatalf("expected owner-a route, got owner %s", state.Routes[0].Owner)
+	}
+
+	// Add owner-b routes (should not affect owner-a)
+	if err := UpsertOwnerRoutes(context.Background(), runtime, issuer, target, "owner-b", ownerBRoutes); err != nil {
+		t.Fatalf("failed to add owner-b routes: %v", err)
+	}
+
+	// Verify both owners have their routes
+	state, err = loadState(files.State)
+	if err != nil {
+		t.Fatalf("failed to reload state: %v", err)
+	}
+
+	if len(state.Routes) != 2 {
+		t.Fatalf("expected 2 routes after owner-b upsert, got %d", len(state.Routes))
+	}
+
+	ownerMap := make(map[string]bool)
+	for _, route := range state.Routes {
+		ownerMap[route.Owner] = true
+	}
+
+	if !ownerMap["owner-a"] {
+		t.Fatal("owner-a routes were lost after owner-b upsert")
+	}
+	if !ownerMap["owner-b"] {
+		t.Fatal("owner-b routes were not added")
+	}
+}
+
+func TestRemoveOwnersPreservesRemainingOwners(t *testing.T) {
+	// This test verifies that RemoveOwners for one owner preserves routes
+	// from other owners. This is critical for safe owner retirement without
+	// affecting other isolated applications sharing the gateway.
+
+	target := "gateway-retirement-" + strings.ToLower(t.Name())
+	runtime := &testRuntime{}
+	issuer := serviceissuer.New(t)
+
+	// Add routes for three owners
+	owners := []string{"owner-a", "owner-b", "owner-c"}
+	for _, owner := range owners {
+		routes := []Route{
+			{
+				Owner:    owner,
+				Key:      owner + ":api",
+				Host:     owner + ".baseharbor.localhost",
+				Upstream: "http://" + owner + ":8080",
+				Network:  "network-" + owner,
+			},
+		}
+		if err := UpsertOwnerRoutes(context.Background(), runtime, issuer, target, owner, routes); err != nil {
+			t.Fatalf("failed to add routes for %s: %v", owner, err)
+		}
+	}
+
+	// Verify all three owners have routes
+	files, err := FilesFor(target)
+	if err != nil {
+		t.Fatalf("failed to get files: %v", err)
+	}
+	state, err := loadState(files.State)
+	if err != nil {
+		t.Fatalf("failed to load state: %v", err)
+	}
+
+	if len(state.Routes) != 3 {
+		t.Fatalf("expected 3 routes initially, got %d", len(state.Routes))
+	}
+
+	// Remove owner-a (should preserve owner-b and owner-c)
+	if err := RemoveOwners(context.Background(), runtime, issuer, target, "owner-a"); err != nil {
+		t.Fatalf("failed to remove owner-a: %v", err)
+	}
+
+	// Verify owner-a is gone, owner-b and owner-c remain
+	state, err = loadState(files.State)
+	if err != nil {
+		t.Fatalf("failed to reload state: %v", err)
+	}
+
+	if len(state.Routes) != 2 {
+		t.Fatalf("expected 2 routes after removing owner-a, got %d", len(state.Routes))
+	}
+
+	ownerMap := make(map[string]bool)
+	for _, route := range state.Routes {
+		ownerMap[route.Owner] = true
+	}
+
+	if ownerMap["owner-a"] {
+		t.Fatal("owner-a routes were not removed")
+	}
+	if !ownerMap["owner-b"] {
+		t.Fatal("owner-b routes were incorrectly removed")
+	}
+	if !ownerMap["owner-c"] {
+		t.Fatal("owner-c routes were incorrectly removed")
+	}
+}
+
+func TestRelatedRedirectURLsDeniesAdminBypass(t *testing.T) {
+	// This test verifies that admin endpoints cannot bypass the gateway's
+	// security boundary through related redirect URLs. The admin endpoint
+	// should not be accessible through public route redirects.
+
+	// Setup: Create routes with a public host and an admin endpoint
+	routes := []Route{
+		{
+			Owner:    "app/demo",
+			Key:      "app:public",
+			Host:     "demo.baseharbor.localhost",
+			Upstream: "http://app:8080",
+			Network:  "app-network",
+		},
+		{
+			Owner:    "app/demo",
+			Key:      "app:admin",
+			Host:     "admin.demo.baseharbor.localhost",
+			Upstream: "http://app-admin:8080",
+			Network:  "app-network",
+		},
+	}
+
+	// The admin route should not be included in redirects from the public route
+	relatedURLs := relatedRedirectURLs(routes, routes[0], 18443)
+
+	for _, url := range relatedURLs {
+		if strings.Contains(url, "admin") {
+			t.Fatalf("admin endpoint leaked into related redirect URLs: %s", url)
+		}
+	}
+
+	// Verify that the public route itself is not in the redirect list
+	// (redirects should be for related routes, not the route itself)
+	for _, url := range relatedURLs {
+		if strings.Contains(url, routes[0].Host) && !strings.Contains(url, routes[1].Host) {
+			t.Fatalf("public route should not redirect to itself: %s", url)
+		}
+	}
+}
