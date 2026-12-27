@@ -123,6 +123,10 @@ Application business users, groups, roles and permissions remain application/IdP
 
 A provider reporting process health is not sufficient when the capability requires protocol/data-flow verification.
 
+## Transport security and proxy exceptions
+
+Provider implementations MUST follow the [Native TLS and justified proxy rule](service-access.md#native-tls-and-justified-proxy-rule). A provider that ships a dedicated proxy (Caddy, HAProxy or equivalent) in front of a service MUST identify the specific unmet native function the proxy adds, name the exception owner, and reference the conformance proof. Providers MUST NOT remove or downgrade native TLS through a proxy replacement without satisfying the same rule.
+
 ## Container filesystem handoff
 
 When a provider generates configuration, certificates, target definitions or
